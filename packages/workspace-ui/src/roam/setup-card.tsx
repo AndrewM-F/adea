@@ -31,6 +31,7 @@ import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
 import { ProviderMark } from '../provider-mark'
+import { VAULT_PROBLEM, vaultProblemText } from './provider-words'
 import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
@@ -85,6 +86,8 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
     if (status.ended() || (!spend.value() && !spend.ended())) return false
     return Boolean(current && (current.ready || current.providers.length > 0))
   }
+  /** Nothing below can be done until it is put right, whatever is set up already. */
+  const vault = () => (settled() && !capped() ? status.value()?.vault : undefined)
   const skipped = () => status.value()?.tour?.finished === true && !resumed()
 
   // Kept with the person in Roam, so their other devices are at the same step.
@@ -152,7 +155,23 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
     })
 
   return (
-    <Show when={!isRoamOff(status.ended()) && !(settled() && !step())}>
+    <Show
+      when={!vault() && !isRoamOff(status.ended()) && !(settled() && !step())}
+      fallback={
+        <Show when={vault()}>
+          {(problem) => (
+            <Card size="sm" data-roam-setup="vault">
+              <CardHeader>
+                <CardTitle>{VAULT_PROBLEM}</CardTitle>
+                <CardDescription class="wrap-anywhere">
+                  {vaultProblemText(problem())}
+                </CardDescription>
+              </CardHeader>
+            </Card>
+          )}
+        </Show>
+      }
+    >
       <Card size="sm" data-roam-setup={step() ?? 'loading'}>
         <Show
           when={!status.ended() && !capped()}

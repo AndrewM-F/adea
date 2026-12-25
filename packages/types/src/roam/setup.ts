@@ -1,3 +1,5 @@
+import type { RoamVaultProblem } from './providers'
+
 /** How hard a model thinks, in Roam's own levels. */
 export type RoamModelThinking = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -15,6 +17,8 @@ export type RoamSetupStatus = Readonly<{
   /** The provider list has been read in full. Until then an empty list says nothing. */
   ready: boolean
   providers: readonly Readonly<{ provider: string; name: string }>[]
+  /** Why nothing saved on that computer opens now. An older bridge doesn't tell. */
+  vault?: RoamVaultProblem | null
   /** The model new sessions start with. `offered` is false once its provider no longer has it. */
   model: (RoamDefaultModel & Readonly<{ offered: boolean }>) | null
   modelEditable: boolean

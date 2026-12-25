@@ -1,6 +1,6 @@
 /*
  * The composer of an open Roam session: what may be sent, with which model and in which folder, all
- * as Roam says it stands. The draft is this window's own and stays while it is open.
+ * as Roam says it stands.
  */
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { RoamConversationTarget } from '@adea-ai/types/roam/conversation'
@@ -27,10 +27,9 @@ import { createCommandScope } from './commands/command-scope'
 import { offerSessionCommands, type SessionCommand } from './commands/session-commands'
 import { ROAM_COMPOSER_ITEMS, type RoamComposerItem, type RoamAgentOps } from './areas'
 import {
-  EMPTY_DRAFT,
+  draftAfterSend,
   returnedDraft,
   RoamComposer,
-  type RoamDraft,
   type RoamMessage,
   type RoamUnanswered,
 } from './conversation-composer'
@@ -38,13 +37,12 @@ import type { RoamConversationState } from './conversation-store'
 import { modelOf, readRoamChoices, RoamFoldingPill, RoamModelControl } from './session-controls'
 import { followRoamOp } from './session-follow'
 import { roamFailure, runFailure, spendBlocked, spendWords } from './session-words'
+import { conversationDraftKey, keptUnanswered, readDraft, watchDraft, writeDraft } from './unsent'
 
-/** What was typed and not sent, by conversation. It is gone when the window closes. */
-const drafts = new Map<string, RoamDraft>()
-/** Beside a draft: what may have arrived already. Sent again, it keeps its request id. */
+/** Beside a draft: its files, and what may have arrived already. */
 const unanswered = new Map<string, RoamUnanswered>()
 const unansweredIn = (key: string): RoamUnanswered => {
-  const kept = unanswered.get(key) ?? {}
+  const kept = unanswered.get(key) ?? keptUnanswered(key)
   unanswered.set(key, kept)
   return kept
 }
@@ -70,17 +68,10 @@ const quoted = (text: string) =>
     .join('\n')
 
 export function RoamSessionComposer(props: RoamSessionComposerProps) {
-  const key = createMemo(() => `${props.target.session}:${props.target.conversation}`)
-  const [changed, setChanged] = createSignal(0)
-  const draft = () => {
-    changed()
-    return drafts.get(key()) ?? EMPTY_DRAFT
-  }
-  const setDraft = (next: RoamDraft, at = untrack(key)) => {
-    if (next.text || next.mentions.length) drafts.set(at, next)
-    else drafts.delete(at)
-    setChanged((count) => count + 1)
-  }
+  const key = createMemo(() =>
+    conversationDraftKey(props.target.session, props.target.conversation)
+  )
+  const draft = createMemo(() => watchDraft(key()))
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(notice, { key: 'roam-session-composer' })
   const attempt = async (doing: string, work: () => Promise<unknown>) => {
@@ -149,7 +140,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
     taking.add(id)
     try {
       const { taken } = await props.roam.call('conversation.take', { ...target, item })
-      if (taken) setDraft(returnedDraft(drafts.get(at) ?? EMPTY_DRAFT, returned), at)
+      if (taken) writeDraft(at, returnedDraft(readDraft(at), returned))
     } catch (error) {
       setNotice(roamFailure(error, 'take this message back'))
     } finally {
@@ -201,16 +192,16 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
       requestId: message.requestId,
     })
     // Also when the person went to another conversation meanwhile.
-    if (drafts.get(at)?.text === text) setDraft(EMPTY_DRAFT, at)
+    writeDraft(at, draftAfterSend(readDraft(at), text))
   }
   createEffect(
     () => props.quote,
     (quote) => {
       if (!quote) return
       const at = untrack(key)
-      const now = drafts.get(at) ?? EMPTY_DRAFT
+      const now = readDraft(at)
       const text = [now.text.trimEnd(), quoted(quote.text)].filter(Boolean).join('\n\n')
-      setDraft({ ...now, text: `${text}\n\n` }, at)
+      writeDraft(at, { ...now, text: `${text}\n\n` })
       // Once the field has the words, so that the caret stands after them.
       queueMicrotask(() => {
         flush()
@@ -268,7 +259,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
           conversationKey={at}
           unanswered={unansweredIn(at)}
           draft={draft()}
-          onDraftChange={(next) => setDraft(next)}
+          onDraftChange={(next) => writeDraft(at, next)}
           onSend={send}
           onStop={mayStop() ? stop : undefined}
           working={props.state.live?.working ?? false}

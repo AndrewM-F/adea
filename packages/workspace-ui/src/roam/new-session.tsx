@@ -13,15 +13,26 @@ import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
 import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+} from 'solid-js'
 
 import { settingsSectionHash } from '../settings-section'
 import type { RoamAgentOps } from './areas'
 import {
-  EMPTY_DRAFT,
+  draftAfterSend,
+  messageParts,
   RoamComposer,
   type RoamDraft,
   type RoamMessage,
+  type RoamUnanswered,
+  wordsOf,
 } from './conversation-composer'
 import {
   firstModel,
@@ -32,16 +43,71 @@ import {
 } from './session-controls'
 import { followRoamOp } from './session-follow'
 import { roamFailure, spendBlocked } from './session-words'
+import {
+  keptUnanswered,
+  newSessionDraftKey,
+  readDraft,
+  watchBegun,
+  watchDraft,
+  writeBegun,
+  writeDraft,
+} from './unsent'
 
+const CONVERSATION = 'new'
 const NEW_FOLDER = 'New empty folder'
 /** A new session's folder is known as soon as Roam made it. */
 const FOLDER_WAIT_MS = 30_000
 /** How long a first message waits to hear which model new sessions start with. */
 const DEFAULT_WAIT_MS = 10_000
-/** What was typed and not sent. As in a session, it stays while the window is open. */
-const drafts = new WeakMap<object, ReturnType<typeof createSignal<RoamDraft>>>()
-/** The starts whose text is in it. */
+/** The starts whose text is in the message. */
 const added = new WeakSet<object>()
+
+type Made = RoamCreatedSession & { location?: RoamLocation }
+type Start = Readonly<{
+  picked: ReturnType<typeof createSignal<RoamModelChoice | undefined>>
+  folder: ReturnType<typeof createSignal<RoamLocation | undefined>>
+  made: ReturnType<typeof createSignal<Made | undefined>>
+  unanswered: RoamUnanswered
+  /** Chosen after the session was asked for, by kind, until Roam took it. */
+  chosen: Map<string, (made: RoamCreatedSession) => Promise<unknown>>
+  state: {
+    creating?: Promise<RoamCreatedSession>
+    settling: Promise<unknown>
+    /** The id of the first message once it was sent. */
+    tried?: string
+  }
+}>
+const newStart = (key: string): Start => ({
+  picked: createSignal<RoamModelChoice>(),
+  folder: createSignal<RoamLocation>(),
+  made: createSignal<Made>(),
+  unanswered: keptUnanswered(key),
+  chosen: new Map(),
+  state: { settling: Promise.resolve() },
+})
+/** The start a window that ended left: its first message was sent and may have arrived. Not once the
+ * text is another, or had files, which ended with the window: that is a new message. */
+const keptStart = (key: string): Start | undefined => {
+  const kept = watchBegun(key)
+  const same = wordsOf(CONVERSATION, messageParts(watchDraft(key), []))
+  if (!kept || kept.last.words !== same) return undefined
+  const { made, model, folder } = kept.begun
+  return {
+    picked: createSignal<RoamModelChoice | undefined>(model),
+    folder: createSignal<RoamLocation | undefined>(folder),
+    made: createSignal<Made | undefined>(made),
+    unanswered: keptUnanswered(key),
+    chosen: new Map(),
+    state: {
+      creating: Promise.resolve(made),
+      settling: Promise.resolve(),
+      tried: kept.last.id,
+    },
+  }
+}
+/** Starts whose first message was sent and not taken yet, as far as is known. Whoever leaves and comes
+ * back goes on with the same session: in another one Roam would take the message a second time. */
+const starts = new WeakMap<object, Start>()
 
 /** The first folder Roam says the session works in. */
 function folderOf(roam: RoamConnection<RoamAgentOps>, session: string): Promise<RoamLocation> {
@@ -67,6 +133,7 @@ function folderOf(roam: RoamConnection<RoamAgentOps>, session: string): Promise<
 
 export function RoamNewSession(props: {
   roam: RoamConnection<RoamAgentOps>
+  workspaceId: string
   /** Why it was opened: its text is added to the message once. */
   start?: Readonly<{ text?: string }>
   /** The first message was taken. */
@@ -82,21 +149,25 @@ export function RoamNewSession(props: {
     () => ({})
   )
   const roam = untrack(() => props.roam)
-  const own = drafts.get(roam) ?? createSignal<RoamDraft>(EMPTY_DRAFT)
-  drafts.set(roam, own)
-  const [draft, setDraft] = own
+  // As in a session, what was typed and not sent stays, also over a restart.
+  const key = untrack(() => newSessionDraftKey(props.workspaceId))
+  const draft = createMemo(() => watchDraft(key))
+  const setDraft = (next: RoamDraft) => writeDraft(key, next)
   createEffect(
     () => props.start,
     (start) => {
       if (!start?.text || added.has(start)) return
       added.add(start)
-      const { text, ...rest } = untrack(draft)
+      const { text, ...rest } = readDraft(key)
       setDraft({ ...rest, text: [text.trimEnd(), start.text].filter(Boolean).join('\n\n') })
     }
   )
-  const [picked, setPicked] = createSignal<RoamModelChoice>()
-  const [folder, setFolder] = createSignal<RoamLocation>()
-  const [made, setMade] = createSignal<RoamCreatedSession & { location?: RoamLocation }>()
+  const resumed = starts.get(roam) ?? untrack(() => keptStart(key))
+  const begun = resumed ?? newStart(key)
+  const { chosen, unanswered, state } = begun
+  const [picked, setPicked] = begun.picked
+  const [folder, setFolder] = begun.folder
+  const [made, setMade] = begun.made
   // The model new sessions start with, as chosen in Settings or on Home, and the connected providers.
   const setup = followRoamOp(
     () => props.roam as unknown as RoamConnection<RoamSetupOps>,
@@ -144,15 +215,18 @@ export function RoamNewSession(props: {
     }
   )
 
-  let creating: Promise<RoamCreatedSession> | undefined
-  /** Chosen after the session was asked for, by kind, until Roam took it. */
-  const chosen = new Map<string, (made: RoamCreatedSession) => Promise<unknown>>()
-  let settling: Promise<unknown> = Promise.resolve()
   let left = false
-  let sent = false
-  let tried = false
+  /** The next message makes a session of its own. */
+  const forget = () => {
+    state.creating = undefined
+    state.tried = undefined
+    chosen.clear()
+    setMade(undefined)
+    writeBegun(key, undefined)
+  }
   const create = () => {
-    creating ??= (async () => {
+    if (state.creating) return state.creating
+    const creating = (async () => {
       const waited = setTimeout(known.resolve, DEFAULT_WAIT_MS)
       await known.promise
       clearTimeout(waited)
@@ -170,54 +244,81 @@ export function RoamNewSession(props: {
       setMade(session)
       return session
     })()
+    state.creating = creating
     creating.catch(() => {
-      creating = undefined
+      state.creating = undefined
       chosen.clear()
     })
     return creating
   }
   const settle = () => {
-    settling = settling
+    state.settling = state.settling
       .catch(() => {})
       .then(async () => {
-        const session = await creating
+        const session = await state.creating
         if (!session) return
         for (const [kind, work] of chosen) {
           await work(session)
           if (chosen.get(kind) === work) chosen.delete(kind)
         }
       })
-    settling.catch(() => {})
-    return settling
+    state.settling.catch(() => {})
+    return state.settling
   }
   const change = (kind: string, work: (made: RoamCreatedSession) => Promise<unknown>) => {
     // Before that it goes with the session when it is made.
-    if (!creating) return
+    if (!state.creating) return
     chosen.set(kind, work)
     void settle()
   }
 
   const send = async (message: RoamMessage) => {
     const { text } = untrack(draft)
+    // Other words than the ones that may have arrived begin another conversation. Files stay with the
+    // session they went to.
+    const files = message.parts.some(
+      (part) => typeof part !== 'string' && part.type === 'pi.files.file'
+    )
+    if (resumed && state.tried && state.tried !== message.requestId && !files) forget()
+    state.tried = message.requestId
+    starts.set(roam, begun)
     const session = await create()
     // What Roam did not take is asked for again: a first message never runs with another choice.
     await settle()
-    await props.roam.call('conversation.send', {
-      session: session.session,
-      conversation: session.conversation,
-      ...message,
+    const set = untrack(model)
+    const at = untrack(folder)
+    writeBegun(key, {
+      made: untrack(made) ?? session,
+      ...(set ? { model: set } : {}),
+      ...(at ? { folder: at } : {}),
     })
-    sent = true
+    await roam
+      .call('conversation.send', {
+        session: session.session,
+        conversation: session.conversation,
+        ...message,
+      })
+      .catch((error: unknown) => {
+        // Deleted since, from the list: the next press makes another.
+        if (error instanceof RoamError && error.code === 'not_found') forget()
+        throw error
+      })
+    starts.delete(roam)
+    forget()
+    setPicked(undefined)
+    setFolder(undefined)
     // Here, not in the message field: that is gone once the conversation opens or the person left.
-    if (untrack(draft).text === text) setDraft(EMPTY_DRAFT)
+    setDraft(draftAfterSend(readDraft(key), text))
     // The person may be in another conversation by now.
     if (!left) props.onMade({ session: session.session, conversation: session.conversation })
   }
   onCleanup(() => {
     left = true
     // After a send without an answer it may hold the message, so it stays.
-    if (!sent && !tried)
-      creating?.then(({ session }) => roam.call('sessions.remove', { session })).catch(() => {})
+    if (!state.tried)
+      state.creating
+        ?.then(({ session }) => roam.call('sessions.remove', { session }))
+        .catch(() => {})
   })
   let pane: HTMLElement | undefined
   onSettled(() => pane?.querySelector('textarea')?.focus())
@@ -233,13 +334,11 @@ export function RoamNewSession(props: {
       composer={
         <RoamComposer
           roam={props.roam}
-          conversationKey="new"
+          conversationKey={CONVERSATION}
           draft={draft()}
           onDraftChange={setDraft}
-          onSend={async (message) => {
-            tried = true
-            await send(message)
-          }}
+          unanswered={unanswered}
+          onSend={send}
           working={false}
           blocked={blocked()}
           workspace={() => made()?.session}

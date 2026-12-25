@@ -16,6 +16,7 @@ import {
   type WorkspacePersistenceOwner,
 } from '../../src/use-workspace-persistence'
 import {
+  conflictsInvolving,
   emptyPersistedWorkspaceState,
   LEGACY_WORKSPACE_STORAGE_KEY,
 } from '../../src/workspace-persistence-storage'
@@ -466,6 +467,13 @@ test('cross-tab storage events refresh only the active owner conflict status', a
     workspaceStore.replaceConventionalState(emptyPersistedWorkspaceState())
     browser.restore()
   }
+})
+
+test('older copies show the text of a Roam chat, and not what is kept beside it', () => {
+  const copies = [{ value: 'typed', version: { clock: 1, writerId: 'me' } }]
+  expect(
+    Object.keys(conflictsInvolving({ 'roam:s:1': copies, 'roam-beside:roam:s:1': copies }, 'me'))
+  ).toEqual(['roam:s:1'])
 })
 
 test('a window that opens over copies two other windows left shows no conflict', async () => {

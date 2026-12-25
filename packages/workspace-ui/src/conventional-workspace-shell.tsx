@@ -1245,7 +1245,8 @@ export function ConventionalWorkspaceShell(props: {
                         : {})}
                       onMessage={openAgentChat}
                       onNewConversation={async (agentId, topic) => {
-                        if (replaced.startsWith(agentId)) return openNewConversation(agentId)
+                        // Roam names a conversation by its first message, so the topic starts that.
+                        if (replaced.startsWith(agentId)) return startInRoam(topic.title)
                         const started = await controller.startAgentTopic(
                           agentId,
                           topic,

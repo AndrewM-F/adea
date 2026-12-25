@@ -62,6 +62,7 @@ export function RoamPane(props: {
         {(connection) => (
           <RoamNewSession
             roam={connection}
+            workspaceId={props.workspaceId}
             start={start()}
             onMade={(made) => open({ kind: 'session', session: made.session })}
           />
