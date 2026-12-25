@@ -55,9 +55,16 @@ function placeField(root: HTMLElement, field: HTMLElement, searching: boolean) {
 /** The room the list keeps around a row it scrolls to: its own padding, for the focus ring. */
 const REVEAL_MARGIN = 8
 
-/** How far to scroll so that `start` to `end` shows between `min` and `max`; the start wins. */
-const delta = (start: number, end: number, min: number, max: number) =>
-  start < min || end - start > max - min ? start - min : Math.max(0, end - max)
+/**
+ * How far to scroll so that `start` to `end` shows between `min` and `max`; the start wins. A row
+ * that nearly fills the list gets only the room that is left, or its end would be cut off.
+ */
+const delta = (start: number, end: number, min: number, max: number) => {
+  const room = Math.min(REVEAL_MARGIN, Math.max(0, (max - min - (end - start)) / 2))
+  const first = min + room
+  const last = max - room
+  return start < first || end - start > last - first ? start - first : Math.max(0, end - last)
+}
 
 /** Scrolls the section list, on whichever axis it scrolls, until the whole selected row shows. */
 function revealSelected(nav: HTMLElement) {
@@ -65,13 +72,8 @@ function revealSelected(nav: HTMLElement) {
   if (!selected) return
   const list = nav.getBoundingClientRect()
   const row = selected.getBoundingClientRect()
-  nav.scrollLeft += delta(
-    row.left,
-    row.right,
-    list.left + REVEAL_MARGIN,
-    list.right - REVEAL_MARGIN
-  )
-  nav.scrollTop += delta(row.top, row.bottom, list.top + REVEAL_MARGIN, list.bottom - REVEAL_MARGIN)
+  nav.scrollLeft += delta(row.left, row.right, list.left, list.right)
+  nav.scrollTop += delta(row.top, row.bottom, list.top, list.bottom)
 }
 
 /**
