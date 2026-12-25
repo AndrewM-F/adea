@@ -88,6 +88,27 @@ export type SteerCommand = Readonly<{
   nextTurnOffered?: true
 }>
 
+type SteerRestoredState =
+  | 'delivered'
+  | 'superseded'
+  | 'failed'
+  /** Held for the turn's end when the host stopped: never handed over, and never will be. */
+  | 'lost'
+  /** The host stopped during the hand-off, or kept no outcome: it may have arrived. */
+  | 'unknown'
+
+/**
+ * What the host still knows about a command it took before it restarted. The text is never stored,
+ * so it is not here; an id kept by an earlier build has no outcome and reads `unknown`.
+ */
+export type SteerRestoredOutcome = Readonly<{
+  commandId: string
+  state: SteerRestoredState
+  mode?: SteerMode
+  failure?: Exclude<SteerFailure, 'ambiguous'>
+  supersededBy?: SteerSupersededBy
+}>
+
 export type SteerRequest = Readonly<{ runtimeSessionId: string; expectedGeneration: number }> &
   (
     | Readonly<{ action: 'read' }>
@@ -109,6 +130,12 @@ export type SteerSnapshot = Readonly<{
   /** The live target a send would be bound to, while a turn is running. */
   target?: SteerTarget
   commands: readonly SteerCommand[]
+  /** Only after a host restart (older hosts never send it): what was taken before it. */
+  restored?: Readonly<{
+    /** A send must go past this to be taken. */
+    highestSequence: number
+    outcomes: readonly SteerRestoredOutcome[]
+  }>
 }>
 
 const MODES = ['immediate', 'next_turn'] as const
@@ -122,6 +149,8 @@ const REASONS = [
 ] as const
 const STATES = ['accepted', 'delivered', 'superseded', 'failed'] as const
 const FAILURES = ['turn_ended', 'turn_mismatch', 'target_changed', 'refused', 'ambiguous'] as const
+const RESTORED_STATES = ['delivered', 'superseded', 'failed', 'lost', 'unknown'] as const
+const RESTORED_FAILURES = ['turn_ended', 'turn_mismatch', 'target_changed', 'refused'] as const
 const SUPERSEDED = ['newer_steer', 'stopped', 'run_ended'] as const
 
 function identifier(value: unknown, path: string, max = 256): string {
@@ -205,13 +234,30 @@ export function decodeSteerRequest(value: unknown): SteerRequest {
   return structuredClone(value) as SteerRequest
 }
 
+/** Strict decoder of one stored outcome, shared by the host's store and the client's reply. */
+export function decodeSteerRestoredOutcome(value: unknown, path: string): SteerRestoredOutcome {
+  const item = record(value, path)
+  exactKeys(item, ['commandId', 'state'], ['mode', 'failure', 'supersededBy'], path)
+  identifier(item.commandId, `${path}.commandId`, 128)
+  literal(item.state, RESTORED_STATES, `${path}.state`)
+  if (item.mode !== undefined) literal(item.mode, MODES, `${path}.mode`)
+  if ((item.state === 'failed') !== (item.failure !== undefined))
+    fail(`${path}.failure`, 'present exactly when failed')
+  if (item.failure !== undefined) literal(item.failure, RESTORED_FAILURES, `${path}.failure`)
+  if ((item.state === 'superseded') !== (item.supersededBy !== undefined))
+    fail(`${path}.supersededBy`, 'present exactly when superseded')
+  if (item.supersededBy !== undefined)
+    literal(item.supersededBy, SUPERSEDED, `${path}.supersededBy`)
+  return item as SteerRestoredOutcome
+}
+
 /** Strict reply decoder: what a client draws comes only from a snapshot this accepts. */
 export function decodeSteerSnapshot(value: unknown): SteerSnapshot {
   const item = record(value, 'steer')
   exactKeys(
     item,
     ['schemaVersion', 'runtimeSessionId', 'generation', 'capability', 'commands'],
-    ['target'],
+    ['target', 'restored'],
     'steer'
   )
   if (item.schemaVersion !== 1) fail('steer.schemaVersion', 'expected 1')
@@ -253,10 +299,27 @@ export function decodeSteerSnapshot(value: unknown): SteerSnapshot {
         fail('steer.commands[].nextTurnOffered', 'only a turn_ended failure offers the next turn')
     }
   }
+  if (item.restored !== undefined) {
+    const restored = record(item.restored, 'steer.restored')
+    exactKeys(restored, ['highestSequence', 'outcomes'], [], 'steer.restored')
+    integerValue(restored.highestSequence, 'steer.restored.highestSequence', -1)
+    if (!Array.isArray(restored.outcomes) || restored.outcomes.length > STEER_COMMANDS_RETAINED)
+      fail('steer.restored.outcomes', 'expected bounded array')
+    for (const entry of restored.outcomes) {
+      const { commandId } = decodeSteerRestoredOutcome(entry, 'steer.restored.outcomes[]')
+      if (ids.has(commandId)) fail('steer.restored.outcomes', 'duplicate commandId')
+      ids.add(commandId)
+    }
+  }
   const snapshot = structuredClone(value) as SteerSnapshot
   snapshot.commands.forEach((command) => Object.freeze(command))
   Object.freeze(snapshot.commands)
   Object.freeze(snapshot.capability)
   if (snapshot.target) Object.freeze(snapshot.target)
+  if (snapshot.restored) {
+    snapshot.restored.outcomes.forEach((outcome) => Object.freeze(outcome))
+    Object.freeze(snapshot.restored.outcomes)
+    Object.freeze(snapshot.restored)
+  }
   return Object.freeze(snapshot)
 }

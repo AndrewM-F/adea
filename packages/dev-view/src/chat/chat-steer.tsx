@@ -6,7 +6,6 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
   createSteerController,
   steerOfferText,
-  steerStateText,
   type SteerControllerView,
   type SteerIdentity,
   type SteerPort,
@@ -80,7 +79,7 @@ export function createSteerBinding(input: {
                     size="sm"
                     onClick={() => {
                       if (offerToast !== undefined) toast.dismiss(offerToast)
-                      void sendNext(outcome.command.text)
+                      void sendNext(outcome.text)
                     }}
                   >
                     Send as next message
@@ -101,29 +100,29 @@ export function ChatSteers(props: {
   binding: SteerBinding
   sendNextTurn?: (text: string) => void | Promise<void>
 }): JSX.Element {
-  const commands = () => props.binding.view().snapshot?.commands.slice(-SHOWN) ?? []
+  const rows = () => props.binding.view().rows.slice(-SHOWN)
   return (
-    <Show when={commands().length > 0}>
+    <Show when={rows().length > 0}>
       <ul class="m-0 flex list-none flex-col gap-1 p-0 px-1" data-chat-steers="">
-        <For each={commands()}>
-          {(command) => (
+        <For each={rows()}>
+          {(row) => (
             <li
               class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
-              data-chat-steer={command.state}
+              data-chat-steer={row.state}
             >
-              <span class="min-w-0 flex-1 truncate text-foreground" title={command.text}>
-                {command.text}
+              <span class="min-w-0 flex-1 truncate text-foreground" title={row.text}>
+                {row.text ?? 'Earlier correction'}
               </span>
               <span class="shrink-0 whitespace-nowrap" role="status">
-                {steerStateText(command)}
+                {row.status}
               </span>
-              <Show when={command.nextTurnOffered && props.sendNextTurn}>
+              <Show when={row.nextTurnOffered && row.text !== undefined && props.sendNextTurn}>
                 {(send) => (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => void send()(command.text)}
+                    onClick={() => void send()(row.text!)}
                   >
                     Send as next message
                   </Button>

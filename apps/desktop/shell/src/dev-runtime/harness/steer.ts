@@ -4,6 +4,7 @@
 // record. Each session generation keeps a bounded ledger of commands by the client's stable
 // command id; the text lives only in memory, and only the id, a digest and the outcome reach disk,
 // so a retry after a reconnect or a host restart replays the outcome instead of sending twice.
+// A restart never sends: what was still held is `lost`, and a hand-off it cut short is `unknown`.
 //
 // What happens to a steer is decided by the run's adapter and shown before anything is sent:
 // - `immediate`: the harness takes the text inside the running turn (Codex app-server
@@ -23,6 +24,7 @@ import { join } from 'node:path'
 import type { HarnessRun } from '../../../../../../packages/types/src/dev-runtime'
 import {
   decodeSteerRequest,
+  decodeSteerRestoredOutcome,
   STEER_COMMANDS_RETAINED,
   steerTextBytes,
   type SteerCapability,
@@ -30,6 +32,7 @@ import {
   type SteerFailure,
   type SteerMode,
   type SteerRequest,
+  type SteerRestoredOutcome,
   type SteerSnapshot,
   type SteerSupersededBy,
   type SteerTarget,
@@ -75,27 +78,60 @@ type Held = {
   command: SteerCommand
   digest: string
   target: SteerTarget
+  /** Set on disk before the adapter is called, so a restart from there on is never `lost`. */
+  handoff: boolean
 }
+
+/** A command whose text is gone: restored from disk, or trimmed from a full ledger. */
+type Settled = Readonly<{
+  digest: string
+  outcome: SteerRestoredOutcome
+  /** Taken before this host started, so clients are shown it without asking. */
+  beforeRestart: boolean
+}>
 
 type Ledger = {
   runtimeSessionId: string
   generation: number
   highestSequence: number
   held: Held[]
-  /** Settled commands restored from disk: id → digest, for replay only (their text is gone). */
-  restored: Map<string, string>
+  /** By command id, oldest first. Replayed, never sent. */
+  settled: Map<string, Settled>
 }
 
 type StoredLedger = Readonly<{
   runtimeSessionId: string
   generation: number
   highestSequence: number
-  seen: readonly Readonly<{ commandId: string; digest: string }>[]
+  /** `outcome` is absent in records an earlier build wrote. */
+  seen: readonly Readonly<{ commandId: string; digest: string; outcome?: unknown }>[]
 }>
 
 /** Ledgers kept on disk; the oldest drop first. */
 const STORED_LEDGERS_MAX = 64
 const DELIVERY_TIMEOUT_MS = 5_000
+
+/** What the disk says of a command now: what a host that restarts here will report. */
+function outcomeOf({ command, handoff }: Held): SteerRestoredOutcome {
+  const { commandId, mode, state, failure, supersededBy } = command
+  if (state === 'accepted') return { commandId, mode, state: handoff ? 'unknown' : 'lost' }
+  if (state === 'failed')
+    return failure === undefined || failure === 'ambiguous'
+      ? { commandId, mode, state: 'unknown' }
+      : { commandId, mode, state, failure }
+  return { commandId, mode, state, ...(supersededBy !== undefined ? { supersededBy } : {}) }
+}
+
+/** A record with no outcome, or one this build cannot read, is unknown; never unsent. */
+function restoreOutcome(seen: StoredLedger['seen'][number]): SteerRestoredOutcome {
+  try {
+    const outcome = decodeSteerRestoredOutcome(seen.outcome, 'steer.stored')
+    if (outcome.commandId === seen.commandId) return outcome
+  } catch {
+    // Unknown, below.
+  }
+  return { commandId: seen.commandId, state: 'unknown' }
+}
 
 const error = (code: string, message: string): never => {
   throw { code, retryable: false, message }
@@ -187,7 +223,12 @@ export function createSteerCoordinator(input: {
         generation: stored.generation,
         highestSequence: stored.highestSequence,
         held: [],
-        restored: new Map(stored.seen.map((seen) => [seen.commandId, seen.digest])),
+        settled: new Map(
+          stored.seen.map((seen) => [
+            seen.commandId,
+            { digest: seen.digest, outcome: restoreOutcome(seen), beforeRestart: true },
+          ])
+        ),
       })
     }
   }
@@ -201,10 +242,15 @@ export function createSteerCoordinator(input: {
         generation: ledger.generation,
         highestSequence: ledger.highestSequence,
         seen: [
-          ...[...ledger.restored].map(([commandId, digest]) => ({ commandId, digest })),
+          ...[...ledger.settled].map(([commandId, { digest, outcome }]) => ({
+            commandId,
+            digest,
+            outcome,
+          })),
           ...ledger.held.map((held) => ({
             commandId: held.command.commandId,
             digest: held.digest,
+            outcome: outcomeOf(held),
           })),
         ].slice(-STEER_COMMANDS_RETAINED * 4),
       }))
@@ -215,7 +261,7 @@ export function createSteerCoordinator(input: {
     const id = key(runtimeSessionId, generation)
     let ledger = ledgers.get(id)
     if (!ledger) {
-      ledger = { runtimeSessionId, generation, highestSequence: -1, held: [], restored: new Map() }
+      ledger = { runtimeSessionId, generation, highestSequence: -1, held: [], settled: new Map() }
       ledgers.set(id, ledger)
       while (ledgers.size > STORED_LEDGERS_MAX) ledgers.delete(ledgers.keys().next().value!)
     }
@@ -253,7 +299,11 @@ export function createSteerCoordinator(input: {
       const index = ledger.held.findIndex((held) => held.command.state !== 'accepted')
       if (index < 0) error('limit_exceeded', 'too many corrections are waiting for this turn')
       const [dropped] = ledger.held.splice(index, 1)
-      ledger.restored.set(dropped!.command.commandId, dropped!.digest)
+      ledger.settled.set(dropped!.command.commandId, {
+        digest: dropped!.digest,
+        outcome: outcomeOf(dropped!),
+        beforeRestart: false,
+      })
     }
   }
 
@@ -300,12 +350,24 @@ export function createSteerCoordinator(input: {
     }
   }
 
-  function snapshot(runtimeSessionId: string, generation: number): SteerSnapshot {
+  /** `replayed` is a command the caller resent: its outcome is always in the answer. */
+  function snapshot(
+    runtimeSessionId: string,
+    generation: number,
+    replayed?: string
+  ): SteerSnapshot {
     const session = input.resolveSession(runtimeSessionId)
     const now = session
       ? live(runtimeSessionId, session)
       : { capability: { mode: 'unsupported', reason: 'no_active_run' } as SteerCapability }
     const ledger = ledgers.get(key(runtimeSessionId, generation))
+    const again = replayed !== undefined ? ledger?.settled.get(replayed) : undefined
+    const outcomes = [
+      ...[...(ledger?.settled.values() ?? [])]
+        .filter((entry) => entry.beforeRestart && entry !== again)
+        .slice(again ? 1 - STEER_COMMANDS_RETAINED : -STEER_COMMANDS_RETAINED),
+      ...(again ? [again] : []),
+    ].map((entry) => entry.outcome)
     return {
       schemaVersion: 1,
       runtimeSessionId,
@@ -313,6 +375,9 @@ export function createSteerCoordinator(input: {
       capability: now.capability,
       ...(now.target ? { target: now.target } : {}),
       commands: (ledger?.held ?? []).map((held) => held.command),
+      ...(ledger && outcomes.length > 0
+        ? { restored: { highestSequence: ledger.highestSequence, outcomes } }
+        : {}),
     }
   }
 
@@ -380,11 +445,11 @@ export function createSteerCoordinator(input: {
     const digest = digestOf(request)
     // A resend of a command the host already took replays what happened to it.
     const known = ledger.held.find((held) => held.command.commandId === request.commandId)
-    const restored = ledger.restored.get(request.commandId)
-    if (known || restored !== undefined) {
-      if ((known?.digest ?? restored) !== digest)
+    const taken = known ?? ledger.settled.get(request.commandId)
+    if (taken) {
+      if (taken.digest !== digest)
         error('idempotency_conflict', 'this command id was already used for another correction')
-      return snapshot(request.runtimeSessionId, request.expectedGeneration)
+      return snapshot(request.runtimeSessionId, request.expectedGeneration, request.commandId)
     }
     const bytes = steerTextBytes(request.text)
     // A run of another session is never a target here, whatever this session runs now.
@@ -395,6 +460,7 @@ export function createSteerCoordinator(input: {
     const held: Held = {
       digest,
       target: request.target,
+      handoff: false,
       command: {
         commandId: request.commandId,
         sequence: request.sequence,
@@ -452,6 +518,7 @@ export function createSteerCoordinator(input: {
       error('invalid_state', 'what a steer does here changed; look again before sending')
     if (typeof fence === 'function') fence()
     ledger.highestSequence = request.sequence
+    held.handoff = request.mode === 'immediate'
     record()
     if (request.mode === 'next_turn')
       return snapshot(request.runtimeSessionId, request.expectedGeneration)
@@ -501,6 +568,14 @@ export function createSteerCoordinator(input: {
         if ('unsupported' in adapter || !adapter.deliverNextTurn) {
           settle(next, 'failed', { failure: 'refused' })
           persist()
+          return
+        }
+        next.handoff = true
+        try {
+          persist()
+        } catch {
+          // Without that record a restart would call a delivered correction lost, so none is made.
+          settle(next, 'failed', { failure: 'refused' })
           return
         }
         const result = await withTimeout((signal) =>

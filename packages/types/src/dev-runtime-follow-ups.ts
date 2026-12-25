@@ -214,6 +214,7 @@ export type {
   SteerFailure,
   SteerMode,
   SteerRequest,
+  SteerRestoredOutcome,
   SteerSnapshot,
   SteerSupersededBy,
   SteerTarget,

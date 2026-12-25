@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
-import type { SteerCommand, SteerSnapshot } from '@adea-ai/types/dev-runtime-follow-ups'
+import type {
+  SteerCommand,
+  SteerRestoredOutcome,
+  SteerSnapshot,
+} from '@adea-ai/types/dev-runtime-follow-ups'
 import { summarizePhaseSamples } from '../../types/src/first-reply-latency'
 import type { DevRuntimeService } from '../src/platform'
 import {
@@ -115,12 +119,13 @@ describe('steer port', () => {
   })
 })
 
-function scripted(reads: SteerSnapshot[], sends: Array<SteerSnapshot | Error>) {
+function scripted(reads: Array<SteerSnapshot | Error>, sends: Array<SteerSnapshot | Error>) {
   const calls: Array<{ method: string; input?: Record<string, unknown> }> = []
   const port: SteerPort = {
     read: async () => {
       calls.push({ method: 'read' })
       const next = reads.length > 1 ? reads.shift()! : reads[0]!
+      if (next instanceof Error) throw next
       return next
     },
     send: async (_identity, input) => {
@@ -208,7 +213,7 @@ describe('steer controller', () => {
       nextTurnOffered: true,
     })
     const { controller, calls } = scripted([snapshot()], [snapshot({ commands: [offered] })])
-    expect(await controller.send('use rg')).toEqual({ kind: 'next_turn_offered', command: offered })
+    expect(await controller.send('use rg')).toEqual({ kind: 'next_turn_offered', text: 'use rg' })
     expect(calls.filter((call) => call.method === 'send')).toHaveLength(1)
   })
 
@@ -241,6 +246,124 @@ describe('steer controller', () => {
     expect(summarizePhaseSamples(samples)).toEqual({
       'steer.submit_to_ack': { samples: 1, p50: 7, p95: 7 },
     })
+  })
+})
+
+const restored = (
+  outcome: Omit<SteerRestoredOutcome, 'commandId'>,
+  commandId = 'id-1'
+): SteerSnapshot =>
+  snapshot({ restored: { highestSequence: 4, outcomes: [{ commandId, ...outcome }] } })
+const lostReply = () => new TypeError('network connection lost')
+
+describe('a host restart, as the client sees it (adea#456)', () => {
+  test('a lost reply answered after the restart is a known delivery', async () => {
+    const { controller, calls } = scripted(
+      [snapshot()],
+      [lostReply(), restored({ state: 'delivered', mode: 'immediate' })]
+    )
+    expect(await controller.send('use rg')).toEqual({ kind: 'sent' })
+    expect(controller.view().rows).toMatchObject([{ text: 'use rg', status: 'Steered' }])
+    expect(calls.filter((call) => call.method === 'send')).toHaveLength(2)
+  })
+
+  test('a hand-off the restart cut short, or an earlier build’s id, is unknown, not unsent', async () => {
+    for (const reply of [
+      restored({ state: 'unknown', mode: 'immediate' }),
+      restored({ state: 'unknown' }),
+      // An older host replays with no outcome at all.
+      snapshot(),
+    ]) {
+      const { controller } = scripted([snapshot()], [lostReply(), reply])
+      expect(await controller.send('use rg')).toEqual({
+        kind: 'unknown',
+        message: 'May not have arrived',
+      })
+    }
+  })
+
+  test('a turn that ended first is still offered as the next one, with this window’s words', async () => {
+    const { controller } = scripted(
+      [snapshot()],
+      [lostReply(), restored({ state: 'failed', failure: 'turn_ended', mode: 'immediate' })]
+    )
+    expect(await controller.send('use rg')).toEqual({ kind: 'next_turn_offered', text: 'use rg' })
+    expect(controller.view().rows[0]).toMatchObject({ text: 'use rg', nextTurnOffered: true })
+  })
+
+  test('a held correction is read until the host is back, then shown lost and never resent', async () => {
+    const held = steerCommand({ commandId: 'id-1', state: 'accepted', mode: 'next_turn' })
+    const { controller, calls } = scripted(
+      [snapshot(), lostReply(), restored({ state: 'lost', mode: 'next_turn' })],
+      [snapshot({ commands: [held] })]
+    )
+    expect(await controller.send('use rg')).toEqual({ kind: 'sent' })
+    await controller.refresh()
+    expect(controller.waiting()).toBe(true)
+    expect(controller.view().rows).toMatchObject([{ status: 'Runs after this turn' }])
+    await controller.refresh()
+    expect(controller.waiting()).toBe(false)
+    expect(controller.view().rows).toEqual([
+      {
+        commandId: 'id-1',
+        text: 'use rg',
+        state: 'lost',
+        status: 'Lost: the host restarted',
+        nextTurnOffered: false,
+      },
+    ])
+    expect(calls.filter((call) => call.method === 'send')).toHaveLength(1)
+  })
+
+  test('no answer at all is unknown, and is read again until the host says', async () => {
+    const { controller, calls } = scripted(
+      [snapshot(), restored({ state: 'delivered', mode: 'immediate' })],
+      [lostReply(), lostReply(), lostReply()]
+    )
+    expect(await controller.send('use rg')).toMatchObject({ kind: 'unknown' })
+    expect(controller.waiting()).toBe(true)
+    expect(controller.view().rows).toMatchObject([{ status: 'May not have arrived' }])
+    await controller.refresh()
+    expect(controller.waiting()).toBe(false)
+    expect(controller.view().rows).toMatchObject([{ text: 'use rg', status: 'Steered' }])
+    expect(calls.filter((call) => call.method === 'send')).toHaveLength(3)
+  })
+
+  test('reading stops when the host says the generation is gone', async () => {
+    const held = steerCommand({ state: 'accepted', mode: 'next_turn' })
+    const gone = new ChatRuntimeError({
+      code: 'stale_generation',
+      retryable: false,
+      message: 'the session moved to another generation',
+    } as never)
+    const { controller } = scripted([snapshot({ commands: [held] }), gone], [])
+    await controller.refresh()
+    expect(controller.waiting()).toBe(true)
+    await controller.refresh()
+    expect(controller.waiting()).toBe(false)
+  })
+
+  test('a new window shows only what needs the person, and sends past the old sequence', async () => {
+    const seen = snapshot({
+      restored: {
+        highestSequence: 6,
+        outcomes: [
+          { commandId: 'legacy', state: 'unknown' },
+          { commandId: 'done', state: 'delivered', mode: 'immediate' },
+          { commandId: 'held', state: 'lost', mode: 'next_turn' },
+        ],
+      },
+    })
+    const { controller, calls } = scripted(
+      [seen],
+      [{ ...seen, commands: [steerCommand({ commandId: 'id-1', sequence: 7 })] }]
+    )
+    await controller.refresh()
+    const rows = controller.view().rows
+    expect(rows).toMatchObject([{ commandId: 'held', status: 'Lost: the host restarted' }])
+    expect(rows[0]!.text).toBeUndefined()
+    await controller.send('again')
+    expect(calls.at(-1)!.input!['sequence']).toBe(7)
   })
 })
 

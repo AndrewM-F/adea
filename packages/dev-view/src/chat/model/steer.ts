@@ -12,7 +12,9 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   decodeSteerSnapshot,
+  STEER_COMMANDS_RETAINED,
   type SteerCommand,
+  type SteerRestoredOutcome,
   type SteerSnapshot,
 } from '@adea-ai/types/dev-runtime-follow-ups'
 
@@ -110,9 +112,15 @@ export function steerOfferText(snapshot: SteerSnapshot | undefined): string {
   }
 }
 
+const UNKNOWN_TEXT = 'May not have arrived'
+
 /** One line for a correction in the transcript; the host's own state, in plain words. */
-export function steerStateText(command: SteerCommand): string {
+export function steerStateText(command: SteerCommand | SteerRestoredOutcome): string {
   switch (command.state) {
+    case 'lost':
+      return 'Lost: the host restarted'
+    case 'unknown':
+      return UNKNOWN_TEXT
     case 'accepted':
       return command.mode === 'next_turn' ? 'Runs after this turn' : 'Steering'
     case 'delivered':
@@ -132,7 +140,7 @@ export function steerStateText(command: SteerCommand): string {
         case 'target_changed':
           return 'The agent or profile changed'
         case 'ambiguous':
-          return 'May not have arrived'
+          return UNKNOWN_TEXT
         default:
           return 'Not taken'
       }
@@ -140,16 +148,72 @@ export function steerStateText(command: SteerCommand): string {
 }
 
 export type SteerOutcome =
-  | Readonly<{ kind: 'sent'; command: SteerCommand }>
-  | Readonly<{ kind: 'next_turn_offered'; command: SteerCommand }>
+  | Readonly<{ kind: 'sent' }>
+  | Readonly<{ kind: 'next_turn_offered'; text: string }>
   | Readonly<{ kind: 'not_sent'; message: string }>
+  /** It may have reached the agent: never described as unsent, never sent again. */
+  | Readonly<{ kind: 'unknown'; message: string }>
+
+/** One correction as the thread draws it. The host keeps no text across a restart. */
+export type SteerRow = Readonly<{
+  commandId: string
+  /** Absent when this window did not send it and the host no longer has the words. */
+  text?: string
+  state: SteerCommand['state'] | SteerRestoredOutcome['state']
+  status: string
+  nextTurnOffered: boolean
+}>
 
 export type SteerControllerView = Readonly<{
   snapshot?: SteerSnapshot
+  rows: readonly SteerRow[]
   pending: boolean
 }>
 
 const RETRIES = 2
+
+/**
+ * What the thread draws: what the host took before a restart, then what it holds now. `sent` is
+ * the text this window sent, by command id. Without it only an outcome that needs the person
+ * (`lost`, `unknown`) is drawn, and not an earlier build's record, which says nothing of its own.
+ */
+function steerRows(
+  snapshot: SteerSnapshot,
+  sent: ReadonlyMap<string, string>,
+  unanswered: ReadonlySet<string>
+): SteerRow[] {
+  const rows: SteerRow[] = []
+  for (const outcome of snapshot.restored?.outcomes ?? []) {
+    const text = sent.get(outcome.commandId)
+    const needsPerson =
+      outcome.mode !== undefined && (outcome.state === 'lost' || outcome.state === 'unknown')
+    if (text === undefined && !needsPerson) continue
+    rows.push({
+      commandId: outcome.commandId,
+      ...(text !== undefined ? { text } : {}),
+      state: outcome.state,
+      status: steerStateText(outcome),
+      nextTurnOffered: text !== undefined && outcome.failure === 'turn_ended',
+    })
+  }
+  for (const command of snapshot.commands)
+    rows.push({
+      commandId: command.commandId,
+      text: command.text,
+      state: command.state,
+      status: steerStateText(command),
+      nextTurnOffered: command.nextTurnOffered === true,
+    })
+  for (const commandId of unanswered)
+    rows.push({
+      commandId,
+      text: sent.get(commandId)!,
+      state: 'unknown',
+      status: UNKNOWN_TEXT,
+      nextTurnOffered: false,
+    })
+  return rows
+}
 
 /**
  * One controller per session generation. `sequence` starts past every command the host already
@@ -163,8 +227,14 @@ export function createSteerController(input: {
 }) {
   const randomId = input.randomId ?? (() => crypto.randomUUID())
   const clock = input.now ?? (() => performance.now())
-  let view: SteerControllerView = { pending: false }
+  let view: SteerControllerView = { rows: [], pending: false }
   let disposed = false
+  /** Text this window sent, by command id, so a restarted host's outcomes keep their words. */
+  const sent = new Map<string, string>()
+  /** Sent, but no answer came: the host has not said yet whether it took them. */
+  const unanswered = new Set<string>()
+  /** A correction's outcome is still to come. Survives failed reads while the host restarts. */
+  let awaiting = false
   let localSequence = 0
   const listeners = new Set<(next: SteerControllerView) => void>()
   const set = (next: SteerControllerView) => {
@@ -175,15 +245,22 @@ export function createSteerController(input: {
   const adopt = (snapshot: SteerSnapshot) => {
     for (const command of snapshot.commands)
       localSequence = Math.max(localSequence, command.sequence + 1)
-    set({ ...view, snapshot })
+    if (snapshot.restored)
+      localSequence = Math.max(localSequence, snapshot.restored.highestSequence + 1)
+    for (const { commandId } of [...snapshot.commands, ...(snapshot.restored?.outcomes ?? [])])
+      unanswered.delete(commandId)
+    awaiting = snapshot.commands.some((command) => command.state === 'accepted')
+    set({ ...view, snapshot, rows: steerRows(snapshot, sent, unanswered) })
   }
   const refresh = async (): Promise<SteerSnapshot | undefined> => {
     try {
       const snapshot = await input.port.read(input.identity)
       adopt(snapshot)
       return snapshot
-    } catch {
-      set({ pending: view.pending })
+    } catch (error) {
+      // The host answered that this session or generation is gone: nothing more will be told.
+      if (error instanceof ChatRuntimeError && !error.retryable) awaiting = false
+      set({ rows: view.rows, pending: view.pending })
       return undefined
     }
   }
@@ -194,8 +271,8 @@ export function createSteerController(input: {
       return () => listeners.delete(listener)
     },
     refresh,
-    /** Whether a held correction still waits for the host, so the surface reads again. */
-    waiting: () => view.snapshot?.commands.some((command) => command.state === 'accepted') ?? false,
+    /** Whether a correction still waits for the host's word, so the surface reads again. */
+    waiting: () => awaiting,
     async send(text: string): Promise<SteerOutcome> {
       // What a steer would do is read fresh, so the mode sent is the one just shown.
       const shown = await refresh()
@@ -211,6 +288,12 @@ export function createSteerController(input: {
         text,
         target: shown.target,
       } as const
+      sent.set(commandId, text)
+      while (sent.size > STEER_COMMANDS_RETAINED) {
+        const oldest = sent.keys().next().value!
+        sent.delete(oldest)
+        unanswered.delete(oldest)
+      }
       set({ ...view, pending: true })
       const started = clock()
       let lastError: unknown
@@ -220,12 +303,13 @@ export function createSteerController(input: {
             const snapshot = await input.port.send(input.identity, request)
             recordSteerAck({ startMs: started, endMs: clock() })
             adopt(snapshot)
-            const command = snapshot.commands.find((entry) => entry.commandId === commandId)
-            if (!command) return { kind: 'not_sent', message: 'Steer was not recorded.' }
-            if (command.nextTurnOffered) return { kind: 'next_turn_offered', command }
-            if (command.state === 'failed' || command.state === 'superseded')
-              return { kind: 'not_sent', message: steerStateText(command) }
-            return { kind: 'sent', command }
+            const row = view.rows.find((entry) => entry.commandId === commandId)
+            // An older host replays a command from before its restart without its outcome.
+            if (!row) return { kind: 'unknown', message: UNKNOWN_TEXT }
+            if (row.nextTurnOffered) return { kind: 'next_turn_offered', text }
+            if (row.status === UNKNOWN_TEXT) return { kind: 'unknown', message: row.status }
+            if (row.state === 'accepted' || row.state === 'delivered') return { kind: 'sent' }
+            return { kind: 'not_sent', message: row.status }
           } catch (error) {
             lastError = error
             // A lost reply (transport error, or a retryable refusal) is resent with the same id
@@ -236,10 +320,13 @@ export function createSteerController(input: {
       } finally {
         set({ ...view, pending: false })
       }
-      return {
-        kind: 'not_sent',
-        message: lastError instanceof Error ? lastError.message : 'Steer could not be sent.',
-      }
+      if (lastError instanceof ChatRuntimeError)
+        return { kind: 'not_sent', message: lastError.message }
+      // No answer at all: the host may have taken it. It is read again until the host says.
+      unanswered.add(commandId)
+      awaiting = true
+      set({ ...view, rows: steerRows(view.snapshot ?? shown, sent, unanswered) })
+      return { kind: 'unknown', message: UNKNOWN_TEXT }
     },
     dispose() {
       disposed = true
