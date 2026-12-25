@@ -100,12 +100,8 @@ test('Agent view keeps its DOM across a trip to the library and ignores shortcut
 
   // Shown, the shortcut marks everything read. Its request is the only one: had the hidden view
   // acted, its request would have been sent first.
-  const sent = page.waitForRequest(
-    (request) => request.method() === 'POST' && request.url().includes('/read-state')
-  )
   await page.keyboard.press('ControlOrMeta+Shift+A')
-  await sent
-  expect(markAllRead).toHaveLength(1)
+  await expect.poll(() => markAllRead.length).toBe(1)
 })
 
 test('a failed re-read after a dropped connection keeps the open workspace', async ({

@@ -11,6 +11,8 @@ const json = (body: unknown) => ({ contentType: 'application/json', json: body }
 async function mockAccount(page: Page) {
   await page.route('**/api/workspaces', (route) => route.fulfill(json([])))
   await page.route('**/api/auth/get-session', (route) => route.fulfill(json(null)))
+  // The app keeps Home's document for offline use; the e2e Worker has no sign-in to serve it with.
+  await page.route('**/home', (route) => route.fulfill({ contentType: 'text/html', body: '' }))
 }
 
 /** The bridge as the app injects it: the plugins' method lists and the native side's answers. */

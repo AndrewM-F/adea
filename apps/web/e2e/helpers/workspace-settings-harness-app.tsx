@@ -314,13 +314,17 @@ function Harness() {
   const hostedCalls = new Proxy(
     {},
     {
-      get: (_target, method) => () => {
-        const root = document.querySelector('#harness-root')!
-        root.setAttribute(
-          'data-hosted-calls',
-          `${root.getAttribute('data-hosted-calls') ?? ''}${String(method)};`
-        )
-        return Promise.reject(new Error('Hosted call from a device-only workspace'))
+      get: (_target, method) => {
+        // Solid asks every value it is given whether it is a promise or an iterable; it is neither.
+        if (typeof method === 'symbol' || method === 'then') return undefined
+        return () => {
+          const root = document.querySelector('#harness-root')!
+          root.setAttribute(
+            'data-hosted-calls',
+            `${root.getAttribute('data-hosted-calls') ?? ''}${String(method)};`
+          )
+          return Promise.reject(new Error('Hosted call from a device-only workspace'))
+        }
       },
     }
   ) as unknown as AgentHqApiClient

@@ -27,6 +27,9 @@ test('production WorkspaceNavigation reports its resolved Dev selection and clea
 
   const report = () => page.evaluate(() => window.workspaceNavigationPresentationHarness.report())
   const calls = async () => (await report()).calls
+  // The open conversation is told apart in its own call, so its notifications stay quiet.
+  const lastSession = async () =>
+    (await calls()).findLast((call) => call.command !== 'desktop_conversation_presentation')
   // The fixture's "Runtime contracts" session runs in Example project's
   // checkout, so selecting that leaf selects it.
   const runtimeSession = page.getByRole('treeitem', {
@@ -57,24 +60,21 @@ test('production WorkspaceNavigation reports its resolved Dev selection and clea
   await expect(sheet).toHaveCount(0)
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
   await expect
-    .poll(async () => (await calls()).at(-1))
+    .poll(lastSession)
     .toEqual({ command: 'desktop_chat_presentation', sessionId: 'fixture-shell' })
 
   await runtimeSession.click()
   await expect
-    .poll(async () => (await calls()).at(-1))
+    .poll(lastSession)
     .toEqual({ command: 'desktop_chat_presentation', sessionId: 'fixture-runtime' })
 
   await page.evaluate(() => window.workspaceNavigationPresentationHarness.showAgent())
-  await expect
-    .poll(async () => (await calls()).at(-1))
-    .toEqual({ command: 'desktop_chat_presentation', sessionId: null })
+  await expect.poll(lastSession).toEqual({ command: 'desktop_chat_presentation', sessionId: null })
 
   // The only other bridge traffic is the reads of the default editor and terminal at mount, which the
   // worktree menu's "Open in <editor>" and "Open in <terminal>" need; they carry no session.
-  const recorded = (await calls()).filter(
-    (call) => call.command !== 'default_editor_get' && call.command !== 'default_terminal_get'
-  )
+  const others = ['default_editor_get', 'default_terminal_get', 'desktop_conversation_presentation']
+  const recorded = (await calls()).filter((call) => !others.includes(call.command))
   expect(recorded.every((call) => call.command === 'desktop_chat_presentation')).toBe(true)
   expect(
     recorded.every((call) => Object.keys(call).toSorted().join(',') === 'command,sessionId')

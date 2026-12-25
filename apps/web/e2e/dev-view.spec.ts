@@ -289,7 +289,7 @@ for (const width of [320, 768, 1280, 1920]) {
   })
 }
 
-test('Dev mobile sidebar closes after leaf selection and restores the global opener', async ({
+test('Dev mobile sidebar closes after leaf selection and gives the keys to the session', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
@@ -317,11 +317,12 @@ test('Dev mobile sidebar closes after leaf selection and restores the global ope
   await expect(sheet.getByRole('button', { name: 'Close', exact: true })).toHaveCount(1)
 
   // Selecting another project's checkout opens its session, closes the
-  // mobile sheet and returns focus to the global opener.
+  // mobile sheet and moves focus to the session's pane.
+  const pane = page.locator('[data-pane-id]:focus-within')
   await devLeaf(sidebar, 'feature/runtime').click()
   await expect(sidebar).not.toBeVisible()
   await expect(rail).toBeVisible()
-  await expect(opener).toBeFocused()
+  await expect(pane).toHaveCount(1)
 
   // Collapsing and expanding a project is disclosure only: the sheet stays.
   await opener.press('Enter')
@@ -338,7 +339,7 @@ test('Dev mobile sidebar closes after leaf selection and restores the global ope
   await devLeaf(sidebar, 'feature/example').click()
   await expect(sidebar).not.toBeVisible()
   await expect(rail).toBeVisible()
-  await expect(opener).toBeFocused()
+  await expect(pane).toHaveCount(1)
 })
 
 test('the developer utilities sit beside Dev only; Agent and Virtual show Tasks there', async ({

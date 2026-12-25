@@ -1332,7 +1332,9 @@ function RuntimeConnectionsContent(props: {
     () => props.node.id,
     cursor
   )
-  const received = () => (connections.isFetching ? undefined : settledData(connections))
+  // A failed read says nothing about now, so what an earlier one said is not shown as current.
+  const received = () =>
+    connections.isFetching || connections.isError ? undefined : settledData(connections)
   const page = () => {
     const result = received()
     return result?.node.id === props.node.id &&

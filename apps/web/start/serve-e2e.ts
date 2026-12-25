@@ -40,6 +40,13 @@ const child = spawn(
     '--show-interactive-dev-session=false',
     '--log-level',
     'warn',
+    // Made up for this Worker, so a page can tell that a visitor is signed out: without them the
+    // session cannot be read, which the app shows as an outage. No account exists behind them, and
+    // a visitor without a cookie never reaches the database.
+    '--var',
+    'AUTH_SECRET:browser-suite-made-up-secret-0123456789',
+    '--var',
+    'AUTH_DATABASE_URL:postgresql://auth_fixture:auth_fixture@127.0.0.1:55432/adea?sslmode=disable',
   ],
   { cwd: web, stdio: 'inherit', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } }
 )

@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 /**
  * Plugins › Skills: the Plugins / Skills switch, the Discover and Installed tabs, the scope
@@ -80,8 +80,11 @@ export class Skills {
 
   /** Switches the dialog to Skills, which opens on Discover. */
   async show(): Promise<void> {
-    await this.tab.click()
-    await this.discover.waitFor()
+    // With no plugin to offer, the dialog opens on Skills and its switch leaves once that is known.
+    await expect(async () => {
+      if (!(await this.views.isVisible())) await this.tab.click({ timeout: 1000 })
+      await expect(this.discover).toBeVisible({ timeout: 1000 })
+    }).toPass({ timeout: 30_000 })
   }
 
   /** Switches the dialog to Skills and opens the Installed tab. */
