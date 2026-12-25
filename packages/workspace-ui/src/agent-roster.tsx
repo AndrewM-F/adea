@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import type {
   ApiAgentModelProfile,
   ApiExternalAgentLink,
@@ -73,7 +74,12 @@ import {
   CardTitle,
 } from '@adea-ai/ui/components/ui/card'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { createNoticeToast, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
+import {
+  createNoticeToast,
+  dismissNotice,
+  notifyError,
+  notifySuccess,
+} from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -111,6 +117,8 @@ export type AgentCustomizationInput = Readonly<{
 
 type Props = Readonly<{
   agents: readonly AgentSummary[]
+  /** The first read of the Agents is still running, so an empty list says nothing yet. */
+  loading?: boolean
   busy: boolean
   onCreate: (
     input: Readonly<{
@@ -120,13 +128,23 @@ type Props = Readonly<{
       roleSummary?: string
       /** The named model profile picked for it (#437); absent runs with the default. */
       modelProfileId?: string
+      /** The same for every retry of one unchanged form, so a lost answer never makes two. */
+      idempotencyKey: string
     }>
   ) => Promise<void>
   onArchive: (agentId: string) => Promise<void>
   onMessage: (agentId: string) => Promise<void>
   /** Start a distinct topic with this Agent; the server commits one conversation per call. */
   onNewConversation: (agentId: string, topic: NewConversationRequest) => Promise<void>
-  onUpdate: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
+  /**
+   * Answers the Agent's revision after the save, where it is known. A save can take several steps;
+   * `onSaved` hands back the Agent after each, which stands even when a later step fails.
+   */
+  onUpdate: (
+    agent: AgentSummary,
+    input: AgentCustomizationInput,
+    onSaved?: (agent: AgentSummary) => void
+  ) => Promise<number | void>
   projects: readonly ProjectSummary[]
   /** The saved facts of an Agent that keeps memory; left out where none is kept. */
   memory?: AgentMemoryService
@@ -316,7 +334,8 @@ function AgentRosterCard(props: {
   const [starting, setStarting] = createSignal(false)
   const [startError, setStartError] = createSignal<string | null>(null)
   createNoticeToast(startError, { key: 'agent-start-conversation-error' })
-  let pendingRequestId: string | undefined
+  // One request per topic asked for: a retry of the same title reuses it, another title never does.
+  let pending: NewConversationRequest | undefined
   const role = () => agent().roleSummary ?? 'No role summary yet.'
   const draft = () => agent().lifecycleState === 'draft'
   return (
@@ -442,14 +461,16 @@ function AgentRosterCard(props: {
             class="flex min-w-0 flex-1 flex-col gap-2"
             onSubmit={async (event) => {
               event.preventDefault()
+              if (!filled(event.currentTarget, 'topic')) return
               const title = String(new FormData(event.currentTarget).get('topic') ?? '').trim()
               if (!title || starting()) return
               setStarting(true)
               setStartError(null)
               try {
-                pendingRequestId ??= createClientRequestId()
-                await props.onNewConversation(agent(), { requestId: pendingRequestId, title })
-                pendingRequestId = undefined
+                if (pending?.title !== title)
+                  pending = { requestId: createClientRequestId(), title }
+                await props.onNewConversation(agent(), pending)
+                pending = undefined
                 setNaming(false)
               } catch {
                 setStartError('The conversation could not be started. Try again.')
@@ -501,6 +522,19 @@ export function AgentRoster(props: Props) {
   // Keep the opening revision through refetches; a concurrent edit must conflict.
   const [editingAgent, setEditingAgent] = createSignal<AgentSummary | null>(null)
   const [error, setError] = createSignal<string | null>(null)
+  // Which opening of each dialog is on screen. A save, archive or create can answer after its
+  // dialog was closed, or another one opened: it then changes neither what is open nor its error.
+  let customizeOpening = 0
+  let createOpening = 0
+  let pendingCreate: Readonly<{ details: string; key: string }> | undefined
+  const closeCustomize = () => {
+    customizeOpening++
+    setEditingAgent(null)
+  }
+  const closeCreate = () => {
+    createOpening++
+    setCreating(false)
+  }
   // Keyed by agent id: an agents refetch updates cards in place instead of
   // remounting the grid on every new object identity.
   // ADEA's own agents always come first; agents that live with a provider follow them.
@@ -559,6 +593,7 @@ export function AgentRoster(props: Props) {
       ? {
           service: props.modelProfiles,
           list: modelProfileList(),
+          onRefused: readModelProfiles,
           onSaved: (profiles: readonly ApiAgentModelProfile[], savedId: string | null) => {
             modelProfileRead++
             setModelProfileList({ profiles, state: 'ready' })
@@ -571,7 +606,8 @@ export function AgentRoster(props: Props) {
   const agentRows = keyedRows(
     () => orderedAgents(),
     (agent) => agent.id,
-    (previous, next) => previous.updatedAt === next.updatedAt
+    // Not by updatedAt: a deleted named profile and a profile check change an Agent without it.
+    (previous, next) => previous === next
   )
   const renderAgent = (agent: Accessor<AgentSummary>) => (
     <AgentRosterCard
@@ -581,6 +617,7 @@ export function AgentRoster(props: Props) {
       onCustomize={(current) => {
         setError(null)
         readModelProfiles()
+        customizeOpening++
         setEditingAgent(current)
       }}
     />
@@ -603,6 +640,7 @@ export function AgentRoster(props: Props) {
             onClick={() => {
               setError(null)
               readModelProfiles()
+              createOpening++
               setCreating(true)
             }}
           >
@@ -645,14 +683,23 @@ export function AgentRoster(props: Props) {
         error={error()}
         profiles={agentProfileOptions(undefined, profileList())}
         manage={profileManager()}
-        onCancel={() => setCreating(false)}
+        onCancel={closeCreate}
         onSubmit={async (input) => {
+          const opening = createOpening
           setError(null)
           try {
-            await props.onCreate(input)
-            setCreating(false)
+            const details = JSON.stringify(input)
+            if (pendingCreate?.details !== details)
+              pendingCreate = { details, key: createClientRequestId() }
+            await props.onCreate({ ...input, idempotencyKey: pendingCreate.key })
+            if (pendingCreate?.details === details) pendingCreate = undefined
+            if (opening === createOpening) closeCreate()
           } catch (cause) {
-            setError(agentProfileActionNotice(cause))
+            if (opening === createOpening) setError(agentProfileActionNotice(cause))
+            else
+              notifyError(`${input.name.trim()} wasn’t created. Try again.`, {
+                key: 'agent-create-error',
+              })
           }
         }}
       />
@@ -665,29 +712,41 @@ export function AgentRoster(props: Props) {
             profiles={agentProfileOptions(agent.profile, profileList(), agent.modelProfileId)}
             manage={profileManager()}
             onArchive={async (target) => {
+              const opening = customizeOpening
               setError(null)
               try {
                 await props.onArchive(target.id)
-                setEditingAgent(null)
+                if (opening === customizeOpening) closeCustomize()
               } catch {
-                setError('Agent could not be archived. Resolve linked constraints and retry.')
+                if (opening === customizeOpening)
+                  setError('Agent could not be archived. Resolve linked constraints and retry.')
+                else
+                  notifyError(`${target.name} wasn’t archived. Open it and try again.`, {
+                    key: 'agent-customize-error',
+                  })
               }
             }}
-            onCancel={() => setEditingAgent(null)}
-            onSubmit={async (target, input) => {
+            onCancel={closeCustomize}
+            onSubmit={async (target, input, onSaved) => {
+              const opening = customizeOpening
               setError(null)
               try {
-                await props.onUpdate(target, input)
-                setEditingAgent(null)
+                await props.onUpdate(target, input, onSaved)
+                if (opening === customizeOpening) closeCustomize()
               } catch (cause) {
-                setError(agentProfileActionNotice(cause))
+                if (opening === customizeOpening) setError(agentProfileActionNotice(cause))
+                else
+                  notifyError(`${target.name} wasn’t saved. Open it and try again.`, {
+                    key: 'agent-customize-error',
+                  })
               }
             }}
+            onSave={props.onUpdate}
             projects={props.projects}
             memory={props.memory}
             setup={setup()}
-            onEnabled={() => {
-              setEditingAgent(null)
+            onEnabled={(enabled) => {
+              if (untrack(editingAgent) === enabled) closeCustomize()
               props.onSetupChanged?.()
             }}
             {...(props.notifications ? { notifications: props.notifications } : {})}
@@ -712,13 +771,30 @@ export function AgentRoster(props: Props) {
         </For>
       </div>
       <Show when={!props.agents.length}>
-        <WorkspaceEmpty
-          title="No Agents yet"
-          detail="Create an agent, then start a conversation with it."
-        />
+        <Show
+          when={!props.loading}
+          fallback={<LoadingSkeleton label="Loading agents" shape="cards" />}
+        >
+          <WorkspaceEmpty
+            title="No Agents yet"
+            detail="Create an agent, then start a conversation with it."
+          />
+        </Show>
       </Show>
     </section>
   )
+}
+
+/**
+ * Whether a form's required field holds more than spaces, which `required` accepts and the server
+ * refuses. One that does not is emptied, so the browser says the field is required.
+ */
+function filled(form: HTMLFormElement, name: 'name' | 'topic'): boolean {
+  const field = form.querySelector<HTMLInputElement>(`input[name="${name}"]`)
+  if (!field || field.value.trim()) return true
+  field.value = ''
+  form.reportValidity()
+  return false
 }
 
 function AgentCustomizationForm(props: {
@@ -729,11 +805,17 @@ function AgentCustomizationForm(props: {
   manage?: ModelProfileManager
   onArchive: (agent: AgentSummary) => Promise<void>
   onCancel: () => void
-  onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
+  onSubmit: (
+    agent: AgentSummary,
+    input: AgentCustomizationInput,
+    onSaved: (agent: AgentSummary) => void
+  ) => Promise<void>
+  /** Saves without closing, for a change that comes before another step. */
+  onSave: Props['onUpdate']
   projects: readonly ProjectSummary[]
   memory?: AgentMemoryService
   setup?: AgentSetupService
-  onEnabled?: () => void
+  onEnabled?: (agent: AgentSummary) => void
   notifications?: WorkspaceSettingsProvider
   profile?: AgentProfileService
   rules?: OctyRulesService
@@ -745,15 +827,42 @@ function AgentCustomizationForm(props: {
   const [enabling, setEnabling] = createSignal(false)
   // A plain flag, not the signal: a second press in the same turn must see the first one.
   let enablingNow = false
-  const enable = async () => {
+  // The Agent as last saved from this dialog, even by a save that then failed: a retry goes on
+  // from there.
+  let saved = untrack(() => props.agent)
+  const keepSaved = (agent: AgentSummary) => void (saved = agent)
+  const enable = async (form: HTMLFormElement) => {
     const service = props.setup?.importing
-    if (!service || enablingNow) return
+    if (!service || enablingNow || !form.reportValidity()) return
+    const input = submitted(form)
+    if (!input) return
     enablingNow = true
     setEnabling(true)
+    const agent = props.agent
     try {
-      await service.enable(props.agent)
-      notifySuccess(`${props.agent.name} is on`, { key: 'agent-setup-enable' })
-      props.onEnabled?.()
+      const revision = (await props.onSave(saved, input, keepSaved)) ?? saved.revision
+      saved = {
+        ...saved,
+        name: input.name.trim(),
+        roleSummary: input.roleSummary ?? undefined,
+        characterRef: input.characterRef ?? undefined,
+        projectId: input.projectId ?? undefined,
+        ...(input.modelProfileId !== undefined
+          ? { modelProfileId: input.modelProfileId ?? undefined }
+          : {}),
+        profile: { ...saved.profile, id: input.profileId, version: input.profileVersion },
+        revision,
+      } as AgentSummary
+    } catch (cause) {
+      notifyError(agentProfileActionNotice(cause), { key: 'agent-setup-enable' })
+      enablingNow = false
+      setEnabling(false)
+      return
+    }
+    try {
+      await service.enable(saved)
+      notifySuccess(`${agent.name} is on`, { key: 'agent-setup-enable' })
+      props.onEnabled?.(agent)
     } catch {
       notifyError('Couldn’t enable this agent. Try again.', {
         key: 'agent-setup-enable',
@@ -763,6 +872,9 @@ function AgentCustomizationForm(props: {
       setEnabling(false)
     }
   }
+  // Profile, Memory and Rules save on their own. Saving the Agent closes the dialog, so it waits
+  // while one of them holds something typed and not saved.
+  const unsaved = new Map<string, () => boolean>()
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
   // the native options, keeps the user's choice instead of resetting the select.
   const [projectId, setProjectId] = createSignal(untrack(() => props.agent.projectId ?? ''))
@@ -786,6 +898,41 @@ function AgentCustomizationForm(props: {
       if (request === imageRequest) setImageFailed(true)
     }
   }
+  /** What the form holds, or nothing while something in it blocks the save. */
+  const submitted = (element: HTMLFormElement): AgentCustomizationInput | undefined => {
+    if (!filled(element, 'name')) return
+    const left = [...unsaved].find(([, check]) => check())
+    if (left) {
+      notifyError(`Save or discard your changes in ${left[0]} first.`, {
+        key: 'agent-customize-error',
+      })
+      return
+    }
+    dismissNotice('agent-customize-error')
+    const form = new FormData(element)
+    const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
+    // A choice the catalog no longer offers is never swapped for another profile: the
+    // select says so and nothing is saved until a current profile is chosen.
+    if (!chosen) return
+    // Named model profiles leave the runtime pin intact. The Octy option may clear that
+    // model override (null) and still switch away from a non-device runtime pin.
+    const keep =
+      typeof chosen.modelProfileId === 'string' ||
+      chosen.value === selectedAgentProfileOption(props.profiles, saved.profile).value
+    const picked = image()
+    if (picked !== null && !setAgentAvatar(props.agent.id, picked))
+      notifyError('Couldn’t keep the image change on this device.', { key: 'agent-image-error' })
+    return {
+      avatarRef: props.agent.avatarRef ?? null,
+      characterRef: String(form.get('characterRef') ?? '').trim() || null,
+      name: String(form.get('name') ?? ''),
+      profileId: keep ? saved.profile.id : chosen.profileId,
+      profileVersion: keep ? saved.profile.version : chosen.profileVersion,
+      roleSummary: String(form.get('roleSummary') ?? '').trim() || null,
+      projectId: String(form.get('projectId') ?? '').trim() || null,
+      ...(chosen.modelProfileId !== undefined ? { modelProfileId: chosen.modelProfileId } : {}),
+    }
+  }
   return (
     <ModalDialog
       open
@@ -797,30 +944,8 @@ function AgentCustomizationForm(props: {
         class="conventional-agent-customization flex min-w-0 flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
-          // A choice the catalog no longer offers is never swapped for another profile: the
-          // select says so and nothing is saved until a current profile is chosen.
-          if (!chosen) return
-          // Named model profiles leave the runtime pin intact. The Octy option may clear that
-          // model override (null) and still switch away from a non-device runtime pin.
-          const keep =
-            typeof chosen.modelProfileId === 'string' ||
-            chosen.value === selectedAgentProfileOption(props.profiles, props.agent.profile).value
-          const picked = image()
-          if (picked !== null) setAgentAvatar(props.agent.id, picked)
-          void props.onSubmit(props.agent, {
-            avatarRef: props.agent.avatarRef ?? null,
-            characterRef: String(form.get('characterRef') ?? '').trim() || null,
-            name: String(form.get('name') ?? ''),
-            profileId: keep ? props.agent.profile.id : chosen.profileId,
-            profileVersion: keep ? props.agent.profile.version : chosen.profileVersion,
-            roleSummary: String(form.get('roleSummary') ?? '').trim() || null,
-            projectId: String(form.get('projectId') ?? '').trim() || null,
-            ...(chosen.modelProfileId !== undefined
-              ? { modelProfileId: chosen.modelProfileId }
-              : {}),
-          })
+          const input = submitted(event.currentTarget)
+          if (input) void props.onSubmit(saved, input, keepSaved)
         }}
       >
         <div class="flex flex-wrap items-center gap-3" data-slot="agent-image-setting">
@@ -907,7 +1032,13 @@ function AgentCustomizationForm(props: {
         {/* Sections in the canvas order: Profile, Skills, Rules, Memory, Notifications, Channels;
             Export setup is the footer's. */}
         <Show when={props.agent.profileSettings && props.profile}>
-          {(profile) => <AgentProfileSection agent={props.agent} service={profile()} />}
+          {(profile) => (
+            <AgentProfileSection
+              agent={props.agent}
+              service={profile()}
+              onUnsaved={(check) => void unsaved.set('Profile', check)}
+            />
+          )}
         </Show>
         {/* Rules apply to the turns this machine's Pi host runs: the Octy lead profile's. */}
         <Show
@@ -918,10 +1049,22 @@ function AgentCustomizationForm(props: {
             }) && props.rules
           }
         >
-          {(rules) => <AgentRulesSection agent={props.agent} service={rules()} />}
+          {(rules) => (
+            <AgentRulesSection
+              agent={props.agent}
+              service={rules()}
+              onUnsaved={(check) => void unsaved.set('Rules', check)}
+            />
+          )}
         </Show>
         <Show when={props.agent.keepsMemory && props.memory}>
-          {(memory) => <AgentMemorySection agent={props.agent} service={memory()} />}
+          {(memory) => (
+            <AgentMemorySection
+              agent={props.agent}
+              service={memory()}
+              onUnsaved={(check) => void unsaved.set('Memory', check)}
+            />
+          )}
         </Show>
         <Show when={!props.agent.external && props.notifications}>
           {(settings) => <AgentNotificationsSection agent={props.agent} settings={settings()} />}
@@ -931,7 +1074,14 @@ function AgentCustomizationForm(props: {
         </Show>
         <div class="flex flex-wrap items-center gap-3">
           <Show when={draft() && props.setup?.importing}>
-            <Button type="button" disabled={props.busy || enabling()} onClick={() => void enable()}>
+            <Button
+              type="button"
+              disabled={props.busy || enabling()}
+              onClick={(event) => {
+                const form = event.currentTarget.form
+                if (form) void enable(form)
+              }}
+            >
               <Show when={enabling()}>
                 <Spinner size="inline" label={false} />
               </Show>
@@ -950,39 +1100,42 @@ function AgentCustomizationForm(props: {
               Export setup
             </Button>
           </Show>
-          <AlertDialog>
-            <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
-              {draft() ? 'Discard draft' : 'Archive Agent'}
-            </AlertDialogTrigger>
-            <AlertDialogContent class="grid-cols-1">
-              <AlertDialogHeader class="min-w-0">
-                <AlertDialogTitle>
-                  <span class="block truncate" title={props.agent.name}>
-                    {draft() ? `Discard ${props.agent.name}` : `Archive ${props.agent.name}`}
-                  </span>
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  {draft()
-                    ? 'Discard this draft? Nothing else changes, including the agent it came from.'
-                    : 'Archive this Agent? Durable conversations and history remain linked to its stable identity.'}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel as={Button} type="button" variant="outline">
-                  Cancel
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  as={Button}
-                  type="button"
-                  variant="destructive"
-                  disabled={props.busy}
-                  onClick={() => void props.onArchive(props.agent)}
-                >
-                  {draft() ? 'Discard draft' : 'Confirm archive'}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          {/* The workspace always keeps its lead: the server refuses to archive it. */}
+          <Show when={!props.agent.isWorkspaceLead}>
+            <AlertDialog>
+              <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
+                {draft() ? 'Discard draft' : 'Archive Agent'}
+              </AlertDialogTrigger>
+              <AlertDialogContent class="grid-cols-1">
+                <AlertDialogHeader class="min-w-0">
+                  <AlertDialogTitle>
+                    <span class="block truncate" title={props.agent.name}>
+                      {draft() ? `Discard ${props.agent.name}` : `Archive ${props.agent.name}`}
+                    </span>
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {draft()
+                      ? 'Discard this draft? Nothing else changes, including the agent it came from.'
+                      : 'Archive this Agent? Durable conversations and history remain linked to its stable identity.'}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel as={Button} type="button" variant="outline">
+                    Cancel
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    as={Button}
+                    type="button"
+                    variant="destructive"
+                    disabled={props.busy}
+                    onClick={() => void props.onArchive(props.agent)}
+                  >
+                    {draft() ? 'Discard draft' : 'Confirm archive'}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </Show>
         </div>
       </form>
       <Show when={exporting() && props.setup}>
@@ -1007,7 +1160,7 @@ function AgentCreateDialog(props: {
   profiles: readonly AgentProfileOption[]
   manage?: ModelProfileManager
   onCancel: () => void
-  onSubmit: Props['onCreate']
+  onSubmit: (input: Omit<Parameters<Props['onCreate']>[0], 'idempotencyKey'>) => Promise<void>
 }) {
   const formId = 'agent-create-form'
   createNoticeToast(() => props.open && props.error, { key: 'agent-create-error' })
@@ -1037,6 +1190,7 @@ function AgentCreateDialog(props: {
         class="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault()
+          if (!filled(event.currentTarget, 'name')) return
           const form = new FormData(event.currentTarget)
           const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
           // A profile that disappeared after it was chosen blocks the create; see the select.
@@ -1075,6 +1229,8 @@ function AgentCreateDialog(props: {
 type ModelProfileManager = Readonly<{
   service: AgentModelProfilesService
   list: ModelProfileList
+  /** Reads the list again, so a profile changed elsewhere opens as it is now. */
+  onRefused: () => void
   onSaved: (profiles: readonly ApiAgentModelProfile[], savedId: string | null) => void
 }>
 
@@ -1094,6 +1250,12 @@ function AgentProfileSelect(props: {
   const [selected, setSelected] = createSignal<AgentProfileOption>(untrack(() => props.selected))
   // The named profile being edited, or `new`; the dialog picks what it saved.
   const [dialog, setDialog] = createSignal<'new' | ApiAgentModelProfile>()
+  // Which opening of the dialog is on screen: a save can answer after it was closed.
+  let dialogOpening = 0
+  const openDialog = (next: 'new' | ApiAgentModelProfile | undefined) => {
+    dialogOpening++
+    setDialog(next)
+  }
   const [pendingPick, setPendingPick] = createSignal<string | null>()
   // A profile saved in the dialog is picked once the refreshed list offers it; a deleted one
   // falls back to the default.
@@ -1175,31 +1337,41 @@ function AgentProfileSelect(props: {
       <Show when={props.manage}>
         {(manage) => (
           <div class="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="ghost" size="xs" onClick={() => setDialog('new')}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => openDialog('new')}>
               <Plus aria-hidden="true" />
               New profile
             </Button>
             <Show when={editable()}>
-              <Button type="button" variant="ghost" size="xs" onClick={() => setDialog(editable())}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => openDialog(editable())}
+              >
                 <Pencil aria-hidden="true" />
                 Edit profile
               </Button>
             </Show>
             <Show when={dialog()}>
-              {(open) => (
-                <Loading fallback={null}>
-                  <AgentModelProfileDialog
-                    service={manage().service}
-                    {...(open() === 'new' ? {} : { profile: open() as ApiAgentModelProfile })}
-                    onClose={() => setDialog(undefined)}
-                    onSaved={(profiles, savedId) => {
-                      manage().onSaved(profiles, savedId)
-                      setPendingPick(savedId)
-                      setDialog(undefined)
-                    }}
-                  />
-                </Loading>
-              )}
+              {(open) => {
+                const opening = dialogOpening
+                return (
+                  <Loading fallback={null}>
+                    <AgentModelProfileDialog
+                      service={manage().service}
+                      {...(open() === 'new' ? {} : { profile: open() as ApiAgentModelProfile })}
+                      onClose={() => openDialog(undefined)}
+                      onRefused={manage().onRefused}
+                      onSaved={(profiles, savedId) => {
+                        manage().onSaved(profiles, savedId)
+                        if (opening !== dialogOpening) return
+                        setPendingPick(savedId)
+                        openDialog(undefined)
+                      }}
+                    />
+                  </Loading>
+                )
+              }}
             </Show>
           </div>
         )}

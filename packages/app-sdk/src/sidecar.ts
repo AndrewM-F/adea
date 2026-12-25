@@ -16,7 +16,7 @@
  * returns (for the ready line) starts a small relay, `relayStdioLaunch`, that only carries bytes.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -239,10 +239,15 @@ export async function serveStdioLaunches(
   const script = process.argv[1]
   if (!script) throw new AppSidecarError('the sidecar script is unknown')
   const context = sidecarContext()
+  // The harness starts the relay in its project's folder: an empty config keeps that folder's
+  // bunfig.toml and .env out of it.
+  const config = join(dir, 'bunfig.toml')
+  writeFileSync(config, '')
+  const relay = ['--no-install', '--no-env-file', `--config=${config}`, script, 'launch']
   return Object.freeze({
     stdio: Object.freeze({
       command: process.execPath,
-      args: Object.freeze([...(options.args ?? ['--no-install', script, 'launch'])]),
+      args: Object.freeze([...(options.args ?? relay)]),
       env: Object.freeze({
         ...options.env,
         ADEA_APP_ID: context.id,

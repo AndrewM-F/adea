@@ -108,11 +108,13 @@ export function seedPiInventory(input: {
   scope: Readonly<{ accountId: string; workspaceId: string; runtimeNodeId: string }>
   installationId: string
   executable: string
+  /** Another family to record the same stub under. */
+  family?: string
 }): void {
   const entry = {
     id: input.installationId,
     scope: input.scope,
-    family: 'pi',
+    family: input.family ?? 'pi',
     displayName: 'Pi',
     driverId: 'local-executable',
     driverVersion: '1',

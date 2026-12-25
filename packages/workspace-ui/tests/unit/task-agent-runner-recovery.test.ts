@@ -683,24 +683,21 @@ describe('no run without the person, and no message twice', () => {
 
   test('a check left by another machine is not asked about again after Not now', async () => {
     const service = adea([makeTask({ id: 't1', agentId: LEAD, lifecycleState: 'in_progress' })])
+    const followUp = {
+      id: 'f1',
+      title: 'x',
+      dueAt: iso(START),
+      state: 'fired' as const,
+      author: 'person' as const,
+      createdAt: iso(START),
+      firedAt: iso(START),
+      intentId: 'i1',
+    }
     await service.client.createMessage('w', 'c-t1', {
       idempotencyKey: 'task-follow-up:f1',
-      bodyText: 'Check',
+      bodyText: followUpPrompt(service.task('t1'), followUp),
     })
-    service.edit('t1', {
-      followUps: [
-        {
-          id: 'f1',
-          title: 'x',
-          dueAt: iso(START),
-          state: 'fired',
-          author: 'person',
-          createdAt: iso(START),
-          firedAt: iso(START),
-          intentId: 'i1',
-        },
-      ],
-    })
+    service.edit('t1', { followUps: [followUp] })
     service.pass(2 * MINUTE)
     const asked: string[] = []
     const window = openWindow(service, {
@@ -1150,4 +1147,134 @@ describe('a claimed run whose preparation ran out, while Octy is paused', () => 
       expect(service.starts).toEqual(author === 'person' ? ['i2'] : [])
     }
   )
+})
+
+const leftCheck = (author: 'person' | 'agent') =>
+  adea([
+    makeTask({
+      id: 't1',
+      agentId: LEAD,
+      lifecycleState: 'in_progress',
+      updatedAt: iso(START),
+      followUps: [
+        {
+          id: 'f1',
+          title: 'Look again',
+          dueAt: iso(START),
+          state: 'fired',
+          author,
+          createdAt: iso(START),
+          firedAt: iso(START),
+          intentId: 'i1',
+        },
+      ],
+    }),
+  ])
+const askCheck = async (service: Adea) => {
+  const task = service.task('t1')
+  await service.client.createMessage('w', 'c-t1', {
+    idempotencyKey: 'task-follow-up:f1',
+    bodyText: followUpPrompt(task, task.followUps![0]!),
+  })
+  service.pass(2 * MINUTE)
+}
+
+describe('a check another machine fired and left, while Octy is paused', () => {
+  test('waits for the resume when the agent set it', async () => {
+    const service = leftCheck('agent')
+    await askCheck(service)
+    let state: BackgroundWorkHold['state'] = 'paused'
+    const asked: string[] = []
+    const window = openWindow(service, {
+      backgroundHold: () => async () => hold(state),
+      confirmPayer: async ({ intentId }) => Boolean(asked.push(intentId)),
+    })
+    await window.look()
+    expect([asked, service.starts]).toEqual([[], []])
+    expect(window.note('t1')).toBe('Background work is paused. Resume to let Octy start it.')
+    state = 'running'
+    service.pass(MINUTE)
+    await window.look()
+    expect(service.starts).toEqual(['i1'])
+  })
+
+  test('does not start when the pause came while the payer dialog was open', async () => {
+    const service = leftCheck('agent')
+    await askCheck(service)
+    let state: BackgroundWorkHold['state'] = 'running'
+    const window = openWindow(service, {
+      backgroundHold: () => async () => hold(state),
+      confirmPayer: async () => {
+        state = 'paused'
+        return true
+      },
+    })
+    for (let index = 0; index < 3; index += 1) {
+      await window.look()
+      service.pass(MINUTE)
+    }
+    expect(service.starts).toEqual([])
+  })
+
+  test('goes ahead when the person set it', async () => {
+    const service = leftCheck('person')
+    await askCheck(service)
+    const window = openWindow(service, { backgroundHold: () => async () => hold('paused') })
+    await window.look()
+    expect(service.starts).toEqual(['i1'])
+  })
+
+  test('is still taken to review when its turn has already ended', async () => {
+    const service = leftCheck('agent')
+    await askCheck(service)
+    service.turns.get('i1')!.dispatchId = 'd-i1'
+    service.finish('i1')
+    const window = openWindow(service, { backgroundHold: () => async () => hold('paused') })
+    await window.look()
+    expect(service.task('t1').lifecycleState).toBe('in_review')
+  })
+})
+
+describe('a yes starts the words the person was shown', () => {
+  test('a task reworded while the payer dialog was open is asked about again', async () => {
+    const service = adea([makeTask({ id: 't1', objective: 'Old words' })])
+    const shown: (string | undefined)[] = []
+    const window = openWindow(service, {
+      confirmPayer: async ({ task }) => {
+        if (shown.push(task.objective) === 1) service.edit('t1', { objective: 'New words' })
+        return true
+      },
+    })
+    await window.look()
+    expect(shown).toEqual(['Old words', 'New words'])
+    expect(service.starts).toEqual(['i2'])
+    expect(service.turns.get('i2')!.body).toContain('New words')
+  })
+
+  test('a turn whose message says something else is not the one that starts', async () => {
+    const service = adea([makeTask({ id: 't1' })])
+    const first = openWindow(service, { confirmPayer: () => new Promise(() => {}) })
+    await first.look()
+    first.close()
+    service.turns.get('i1')!.body = 'Something else'
+    const asked: string[] = []
+    const window = openWindow(service, {
+      confirmPayer: async ({ intentId }) => Boolean(asked.push(intentId)),
+    })
+    await window.look()
+    expect([asked, service.starts]).toEqual([['i2'], ['i2']])
+  })
+
+  test('a fired check that names another turn starts its own words', async () => {
+    const service = leftCheck('person')
+    await service.client.createMessage('w', 'c-t1', {
+      idempotencyKey: 'chat:1',
+      bodyText: 'Something else',
+    })
+    service.pass(2 * MINUTE)
+    const window = openWindow(service)
+    await window.look()
+    expect(service.starts).toEqual(['i2'])
+    expect(service.turns.get('i2')!.body).toContain('Look again')
+  })
 })

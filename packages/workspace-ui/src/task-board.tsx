@@ -37,7 +37,7 @@ import { ProjectIcon } from './project-icon'
 import { cancelTaskBackgroundLease } from './task-background-lease'
 import { TASK_LANE_PAGE, taskSearchText, windowTaskLanes } from './task-board-window'
 import type { TaskRunNote } from './task-run-notes'
-import type { TaskPanel } from './task-detail'
+import type { TaskDraft, TaskPanel } from './task-detail'
 import {
   kindOption,
   laneFor,
@@ -46,6 +46,7 @@ import {
   validTransitions,
   type TaskState,
 } from './task-presentation'
+import { editableTaskProjects } from './task-write-access'
 import { useViewActive } from './view-active'
 
 type Props = Readonly<{
@@ -60,13 +61,17 @@ type Props = Readonly<{
       kind?: TaskSummary['kind']
       objective: string
       priority: TaskSummary['priority']
+      projectId?: string
       title: string
-    }>
+    }>,
+    requestKey: string
   ) => Promise<void>
   onDependencies: (task: TaskSummary, dependencyIds: readonly string[]) => Promise<void>
   onMoveProject: (task: TaskSummary, projectId: string | null) => Promise<void>
   onOpenConversation: (task: TaskSummary) => void
   onQueue: (task: TaskSummary) => Promise<void>
+  /** Reads one task by its id: the list is bounded, so one that left it may still be there. */
+  onReadTask?: (taskId: string) => Promise<TaskSummary>
   onReview: (task: TaskSummary) => Promise<void>
   onSelect: (taskId: string | null) => void
   onStart: (task: TaskSummary) => Promise<void>
@@ -92,6 +97,8 @@ type Props = Readonly<{
   /** Whether another board shows in place of this one, so a task selected elsewhere is for it. */
   handsOver?: () => boolean
   tasks: readonly TaskSummary[]
+  /** The person changes tasks only in the projects they edit (`WorkspaceSummary.tasksReadOnly`). */
+  tasksReadOnly?: boolean
 }>
 
 // The panel and its form controls are off the board's static graph: they load
@@ -143,6 +150,32 @@ export function TaskBoard(props: Props) {
   const selected = createMemo(() =>
     showing() ? props.tasks.find(({ id }) => id === props.selectedTaskId) : undefined
   )
+  // The task a failed save brings back, which may have left the list since.
+  const [returning, setReturning] = createSignal<TaskSummary>()
+  // A task can leave the list under an open panel, which then finds out why.
+  const openedTask = createMemo<TaskSummary | undefined>((last) => {
+    if (!showing()) return undefined
+    return (
+      selected() ?? [last, returning()].find((task) => task && task.id === props.selectedTaskId)
+    )
+  })
+  // Edits whose write failed after the panel closed, until their task (or New task) opens again.
+  const NEW_TASK = 'new'
+  const failedDrafts = new Map<string, TaskDraft>()
+  const takeFailedDraft = (key: string) => {
+    const draft = failedDrafts.get(key)
+    failedDrafts.delete(key)
+    return draft
+  }
+  const restoreEdit = (draft: TaskDraft, message: string, task: TaskSummary) => {
+    failedDrafts.set(task.id, draft)
+    if (!showing() || creating() || props.selectedTaskId)
+      return setBoardError(`${message} Reopen “${task.title}” to get your edits back.`)
+    setBoardError(message)
+    setReturning(task)
+    openedTaskId = task.id
+    props.onSelect(task.id)
+  }
   // A function argument is a compute, so the component is returned from one.
   const [panel, setPanel] = createSignal<typeof TaskPanel | undefined>(() =>
     taskPanelModule.current()
@@ -211,6 +244,14 @@ export function TaskBoard(props: Props) {
     const needle = query().trim().toLowerCase()
     return needle ? boardTasks().filter((task) => matches(task, needle)) : boardTasks()
   })
+  // A filter that would hide the task just made is cleared, so the person sees it land.
+  const createTask: Props['onCreate'] = async (input, requestKey) => {
+    const before = new Set(props.tasks.map(({ id }) => id))
+    await props.onCreate(input, requestKey)
+    const needle = query().trim().toLowerCase()
+    const created = props.tasks.find(({ id, title }) => !before.has(id) && title === input.title)
+    if (needle && created && !matches(created, needle)) setQuery('')
+  }
   // Each lane mounts a page of cards and the next page when its last card nears view. A card the
   // person is acting on (the open task, one just moved) stays mounted wherever it lands.
   const [laneLimits, setLaneLimits] = createSignal<Readonly<Record<string, number>>>({})
@@ -294,26 +335,39 @@ export function TaskBoard(props: Props) {
     }
   )
 
+  // Moves of one task are sent in order, and each names its own lane. So only the last one made
+  // says whether the card got where the person put it.
+  const lastMove = new Map<string, symbol>()
+  const trackMove = async (task: TaskSummary, action: () => Promise<void>, failure: string) => {
+    const move = Symbol()
+    lastMove.set(task.id, move)
+    setBoardError(null)
+    pin(task.id)
+    try {
+      await action()
+    } catch {
+      if (lastMove.get(task.id) === move) setBoardError(failure)
+    } finally {
+      if (lastMove.get(task.id) === move) lastMove.delete(task.id)
+    }
+  }
+
   // Cards whose Start is on its way. Another card's write never holds one back.
   const starting = new Set<string>()
   const queueFromCard = async (task: TaskSummary, event: MouseEvent) => {
     // The second click of a double-click lands on the next card, which moved up into its place.
     if (event.detail > 1 || starting.has(task.id)) return
     starting.add(task.id)
-    setBoardError(null)
-    pin(task.id)
-    try {
-      await props.onQueue(task)
-    } catch {
-      setBoardError('Couldn’t start this task. Try again.')
-    } finally {
-      starting.delete(task.id)
-    }
+    await trackMove(task, () => props.onQueue(task), 'Couldn’t start this task. Try again.')
+    starting.delete(task.id)
   }
+
+  const canCreate = () => editableTaskProjects(props.tasksReadOnly, props.projects)?.length !== 0
 
   const canMoveTask = (entry: KeyedRow<TaskSummary>, from: string, to: string) => {
     const task = entry.item()
     return (
+      !task.readOnly &&
       task.lifecycleState === from &&
       Boolean(dropActions[to as TaskState]) &&
       validTransitions[task.lifecycleState].includes(to as TaskState)
@@ -327,18 +381,13 @@ export function TaskBoard(props: Props) {
     // The server owns transition validity; this check prevents stale board
     // state from sending an action that no longer matches the rendered lane.
     if (
+      task.readOnly ||
       task.lifecycleState !== from ||
       !action ||
       !validTransitions[task.lifecycleState].includes(to as TaskState)
     )
       return
-    setBoardError(null)
-    pin(task.id)
-    try {
-      await action(task)
-    } catch {
-      setBoardError('Couldn’t move this task. Try again.')
-    }
+    await trackMove(task, () => action(task), 'Couldn’t move this task. Try again.')
   }
 
   const openTask = (taskId: string) => {
@@ -396,19 +445,21 @@ export function TaskBoard(props: Props) {
             </div>
           )}
         </Show>
-        <Button
-          type="button"
-          class={props.review ? undefined : 'ms-auto'}
-          onClick={() => {
-            requestPanel()
-            setBoardError(null)
-            props.onSelect(null)
-            setCreating(true)
-          }}
-        >
-          <Plus aria-hidden="true" />
-          New task
-        </Button>
+        <Show when={canCreate()}>
+          <Button
+            type="button"
+            class={props.review ? undefined : 'ms-auto'}
+            onClick={() => {
+              requestPanel()
+              setBoardError(null)
+              props.onSelect(null)
+              setCreating(true)
+            }}
+          >
+            <Plus aria-hidden="true" />
+            New task
+          </Button>
+        </Show>
       </header>
       <Board
         columns={boardColumns()}
@@ -476,7 +527,7 @@ export function TaskBoard(props: Props) {
                     const option = name === 'priority' ? priority() : kind()
                     return { variant: option.badge, icon: badgeIcon(option.Icon) }
                   },
-                  canStart: () => task().lifecycleState === 'created',
+                  canStart: () => task().lifecycleState === 'created' && !task().readOnly,
                   open: () => openTask(task().id),
                   start: (event) => void queueFromCard(task(), event),
                 }}
@@ -546,7 +597,7 @@ export function TaskBoard(props: Props) {
                     )}
                   </Show>
                 </span>
-                <Show when={task().lifecycleState === 'created'}>
+                <Show when={task().lifecycleState === 'created' && !task().readOnly}>
                   <Button
                     type="button"
                     variant="default"
@@ -579,7 +630,12 @@ export function TaskBoard(props: Props) {
                 opener={takeOpener()}
                 onClose={() => setCreating(false)}
                 onError={setBoardError}
-                onCreate={props.onCreate}
+                onCreate={createTask}
+                draft={takeFailedDraft(NEW_TASK)}
+                onCreateFailed={(draft: TaskDraft, message: string) => {
+                  failedDrafts.set(NEW_TASK, draft)
+                  setBoardError(`${message} Open New task to get it back.`)
+                }}
               />
             </Show>
             {/* Keyed on the task's id, not the task object. The panel's draft is
@@ -587,7 +643,7 @@ export function TaskBoard(props: Props) {
                 every write hands back a fresh object for the *same* task, and keying
                 on the object remounted the open panel on each one: it flickered shut
                 and open on Save. */}
-            <Show when={selected()?.id} keyed>
+            <Show when={openedTask()?.id} keyed>
               {(taskId) => (
                 <Dynamic
                   component={Panel()}
@@ -595,7 +651,11 @@ export function TaskBoard(props: Props) {
                   mode="edit"
                   opener={takeOpener()}
                   returnFocus={() => cardTrigger(cardElement(taskId))}
-                  task={props.tasks.find(({ id }) => id === taskId)!}
+                  task={openedTask()!}
+                  unlisted={!selected()}
+                  onRead={props.onReadTask}
+                  draft={takeFailedDraft(taskId)}
+                  onSaveFailed={restoreEdit}
                   onClose={() => {
                     openedTaskId = undefined
                     props.onSelect(null)

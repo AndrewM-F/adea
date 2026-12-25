@@ -505,9 +505,10 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
   function startHeartbeat(connection: ActiveConnection): void {
     if (heartbeatTimer !== null) clearInterval(heartbeatTimer)
     heartbeatTimer = setInterval(() => {
-      if (!isCurrent(connection) || !connection.opened) return
+      if (!isCurrent(connection)) return
       const active = connection.socket
       if (active === null || !active.open) return
+      // An attach whose opened frame was lost is as dead as a stream that went quiet.
       if (now() - lastHeartbeatAt > limits.heartbeatUnhealthyAfterMs) {
         retireConnection(connection, {
           retry: true,
@@ -516,7 +517,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         })
         return
       }
-      if (options.heartbeatMode === 'server_only') return
+      if (!connection.opened || options.heartbeatMode === 'server_only') return
       try {
         active.send({
           type: 'heartbeat',
@@ -661,6 +662,12 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         return
       case 'heartbeat':
         lastHeartbeatAt = now()
+        // Output sent while the page's event connection was down is gone, and a program that went
+        // quiet since sends no later frame to show the gap.
+        if (frame.throughSequence !== '0' && BigInt(frame.throughSequence) >= nextOutputSeq) {
+          options.onSequenceGap?.(nextOutputSeq.toString(), frame.throughSequence)
+          return
+        }
         // A read grant cannot send its own heartbeat; acknowledging the host's
         // (no credit) is how a quiet terminal tells the shell relay its page
         // is still here, so the relay does not reclaim the streams as abandoned.
@@ -724,7 +731,10 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       return
     }
     connection.socket = socket
-    if (connection.opened) {
+    if (!connection.opened) {
+      lastHeartbeatAt = now()
+      startHeartbeat(connection)
+    } else {
       flushAcks(connection)
       flushResize(connection)
       flushInputs()

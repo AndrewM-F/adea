@@ -357,6 +357,10 @@ export function createFileStreamRelay(input: {
           'capability_unavailable',
           'no provider is registered for the granted protocol'
         )
+      // The page's event connection is down (a drop it has not recovered from yet): its first
+      // frames would go nowhere and the pane would wait for them. Refused, it attaches again.
+      if (input.listening?.(identity) === false)
+        return refusal('timeout', 'the page is not listening for stream frames')
       const session: RelaySession = {
         grant,
         identity: {

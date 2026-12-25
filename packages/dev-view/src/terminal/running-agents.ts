@@ -4,7 +4,7 @@ import { createCurrentSignal } from '../current-signal'
 
 import { commandProgramName, commandWords, type CliAgent } from './agents'
 import { terminalProgram } from './programs'
-import { windowTitleDetail } from './window-title'
+import { windowTitleDetail, withoutTitleSpinner } from './window-title'
 
 type RunningAgent = Readonly<{ agent: CliAgent; runtimeSessionId?: string }>
 
@@ -218,8 +218,11 @@ const [titles, setTitles] = createCurrentSignal<ReadonlyMap<string, string>>(new
  * Called by the terminal pane with the window title its program set (OSC 0 or 2), and with
  * undefined when a command starts or ends (a title belongs to the program that set it) or on close.
  */
-export function reportTerminalTitle(terminalId: string, title: string | undefined): void {
+export function reportTerminalTitle(terminalId: string, reported: string | undefined): void {
   const current = titles()
+  // An agent at work turns a spinner in its title many times a second. Labels leave the spinner
+  // out, and each write redraws the rows of every session.
+  const title = reported && withoutTitleSpinner(reported)
   if (current.get(terminalId) === title) return
   if (!title && !current.has(terminalId)) return
   const next = new Map(current)

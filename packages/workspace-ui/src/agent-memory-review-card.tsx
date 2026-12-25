@@ -9,7 +9,11 @@ import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Sparkles } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
-import { UNREADABLE_COPY, type AgentMemoryService } from './agent-memory-section'
+import {
+  UNREADABLE_COPY,
+  type AgentMemoryService,
+  type AgentMemoryView,
+} from './agent-memory-section'
 
 /** The proposals this conversation's turns made; others are reviewed in Customize. */
 export function conversationProposals(
@@ -29,7 +33,9 @@ export function AgentMemoryReviewCard(props: {
   /** Changes when a turn in this conversation settles, so new proposals are read. */
   refreshKey: string
 }) {
-  const [proposals, setProposals] = createSignal<readonly ApiAgentMemoryEntry[]>([])
+  // Every proposal of the Agent, as last read; the card shows the ones of the conversation open now.
+  const [read, setRead] = createSignal<readonly ApiAgentMemoryEntry[]>([])
+  const proposals = createMemo(() => conversationProposals(read(), props.channelId))
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   createNoticeToast(() => failed() && 'Memory could not be updated. Try again.', {
@@ -37,8 +43,15 @@ export function AgentMemoryReviewCard(props: {
   })
   let alive = true
   onCleanup(() => (alive = false))
-  const show = (view: Readonly<{ proposals: readonly ApiAgentMemoryEntry[] }>) => {
-    if (alive) setProposals(conversationProposals(view.proposals, props.channelId))
+  // An answer asked for before the one shown is dropped: it would bring a decided proposal back.
+  let asked = 0
+  let shown = 0
+  const ask = async (work: () => Promise<AgentMemoryView>) => {
+    const mine = ++asked
+    const view = await work()
+    if (!alive || mine < shown) return
+    shown = mine
+    setRead(view.proposals)
   }
   // A memo: an effect alone runs again on each poll of the turn, even when its key is unchanged.
   const readKey = createMemo(() =>
@@ -46,24 +59,21 @@ export function AgentMemoryReviewCard(props: {
   )
   createEffect(readKey, (key) => {
     // A read that fails leaves the card as it was: memory never gets in the chat's way.
-    void props.service
-      .list(key.split('\u0000')[0]!)
-      .then(show)
-      .catch(() => undefined)
+    const service = props.service
+    void ask(() => service.list(key.split('\u0000')[0]!)).catch(() => undefined)
   })
   const decide = async (entry: ApiAgentMemoryEntry, decision: 'accept' | 'reject') => {
     if (busy() || entry.revision === undefined) return
     setBusy(true)
     setFailed(false)
     try {
-      show(
-        await props.service.review(props.agentId, entry.id, {
-          decision,
-          expectedRevision: entry.revision,
-        })
-      )
+      const expectedRevision = entry.revision
+      await ask(() => props.service.review(props.agentId, entry.id, { decision, expectedRevision }))
     } catch {
-      if (alive) setFailed(true)
+      if (!alive) return
+      setFailed(true)
+      // It may have been decided elsewhere, which refuses it however often it is pressed here.
+      await ask(() => props.service.list(props.agentId)).catch(() => undefined)
     } finally {
       if (alive) setBusy(false)
     }

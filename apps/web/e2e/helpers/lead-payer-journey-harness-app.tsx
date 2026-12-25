@@ -1,6 +1,7 @@
 import './lead-payer-journey-harness.css'
 import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
+import { AgentHqQueryProvider } from '@adea-ai/data'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createSignal } from 'solid-js'
@@ -173,4 +174,11 @@ function Harness() {
     </>
   )
 }
-render(() => <Harness />, document.querySelector('#harness-root')!)
+render(
+  () => (
+    <AgentHqQueryProvider>
+      <Harness />
+    </AgentHqQueryProvider>
+  ),
+  document.querySelector('#harness-root')!
+)

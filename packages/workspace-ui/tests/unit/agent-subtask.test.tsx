@@ -101,24 +101,39 @@ const task = {
   version: 1,
 } as never
 
+/** The chat's recent lead turns, newest first; a test adds one to start another turn. */
+const firstTurn = { intentId: 'i1', state: 'running', dispatchId, messageId: 'm1' }
+let turns: Record<string, unknown>[] = [firstTurn]
+/** The job's state once a test moves it on from the one it mounted with. */
+let laterState: string | undefined
+/** What the machine answers a cancel of the job. */
+let cancelAnswer: () => Promise<unknown> = async () => ({})
+afterEach(() => {
+  turns = [firstTurn]
+  laterState = undefined
+  cancelAnswer = async () => ({})
+})
+
 function harness(state: string, reply?: (request: unknown) => Promise<unknown>) {
   const calls: unknown[] = []
   const client = {
     getAwaitingLeadTurns: async () => ({ leadTurns: [] }),
     getChannelLeadTurns: async () => ({
-      leadTurns: [{ intentId: 'i1', state: 'running', dispatchId, messageId: 'm1' }],
+      leadTurns: turns,
     }),
-    getLeadTurnChildren: async () => {
+    getLeadTurnChildren: async (_workspaceId: string, intentId: string) => {
       childReads += 1
+      const children = intentId === 'i1' ? [child(laterState ?? state)] : []
       return {
         childObservations: {
           availability: 'available',
-          children: [child(state)],
-          totalChildren: 1,
+          children,
+          totalChildren: children.length,
           complete: true,
         },
       }
     },
+    cancelLeadTurnChild: () => cancelAnswer(),
     leadTurnEvents: () => ({
       events: async () => ({ events: leadEventsFor(objective), nextSeq: 2, complete: true }),
     }),
@@ -350,4 +365,75 @@ test('a poll that re-reads the same child keeps its tab, its draft and its retry
   } finally {
     restore()
   }
+})
+
+test("a job's chat stays with its own turn when the conversation starts another", async () => {
+  const { polls, restore } = capturePolls()
+  try {
+    const calls = harness('running')
+    await openTab('reviewer')
+    await typeReply('Check the footer too')
+    turns = [
+      {
+        intentId: 'i2',
+        state: 'running',
+        dispatchId: `dispatch_${'b'.repeat(32)}`,
+        messageId: 'm2',
+      },
+      { ...firstTurn, state: 'completed' },
+    ]
+    await pollNow(polls)
+    submit()
+    await until(() => replyIds(calls).length === 1, 'the sent reply')
+    const [sent] = calls.filter((entry) => (entry as unknown[])[0] === 'reply') as unknown[][]
+    expect(sent![2]).toMatchObject({ dispatchId, delegationId, messageId: 'm1' })
+    // Its run is not opened again under the new turn's message, and its brief stays.
+    expect(calls.filter((entry) => (entry as unknown[])[0] === 'session')).toHaveLength(1)
+    const chat = document.querySelector('[aria-label="Subtask: reviewer"]')!
+    expect(chat.querySelector('[aria-label="Handoff from Octy"]')).not.toBeNull()
+    // The job is still followed, so its end shows here.
+    laterState = 'completed'
+    await pollNow(polls)
+    expect(chat.textContent).toContain('completed')
+  } finally {
+    restore()
+  }
+})
+
+test('a reply being typed when its job finishes stays, and sending it says why it cannot go', async () => {
+  const { polls, restore } = capturePolls()
+  try {
+    harness('running', async () => {
+      throw Object.assign(new Error('ended'), { code: 'PI_CHILD_NOT_RUNNING' })
+    })
+    await openTab('reviewer')
+    await typeReply('Check the footer too')
+    laterState = 'completed'
+    await pollNow(polls)
+    expect(document.querySelector('[aria-label="Subtask: reviewer"]')!.textContent).toContain(
+      'completed'
+    )
+    expect(draft()).toBe('Check the footer too')
+    submit()
+    await until(() => alertText() !== undefined, 'the refusal')
+    expect(alertText()).toBe(
+      "reviewer has finished, so it can't take a reply. Ask Octy in the conversation instead."
+    )
+    expect(draft()).toBe('Check the footer too')
+  } finally {
+    restore()
+  }
+})
+
+test('a cancel of a job that did not go through says so', async () => {
+  cancelAnswer = async () => {
+    throw new Error('offline')
+  }
+  harness('running')
+  await openTab('reviewer')
+  document.querySelector<HTMLButtonElement>('[aria-label="Cancel job: reviewer"]')!.click()
+  await until(() => recordedToasts.length > 0, 'the outcome')
+  expect(recordedToasts.at(-1)?.title).toBe(
+    'The cancel request for reviewer may have taken effect. Refresh the jobs before asking again.'
+  )
 })

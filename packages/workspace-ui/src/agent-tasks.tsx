@@ -75,10 +75,11 @@ import type { AgentResultsPort } from './agent-results'
 import type { ResultsAgent } from './agent-results-model'
 import type { RelayAccessState } from './relay-access'
 import { TaskDictationButton } from './task-dictation'
-import { TaskOverviewDetail } from './task-overview-detail'
+import { RECENT_TURNS, TaskOverviewDetail } from './task-overview-detail'
 import { TaskOverviewList } from './task-overview-list'
 import {
   DEFAULT_TASK_OVERVIEW_QUERY,
+  followedTaskTurn,
   groupTaskOverview,
   TASK_OVERVIEW_FILTERS,
   TASK_OVERVIEW_STATUS_LABELS,
@@ -94,6 +95,7 @@ import {
 import { TaskStatusRing } from './task-status-ring'
 import type { TaskRunNote } from './task-run-notes'
 import { TaskSuggestions } from './task-suggestions'
+import { taskAddTarget } from './task-write-access'
 import { useViewActive } from './view-active'
 import { visibleInterval } from './visible-interval'
 
@@ -161,7 +163,9 @@ export type AgentTasksSource = Readonly<{
   note?: (taskId: string) => TaskRunNote | undefined
   refresh: () => void
   /** The workspace's projects, for the project picker and a task's `#project`. */
-  projects?: () => readonly Readonly<{ id: string; name: string }>[]
+  projects?: () => readonly Readonly<{ id: string; name: string; tasksReadOnly?: true }>[]
+  /** The person changes tasks only in the projects they edit (`WorkspaceSummary.tasksReadOnly`). */
+  tasksReadOnly?: () => boolean | undefined
   /** Adds a task the lead picks up (created, then queued for Octy). */
   create?: (input: Readonly<{ title: string; projectId?: string }>) => Promise<unknown>
   complete: (task: TaskSummary) => Promise<unknown>
@@ -206,6 +210,12 @@ async function awaitingOf(
     ? active.filter((turn) => turn.state === 'awaiting_input')
     : (await client.getAwaitingLeadTurns(workspaceId)).leadTurns
 }
+
+/** A job's task the person has not settled, whose job had not ended when it was last observed. */
+const jobUnderWay = ({ lifecycleState, job }: TaskSummary) =>
+  (lifecycleState === 'queued' || lifecycleState === 'in_progress') &&
+  job !== undefined &&
+  !['completed', 'failed', 'cancelled'].includes(job.state)
 
 function observeWhileAttended(tick: () => void, period: number): () => void {
   tick()
@@ -369,7 +379,14 @@ export function AgentTasks(props: {
   // conversation whose latest turn is live has its jobs observed (the same single-flight read the
   // chat's job block makes), so a job appears here, and on the board, without opening its
   // conversation.
-  const observeJobs = async (workspaceId: string, intentIds: readonly string[]) => {
+  // A job can outlive the turn that started it, so the turn of each one still under way is read too.
+  const observeJobs = async (workspaceId: string, live: readonly string[]) => {
+    const intentIds = [
+      ...new Set([
+        ...live,
+        ...(props.tasks?.list() ?? []).filter(jobUnderWay).map((task) => task.job!.intentId),
+      ]),
+    ].slice(0, live.length + FOLLOWED_TASKS)
     await Promise.all(
       intentIds.map((intentId) => readLeadChildren(props.client, workspaceId, intentId))
     )
@@ -427,10 +444,18 @@ export function AgentTasks(props: {
         await Promise.all(
           channels.map(async (channel) => {
             try {
-              const { leadTurns } = await props.client.getChannelLeadTurns(workspaceId, channel, {
+              let { leadTurns } = await props.client.getChannelLeadTurns(workspaceId, channel, {
                 limit: 1,
               })
-              states.set(channel, Array.isArray(leadTurns) ? leadTurns[0]?.state : undefined)
+              // A message not yet on its machine may be queued behind a turn still under way.
+              if (leadTurns?.[0]?.state === 'blocked' && !leadTurns[0].dispatchId)
+                ({ leadTurns } = await props.client.getChannelLeadTurns(workspaceId, channel, {
+                  limit: RECENT_TURNS,
+                }))
+              states.set(
+                channel,
+                Array.isArray(leadTurns) ? followedTaskTurn(leadTurns)?.state : undefined
+              )
             } catch {
               // Not read: it keeps what it said last.
             }
@@ -635,14 +660,16 @@ export function AgentTasks(props: {
   const [adding, setAdding] = createSignal(false)
   const [failure, setFailure] = createSignal<string | null>(null)
   createNoticeToast(failure, { key: 'agent-tasks-action' })
+  const addTarget = () => taskAddTarget(props.tasks?.tasksReadOnly?.(), projects(), projectFilter())
   const add = async () => {
     const title = draft().trim()
     const create = props.tasks?.create
-    if (!title || !create || adding()) return
+    const target = addTarget()
+    if (!title || !create || adding() || target.state !== 'ready') return
     setAdding(true)
     setFailure(null)
     try {
-      const projectId = projectFilter()
+      const { projectId } = target
       await create(projectId ? { title, projectId } : { title })
       setDraft('')
     } catch {
@@ -1225,7 +1252,7 @@ export function AgentTasks(props: {
           </Show>
         </Show>
       </div>
-      <Show when={showsTasks() && props.tasks?.create}>
+      <Show when={showsTasks() && props.tasks?.create && addTarget().state !== 'none'}>
         <form
           class="mx-3 mb-3"
           data-task-add=""
@@ -1236,11 +1263,14 @@ export function AgentTasks(props: {
         >
           <InputGroup>
             <InputGroupInput
-              placeholder="Add a task…"
+              placeholder={
+                addTarget().state === 'pick' ? 'Pick a project you can edit' : 'Add a task…'
+              }
               aria-label="Add a task"
               value={draft()}
-              // Not disabled: that drops the keyboard's focus, and the next task is typed here.
+              // Not disabled while adding: that drops the keyboard's focus from the next task.
               readonly={adding()}
+              disabled={addTarget().state === 'pick'}
               onInput={(event) => setDraft(event.currentTarget.value)}
             />
             <InputGroupAddon align="inline-end">
@@ -1250,7 +1280,7 @@ export function AgentTasks(props: {
                     voice={voice()}
                     draft={draft()}
                     onDraft={setDraft}
-                    disabled={adding()}
+                    disabled={adding() || addTarget().state === 'pick'}
                   />
                 )}
               </Show>

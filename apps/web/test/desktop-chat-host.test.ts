@@ -421,7 +421,17 @@ function sharedStorage() {
       return {
         storage: own,
         events: {
-          addEventListener: (_type: 'storage', listener: Listener) => listeners.push(listener),
+          addEventListener(
+            _type: 'storage',
+            listener: Listener,
+            options?: { signal?: AbortSignal | undefined }
+          ) {
+            if (options?.signal?.aborted) return
+            listeners.push(listener)
+            options?.signal?.addEventListener('abort', () =>
+              listeners.splice(listeners.indexOf(listener), 1)
+            )
+          },
         },
       }
     },
@@ -464,9 +474,9 @@ function sessionRuntime() {
   }
 }
 
-async function openWindow(shared: ReturnType<typeof sharedStorage>) {
+async function openWindow(shared: ReturnType<typeof sharedStorage>, signal?: AbortSignal) {
   const host = createDesktopChatModelHost(sessionRuntime(), {
-    draftSync: shared.window(),
+    draftSync: { ...shared.window(), signal },
   })
   const model = host.get(SCOPE)
   await model.list()
@@ -554,6 +564,21 @@ describe('desktop chat draft across windows', () => {
     other.storage.setItem(`${draftPrefix(SCOPE)}${id}`, foreignDraft(2))
     expect(main.changed).toEqual([])
     expect(main.model.switchTo(id).draft).toBe('')
+  })
+
+  test('a closed workspace stops following the drafts of other windows', async () => {
+    // The window outlives every workspace switch, so its listener kept each closed workspace alive.
+    const shared = sharedStorage()
+    const closed = new AbortController()
+    const main = await openWindow(shared, closed.signal)
+    const popOut = await openWindow(shared)
+    closed.abort()
+    popOut.host.setDraft(SCOPE, identity(popOut.conversation), 'typed after the switch')
+    expect(main.changed).toEqual([])
+    // A model that finished loading after its workspace closed never starts to.
+    const late = await openWindow(shared, closed.signal)
+    popOut.host.setDraft(SCOPE, identity(popOut.conversation), 'typed later still')
+    expect(late.changed).toEqual([])
   })
 
   test('keeps a bounded number of drafts', async () => {

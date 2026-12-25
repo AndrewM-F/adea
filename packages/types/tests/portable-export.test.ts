@@ -406,8 +406,12 @@ describe('portable workspace export contract', () => {
     })
     expect(validatePortableWorkspaceExport(document).ok).toBe(true)
     expect(validatePortableWorkspaceExport(holding([followUp])).ok).toBe(true)
+    const scheduled = { ...followUp, scheduledByUserId: memberId }
+    expect(validatePortableWorkspaceExport(holding([scheduled])).ok).toBe(true)
     for (const defective of [
       [{ ...followUp, intentId: 'turn-1' }],
+      // Someone the document does not list.
+      [{ ...followUp, scheduledByUserId: taskId }],
       [{ ...followUp, title: undefined }],
       [{ ...followUp, title: 'x'.repeat(201) }],
       Array.from({ length: 21 }, () => followUp),

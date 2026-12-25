@@ -386,8 +386,15 @@ async function observeGitFacts(input: {
   protectedBranches?: ReadonlyArray<string>
 }): Promise<Partial<CleanupFacts>> {
   const cwd = input.record.canonicalRoot
-  const statusOut = await runGit(['status', '--porcelain'], { cwd })
-  const { dirty, untracked, conflicted } = parsePorcelainStatus(statusOut.stdout)
+  // The person's status settings and the repository's `.gitmodules` may hide files; a deletion
+  // counts them all the same.
+  const statusOut = await runGit(
+    ['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'],
+    { cwd }
+  )
+  const { untracked, conflicted, ...status } = parsePorcelainStatus(statusOut.stdout)
+  // A status git could not read proves nothing, so it blocks like modified files do.
+  const dirty = status.dirty || statusOut.exitCode !== 0
   const branch = input.record.branchRef
   // @{upstream} resolves against short branch names, not full refnames.
   const branchName = branch?.replace('refs/heads/', '')
@@ -414,9 +421,11 @@ async function observeGitFacts(input: {
         behind = Number(right)
       }
     } else {
-      const unpushed = await runGit(['rev-list', '--count', branchName, '--not', '--remotes'], {
-        cwd: input.repo.canonicalRoot,
-      })
+      // The full ref: a short branch name may read as an option.
+      const unpushed = await runGit(
+        ['rev-list', '--count', `refs/heads/${branchName}`, '--not', '--remotes'],
+        { cwd: input.repo.canonicalRoot }
+      )
       const count = unpushed.stdout.trim()
       unpushedCommits = unpushed.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
     }
@@ -453,6 +462,7 @@ async function observeGitFacts(input: {
     ahead,
     behind,
     unpushedCommits,
+    detachedCommits: await detachedCommitCount(cwd),
     isDefaultBranch,
     isProtectedBranch,
     nestedWorktrees: nested,
@@ -463,6 +473,18 @@ async function observeGitFacts(input: {
 async function currentBranchRef(worktreeRoot: string): Promise<string | undefined> {
   const result = await runGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: worktreeRoot })
   return result.exitCode === 0 ? result.stdout.trim() : undefined
+}
+
+/** Commits a detached HEAD holds that no branch, remote or tag does: deleting the worktree would
+ *  leave nothing pointing at them. 0 on a branch; null when git cannot say. */
+async function detachedCommitCount(worktreeRoot: string): Promise<number | null> {
+  if (await currentBranchRef(worktreeRoot)) return 0
+  const result = await runGit(
+    ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes', '--tags'],
+    { cwd: worktreeRoot }
+  )
+  const count = result.stdout.trim()
+  return result.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
 }
 
 export function createWorktreeService(options: WorktreeServiceOptions) {
@@ -1875,6 +1897,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       ahead: null,
       behind: null,
       unpushedCommits: null,
+      detachedCommits: null,
       isDefaultBranch: false,
       isProtectedBranch: false,
       hasLiveLeases: leases.hasLiveLeases(record.id),

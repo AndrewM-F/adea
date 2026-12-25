@@ -4,12 +4,14 @@ import type { ChannelSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
+const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { delegateEvents, render } = await import('@solidjs/web')
 const { createStore } = await import('solid-js')
 // Solid delegates these on the document current when a module first loads; in a full run that
 // can be an earlier test file's document, so register them on this one.
 delegateEvents(['click', 'focusin', 'pointerover'])
 const { AgentSidebar } = await import('../../src/agent-sidebar')
+const { until } = await import('./until')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -45,7 +47,8 @@ const markedUnread: string[] = []
 function renderSidebar(
   count: number,
   deleteUndoMs = 0,
-  onArchive?: (target: ChannelSummary) => Promise<void>
+  onArchive?: (target: ChannelSummary) => Promise<void>,
+  onRename?: (target: ChannelSummary, title: string) => Promise<void>
 ) {
   archived.length = 0
   markedUnread.length = 0
@@ -77,7 +80,7 @@ function renderSidebar(
           markedUnread.push(target.id)
         }}
         onOpenAgents={() => undefined}
-        onRenameChannel={async () => undefined}
+        onRenameChannel={onRename ?? (async () => undefined)}
         onSelectChannel={() => undefined}
         onToggleMobile={() => undefined}
       />
@@ -285,6 +288,67 @@ test('Mark unread in a conversation menu marks that conversation unread', async 
   choose(menuItem('Mark unread') as HTMLElement)
   await settle()
   expect(markedUnread).toEqual(['c0'])
+})
+
+test('a copied conversation link names its workspace, so it opens from any other', async () => {
+  const copied: string[] = []
+  const native = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (text: string) => void copied.push(text) },
+  })
+  try {
+    renderSidebar(2)
+    await settle()
+    control('Conversation options for Topic 1').click()
+    await settle()
+    choose(menuItem('Copy link') as HTMLElement)
+    await settle()
+    const query = new URL(copied[0]!).searchParams
+    expect([query.get('workspace'), query.get('channel')]).toEqual(['workspace-1', 'c1'])
+  } finally {
+    if (native) Object.defineProperty(navigator, 'clipboard', native)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  }
+})
+
+const renameDialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const openRename = async (title: string) => {
+  control(`Conversation options for ${title}`).click()
+  await settle()
+  choose(menuItem('Rename') as HTMLElement)
+  await until(() => renameDialog() !== null, 'the rename dialog')
+}
+const closeRename = async () => {
+  renameDialog()!.querySelector<HTMLElement>('button[aria-label="Close"]')!.click()
+  await until(() => renameDialog() === null, 'the dialog to close')
+}
+const renameField = () => renameDialog()?.querySelector<HTMLInputElement>('input[name="title"]')
+
+test('a rename that answers late leaves the next conversation’s dialog open', async () => {
+  const save = Promise.withResolvers<void>()
+  renderSidebar(2, 0, undefined, () => save.promise)
+  await settle()
+  await openRename('Topic 0')
+  renameDialog()!.querySelector('form')!.requestSubmit()
+  await closeRename()
+  await openRename('Topic 1')
+  save.resolve()
+  await settle()
+  expect(renameField()?.value).toBe('Topic 1')
+})
+
+test('a rename that fails after its dialog closed says so', async () => {
+  const save = Promise.withResolvers<void>()
+  renderSidebar(2, 0, undefined, () => save.promise)
+  await settle()
+  await openRename('Topic 0')
+  renameDialog()!.querySelector('form')!.requestSubmit()
+  await closeRename()
+  clearRecordedToasts()
+  save.reject(new Error('offline'))
+  await settle()
+  expect(recordedTitles()).toEqual(['Conversation could not be renamed.'])
 })
 
 test('the delete button names the conversation, and its tooltip says Delete conversation', async () => {

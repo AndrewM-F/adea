@@ -423,7 +423,7 @@ export function createMachineConnection(options: {
       }
       void (
         service
-          ? approveOwn({ client: options.client, workspaceId, service }).catch(() => false)
+          ? approveOwn({ client: options.client, workspaceId, service, current }).catch(() => false)
           : Promise.resolve(false)
       )
         .then(() =>

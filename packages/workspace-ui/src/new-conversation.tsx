@@ -1,10 +1,10 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { settledData, useArtifactOlderPages } from '@adea-ai/data'
+import { keptData, useArtifactOlderPages } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
-import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
+import type { ApiModelChoice, ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import {
@@ -20,8 +20,9 @@ import { providerName } from '@adea-ai/types/model-providers'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { toast } from '@adea-ai/ui/components/ui/toast'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { Bot, Folder, Link } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
@@ -29,12 +30,22 @@ import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { octyDefaultPayer } from './octy-payer'
 import { rankSelectableModels } from './lead-model-ranking'
-import { leadEffortLevel, projectRoleModel, projectSelectableModels } from './lead-model-state'
+import {
+  leadEffortLevel,
+  pickedModel,
+  projectRoleModel,
+  projectSelectableModels,
+} from './lead-model-state'
 import { WorkspaceMachinePicker } from './machine-picker'
-import { MessageComposer, type ComposerSubmission } from './message-composer'
+import {
+  composerFailureMessage,
+  MessageComposer,
+  type ComposerSubmission,
+} from './message-composer'
 import { MessageRow } from './message-row'
 import { ModelSetupLine, useModelSetup } from './model-setup'
 import { copyPromptLink } from './prompt-link-copy'
+import { promptTemplates } from './prompt-templates'
 import { PromptSuggestions } from './prompt-templates-ui'
 import { ProviderMark } from './provider-mark'
 import {
@@ -105,10 +116,14 @@ export function NewConversationSurface(props: {
   artifacts: readonly ArtifactSummary[]
   client: AgentHqApiClient
   draft: string
-  /** The Agent chosen when the surface opens (an Agent card's Open chat). */
-  initialAgentId?: string
+  /**
+   * How the surface was asked for, a new object each time: `agentId` is the Agent it starts with
+   * (the sidebar's menu, an Agent card's Open chat), absent for the default.
+   */
+  start?: Readonly<{ agentId?: string }>
   onDraftChange: (value: string) => void
-  onStart: (start: NewConversationStart) => Promise<void>
+  /** `left` tells whether the person has gone elsewhere since they sent the first message. */
+  onStart: (start: NewConversationStart, left: () => boolean) => Promise<void>
   projects: readonly ProjectSummary[]
   /** The shareable web URL for a prompt link payload; absent hides Copy prompt link. */
   promptLinkUrl?: (payload: string) => string
@@ -118,14 +133,14 @@ export function NewConversationSurface(props: {
   const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
   const choices = createMemo(() => newConversationAgents(props.agents))
   const [chosenAgentId, setChosenAgentId] = createSignal<string>()
-  // Starting again with another Agent (the sidebar's New conversation menu) replaces a pick made here.
+  // Starting again (the sidebar's New conversation menu) replaces a pick made here.
   createEffect(
-    () => props.initialAgentId,
+    () => props.start,
     () => setChosenAgentId(undefined)
   )
   const agent = createMemo(
     () =>
-      choices().find(({ id }) => id === (chosenAgentId() ?? props.initialAgentId)) ?? choices()[0]
+      choices().find(({ id }) => id === (chosenAgentId() ?? props.start?.agentId)) ?? choices()[0]
   )
   // This machine's own workspace can start a group: several of its Agents in one conversation.
   const groupChoices = createMemo(() =>
@@ -137,14 +152,11 @@ export function NewConversationSurface(props: {
   const also = createMemo(() => groupChoices().filter(({ id }) => alsoIds().includes(id)))
   const grouped = () => also().length > 0
   const isLead = () => agent()?.isWorkspaceLead === true && !grouped()
-  const [leadChoice, setLeadChoice] = createSignal<string>(DEFAULT_MODEL)
+  const [leadPick, setLeadPick] = createSignal<ApiModelChoice>()
   // Model choices exist only for the lead; another Agent runs on its own profile.
   const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId, isLead)
   const models = createMemo(() =>
-    rankSelectableModels(
-      projectSelectableModels(settledData(inventory)),
-      readCostLatencyPreference()
-    )
+    rankSelectableModels(projectSelectableModels(keptData(inventory)), readCostLatencyPreference())
   )
   // Why the lead has no model (the Pi host is down, no provider key yet), with its one-click fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
@@ -176,27 +188,36 @@ export function NewConversationSurface(props: {
         ]
       : []),
   ])
-  const chosenModel = createMemo(() =>
-    models().find((model) => modelChoiceId(model.choice) === leadChoice())
-  )
+  // The pick on the connection that serves it now (its provider's key may have been replaced).
+  const chosenModel = createMemo(() => {
+    const pick = leadPick()
+    return pick ? (pickedModel(keptData(inventory), pick) ?? undefined) : undefined
+  })
+  /** What the pill names is what is sent: a pick that is gone reads as Default again. */
+  const leadChoice = () => {
+    const model = chosenModel()
+    return model ? modelChoiceId(model.choice) : DEFAULT_MODEL
+  }
+  const setLeadChoice = (id: string) =>
+    setLeadPick(models().find((model) => modelChoiceId(model.choice) === id)?.choice)
   // Reasoning: always a real level, pre-selected from the workspace default's level or Pi's own.
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const workspaceDefaults = () => {
-    const page = settledData(defaults)
+    const page = keptData(defaults)
     return page?.availability === 'available' ? page.defaults : undefined
   }
   const effectiveModel = () =>
-    chosenModel() ?? projectRoleModel(settledData(inventory), workspaceDefaults(), 'lead')
+    chosenModel() ?? projectRoleModel(keptData(inventory), workspaceDefaults(), 'lead')
   // No default the lead can run on (none saved yet, or it is not ready): start on the first ready
   // model rather than "Default", which would send a turn refused with "Nothing ran".
   createEffect(
     () =>
       isLead() &&
       leadChoice() === DEFAULT_MODEL &&
-      settledData(inventory) &&
+      keptData(inventory) &&
       !defaults.isFetching &&
-      settledData(defaults)?.availability === 'available' &&
-      !projectRoleModel(settledData(inventory), workspaceDefaults(), 'lead') &&
+      keptData(defaults)?.availability === 'available' &&
+      !projectRoleModel(keptData(inventory), workspaceDefaults(), 'lead') &&
       models().length > 0
         ? modelChoiceId(models()[0]!.choice)
         : undefined,
@@ -239,6 +260,22 @@ export function NewConversationSurface(props: {
     }
   }
   let textarea: HTMLTextAreaElement | undefined
+  let left = false
+  onCleanup(() => {
+    left = true
+  })
+  const start = (input: NewConversationStart) =>
+    props
+      .onStart(input, () => left)
+      .catch((error: unknown) => {
+        // The composer says why while it is shown; once it was left nothing would.
+        if (left)
+          notifyError(composerFailureMessage(error), {
+            key: `composer-not-sent:${NEW_CONVERSATION_DRAFT}`,
+            description: 'New conversation',
+          })
+        throw error
+      })
 
   const name = () =>
     agent() ? [agent()!, ...also()].map((entry) => entry.name).join(', ') : 'an Agent'
@@ -317,7 +354,7 @@ export function NewConversationSurface(props: {
             if (!chosen) return { clearDraft: false }
             const projectId = project()?.id
             const groupAgentIds = grouped() ? [chosen.id, ...also().map(({ id }) => id)] : undefined
-            await props.onStart({
+            await start({
               agentId: chosen.id,
               ...(groupAgentIds ? { groupAgentIds } : {}),
               ...(projectId ? { projectId } : {}),
@@ -391,7 +428,7 @@ export function NewConversationSurface(props: {
                   models={modelOptions()}
                   value={leadChoice()}
                   footer={setupFooter()}
-                  onChange={setLeadChoice}
+                  onChange={(id) => setLeadChoice(id)}
                 />
                 <ComposerEffortPill
                   options={effortChoices()}
@@ -457,7 +494,15 @@ export function NewConversationSurface(props: {
         <PromptSuggestions
           suggestions={NEW_CONVERSATION_SUGGESTIONS}
           onSelect={(text) => {
-            props.onDraftChange(text)
+            // What the person wrote is kept, as a prompt link keeps it; another chip's text is not.
+            const written = props.draft.trim()
+            const prompts: readonly string[] = [
+              ...NEW_CONVERSATION_SUGGESTIONS,
+              ...promptTemplates().map(({ prompt }) => prompt),
+            ]
+            props.onDraftChange(
+              written && !prompts.includes(written) ? `${props.draft.trimEnd()}\n\n${text}` : text
+            )
             queueMicrotask(() => textarea?.focus())
           }}
         />

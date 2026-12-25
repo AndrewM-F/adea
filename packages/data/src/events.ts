@@ -1,7 +1,9 @@
 import { type ChannelReadStateSummary, MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid-query'
+import { flush } from 'solid-js'
 import { onAttentionChange, pageAttended } from '@adea-ai/state/visible-interval'
 import { addressedTurnQueryKeys } from './addressed-turns'
+import { invalidateChanged } from './query-snapshot'
 import { readsRetiredWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { patchChangedReadState } from './read-state-delta'
 import { runtimeNodeQueryKeys } from './runtime-nodes'
@@ -85,6 +87,8 @@ export type WorkspaceEventDiagnostic = Readonly<{
    * `stopped` means the server ended delivery because the session or the
    * membership was revoked, or refused the request outright: no retry is
    * scheduled until the document becomes visible again or `reconnect()` runs.
+   * `disconnected` names why no retry follows it (`stopped`, or `paused` while
+   * nobody is there); without a reason the stream is reconnecting.
    */
   event: 'connected' | 'disconnected' | 'gap' | 'resync' | 'applied' | 'stopped'
   reason?: string
@@ -112,6 +116,11 @@ const TERMINAL_STREAM_REASONS: ReadonlySet<string> = new Set([
 const TERMINAL_HTTP_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 /** A connection that stays up this long is considered stable and resets backoff. */
 export const STABLE_CONNECTION_MS = 10_000
+/**
+ * A connection that brings nothing for this long is gone. The server sends a heartbeat every 15
+ * seconds, but a network that vanished under the page (a sleep, another Wi-Fi) reports no error.
+ */
+export const STREAM_SILENCE_MS = 60_000
 /** Bound transient UTF-8 decoding even when a transport read is very large. */
 const DECODE_SLICE_BYTES = 16 * 1024
 
@@ -257,6 +266,33 @@ export function queryKeysForEvent(
   }
 }
 
+/**
+ * Refreshes what an agent's new message changes in a conversation this machine keeps, which has no
+ * event stream: the same reads a `message.created` event asks for, that conversation's unread
+ * state alone among them.
+ */
+export async function refreshLocalConversation(
+  queryClient: QueryClient,
+  workspaceId: string,
+  channelId: string
+): Promise<void> {
+  const keys = queryKeysForEvent(
+    workspaceId,
+    'message.created',
+    { channelId },
+    { readStateChanged: () => true }
+    // Adea's account summary and inbox hold nothing of a conversation kept on this machine.
+  ).filter(([root]) => root !== accountQueryKeys.summary[0])
+  await Promise.all([
+    ...keys.map((queryKey) => invalidateChanged(queryClient, { queryKey })),
+    patchChangedReadState(queryClient, workspaceId, [channelId]).then((patched) =>
+      patched
+        ? undefined
+        : invalidateChanged(queryClient, { queryKey: readStateQueryKeys.detail(workspaceId) })
+    ),
+  ])
+}
+
 function messageEventKeys(
   workspaceId: string,
   eventType: string,
@@ -368,6 +404,16 @@ function pageMessage(query: Pick<Query, 'state'>, messageId: string): CachedMess
   return (messages as readonly (CachedMessage | null)[]).find(
     (message) => message?.id === messageId
   ) as CachedMessage | undefined
+}
+
+/** A read that shows older data because its last refresh failed. */
+function refreshFailed(query: Query): boolean {
+  return (
+    eventCovered(query) &&
+    query.state.status === 'error' &&
+    query.state.data !== undefined &&
+    query.state.fetchStatus === 'idle'
+  )
 }
 
 /** The channel of a message held in any cached page of this workspace. */
@@ -655,6 +701,9 @@ export function createWorkspaceEventSubscription(
     subscribe: onAttentionChange,
   }
   let paused = !visibility.isVisible()
+  /** When the current connection was opened or last brought anything. */
+  let heardAt = 0
+  const silent = () => inFlight && now() - heardAt >= STREAM_SILENCE_MS
 
   function readCursor(): number {
     // Reads are as failure-tolerant as the writes below: a `Storage` that
@@ -716,6 +765,9 @@ export function createWorkspaceEventSubscription(
   let pendingReadState: Set<string> | undefined
   // New messages by conversation: one refresh per flush of the pages that do not hold them all.
   let pendingMessages: Map<string, Set<string>> | undefined
+  // Changed-conversations reads still out. Their answers may predate a read mark, so until they
+  // land the cached read state covers none.
+  let readStateReads = 0
 
   function refresh(keys: readonly (readonly unknown[])[]): void {
     for (const key of keys) {
@@ -745,9 +797,11 @@ export function createWorkspaceEventSubscription(
         filter.queryKey.every((part, index) => part === readStateKey[index])
     )
     if (covered) return
+    readStateReads += 1
     void patchChangedReadState(queryClient, workspaceId, [...changed]).then((patched) => {
+      readStateReads -= 1
       if (patched || readsRetiredWorkspace(queryClient, readStateKey)) return
-      void queryClient.invalidateQueries({ queryKey: readStateKey })
+      void invalidateChanged(queryClient, { queryKey: readStateKey })
     })
   }
 
@@ -777,7 +831,7 @@ export function createWorkspaceEventSubscription(
       if (hash >= 0 && filters.some(([other]) => other === id.slice(0, hash))) continue
       // An archived workspace's reads answer 404, even those queued by events from before the
       // archive that arrive with it (a stream that connects late replays them in one chunk).
-      void queryClient.invalidateQueries({
+      void invalidateChanged(queryClient, {
         ...filter,
         predicate: (query) =>
           !readsRetiredWorkspace(queryClient, query.queryKey) &&
@@ -818,13 +872,25 @@ export function createWorkspaceEventSubscription(
     flushRefresh()
   }
 
+  /**
+   * Reads again what is shown but could not be refreshed while the server was away. The cursor is
+   * already past the event that asked for it, so no replay does.
+   */
+  function refreshFailedReads(): void {
+    const cache = queryClient.getQueryCache()
+    for (const queryKey of workspaceScopeKeys(workspaceId))
+      if (cache.findAll({ queryKey, predicate: refreshFailed }).length > 0)
+        refreshFiltered(queryKey, 'failed', refreshFailed)
+    flushRefresh()
+  }
+
   const refreshContext: WorkspaceEventRefreshContext = {
     get selfUserId() {
       return options.selfUserId?.() ?? undefined
     },
     channelIdForMessage: (messageId) => cachedMessageChannel(queryClient, workspaceId, messageId),
     readStateCovers: (eventType, payload) =>
-      cachedReadStateCovers(queryClient, workspaceId, eventType, payload),
+      readStateReads === 0 && cachedReadStateCovers(queryClient, workspaceId, eventType, payload),
     readStateChanged: (channelId) => {
       ;(pendingReadState ??= new Set()).add(channelId)
       return true
@@ -860,6 +926,9 @@ export function createWorkspaceEventSubscription(
     if (audienceChanged) {
       clearWorkspaceAudienceData(queryClient, workspaceId)
       options.onAudienceChanged?.()
+      // The refresh below is stamped with the audience it reads under. Solid shows a store write
+      // only after a flush, so without one it took the old audience's stamp and was never shown.
+      flush()
       refresh([...workspaceScopeKeys(workspaceId), accountQueryKeys.all])
     }
     if (envelope.workspaceSequence > appliedSequence + 1 && appliedSequence > 0) {
@@ -984,9 +1053,16 @@ export function createWorkspaceEventSubscription(
   }
 
   async function connect(): Promise<void> {
-    controller = new AbortController()
-    const signal = controller.signal
+    const connection = new AbortController()
+    controller = connection
+    const signal = connection.signal
     const cursor = resumeCursor
+    heardAt = now()
+    // Not `schedule`: that is the retry's own delay source.
+    let silenceTimer = setTimeout(function check() {
+      if (silent()) connection.abort()
+      else silenceTimer = setTimeout(check, Math.max(1_000, heardAt + STREAM_SILENCE_MS - now()))
+    }, STREAM_SILENCE_MS)
     // The stream URL may be relative (same-origin web) or absolute (desktop
     // against the cloud origin), so the cursor is appended rather than parsed
     // through URL(): a relative path is not a valid absolute URL in a browser.
@@ -1009,8 +1085,10 @@ export function createWorkspaceEventSubscription(
       diagnostics('connected')
       // Without a cursor the server starts at its head, so an event committed
       // between a list read and this connect is never delivered. Lists read
-      // before the connect refresh once; later reconnects carry a cursor.
+      // before the connect refresh once; later reconnects carry a cursor and
+      // repeat only the refreshes that failed.
       if (!cursor) refreshListsReadBefore(connectedAt)
+      else refreshFailedReads()
 
       const reader = response.body.getReader()
       const cancelReader = () => {
@@ -1024,6 +1102,7 @@ export function createWorkspaceEventSubscription(
         for (;;) {
           const { done, value } = await reader.read()
           if (done || signal.aborted || paused || stopped) break
+          heardAt = now()
           for (let byteOffset = 0; byteOffset < value.length; byteOffset += DECODE_SLICE_BYTES) {
             const decoded = decoder.decode(
               value.subarray(byteOffset, byteOffset + DECODE_SLICE_BYTES),
@@ -1064,11 +1143,13 @@ export function createWorkspaceEventSubscription(
       }
       // Otherwise falls through to the reconnect schedule below.
     } finally {
+      clearTimeout(silenceTimer)
       // Anything queued before the stream dropped still applies: the cursor
       // for those events was already persisted.
       flushRefresh()
       if (connectedAt > 0 && now() - connectedAt >= STABLE_CONNECTION_MS) attempt = 0
-      diagnostics('disconnected')
+      // Only an end without a reason is followed by a retry.
+      diagnostics('disconnected', revoked ? 'stopped' : paused ? 'paused' : undefined)
     }
   }
 
@@ -1139,7 +1220,12 @@ export function createWorkspaceEventSubscription(
 
   const removeVisibilityListener = visibility.subscribe(() => {
     const nextPaused = !visibility.isVisible()
-    if (stopped || nextPaused === paused) return
+    if (stopped) return
+    if (nextPaused === paused) {
+      // Back from a sleep, which stops the timers above too: replace a silent stream at once.
+      if (!paused && silent()) reconnectNow()
+      return
+    }
     paused = nextPaused
     if (paused) {
       cancelRetry?.()

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,11 @@ import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { createBoundRoamPilotPort } from '../shell/src/local-agent/roam-pilot'
 import type { DirectChoice } from '../shell/src/pi-device/direct-machines'
-import { openLocalAgentStore, LocalStoreConflict } from '../shell/src/local-agent/store'
+import {
+  localAgentStorePath,
+  openLocalAgentStore,
+  LocalStoreConflict,
+} from '../shell/src/local-agent/store'
 import { signLocalKeyring } from '../shell/src/local-agent/host-session'
 import {
   childCancelOf,
@@ -101,6 +106,74 @@ describe('the local conversation store', () => {
       'm1',
       'm2',
     ])
+  })
+
+  test('one damaged message leaves the rest of its conversation readable', async () => {
+    const dataDir = tempDir()
+    const local = agent(dataDir)
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const { channel } = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body
+    for (const messageId of ['m-1', 'm-2', 'm-3', 'm-4'])
+      await call(local, 'POST', `/channels/${channel.id}/messages`, {
+        messageId,
+        bodySealed: await local.content.seal(messageId, 'body', `text of ${messageId}`),
+      })
+    const file = new Database(localAgentStorePath(dataDir))
+    file.exec("UPDATE messages SET body_sealed = substr(body_sealed, 1, 40) WHERE id = 'm-2'")
+    file.exec("UPDATE messages SET sender = '{', mentions = '[' WHERE id = 'm-3'")
+    file.close()
+
+    for (const page of ['limit=10', 'limit=10&tail=true']) {
+      const listed = await call(local, 'GET', `/channels/${channel.id}/messages?${page}`)
+      expect(listed.body.messages.map((message: { id: string }) => message.id)).toEqual([
+        'm-1',
+        'm-2',
+        'm-3',
+        'm-4',
+      ])
+      expect(listed.body.messages[1].bodySealed).toBeUndefined()
+      expect(await local.content.open(listed.body.messages[2].bodySealed)).toBe('text of m-3')
+    }
+    expect((await call(local, 'GET', '/read-state')).status).toBe(200)
+    // The damaged one can still be deleted.
+    const deleted = await call(local, 'DELETE', '/messages/m-2', undefined, { 'if-match': '1' })
+    expect(deleted.body.message).toMatchObject({ id: 'm-2', deleted: true })
+  })
+
+  test('a message whose turn could not be saved is not kept without it, so a retry runs it', async () => {
+    const seed = new Uint8Array(32).fill(18)
+    const identity = derivePiDeviceIdentity(seed)
+    const store = openLocalAgentStore(join(tempDir(), 'turn.sqlite'))
+    const local = createLocalAgent({
+      store,
+      scope: () => ({ identity, pairing: deriveLocalPiDevicePairing(seed, identity) }),
+      host: () => undefined,
+    })
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const { channel } = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body
+    const body = {
+      messageId: 'turn-1',
+      bodySealed: await local.content.seal('turn-1', 'prompt', 'do it'),
+      leadTurn: true,
+    }
+    const send = () =>
+      call(local, 'POST', `/channels/${channel.id}/messages`, body, { 'idempotency-key': 'k-1' })
+    // Another process holds the write lock too long, or the app stops here.
+    const insertLeadTurn = store.insertLeadTurn
+    store.insertLeadTurn = () => {
+      throw new Error('database is locked')
+    }
+    await expect(send()).rejects.toThrow('database is locked')
+    store.insertLeadTurn = insertLeadTurn
+
+    const retried = await send()
+    expect(retried.body.leadTurn?.intentId).toBe('turn-1')
+    const latest = await call(local, 'GET', `/channels/${channel.id}/lead-turn`)
+    expect(latest.body.leadTurn?.messageId).toBe('turn-1')
   })
 
   test('refuses an edit made against a stale version', () => {
@@ -1169,6 +1242,63 @@ describe('turns on a directly paired machine', () => {
     // Stored under this machine's own key, so it opens here with no session to the other machine.
     expect(kept.bodySealed.workspaceId).toBe(pairing.controlPlaneWorkspaceId)
     expect(await local.content.open(kept.bodySealed)).toBe('done there')
+  })
+
+  test('two reads of the same finished turn both keep its answer', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    const remoteWorkspace = 'remote-workspace'
+    const remoteKey = await deriveContentKey(new Uint8Array(32).fill(9), remoteWorkspace, 1)
+    const remoteContent = {
+      sealField: (messageId: string, field: string, plaintext: string) =>
+        sealContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, plaintext),
+      openField: (messageId: string, field: string, seal: ContentSeal) =>
+        openContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, seal),
+    }
+    const store = openLocalAgentStore(join(tempDir(), 'd.sqlite'))
+    const local = createLocalAgent({
+      store,
+      scope: () => ({ identity, pairing }),
+      host: () => undefined,
+      direct: {
+        chosen: () => ({ kind: 'direct', id: 'studio' }),
+        open: async () =>
+          ({
+            workspaceId: remoteWorkspace,
+            principalId: pairing.relay.principalId,
+            deviceId: 'remote-device',
+            content: remoteContent,
+          }) as never,
+      },
+    })
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-1',
+      bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
+      leadTurn: true,
+    })
+    store.saveLeadTurnStatus('turn-1', {
+      ...store.leadTurn('turn-1')!.status,
+      state: 'running',
+      dispatchId: 'dsp-1',
+    })
+    const sealed = await remoteContent.sealField('turn-1', 'answer', 'done there')
+    const answers = [
+      answerOf('pi-durable.lead.status', 200, {
+        data: { status: { state: 'completed', result: { output: { sealed } } } },
+      }),
+    ]
+    const read = () => call(local, 'POST', '/lead-turns/turn-1/relay/status', { answers })
+    await Promise.all([read(), read()])
+    const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
+    const kept = listed.body.messages.filter((message: any) => message.sender.kind === 'agent')
+    expect(kept).toHaveLength(1)
+    const status = store.leadTurn('turn-1')!.status as any
+    expect(status.reasonCode).not.toBe('PUBLICATION_WITHHELD')
+    expect(status.publishedMessageId).toBe(kept[0].id)
   })
 
   test('a chosen machine that is unavailable never runs anything on this machine', async () => {

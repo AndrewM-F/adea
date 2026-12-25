@@ -420,7 +420,9 @@ desktop sessions share one path, and the cursor travels explicitly.
   group under `['workspaces', workspaceId, 'runtime-nodes']`. They do not imply
   execution acceptance or change canonical Message/history availability.
 - Reconnects back off 1s→30s with jitter, reset after a stable connection, and
-  never faster than the server asks. Hidden browser documents, and visible ones
+  never faster than the server asks. A connection that brings nothing for 60 seconds
+  (heartbeats come every 15) is dropped and resumed from its cursor, at once when the person
+  returns after a sleep. Hidden browser documents, and visible ones
   nobody has used (no pointer, key, wheel, touch or focus input) for ten minutes,
   cancel the stream and pending retry; visibility or the next input resumes one
   stream from the retained signed cursor, so an always-open but unattended window

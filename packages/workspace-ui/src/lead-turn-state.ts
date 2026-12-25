@@ -1,4 +1,5 @@
 import type {
+  AgentHqApiClient,
   ApiLeadChildAllowance,
   ApiLeadTurnMachineQueue,
   ApiLeadTurnProgress,
@@ -143,6 +144,19 @@ export function runningTurnFunding(
 }
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
+/** A bounded code, as a refusal names it: never a sentence, a path or a provider's words. */
+const REFUSAL_CODE = /^(?:[A-Z][A-Z0-9_]{2,63}|lead_[a-z_]{2,58})$/
+
+/**
+ * The code a refused lead step carries. A relay client names it as `code`; the desktop bridge
+ * passes only the error's message on, so there the code is the whole message.
+ */
+export function leadRefusalCode(error: unknown): string | undefined {
+  if (!isRecord(error)) return undefined
+  if (typeof error.code === 'string') return error.code
+  return error instanceof Error && REFUSAL_CODE.test(error.message) ? error.message : undefined
+}
+
 /** The explicit states a refused step reads as, instead of the generic failure. */
 export type LeadTurnRefusalState =
   | typeof LEAD_PROFILE_NOT_ON_DEVICE
@@ -158,18 +172,19 @@ export type LeadTurnRefusalState =
  */
 export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | null {
   if (!isRecord(error)) return null
-  if (error.code === LEAD_PROFILE_NOT_ON_DEVICE) return LEAD_PROFILE_NOT_ON_DEVICE
+  const code = leadRefusalCode(error)
+  if (code === LEAD_PROFILE_NOT_ON_DEVICE) return LEAD_PROFILE_NOT_ON_DEVICE
   if (
-    error.code === LEAD_TURN_MACHINE_MISMATCH ||
-    (error.code === 'LEAD_TURN_MACHINE_MISMATCH' && error.status === 409)
+    code === LEAD_TURN_MACHINE_MISMATCH ||
+    (code === 'LEAD_TURN_MACHINE_MISMATCH' && error.status === 409)
   )
     return LEAD_TURN_MACHINE_MISMATCH
   if (
-    error.code === LEAD_TURN_MESSAGE_CONFLICT ||
-    (error.code === 'RELAY_MESSAGE_INTENT_CONFLICT' && error.status === 409)
+    code === LEAD_TURN_MESSAGE_CONFLICT ||
+    (code === 'RELAY_MESSAGE_INTENT_CONFLICT' && error.status === 409)
   )
     return LEAD_TURN_MESSAGE_CONFLICT
-  if (error.code === LEAD_TURN_MACHINE_AUTHORITY_INVALID) return LEAD_TURN_MACHINE_AUTHORITY_INVALID
+  if (code === LEAD_TURN_MACHINE_AUTHORITY_INVALID) return LEAD_TURN_MACHINE_AUTHORITY_INVALID
   return null
 }
 /** A call this computer's agent host never answered: it timed out, or nothing was listening. */
@@ -213,6 +228,16 @@ function within<T>(code: string, ms: number, work: () => Promise<T>): Promise<T>
   return Promise.race([work(), deadline]).finally(() => clearTimeout(timer))
 }
 
+/** A turn's status as its machine has it now, refused when the machine does not answer in time. */
+export const readLeadTurnStatus = (
+  client: Pick<AgentHqApiClient, 'getLeadTurnStatus'>,
+  workspaceId: string,
+  intentId: string
+) =>
+  within('LEAD_TURN_READ_TIMEOUT', LEAD_TURN_READ_TIMEOUT_MS, () =>
+    client.getLeadTurnStatus(workspaceId, intentId)
+  )
+
 /**
  * Why a prepare that threw left the turn unprepared, as a bounded code: the error's own code when
  * it has one (a relay refusal, `MACHINE_NOT_CONNECTED`). Otherwise `PREPARE_FAILED`, followed by
@@ -221,7 +246,7 @@ function within<T>(code: string, ms: number, work: () => Promise<T>): Promise<T>
  * Never the error's text, which may carry a provider's or a server's words.
  */
 export function leadTurnSetupFailure(error: unknown, prefix = 'PREPARE_FAILED'): string {
-  const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined
+  const code = leadRefusalCode(error)
   if (code && SETUP_CODE.test(code)) return code
   const word =
     code && /^[A-Za-z][A-Za-z0-9_.-]{1,39}$/.test(code)
@@ -294,6 +319,17 @@ export function leadTurnCanCancel(view: Pick<LeadTurnView, 'turn' | 'busy'>): bo
   return !view.busy && cancellable.has(view.turn?.state ?? '')
 }
 
+/**
+ * Whether the person can stop the shown turn. A run left undecided (its agent host died under it)
+ * can be stopped too: it is not live, but the chat's next messages wait until it ends.
+ */
+export function leadTurnCanStop(view: Pick<LeadTurnView, 'turn' | 'busy'>): boolean {
+  return (
+    leadTurnCanCancel(view) ||
+    (!view.busy && view.turn?.state === 'unknown' && Boolean(view.turn.dispatchId))
+  )
+}
+
 export function leadPreparationCurrent(turn: ApiLeadTurnStatus | null, now: number): boolean {
   const expiry = turn?.preparationExpiresAt
   if (
@@ -363,7 +399,9 @@ export function leadFundingBinding(
  * unavailable" on every ended turn (row 2 of the 2026-11-27 Mac cert). A turn that still waits on
  * its payer keeps the controller's bounded block, and an unverified read still blocks. A turn
  * already under way was admitted with its payer: a read the app could not make right now is not a
- * block, so it shows no payer line, while a named reason still says itself.
+ * block, so it shows no payer line, while a named reason still says itself. Neither is a payer that
+ * is being read at this moment: every re-read used to flash "Payer authorization unavailable" and
+ * take back the person's confirmation of the same payer.
  */
 export function leadTurnFunding(input: {
   workspaceId: string
@@ -388,10 +426,13 @@ export function leadTurnFunding(input: {
       : projectModelFunding(
           input.funding,
           { workspaceId: input.workspaceId, ...binding },
-          { current: !input.loading && !input.busy, now: input.now }
+          {
+            current: leadTurnFollowed(turn.state) || (!input.loading && !input.busy),
+            now: input.now,
+          }
         )
   if (
-    leadTurnFollowed(turn.state) &&
+    (leadTurnFollowed(turn.state) || input.loading || input.busy) &&
     funding.state === 'blocked' &&
     funding.reasonCode === 'READINESS_UNAVAILABLE'
   )
@@ -553,7 +594,7 @@ export function createLeadTurnViewController(options: {
   const queue = (machineQueue: ApiLeadTurnMachineQueue | undefined) => {
     const workspaceId = options.scope().workspaceId
     if (!machineQueue) {
-      if (view.machineQueuedUntil) update({ machineQueuedUntil: null })
+      if (view.machineQueuedUntil) update({ machineQueuedUntil: null, notice: null })
       return
     }
     // A follow-up held behind its conversation's earlier turn is re-read until it prepares; its
@@ -602,11 +643,14 @@ export function createLeadTurnViewController(options: {
     if (view.loading || view.busy || disposed) return
     const scope = capture()
     // A read that keeps failing keeps saying so until one succeeds, instead of blinking off at
-    // every re-read and on again when it fails (Dec 21 walk: "Status unavailable" flickered).
+    // every re-read and on again when it fails (Dec 21 walk: "Status unavailable" flickered). A turn
+    // queued for its machine keeps saying that too, until the read says where it waits now.
     update({
       loading: true,
-      funding: null,
-      notice: view.notice === LEAD_TURN_READ_FAILED_COPY ? view.notice : null,
+      // A turn under way keeps its payer line; one still to start drops it until it is read again.
+      funding: leadTurnFollowed(view.turn?.state) ? view.funding : null,
+      notice:
+        view.notice === LEAD_TURN_READ_FAILED_COPY || view.machineQueuedUntil ? view.notice : null,
     })
     // Which read failed, and how, for the console and the diagnostics (adea#454: a refresh after a
     // prepare read "Status unavailable" with no trace of why).
@@ -645,7 +689,9 @@ export function createLeadTurnViewController(options: {
           Boolean(view.providerUnreachable) && result.leadTurn.state === 'unknown',
       })
       queue(result.machineQueue)
-      if (result.leadTurn.dispatchId) {
+      // An ended turn's status is final, and says why its answer is missing; its progress does not,
+      // and its machine may no longer answer for it.
+      if (result.leadTurn.dispatchId && !terminal.has(result.leadTurn.state)) {
         step = 'progress'
         const progress = await read(() => options.port.progress(scope, turn.intentId, view.cursor))
         if (!current(scope)) return
@@ -704,7 +750,7 @@ export function createLeadTurnViewController(options: {
           })
           update({ funding: null })
         }
-      }
+      } else if (view.funding) update({ funding: null })
       readFailures = 0
       if (view.notice === LEAD_TURN_READ_FAILED_COPY) update({ notice: null })
     } catch (error) {
@@ -860,12 +906,13 @@ export function createLeadTurnViewController(options: {
     update({ busy: true, notice: null })
     const startedAt = now()
     let step: LeadTurnStartRecord['step'] = 'funding'
+    let lost: unknown
     const ended = (code: string) =>
       noteStart({ intentId: turn.intentId, step, code, ms: now() - startedAt })
     try {
       // Re-read the exact recorded payer before explicit start. Changed payer,
       // authorization, model, revision or expiry requires a new disclosure.
-      const result = await options.port.funding(scope, binding)
+      const result = await read(() => options.port.funding(scope, binding))
       if (!current(scope)) return ended('START_SUPERSEDED')
       if (!leadPreparationCurrent(turn, now())) {
         ended('START_PREPARATION_EXPIRED')
@@ -894,7 +941,11 @@ export function createLeadTurnViewController(options: {
         return
       }
       step = 'start'
-      const started = await options.port.start(scope, turn.intentId)
+      const started = await within(
+        'START_TIMEOUT',
+        options.deadlines?.prepareMs ?? LEAD_TURN_PREPARE_TIMEOUT_MS,
+        () => options.port.start(scope, turn.intentId)
+      )
       if (!current(scope)) return ended('START_SUPERSEDED')
       if (!accepts(started.leadTurn, turn.intentId)) {
         ended('START_ANSWER_REJECTED')
@@ -908,22 +959,28 @@ export function createLeadTurnViewController(options: {
       )
       accept(started.leadTurn)
     } catch (error) {
-      ended(leadTurnRefusalState(error) ?? leadTurnSetupFailure(error, 'START_FAILED'))
+      const refusal = leadTurnRefusalState(error)
+      ended(refusal ?? leadTurnSetupFailure(error, 'START_FAILED'))
       if (current(scope)) fail(error)
+      // The machine may have started the turn though its answer never came back.
+      if (step === 'start' && refusal === null) lost = error
     } finally {
       finishAction(scope)
     }
+    if (lost === undefined || !current(scope)) return
+    await refresh()
+    if (current(scope) && view.turn?.state === 'prepared' && !view.notice) fail(lost)
   }
 
   async function cancel() {
     const turn = view.turn
-    if (!turn || !leadTurnCanCancel(view)) return
+    if (!turn || !leadTurnCanStop(view)) return
     // A read already out answers with the turn as it was before the stop: it is dropped.
     generation += 1
     const scope = capture()
     update({ busy: true, loading: false, notice: null })
     try {
-      const result = await options.port.cancel(scope, turn.intentId)
+      const result = await read(() => options.port.cancel(scope, turn.intentId))
       if (!current(scope)) return
       if (!accepts(result.leadTurn, turn.intentId)) {
         fail()
@@ -959,9 +1016,10 @@ export function createLeadTurnViewController(options: {
     prepare,
     start,
     cancel,
-    canCancel: () => leadTurnCanCancel(view),
+    canCancel: () => leadTurnCanStop(view),
     reset: (turn: ApiLeadTurnStatus | null = null) => {
       generation += 1
+      readFailures = 0
       view = emptyLeadTurnView(turn)
       options.changed(view)
     },

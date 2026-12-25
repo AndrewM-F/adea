@@ -80,3 +80,38 @@ test('a send the machine already took is not sent again as its own turn', async 
   }
   expect(await steerLeadFollowUp(taken, 'wsp_1', turn, submission)).toBe(true)
 })
+
+test('the desktop bridge names the machine’s refusal only as the error’s message', async () => {
+  const taken = {
+    messageLeadTurn: async () => {
+      throw new Error('PI_LEAD_COMMAND_CONFLICT')
+    },
+  }
+  expect(await steerLeadFollowUp(taken, 'wsp_1', turn, submission)).toBe(true)
+})
+
+test('a steer whose answer was lost is asked again before it becomes a turn of its own', async () => {
+  const asked: string[] = []
+  const lost = (second: () => Promise<{ outcome: 'already_delivered'; requestId: string }>) => ({
+    messageLeadTurn: async (_workspaceId: string, request: { requestId: string }) => {
+      asked.push(request.requestId)
+      if (asked.length === 1)
+        // The relay sent it on, and no answer came back: the run may have taken it.
+        throw Object.assign(new Error('RELAY_UNAVAILABLE'), { code: 'RELAY_UNAVAILABLE' })
+      return second()
+    },
+  })
+  const taken = lost(async () => ({ outcome: 'already_delivered', requestId: asked[0]! }))
+  expect(await steerLeadFollowUp(taken, 'wsp_1', turn, submission)).toBe(true)
+  // The very same request, so a run that took the first one does not take it twice.
+  expect(asked).toHaveLength(2)
+  expect(asked[1]).toBe(asked[0]!)
+
+  // The run ended meanwhile and never took it: it goes as its own turn.
+  asked.length = 0
+  const ended = lost(async () => {
+    throw Object.assign(new Error('not running'), { code: 'PI_SESSION_NOT_RUNNING' })
+  })
+  expect(await steerLeadFollowUp(ended, 'wsp_1', turn, submission)).toBe(false)
+  expect(asked).toHaveLength(2)
+})

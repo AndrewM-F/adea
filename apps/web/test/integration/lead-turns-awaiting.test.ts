@@ -114,6 +114,7 @@ describe.skipIf(!connectionUrl)('awaiting lead turns across a workspace', () => 
     const waiting = await conversation('Waiting', owner.principal)
     const running = await conversation('Running', owner.principal)
     const superseded = await conversation('Superseded', owner.principal)
+    const queued = await conversation('Queued behind', owner.principal)
     const quiet = await conversation('Quiet', owner.principal)
 
     const owners = () =>
@@ -128,17 +129,23 @@ describe.skipIf(!connectionUrl)('awaiting lead turns across a workspace', () => 
     const awaited = await turn(waiting.id, owner.principal, 'awaiting_input')
     await turn(running.id, owner.principal, 'running')
     await turn(superseded.id, owner.principal, 'awaiting_input')
-    await turn(superseded.id, owner.principal)
+    await turn(superseded.id, owner.principal, 'running')
+    // A message its machine has not taken yet, held behind the turn that waits, does not hide it.
+    const asked = await turn(queued.id, owner.principal, 'awaiting_input')
+    await turn(queued.id, owner.principal)
 
     const some = await owners()
-    expect(some.result).toEqual([
-      {
-        channelId: waiting.id,
-        intentId: awaited.intentId,
-        messageId: awaited.messageId,
-        dispatchId: awaited.dispatchId,
-      },
-    ])
+    const listed = (channelId: string, { intentId, messageId, dispatchId }: typeof awaited) => ({
+      channelId,
+      intentId,
+      messageId,
+      dispatchId,
+    })
+    expect(some.result.toSorted((a, b) => a.channelId.localeCompare(b.channelId))).toEqual(
+      [listed(waiting.id, awaited), listed(queued.id, asked)].toSorted((a, b) =>
+        a.channelId.localeCompare(b.channelId)
+      )
+    )
     expect(some.transactions).toBe(1)
 
     // The owner's direct conversations are theirs alone: another member is told of none of them.

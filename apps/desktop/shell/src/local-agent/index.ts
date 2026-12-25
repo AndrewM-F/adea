@@ -88,6 +88,9 @@ function deviceAgentSkills(
   }
 }
 
+/** Tells the window an agent's message joined a conversation: `{ channelId }`. */
+export const LOCAL_CONVERSATION_CHANGED_EVENT = 'local-conversation-changed'
+
 /**
  * The conversation store of this machine's Agent view. The seal scope comes from the device seed
  * alone, so conversations open the same whether the Pi host runs on the device-local pairing or on
@@ -127,6 +130,8 @@ export function createDeviceLocalAgent(
     storePath?: string
     /** Background updates for delivery (adea#439). */
     activity?: (event: ActivityEvent) => void
+    /** An agent's message joined this conversation (`LOCAL_CONVERSATION_CHANGED_EVENT`). */
+    conversationChanged?: LocalAgentOptions['conversationChanged']
   }>
 ) {
   let scope: LocalContentScope | undefined
@@ -167,6 +172,7 @@ export function createDeviceLocalAgent(
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,
     ...(options.activity ? { activity: options.activity } : {}),
+    ...(options.conversationChanged ? { conversationChanged: options.conversationChanged } : {}),
     ...(options.log ? { log: options.log } : {}),
     ...(options.externalAgentCloud && options.externalAgentSecrets
       ? {

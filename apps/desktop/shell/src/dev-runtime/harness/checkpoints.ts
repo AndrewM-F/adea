@@ -79,6 +79,8 @@ type AuditRecord = Readonly<{
   bodyHash: string
   outcome?: CheckpointRestoreOutcome
 }>
+/** Restores a scope's journal holds. */
+const RESTORES_MAX = 1000
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function refuse(code: DevErrorCode, message: string): never {
   throw { code, message, retryable: false } satisfies DevError
@@ -306,8 +308,16 @@ export function createConversationCheckpointRuntime(input: {
   // The journal is the durable outbox. A restart never redelivers an ambiguous
   // harness side effect, and publication markers avoid replaying evicted audit.
   // Interrupted requests remain pending until an observed receipt can be reconciled.
-  for (const entry of read().filter(
-    (item) => item.phase === 'requested' || item.phase === 'outcome'
+  // Each step below reads the whole journal again, so skip what it already marks as settled.
+  const journaled = read()
+  const marks = new Set(journaled.map((entry) => `${entry.request.restoreId}:${entry.phase}`))
+  for (const entry of journaled.filter(
+    ({ phase, request, outcome }) =>
+      (phase === 'requested' || phase === 'outcome') &&
+      !(
+        marks.has(`${request.restoreId}:published_${phase}`) &&
+        (outcome?.status !== 'resolved' || marks.has(`${request.restoreId}:session_committed`))
+      )
   )) {
     if (entry.phase === 'outcome' && !completeSession(entry, entry.outcome!)) continue
     publish(entry)
@@ -335,6 +345,35 @@ export function createConversationCheckpointRuntime(input: {
         )
         .map((entry) => entry.request.restoreId)
     )
+  }
+  // A full journal drops its oldest finished and published restore. An unfinished one still
+  // fences its session's input, so it stays; a failed one here was never sent to the harness,
+  // and a resolved one moved its session's generation, so neither can happen a second time.
+  function makeRoom(): void {
+    const before = read()
+    if (before.filter((entry) => entry.phase === 'requested').length < RESTORES_MAX) return
+    // The session store keeps as many commit witnesses as this journal keeps restores. Take in
+    // any this journal has not marked yet, before newer ones push it out there.
+    const marked = completedRestoreIds(before)
+    for (const entry of before)
+      if (
+        entry.phase === 'outcome' &&
+        !marked.has(entry.request.restoreId) &&
+        input.getSessionRestoreCommit?.(entry.request.restoreId) !== undefined
+      )
+        completeSession(entry, entry.outcome!)
+    const entries = read()
+    const completed = completedRestoreIds(entries)
+    const published = new Set(
+      entries
+        .filter((entry) => entry.phase === 'published_outcome')
+        .map((entry) => entry.request.restoreId)
+    )
+    const oldest = entries.find(
+      ({ request }) => completed.has(request.restoreId) && published.has(request.restoreId)
+    )
+    if (!oldest) refuse('limit_exceeded', 'checkpoint restore audit capacity reached')
+    store.save(entries.filter((entry) => entry.request.restoreId !== oldest.request.restoreId))
   }
   function assertInputAvailable(runtimeSessionId: string): void {
     const entries = read()
@@ -454,12 +493,9 @@ export function createConversationCheckpointRuntime(input: {
       !session.harnessInstallationId
     )
       refuse('invalid_state', 'restore requires a live, unarchived harness session')
-    const requests = entries.filter((item) => item.phase === 'requested')
     const completedIds = completedRestoreIds(entries)
-    if (requests.length >= 1000)
-      refuse('limit_exceeded', 'checkpoint restore audit capacity reached')
     if (
-      requests.some(
+      entries.some(
         (entry) =>
           entry.phase === 'requested' &&
           entry.runtimeSessionId === session.id &&
@@ -481,6 +517,7 @@ export function createConversationCheckpointRuntime(input: {
     const checkpoint = decodeConversationCheckpoint(checkpointEvent.payload)
     if (checkpoint.harnessInstallationId !== session.harnessInstallationId)
       refuse('identity_mismatch', 'checkpoint belongs to another harness installation')
+    makeRoom()
     const entry: AuditRecord = {
       phase: 'requested',
       runtimeSessionId: session.id,

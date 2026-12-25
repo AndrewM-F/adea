@@ -192,8 +192,11 @@ function TaskRowMenu(props: {
   onOpen: () => void
   children: JSX.Element
 }) {
-  const reopenable = () => Boolean(props.actions.reopen && taskReopenTarget(props.item.task))
-  const completable = () => Boolean(props.actions.complete) && props.item.status !== 'resolved'
+  const writable = () => !props.item.task.readOnly
+  const reopenable = () =>
+    writable() && Boolean(props.actions.reopen && taskReopenTarget(props.item.task))
+  const completable = () =>
+    writable() && Boolean(props.actions.complete) && props.item.status !== 'resolved'
   return (
     <ContextMenu>
       <ContextMenuTrigger class="contents" data-task-row-menu={props.item.id}>

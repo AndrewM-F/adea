@@ -1,12 +1,15 @@
 import type { AgentSummary, ConversationParticipantRef } from '@adea-ai/types'
 
+/** Text as matching compares it: lower-cased, an accent spelled one way however it was typed. */
+export const normalText = (text: string) => text.normalize('NFC').toLocaleLowerCase()
+
 /**
- * A subsequence matcher for one query, over text that is already lower-cased. Lower-casing the
+ * A subsequence matcher for one query, over text already passed through `normalText`. Lower-casing the
  * query once per keystroke and each candidate once per list (not once per keystroke) is what keeps
  * filtering thousands of destinations cheap.
  */
 export function fuzzyMatcher(query: string): (lowerCandidate: string) => boolean {
-  const needle = query.trim().toLocaleLowerCase()
+  const needle = normalText(query.trim())
   if (!needle) return () => true
   return (target) => {
     if (target.length < needle.length) return false
@@ -17,13 +20,41 @@ export function fuzzyMatcher(query: string): (lowerCandidate: string) => boolean
   }
 }
 
+// Latin letters and digits only: scripts written without spaces put a mention against the next word.
+const WORD_START = /^[\p{Script=Latin}\p{N}_]/u
+const WORD_END = /[\p{Script=Latin}\p{N}_]$/u
+
+/** Where the @ still being typed at the end of a draft starts; undefined when there is none. */
+export function openMentionStart(draft: string): number | undefined {
+  // The last @ that starts a word: an earlier mention, or an email address, is finished text.
+  const match = draft.match(/^(?:[\s\S]*\s)?(?=@[^\n]*$)/)
+  return match?.[0].length
+}
+
 export function parseAgentMentions(
   text: string,
   agents: readonly AgentSummary[]
 ): readonly ConversationParticipantRef[] {
   const normalized = text.toLocaleLowerCase()
+  const mentioned = new Set<string>()
+  // Each @ names the longest name that fits it, so @Samantha never also asks Sam; one inside a word
+  // (an email address), or that runs on into a longer word, names nobody.
+  for (let at = normalized.indexOf('@'); at !== -1; at = normalized.indexOf('@', at + 1)) {
+    if (WORD_END.test(normalized.slice(Math.max(at - 2, 0), at))) continue
+    let longest = ''
+    for (const agent of agents) {
+      const name = agent.name.toLocaleLowerCase()
+      if (
+        name.length > longest.length &&
+        normalized.startsWith(name, at + 1) &&
+        !WORD_START.test(normalized.slice(at + 1 + name.length, at + 3 + name.length))
+      )
+        longest = name
+    }
+    if (longest) mentioned.add(longest)
+  }
   return agents
-    .filter(({ name }) => normalized.includes(`@${name.toLocaleLowerCase()}`))
+    .filter(({ name }) => mentioned.has(name.toLocaleLowerCase()))
     .toSorted(
       (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)
     )

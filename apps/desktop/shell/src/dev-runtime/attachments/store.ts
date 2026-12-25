@@ -82,6 +82,9 @@ type SealedRecord = {
   contentBase64?: string
 }
 
+/** How long a removed file's record stays to answer a repeated upload or removal of it. */
+const REMOVED_RECORD_RETENTION_MS = 10 * 60_000
+
 /** One scope-local database; all bytes and display metadata are sealed. No caller path is accepted. */
 export function createChatAttachmentStore(input: {
   dataDir: string
@@ -89,6 +92,8 @@ export function createChatAttachmentStore(input: {
   events?: SessionEventLog
   /** Re-check the authoritative live session at every mutation and before releasing bytes. */
   assertBinding(binding: AttachmentBinding): void
+  /** False only for a conversation that was deleted. Without it no conversation counts as deleted. */
+  sessionExists?(runtimeSessionId: string): boolean
   /** Tests inject fresh keys; production reads the existing device key without minting or rotating it. */
   readKey?: () => Uint8Array | undefined
   now?: () => string
@@ -523,7 +528,7 @@ export function createChatAttachmentStore(input: {
     db: Database,
     secret: Buffer,
     options: { readonly authenticateAll?: boolean } = {}
-  ): Readonly<{ recordCount: number; liveBytes: number }> {
+  ): Readonly<{ recordCount: number; liveBytes: number; attachments: readonly ChatAttachment[] }> {
     // A memoised verdict is reused only for a row whose columns all equal the
     // authenticated row and whose sealed payload SQLite compares byte for byte
     // with the authenticated payload (sealed=?), inside this transaction. Any
@@ -635,7 +640,33 @@ export function createChatAttachmentStore(input: {
       )
         throw new AttachmentError('corrupt_state')
     }
-    return { recordCount: columns.length, liveBytes }
+    return {
+      recordCount: columns.length,
+      liveBytes,
+      attachments: [...records.values()].map(({ attachment }) => attachment),
+    }
+  }
+  /**
+   * Makes room in a full scope from what nobody can open any more: every file of a deleted
+   * conversation, and the records of files the person removed. `attachments` were authenticated
+   * in this transaction. A removal not yet in the transcript keeps its record.
+   */
+  function reclaim(db: Database, attachments: readonly ChatAttachment[]): void {
+    const removedBefore = Date.parse(now()) - REMOVED_RECORD_RETENTION_MS
+    const undelivered = db.query<{ n: number }, [string, string]>(
+      'SELECT COUNT(*) AS n FROM attachment_outbox WHERE id IN (?,?) AND delivered<>1'
+    )
+    for (const { attachmentId: id, runtimeSessionId, removedAt } of attachments) {
+      const events = [`host:attachment:${id}:available`, `host:attachment:${id}:removed`] as const
+      const spent =
+        removedAt !== undefined &&
+        Date.parse(removedAt) <= removedBefore &&
+        undelivered.get(...events)!.n === 0
+      if (!spent && input.sessionExists?.(runtimeSessionId) !== false) continue
+      db.query('DELETE FROM attachment_outbox WHERE id IN (?,?)').run(...events)
+      db.query('DELETE FROM attachments WHERE id=?').run(id)
+      verifiedRows.delete(id)
+    }
   }
   function flush(db: Database, binding: AttachmentBinding, secret: Buffer): void {
     const pending = authenticatedOutbox(db, secret).filter(
@@ -753,12 +784,14 @@ export function createChatAttachmentStore(input: {
           if (previous.state !== 'available') throw new AttachmentError('invalid_state')
           return previous
         }
-        const quota = attachmentUsage(db, secret)
-        if (
-          quota.recordCount >= maxRecordsPerScope ||
-          quota.liveBytes + bytes.length > maxLiveBytesPerScope
-        )
-          throw new AttachmentError('limit_exceeded')
+        const full = (usage: ReturnType<typeof attachmentUsage>) =>
+          usage.recordCount >= maxRecordsPerScope ||
+          usage.liveBytes + bytes.length > maxLiveBytesPerScope
+        const usage = attachmentUsage(db, secret)
+        if (full(usage)) {
+          reclaim(db, usage.attachments)
+          if (full(attachmentUsage(db, secret))) throw new AttachmentError('limit_exceeded')
+        }
         const next: ChatAttachment = {
           attachmentId: randomUUID(),
           runtimeSessionId: binding.runtimeSessionId,

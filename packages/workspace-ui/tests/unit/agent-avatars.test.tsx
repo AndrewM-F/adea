@@ -72,6 +72,19 @@ describe('agent avatars', () => {
     expect(normalizeAgentAvatars('nope')).toEqual({})
   })
 
+  test('a new image is kept when the device already holds as many as it keeps', () => {
+    const full = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`old-${i}`, PHOTO]))
+    for (const id of Object.keys(full)) setAgentAvatar(id, PHOTO)
+    setAgentAvatar('agent-1', PHOTO)
+    flush()
+    expect(uploadedAgentAvatar('agent-1')).toBe(PHOTO)
+    expect(readAgentAvatars()['agent-1']).toBe(PHOTO)
+    // The one set longest ago makes room.
+    expect(Object.keys(readAgentAvatars())).toHaveLength(200)
+    expect(uploadedAgentAvatar('old-0')).toBe('')
+    for (const id of Object.keys(full)) setAgentAvatar(id, '')
+  })
+
   test('the mark draws the image, or the bot icon without one', () => {
     const host = document.createElement('div')
     document.body.append(host)

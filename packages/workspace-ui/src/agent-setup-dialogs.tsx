@@ -247,26 +247,29 @@ export function AgentSetupImportDialog(props: {
     if (!current || submitting) return
     submitting = true
     setBusy(true)
+    // Read before the first wait: closing the dialog does not stop an import that has started.
+    const { service, onImported } = props
     try {
       const plan = planAgentSetupImport(current.bundle, kept(), current.context)
-      created ??= await props.service.createDraft(plan, current.requestId)
+      if (!created) {
+        created = await service.createDraft(plan, current.requestId)
+        // Listed as soon as it exists, whatever becomes of its automations or this dialog.
+        onImported(created)
+      }
       for (; savedAutomations < plan.automations.length; savedAutomations++)
-        await props.service.saveAutomation(plan.automations[savedAutomations]!)
-      if (!alive) return
+        await service.saveAutomation(plan.automations[savedAutomations]!)
       notifySuccess(`${created.name} was added as a draft`, {
         key: 'agent-setup-import',
         description: 'It stays off until you enable it in Customize.',
       })
-      props.onImported(created)
-      props.onClose()
+      if (alive) props.onClose()
     } catch {
-      if (alive)
-        notifyError(
-          created
-            ? 'The draft was added, but an automation wasn’t saved. Try again.'
-            : 'Couldn’t add the draft. Try again.',
-          { key: 'agent-setup-import' }
-        )
+      notifyError(
+        created
+          ? 'The draft was added, but an automation wasn’t saved. Try again.'
+          : 'Couldn’t add the draft. Try again.',
+        { key: 'agent-setup-import' }
+      )
     } finally {
       submitting = false
       if (alive) setBusy(false)

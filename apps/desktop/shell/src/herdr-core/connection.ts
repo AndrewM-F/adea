@@ -214,7 +214,10 @@ export async function connectCore(options: {
     else waiting.resolve(message.result)
   }
 
-  function handleEventBytes(bytes: Uint8Array): void {
+  function handleEventBytes(channel: number, bytes: Uint8Array): void {
+    // The event channel is metered like an attach stream: Core sends one window (256 KiB) and then
+    // stays silent until it is paid back, so unpaid events stop for the life of the connection.
+    sendCredit(channel, bytes.byteLength)
     eventBuffer += decoder.decode(bytes, { stream: true })
     let start = 0
     for (;;) {
@@ -254,7 +257,7 @@ export async function connectCore(options: {
       return
     }
     if (frame.channel === eventChannel) {
-      if (frame.kind === FRAME_KIND.data) handleEventBytes(frame.payload)
+      if (frame.kind === FRAME_KIND.data) handleEventBytes(frame.channel, frame.payload)
       return
     }
     const stream = streams.get(frame.channel)
@@ -451,7 +454,7 @@ export async function connectCore(options: {
         }>('events.subscribe', filter?.labels ? { labels: filter.labels } : {}, (reply) => {
           eventChannel = reply.channel
           for (const queued of early.get(reply.channel ?? -1) ?? []) {
-            if (queued.kind === FRAME_KIND.data) handleEventBytes(queued.payload)
+            if (queued.kind === FRAME_KIND.data) handleEventBytes(queued.channel, queued.payload)
           }
           early.delete(reply.channel ?? -1)
         })

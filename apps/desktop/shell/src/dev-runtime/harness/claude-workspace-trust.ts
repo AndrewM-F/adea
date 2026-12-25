@@ -14,9 +14,11 @@
 // keeps home trust for one session only). An ADEA worktree is a linked git worktree outside the
 // repository, so the repository it belongs to is checked too. Anything unreadable counts as not
 // trusted.
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+
+import { linkedWorktreeRepository } from './linked-worktree'
 
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -25,22 +27,6 @@ export function claudeGlobalConfigPath(env: Environment): string {
   const configured = env['CLAUDE_CONFIG_DIR']?.trim()
   if (configured && isAbsolute(configured)) return join(configured, '.claude.json')
   return join(env['HOME'] || homedir(), '.claude.json')
-}
-
-/** The main repository folder of a linked worktree (`.git` is a file naming `<repo>/.git/worktrees/<name>`). */
-function linkedWorktreeRepository(folder: string): string | undefined {
-  try {
-    const gitPath = join(folder, '.git')
-    if (!statSync(gitPath).isFile()) return undefined
-    const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(gitPath, 'utf8'))
-    if (!match) return undefined
-    const gitDir = resolve(folder, match[1]!)
-    const worktrees = dirname(gitDir)
-    if (basename(worktrees) !== 'worktrees') return undefined
-    return dirname(dirname(worktrees))
-  } catch {
-    return undefined
-  }
 }
 
 /** Whether Claude Code has a trust record covering `cwd`. */

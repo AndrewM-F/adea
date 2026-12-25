@@ -2,6 +2,8 @@
 // synthesized clips, the fixed player argv per platform, one chime for runs finishing together,
 // the custom clip copy, and how a finished turn's chime and notification share the sound.
 import { describe, expect, test } from 'bun:test'
+
+import { FilePickerBusyError } from '../shell/src/folder-picker'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -197,13 +199,20 @@ describe('completion sound player', () => {
       const big = join(dir, 'long.wav')
       writeFileSync(big, Buffer.alloc(5 * 1024 * 1024 + 1))
       let picks: readonly string[] = []
+      let busy = false
       const player = createCompletionSoundPlayer({
         dataDir: dir,
         platform: 'darwin',
         spawn: async () => true,
-        pickFile: async () => picks,
+        pickFile: async () => {
+          if (busy) throw new FilePickerBusyError()
+          return picks
+        },
       })
       expect(await player.chooseCustom()).toEqual({ chosen: false, reason: 'cancelled' })
+      busy = true
+      expect(await player.chooseCustom()).toEqual({ chosen: false, reason: 'dialog_open' })
+      busy = false
       picks = [text]
       expect(await player.chooseCustom()).toEqual({ chosen: false, reason: 'unsupported_format' })
       picks = [big]

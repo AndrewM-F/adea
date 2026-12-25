@@ -219,11 +219,23 @@ export function createMetricsHistory(input: MetricsHistoryInput = {}): MetricsHi
     return orderedCache
   }
 
+  /** An owner prunes its own points as it records, so one whose process ended
+   * would keep its history for good. */
+  function dropExpiredOwners(horizon: number): void {
+    for (const [ownerId, history] of owners) {
+      if (history.atMs.at(-1)! >= horizon) continue
+      owners.delete(ownerId)
+      ownerSeq.delete(ownerId)
+      needsFullRebuild = true
+    }
+  }
+
   return {
     recordSample(owner, sample) {
       const at = now()
       let history = owners.get(owner.ownerId)
       if (!history) {
+        dropExpiredOwners(at - windowMs)
         history = { points: [], atMs: [], lastSample: undefined }
         owners.set(owner.ownerId, history)
         ownerSeq.set(owner.ownerId, nextOwnerSeq)

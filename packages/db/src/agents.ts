@@ -171,8 +171,11 @@ function isAgentRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
+/** What Customize edits: an Agent that is on, or an imported draft under review (adea#443). */
+const editable = inArray(agents.lifecycleState, ['active', 'draft'])
+
 /**
- * Lock the active Agent row and accept the edit only when the editor opened the
+ * Lock the editable Agent row and accept the edit only when the editor opened the
  * current revision. Holding the row lock through commit serializes concurrent edits.
  */
 async function lockAgentRevision(
@@ -184,13 +187,7 @@ async function lockAgentRevision(
   const [current] = await transaction
     .select()
     .from(agents)
-    .where(
-      and(
-        eq(agents.id, agentId),
-        eq(agents.workspaceId, workspaceId),
-        eq(agents.lifecycleState, 'active')
-      )
-    )
+    .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId), editable))
     .for('update')
   if (!current) throw new Error('Agent unavailable')
   if (current.revision !== expectedRevision) throw new AgentRevisionConflictError()
@@ -404,13 +401,7 @@ export async function assignAgentToProject(
     const [updated] = await transaction
       .update(agents)
       .set({ projectId, revision: current.revision + 1, updatedAt: new Date() })
-      .where(
-        and(
-          eq(agents.id, agentId),
-          eq(agents.workspaceId, workspaceId),
-          eq(agents.lifecycleState, 'active')
-        )
-      )
+      .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId), editable))
       .returning()
     if (!updated) throw new Error('Agent unavailable')
     await appendWorkspaceEvent(transaction, {
@@ -455,13 +446,7 @@ export async function updateAgentPresentation(
         revision: current.revision + 1,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(agents.id, agentId),
-          eq(agents.workspaceId, workspaceId),
-          eq(agents.lifecycleState, 'active')
-        )
-      )
+      .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId), editable))
       .returning()
     if (!updated) throw new Error('Agent unavailable')
     await appendWorkspaceEvent(transaction, {
@@ -492,13 +477,7 @@ export async function changeAgentProfile(
     const [previous] = await transaction
       .select()
       .from(agents)
-      .where(
-        and(
-          eq(agents.id, agentId),
-          eq(agents.workspaceId, workspaceId),
-          eq(agents.lifecycleState, 'active')
-        )
-      )
+      .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId), editable))
       .for('update')
     if (!previous) throw new Error('Agent unavailable')
     if (previous.profileRevision !== input.expectedRevision) throw new AgentProfileConflictError()
@@ -528,13 +507,7 @@ export async function changeAgentProfile(
         profileRevision: persona.plan.nextProfileRevision,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          eq(agents.id, agentId),
-          eq(agents.workspaceId, workspaceId),
-          eq(agents.lifecycleState, 'active')
-        )
-      )
+      .where(and(eq(agents.id, agentId), eq(agents.workspaceId, workspaceId), editable))
       .returning()
     if (!updated) throw new Error('Agent unavailable')
     await appendWorkspaceEvent(transaction, {

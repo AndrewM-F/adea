@@ -98,3 +98,17 @@ test('Refresh jobs is an icon button named for what it does', async () => {
   expect(refresh).not.toBeNull()
   expect(refresh.textContent?.trim()).toBe('')
 })
+
+test('reading the jobs again keeps a job’s row, and the focus on its Cancel job', async () => {
+  const jobs = [child('researcher', 'dispatched')]
+  show(jobs)
+  await until(() => rows().length === 1, 'the listed job')
+  const row = rows()[0]!
+  const cancel = row.querySelector<HTMLElement>('[aria-label="Cancel job: researcher"]')!
+  cancel.focus()
+  jobs[0] = { ...child('researcher', 'running'), revision: 2 }
+  document.querySelector<HTMLElement>('[aria-label="Refresh jobs"]')!.click()
+  await until(() => rows()[0]!.textContent!.includes('running'), 'the job’s new state')
+  expect(rows()[0]).toBe(row)
+  expect(document.activeElement).toBe(cancel)
+})

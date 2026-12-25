@@ -31,6 +31,7 @@ import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node
 import { extname, isAbsolute, join, sep } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { isolatedBunArgs } from '../isolated-bun'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
@@ -411,8 +412,11 @@ function isProcessText(value: unknown): value is string {
   return typeof value === 'string' && !value.includes('\0')
 }
 
-/** Reads a sidecar's `stdio` MCP server from its ready line, or undefined. */
-function stdioServer(info: Readonly<Record<string, unknown>>) {
+/**
+ * Reads a sidecar's `stdio` MCP server from its ready line, or undefined. `bun` is Adea's own.
+ * @public The tests import this.
+ */
+export function stdioServer(info: Readonly<Record<string, unknown>>, bun: string) {
   const stdio = info.stdio
   if (!stdio || typeof stdio !== 'object' || Array.isArray(stdio)) return undefined
   const { command, args, env } = stdio as Record<string, unknown>
@@ -428,9 +432,15 @@ function stdioServer(info: Readonly<Record<string, unknown>>) {
       ))
   )
     return undefined
+  const given = (args as string[] | undefined) ?? []
+  // A harness starts this in its project's folder, whose Bun config is not the app's.
+  const script = given.findIndex((arg) => !arg.startsWith('-'))
+  const named = given.slice(0, script).some((arg) => arg.startsWith('--config='))
+  // `bun x` takes no such flags, and runs the package's program rather than a script here.
+  const isolate = command === bun && !named && given[script] !== 'x'
   return {
     command,
-    args: (args as string[] | undefined) ?? [],
+    args: isolate ? [...isolatedBunArgs(), ...given] : given,
     env: (env as Record<string, string> | undefined) ?? {},
   }
 }
@@ -741,6 +751,21 @@ export function createAppPackagesHost(
   function recordTrust(source: string, publisher: string, origin: string | undefined): void {
     if (!publisherTrusted(source, publisher, origin))
       trust.trustPublisher(trustKey(source, publisher, origin))
+  }
+
+  /**
+   * Full access was given to one author's app. Only another release from the same repository keeps
+   * it; any other package that takes the app's id starts without it.
+   */
+  function keepFullAccess(id: string, source: string, origin: string | undefined): void {
+    const previous = installer.get(id)
+    const repository = thirdPartyReleaseRepository(origin)
+    if (
+      previous?.source !== source ||
+      !repository ||
+      thirdPartyReleaseRepository(previous.origin) !== repository
+    )
+      trust.setFullAccess(id, false)
   }
 
   /** In safe mode only Adea's own apps load, run or serve agents. */
@@ -1064,6 +1089,7 @@ export function createAppPackagesHost(
     const { catalog } = await catalogFor(input.source)
     const entry = latestAllowed(catalog, input.id)
     if (!entry) throw new Error('app_not_available')
+    keepFullAccess(input.id, input.source, entry.url)
     await installFrom(input.source, input.id, input.grants)
     recordTrust(input.source, entry.publisher, entry.url)
     // Installing turns an app on, as the rail does.
@@ -1264,6 +1290,7 @@ export function createAppPackagesHost(
     const { publisher } = staged.manifest
     const origin = staged.origin
     stopSidecars(staged.manifest.id)
+    keepFullAccess(staged.manifest.id, source, origin)
     try {
       installer.commitStaged(token, { source, grants })
     } catch (error) {
@@ -1781,7 +1808,7 @@ export function createAppPackagesHost(
       if (off.has(record.app)) continue
       const app = installer.get(record.app)
       if (!app?.grants.includes('mcp-server') || suppressed(app)) continue
-      const stdio = stdioServer(record.state.info)
+      const stdio = stdioServer(record.state.info, options.execPath ?? process.execPath)
       if (stdio) servers.push({ name: record.app.replaceAll('.', '-'), ...stdio })
     }
     return servers

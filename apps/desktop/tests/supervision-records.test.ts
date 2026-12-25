@@ -146,6 +146,41 @@ describe('supervision record store', () => {
     }
   })
 
+  test('a launch that may still run is kept past the cap, and a full journal is not rewritten each time', () => {
+    const dir = temporaryDirectory()
+    try {
+      const store = createRecordStore(dir, { maxRecords: 40 })
+      store.append(launchRecord({ componentId: 'pi-host', processRecordId: 'proc-host' }))
+      const journal = join(dir, 'records.jsonl')
+      let rewrites = 0
+      for (let i = 0; i < 200; i++) {
+        const before = statSync(journal).size
+        store.append(launchRecord({ processRecordId: `proc-${i}`, generation: i }))
+        if (statSync(journal).size < before) rewrites += 1
+        expect(readFileSync(journal, 'utf8').trim().split('\n').length).toBeLessThanOrEqual(45)
+      }
+      expect(rewrites).toBeLessThanOrEqual(40)
+      const ids = (records: ReturnType<typeof store.list>) =>
+        records.map((record) => record.processRecordId)
+      const expected = ['proc-host', ...Array.from({ length: 40 }, (_, i) => `proc-${160 + i}`)]
+      expect(ids(store.list())).toEqual(expected)
+      expect(ids(createRecordStore(dir, { maxRecords: 40 }).list())).toEqual(expected)
+      // Its exit makes it ordinary history again.
+      store.append({
+        kind: 'exited',
+        at: '2026-09-18T00:01:00.000Z',
+        componentId: 'pi-host' as never,
+        generation: 1,
+        processRecordId: 'proc-host',
+        expected: true,
+        exitDetail: 'signalled',
+      })
+      expect(store.list()[0]).toMatchObject({ processRecordId: 'proc-161' })
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
   test('the production retention cap stays the 1,000-record default', () => {
     expect(DEFAULT_MAX_RECORDS).toBe(1_000)
   })

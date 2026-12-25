@@ -6,6 +6,7 @@
 // asks first for the workspace routes it owns, and the few machine drivers (content, lead turns,
 // events, model connections) as thin proxies to the same shell. No key and no plaintext lives in
 // the renderer beyond what the person is reading.
+import { rememberOpened } from './opened-bodies.js'
 import type { createRelayContent } from './relay-content.js'
 import type { createRelayLeadTurn } from './relay-lead-turn.js'
 import type { AgentHqModelConnectionsClient } from './model-connections.js'
@@ -42,6 +43,8 @@ export interface LocalAgentPort {
   request(request: LocalAgentRequest): Promise<LocalAgentResponse>
   content(op: LocalAgentContentOp, args: readonly unknown[]): Promise<unknown>
   call(area: LocalAgentArea, method: string, args: readonly unknown[]): Promise<unknown>
+  /** Calls `listener` when an agent's message joins a conversation; returns the unsubscribe. */
+  onConversationChanged?(listener: (channelId: string) => void): () => void
 }
 
 const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/?#]+)(?:\/|[?#]|$)/
@@ -164,7 +167,8 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
       port.content('seal', [messageId, field, text]),
     sealField: (messageId: string, field: string, plaintext: string) =>
       port.content('sealField', [messageId, field, plaintext]),
-    open: (body: unknown) => port.content('open', [body]),
+    // Every open is a request to the shell, and each refresh lists the same messages again.
+    open: rememberOpened((body) => port.content('open', [body]) as Promise<string>),
     openField: (messageId: string, field: string, seal: unknown) =>
       port.content('openField', [messageId, field, seal]),
   }

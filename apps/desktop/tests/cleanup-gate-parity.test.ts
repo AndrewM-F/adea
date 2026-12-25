@@ -708,6 +708,7 @@ describe('automatic gate: the preview and dev.cleanupPolicy.evaluate decide alik
       repoPath: '/tmp/fixture-repo',
       trashRootUsable: true,
       unpushedCommits: 0,
+      detachedCommits: 0,
       untracked: false,
       upstreamKnown: true,
       worktreeId: '00000000-0000-4000-8000-0000000000aa',

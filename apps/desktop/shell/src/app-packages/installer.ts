@@ -142,7 +142,10 @@ function sha256(data: Uint8Array): string {
  * Check package-owned path components before opening, and inspect the open file rather than
  * following a final link. The supplied root may have user-managed parents (for example XDG).
  */
-function openRegularFile(root: string, segments: readonly string[]): { fd: number; stat: Stats } {
+export function openRegularFile(
+  root: string,
+  segments: readonly string[]
+): { fd: number; stat: Stats } {
   let path = root
   if (!lstatSync(path).isDirectory()) throw new Error('not a directory')
   for (const segment of segments.slice(0, -1)) {

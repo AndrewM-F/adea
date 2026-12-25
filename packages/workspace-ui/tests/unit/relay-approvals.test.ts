@@ -97,3 +97,45 @@ test('a poll that returns the same requests keeps the list it shows; a changed o
     dispose()
   })
 })
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test('a read that began before an answer does not bring the answered request back', async () => {
+  const reads: ((requests: readonly RelayApprovalRequest[]) => void)[] = []
+  const service = {
+    list: () => new Promise<readonly RelayApprovalRequest[]>((resolve) => reads.push(resolve)),
+    answer: async () => undefined,
+  }
+  await createRoot(async (dispose) => {
+    const relay = useRelayApprovals(service)
+    await settle()
+    // The first read is still on its way when the person answers; the read after it says none wait.
+    const answered = relay.approve('r1')
+    await settle()
+    reads[1]!([])
+    await answered
+    reads[0]!([request('r1')])
+    await settle()
+    expect(relay.approvals()).toEqual([])
+    dispose()
+  })
+})
+
+test('a read that fails keeps the waiting requests', async () => {
+  let failing = false
+  const service = {
+    list: async () => {
+      if (failing) throw new Error('busy')
+      return [request('r1')]
+    },
+    answer: async () => undefined,
+  }
+  await createRoot(async (dispose) => {
+    const relay = useRelayApprovals(service)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    failing = true
+    await relay.approve('another')
+    expect(relay.approvals().map(({ requestId }) => requestId)).toEqual(['r1'])
+    dispose()
+  })
+})

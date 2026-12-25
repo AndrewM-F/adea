@@ -450,6 +450,12 @@ describe('cookie import', () => {
     expect(registrableFamily('gist.github.com')).toBe('github.com')
     expect(registrableFamily('notgithub.com')).toBe('notgithub.com')
     expect(registrableFamily('a.b.co.uk')).toBe('b.co.uk')
+    // One site under a country's generic second level never stands for all of them.
+    expect(registrableFamily('www.shop.com.tr')).toBe('shop.com.tr')
+    expect(registrableFamily('shop.co.kr')).toBe('shop.co.kr')
+    expect(registrableFamily('www.someone.me.uk')).toBe('someone.me.uk')
+    expect(registrableFamily('www.me.io')).toBe('me.io')
+    expect(registrableFamily('app.example.io')).toBe('example.io')
     expect(registrableFamily('127.0.0.1')).toBe('127.0.0.1')
   })
 

@@ -557,6 +557,46 @@ describe('the task runner', () => {
     }
   })
 
+  test('the conversation a task gets is announced once the task holds it', async () => {
+    const calls: string[] = []
+    const announced = Promise.withResolvers<void>()
+    const client = {
+      getTask: async () => ({ task: task({ id: 't12' }) }),
+      createDirectAgentTopic: async () => {
+        calls.push('topic')
+        return { channel: { id: 'c12' } }
+      },
+      setTaskConversationReferences: async () => {
+        calls.push('linked')
+      },
+      createMessage: async () => {
+        calls.push('message')
+        announced.resolve()
+        throw new Error('enough')
+      },
+    }
+    const dispose = createRoot((stop) => {
+      createTaskAgentRunner({
+        client: client as never,
+        confirmPayer: async () => true,
+        enabled: () => true,
+        workspaceId: () => 'w',
+        tasks: () => [task({ id: 't12' })],
+        lead: () => ({ id: LEAD, isWorkspaceLead: true }) as AgentSummary,
+        refresh: () => undefined,
+        onConversation: () => calls.push('announced'),
+      })
+      return stop
+    })
+    try {
+      flush()
+      await announced.promise
+      expect(calls).toEqual(['topic', 'linked', 'announced', 'message'])
+    } finally {
+      dispose()
+    }
+  })
+
   test('a retry after a blocked start reads the task again instead of rewriting its conversation', async () => {
     // The board's row is never re-read here: it keeps the version from before the conversation
     // was written, as a list that does not poll does.

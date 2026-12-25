@@ -1578,22 +1578,30 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       let active = true
       const pending = new Set<string>()
       let timer: ReturnType<typeof setTimeout> | undefined
+      // One read at a time: ids named while one is out wait for it, so slow diffs never pile up.
+      let reading = false
+      const read = () => {
+        if (reading) return
+        const ids = [...pending]
+        pending.clear()
+        // A hidden page reads the whole batch when it shows again.
+        if (!active || !visible() || ids.length === 0) return
+        const started = diffOrder.start()
+        reading = true
+        void readDevDiffSummaries(runtime, scope, ids).then((next) => {
+          reading = false
+          if (active && next) {
+            const fresh = diffOrder.claim(started, ids)
+            setDiffs((counts) => landDiffCounts(counts, next, fresh))
+          }
+          read()
+        })
+      }
       const unsubscribe = events.on('git.statusInvalidated', scope, (event) => {
         if (!untrack(diffKey).split(',').includes(event.worktreeId)) return
         pending.add(event.worktreeId)
         clearTimeout(timer)
-        timer = setTimeout(() => {
-          const ids = [...pending]
-          pending.clear()
-          // A hidden page reads the whole batch when it shows again.
-          if (!active || !visible()) return
-          const started = diffOrder.start()
-          void readDevDiffSummaries(runtime, scope, ids).then((next) => {
-            if (!active || !next) return
-            const fresh = diffOrder.claim(started, ids)
-            setDiffs((counts) => landDiffCounts(counts, next, fresh))
-          })
-        }, DIFF_INVALIDATION_DEBOUNCE_MS)
+        timer = setTimeout(read, DIFF_INVALIDATION_DEBOUNCE_MS)
       })
       return () => {
         active = false
@@ -3252,10 +3260,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     mark?.('worktree created')
     props.announce(`Worktree ${branchName} created in ${state.project.name}.`)
     // An unreachable remote never blocks a worktree: it starts from the local base (adea#343).
-    const behind = actions.baseNotUpdatedNote(result.value)
-    if (behind) {
-      toast.show({ title: behind, tone: 'info' })
-      props.announce(behind)
+    const notes = [
+      actions.baseNotUpdatedNote(result.value),
+      actions.projectFolderLinkedNote(result.value),
+    ]
+    for (const note of notes) {
+      if (!note) continue
+      toast.show({ title: note, tone: 'info' })
+      props.announce(note)
     }
     // "New session" is how a person asks for a terminal: start the session on the worktree just
     // made instead of leaving a session-less worktree to find and click. The worktree list is

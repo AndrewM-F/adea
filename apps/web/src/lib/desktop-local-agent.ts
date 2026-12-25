@@ -6,7 +6,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { LocalAgentPort, SignedInExternalAgentPort } from '@adea-ai/api-client/local-agent'
 import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 
-import { invoke } from './desktop-bridge'
+import { invoke, listen } from './desktop-bridge'
 
 /** The port to this machine's conversations. */
 export function createDesktopLocalAgentPort(): LocalAgentPort {
@@ -15,6 +15,21 @@ export function createDesktopLocalAgentPort(): LocalAgentPort {
       invoke('local_agent_request', { ...request }) as ReturnType<LocalAgentPort['request']>,
     content: (op, args) => invoke('local_agent_content', { op, args }),
     call: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
+    onConversationChanged(listener) {
+      let stopped = false
+      let dispose: (() => void) | undefined
+      void listen<{ channelId: string }>('local-conversation-changed', ({ payload }) => {
+        if (!stopped) listener(payload.channelId)
+      }).then(
+        (stop) => (stopped ? stop() : (dispose = stop)),
+        // A shell without the event: its conversations refresh when they are read.
+        () => undefined
+      )
+      return () => {
+        stopped = true
+        dispose?.()
+      }
+    },
   }
 }
 

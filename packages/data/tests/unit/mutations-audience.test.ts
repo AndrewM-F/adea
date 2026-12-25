@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from 'bun:test'
 import { workspaceStore } from '@adea-ai/state'
-import { MutationObserver, QueryClient } from '@tanstack/solid-query'
+import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/solid-query'
 
 import {
   channelMutationOptions,
   channelQueryKeys,
   messageMutationOptions,
   messageQueryKeys,
+  messageQueryOptions,
   readStateMutationOptions,
   readStateQueryKeys,
 } from '../../src'
@@ -43,6 +44,43 @@ test('an accepted message response arriving after audience revocation cannot res
   response.resolve({ message: { id: 'message', channelId: 'channel', bodyText: 'REVOKED-BODY' } })
   await pending
   expect(queries.getQueryData(messageQueryKeys.detail(workspaceId, 'message'))).toBeUndefined()
+  queries.clear()
+})
+
+test('a send settles with its own answer, not with the re-read of the transcript it starts', async () => {
+  let reads = 0
+  const rereading = deferred<void>()
+  const reread = deferred<{ messages: never[] }>()
+  const client = {
+    createMessage: async () => ({ message: { id: 'message', channelId: 'channel' } }),
+    listMessages: () => {
+      reads += 1
+      if (reads === 1) return Promise.resolve({ messages: [] })
+      rereading.resolve()
+      return reread.promise
+    },
+  } as never
+  const queries = new QueryClient()
+  const options = messageQueryOptions.list(client, workspaceId, 'channel', { tail: true })
+  const loaded = deferred<void>()
+  const stop = new QueryObserver(queries, options).subscribe(({ isSuccess }) => {
+    if (isSuccess) loaded.resolve()
+  })
+  await loaded.promise
+  const mutation = new MutationObserver(
+    queries,
+    messageMutationOptions.create(client, queries, workspaceId, 'channel')
+  )
+  let settled = false
+  const sent = mutation.mutate({ bodyText: 'Hello', idempotencyKey: 'message' }).then(() => {
+    settled = true
+  })
+  await rereading.promise
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(settled).toBe(true)
+  reread.resolve({ messages: [] })
+  await sent
+  stop()
   queries.clear()
 })
 

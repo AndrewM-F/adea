@@ -5,6 +5,8 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { isolatedBunArgs } from '../isolated-bun'
+
 export const DEV_CONTROL_CLI_ENV = 'ADEA_DEV_CLI'
 
 function shellQuote(value: string): string {
@@ -25,7 +27,7 @@ export function buildDevShimScript(input: {
     '#!/bin/sh',
     '# Managed by Adea (Dev) control plane. Rewritten on launch.',
     `export ADEA_DEV_CONTROL_SOCKET="\${ADEA_DEV_CONTROL_SOCKET:-${input.socketPath}}"`,
-    `exec ${shellQuote(input.bunPath)} ${shellQuote(entry)} "$@"`,
+    `exec ${shellQuote(input.bunPath)} ${isolatedBunArgs('/dev/null').join(' ')} ${shellQuote(entry)} "$@"`,
     '',
   ].join('\n')
 }

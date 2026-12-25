@@ -2037,10 +2037,16 @@ export class AgentHqApiClient {
   }
 
   async archiveAgent(workspaceId: string, agentId: string): Promise<Readonly<{ archived: true }>> {
-    return this.request(
+    const answer = await this.request<Readonly<{ archived: true }>>(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}`,
       { method: 'DELETE' }
     )
+    // An agent this machine linked to a provider is unlinked too, as on this computer's own
+    // workspace: left linked, it would still count towards the person's links with no way to
+    // unlink it. Any other agent has no link here and is refused.
+    if (this.signedInExternal(workspaceId))
+      await this.externalCall(workspaceId, 'unlink', agentId).catch(() => undefined)
+    return answer
   }
 
   async listTasks(workspaceId: string): Promise<readonly TaskSummary[]> {
@@ -2749,7 +2755,7 @@ export class AgentHqApiClient {
 
   /**
    * The lead turns across the workspace that wait on the reader (one workspace-scoped read): each
-   * conversation's latest turn when it is dispatched and `awaiting_input`.
+   * conversation's latest dispatched turn when it is `awaiting_input`.
    */
   async getAwaitingLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
     return this.request(
@@ -2759,7 +2765,7 @@ export class AgentHqApiClient {
 
   /**
    * The lead turns across the workspace whose jobs are live (one workspace-scoped read): each
-   * conversation's latest turn when it is dispatched and running or `awaiting_input`.
+   * conversation's latest dispatched turn when it is running or `awaiting_input`.
    */
   async getActiveLeadTurns(workspaceId: string): Promise<ApiAwaitingLeadTurnsResponse> {
     return this.request(`/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns?state=active`)

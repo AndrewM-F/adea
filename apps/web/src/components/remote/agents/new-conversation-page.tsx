@@ -62,6 +62,9 @@ function NewConversation(props: Chosen) {
       all[0]
     )
   })
+  // Asked for anew only when another Agent is chosen, never because the lists were read again.
+  const chosenAgentId = createMemo(() => chosen()?.agent.id)
+  const asked = createMemo(() => ({ agentId: chosenAgentId() }))
   const workspaceId = () => chosen()?.workspaceId
   const { ready } = useWorkspaceAccess(workspaceId, () => true)
   const agents = useAgentListQuery(client, workspaceId)
@@ -162,7 +165,7 @@ function NewConversation(props: Chosen) {
                 artifacts={artifacts.data ?? []}
                 client={client}
                 draft={draft()}
-                initialAgentId={chosen()?.agent.id}
+                start={asked()}
                 onDraftChange={(value) =>
                   workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
                 }

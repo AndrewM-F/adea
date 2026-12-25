@@ -28,9 +28,11 @@ test('the store keeps only ephemeral UI and Dev selection state', () => {
   expect(Object.keys(current()).toSorted()).toEqual([
     'activeSurface',
     'cameraViewMode',
+    'changeDraftAttachments',
     'collapsedProjectIds',
     'conversationAudienceEpochs',
     'devFocusMode',
+    'draftAttachments',
     'drafts',
     'globalPanel',
     'invalidateConversationAudience',
@@ -208,6 +210,21 @@ test('switchWorkspace starts a fresh workspace context', () => {
     devFocusMode: false,
     threadRootMessageId: null,
   })
+})
+
+test('attachments leave with the drafts they belong to', () => {
+  const attach = () => {
+    current().changeDraftAttachments('channel-work', (ids) => [...ids, 'artifact-a'])
+    current().changeDraftAttachments('channel-work', (ids) => [...ids, 'artifact-b'])
+  }
+  attach()
+  expect(current().draftAttachments).toEqual({ 'channel-work': ['artifact-a', 'artifact-b'] })
+  current().switchWorkspace('workspace-home')
+  expect(current().draftAttachments).toEqual({})
+  // Another person's saved state replaces this one's.
+  attach()
+  workspaceStore.replaceConventionalState({ drafts: {} })
+  expect(current().draftAttachments).toEqual({})
 })
 
 test('switchWorkspace preserves the Dev selection family when asked', () => {

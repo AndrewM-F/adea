@@ -75,9 +75,10 @@ const running = (messageId: string) => ({
   dispatchId: `dispatch_${'a'.repeat(32)}`,
 })
 
-function workspace(steer: 'delivered' | 'refused') {
+function workspace(steer: 'delivered' | 'refused', failPosts = 0) {
   const messages: MessageSummary[] = [message('m-first', 1, 'Plan the launch')]
-  const latest = running('m-first')
+  let latest = running('m-first')
+  let failing = failPosts
   const posted: { bodyText: string; leadTurn: boolean }[] = []
   const steered: Record<string, unknown>[] = []
   const client = {
@@ -87,6 +88,10 @@ function workspace(steer: 'delivered' | 'refused') {
       _channelId: string,
       body: { bodyText: string; leadTurn?: boolean }
     ) => {
+      if (failing > 0) {
+        failing -= 1
+        throw new Error('offline')
+      }
       const created = message(`m-${messages.length + 1}`, messages.length + 1, body.bodyText)
       messages.push(created)
       posted.push({ bodyText: body.bodyText, leadTurn: body.leadTurn === true })
@@ -109,11 +114,24 @@ function workspace(steer: 'delivered' | 'refused') {
     getModelSelectionFunding: async () => ({ funding: { state: 'unavailable' } }),
     localAgentPort: () => undefined,
   }
-  return { client, posted, steered }
+  const endRun = () => {
+    latest = { ...latest, state: 'completed' }
+  }
+  return { client, posted, steered, endRun }
 }
 
-async function sendWhileRunning(steer: 'delivered' | 'refused') {
-  const host = workspace(steer)
+async function send() {
+  await settle()
+  document
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  await wait(50)
+  await settle()
+}
+
+async function sendWhileRunning(steer: 'delivered' | 'refused', failPosts = 0) {
+  const host = workspace(steer, failPosts)
   const [draft, setDraft] = createSignal('')
   dispose = render(
     () => (
@@ -147,13 +165,7 @@ async function sendWhileRunning(steer: 'delivered' | 'refused') {
   await wait(50)
   await settle()
   setDraft('Use the blue palette')
-  await settle()
-  document
-    .querySelector('form')!
-    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-  await settle()
-  await wait(50)
-  await settle()
+  await send()
   return host
 }
 
@@ -174,4 +186,187 @@ test('a follow-up the run does not take goes as its own turn', async () => {
   const host = await sendWhileRunning('refused')
   expect(host.steered).toHaveLength(1)
   expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: true }])
+})
+
+test('a follow-up the run took, whose post failed, is not answered again when it is sent again', async () => {
+  const host = await sendWhileRunning('delivered', 1)
+  expect(host.steered).toHaveLength(1)
+  expect(host.posted).toEqual([])
+  // The run answers both messages and ends before the person sends the kept draft again.
+  host.endRun()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')!.click()
+  await wait(50)
+  await send()
+  expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
+})
+
+/** Voice mode on this computer, whose engine the test speaks through. */
+function voiceClient() {
+  const available = { route: { provider: 'apple' }, availability: { status: 'available' } }
+  const answers: string[] = []
+  let onEvent: ((event: unknown) => void) | undefined
+  const client = {
+    platform: 'desktop',
+    capabilities: async () => ({
+      platform: 'desktop',
+      speechToText: available,
+      textToSpeech: available,
+    }),
+    permission: async () => ({ state: 'granted' }),
+    settings: {
+      read: () => ({ settings: { dictation: { autoSend: false } } }),
+      subscribe: () => () => {},
+    },
+    converse: async (options: { onEvent: (event: unknown) => void }) => {
+      onEvent = options.onEvent
+      return {
+        respond: async (text: string) => void answers.push(text),
+        listen: async () => {},
+        stopListening: async () => {},
+        end: async () => {},
+        cancel: async () => {},
+        done: new Promise<void>(() => {}),
+      }
+    },
+  }
+  return { client, answers, event: (event: unknown) => onEvent?.(event) }
+}
+
+test('voice mode stops waiting when the turn it asked for fails', async () => {
+  const host = workspace('refused')
+  let state = 'running'
+  const latest = () => ({ leadTurn: { ...running('m-2'), state } })
+  Object.assign(host.client, {
+    getChannelLeadTurn: async () =>
+      host.posted.length ? latest() : { leadTurn: { ...running('m-first'), state: 'completed' } },
+    getLeadTurnStatus: async () => latest(),
+  })
+  const voice = voiceClient()
+  // Its own workspace: the transcript the tests above left behind is not this conversation's.
+  const workspaceId = 'w-voice'
+  dispose = render(
+    () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <ConversationSurface
+          agents={[{ ...lead, workspaceId }]}
+          artifacts={[]}
+          channel={{ ...channel, workspaceId }}
+          client={host.client as never}
+          desktopVoiceMode
+          draft=""
+          onDraftChange={noop}
+          onOpenTask={noop}
+          onMarkRead={settled}
+          onMarkThreadRead={settled}
+          onMarkThreadUnread={settled}
+          onThreadDraftChange={noop}
+          onThreadChange={noop}
+          searchTargetMessageId={null}
+          tasks={[]}
+          threadDraft=""
+          threadRootMessageId={null}
+          voice={voice.client as never}
+          workspaceId={workspaceId}
+        />
+      </QueryClientProvider>
+    ),
+    document.body
+  )
+  await settle()
+  await wait(50)
+  document.querySelector<HTMLButtonElement>('button[data-mode="toggle"]')!.click()
+  await settle()
+  voice.event({ type: 'listening' })
+  voice.event({ type: 'transcript', text: 'Plan the launch again' })
+  await settle()
+  await wait(50)
+  await settle()
+  expect(host.posted).toEqual([{ bodyText: 'Plan the launch again', leadTurn: true }])
+  expect(voice.answers).toEqual([])
+  state = 'failed'
+  document.dispatchEvent(new Event('visibilitychange'))
+  window.dispatchEvent(new Event('focus'))
+  const { until } = await import('./until')
+  // An empty answer closes the spoken turn, so it listens again instead of thinking for minutes.
+  await until(() => voice.answers.length > 0, 'the spoken turn to close', 9_000)
+  expect(voice.answers).toEqual([''])
+}, 15_000)
+// The message sent next takes the place of a turn still running (its state on screen may lag by a
+// poll). Nothing else reads that turn or reports its answer, and a workspace kept on this computer
+// has no event stream to announce it: the answer stayed unseen until the conversation was reopened.
+test('the answer of a turn replaced by a follow-up still reaches the conversation', async () => {
+  const { LeadTurnControls } = await import('../../src/lead-turn-controls')
+  const { flush } = await import('solid-js')
+  const earlier = { ...running('m-first'), state: 'starting' }
+  const next = {
+    schemaVersion: 'adea-lead-turn/v1',
+    intentId: 'intent-next',
+    messageId: 'm-next',
+    state: 'blocked',
+    availability: 'unavailable',
+    reasonCode: 'CONVERSATION_BUSY',
+  }
+  const turns: Record<string, Record<string, unknown>> = {
+    [earlier.intentId]: earlier,
+    [next.intentId]: next,
+  }
+  const machineQueue = {
+    state: 'queued',
+    reason: 'conversation',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }
+  const answer = (intentId: string) => ({
+    leadTurn: turns[intentId]!,
+    ...(turns[intentId]!.state === 'blocked' ? { machineQueue } : {}),
+  })
+  let reads = 0
+  const client = {
+    getChannelLeadTurn: async () => ({ leadTurn: earlier }),
+    getLeadTurnStatus: async (_workspaceId: string, intentId: string) => answer(intentId),
+    getLeadTurnProgress: async (_workspaceId: string, intentId: string) => ({
+      ...answer(intentId),
+      events: [],
+      nextSequence: 0,
+    }),
+    getModelSelectionFunding: async () => ({ funding: { state: 'unavailable' } }),
+    prepareLeadTurn: async (_workspaceId: string, intentId: string) => answer(intentId),
+    hasLocalAgent: () => true,
+  }
+  const [receipt, setReceipt] = createSignal<unknown>(null)
+  dispose = render(
+    () => (
+      <LeadTurnControls
+        client={client as never}
+        workspaceId="w-steer"
+        channelId="c-lead"
+        audienceEpoch={0}
+        receipt={receipt() as never}
+        sent={Boolean(receipt())}
+        onTimelineChange={() => {
+          reads += 1
+        }}
+      />
+    ),
+    document.body
+  )
+  const refresh = async () => {
+    document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')!.click()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await wait(20)
+    await settle()
+  }
+  await wait(20)
+  await settle()
+  expect(document.body.textContent).toContain('Starting')
+  setReceipt(next)
+  flush()
+  await settle()
+  await refresh()
+  expect(document.body.textContent).toContain('Queued')
+  expect(reads).toBe(0)
+  turns[earlier.intentId] = { ...earlier, state: 'completed', publishedMessageId: 'm-answer' }
+  await refresh()
+  expect(reads).toBe(1)
+  await refresh()
+  expect(reads).toBe(1)
 })

@@ -156,15 +156,29 @@ export function createFollowUpStorage(input: {
       secret.fill(0)
     }
   }
+  /** Whether a queue has no message waiting and no event still to publish. */
+  function holdsNothing(sessionId: string): boolean {
+    try {
+      const state = load(sessionId) as { items?: unknown; outbox?: unknown }
+      return Array.isArray(state.items) && state.items.length === 0 && state.outbox === undefined
+    } catch {
+      return false
+    }
+  }
   function save(sessionId: string, generation: number, value: unknown): void {
     assertFollowUpQueueStoragePath(input.dataDir, input.scope)
-    const records = store.load().records.filter((row) => row.runtimeSessionId !== sessionId)
-    if (records.length >= 128)
-      throw {
-        code: 'limit_exceeded',
-        retryable: false,
-        message: 'follow-up queue session limit reached',
-      }
+    let records = store.load().records.filter((row) => row.runtimeSessionId !== sessionId)
+    if (records.length >= 128) {
+      // Least recently changed first. Every chat ever opened keeps a queue, nearly all empty.
+      const spent = records.find((row) => holdsNothing(row.runtimeSessionId))
+      if (!spent)
+        throw {
+          code: 'limit_exceeded',
+          retryable: false,
+          message: 'follow-up queue session limit reached',
+        }
+      records = records.filter((row) => row !== spent)
+    }
     const secret = key()
     try {
       const nonce = randomBytes(12)

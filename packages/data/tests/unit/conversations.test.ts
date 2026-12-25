@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { QueryClient } from '@tanstack/solid-query'
+import { QueryClient, QueryObserver } from '@tanstack/solid-query'
 
 import {
   channelMutationOptions,
@@ -54,6 +54,36 @@ describe('conversation query contracts', () => {
       'messages',
       'list',
     ])
+  })
+
+  test('a message sent while its conversation first loads is in it once both land', async () => {
+    const queryClient = new QueryClient()
+    const queryKey = messageQueryKeys.page('w', 'c', { limit: 100, tail: true })
+    let answerFirst: (() => void) | undefined
+    let reads = 0
+    const queryFn = () => {
+      reads += 1
+      return reads === 1
+        ? new Promise((resolve) => {
+            answerFirst = () => resolve({ messages: [] })
+          })
+        : Promise.resolve({ messages: [{ id: 'm' }] })
+    }
+    const unsubscribe = new QueryObserver(queryClient, { queryFn, queryKey }).subscribe(
+      () => undefined
+    )
+    const client = {
+      createMessage: async () => ({ message: { channelId: 'c', id: 'm' } }),
+    } as never
+    const options = messageMutationOptions.create(client, queryClient, 'w', 'c')
+    const context = options.onMutate()
+    const result = await options.mutationFn({ bodyText: 'Hello', idempotencyKey: 'm' })
+    const sent = options.onSuccess(result, undefined, context)
+    answerFirst!()
+    await sent
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(queryClient.getQueryData<unknown>(queryKey)).toEqual({ messages: [{ id: 'm' }] })
+    unsubscribe()
   })
 
   test('invalidates one canonical Channel timeline after message creation', async () => {

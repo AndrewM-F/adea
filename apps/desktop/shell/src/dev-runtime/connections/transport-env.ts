@@ -34,7 +34,7 @@ export type GitHostingResolution =
 // only, where the token does not cross a network. Everything else gets no
 // answer at all.
 const GIT_CREDENTIAL_HELPER =
-  '!f() { test "$1" = get || exit 0; h=; p=; while IFS= read -r l; do case "$l" in host=*) h="${l#host=}";; protocol=*) p="${l#protocol=}";; esac; done; test "$h" = "$ADEA_GIT_CONNECTION_HOST" || exit 0; case "$p://$h" in https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*) ;; *) exit 0;; esac; echo "username=$ADEA_GIT_CONNECTION_USERNAME"; echo "password=$ADEA_GIT_CONNECTION_TOKEN"; }; f'
+  '!f() { test "$1" = get || exit 0; h=; p=; while IFS= read -r l; do case "$l" in host=*) h="${l#host=}";; protocol=*) p="${l#protocol=}";; esac; done; test "$h" = "$ADEA_GIT_CONNECTION_HOST" || exit 0; case "$p $h" in "https "*|"http localhost"|"http localhost:"*|"http 127.0.0.1"|"http 127.0.0.1:"*) ;; *) exit 0;; esac; echo "username=$ADEA_GIT_CONNECTION_USERNAME"; echo "password=$ADEA_GIT_CONNECTION_TOKEN"; }; f'
 
 /** GitHub accepts any username with a token; GitLab expects `oauth2`. */
 function tokenUsername(host: string, kind: string): string {

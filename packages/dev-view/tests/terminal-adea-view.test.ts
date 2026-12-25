@@ -2,6 +2,8 @@
 // tracker over xterm markers, and the new device preferences.
 import { describe, expect, test } from 'bun:test'
 
+import { Terminal } from '@xterm/xterm'
+
 import { commandWords, detectCliAgent } from '../src/terminal/agents'
 import { launchableHarnesses } from '../src/terminal/harness-launch'
 import {
@@ -191,6 +193,8 @@ function fakeTerminal(lines: string[]) {
       cursorLine = line
     },
     live: () => decorations.filter((decoration) => !decoration.disposed),
+    /** Every frame made so far, the replaced ones included. */
+    made: () => decorations.length,
     /** What a screen and scrollback clear (CSI 2J/3J) does to every marker: xterm disposes them. */
     clearScrollback() {
       for (const marker of markers) marker.dispose()
@@ -321,6 +325,65 @@ describe('block tracker', () => {
     const block = tracker.current()!
     expect(tracker.outputText(block.id)).toBe('long line~continued')
     expect(fake.live().at(-1)!.element.dataset.exit).toBe('error')
+  })
+
+  test('a command remakes only the frames it changed, however many blocks came before', () => {
+    const fake = fakeTerminal([])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
+    const run = (index: number) => {
+      fake.moveTo(index * 3)
+      tracker.apply({ kind: 'A' })
+      tracker.decorate(undefined)
+      fake.moveTo(index * 3 + 1)
+      tracker.apply({ kind: 'C', command: `echo ${index}` })
+      tracker.decorate(undefined)
+      fake.moveTo(index * 3 + 2)
+      tracker.apply({ kind: 'D', exitCode: 0 })
+      tracker.decorate(undefined)
+    }
+    for (let index = 0; index < 5; index++) run(index)
+    const early = fake.made()
+    run(5)
+    const first = fake.made() - early
+    for (let index = 6; index < 205; index++) run(index)
+    const late = fake.made()
+    run(205)
+    expect(fake.made() - late).toBe(first)
+    expect(fake.live()).toHaveLength(206)
+    // Selecting a block redraws the one that lost the selection and the one that got it.
+    const [one, two] = tracker.blocks()
+    tracker.decorate(one!.id)
+    const before = fake.made()
+    tracker.decorate(two!.id)
+    expect(fake.made() - before).toBe(2)
+    expect(fake.live().filter((frame) => frame.element.dataset.selected === 'true')).toHaveLength(1)
+  })
+
+  test('a screen clear lets go of the frames it erased', async () => {
+    const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+    // What xterm still holds and walks on every rendered frame; it has no public count.
+    const {
+      _core: { _decorationService: service },
+    } = terminal as unknown as {
+      _core: { _decorationService: { decorations: Iterable<unknown> } }
+    }
+    const held = () => [...service.decorations].length
+    const write = (data: string) => new Promise<void>((done) => terminal.write(data, done))
+    const tracker = createBlockTracker(terminal)
+    const run = async (command: string, output: string) => {
+      tracker.apply({ kind: 'A' })
+      await write(`$ ${command}\r\n`)
+      tracker.apply({ kind: 'C', command })
+      await write(output)
+      tracker.apply({ kind: 'D', exitCode: 0 })
+    }
+    for (let round = 0; round < 20; round++) {
+      for (let index = 0; index < 4; index++) await run('echo', 'out\r\n')
+      await run('clear', '\x1b[H\x1b[2J\x1b[3J')
+      expect(held()).toBeLessThanOrEqual(1)
+    }
+    terminal.dispose()
   })
 
   test('events out of order change nothing', () => {

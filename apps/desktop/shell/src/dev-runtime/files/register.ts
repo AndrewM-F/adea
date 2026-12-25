@@ -14,6 +14,7 @@
 // (mtime/size) and paths only. Search spawns a supervised `rg` with fixed
 // argv flags (the query is a single argv value, never shell text) under
 // match/file/output/time budgets.
+import { ExpiringMap } from '../bounded-map'
 import { childEnvPath, envPath } from '../../env-path'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -817,7 +818,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
   }
 
   const now = input.now ?? Date.now
-  const plans = new Map<string, FilePlanEntry>()
+  const plans = new ExpiringMap<FilePlanEntry>(now)
   const pendingReads = new Map<string, PendingReadRecord>()
   const pendingWrites = new Map<string, PendingWriteRecord>()
 
@@ -2275,6 +2276,9 @@ function linuxOpenPath(
 const IGNORE_CHECK_BATCH = 200
 /** Up to this many names, one `git check-ignore` call answers faster than a directory walk. */
 const SMALL_DIRECTORY_NAMES = 64
+
+// A listed folder may itself look like a bare repository; only the worktree's own is asked.
+const OWN_REPOSITORY_ONLY = ['-c', 'safe.bareRepository=explicit'] as const
 /** A directory larger than this skips the per-name fallback check (dotfiles are still left out). */
 const IGNORE_CHECK_MAX_NAMES = 5_000
 
@@ -2305,6 +2309,7 @@ async function ignoredChildren(directory: string): Promise<Set<string> | undefin
   try {
     const result = await runGit(
       [
+        ...OWN_REPOSITORY_ONLY,
         'ls-files',
         '-z',
         '--others',
@@ -2341,6 +2346,7 @@ async function checkIgnoredNames(
     try {
       const result = await runGit(
         [
+          ...OWN_REPOSITORY_ONLY,
           '-c',
           'core.quotepath=false',
           'check-ignore',

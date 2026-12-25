@@ -606,6 +606,28 @@ const questionEvent = {
   },
 }
 
+test('a question its turn ended without an answer to takes no answer', async () => {
+  const client = {
+    ...quietClient,
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'i1', state: 'timed_out', dispatchId: 'd1', messageId: 'm1' }],
+    }),
+    leadTurnEvents: () => ({
+      events: async () => ({ events: [questionEvent], nextSeq: 1, complete: true }),
+    }),
+    answerLeadQuestion: async () => ({}),
+  }
+  const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
+  mount({ client: client as never, tasks })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(() => document.body.textContent!.includes('Which branch?'), 'the question')
+  await promisesSettled()
+  expect(
+    document.querySelector<HTMLTextAreaElement>('textarea[id$="-branch-text"]')?.disabled
+  ).toBe(true)
+})
+
 async function mountQuestion(answerLeadQuestion: (...args: unknown[]) => Promise<unknown>) {
   const client = {
     ...quietClient,
@@ -786,6 +808,40 @@ test.each([
       },
     ],
   ])
+})
+
+test('a message queued behind a waiting turn does not hide what the turn asks', async () => {
+  const answered: unknown[] = []
+  const { tasks } = source([task({ id: 'a', conversation: { channelId: 'c' } })])
+  const client = approvalClient(answered) as unknown as {
+    getChannelLeadTurns: () => Promise<{ leadTurns: object[] }>
+  }
+  mount({
+    client: {
+      ...client,
+      getChannelLeadTurns: async () => ({
+        leadTurns: [
+          { intentId: 'i2', state: 'blocked', reasonCode: 'CONVERSATION_BUSY', messageId: 'm2' },
+          ...(await client.getChannelLeadTurns()).leadTurns,
+        ],
+      }),
+    } as never,
+    tasks,
+    isOwner: true,
+  })
+  await until(() => row('a') !== null, 'the list')
+  row('a')!.click()
+  await until(
+    () => document.querySelector('[aria-label="Waiting for approval"]') !== null,
+    'the pending effect'
+  )
+  document
+    .querySelector<HTMLButtonElement>(
+      '[aria-label="Waiting for approval"] button[aria-label^="Allow once"]'
+    )!
+    .click()
+  await until(() => answered.length === 1, 'the approval')
+  expect(answered[0]).toMatchObject(['w', { dispatchId: `dispatch_${'b'.repeat(32)}` }])
 })
 
 test.each([
@@ -1155,6 +1211,27 @@ test('an In progress task whose latest turn finished reads Ready for review', as
   await until(() => row('stopped')?.dataset.taskStatus === 'needs_input', 'the stopped task')
 })
 
+test('a message queued behind a running turn leaves its task Working', async () => {
+  const queued = { intentId: 'i2', state: 'blocked', reasonCode: 'CONVERSATION_BUSY' }
+  const running = { intentId: 'i1', state: 'running', dispatchId: `dispatch_${'b'.repeat(32)}` }
+  let reads = 0
+  const client = {
+    ...quietClient,
+    getChannelLeadTurns: async (_w: string, channel: string, options: { limit: number }) => {
+      reads += 1
+      return {
+        leadTurns: (channel === 'c-busy' ? [queued, running] : [queued]).slice(0, options.limit),
+      }
+    },
+  }
+  const { tasks } = source([task({ id: 'busy' }), task({ id: 'refused' })])
+  mount({ client: client as never, tasks })
+  await until(() => row('refused')?.dataset.taskStatus === 'needs_input', 'the turn nothing holds')
+  await until(() => reads === 4, 'the turns behind them')
+  await promisesSettled()
+  expect(row('busy')?.dataset.taskStatus).toBe('working')
+})
+
 test('a reply puts a finished In progress task back to Working at once', async () => {
   let state = 'completed'
   const client = {
@@ -1341,6 +1418,32 @@ test('while Tasks shows, live turns have their jobs observed and the list re-rea
   mount({ client: client as never, tasks })
   await until(() => observed.includes('i-main'), "the live turn's jobs")
   await until(() => calls.refreshed > 0, 'the re-read task list')
+})
+
+test('a job that goes on after its lead turn ended is still observed, until it ends', async () => {
+  const observed: string[] = []
+  const client = {
+    ...quietClient,
+    // The turn was stopped or timed out: it is no longer among the live ones.
+    getActiveLeadTurns: async () => ({ leadTurns: [] }),
+    getLeadTurnChildren: async (_w: string, intentId: string) => {
+      observed.push(intentId)
+      return { childObservations: { availability: 'unavailable', reasonCode: 'NOT_DISPATCHED' } }
+    },
+  }
+  const running = jobTask('running')
+  const starting = jobTask('dispatched', 'queued')
+  const ended = jobTask('cancelled', 'cancelled')
+  const { tasks, calls } = source([
+    running,
+    { ...starting, id: 'job-3', job: { ...starting.job!, intentId: 'i-starting' } },
+    { ...ended, id: 'job-2', job: { ...ended.job!, intentId: 'i-ended' } },
+  ])
+  mount({ client: client as never, tasks })
+  await until(() => observed.includes(running.job!.intentId), 'the running job’s own turn')
+  await until(() => observed.includes('i-starting'), 'the starting job’s own turn')
+  await until(() => calls.refreshed > 0, 'the re-read task list')
+  expect(observed).not.toContain('i-ended')
 })
 
 test('a job opens as the job itself, read through the turn that started it', async () => {
@@ -1702,6 +1805,31 @@ test('a row’s menu offers Reopen on a resolved task and Mark as done on an ope
   choose(menuItem('Mark as done')!)
   await until(() => calls.completed.length === 1, 'the completion')
   expect(calls).toMatchObject({ reopened: ['gone'], completed: ['open'] })
+})
+
+const changesOffered = async (readOnly?: true) => {
+  const { tasks } = source([
+    task({ id: 'review', lifecycleState: 'in_review', ...(readOnly ? { readOnly } : {}) }),
+  ])
+  mount({ tasks: { ...tasks, ...(readOnly ? { tasksReadOnly: () => true } : {}) } })
+  await until(() => row('review'), 'the row')
+  const canAdd = Boolean(document.querySelector('[data-task-add]'))
+  row('review')!.click()
+  await until(() => buttonNamed('All tasks'), 'the open task')
+  const canFinish = Boolean(buttonNamed('Mark as done'))
+  const canOpenMenu = buttonNamed('Task options')?.getAttribute('aria-disabled') !== 'true'
+  dispose?.()
+  document.body.innerHTML = ''
+  return { canAdd, canFinish, canOpenMenu }
+}
+
+test('a task the person cannot change offers no change in the sidebar', async () => {
+  expect(await changesOffered()).toEqual({ canAdd: true, canFinish: true, canOpenMenu: true })
+  expect(await changesOffered(true)).toEqual({
+    canAdd: false,
+    canFinish: false,
+    canOpenMenu: false,
+  })
 })
 
 test('an open sidebar asks one question a tick, whatever the number of In progress tasks', async () => {

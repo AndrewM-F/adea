@@ -12,6 +12,8 @@
 // are preserved verbatim on both staging and rollback.
 import { createHash } from 'node:crypto'
 
+import { ExpiringMap } from '../bounded-map'
+
 import {
   COOKIE_IMPORT_MAX_COOKIES as MAX_COOKIES,
   COOKIE_IMPORT_MAX_SERIALIZED_BYTES as MAX_SERIALIZED_BYTES,
@@ -102,33 +104,55 @@ export function normalizeCookieDomain(domain: string): string | null {
   }
 }
 
+/** Second levels that most country codes sell names under. */
+const COUNTRY_SECOND_LEVELS: ReadonlySet<string> = new Set([
+  'ac',
+  'co',
+  'com',
+  'edu',
+  'go',
+  'gob',
+  'gouv',
+  'gov',
+  'mil',
+  'ne',
+  'net',
+  'or',
+  'org',
+])
+
+/** Registry second levels only some countries use, by their exact suffix. */
+const COUNTRY_SUFFIXES: ReadonlySet<string> = new Set([
+  'ad.jp',
+  'asn.au',
+  'asso.fr',
+  'ed.jp',
+  'firm.in',
+  'gen.in',
+  'govt.nz',
+  'gr.jp',
+  'gv.at',
+  'id.au',
+  'idv.tw',
+  'ind.in',
+  'lg.jp',
+  'ltd.uk',
+  'me.uk',
+  'nhs.uk',
+  'pe.kr',
+  'plc.uk',
+  're.kr',
+  'sch.uk',
+  'web.id',
+])
+
 /**
  * Names the registrable family of a host: the suffix that a cookie set for
- * the host applies to. Hosts under a known multi-label public suffix use the
- * three-label form (e.g. a.b.co.uk → b.co.uk); everything else uses the last
- * two labels. IP literals are their own family. This is deliberately
- * conservative: an unknown suffix yields the two-label family, never a bare
- * public suffix (naming `com` as a family would silently exempt a TLD).
+ * the host applies to. Hosts under a country code's own second level use
+ * the three-label form (e.g. a.b.co.uk → b.co.uk, a.b.com.tr → b.com.tr), so
+ * naming one site never takes in every site registered beside it; everything
+ * else uses the last two labels. IP literals are their own family.
  */
-const MULTI_LABEL_SUFFIXES: readonly string[] = [
-  'co.uk',
-  'org.uk',
-  'ac.uk',
-  'gov.uk',
-  'co.jp',
-  'ne.jp',
-  'or.jp',
-  'com.au',
-  'net.au',
-  'org.au',
-  'co.nz',
-  'com.br',
-  'com.cn',
-  'com.mx',
-  'co.in',
-  'co.za',
-]
-
 export function registrableFamily(domain: string): string | null {
   const host = normalizeCookieDomain(domain)
   if (!host) return null
@@ -136,7 +160,9 @@ export function registrableFamily(domain: string): string | null {
   const labels = host.split('.')
   if (labels.length < 2) return host
   const lastTwo = labels.slice(-2).join('.')
-  if (MULTI_LABEL_SUFFIXES.includes(lastTwo) && labels.length >= 3)
+  const [second = '', top = ''] = labels.slice(-2)
+  const generic = top.length === 2 && COUNTRY_SECOND_LEVELS.has(second)
+  if (labels.length >= 3 && (generic || COUNTRY_SUFFIXES.has(lastTwo)))
     return labels.slice(-3).join('.')
   return lastTwo
 }
@@ -240,7 +266,9 @@ export function createCookieImportService(
   const now = options.now ?? (() => new Date().toISOString())
   const randomId = options.randomId ?? (() => crypto.randomUUID())
   const planTtlMs = options.planTtlMs ?? 60_000
-  const plans = new Map<string, { plan: CookieImportPlan; expiresAt: number }>()
+  const plans = new ExpiringMap<{ plan: CookieImportPlan; expiresAt: number }>(() =>
+    Date.parse(now())
+  )
 
   function digest(plan: Omit<CookieImportPlan, 'digest' | 'expiresAt' | 'id'>): string {
     // The digest binds the staged writes, removals, scope, and the lane's
@@ -349,7 +377,7 @@ export function createCookieImportService(
        * has since moved would apply a transaction computed against a profile
        * the engine has already rewritten.
        */
-      live?: Readonly<{ laneGeneration: number }>
+      live?: Readonly<{ browserLaneId?: string; laneGeneration: number }>
     ): Promise<CookieImportCommitResult> {
       const record = plans.get(planId)
       if (!record) throw new CookieImportError('plan_stale', 'plan is unknown or expired')
@@ -359,6 +387,9 @@ export function createCookieImportService(
       }
       if (record.plan.digest !== planDigest)
         throw new CookieImportError('plan_stale', 'plan digest does not match staged facts')
+      // The preview was read from one lane's store; it says nothing about another's.
+      if (live?.browserLaneId !== undefined && live.browserLaneId !== record.plan.browserLaneId)
+        throw new CookieImportError('plan_stale', 'the import was previewed for another lane')
       if (live && live.laneGeneration !== record.plan.laneGeneration) {
         plans.delete(planId)
         throw new CookieImportError(

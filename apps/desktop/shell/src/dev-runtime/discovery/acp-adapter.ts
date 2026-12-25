@@ -3,6 +3,7 @@
 // Found like a harness executable: a filesystem probe, never a spawn. An adapter that resolves to a
 // JavaScript file (an npm bin is a link to its `dist/index.js`) runs under Adea's own Bun, since a
 // GUI launch's PATH often has no Node for the file's `#!/usr/bin/env node` line.
+import { isolatedBunArgs } from '../../isolated-bun'
 import type { HarnessAcpAdapterSpec } from './families'
 import { resolveExecutable, type DiscoveryEnv, type PathProbe } from './probe'
 
@@ -25,7 +26,9 @@ export function resolveAcpAdapter(options: {
   if (resolved.found) {
     return {
       found: true,
-      argv: SCRIPT.test(resolved.identity) ? [runtime, resolved.identity] : [resolved.identity],
+      argv: SCRIPT.test(resolved.identity)
+        ? [runtime, ...isolatedBunArgs(), resolved.identity]
+        : [resolved.identity],
       label: resolved.label,
     }
   }
@@ -44,7 +47,7 @@ export function resolveAcpAdapter(options: {
     if (!present) continue
     const identity = probe.realPath(candidate)
     if (identity === null) continue
-    return { found: true, argv: [runtime, identity], label: `${name} (home)` }
+    return { found: true, argv: [runtime, ...isolatedBunArgs(), identity], label: `${name} (home)` }
   }
   return { found: false }
 }

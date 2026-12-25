@@ -698,6 +698,63 @@ test.describe('agents', () => {
     await expect(composer).toHaveValue('Half a thought')
   })
 
+  test('a reply written in one thread stays out of the next one and is there on return', async ({
+    page,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the workspace mock aborts the event stream; the chat reads conversations by request',
+      message: /^Failed to load resource: net::ERR_FAILED$/,
+    })
+    consoleGuard.expect({
+      why: 'the e2e Worker has no auth service; the chat works from the relay session without it',
+      status: 500,
+      url: /\/api\/auth\/get-session$/,
+    })
+    await mockWorkspace(page)
+    await page.route(`**/api/v1/workspaces/${workspace.id}/relay/keyring`, (route) =>
+      route.fulfill({ contentType: 'application/json', json: { keyring: null } })
+    )
+    await page.route(`**/api/v1/workspaces/${workspace.id}/read-state/**`, (route) =>
+      route.fulfill(json({ readState: [] }))
+    )
+    await page.route(`**/api/v1/workspaces/${workspace.id}/channels/*/messages**`, (route) =>
+      route.fulfill(
+        json({
+          messages: new URL(route.request().url()).searchParams.has('threadRootMessageId')
+            ? []
+            : ['one', 'two'].map((name, index) => ({
+                artifactIds: [],
+                bodyText: `Message ${name}`,
+                channelId: 'chn-octy',
+                createdAt: timestamp,
+                deleted: false,
+                id: `message-${name}`,
+                mentions: [],
+                sender: { kind: 'user', userId },
+                sequence: index + 1,
+                updatedAt: timestamp,
+                version: 1,
+                workspaceId: workspace.id,
+              })),
+        })
+      )
+    )
+    await open(page, `/agents/${workspace.id}/chn-octy`)
+    const thread = async (id: string) => {
+      const row = page.locator(`[data-conventional-transcript] [data-message-id="${id}"]`).first()
+      // By keyboard: the approval toast floats over the messages.
+      await row.getByRole('button', { name: 'Thread' }).press('Enter')
+      return page.locator(`[id="composer-thread-${id}"]`)
+    }
+    const first = await thread('message-one')
+    await first.fill('Reply for the first')
+    const second = await thread('message-two')
+    await expect(second).toHaveValue('')
+    await second.fill('Reply for the second')
+    await expect(await thread('message-one')).toHaveValue('Reply for the first')
+  })
+
   test('a new conversation is made with its first message and sent once', async ({
     page,
     consoleGuard,

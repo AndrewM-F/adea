@@ -4,9 +4,29 @@ import { messageKeyChannel } from './query-keys'
 
 export type OpenedMessageMatch = Readonly<{ message: OpenedMessage; snippet: string }>
 
+/** An index into `text` moved off the middle of a surrogate pair. */
+const wholeCharacter = (text: string, index: number) =>
+  (text.codePointAt(index - 1) ?? 0) > 0xffff ? index - 1 : index
+
+/**
+ * Where a position in the lower-cased text sits in `text` itself. Lower-casing keeps the length of
+ * nearly every text, but not of all (İ becomes two characters).
+ */
+function originalIndex(text: string, lower: string, lowerIndex: number) {
+  if (text.length === lower.length) return lowerIndex
+  let index = 0
+  let passed = 0
+  for (const character of text) {
+    if (passed >= lowerIndex) break
+    passed += character.toLocaleLowerCase().length
+    index += character.length
+  }
+  return index
+}
+
 function snippet(value: string, index: number, length: number) {
-  const start = Math.max(0, index - 60)
-  const end = Math.min(value.length, index + length + 100)
+  const start = wholeCharacter(value, Math.max(0, index - 60))
+  const end = wholeCharacter(value, Math.min(value.length, index + length + 100))
   return `${start ? '…' : ''}${value.slice(start, end)}${end < value.length ? '…' : ''}`
 }
 
@@ -35,9 +55,14 @@ export function searchOpenedMessages(
   queryClient: QueryClient,
   workspaceId: string,
   query: string,
-  options: Readonly<{ channelId?: string; limit?: number }> = {}
+  options: Readonly<{
+    channelId?: string
+    /** Whether a conversation can still be opened; its messages can outlive it in the cache. */
+    inChannel?: (channelId: string) => boolean
+    limit?: number
+  }> = {}
 ): readonly OpenedMessageMatch[] {
-  const term = query.trim().toLocaleLowerCase()
+  const term = query.trim().normalize('NFC').toLocaleLowerCase()
   if (term.length < 2) return []
   // The same message can sit in several cached pages; only its newest version counts.
   const latest = new Map<string, OpenedMessage>()
@@ -49,9 +74,16 @@ export function searchOpenedMessages(
   for (const message of latest.values()) {
     if (message.deleted || !message.bodyText) continue
     if (options.channelId && message.channelId !== options.channelId) continue
-    const index = message.bodyText.toLocaleLowerCase().indexOf(term)
+    if (options.inChannel && !options.inChannel(message.channelId)) continue
+    // An accent can be stored as one code point or two (macOS filenames); both spell one letter.
+    const text = message.bodyText.normalize('NFC')
+    const lower = text.toLocaleLowerCase()
+    const index = lower.indexOf(term)
     if (index >= 0)
-      matches.push({ message, snippet: snippet(message.bodyText, index, term.length) })
+      matches.push({
+        message,
+        snippet: snippet(text, originalIndex(text, lower, index), term.length),
+      })
   }
   return matches
     .toSorted(

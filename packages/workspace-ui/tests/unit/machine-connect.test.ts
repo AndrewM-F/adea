@@ -542,6 +542,32 @@ test('a window already approved names its key again, so this computer knows it a
   expect(await approve(() => Promise.reject(new Error('unavailable')))).toBe(true)
 })
 
+test('the wait for an approval ends once the workspace that asked is closed', async () => {
+  // Each workspace switch left a poll behind for a minute, with the closed workspace's whole view.
+  const { approveOwnRelaySession } = await import('../../src/machine-relay')
+  const own = ownSession('ELSE-FPRT-0000-0001')
+  for (const answer of [null, 'MAIN-FPRT-0000-0001']) {
+    let open = true
+    let waits = 0
+    expect(
+      await approveOwnRelaySession({
+        client: {} as AgentHqApiClient,
+        workspaceId: 'workspace',
+        service: { register: async () => ({ primaryFingerprint: answer }) },
+        session: answer
+          ? ({ ...own.session, approval: async () => ({ state: 'pending' }) } as typeof own.session)
+          : own.session,
+        wait: async () => {
+          waits += 1
+          open = waits < 2
+        },
+        current: () => open,
+      })
+    ).toBe(false)
+    expect(waits).toBe(2)
+  }
+})
+
 test('a pinned window whose key fell out of the keyring asks again instead of giving up', async () => {
   // The machine paired again (or an earlier request lapsed): the window still trusts the workspace
   // key, but its own key is pending. It used to stop there, unapproved until a relaunch.

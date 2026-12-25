@@ -24,6 +24,7 @@
 // raw `--force` in this universe: the only force path is the explicit
 // `--force-with-lease=<ref>:<expectedSha>` flow, which refuses protected and
 // default branches outright.
+import { CappedMap, ExpiringMap, PROVIDER_CACHE_MAX } from '../bounded-map'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
@@ -168,8 +169,8 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
   const cacheTtlMs = input.cacheTtlMs ?? CACHE_TTL_MS
   const trustedHosts = [...new Set([...(input.trustedHosts ?? []), DEFAULT_HOST])]
   const protectedRefs = input.protectedRefs ?? []
-  const plans = new Map<string, PlanEntry>()
-  const cache = new Map<string, CacheEntry>()
+  const plans = new ExpiringMap<PlanEntry>(now)
+  const cache = new CappedMap<CacheEntry>(PROVIDER_CACHE_MAX)
   const prCreateDir = join(input.dataDir, 'dev-runtime', 'github', 'pr-create')
   const prCreateLocksDir = join(prCreateDir, 'locks')
   const creatingPullRequests = new Set<string>()

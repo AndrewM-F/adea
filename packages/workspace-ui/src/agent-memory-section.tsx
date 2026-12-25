@@ -24,7 +24,7 @@ import { FormField } from '@adea-ai/ui/components/ui/field'
 import { ItemDescription, ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Pencil, Plus, Sparkles, Trash2 } from '@lucide/solid'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import { createClientRequestId } from './request-id'
 
@@ -99,41 +99,72 @@ export const UNREADABLE_COPY = 'Can’t be read on this device'
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
-export function AgentMemorySection(props: { agent: AgentSummary; service: AgentMemoryService }) {
+export function AgentMemorySection(props: {
+  agent: AgentSummary
+  service: AgentMemoryService
+  /** Hands the form around this section a check for edits it has not saved yet. */
+  onUnsaved?: (check: () => boolean) => void
+}) {
   const [view, setView] = createSignal<AgentMemoryView>()
   const [draft, setDraft] = createSignal('')
   const [adding, setAdding] = createSignal(false)
   const [editing, setEditing] = createSignal<string>()
   const [editText, setEditText] = createSignal('')
   const [busy, setBusy] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
-  createNoticeToast(() => failed() && 'Memory could not be updated. Try again.', {
-    key: 'agent-memory-error',
-  })
+  // The text the editor opened on: the entry's own differs once it changed elsewhere.
+  const [openedText, setOpenedText] = createSignal('')
+  const [failed, setFailed] = createSignal<string>()
+  createNoticeToast(failed, { key: 'agent-memory-error' })
   // One key per unchanged draft, so a retry after a lost answer saves the fact once.
   let requestId = createClientRequestId()
   let alive = true
   onCleanup(() => (alive = false))
-  const run = async (work: () => Promise<AgentMemoryView>) => {
+  const run = async (work: () => Promise<AgentMemoryView>, edited?: ApiAgentMemoryEntry) => {
     setBusy(true)
-    setFailed(false)
+    setFailed(undefined)
     try {
       const next = await work()
       if (alive) setView(next)
       return true
     } catch {
-      if (alive) setFailed(true)
+      // The facts may have changed elsewhere since they were read: the next try needs the revision
+      // they are at now, or it is refused the same way.
+      const latest = untrack(view)
+        ? await props.service.list(agentId()).catch(() => undefined)
+        : undefined
+      if (!alive) return false
+      if (latest) setView(latest)
+      const now = [...(latest?.proposals ?? []), ...(latest?.memory ?? [])].find(
+        (entry) => entry.id === edited?.id
+      )
+      setFailed(
+        now && now.text !== edited?.text
+          ? 'This fact changed. Check the newer text, then save again.'
+          : 'Memory could not be updated. Try again.'
+      )
       return false
     } finally {
       if (alive) setBusy(false)
     }
   }
   const agentId = () => props.agent.id
-  onSettled(() => void run(() => props.service.list(agentId())))
+  const load = () => void run(() => props.service.list(agentId()))
+  const unsaved = () => {
+    const entry = [...(view()?.proposals ?? []), ...(view()?.memory ?? [])].find(
+      (candidate) => candidate.id === editing()
+    )
+    return Boolean(draft().trim()) || (entry !== undefined && editText().trim() !== entry.text)
+  }
+  onSettled(() => {
+    props.onUnsaved?.(unsaved)
+    load()
+  })
   const save = async () => {
     const text = draft().trim()
     if (!text) return
     if (await run(() => props.service.save(agentId(), text, requestId))) {
+      // What was typed since is another fact, not saved yet.
+      if (draft().trim() !== text) return
       setDraft('')
       setAdding(false)
       requestId = createClientRequestId()
@@ -141,6 +172,7 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
   }
   const startEdit = (entry: ApiAgentMemoryEntry) => {
     setEditText(entry.text)
+    setOpenedText(entry.text)
     setEditing(entry.id)
   }
   /** Applies the edit at the revision shown: a proposal is saved as edited, a fact is replaced. */
@@ -148,16 +180,18 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
     const text = editText().trim()
     const revision = entry.revision
     if (!text || revision === undefined) return
-    const done = await run(() =>
-      entry.status === 'pending'
-        ? props.service.review(agentId(), entry.id, {
-            decision: 'accept',
-            expectedRevision: revision,
-            ...(text === entry.text ? {} : { text }),
-          })
-        : props.service.edit(agentId(), entry.id, text, revision)
+    const done = await run(
+      () =>
+        entry.status === 'pending'
+          ? props.service.review(agentId(), entry.id, {
+              decision: 'accept',
+              expectedRevision: revision,
+              ...(text === entry.text ? {} : { text }),
+            })
+          : props.service.edit(agentId(), entry.id, text, revision),
+      entry
     )
-    if (done) setEditing(undefined)
+    if (done && editText().trim() === text) setEditing(undefined)
   }
   const reviewEntry = (entry: ApiAgentMemoryEntry, decision: ApiAgentMemoryReview['decision']) => {
     const revision = entry.revision
@@ -186,6 +220,11 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
         value={editText()}
         onInput={(event) => setEditText(event.currentTarget.value)}
       />
+      <Show when={entry.text !== openedText()}>
+        <p class="text-muted-foreground min-w-0 text-sm break-words whitespace-pre-wrap">
+          {`Now: ${entry.unreadable ? UNREADABLE_COPY : entry.text}`}
+        </p>
+      </Show>
       <div class="flex items-center gap-2">
         <Button
           type="button"
@@ -223,7 +262,18 @@ export function AgentMemorySection(props: { agent: AgentSummary; service: AgentM
     <section class="flex min-w-0 flex-col gap-4" aria-label={`${props.agent.name}'s memory`}>
       <Show
         when={view()}
-        fallback={<LoadingSkeleton label="Loading memory" shape="lines" count={2} />}
+        fallback={
+          <Show
+            when={failed()}
+            fallback={<LoadingSkeleton label="Loading memory" shape="lines" count={2} />}
+          >
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={load}>
+                Try again
+              </Button>
+            </div>
+          </Show>
+        }
       >
         {(current) => (
           <>

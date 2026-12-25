@@ -17,6 +17,7 @@ import {
 import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import { FilePickerBusyError } from '../folder-picker'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { CompletionSound } from '@adea-ai/types/notification-preferences'
 import type { ChatNotification, ChatNotificationKind } from '@adea-ai/dev-view/chat/notifications'
@@ -117,7 +118,12 @@ type CustomSoundChoice =
   | Readonly<{ chosen: true; customName: string }>
   | Readonly<{
       chosen: false
-      reason: 'cancelled' | 'unsupported_format' | 'too_large' | 'player_unavailable'
+      reason:
+        | 'cancelled'
+        | 'dialog_open'
+        | 'unsupported_format'
+        | 'too_large'
+        | 'player_unavailable'
     }>
 
 type Spawn = (argv: readonly string[]) => Promise<boolean>
@@ -279,7 +285,11 @@ export function createCompletionSoundPlayer(input: {
     async chooseCustom() {
       if (!input.pickFile) return { chosen: false, reason: 'cancelled' }
       // A Linux desktop with no chooser rejects the pick: nothing was chosen.
-      const [picked] = await input.pickFile().catch(() => [] as readonly string[])
+      const picks = await input
+        .pickFile()
+        .catch((error: unknown) => (error instanceof FilePickerBusyError ? null : []))
+      if (!picks) return { chosen: false, reason: 'dialog_open' }
+      const [picked] = picks
       if (!picked) return { chosen: false, reason: 'cancelled' }
       const extension = extname(picked).toLowerCase()
       if (!(CUSTOM_SOUND_EXTENSIONS as readonly string[]).includes(extension))

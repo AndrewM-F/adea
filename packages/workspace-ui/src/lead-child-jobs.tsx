@@ -159,13 +159,15 @@ export function LeadChildJobs(props: {
       return new Set([...current, delegationId])
     })
     if (!claimed) return
-    // The outcome is a toast: the block keeps its rows and its height.
-    const key = `lead-child-cancel:${props.workspaceId}:${props.intentId}`
+    // The outcome is a toast: the block keeps its rows and its height. What the cancel answers belongs
+    // to the turn it was asked on, not to one shown since.
+    const asked = lead()
+    const key = `lead-child-cancel:${asked.workspaceId}:${asked.intentId}`
     dismissNotice(key)
     try {
-      const response = await props.client.cancelLeadTurnChild(
-        props.workspaceId,
-        props.intentId,
+      const response = await asked.client.cancelLeadTurnChild(
+        asked.workspaceId,
+        asked.intentId,
         delegationId
       )
       const notify = response.childCancel.availability === 'unavailable' ? notifyError : notifyInfo
@@ -178,7 +180,7 @@ export function LeadChildJobs(props: {
         next.delete(delegationId)
         return next
       })
-      await refresh()
+      await refresh(asked)
     }
   }
   const known = () => leadChildKnownJobs(props.workspaceId, props.intentId)
@@ -261,34 +263,39 @@ function LeadChildJobsBlock(props: {
               <EmptyDescription>The lead has not started any child jobs.</EmptyDescription>
             </Show>
             <ul class="flex flex-col gap-1" aria-label="Child jobs of this lead turn">
-              <For each={leadChildJobRows(value().children, pending())}>
+              {/* Keyed by job: each read answers new objects, and a row drawn anew loses a press under
+                  way and the focus on its buttons. */}
+              <For
+                each={leadChildJobRows(value().children, pending())}
+                keyed={(row) => row.delegationId}
+              >
                 {(row) => (
                   <li class="flex min-h-7 flex-wrap items-center gap-2">
-                    <TaskStatusRing kind={childTaskStatus(row.state)} size="sm" />
-                    <span class="max-w-full truncate text-sm" title={row.role}>
-                      {row.role}
+                    <TaskStatusRing kind={childTaskStatus(row().state)} size="sm" />
+                    <span class="max-w-full truncate text-sm" title={row().role}>
+                      {row().role}
                     </span>
-                    <span class={cn('text-xs', TASK_STATUS_TEXT[childTaskStatus(row.state)])}>
-                      {leadChildStateLabel(row.state)}
+                    <span class={cn('text-xs', TASK_STATUS_TEXT[childTaskStatus(row().state)])}>
+                      {leadChildStateLabel(row().state)}
                     </span>
-                    <Show when={props.onOpenSession && row.runtimeSessionId}>
+                    <Show when={props.onOpenSession && row().runtimeSessionId}>
                       {(runtimeSessionId) => (
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`Open job in Dev: ${row.role}`}
+                          aria-label={`Open job in Dev: ${row().role}`}
                           onClick={() => props.onOpenSession?.(runtimeSessionId())}
                         >
                           Open in Dev
                         </Button>
                       )}
                     </Show>
-                    <Show when={row.cancel.available}>
+                    <Show when={row().cancel.available}>
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={`Cancel job: ${row.role}`}
-                        onClick={() => void cancel(row.delegationId, row.role)}
+                        aria-label={`Cancel job: ${row().role}`}
+                        onClick={() => void cancel(row().delegationId, row().role)}
                       >
                         Cancel job
                       </Button>

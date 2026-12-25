@@ -76,7 +76,7 @@ export function agentSetupIssueMessage(issues: readonly AgentSetupIssue[]): stri
     case 'unsupported_version':
       return 'That setup is from a newer ADEA. Update ADEA, then try again.'
     case 'disallowed_content':
-      return 'That setup holds a secret, a local path or code. Nothing was imported.'
+      return 'That setup holds a secret, a local path, code or hidden characters. Nothing was imported.'
     case 'unknown_field':
     case 'invalid':
       return 'That setup has parts ADEA can’t read. Nothing was imported.'
@@ -88,7 +88,7 @@ export function agentSetupIssueMessage(issues: readonly AgentSetupIssue[]): stri
 /** The toast after an export that had to leave a picked part out. */
 export function agentSetupWithheldMessage(withheld: readonly AgentSetupComponent[]): string {
   const names = withheld.map((component) => AGENT_SETUP_COMPONENT_LABELS[component])
-  return `Left out ${names.join(' and ')}: it looked like a secret, a local path or code.`
+  return `Left out ${names.join(' and ')}: it held a secret, a local path, code or hidden characters.`
 }
 
 /** What the service needs of the workspace; each is the existing client or host call. */

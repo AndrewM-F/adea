@@ -117,6 +117,22 @@ describe('sanitizeElementHtml', () => {
     expect(html).toContain('src="https://cdn.test/a.png?sig=redacted&w=2"')
   })
 
+  test('redacts a value that holds angle brackets, and leaves out an unfinished last tag', () => {
+    expect(
+      sanitizeElementHtml('<p title="a<b" data-auth-token="one>two" onclick="x()">hi</p>')
+    ).toBe('<p title="a<b" data-auth-token="redacted">hi</p>')
+    expect(sanitizeElementHtml('<b>hi</b><input type="text" value="hunt')).toBe('<b>hi</b>')
+    expect(sanitizeElementHtml('<b>hi</b><script>let a = 1')).toBe('<b>hi</b><script></script>')
+    expect(sanitizeElementHtml('<b>1 < 2</b>')).toBe('<b>1 < 2</b>')
+    // Any name a page gives an element, and nothing from a comment.
+    expect(sanitizeElementHtml('<my_field data-auth-token="tok">a<br/></my_field>')).toBe(
+      '<my_field data-auth-token="redacted">a<br/></my_field>'
+    )
+    expect(sanitizeElementHtml(`<b>it</b><!-- don't <i --><i>stays</i>`)).toBe(
+      '<b>it</b><i>stays</i>'
+    )
+  })
+
   test('shortens long inline data and long values', () => {
     const data = `data:image/png;base64,${'A'.repeat(400)}`
     const html = sanitizeElementHtml(`<img src="${data}" title="${'t'.repeat(600)}">`)

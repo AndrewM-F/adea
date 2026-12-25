@@ -8,10 +8,15 @@ import {
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { providerName } from '@adea-ai/types/model-providers'
+import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { Check } from '@lucide/solid'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { settledData, useWorkspaceMembersQuery } from '@adea-ai/data'
 import { createSignal, Show } from 'solid-js'
 
+import type { PrivateContentResolver } from './platform'
+import { TaskObjective } from './private-task-objective'
 import type { TaskPayerRequest } from './task-agent-runner'
 
 const AUTH_LABELS = {
@@ -27,6 +32,39 @@ export function taskPayerDescription(request: TaskPayerRequest): string {
     : 'Octy is ready to work on this task. Confirm who pays before it starts.'
 }
 
+const hasMoreToRead = ({ followUp, task }: TaskPayerRequest) =>
+  Boolean(followUp || task.objectiveContentRefId) ||
+  Boolean(task.objective && task.objective.trim() !== task.title)
+
+/** A sealed description stays on this device: Octy's message is written without it. */
+const sendsTitleOnly = ({ followUp, task }: TaskPayerRequest) =>
+  !followUp && !task.objective && Boolean(task.objectiveContentRefId)
+
+/** Who asked for the work, when that is not the person looking. */
+function otherRequester(request: TaskPayerRequest, currentUserId: string | undefined) {
+  const { followUp, task } = request
+  const scheduledBy = followUp?.author === 'person' ? followUp.scheduledByUserId : undefined
+  const userId = scheduledBy ?? task.creator.userId
+  if (!currentUserId || userId === currentUserId) return undefined
+  return { userId, verb: scheduledBy ? 'Check scheduled by' : 'Task created by' }
+}
+
+function RequesterLine(props: {
+  client: AgentHqApiClient
+  requester: Readonly<{ userId: string; verb: string }>
+  workspaceId: string
+}) {
+  const members = useWorkspaceMembersQuery(props.client, () => props.workspaceId)
+  const name = () =>
+    settledData(members)?.members.find(({ userId }) => userId === props.requester.userId)
+      ?.displayName ?? 'another person'
+  return (
+    <p class="m-0 text-xs text-muted-foreground" data-task-requester="">
+      {props.requester.verb} {name()}
+    </p>
+  )
+}
+
 /**
  * The payer gate for a task Octy is about to start (the Tasks sidebar's Add a task, a queued board
  * card, a due follow-up): the same Confirm payer and Start a chat turn shows, so a task never spends
@@ -34,6 +72,9 @@ export function taskPayerDescription(request: TaskPayerRequest): string {
  * keeps the turn's own Confirm payer and Start.
  */
 export function TaskPayerDialog(props: {
+  client: AgentHqApiClient
+  currentUserId?: string
+  privateContent?: PrivateContentResolver
   request: TaskPayerRequest | undefined
   onAnswer: (confirmed: boolean) => void
 }) {
@@ -49,12 +90,43 @@ export function TaskPayerDialog(props: {
           <AlertDialogContent data-task-payer-gate="">
             <AlertDialogHeader class="min-w-0">
               <AlertDialogTitle>
-                <span class="block truncate" title={request().task.title}>
-                  {request().task.title}
-                </span>
+                <span class="block wrap-anywhere">{request().task.title}</span>
               </AlertDialogTitle>
               <AlertDialogDescription>{taskPayerDescription(request())}</AlertDialogDescription>
             </AlertDialogHeader>
+            <Show when={hasMoreToRead(request())}>
+              <div class="min-w-0 rounded-md border">
+                <ScrollArea role="region" aria-label="Request" class="max-h-48">
+                  <p class="m-0 px-3 py-2.5 text-sm whitespace-pre-wrap wrap-anywhere">
+                    <Show
+                      when={request().followUp}
+                      fallback={
+                        <TaskObjective
+                          privateContent={props.privateContent}
+                          task={request().task}
+                        />
+                      }
+                    >
+                      {(followUp) => <>{followUp().title}</>}
+                    </Show>
+                  </p>
+                </ScrollArea>
+              </div>
+            </Show>
+            <Show when={sendsTitleOnly(request())}>
+              <p class="m-0 text-xs text-muted-foreground">
+                This description is private. Octy gets only the title.
+              </p>
+            </Show>
+            <Show when={otherRequester(request(), props.currentUserId)}>
+              {(requester) => (
+                <RequesterLine
+                  client={props.client}
+                  requester={requester()}
+                  workspaceId={request().workspaceId}
+                />
+              )}
+            </Show>
             <div
               aria-label="Model and payer"
               class="flex min-w-0 items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5 text-sm"
@@ -67,7 +139,9 @@ export function TaskPayerDialog(props: {
                 {providerName(request().funding.provider).charAt(0).toUpperCase()}
               </span>
               <span class="flex min-w-0 flex-1 flex-col">
-                <span class="truncate font-semibold">{request().funding.providerModel}</span>
+                <span class="truncate font-semibold">
+                  {modelDisplayName(request().funding.providerModel)}
+                </span>
                 <span class="truncate text-xs text-muted-foreground">
                   {request().funding.fundingOwner.displayName} ·{' '}
                   {AUTH_LABELS[request().funding.authKind]}

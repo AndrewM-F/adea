@@ -8,6 +8,7 @@
 // only — every decision lives in the tested pure modules beside this file.
 import { matchShortcut } from '../shortcuts'
 import type { HarnessInstallPort } from '../harness-install'
+import { cliPaste, pasteText } from '../chat/model/tui-reply'
 import {
   createEffect,
   createMemo,
@@ -86,7 +87,13 @@ import type { LaunchableHarness } from './harness-launch'
 import type { TerminalLaunchOptions } from './toolbar-menus'
 import { TerminalSessionTips, sessionTipsHidden } from './session-tips'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
-import { agentExitPlan, detectCliAgent, runningCliAgent, type CliAgent } from './agents'
+import {
+  cliAgentOfProcess,
+  agentExitPlan,
+  detectCliAgent,
+  runningCliAgent,
+  type CliAgent,
+} from './agents'
 import { rememberCommand } from './completions'
 import { detectPasswordPrompt } from './password-prompt'
 import { registerTuiBridge } from './tui-bridge'
@@ -339,6 +346,8 @@ const GRID_EDITING_KEYS: ReadonlySet<string> = new Set([
 
 /** One encoder for every input path: typing runs per keystroke. */
 const ENCODER = new TextEncoder()
+/** A shell by the name of the process in front of a terminal. */
+const SHELL_NAME = /^(?:[a-z]{0,2}sh|nu|pwsh|powershell)(?:\.exe)?$/i
 /** What a person types to leave an agent. */
 const AGENT_EXIT_LINES: ReadonlySet<string> = new Set(['exit', 'quit', '/exit', '/quit', ':q'])
 
@@ -790,12 +799,27 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   // Chat UI over this terminal's agent types into it and reads its screen (tui-bridge).
   const tuiBridgeId = untrack(() => props.tuiBridgeId)
+  const guestPane = untrack(() => props.guestStarting === true)
   if (tuiBridgeId)
     onCleanup(
       registerTuiBridge(tuiBridgeId, {
         write: (text) => transport.write(ENCODER.encode(text)),
         bracketedPaste: () => terminal.modes.bracketedPasteMode,
         screen: () => readTuiScreen(terminal),
+        programRunning: () =>
+          untrack(() => {
+            // A sandbox's shell that has said nothing may still be starting.
+            if (blockTracker.shell() === undefined) return guestPane ? altScreen() : undefined
+            const state = currentBlock()?.state
+            if (state === 'running' || altScreen()) return true
+            // Core names what is in front of a shell that reports no starts.
+            const inFront = foregroundProgram()
+            if (inFront === undefined || SHELL_NAME.test(inFront)) return false
+            if (state === 'prompt' || cliAgentOfProcess(inFront)) return true
+            // No prompt reported: the shell is starting, or its start-up files replaced it
+            // (`exec fish`). Only a program that takes pasted text has an input for a message.
+            return terminal.modes.bracketedPasteMode
+          }),
         onChange: (listener) => {
           const parsed = terminal.onWriteParsed(listener)
           return () => parsed.dispose()
@@ -1136,7 +1160,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   }
 
   function sendToAgent(text: string): void {
-    transport.write(ENCODER.encode(`\x1b[200~${text}\x1b[201~`))
+    transport.write(ENCODER.encode(cliPaste(text)))
     // Enter goes separately so the agent sees a finished paste first.
     setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
   }
@@ -1157,8 +1181,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   }
 
   /** Types text into whatever reads the terminal (the agent's input) as one paste, no Enter. */
-  const insertForAgent = (text: string) =>
-    transport.write(ENCODER.encode(`\x1b[200~${text}\x1b[201~`))
+  const insertForAgent = (text: string) => transport.write(ENCODER.encode(cliPaste(text)))
 
   /** At the ADEA prompt, toolbar text goes into the command input; otherwise into the terminal. */
   function insertFromToolbar(text: string): void {
@@ -1375,16 +1398,16 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.paste(claimed.text)
   }
 
-  /** "Add to agent" and a row dropped from Files: a short single-line mention, pasted as typed. */
+  /** "Add to agent", a row dropped from Files, and what the browser pane sends to a terminal. */
   function insertFromWorkspace(text: string): void {
     // Wherever the ADEA command input takes typing, the text lands there. This holds before the
     // shell reports its first prompt too (a reattached pane whose replay carried no prompt mark).
     if (showCommandInput() && !inputBusy() && commandInputElement) {
-      setInputDraft((draft) => draft + text)
+      setInputDraft((draft) => draft + pasteText(text))
       commandInputElement.focus()
       return
     }
-    terminal.paste(text)
+    terminal.paste(pasteText(text, terminal.modes.bracketedPasteMode))
     terminal.focus()
   }
 

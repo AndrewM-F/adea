@@ -45,6 +45,7 @@ import {
   X,
 } from '@lucide/solid'
 import {
+  createEffect,
   createMemo,
   createProjection,
   createRenderEffect,
@@ -474,6 +475,8 @@ function ConversationsSection(props: {
   onMarkUnread: (channel: ChannelSummary) => void
   /** Opens a New conversation, with `agentId` chosen, or the default Agent (the lead) without it. */
   onCreateConversation: (agentId?: string) => void
+  /** The open New conversation's own row was pressed. */
+  onShowNewConversation: () => void
   onIntent?: (channelId: string) => void
   onRename: (channel: ChannelSummary) => void
   onSelect: (channelId: string) => void
@@ -659,7 +662,8 @@ function ConversationsSection(props: {
                   aria-current="page"
                   data-conventional-nav-item=""
                   data-new-conversation-row=""
-                  onClick={() => props.onCreateConversation()}
+                  // Already open: starting again would address it to the default Agent.
+                  onClick={() => props.onShowNewConversation()}
                 >
                   <MessageCircle aria-hidden="true" />
                   <SidebarNavLabel>New conversation</SidebarNavLabel>
@@ -758,6 +762,8 @@ type Props = Readonly<{
   restoreFocusRef?: () => HTMLElement | undefined
   selectedChannelId: string | null
   onArchiveChannel: (channel: ChannelSummary) => Promise<void>
+  /** The conversations the list hides as deleted; they stay in `navigation` through the Undo. */
+  onDeletingChange?: (channelIds: ReadonlySet<string>) => void
   /** How long the Undo toast runs before the delete is sent, in ms; 0 sends it at once (tests). */
   deleteUndoMs?: number
   /** Fires on hover/focus of a channel affordance — prefetch before click. */
@@ -766,6 +772,8 @@ type Props = Readonly<{
   onCreateConversation: (agentId?: string) => void
   /** An empty New conversation is open in place of a selected one. */
   newConversationActive?: boolean
+  /** Its row was pressed: show it again, as it is, if something opened over it. */
+  onShowNewConversation?: () => void
   onMarkAllRead: () => void | Promise<void>
   /** Marks one conversation unread, from its row's menu. */
   onMarkChannelUnread: (channel: ChannelSummary) => Promise<void>
@@ -814,6 +822,14 @@ export function AgentSidebar(props: Props) {
   const [renaming, setRenaming] = createSignal<ChannelSummary | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
   createNoticeToast(actionError, { key: 'agent-sidebar-action' })
+  const renameChannel = (channel: ChannelSummary, title: string) => {
+    setActionError(null)
+    return props.onRenameChannel(channel, title).catch((error: unknown) => {
+      // The dialog says so while it is open; once it is closed nothing would.
+      if (renaming() !== channel) setActionError('Conversation could not be renamed.')
+      throw error
+    })
+  }
 
   // The row highlight follows the open conversation only: it drops on the
   // Agents and Task board surfaces. Virtual owns its own room highlight.
@@ -862,6 +878,8 @@ export function AgentSidebar(props: Props) {
   const copyChannelLink = (channel: ChannelSummary) => {
     setActionError(null)
     const url = new URL(window.location.href)
+    // Whoever opens it may have another workspace open, where this conversation is not listed.
+    url.searchParams.set('workspace', channel.workspaceId)
     url.searchParams.set('channel', channel.id)
     url.searchParams.delete('roam')
     void navigator.clipboard
@@ -875,6 +893,9 @@ export function AgentSidebar(props: Props) {
    * delete still waiting.
    */
   const [deleting, setDeleting] = createSignal<ReadonlySet<string>>(new Set())
+  createEffect(deleting, (ids) => {
+    props.onDeletingChange?.(ids)
+  })
   const pendingDeletes = new Map<string, PendingDelete>()
   const settleDelete = (channelId: string) => {
     const pending = pendingDeletes.get(channelId)
@@ -909,8 +930,12 @@ export function AgentSidebar(props: Props) {
     if (!pending) return
     showChannel(channelId)
     // Undo opens the conversation again if the delete moved off it and nothing has moved since.
-    if (pending.movedTo !== undefined && highlightedChannelId() === pending.movedTo)
-      props.onSelectChannel(channelId)
+    // None is highlighted on the Agents page it left for, but also in a new conversation or Synced.
+    const unmoved =
+      pending.movedTo === null
+        ? currentPage() === 'agents'
+        : highlightedChannelId() === pending.movedTo
+    if (pending.movedTo !== undefined && unmoved) props.onSelectChannel(channelId)
   }
   // The conversations in the order the list shows them, without those waiting to be deleted.
   const shownConversations = () => {
@@ -966,9 +991,16 @@ export function AgentSidebar(props: Props) {
     const pending = pendingDeletes.get(channel.id)
     if (pending) pending.toastId = toastId
   }
-  onCleanup(() => {
+  const commitDeletes = () => {
     for (const channelId of pendingDeletes.keys()) commitDelete(channelId)
-  })
+  }
+  // The shell keeps this sidebar mounted across a workspace switch.
+  createEffect(
+    () => props.activeWorkspace?.id,
+    () => commitDeletes(),
+    { defer: true }
+  )
+  onCleanup(commitDeletes)
   const listed = (channels: readonly ChannelSummary[]) => {
     const hidden = deleting()
     return hidden.size ? channels.filter((channel) => !hidden.has(channel.id)) : channels
@@ -1025,6 +1057,10 @@ export function AgentSidebar(props: Props) {
           onCopyLink={copyChannelLink}
           onMarkUnread={markChannelUnread}
           onCreateConversation={(agentId) => props.onCreateConversation(agentId)}
+          onShowNewConversation={() => {
+            props.onShowNewConversation?.()
+            closeSheet()
+          }}
           onIntent={(channelId) => props.onChannelIntent?.(channelId)}
           onRename={setRenaming}
           onSelect={(channelId) => {
@@ -1069,8 +1105,9 @@ export function AgentSidebar(props: Props) {
             <RenameConversationDialog
               busy={props.channelBusy}
               initialTitle={channel.title}
-              onClose={() => setRenaming(null)}
-              onSave={(title) => props.onRenameChannel(channel, title)}
+              // A save that answers after this dialog closed leaves the next one open.
+              onClose={() => setRenaming((current) => (current === channel ? null : current))}
+              onSave={(title) => renameChannel(channel, title)}
               open
             />
           )}

@@ -125,9 +125,12 @@ export function AgentModelProfileDialog(props: {
   onClose: () => void
   /** The list after the change, and the profile that was saved (none after a delete). */
   onSaved: (profiles: readonly ApiAgentModelProfile[], savedId: string | null) => void
+  /** A change was refused: the profile may have changed elsewhere since the list was read. */
+  onRefused?: () => void
 }) {
   const editing = () => props.profile
   const [models, setModels] = createSignal<readonly SelectableModel[]>()
+  const [modelsFailed, setModelsFailed] = createSignal(false)
   const [name, setName] = createSignal(untrack(() => props.profile?.name ?? ''))
   const [modelValue, setModelValue] = createSignal(
     untrack(() =>
@@ -151,6 +154,7 @@ export function AgentModelProfileDialog(props: {
       .catch(() => {
         if (!alive) return
         setModels([])
+        setModelsFailed(true)
         setFailure('Couldn’t load the models on your machine. Try again.')
       })
   })
@@ -178,6 +182,7 @@ export function AgentModelProfileDialog(props: {
       notifySuccess(`${profileName} was ${action}`, { key: 'agent-model-profile-saved' })
       props.onSaved(profiles, savedId(profiles))
     } catch (error) {
+      props.onRefused?.()
       if (alive) setFailure(modelProfileErrorCopy(error, action))
     } finally {
       if (alive) setBusy(false)
@@ -297,7 +302,13 @@ export function AgentModelProfileDialog(props: {
             }}
             optionValue="value"
             optionTextValue="label"
-            placeholder={models() && !choices().length ? 'No models on your machine' : 'Choose'}
+            placeholder={
+              !models() || choices().length
+                ? 'Choose'
+                : modelsFailed()
+                  ? 'Couldn’t load models'
+                  : 'No models on your machine'
+            }
             disabled={!models() || !choices().length}
             itemComponent={(item) => (
               <SelectItem item={item.item} class="[&>div]:min-w-0">

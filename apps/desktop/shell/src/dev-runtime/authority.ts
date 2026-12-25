@@ -99,6 +99,11 @@ type IssuedApproval = Readonly<{
 type StoredApproval = IssuedApproval & Readonly<{ consumedAt?: string }>
 
 const APPROVAL_MAX_LIFETIME_MS = 10 * 60_000
+/**
+ * How long an approval stays on record after it expired. Unexpired evidence is what single use
+ * protects; the day beyond that covers a clock set back.
+ */
+const APPROVAL_RETENTION_MS = 24 * 60 * 60_000
 
 /**
  * Durable single-use approval evidence backed by an authoritative issuance
@@ -146,7 +151,10 @@ export function createOwnerApprovalVerifier(options: {
   return {
     recordIssuance(approval, scope, action) {
       assertWellFormed(approval, scope, action)
-      const all = [...store.load().records]
+      const at = now().getTime()
+      const all = store
+        .load()
+        .records.filter((entry) => !(at - Date.parse(entry.expiresAt) > APPROVAL_RETENTION_MS))
       // A reference is single-use for its action even before consumption: an
       // owner prompt re-issued under the same reference replaces nothing.
       if (all.some((entry) => entry.reference === approval.reference && entry.action === action))

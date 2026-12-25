@@ -206,6 +206,59 @@ describe('channel authority', () => {
     ).toThrow('credential')
   })
 
+  test('stops holding expired stream grants and the nonces of pages that are gone', async () => {
+    let now = Date.now()
+    const authority = createChannelAuthority({
+      now: () => now,
+      shellHost: SHELL_HOST,
+      shellOrigin: SHELL_ORIGIN,
+    })
+    authority.registerCommandProvider('dev.capability.snapshot', () => null as never)
+    // A day of page loads, each running a command and opening a few streams.
+    for (let load = 0; load < 24 * 6; load += 1) {
+      const reply = authority.handshake(handshakePayload(authority.issueLaunchBootstrap(), now), {
+        trusted: true,
+      })
+      if (!reply.ok) throw new Error('handshake failed')
+      const identity = {
+        channelId: reply.channelId,
+        clientCredentialId: reply.clientCredentialId,
+      }
+      const command = {
+        schemaVersion: 1,
+        operation: 'dev.capability.snapshot',
+        requestId: randomUUID(),
+        nonce: Buffer.from(randomUUID()).toString('base64url'),
+        issuedAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + 30_000).toISOString(),
+        scope: SCOPE,
+        capabilities: [],
+        body: {},
+      } as unknown as DevCommand
+      const executed = await authority.execute(
+        {
+          ...identity,
+          command,
+          proof: createHmac('sha256', Buffer.from(reply.clientSecret, 'base64url'))
+            .update(devCommandProofMessage({ ...identity, command }))
+            .digest('base64url'),
+        },
+        { trusted: true }
+      )
+      expect(executed.ok).toBe(true)
+      for (let stream = 0; stream < 5; stream += 1)
+        authority.mintStreamGrant({
+          identity,
+          protocol: 'terminal-bytes-v1',
+          scope: SCOPE,
+          resource: { kind: 'terminal', id: randomUUID(), generation: 1 },
+          direction: 'read',
+        })
+      now += 10 * 60_000
+    }
+    expect(authority.heldCredentials()).toEqual({ grants: 5, nonces: 1 })
+  })
+
   test('executes authorized dev.* frames and denies everything else', async () => {
     const authority = createChannelAuthority({ shellHost: SHELL_HOST, shellOrigin: SHELL_ORIGIN })
     const reply = authority.handshake(handshakePayload(authority.issueLaunchBootstrap()), {
@@ -1772,11 +1825,54 @@ describe('channel gateway', () => {
     expect(created).toBe(2)
   })
 
+  test('an event stream ends once its channel is revoked', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = {
+      channelId: reply.channelId as string,
+      clientCredentialId: reply.clientCredentialId as string,
+    }
+    const read = async (mux: string) => {
+      const { token } = authority.mintEventsToken(identity, 'revoked-event')
+      const response = await fetch(
+        `${origin}/__adea/events?event=revoked-event&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}${mux}`,
+        { headers: { origin } }
+      )
+      expect(response.status).toBe(200)
+      return response.text()
+    }
+    const streams = [read(''), read('&mux=1')]
+    const sent: string[] = []
+    const closed: number[] = []
+    const socket = {
+      data: { identity, subscriptions: new Set<string>() },
+      send: (frame: string) => void sent.push(frame),
+      close: (code: number) => void closed.push(code),
+    } as unknown as Parameters<typeof gateway.websockets.close>[0]
+    gateway.websockets.message(
+      socket,
+      JSON.stringify({ method: 'dev.runtime.events.v1', payload: { subscribe: 'revoked-event' } })
+    )
+    await Bun.sleep(50)
+    gateway.publish('revoked-event', 'before')
+    authority.revokeAllChannels()
+    gateway.publish('revoked-event', 'after')
+    for (const text of await Promise.all(streams)) {
+      expect(text).toContain('before')
+      expect(text).not.toContain('after')
+    }
+    expect(sent).toHaveLength(1)
+    expect(closed).toEqual([1008])
+    expect(gateway.isListening('revoked-event', identity.channelId)).toBe(true)
+    gateway.websockets.close(socket)
+    expect(gateway.isListening('revoked-event', identity.channelId)).toBe(false)
+  })
+
   test('a closed websocket stops receiving the events it subscribed to', async () => {
+    const { reply } = await handshake(bootstrap())
     const sent: string[] = []
     const socket = {
       data: {
-        identity: { channelId: 'c', clientCredentialId: 'k' },
+        identity: { channelId: reply.channelId, clientCredentialId: reply.clientCredentialId },
         subscriptions: new Set<string>(),
       },
       send: (frame: string) => void sent.push(frame),

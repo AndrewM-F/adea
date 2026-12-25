@@ -622,6 +622,7 @@ the platform it runs on, into `apps/desktop/dist-cli/` by default:
 adea-<version>-<macos|linux|windows>-<arch>/
   bin/adea (bin/adea.cmd)        runs lib/adea.js on lib/bun; follows a symlink on PATH
   lib/bun (bun.exe)              the build host's pinned Bun, which the Pi host also runs on
+  lib/bunfig.toml                empty: the launcher names it, so Bun reads no other config
   lib/adea.js                    the CLI, bundled for Bun
   lib/chunks/adea.*.js           its per-command modules, loaded when a command runs
   lib/pi-host/pi-host.js         the digest-pinned pi-host bundle (stage-shell.mjs)

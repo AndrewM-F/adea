@@ -95,16 +95,20 @@ export function useLeadChildren(input: {
     if (!workspaceId || !intentId || pending().has(delegationId)) return
     setPending(new Set([...pending(), delegationId]))
     setNotice(null)
+    // What the cancel answers belongs to the turn it was asked on, not to one shown since.
+    const say = (message: string) => {
+      if (input.workspaceId() === workspaceId && input.intentId() === intentId) setNotice(message)
+    }
     try {
       const response = await input.client.cancelLeadTurnChild(workspaceId, intentId, delegationId)
-      setNotice(leadChildCancelMessage(role, response.childCancel))
+      say(leadChildCancelMessage(role, response.childCancel))
     } catch {
-      setNotice(leadChildCancelMessage(role, 'request_failed'))
+      say(leadChildCancelMessage(role, 'request_failed'))
     } finally {
       const next = new Set(pending())
       next.delete(delegationId)
       setPending(next)
-      await refresh()
+      await refresh([workspaceId, intentId])
     }
   }
   return { read, pending, notice, refresh, cancel }

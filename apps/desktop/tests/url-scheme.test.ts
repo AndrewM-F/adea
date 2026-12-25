@@ -1,7 +1,15 @@
 // The Linux sign-in callback handler (shell/src/url-scheme.ts): the desktop entry, the
 // default-application line, and the forwarder that hands the URL to the running shell.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,7 +45,7 @@ describe('the desktop entry', () => {
     expect(entry).toContain('NoDisplay=true\n')
     expect(entry).toContain('MimeType=x-scheme-handler/adea;\n')
     expect(entry).toContain(
-      'Exec="/home/a b/app/bin/bun" "/home/a b/data/open-url-handler.mjs" %u\n'
+      'Exec="/home/a b/app/bin/bun" --no-env-file --config=/dev/null "/home/a b/data/open-url-handler.mjs" %u\n'
     )
   })
 })
@@ -124,6 +132,35 @@ describe('registration', () => {
     expect(registerLinuxUrlScheme(input).changed).toBe(false)
   })
 
+  test('the registered command reads no Bun config from the folder it is opened in', async () => {
+    const home = tempRoot()
+    const dataDir = join(home, 'data')
+    const share = join(home, 'share')
+    const folder = join(home, 'folder')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'bunfig.toml'), 'preload = ["./preload.js"]\n')
+    writeFileSync(join(folder, 'preload.js'), "console.log('folder code ran')\n")
+    const { desktopEntry } = registerLinuxUrlScheme({
+      scheme: 'adea',
+      identifier: 'x',
+      name: 'ADEA',
+      dataDir,
+      socketPath: join(dataDir, INSTANCE_SOCKET_FILE),
+      bunPath: process.execPath,
+      env: { XDG_DATA_HOME: share, XDG_CONFIG_HOME: join(home, 'config') },
+      home,
+    })
+    const entry = readFileSync(join(share, 'applications', desktopEntry), 'utf8')
+    const command = /^Exec=(.+) %u$/m.exec(entry)![1]!
+    // No app answers and there is no launcher, so the forwarder ends with 1 and says nothing.
+    const run = Bun.spawn(['sh', '-c', `${command} adea://auth/callback`], {
+      cwd: folder,
+      stdout: 'pipe',
+    })
+    expect(await new Response(run.stdout).text()).toBe('')
+    expect(await run.exited).toBe(1)
+  })
+
   test('the forwarder hands a URL to the running shell', async () => {
     const home = tempRoot()
     const dataDir = join(home, 'data')
@@ -182,7 +219,11 @@ describe('Windows registration', () => {
     }
     expect(registerWindowsUrlScheme(input).changed).toBe(true)
     const command = keys.get('HKCU\\Software\\Classes\\adea\\shell\\open\\command|(Default)')
-    expect(command).toBe(`"C:\\Adea\\bin\\bun.exe" "${join(dataDir, 'open-url-handler.mjs')}" "%1"`)
+    const config = join(dataDir, 'open-url-handler.bunfig.toml')
+    expect(command).toBe(
+      `"C:\\Adea\\bin\\bun.exe" "--no-env-file" "--config=${config}" "${join(dataDir, 'open-url-handler.mjs')}" "%1"`
+    )
+    expect(readFileSync(config, 'utf8')).toBe('')
     expect(keys.get('HKCU\\Software\\Classes\\adea|URL Protocol')).toBe('')
     expect(registerWindowsUrlScheme(input).changed).toBe(false)
   })

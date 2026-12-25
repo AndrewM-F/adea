@@ -192,7 +192,7 @@ export function createSignedInExternalAgents(
     if (!existing || existing.state === 'queued')
       texts.set(deliveryKey, { ...message, history: kept })
     if (existing) {
-      if (existing.state === 'queued') void relay.tick()
+      if (existing.state === 'queued') relay.sendNow()
       return {
         messageId: existing.messageId,
         state: existing.state,
@@ -250,7 +250,15 @@ export function createSignedInExternalAgents(
       text: string,
       history: readonly HistoryEntry[]
     ): ExternalAgentDeliveryView {
-      return handOver(workspaceId, agentId, channelId, messageId, { messageId, text, history })
+      try {
+        return handOver(workspaceId, agentId, channelId, messageId, { messageId, text, history })
+      } catch (error) {
+        // Recorded as not delivered: the window hands out messages in order, so one that is only
+        // refused would hold back every message after it.
+        if (error instanceof ExternalAgentRefusal && error.status === 413)
+          return relay.refuse(agentId, channelId, messageId, 'MESSAGE_TOO_LARGE')
+        throw error
+      }
     },
 
     /**

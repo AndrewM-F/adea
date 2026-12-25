@@ -8,6 +8,8 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createRoot, createSignal, flush } = await import('solid-js')
+const { ViewActiveProvider } = await import('../../src/view-active')
+const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 const { createVoiceDictation, dictationUnavailableReason, DICTATION_DESKTOP_ONLY } =
   await import('../../src/voice-dictation')
 const { MessageComposer } = await import('../../src/message-composer')
@@ -19,6 +21,7 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  clearRecordedToasts()
 })
 
 const available = {
@@ -359,5 +362,247 @@ describe('the Agent composer', () => {
     expect(mic.className).toContain('size-control-sm')
     expect(mic.getAttribute('aria-disabled')).not.toBe('true')
     expect(host.querySelector('[data-slot="dictation-meter-track"]')!.className).toContain('w-0')
+  })
+})
+
+/** A voice client whose engine the test speaks through, and which records what was let go. */
+function twoWayClient() {
+  const cancelled: string[] = []
+  let partial: ((text: string) => void) | undefined
+  let finish: ((text: string) => void) | undefined
+  let onEvent: ((event: unknown) => void) | undefined
+  const answers: string[] = []
+  const client = {
+    platform: 'desktop',
+    capabilities: async () => ({
+      ...view('desktop', available),
+      textToSpeech: available,
+    }),
+    permission: async () => ({ state: 'granted' }),
+    settings: {
+      read: () => ({ settings: { dictation: { autoSend: false } } }),
+      subscribe: () => () => {},
+    },
+    dictate: async (options: { onPartial?: (text: string) => void }) => {
+      partial = options.onPartial
+      const result = Promise.withResolvers<string>()
+      finish = result.resolve
+      return {
+        result: result.promise,
+        end: async () => {},
+        cancel: async () => {
+          cancelled.push('dictation')
+          result.reject(Object.assign(new Error('cancelled'), { name: 'AbortError' }))
+        },
+      }
+    },
+    converse: async (options: { onEvent: (event: unknown) => void }) => {
+      onEvent = options.onEvent
+      return {
+        respond: async (text: string) => void answers.push(text),
+        listen: async () => {},
+        stopListening: async () => {},
+        end: async () => {},
+        cancel: async () => void cancelled.push('conversation'),
+        done: new Promise<void>(() => {}),
+      }
+    },
+  } as unknown as VoiceClient
+  return {
+    client,
+    cancelled,
+    answers,
+    hear: (text: string) => partial?.(text),
+    finish: (text: string) => finish?.(text),
+    event: (event: unknown) => onEvent?.(event),
+  }
+}
+
+type Submission = { bodyText: string; idempotencyKey: string }
+
+const reply = async () => 'Done.'
+
+/** The composer over two conversations' drafts, as the workspace keeps them. */
+async function mountDictating(options: {
+  voice: VoiceClient
+  onSubmit?: (submission: Submission) => Promise<void>
+}) {
+  const [channelId, setChannelId] = createSignal('channel-a')
+  const [drafts, setDrafts] = createSignal<Record<string, string>>({})
+  const [shown, setShown] = createSignal(true)
+  const sent: (Submission & { channelId: string })[] = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  disposers.push(
+    render(
+      () => (
+        <ViewActiveProvider value={shown}>
+          <MessageComposer
+            agents={[]}
+            artifacts={[]}
+            channelId={channelId()}
+            draft={drafts()[channelId()] ?? ''}
+            onDraftChange={(value) => {
+              const id = channelId()
+              setDrafts((current) => ({ ...current, [id]: value }))
+            }}
+            onSubmit={async (submission) => {
+              sent.push({ ...submission, channelId: channelId() })
+              await options.onSubmit?.(submission)
+            }}
+            voice={options.voice}
+            voiceReply={reply}
+            desktopVoiceMode
+          />
+        </ViewActiveProvider>
+      ),
+      host
+    )
+  )
+  await settle()
+  const dictation = () => host.querySelector<HTMLElement>('[data-slot="dictation"]')!
+  const voiceMode = () => host.querySelector<HTMLButtonElement>('button[data-mode="toggle"]')!
+  return {
+    host,
+    sent,
+    drafts,
+    setDrafts,
+    setChannelId,
+    setShown,
+    dictation,
+    voiceMode,
+    dictate: async () => {
+      dictation().querySelector('button')!.click()
+      await settle()
+      await settle()
+      expect(dictation().dataset.state).toBe('listening')
+    },
+    converse: async () => {
+      voiceMode().click()
+      await settle()
+      await settle()
+    },
+    send: async () => {
+      host
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await settle()
+    },
+  }
+}
+
+describe('dictation follows its own conversation', () => {
+  test('words spoken in one conversation never land in the next one opened', async () => {
+    const voice = twoWayClient()
+    const composer = await mountDictating({ voice: voice.client })
+    await composer.dictate()
+    composer.setChannelId('channel-b')
+    await settle()
+    voice.hear('tell Ana the budget')
+    voice.finish('tell Ana the budget')
+    await settle()
+    expect(composer.drafts()['channel-b'] ?? '').toBe('')
+    expect(voice.cancelled).toEqual(['dictation'])
+    expect(composer.dictation().dataset.state).toBe('idle')
+  })
+
+  test('what was heard before leaving stays in the draft it was dictated into', async () => {
+    const voice = twoWayClient()
+    const composer = await mountDictating({ voice: voice.client })
+    await composer.dictate()
+    voice.hear('tell Ana')
+    await settle()
+    composer.setChannelId('channel-b')
+    await settle()
+    expect(composer.drafts()).toEqual({ 'channel-a': 'tell Ana' })
+  })
+
+  test('sending the dictated text lets go of the microphone', async () => {
+    const voice = twoWayClient()
+    const composer = await mountDictating({ voice: voice.client })
+    await composer.dictate()
+    voice.hear('tell Ana')
+    await settle()
+    await composer.send()
+    expect(composer.sent.map(({ bodyText }) => bodyText)).toEqual(['tell Ana'])
+    expect(composer.drafts()['channel-a']).toBe('')
+    expect(voice.cancelled).toEqual(['dictation'])
+    expect(composer.dictation().dataset.state).toBe('idle')
+  })
+
+  test('another view on screen lets go of the microphone and keeps the words', async () => {
+    const voice = twoWayClient()
+    const composer = await mountDictating({ voice: voice.client })
+    await composer.dictate()
+    voice.hear('tell Ana')
+    await settle()
+    composer.setShown(false)
+    await settle()
+    expect(voice.cancelled).toEqual(['dictation'])
+    expect(composer.drafts()).toEqual({ 'channel-a': 'tell Ana' })
+  })
+})
+
+describe('voice mode', () => {
+  test('ends when another view is on screen, so nothing is heard or sent from there', async () => {
+    const voice = twoWayClient()
+    const composer = await mountDictating({ voice: voice.client })
+    await composer.converse()
+    voice.event({ type: 'listening' })
+    await settle()
+    expect(composer.voiceMode().dataset.state).toBe('listening')
+    composer.setShown(false)
+    await settle()
+    voice.event({ type: 'transcript', text: 'something said in another view' })
+    await settle()
+    expect(voice.cancelled).toEqual(['conversation'])
+    expect(composer.sent).toEqual([])
+    expect(composer.voiceMode().dataset.state).toBe('off')
+  })
+
+  test('a spoken message that could not be sent is kept as the draft, and sent again once', async () => {
+    const voice = twoWayClient()
+    let refuse = true
+    const composer = await mountDictating({
+      voice: voice.client,
+      onSubmit: async () => {
+        if (refuse) throw new Error('offline')
+      },
+    })
+    await composer.converse()
+    voice.event({ type: 'listening' })
+    voice.event({ type: 'transcript', text: 'Plan the launch' })
+    await settle()
+    await settle()
+    expect(recordedToasts.at(-1)?.title).toBe('Not sent. Your draft is kept.')
+    expect(composer.drafts()['channel-a']).toBe('Plan the launch')
+    refuse = false
+    await composer.send()
+    expect(composer.sent).toHaveLength(2)
+    // The first may have arrived: the same key never makes it a second message.
+    expect(composer.sent[1]!.idempotencyKey).toBe(composer.sent[0]!.idempotencyKey)
+  })
+
+  test('words spoken while a typed message is on its way are sent after it', async () => {
+    const voice = twoWayClient()
+    const answered = Promise.withResolvers<void>()
+    const composer = await mountDictating({
+      voice: voice.client,
+      onSubmit: async ({ bodyText }) => {
+        if (bodyText === 'Typed') await answered.promise
+      },
+    })
+    await composer.converse()
+    voice.event({ type: 'listening' })
+    composer.setDrafts({ 'channel-a': 'Typed' })
+    await settle()
+    await composer.send()
+    voice.event({ type: 'transcript', text: 'And spoken' })
+    await settle()
+    answered.resolve()
+    await settle()
+    await settle()
+    expect(composer.sent.map(({ bodyText }) => bodyText)).toEqual(['Typed', 'And spoken'])
+    expect(voice.answers).toEqual(['Done.'])
   })
 })

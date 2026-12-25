@@ -117,6 +117,11 @@ describe('the evidence rules', () => {
     const storage = {
       getItem: (key: string) => map.get(key) ?? null,
       setItem: (key: string, value: string) => void map.set(key, value),
+      removeItem: (key: string) => void map.delete(key),
+      key: (index: number) => [...map.keys()][index] ?? null,
+      get length() {
+        return map.size
+      },
     }
     const key = model.humanLedgerKey(scope, 'wt-a')
     const now = new Date('2026-12-15T12:00:00.000Z')
@@ -148,6 +153,57 @@ describe('the evidence rules', () => {
     ).toEqual([])
     map.set(key, '{broken')
     expect(model.loadHumanEvidence(storage, key, now)).toEqual([])
+  })
+
+  test('a full ledger lets its oldest saves go and keeps recording new ones', async () => {
+    const entries = new Map<string, string>()
+    const storage = {
+      getItem: (name: string) => entries.get(name) ?? null,
+      setItem: (name: string, value: string) => void entries.set(name, value),
+    }
+    const start = Date.UTC(2026, 0, 1)
+    const save = (index: number) =>
+      model.recordEditorSave({
+        storage,
+        key: 'ledger',
+        path: `src/file-${index % 100}.ts`,
+        before: '',
+        after: Array.from({ length: 500 }, (_, line) => `const v${index}_${line} = 1`).join('\n'),
+        now: new Date(start + index * 60_000),
+      })
+    for (let index = 0; index < 90; index += 1) expect(await save(index)).toBe(true)
+    expect(entries.get('ledger')!.length).toBeLessThanOrEqual(512 * 1024)
+    const kept = model.loadHumanEvidence(storage, 'ledger', new Date(start + 90 * 60_000))
+    const paths = kept.map((record) => record.path)
+    expect(paths).toContain('src/file-89.ts')
+    expect(paths).not.toContain('src/file-0.ts')
+  })
+
+  test("a worktree's first save drops the ledgers of worktrees whose saves have all expired", async () => {
+    localStorage.clear()
+    const start = new Date('2026-12-15T12:00:00.000Z')
+    const later = new Date(start.getTime() + model.HUMAN_LEDGER_TTL_MS + 1)
+    const save = (worktree: string, now: Date) =>
+      model.recordEditorSave({
+        storage: localStorage,
+        key: model.humanLedgerKey(scope, worktree),
+        path: 'a.ts',
+        before: '',
+        after: 'mine()\n',
+        now,
+      })
+    for (let index = 0; index < 20; index += 1) await save(`old-${index}`, start)
+    await save('recent', new Date(start.getTime() + 1000))
+    localStorage.setItem('other', 'kept')
+    await save('new', later)
+    expect(Object.keys(localStorage).toSorted()).toEqual(
+      [
+        model.humanLedgerKey(scope, 'new'),
+        model.humanLedgerKey(scope, 'recent'),
+        'other',
+      ].toSorted()
+    )
+    localStorage.clear()
   })
 })
 

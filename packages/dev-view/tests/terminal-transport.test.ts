@@ -616,6 +616,48 @@ describe('terminal transport', () => {
     harness.transport.dispose()
   })
 
+  test('an attach whose opened frame was lost with the event connection is tried again', async () => {
+    const harness = makeHarness(
+      { heartbeatIntervalMs: 10, heartbeatUnhealthyAfterMs: 50 },
+      { heartbeatMode: 'server_only', synchronousFrames: [[]] }
+    )
+    harness.transport.start('0')
+    harness.advanceClock(40)
+    await pause(25)
+    expect(harness.states).toEqual(['connecting'])
+    expect(harness.contexts).toHaveLength(1)
+
+    harness.advanceClock(11)
+    await pause(25)
+    expect(harness.contexts).toHaveLength(2)
+    expect(harness.states.at(-1)).toBe('open')
+    harness.transport.dispose()
+  })
+
+  test('a heartbeat past the last output received reports the lost output of a quiet terminal', async () => {
+    const harness = makeHarness({}, { heartbeatMode: 'server_only' })
+    harness.transport.start('0')
+    await pause(5)
+    const heartbeat = (throughSequence: string) =>
+      harness.server!.deliver({
+        type: 'heartbeat',
+        observedAt: new Date().toISOString(),
+        throughSequence,
+      })
+    heartbeat('0')
+    harness.server!.deliver(data('0', 'Working'))
+    harness.server!.deliver(data('1', '…'))
+    heartbeat('1')
+    await pause(5)
+    expect(harness.gaps).toEqual([])
+
+    // Frames 2 and 3 were sent while the page's event connection was down.
+    heartbeat('3')
+    await pause(5)
+    expect(harness.gaps).toEqual([{ expected: '2', received: '3' }])
+    harness.transport.dispose()
+  })
+
   test('retryable stream errors reconnect with the same cursor and generation', async () => {
     const harness = makeHarness()
     harness.transport.start('0')

@@ -199,6 +199,7 @@ export function toPortableFollowUps(
           dueAt: followUp.dueAt,
           ...(followUp.firedAt ? { firedAt: followUp.firedAt } : {}),
           id: followUp.id,
+          ...(followUp.scheduledByUserId ? { scheduledByUserId: followUp.scheduledByUserId } : {}),
           state: followUp.state,
           title: followUp.title,
         })),

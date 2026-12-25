@@ -58,10 +58,20 @@ export function nextOctyWelcome(random: () => number = Math.random): string {
 /** The longest title Adea opens a conversation with. */
 export const CONVERSATION_TITLE_LIMIT = 120
 
+/** The start of the character `index` falls in, so a cut there never splits an emoji or an accent. */
+export function characterStart(text: string, index: number): number {
+  // Read only around the cut: a first line can be a pasted page.
+  const from = Math.max(0, index - 64)
+  const near = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    .segment(text.slice(from, index + 64))
+    .containing(index - from)
+  return near ? from + near.index : index
+}
+
 /** `text` as a title of at most `limit` characters, cut on a word boundary where there is one. */
 export function shortTitle(text: string, limit = CONVERSATION_TITLE_LIMIT): string {
   if (text.length <= limit) return text
-  const cut = text.slice(0, limit - 1)
+  const cut = text.slice(0, characterStart(text, limit - 1))
   const space = cut.lastIndexOf(' ')
   return `${(space > limit / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
 }

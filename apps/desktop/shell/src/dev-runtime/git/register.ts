@@ -14,6 +14,7 @@
 // namespaced refs under `refs/adea/checkpoints/<worktreeId>/` built through a
 // temporary index — they never dirty the branch or the real index — and
 // restore is an explicit plan/commit pair, never automatic.
+import { ExpiringMap } from '../bounded-map'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdtemp, open, rename, rm } from 'node:fs/promises'
@@ -38,7 +39,13 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import type { ChannelAuthority } from '../channel/authority'
 import { httpCredentialRefusal } from '../connections/transport-env'
 import { classifyPushFailure } from '../github/register'
-import { gitChildEnv, GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
+import {
+  gitChildEnv,
+  GIT_CHILD_TIMEOUT_MS,
+  gitExecutable,
+  runGit,
+  runGitChecked,
+} from '../worktrees/git-run'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import {
   createWorktreeStatusWatcher,
@@ -121,6 +128,8 @@ export type GitStatusWatcherView = Readonly<{
   /** Manual invalidation (the mutation lane that already knows the tree
    *  moved); a no-op for an unknown or stopped watcher. */
   invalidate(worktreeId: string): void
+  /** Closes the watchers whose worktree is gone or no longer ready. */
+  prune(): void
   /** Closes every watcher (host teardown); restartable via the dispatch
    *  path's reconcile. */
   stopAll(): void
@@ -146,6 +155,8 @@ function offsetOf(cursor: unknown): number {
 /** Fixed leading config: porcelain output keeps non-ASCII and
  *  control-character filenames as raw UTF-8 (never C-quoted). */
 const PATHSAFE_CONFIG = ['-c', 'core.quotepath=off'] as const
+/** A path names one file or folder, so wildcards in a file's name never select other files. */
+const LITERAL_PATHS = '--literal-pathspecs'
 
 /** Budget for one ignored-directory answer: small, it only gates a watcher filter. */
 const IGNORED_DIRECTORY_TIMEOUT_MS = 5_000
@@ -171,7 +182,7 @@ async function gitDirectoryIgnored(canonicalRoot: string, directory: string): Pr
     )
     if (ignored.exitCode !== 0) return false
     const tracked = await runGit(
-      ['--literal-pathspecs', ...PATHSAFE_CONFIG, 'ls-files', '-z', '--cached', '--', directory],
+      [LITERAL_PATHS, ...PATHSAFE_CONFIG, 'ls-files', '-z', '--cached', '--', directory],
       options
     )
     return tracked.exitCode === 0 && tracked.stdout.length === 0
@@ -191,7 +202,7 @@ async function runGitEnv(
     maxOutputBytes?: number
   }
 ): Promise<{ stdout: string; exitCode: number; stderr: string }> {
-  const proc = Bun.spawn(['git', ...args], {
+  const proc = Bun.spawn([gitExecutable(), ...args], {
     cwd: options.cwd,
     env: { ...gitChildEnv(), ...options.env },
     stdin: 'ignore',
@@ -243,7 +254,7 @@ async function runGitStdin(
   stdinText: string,
   options: { cwd: string; maxOutputBytes?: number }
 ): Promise<{ stdout: string; exitCode: number; stderr: string }> {
-  const proc = Bun.spawn(['git', ...args], {
+  const proc = Bun.spawn([gitExecutable(), ...args], {
     cwd: options.cwd,
     env: gitChildEnv(),
     stdin: 'pipe',
@@ -725,8 +736,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   statusWatchers: GitStatusWatcherView
 } {
   const now = input.now ?? Date.now
-  const plans = new Map<string, PlanEntry>()
-  const pushPlans = new Map<string, PushPlanEntry>()
+  const plans = new ExpiringMap<PlanEntry>(now)
+  const pushPlans = new ExpiringMap<PushPlanEntry>(now)
 
   // ── Watcher-driven status invalidation (M12 #399 residue) ─────────────────
   //
@@ -750,6 +761,15 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     flight: StatusFlight
   }
   const watchers = new Map<string, WatcherEntry>()
+
+  /** No git command names a removed worktree again, so its own dispatch cannot stop the watcher. */
+  function pruneStatusWatchers(): void {
+    for (const [worktreeId, entry] of watchers) {
+      if (input.resolveWorktree(worktreeId)?.lifecycle === 'ready') continue
+      watchers.delete(worktreeId)
+      entry.watcher.stop()
+    }
+  }
 
   /** Reconcile the watcher map against the live worktree record. Runs on
    *  every git dispatch (inside `requireWorktreeContext`) BEFORE the command's
@@ -780,6 +800,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       watchers.delete(worktreeId)
       existing.watcher.stop()
     }
+    pruneStatusWatchers()
     const flight: StatusFlight = {}
     const watcher = createWorktreeStatusWatcher({
       worktreeId,
@@ -814,6 +835,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   const statusWatchers: GitStatusWatcherView = {
     snapshot: (worktreeId) => watchers.get(worktreeId)?.watcher.snapshot(),
     invalidate: invalidateStatusWatcher,
+    prune: pruneStatusWatchers,
     stopAll: () => {
       for (const [worktreeId, entry] of watchers) {
         watchers.delete(worktreeId)
@@ -1140,6 +1162,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         body.ref !== undefined ? String(body.ref) : undefined
       )
       if (body.path !== undefined) {
+        args.unshift(LITERAL_PATHS)
         args.push('--', workspaceRelativeSpec(worktreeId, body.path, rootIdentity))
       }
       const result = await runGit(args, {
@@ -1176,7 +1199,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.stage'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const specs = pathspecsOf(worktreeId, body.paths, rootIdentity)
-      await runGitChecked(['add', '-A', '--', ...specs], { cwd: canonicalRoot })
+      await runGitChecked([LITERAL_PATHS, 'add', '-A', '--', ...specs], { cwd: canonicalRoot })
       invalidateStatusWatcher(worktreeId)
       return statusFromPorcelain(
         worktreeId,
@@ -1191,12 +1214,12 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.unstage'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const specs = pathspecsOf(worktreeId, body.paths, rootIdentity)
-      const reset = await runGit(['reset', '-q', 'HEAD', '--', ...specs], {
+      const reset = await runGit([LITERAL_PATHS, 'reset', '-q', 'HEAD', '--', ...specs], {
         cwd: canonicalRoot,
       })
       if (reset.exitCode !== 0) {
         // Unborn HEAD: `git reset HEAD` fails; `git rm --cached` unstages.
-        const removed = await runGit(['rm', '--cached', '-q', '--', ...specs], {
+        const removed = await runGit([LITERAL_PATHS, 'rm', '--cached', '-q', '--', ...specs], {
           cwd: canonicalRoot,
         })
         if (removed.exitCode !== 0)
@@ -1785,7 +1808,16 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       if (liveIndexSha !== entry.boundIndexSha)
         throw devError('stale_version', 'the index moved on since the discard plan was made')
       const restored = await runGit(
-        ['restore', '-q', '--source=HEAD', '--worktree', '--staged', '--', ...entry.paths],
+        [
+          LITERAL_PATHS,
+          'restore',
+          '-q',
+          '--source=HEAD',
+          '--worktree',
+          '--staged',
+          '--',
+          ...entry.paths,
+        ],
         { cwd: canonicalRoot }
       )
       if (restored.exitCode !== 0)
@@ -1885,13 +1917,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         throw devError('stale_version', 'the index moved on since the restore plan was made')
       const ref = checkpointRef(worktreeId, entry.checkpointId)
       const args = [
+        LITERAL_PATHS,
         'restore',
         '-q',
         `--source=${ref}`,
         '--worktree',
         '--staged',
         '--',
-        ...(entry.paths.length > 0 ? entry.paths : [':/']),
+        ...(entry.paths.length > 0 ? entry.paths : ['.']),
       ]
       const restored = await runGit(args, { cwd: canonicalRoot })
       if (restored.exitCode !== 0)
@@ -2016,9 +2049,12 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     canonicalRoot: string,
     specs: readonly string[]
   ): Promise<Set<string>> {
-    const listing = await runGit([...PATHSAFE_CONFIG, 'ls-files', '-z', '--', ...specs], {
-      cwd: canonicalRoot,
-    })
+    const listing = await runGit(
+      [LITERAL_PATHS, ...PATHSAFE_CONFIG, 'ls-files', '-z', '--', ...specs],
+      {
+        cwd: canonicalRoot,
+      }
+    )
     return new Set(listing.stdout.split(NUL).filter((entry) => entry.length > 0))
   }
 

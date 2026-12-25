@@ -381,7 +381,11 @@ describe('Dev utility request context', () => {
     }
     expect(document.runtimeSessionId).toBe('session-a')
     expect(document.utility.find((item) => item.pane === 'history')?.visible).toBe(true)
-    expect([...values.keys()]).toEqual([layoutStorageKeyV2(scope, 'project-a', 'session-a')])
+    expect([...values.keys()]).toEqual([
+      layoutStorageKeyV2(scope, 'project-a', 'session-a'),
+      // The sessions whose layouts are kept, last used first.
+      'adea.dev-layout-recent.v1',
+    ])
     activeScope = scope
   })
 

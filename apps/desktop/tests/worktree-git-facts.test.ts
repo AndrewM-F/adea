@@ -7,6 +7,11 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { parsePorcelainStatus, repoCommonDirFor } from '../shell/src/dev-runtime/worktrees/service'
+import {
+  createCleanupWorktreeFacts,
+  type CleanupWorktreeFactsInput,
+} from '../shell/src/dev-runtime/resources/cleanup-facts'
+import { gitRevParse } from '../shell/src/dev-runtime/worktrees/git-run'
 import { computeCleanupBlockers } from '../shell/src/dev-runtime/worktrees/cleanup-plan'
 import { git, projectIdA, scope, fixture } from './worktree-fixtures'
 
@@ -69,6 +74,46 @@ async function createdWorktree(f: ReturnType<typeof fixture>) {
   return worktree
 }
 
+describe('cleanup working tree status', () => {
+  const blockersOf = async (
+    f: ReturnType<typeof fixture>,
+    worktree: Awaited<ReturnType<typeof createdWorktree>>
+  ) =>
+    (
+      await f.service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: ['quarantine_worktree'],
+      })
+    ).blockers.map((blocker) => blocker.detail)
+
+  test('untracked files block even when the git settings hide them from status', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      git(f.repoPath, ['config', 'status.showUntrackedFiles', 'no'])
+      expect(await blockersOf(f, worktree)).not.toContain('working tree has untracked files')
+      writeFileSync(join(worktree.canonicalRoot, 'new.txt'), 'work\n')
+      expect(await blockersOf(f, worktree)).toContain('working tree has untracked files')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a status git cannot read blocks instead of reading as clean', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      const index = git(worktree.canonicalRoot, ['rev-parse', '--git-path', 'index']).stdout.trim()
+      writeFileSync(index, 'not an index')
+      expect(await blockersOf(f, worktree)).toContain('working tree has uncommitted modifications')
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
 describe('no-upstream unpushed commits', () => {
   test('counts the commits no remote ref contains', async () => {
     const f = fixture()
@@ -87,6 +132,36 @@ describe('no-upstream unpushed commits', () => {
       })
       expect(plan.facts.upstreamKnown).toBe(false)
       expect(plan.facts.unpushedCommits).toBe(1)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a branch name that reads like an option is counted as a branch', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      git(f.repoPath, ['update-ref', 'refs/heads/--output=named', 'main'])
+      git(worktree.canonicalRoot, ['symbolic-ref', 'HEAD', 'refs/heads/--output=named'])
+      const facts = createCleanupWorktreeFacts({
+        scope,
+        worktrees: {
+          getWorktree: () => ({ ...worktree, branchRef: 'refs/heads/--output=named' }),
+          leases: { list: () => [] },
+        } as unknown as CleanupWorktreeFactsInput['worktrees'],
+      })
+      expect((await facts(worktree.id))?.pushed).toBe('false')
+      expect(existsSync(join(worktree.canonicalRoot, 'named'))).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a base ref that reads like an option is refused', async () => {
+    const f = fixture()
+    try {
+      await expect(gitRevParse(f.repoPath, '--git-dir')).rejects.toThrow()
+      expect(await gitRevParse(f.repoPath, 'main')).toMatch(/^[0-9a-f]{40}$/)
     } finally {
       f.cleanup()
     }
@@ -126,6 +201,7 @@ describe('no-upstream unpushed commits', () => {
       ahead: 0,
       behind: 0,
       unpushedCommits: null,
+      detachedCommits: 0,
       isDefaultBranch: false,
       isProtectedBranch: false,
       hasLiveLeases: false,
@@ -137,6 +213,42 @@ describe('no-upstream unpushed commits', () => {
       trashRootUsable: true,
     })
     expect(blockers.map((blocker) => blocker.code)).toEqual(['unpushed'])
+  })
+})
+
+describe('commits on a detached HEAD', () => {
+  test('block the cleanup, saved work or not, until a branch holds them', async () => {
+    const f = fixture()
+    try {
+      const worktree = await createdWorktree(f)
+      const root = worktree.canonicalRoot
+      git(f.repoPath, ['branch', '--set-upstream-to=main', `adea/${worktree.name}`])
+      git(root, ['checkout', '-q', '--detach'])
+      const plan = (workSaved: boolean) =>
+        f.service.planCleanup({
+          scope,
+          worktreeId: worktree.id,
+          expectedGeneration: worktree.generation,
+          selectedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_quarantine'],
+          workSaved,
+        })
+      // Detached at a commit the branch has: nothing is lost.
+      expect((await plan(false)).blockers).toEqual([])
+
+      writeFileSync(join(root, 'work.txt'), 'local work\n')
+      git(root, ['add', '.'])
+      git(root, ['commit', '-q', '-m', 'detached'])
+      for (const workSaved of [false, true]) {
+        const blocked = await plan(workSaved)
+        expect(blocked.facts.detachedCommits).toBe(1)
+        expect(blocked.blockers.map((blocker) => blocker.code)).toEqual(['unpushed'])
+      }
+
+      git(root, ['branch', 'keep'])
+      expect((await plan(false)).blockers).toEqual([])
+    } finally {
+      f.cleanup()
+    }
   })
 })
 

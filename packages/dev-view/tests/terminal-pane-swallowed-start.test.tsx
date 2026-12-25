@@ -21,6 +21,7 @@ if (!('fonts' in document))
 
 const { render } = await import('@solidjs/web')
 const { TerminalPane } = await import('../src/terminal/terminal-pane')
+const { tuiBridge } = await import('../src/terminal/tui-bridge')
 const { pause } = await import('./until')
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
@@ -47,7 +48,7 @@ async function until(check: () => boolean, what: string): Promise<void> {
   throw new Error(`timed out waiting for ${what}`)
 }
 
-function mount(initialCommand: string) {
+function mount(initialCommand?: string, tuiBridgeId?: string) {
   let handlers: TerminalStreamHandlers | undefined
   const connect = (next: TerminalStreamHandlers): TerminalStreamSocket => {
     handlers = next
@@ -72,6 +73,7 @@ function mount(initialCommand: string) {
         fromSequence="0"
         heartbeatMode="server_only"
         initialCommand={initialCommand}
+        tuiBridgeId={tuiBridgeId}
         onAgent={(agent: CliAgent | undefined) => reported.push(agent?.name)}
       />
     ),
@@ -104,5 +106,56 @@ test('an agent started from the pane keeps its mark when the shell never reports
   // The agent quits: the shell's next prompt ends it.
   pane.output(event('A', '') + '~/storefront $ ')
   await until(() => pane.agent() === undefined, 'the mark to clear at the next prompt')
+  pane.done()
+})
+
+const programRunning = () => tuiBridge('terminal-a')!.programRunning!()
+
+test('the pane says whether a program runs in its shell, by what the shell and Core report', async () => {
+  const pane = mount(undefined, 'terminal-a')
+  await pane.ready()
+  expect(programRunning()).toBeUndefined()
+  const says = async (report: string, expected: boolean) => {
+    pane.output(report)
+    await settle(50)
+    expect(programRunning()).toBe(expected)
+  }
+  // A program of the shell's own start-up is not the agent.
+  await says(event('S', 'bash;adea') + event('F', 'git'), false)
+  await says(event('F', '') + event('A', ''), false)
+  await says(event('C', 'claude'), true)
+  await says(event('D', '0') + event('A', ''), false)
+  // No start mark: the process in front says it, unless it is another shell.
+  await says(event('F', 'claude'), true)
+  await says(event('F', 'zsh'), false)
+  pane.done()
+})
+
+test('an agent in front counts as running in a shell that never reports', async () => {
+  const pane = mount(undefined, 'terminal-a')
+  await pane.ready()
+  pane.output(event('S', 'zsh;adea'))
+  const PASTE_ON = '\x1b[?2004h'
+  const PASTE_OFF = '\x1b[?2004l'
+  for (const [program, mode, expected] of [
+    // A program of the start-up files takes no pasted text.
+    ['git', PASTE_OFF, false],
+    ['node', PASTE_OFF, false],
+    ['python3', PASTE_OFF, false],
+    ['fish', PASTE_ON, false],
+    ['', PASTE_ON, false],
+    ['claude', PASTE_OFF, true],
+    // Claude Code's process can be named for its version.
+    ['2.1.346', PASTE_ON, true],
+    ['node', PASTE_ON, true],
+  ] as const) {
+    pane.output(mode + event('F', program))
+    await settle(50)
+    expect({ program, mode, running: programRunning() }).toEqual({
+      program,
+      mode,
+      running: expected,
+    })
+  }
   pane.done()
 })

@@ -37,7 +37,8 @@ import { staticIcon } from './static-icon'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { shortcutText } from '@adea-ai/dev-view/shortcuts'
-import { fuzzyMatcher } from './workspace-text-match'
+import { conversationDisplayLabel } from './workspace-model'
+import { fuzzyMatcher, normalText } from './workspace-text-match'
 import {
   searchSettings,
   settingForResultId,
@@ -112,7 +113,7 @@ const matchTexts = new WeakMap<SearchResult, string>()
 const matchText = (result: SearchResult) => {
   let text = matchTexts.get(result)
   if (text === undefined) {
-    text = `${result.label} ${result.secondary}`.toLocaleLowerCase()
+    text = normalText(`${result.label} ${result.secondary}`)
     matchTexts.set(result, text)
   }
   return text
@@ -156,8 +157,14 @@ export function WorkspaceSearchDialog(props: {
 }) {
   const [query, setQuery] = createSignal('')
   const [debouncedQuery, setDebouncedQuery] = createSignal('')
-  const [selectedIndex, setSelectedIndex] = createSignal(0)
-  const [localResults, setLocalResults] = createSignal<readonly SearchResult[]>([])
+  // The row the person moved to, or none while the first row leads: a slower answer can add rows
+  // above it, so the highlight follows the row, not its place.
+  const [selectedKey, setSelectedKey] = createSignal<string>()
+  // Kept with the query they answer: the previous query's matches are not the next one's.
+  const [localAnswer, setLocalAnswer] = createSignal<
+    Readonly<{ term: string; results: readonly SearchResult[] }>
+  >({ term: '', results: [] })
+  const localResults = () => (localAnswer().term === debouncedQuery() ? localAnswer().results : [])
   const [localSearching, setLocalSearching] = createSignal(false)
   let lastChannelIntent: string | undefined
 
@@ -204,12 +211,27 @@ export function WorkspaceSearchDialog(props: {
     { key: 'workspace-search-roam', tone: 'warning' }
   )
   const queryClient = useQueryClient()
+  const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
+  // Conversations go by the names the sidebar gives them: an Agent's own conversation is titled
+  // "Direct conversation" for every Agent.
+  const conversationNames = createMemo(
+    () =>
+      new Map(
+        props.channels.map((channel) => [
+          channel.id,
+          conversationDisplayLabel(channel, agentById()),
+        ])
+      )
+  )
   // Message bodies are searched here, over the history this client has opened.
   const openedResults = createMemo((): readonly SearchResult[] => {
     const workspaceId = props.workspaceId
-    const titles = new Map(props.channels.map((channel) => [channel.id, channel.title]))
+    const names = conversationNames()
     return searchOpenedMessages(queryClient, workspaceId, debouncedQuery(), {
-      ...(props.scopeChannelId ? { channelId: props.scopeChannelId } : {}),
+      // A deleted conversation's messages can still be cached, but it cannot be opened.
+      ...(props.scopeChannelId
+        ? { channelId: props.scopeChannelId }
+        : { inChannel: (channelId) => names.has(channelId) }),
       limit: 20,
     }).map(({ message, snippet }) => ({
       channelId: message.channelId,
@@ -217,7 +239,7 @@ export function WorkspaceSearchDialog(props: {
       kind: 'message',
       label: snippet,
       messageId: message.id,
-      secondary: `${titles.get(message.channelId) ?? 'Conversation'} · ${
+      secondary: `${names.get(message.channelId) ?? 'Conversation'} · ${
         message.threadRootMessageId ? 'Thread reply' : 'Message'
       }`,
       ...(message.taskId ? { taskId: message.taskId } : {}),
@@ -237,7 +259,7 @@ export function WorkspaceSearchDialog(props: {
     ({ workspaceId, privateContent, scopeChannelId, client, term }) => {
       let active = true
       if (!privateContent?.search || term.length < 2) {
-        setLocalResults([])
+        setLocalAnswer({ term, results: [] })
         setLocalSearching(false)
         return
       }
@@ -292,10 +314,13 @@ export function WorkspaceSearchDialog(props: {
             })
           )
           if (active)
-            setLocalResults(resolved.filter((result): result is SearchResult => Boolean(result)))
+            setLocalAnswer({
+              term,
+              results: resolved.filter((result): result is SearchResult => Boolean(result)),
+            })
         })
         .catch(() => {
-          if (active) setLocalResults([])
+          if (active) setLocalAnswer({ term, results: [] })
         })
         .finally(() => {
           if (active) setLocalSearching(false)
@@ -320,7 +345,7 @@ export function WorkspaceSearchDialog(props: {
       ...props.channels.map((channel) => ({
         id: channel.id,
         kind: 'channel' as const,
-        label: channel.title,
+        label: conversationNames().get(channel.id) ?? channel.title,
         secondary:
           channel.kind === 'project'
             ? 'Project conversation'
@@ -375,6 +400,25 @@ export function WorkspaceSearchDialog(props: {
     return all
   })
 
+  // The server knows a conversation by its title alone, so one listed here keeps its own name.
+  const remoteResults = () =>
+    (settledData(remote)?.results ?? []).map((result) => {
+      const name = result.kind === 'channel' ? conversationNames().get(result.id) : undefined
+      return name === undefined ? result : { ...result, label: name }
+    })
+
+  /** Typing has not paused yet: messages and server matches are still those of the last search. */
+  const typing = () => query().trim() !== debouncedQuery()
+  /**
+   * Matches found for the text typed before stay listed while the new search runs only when they
+   * match the new text too, so Enter right after typing never opens one that does not.
+   */
+  const stillMatching = (matches: readonly SearchResult[], searchingAgain: boolean) => {
+    if (!searchingAgain) return matches
+    const text = normalText(query().trim())
+    return matches.filter((result) => matchText(result).includes(text))
+  }
+
   const results = createMemo(() => {
     const debounced = debouncedQuery()
     // Destinations, actions and settings are matched in memory, so they follow every keystroke;
@@ -418,10 +462,13 @@ export function WorkspaceSearchDialog(props: {
         commandMatches,
         destinations,
         settingMatches,
-        opened,
-        roamSearch.results(),
-        localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
-        props.scopeChannelId ? [] : (settledData(remote)?.results ?? [])
+        stillMatching(opened, typing()),
+        stillMatching(roamSearch.results(), typing() || roamSearch.searching()),
+        stillMatching(
+          localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
+          typing()
+        ),
+        props.scopeChannelId ? [] : stillMatching(remoteResults(), typing() || remote.isFetching)
       )
     }
     if (props.scopeChannelId) return []
@@ -431,14 +478,28 @@ export function WorkspaceSearchDialog(props: {
       ? mergeSearchResults(commandMatches, quick)
       : mergeSearchResults(quick, commandMatches)
   })
+  // The search for what is typed has run: only then can it have missed. A search in one
+  // conversation needs two characters.
+  const searched = () => {
+    const term = query().trim()
+    return (
+      term.length >= (props.scopeChannelId ? 2 : 1) &&
+      !typing() &&
+      !remote.isFetching &&
+      !localSearching() &&
+      !roamSearch.searching()
+    )
+  }
   // Result sets churn per keystroke; keying rows keeps DOM (and selection
   // scroll position) stable for results that survive the merge.
   const resultRows = keyedRows(results, searchResultKey)
+  const selectedRow = () =>
+    resultRows().find((entry) => entry.key === selectedKey()) ?? resultRows()[0]
 
   createEffect(
     () => [query().trim(), debouncedQuery(), props.scopeChannelId] as const,
     () => {
-      setSelectedIndex(0)
+      setSelectedKey(undefined)
     }
   )
 
@@ -469,11 +530,11 @@ export function WorkspaceSearchDialog(props: {
         label={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
         shouldFilter={false}
         vimBindings={false}
-        value={resultRows()[selectedIndex()]?.key ?? ''}
+        value={selectedRow()?.key ?? ''}
         onValueChange={(value) => {
           const index = resultRows().findIndex((entry) => entry.key === value)
           if (index < 0) return
-          setSelectedIndex(index)
+          setSelectedKey(index === 0 ? undefined : value)
           const result = resultRows()[index]?.item()
           if (result?.kind === 'channel') prefetchChannel(result.id)
         }}
@@ -539,15 +600,7 @@ export function WorkspaceSearchDialog(props: {
         </CommandStatus>
       </Show>
       {/* Nothing typed is not a miss: an empty scoped search has no results yet. */}
-      <Show
-        when={
-          query().trim() &&
-          !remote.isFetching &&
-          !localSearching() &&
-          !roamSearch.searching() &&
-          !results().length
-        }
-      >
+      <Show when={searched() && !results().length}>
         <CommandStatus>
           {props.scopeChannelId ? 'No message matches' : 'No workspace item matches'} “{query()}”.
         </CommandStatus>

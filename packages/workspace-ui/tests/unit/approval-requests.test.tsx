@@ -401,3 +401,35 @@ test('a new request leaves the rows already shown in place; a changed one redraw
   expect(dana?.textContent).toContain('NEW1-CODE')
   expect(button('Approve Laptop')).not.toBeNull()
 })
+
+test('a machine that asks again after its request was answered opens the prompt again', async () => {
+  const { createSignal } = await import('solid-js')
+  // Octy's control request keeps one id per workspace, however often it asks.
+  const octy = {
+    id: 'control:octy:w1',
+    kind: 'control',
+    name: 'Octy',
+    code: 'OCTY-CODE',
+    access: 'commands',
+  } as const
+  const [items, setItems] = createSignal<Parameters<typeof ApprovalRequests>[0]['requests']>([octy])
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MachineApprovalPrompt
+        requests={items()}
+        onApprove={async () => {}}
+        onDeny={async () => void setItems([])}
+      />
+    ),
+    root
+  )
+  await settle()
+  button('Deny Octy')!.click()
+  await settle()
+  expect(document.querySelector('[aria-label="Control request"]')).toBeNull()
+  setItems([octy])
+  await settle()
+  expect(document.querySelector('[aria-label="Control request"]')).not.toBeNull()
+})

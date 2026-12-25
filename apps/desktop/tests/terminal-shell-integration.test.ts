@@ -9,8 +9,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -442,7 +444,11 @@ function readdir(path: string): string[] {
 
 // ── Real shells ───────────────────────────────────────────────────────────────
 
-type Session = { output: string; events: Array<{ kind: string; payload: string }> }
+type Session = {
+  root: string
+  output: string
+  events: Array<{ kind: string; payload: string }>
+}
 
 /** Runs one shell under a PTY, types each line once the shell is idle, and filters what it printed. */
 async function runShell(
@@ -505,7 +511,15 @@ async function runShell(
     kind: match[1]!,
     payload: match[2]!,
   }))
-  return { output, events }
+  return { root, output, events }
+}
+
+/** The first line one command printed, without the title and colours fish sets around it. */
+function printedBy(session: Session, command: string): string | undefined {
+  // oxlint-disable-next-line no-control-regex
+  const decoration = /\x1b(?:\][^\x07]*\x07|\[[0-9;?]*[A-Za-z]|\([A-Z])/g
+  const after = session.output.split(`\x1b]6974;C;${command}\x07`)[1]
+  return after?.replace(decoration, '').split('\r\n')[0]?.trim()
 }
 
 function which(name: string): string | undefined {
@@ -531,6 +545,8 @@ describe.each(shells)('%s wrapper', (kind, path) => {
     } else {
       mkdirSync(join(home, '.config', 'fish'), { recursive: true })
       writeFileSync(join(home, '.config', 'fish', 'config.fish'), `set -gx OWN_RC ${marker}\n`)
+      // Already there, so fish does not start writing its completions on first use.
+      mkdirSync(join(home, '.local', 'share', 'fish', 'generated_completions'), { recursive: true })
     }
     const before = snapshot(home)
     const session = await runShell(kind, path, home, [
@@ -542,7 +558,7 @@ describe.each(shells)('%s wrapper', (kind, path) => {
     ])
     expect(session.output).toContain(`rc=${marker}`)
     // No ADEA_ variable (and so no key file path) reaches the programs the shell runs.
-    expect(session.output).toContain('env | grep -c ADEA_ || true\x070\r\n')
+    expect(printedBy(session, 'env | grep -c ADEA_ || true')).toBe('0')
     expect(session.output).not.toContain('6973')
     const kinds = session.events.map((event) => event.kind)
     expect(kinds[0]).toBe('S')
@@ -644,6 +660,199 @@ describe.each(shells)('%s wrapper prompt context', (kind, path) => {
   })
 })
 
+test.each(shells)(
+  'the %s prompt never takes a folder laid out as a bare repository for one',
+  async (kind, path) => {
+    const home = tempRoot()
+    const inner = join(home, 'repo', 'inner')
+    mkdirSync(inner, { recursive: true })
+    const git = (cwd: string, ...args: string[]) =>
+      Bun.spawnSync(['git', '-C', cwd, ...args], { env: { ...process.env, HOME: home } })
+    git(join(home, 'repo'), 'init', '-q', '-b', 'main')
+    git(inner, 'init', '-q', '--bare', '-b', 'main')
+    writeFileSync(
+      join(inner, 'config'),
+      '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n'
+    )
+    writeFileSync(join(inner, 'new.txt'), 'x\n')
+    const session = await runShell(kind, path, home, ['cd repo', 'cd inner', 'exit'])
+    const status = session.events.filter(
+      (event) => event.kind === 'X' && event.payload.startsWith('gitstatus=')
+    )
+    expect(status.map((event) => event.payload)).toEqual(['gitstatus= 1', 'gitstatus= 0'])
+    // Only the checkout itself is looked up for a pull request.
+    const lookedUp = readdir(join(session.root, 'shell-integration', 'cache')).filter((name) =>
+      name.endsWith('@main')
+    )
+    expect(lookedUp).toEqual([`${realpathSync(join(home, 'repo')).replaceAll('/', '%')}@main`])
+  }
+)
+
+test('the pull request lookup passes the branch as a name, never as a gh option', () => {
+  const home = tempRoot()
+  const bin = join(home, 'bin')
+  mkdirSync(bin)
+  const recorded = join(home, 'args')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$@" > "${recorded}"\necho 7\n`, {
+    mode: 0o755,
+  })
+  const script = join(home, 'pr.sh')
+  writeFileSync(script, wrapperFiles().find(([path]) => path === 'pr.sh')![1])
+  const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: home, env })
+  Bun.spawnSync(['git', 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], {
+    cwd: home,
+    env,
+  })
+  Bun.spawnSync(['sh', script, home, '--web', join(home, 'out')], { env })
+  expect(readFileSync(recorded, 'utf8').trimEnd().split('\n').slice(-2)).toEqual(['--', '--web'])
+  expect(readFileSync(join(home, 'out'), 'utf8').trimEnd().split('\n').at(-1)).toBe('7')
+})
+
+test.each(shells)(
+  'the %s prompt runs jj only where the repository stores no settings of its own',
+  async (kind, path) => {
+    const home = tempRoot()
+    const calls = join(home, 'calls')
+    mkdirSync(join(home, 'bin'))
+    writeFileSync(
+      join(home, 'bin', 'jj'),
+      `#!/bin/sh\npwd -P >> "${calls}"\necho 'main abcd1234'\n`,
+      { mode: 0o755 }
+    )
+    /** A jj folder; `repo` is the text of a second workspace's `.jj/repo` file. */
+    const workspace = (name: string, repo?: string) => {
+      const dir = join(home, name, '.jj')
+      mkdirSync(repo === undefined ? join(dir, 'repo') : dir, { recursive: true })
+      if (repo !== undefined) writeFileSync(join(dir, 'repo'), repo)
+      return dir
+    }
+    workspace('plain')
+    workspace('second', '../../plain/.jj/repo')
+    workspace('absolute', join(home, 'plain', '.jj', 'repo'))
+    writeFileSync(join(workspace('own'), 'repo', 'config.toml'), '')
+    symlinkSync('missing', join(workspace('linked'), 'repo', 'config.toml'))
+    writeFileSync(join(workspace('workspace'), 'workspace-config.toml'), '')
+    writeFileSync(
+      join(workspace('second-own', '../../plain/.jj/repo'), 'workspace-config.toml'),
+      ''
+    )
+    workspace('second-of-own', '../../own/.jj/repo')
+    workspace('newline', '../../plain/.jj/repo\n')
+    workspace('empty', '')
+    workspace('gone', '../../nowhere')
+    mkdirSync(join(home, 'bare', '.jj'), { recursive: true })
+    // A link from a folder of one repository into another: the one that was checked is read.
+    mkdirSync(join(home, 'own', 'inner'))
+    workspace('outer')
+    symlinkSync(join(home, 'own', 'inner'), join(home, 'outer', 'link'))
+
+    const refused = ['own', 'linked', 'workspace', 'second-own', 'second-of-own']
+    const unexpected = ['newline', 'empty', 'gone', 'bare']
+    const session = await runShell(kind, path, home, [
+      'export PATH="$HOME/bin:$PATH"',
+      ...['plain', 'second', 'absolute', ...refused, ...unexpected, 'outer/link'].map(
+        (name) => `cd "$HOME/${name}"`
+      ),
+      'exit',
+    ])
+    expect(readFileSync(calls, 'utf8').trimEnd().split('\n')).toEqual(
+      ['plain', 'second', 'absolute', 'outer'].map((name) => join(realpathSync(home), name))
+    )
+    const shown = session.events.filter(
+      (event) => event.kind === 'X' && event.payload.startsWith('vcs=')
+    )
+    expect(shown.map((event) => event.payload)).toEqual([
+      'vcs=jj:main abcd1234',
+      'vcs=jj:jj',
+      'vcs=jj:main abcd1234',
+    ])
+  }
+)
+
+test.each(shells)(
+  'the %s prompt also runs jj where the only settings are the ones jj wrote itself',
+  async (kind, path) => {
+    const home = tempRoot()
+    const calls = join(home, 'calls')
+    mkdirSync(join(home, 'bin'))
+    writeFileSync(
+      join(home, 'bin', 'jj'),
+      `#!/bin/sh\npwd -P >> "${calls}"\necho 'main abcd1234'\n`,
+      { mode: 0o755 }
+    )
+    const own = '[revset-aliases]\n"trunk()" = "main@origin"\n'
+    const schema = (url: string) => `#:schema ${url}/latest/config-schema.json\n\n`
+    const settings = (name: string) => {
+      mkdirSync(join(home, name, '.jj', 'repo'), { recursive: true })
+      return join(home, name, '.jj', 'repo', 'config.toml')
+    }
+    const moved = (base: string, id: string, content: string) => {
+      const dir = join(home, base, 'jj', 'repos', id)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'config.toml'), content)
+      return join(dir, 'config.toml')
+    }
+    const id = (digit: string) => digit.repeat(20)
+    const files = {
+      'own-plain': own,
+      'own-schema': schema('https://docs.jj-vcs.dev') + own,
+      'own-schema-old': schema('https://jj-vcs.github.io/jj') + own,
+      'own-names': '[revset-aliases]\n"trunk()" = "release/2.x@my-fork"\n',
+      'more-lines': `${own}[ui]\npaginate = "never"\n`,
+      'more-comment': `${own}# note\n`,
+      'more-before': `[ui]\npaginate = "never"\n${own}`,
+      'more-same-line': '[revset-aliases]\n"trunk()" = "main@origin" # note\n',
+      'more-revset': '[revset-aliases]\n"trunk()" = "latest(main@origin)"\n',
+      'more-table': '[aliases]\n"trunk()" = "main@origin"\n',
+      'more-schema': schema('https://example.com') + own,
+      'more-return': own.replaceAll('\n', '\r\n'),
+      'more-half': '[revset-aliases]\n',
+      'more-far': `${own}${'\n'.repeat(1024)}[ui]\npaginate = "never"\n`,
+      // The part that is read ends exactly where the default lines would.
+      'more-long': `[revset-aliases]\n"trunk()" = "main@${'a'.repeat(1024 - 17 - 18 - 1)}"\n[ui]\n`,
+    }
+    for (const [name, content] of Object.entries(files)) writeFileSync(settings(name), content)
+    symlinkSync(moved('.config', id('a'), own), settings('own-linked'))
+    symlinkSync(moved('.config', id('b'), `${own}[ui]\n`), settings('link-more'))
+    symlinkSync(moved('.config', 'c', own), settings('link-short'))
+    symlinkSync(moved('elsewhere', id('d'), own), settings('link-elsewhere'))
+    symlinkSync(join(home, '.config', 'jj', 'repos', id('e'), 'config.toml'), settings('link-gone'))
+    symlinkSync(
+      join(home, '.config', 'jj', 'repos') + `/../repos/${id('a')}/config.toml`,
+      settings('link-dots')
+    )
+    symlinkSync(join(home, 'own-plain', '.jj', 'repo', 'config.toml'), settings('link-inside'))
+    mkdirSync(settings('folder'))
+
+    const names = [
+      ...Object.keys(files),
+      'own-linked',
+      'link-more',
+      'link-short',
+      'link-elsewhere',
+      'link-gone',
+      'link-dots',
+      'link-inside',
+      'folder',
+    ]
+    await runShell(kind, path, home, [
+      'export PATH="$HOME/bin:$PATH"',
+      ...names.map((name) => `cd "$HOME/${name}"`),
+      // The person's settings folder may be named by XDG_CONFIG_HOME.
+      'export XDG_CONFIG_HOME="$HOME/elsewhere"',
+      'cd "$HOME/link-elsewhere"',
+      'cd "$HOME/own-linked"',
+      'exit',
+    ])
+    expect(readFileSync(calls, 'utf8').trimEnd().split('\n')).toEqual(
+      [...names.filter((name) => name.startsWith('own-')), 'link-elsewhere'].map((name) =>
+        join(realpathSync(home), name)
+      )
+    )
+  }
+)
+
 function snapshot(home: string): Record<string, string> {
   const files: Record<string, string> = {}
   const walk = (dir: string) => {
@@ -657,6 +866,21 @@ function snapshot(home: string): Record<string, string> {
   walk(home)
   return files
 }
+
+test.each(shells)(
+  'the %s prompt shows the branch of a bare repository and nothing else from it',
+  async (kind, path) => {
+    const home = tempRoot()
+    Bun.spawnSync(['git', '-C', home, 'init', '-q', '--bare', '-b', 'main', 'own.git'])
+    const session = await runShell(kind, path, home, ['cd own.git', 'exit'])
+    const payloads = (name: string) =>
+      session.events.filter((event) => event.kind === name).map((event) => event.payload)
+    expect(payloads('G')).toContain('main')
+    // A count of no changes, and neither a diff nor a pull request.
+    const chips = payloads('X').filter((payload) => /^(gitstatus|gitdiff|pr)=./.test(payload))
+    expect(chips).toEqual(['gitstatus= 0'])
+  }
+)
 
 const zsh = which('zsh')
 describe.skipIf(!zsh)('zsh wrapper with a moved ZDOTDIR', () => {

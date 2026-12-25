@@ -70,6 +70,10 @@ export function CompletionSoundSetting(props: {
         notifyWarning('Choose a WAV, MP3, M4A, AIFF, OGG or FLAC file.', {
           key: 'completion-sound',
         })
+      else if (result.reason === 'dialog_open')
+        notifyWarning('Another file dialog is open. Close it and try again.', {
+          key: 'completion-sound',
+        })
       else if (result.reason === 'player_unavailable')
         notifyWarning('No audio player is available for this format.', { key: 'completion-sound' })
       else if (result.reason === 'too_large')

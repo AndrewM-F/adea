@@ -2,10 +2,12 @@ import { afterEach, expect, test } from 'bun:test'
 import { QueryClient, QueryObserver } from '@tanstack/solid-query'
 import { workspaceStore } from '@adea-ai/state'
 
+import { settledConversationPage } from '../../src/conversation-audience'
 import { createWorkspaceEventSubscription } from '../../src/events'
 import {
   accountQueryKeys,
   channelQueryKeys,
+  channelQueryOptions,
   messageQueryKeys,
   readStateQueryKeys,
   workspaceSearchQueryKeys,
@@ -187,6 +189,46 @@ test('an audience change erases active observers, selection and resident bodies 
     subscription.stop()
     stopBody()
     stopAccount()
+    stopList()
+    client.clear()
+  }
+})
+
+test('the lists read again after an audience change are read under the new audience', async () => {
+  const client = new QueryClient()
+  const channel = { id: channelId, title: 'Still visible', version: 1 }
+  let reads = 0
+  const api = {
+    listChannels: async () => {
+      reads += 1
+      return [channel]
+    },
+  } as never
+  const list = new QueryObserver(client, channelQueryOptions.list(api, workspaceId))
+  const stopList = list.subscribe(() => {})
+  await list.refetch()
+  const transport = stream()
+  const subscription = createWorkspaceEventSubscription({
+    workspaceId,
+    url: 'https://test/events',
+    queryClient: client,
+    fetchImpl: transport.fetchImpl,
+    schedule: () => () => {},
+    onAudienceChanged: () => workspaceStore.getState().invalidateConversationAudience(workspaceId),
+  })
+  try {
+    const before = reads
+    transport.send(1)
+    await new Promise((done) => setTimeout(done, 0))
+    await new Promise((done) => setTimeout(done, 0))
+    expect(reads).toBeGreaterThan(before)
+    // Readers show only a list of the current audience: one stamped with the last is never shown.
+    const epoch = workspaceStore.getState().conversationAudienceEpochs[workspaceId]!
+    expect(settledConversationPage(list.getCurrentResult(), epoch)?.map(({ id }) => id)).toEqual([
+      channelId,
+    ])
+  } finally {
+    subscription.stop()
     stopList()
     client.clear()
   }

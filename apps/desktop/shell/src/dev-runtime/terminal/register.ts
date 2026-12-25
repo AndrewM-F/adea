@@ -40,8 +40,10 @@ import {
   createHarnessShellWatcher,
   harnessCommandLine,
   sandboxHarnessLine,
+  typedGuestHarnessLine,
   typedHarnessLine,
   agentMessageInput,
+  typedText,
   type HarnessShellWatcher,
 } from './harness-in-shell'
 import { TERMINAL_LIMITS } from './limits'
@@ -58,6 +60,7 @@ import {
   isShellStateEvent,
   posixIntegratedShell,
   rememberShellState,
+  shellRunsCommand,
   type GuestBashWrapper,
   type PromptMode,
   type ShellIntegration,
@@ -133,6 +136,8 @@ export type RegisterTerminalRuntimeInput = {
         cwd?: string
       }>
     >
+    /** Writes a harness line that cannot be typed as a script in the guest; answers its path. */
+    writeLaunchScript?(runtimeSessionId: string, terminalId: string, line: string): Promise<string>
   }>
   /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
   resolveMachineRoot?: (
@@ -267,6 +272,8 @@ export type TerminalRuntimeRegistration = {
    * takes a pause in Core for an exit.
    */
   terminalAlive(terminalId: string, generation: number | undefined): boolean | undefined
+  /** Whether the harness started in this terminal generation has it now, not the shell around it. */
+  harnessInFront(terminalId: string, generation: number): boolean
   /**
    * #424 read-only live census: one entry per terminal bound to this scope
    * whose process is still running. A Core failure THROWS rather than
@@ -462,6 +469,17 @@ export function scanSubmittedText(
     }
   }
   return { pending, submitted }
+}
+
+/** Programs that pass their terminal on to a shell of their own while they stay in front. */
+const SHELL_CARRIERS = new Set(['sudo', 'su', 'doas', 'nix', 'login', 'tmux', 'screen', 'ssh'])
+
+/** Whether a program, by its path or name, reads commands rather than a message. */
+function isShellProgram(program: string): boolean {
+  const name = (program.split(/[\\/]/).at(-1) ?? '').replace(/\.exe$/i, '')
+  return (
+    shellKindOf(program) !== 'other' || /^-?[a-z]{0,2}sh$/.test(name) || SHELL_CARRIERS.has(name)
+  )
 }
 
 /**
@@ -1778,15 +1796,28 @@ export function registerTerminalRuntime(
         message: 'the runtime session terminal is not live',
       }
     }
+    // The prompt is for the agent: a shell with no program in front has none to read it.
+    const program = target.core.argv[0] ?? ''
+    const inFront = foregroundProgramLabel(target.core)
+    const shellInFront =
+      inFront === undefined
+        ? integration()?.launched?.(target.terminalId) === true || isShellProgram(program)
+        : isShellProgram(inFront)
+    if (shellInFront) {
+      return {
+        ok: false,
+        code: 'invalid_state',
+        message: 'no agent is running in the runtime session terminal',
+      }
+    }
     const authority = inputAuthorityFor(target.terminalId)
     // Acquisition: an equal-generation takeover is the designed ownership
     // transfer; the source names the writer in the audit trail.
     const admitted = authority.admit('prompt_delivery', target.generation)
     if (!admitted.ok) return { ok: false, code: admitted.code, message: admitted.message }
     const fence = admitted.fence
-    const payload = new TextEncoder().encode(
-      request.prompt.endsWith('\n') ? request.prompt : `${request.prompt}\n`
-    )
+    const prompt = typedText(request.prompt)
+    const payload = new TextEncoder().encode(prompt.endsWith('\n') ? prompt : `${prompt}\n`)
     const chunks: Uint8Array[] = []
     for (let offset = 0; offset < payload.byteLength; offset += PROMPT_CHUNK_BYTES) {
       chunks.push(
@@ -2067,10 +2098,15 @@ export function registerTerminalRuntime(
     }
   }
 
+  type HarnessShell = {
+    argv: string[]
+    env: Record<string, string>
+    shellProfileId: string
+    kind: string
+  }
+
   /** The wrapped login shell a harness runs inside, or null to run the harness as the program. */
-  function harnessShellLaunch(
-    terminalId: string
-  ): { argv: string[]; env: Record<string, string>; shellProfileId: string } | null {
+  function harnessShellLaunch(terminalId: string): HarnessShell | null {
     if (input.harnessInShell === false) return null
     const wrapper = integration()
     if (!wrapper) return null
@@ -2084,7 +2120,7 @@ export function registerTerminalRuntime(
       promptMode: 'adea',
       env: process.env,
     })
-    return launch ? { ...launch, shellProfileId: shell.id } : null
+    return launch ? { ...launch, shellProfileId: shell.id, kind: shell.kind } : null
   }
 
   /**
@@ -2178,8 +2214,14 @@ export function registerTerminalRuntime(
         message: 'this sandbox was made without that agent',
       }
     const terminalId = randomUUID()
+    let typed: string
     let record: TerminalRecord
     try {
+      typed = await typedGuestHarnessLine(command, async (line) => {
+        if (!input.sandbox?.writeLaunchScript)
+          throw devError('capability_unavailable', 'this sandbox cannot take the launch line')
+        return input.sandbox.writeLaunchScript(request.runtimeSessionId, terminalId, line)
+      })
       record = await createSandboxTerminal(
         request.runtimeSessionId,
         request.worktreeId,
@@ -2201,14 +2243,12 @@ export function registerTerminalRuntime(
         terminalId,
         record.generation,
         integrated.keyFor(terminalId),
-        command,
+        typed,
         SANDBOX_HARNESS_READY_TIMEOUT_MS
       )
     // A guest shell without the wrapper reads the line once it starts.
     else
-      void backend
-        .write(terminalId, new TextEncoder().encode(`${command}\r`))
-        .catch(() => undefined)
+      void backend.write(terminalId, new TextEncoder().encode(`${typed}\r`)).catch(() => undefined)
     return { ok: true, terminalId, terminalGeneration: record.generation }
   }
 
@@ -2216,7 +2256,7 @@ export function registerTerminalRuntime(
     terminalId: string,
     cwd: string,
     request: Parameters<TerminalRuntimeRegistration['spawnHarnessTerminal']>[0],
-    shell: { argv: string[]; env: Record<string, string>; shellProfileId: string }
+    shell: HarnessShell
   ): Promise<
     | { ok: true; terminalId: string; terminalGeneration: number }
     | { ok: false; code: DevError['code']; message: string }
@@ -2246,6 +2286,18 @@ export function registerTerminalRuntime(
         // A shell, like any New terminal: replaced if Core loses it, never re-running the harness.
         keep: true,
       })
+      // Until the shell reports, no prompt is drawn and no command runs, whatever its start-up
+      // files put in front.
+      if (!terminalShellState.has(terminalId))
+        terminalShellState.set(
+          terminalId,
+          initialShellState({
+            shell: shell.kind,
+            promptMode: 'adea',
+            cwd,
+            branch: readGitBranch(cwd),
+          })
+        )
       inputAuthorityFor(terminalId)
       const generation = created.generation
       watchHarnessShell(
@@ -2289,6 +2341,27 @@ export function registerTerminalRuntime(
     if (!entry) return false
     if (generation !== undefined && entry.generation !== generation) return false
     return stateOf(entry) !== 'exited'
+  }
+
+  function harnessInFront(terminalId: string, generation: number): boolean {
+    const entry = backend.get(terminalId)
+    if (!entry || entry.generation !== generation || stateOf(entry) !== 'running') return false
+    // In a wrapped shell its verified events say whether a command runs; a sandbox's plain shell
+    // says nothing, and any other harness terminal runs the harness as its program.
+    if (integration()?.launched?.(terminalId) === true) {
+      if (shellRunsCommand(terminalShellState.get(terminalId))) return true
+      // Start-up files can replace the shell (`exec fish`) and the wrapper with it. Once the line
+      // is typed, Core's name for the program in front says whether the shell still has it. A
+      // sandbox's program in front is the one that reaches the guest, so it says nothing.
+      const inFront = foregroundProgramLabel(entry.core)
+      return (
+        !input.sandbox?.isSandboxSession(entry.runtimeSessionId) &&
+        harnessWatchers.get(terminalId)?.watcher.typed() === true &&
+        inFront !== undefined &&
+        !isShellProgram(inFront)
+      )
+    }
+    return !input.sandbox?.isSandboxSession(entry.runtimeSessionId)
   }
 
   function onTerminalStatus(cb: (notice: TerminalStatusNotice) => void): () => void {
@@ -2401,6 +2474,7 @@ export function registerTerminalRuntime(
     onTerminalStatus,
     terminalStatus,
     terminalAlive,
+    harnessInFront,
     census,
     async observeSessionProcesses(runtimeSessionId, worktreeId) {
       try {

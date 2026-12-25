@@ -14,10 +14,11 @@
 // harness then asks as it always did.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { writeFileAtomicSync } from '../../atomic-file'
 import { claudeGlobalConfigPath } from './claude-workspace-trust'
+import { linkedWorktreeRepository } from './linked-worktree'
 import { isRecord } from '../../is-record'
 
 type Environment = Readonly<Record<string, string | undefined>>
@@ -63,21 +64,6 @@ function readText(path: string): string | undefined {
 function writeText(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   writeFileAtomicSync(path, text, modeOf(path))
-}
-
-/** The main repository folder of a linked worktree (`.git` is a file naming `<repo>/.git/worktrees/<name>`). */
-function linkedWorktreeRepository(folder: string): string | undefined {
-  try {
-    const gitPath = join(folder, '.git')
-    if (!statSync(gitPath).isFile()) return undefined
-    const match = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(gitPath, 'utf8'))
-    if (!match) return undefined
-    const worktrees = dirname(resolve(folder, match[1]!))
-    if (basename(worktrees) !== 'worktrees') return undefined
-    return dirname(dirname(worktrees))
-  } catch {
-    return undefined
-  }
 }
 
 /** Claude Code: the trust record its own dialog writes. */

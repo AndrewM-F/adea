@@ -166,7 +166,12 @@ bun -e '
   if (requested) policy.archPackage.channel = read(release).channel ?? "daily"
   fs.writeFileSync(output, JSON.stringify(policy))' \
   "$root/apps/desktop/release-config.json" "$work/published.json" "$work/release-config.json" "$requested"
-bun "$cli" publish-arch "$work/release-config.json" "$tag" --dry-run --print "$work/arch" > "$work/arch.log"
+# publish-arch downloads the licence from GitLab without retrying a rate limit.
+for wait in 20 60 ''; do
+  if bun "$cli" publish-arch "$work/release-config.json" "$tag" --dry-run --print "$work/arch" > "$work/arch.log"; then break; fi
+  [ -n "$wait" ] || { say 'refusing: the Arch package was not rendered'; exit 1; }
+  sleep "$wait"
+done
 [ -f "$work/arch/PKGBUILD" ] && [ -f "$work/arch/install.sh" ] ||
   { say "refusing: the Arch package was not rendered: $(head -c 400 "$work/arch.log")"; exit 1; }
 grep -qxF "Server = https://adea.dev/releases/arch/adea/\$arch" "$work/arch/pacman.conf" ||

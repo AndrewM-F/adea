@@ -232,6 +232,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       markWorkspaceLeadChanged(workspaceId)
       if (workspaceId === props.workspaceId) notifySuccess(message, { key: saveNotice() })
     } catch {
+      // Another window may have saved first, which moves the revision this save named: read the
+      // defaults again, or Retry would name the old revision and be refused every time.
+      await defaults.refetch()
       if (workspaceId === props.workspaceId)
         notifyError('Couldn’t save. Try again.', {
           key: SAVE_FAILED,

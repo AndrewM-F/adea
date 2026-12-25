@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { AgentSummary, ChannelSummary, ProjectSummary } from '@adea-ai/types'
 
 import {
+  neighbourConversation,
   orderConversationsByActivity,
   projectWorkspaceNavigation,
   reconcileWorkspaceChannelSelection,
@@ -155,6 +156,8 @@ describe('conventional workspace projection', () => {
     expect(fuzzyMatcher('macr')('mark all conversations read')).toBe(true)
     expect(fuzzyMatcher('wset')('workspace settings')).toBe(true)
     expect(fuzzyMatcher('zz')('engineering')).toBe(false)
+    // The same accent, typed as one code point and as two.
+    expect(fuzzyMatcher('re\u0301sum')('r\u00e9sum\u00e9')).toBe(true)
   })
 
   test('maps typed Agent mentions onto canonical Agent principals', () => {
@@ -171,6 +174,20 @@ describe('conventional workspace projection', () => {
     expect(parseAgentMentions('Please ask @Ada Lovelace and @unknown', [agent])).toEqual([
       { agentId: 'agent-1', kind: 'agent' },
     ])
+  })
+
+  test('a mention names only the Agent it spells, never one whose name it merely starts with', () => {
+    const agents = ['Sam', 'Samantha', 'Octy', 'Octy Dev'].map(
+      (name) => ({ id: name, name }) as AgentSummary
+    )
+    const named = (text: string) =>
+      parseAgentMentions(text, agents).map((mention) => 'agentId' in mention && mention.agentId)
+    expect(named('@Samantha please')).toEqual(['Samantha'])
+    expect(named('@samantha and @SAM.')).toEqual(['Sam', 'Samantha'])
+    expect(named('@Octy Dev, start')).toEqual(['Octy Dev'])
+    expect(named('@Octy Develop it')).toEqual(['Octy'])
+    expect(named('@Sampath or info@sam.dev')).toEqual([])
+    expect(named('请@Octy看一下')).toEqual(['Octy'])
   })
 })
 
@@ -206,5 +223,21 @@ describe('conversation order', () => {
     )
     expect(ids(lifted)).toEqual(['lead', 'busy'])
     expect(ids(channels)).toEqual(['busy', 'lead'])
+  })
+})
+
+describe('neighbourConversation', () => {
+  const shown = ['one', 'two', 'three'].map((id) => channel(id, 'direct_agent'))
+
+  test('moves one row at a time through the shown list and wraps at its ends', () => {
+    expect(neighbourConversation(shown, 'one', 1)?.id).toBe('two')
+    expect(neighbourConversation(shown, 'three', 1)?.id).toBe('one')
+    expect(neighbourConversation(shown, 'one', -1)?.id).toBe('three')
+  })
+
+  test('starts at the near end when the open conversation is not in the list', () => {
+    expect(neighbourConversation(shown, null, 1)?.id).toBe('one')
+    expect(neighbourConversation(shown, 'a project conversation', -1)?.id).toBe('three')
+    expect(neighbourConversation([], null, 1)).toBeUndefined()
   })
 })

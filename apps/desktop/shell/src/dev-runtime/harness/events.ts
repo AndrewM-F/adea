@@ -111,11 +111,19 @@ export class RuntimeEventRecoveryRequiredError extends Error {
   }
 }
 
+/** Decoded usage per retained event: they are frozen, and every append and read asks for them all. */
+const decodedUsage = new WeakMap<RuntimeEvent, RuntimeEvent>()
+
 function assertUsageReplayable(events: readonly RuntimeEvent[]): RuntimeEvent[] {
   return events.map((event) => {
     if (event.kind !== 'usage.observed') return event
     try {
-      return decodeRuntimeEvent(event, { source: event.source })
+      let decoded = decodedUsage.get(event)
+      if (!decoded) {
+        decoded = decodeRuntimeEvent(event, { source: event.source })
+        decodedUsage.set(event, decoded)
+      }
+      return decoded
     } catch {
       // Logical quarantine: preserve the original record and refuse the whole
       // selected generation. Never drop a sequence or fabricate a replacement.
@@ -392,13 +400,34 @@ export function createSessionEventLog(input: {
     }
   }
 
+  /**
+   * The lines whose record a later line drops. A journal holds up to COMPACT_RATIO times its live
+   * records, so a load that projected and then dropped them took twice as long as it needs to.
+   */
+  function supersededLines(lines: readonly JournalLine[]): ReadonlySet<JournalLine> {
+    const superseded = new Set<JournalLine>()
+    const dropped = new Map<string, Scope[]>()
+    for (const line of lines.toReversed()) {
+      if (dropped.get(line.add.eventId)?.some((scope) => sameScope(scope, line.add.scope)))
+        superseded.add(line)
+      for (const id of line.drop ?? []) {
+        const scopes = dropped.get(id)
+        if (scopes) scopes.push(line.add.scope)
+        else dropped.set(id, [line.add.scope])
+      }
+    }
+    return superseded
+  }
+
   /** Applies journal lines in order: each drops its scope's evicted records, then adds one. */
   function applyLines(
     state: Snapshot,
     lines: readonly JournalLine[],
     bytes: readonly number[]
   ): Snapshot {
-    lines.forEach(({ add, drop }, index) => {
+    const superseded = supersededLines(lines)
+    lines.forEach((line, index) => {
+      const { add, drop } = line
       lineBytes.set(add, bytes[index]!)
       if (drop && drop.length > 0) {
         const evicted = new Set(drop)
@@ -410,7 +439,7 @@ export function createSessionEventLog(input: {
             return false
           })
       }
-      addRecord(state, add)
+      if (!superseded.has(line)) addRecord(state, add)
     })
     return state
   }

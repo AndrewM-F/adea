@@ -1,7 +1,9 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { workspaceStore } from '@adea-ai/state'
 import { onAttentionChange, pageIdle } from '@adea-ai/state/visible-interval'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/solid-query'
 import {
+  type Accessor,
   createEffect,
   createMemo,
   createSignal,
@@ -13,8 +15,15 @@ import {
 import { type JSX } from '@solidjs/web'
 
 import { type MaybeAccessor, resolveAccessor } from './accessor'
-import { setWorkspaceEventStreamStatus } from './event-stream-status'
-import { type CursorStorage, createWorkspaceEventSubscription } from './events'
+import {
+  setWorkspaceEventStreamReconnect,
+  setWorkspaceEventStreamStatus,
+} from './event-stream-status'
+import {
+  type CursorStorage,
+  createWorkspaceEventSubscription,
+  refreshLocalConversation,
+} from './events'
 import { accountQueryKeys } from './query-keys'
 
 // Equal to `workspaceQueryKeys.bootstrap`; imported there it would pull the whole
@@ -285,24 +294,60 @@ export function useWorkspaceEventStream(
         storage: cursorStorageFor(queryClient, identity),
         onAudienceChanged: () =>
           workspaceStore.getState().invalidateConversationAudience(workspaceId),
-        onDiagnostic: ({ event }) => {
+        onDiagnostic: ({ event, reason }) => {
           if (stopping) return
           if (event === 'connected') {
             wasLive = true
             setWorkspaceEventStreamStatus(workspaceId, 'live')
-          } else if (event === 'disconnected' && wasLive)
+          } else if (event === 'stopped' && wasLive)
+            setWorkspaceEventStreamStatus(workspaceId, 'stopped')
+          // An end with a reason (stopped, or paused while nobody is there) is not a drop.
+          else if (event === 'disconnected' && !reason && wasLive)
             setWorkspaceEventStreamStatus(workspaceId, 'reconnecting')
         },
         url,
         workspaceId,
       })
+      setWorkspaceEventStreamReconnect(workspaceId, () => subscription.reconnect())
       return () => {
         stopping = true
         subscription.stop()
+        setWorkspaceEventStreamReconnect(workspaceId, undefined)
         setWorkspaceEventStreamStatus(workspaceId, undefined)
       }
     }
   )
+}
+
+/**
+ * Keeps the conversations this machine keeps current: they have no event stream, so the machine's
+ * port says when an agent's message lands, also in one that is not open.
+ */
+export function useLocalConversationChanges(
+  client: Partial<Pick<AgentHqApiClient, 'localAgentPort' | 'onLocalAgentChange'>>,
+  workspaceId: Accessor<string | undefined>
+) {
+  const queryClient = useQueryClient()
+  createEffect(createMemo(workspaceId), (id) => {
+    if (!id) return
+    const watch = () =>
+      client
+        .localAgentPort?.(id)
+        ?.onConversationChanged?.(
+          (channelId) => void refreshLocalConversation(queryClient, id, channelId)
+        )
+    let stop = watch()
+    // The workspace moves to this machine, or away from it, in place.
+    const stopRoute = client.onLocalAgentChange?.((changed) => {
+      if (changed !== id) return
+      stop?.()
+      stop = watch()
+    })
+    return () => {
+      stopRoute?.()
+      stop?.()
+    }
+  })
 }
 
 /**

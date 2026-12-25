@@ -20,6 +20,7 @@ import {
 import { type JSX } from '@solidjs/web'
 import { Portal } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
+import { useQueryClient } from '@tanstack/solid-query'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
 import type { RoamSessionOps } from '@adea-ai/types/roam/sessions'
@@ -32,6 +33,7 @@ import type {
   ApiWorkspaceDeleteResponse,
 } from '@adea-ai/api-client'
 import {
+  addBootstrapWorkspace,
   settledData,
   workspaceQueryKeys,
   useAgentListQuery,
@@ -42,7 +44,11 @@ import {
   useUpdateWorkspaceMutation,
   useWorkspaceListQuery,
 } from '@adea-ai/data'
-import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
+import {
+  useLocalConversationChanges,
+  useWorkspaceEventStream,
+  WorkspacePrincipalQueryProvider,
+} from '@adea-ai/data/provider'
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { pageAttended, visibleInterval } from '@adea-ai/state/visible-interval'
@@ -930,6 +936,7 @@ const urlSearch = () =>
   Object.fromEntries(new URLSearchParams(window.location.search)) as WorkspaceSearch
 
 function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
+  const queryClient = useQueryClient()
   const workspaceList = useWorkspaceListQuery(props.client)
   // The Home that lives only on this device keeps its look on the device: the listed copy
   // carries the saved name, mark and accent, so the top bar's switcher follows a change made in
@@ -1106,6 +1113,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     workspaceId: () => props.activeWorkspace?.id,
   })
+  useLocalConversationChanges(props.client, () => props.activeWorkspace?.id)
   const search = useSearch({ strict: false })
   const currentSearch = () => search() as WorkspaceSearch
   const navigate = useNavigate()
@@ -1740,6 +1748,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         // The person may have walked away while the switch was authorised.
         if (!isCurrentSelectionAuthority(authority) || (options.isCurrent && !options.isCurrent()))
           return false
+        addBootstrapWorkspace(queryClient, workspace)
         props.onOpenWorkspace?.(workspace)
         workspaceStore.getState().switchWorkspace(workspace.id)
         // The scene is a router fact: this navigation is the single write.
@@ -1751,6 +1760,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         setSwitchingWorkspaceId((current) => (current === workspace.id ? undefined : current))
       )
   }
+
+  // The open workspace can leave the list while it is on screen: archived on another device, or
+  // the person was removed from it. Nothing in it can be read or sent to any more, so the shell
+  // moves to a workspace that is left. Only one that was listed counts: one just created or
+  // restored opens before the list that names it arrives.
+  let listedWorkspaceId: string | undefined
+  createEffect(
+    () => ({ id: props.activeWorkspace?.id, listed: settledData(workspaceList) }),
+    ({ id, listed }) => {
+      if (!id || !listed) return
+      if (listed.some((workspace) => workspace.id === id)) {
+        listedWorkspaceId = id
+        return
+      }
+      const next = listed.find((workspace) => workspace.isPersonal) ?? listed[0]
+      if (listedWorkspaceId === id && next) void switchToWorkspace(next)
+    }
+  )
 
   // One switch per `?workspace=` link (lib/workspace-deep-link): a failed link waits
   // for an explicit re-issue, and only the current link's own completion strips the
@@ -2416,7 +2443,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const tasksSource = useAgentTasksSource(
     props.client,
     () => props.activeWorkspace?.id,
-    () => tasksOpen()
+    () => tasksOpen(),
+    () => props.activeWorkspace?.tasksReadOnly
   )
   // Through the link, so Agent view leaves its Agents or Synced page and shows the conversation.
   const openConversation = (channelId: string) =>
@@ -2486,7 +2514,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       return service ? { service, agent: tasksAgent() } : undefined
     },
     // The tasks Octy suggested (adea#446), in its own conversation, above the task groups.
+    // Accepting one adds a task outside any project, so only someone who may do that sees them.
     get suggestions() {
+      if (props.activeWorkspace?.tasksReadOnly) return undefined
       const workspaceId = props.activeWorkspace?.id
       const lead = (settledData(tasksAgents) ?? []).find(
         (agent) => agent.isWorkspaceLead && agent.workspaceId === workspaceId

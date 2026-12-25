@@ -105,6 +105,22 @@ test.describe('task links and the task panel', () => {
     await expect(page).not.toHaveURL(/task=/)
   })
 
+  // A signed-out desktop answers an archived task by id, where the cloud answers 404.
+  test('a link to an archived task says so and leaves the address', async ({ page, context }) => {
+    test.slow()
+    const listed = await seedTask(page, context, 'Listed task')
+    const archived = { ...listed, id: crypto.randomUUID(), lifecycleState: 'archived' }
+    await page.route(`**/api/v1/workspaces/*/tasks/${archived.id}`, (route) =>
+      route.fulfill({ json: { task: archived } })
+    )
+    await page.goto(`/?view=agent&app=kanban&task=${archived.id}`)
+    await expect(page.getByText('This task is no longer available').first()).toBeVisible({
+      timeout: 40_000,
+    })
+    await expect(page).not.toHaveURL(/task=/)
+    await expect(editTask(page)).toHaveCount(0)
+  })
+
   test('a link to a task that is gone says so and leaves the address', async ({
     page,
     context,

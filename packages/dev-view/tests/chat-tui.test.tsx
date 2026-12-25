@@ -13,7 +13,7 @@ const { flush } = await import('solid-js')
 const { ChatView } = await import('../src/chat/chat-view')
 const { transcriptWindow } = await import('../src/chat/model/transcript')
 const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
-const { queueTuiPrompt, resetTuiTurns } = await import('../src/chat/tui-conversation')
+const { queueTuiPrompt, resetTuiTurns, tuiTurns } = await import('../src/chat/tui-conversation')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -200,6 +200,31 @@ test('chat types into a CLI with no driver and shows its reply as a turn', async
   await until(() => reply.getAttribute('data-state') === 'done', 4_000)
 })
 
+test('an answered message lets go of the scrollback it was sent on', async () => {
+  const cli = fakeCli((line) => `You said: ${line}`)
+  cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  const textarea = host.querySelector('textarea')!
+  const done = () => host.querySelectorAll('[data-chat-tui-reply][data-state="done"]').length
+  for (const [index, text] of ['first', 'second', 'third'].entries()) {
+    textarea.value = text
+    textarea.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    )
+    await until(() => done() === index + 1, 8_000)
+  }
+  const turns = tuiTurns('session-a:terminal-a')
+  expect(turns.map((turn) => turn.reply)).toEqual([
+    'You said: first',
+    'You said: second',
+    'You said: third',
+  ])
+  // Only the newest turn may still need it.
+  expect(turns.map((turn) => turn.before.lines.length > 0)).toEqual([false, false, true])
+})
+
 test('the keys under the newest reply go to the CLI', async () => {
   const cli = fakeCli(() => '1. Yes  2. No')
   cleanup.push(registerTuiBridge('terminal-a', cli.bridge))
@@ -227,6 +252,39 @@ test('a first message left by a chat launch is typed in once the CLI has drawn a
   await until(() => cli.written.includes('\r'), 4_000)
   expect(cli.written).toEqual(['first question', '\r'])
   await until(() => (host.textContent ?? '').includes('Answer to first question'))
+})
+
+test('a first message waits until the shell runs the CLI, then is typed', async () => {
+  const cli = fakeCli((line) => `Answer to ${line}`)
+  let running = false
+  cleanup.push(registerTuiBridge('terminal-a', { ...cli.bridge, programRunning: () => running }))
+  queueTuiPrompt('session-a', 'first question')
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  cli.draw()
+  await wait(40_000)
+  expect(cli.written).toEqual([])
+  running = true
+  cli.draw()
+  await until(() => cli.written.includes('\r'), 5_000)
+  expect(cli.written).toEqual(['first question', '\r'])
+})
+
+test('a first message whose CLI never starts is kept as unsent, and nothing is written', async () => {
+  const cli = fakeCli((line) => `Answer to ${line}`)
+  cleanup.push(registerTuiBridge('terminal-a', { ...cli.bridge, programRunning: () => false }))
+  queueTuiPrompt('session-a', 'first question')
+  const host = mount()
+  await until(() => host.querySelector('[data-chat-tui]') !== null)
+  cli.draw()
+  await until(() => host.querySelector('[data-chat-tui-unsent]') !== null, 100_000)
+  expect(host.textContent).toContain('first question')
+  // Sending it again still waits for the CLI.
+  const again = host.querySelector<HTMLButtonElement>('button[aria-label="Send again"]')!
+  again.click()
+  await wait(5_000)
+  expect(cli.written).toEqual([])
+  expect(host.querySelector('[data-chat-tui-unsent]')).not.toBeNull()
 })
 
 test('a message a starting CLI dropped is typed again before Enter', async () => {

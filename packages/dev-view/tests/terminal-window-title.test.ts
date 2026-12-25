@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+
+import { createEffect, createRoot, flush } from 'solid-js'
 import { WINDOW_TITLE_MAX_LENGTH, windowTitleDetail } from '../src/terminal/window-title'
 import {
   reportTerminalCommand,
@@ -58,6 +60,12 @@ describe('windowTitleDetail', () => {
   })
 })
 
+/** A pane's program sets its title, and what reads it runs again. */
+const show = (title: string) => {
+  reportTerminalTitle('t-spin', title)
+  flush()
+}
+
 describe('runningTerminalDetail', () => {
   test("a running app's title shows; an idle prompt's does not", () => {
     reportTerminalTitle('t-title', 'main.ts (~/src) - NVIM')
@@ -77,5 +85,31 @@ describe('runningTerminalDetail', () => {
     reportTerminalTitle('t-alias', undefined)
     reportTerminalForeground('t-alias', undefined)
     reportTerminalCommand('t-alias', undefined)
+  })
+
+  test('a spinner turning in a title redraws nothing', () => {
+    reportTerminalCommand('t-spin', 'claude')
+    let reads = 0
+    const dispose = createRoot((end) => {
+      createEffect(
+        () => {
+          reads++
+          return runningTerminalDetail('t-spin')
+        },
+        () => {}
+      )
+      return end
+    })
+    show('⠋ Fixing the login')
+    expect(runningTerminalDetail('t-spin')).toBe('Fixing the login')
+    const settled = reads
+    for (const frame of '⠙⠹⠸✳⠋') show(`${frame} Fixing the login`)
+    expect(reads).toBe(settled)
+    show('⠙ Running the tests')
+    expect(reads).toBe(settled + 1)
+    expect(runningTerminalDetail('t-spin')).toBe('Running the tests')
+    dispose()
+    reportTerminalTitle('t-spin', undefined)
+    reportTerminalCommand('t-spin', undefined)
   })
 })

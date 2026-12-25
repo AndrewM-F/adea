@@ -1,3 +1,4 @@
+import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   scheduledTaskFollowUps,
   type TaskFollowUp,
@@ -78,6 +79,22 @@ export function taskTurnSignal(state: string | undefined): TaskTurnSignal {
       return undefined
   }
 }
+
+/**
+ * The turn a task follows, of its conversation's turns newest first: the newest, unless that one is
+ * a message not yet on its machine, waiting behind a turn still under way. Then the turn under way
+ * is what the agent is doing, and what may be asking the person something.
+ */
+export function followedTaskTurn(
+  turns: readonly ApiLeadTurnStatus[]
+): ApiLeadTurnStatus | undefined {
+  const newest = turns[0]
+  if (!newest || newest.dispatchId) return newest
+  return turns.find((turn) => turn.dispatchId && taskTurnUnderWay(turn.state)) ?? newest
+}
+
+const taskTurnUnderWay = (state: string) =>
+  state === 'awaiting_input' || taskTurnSignal(state) === 'running'
 
 const RESOLVED: ReadonlySet<TaskLifecycleState> = new Set(['completed', 'cancelled', 'archived'])
 

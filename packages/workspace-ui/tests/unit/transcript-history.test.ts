@@ -84,6 +84,20 @@ describe('transcript history', () => {
     expect(sequences(history.messages)).toEqual([20, 21, 22])
     expect(history.olderBefore).toBe(20)
   })
+
+  test('a sent message no page has listed does not count as loaded history', () => {
+    const page = { messages: range(152, 251), nextBeforeSequence: 152 }
+    // Sent before anything was read: the older pages stay reachable.
+    const first = withTailPage({ messages: range(251, 251) }, page, new Set(['message-251']))
+    expect(first).toEqual({ messages: page.messages, olderBefore: 152 })
+    // Sent after more arrived than a page holds: the window restarts instead of keeping a hole.
+    const away = { messages: [...range(1, 100), ...range(251, 251)], olderBefore: undefined }
+    expect(withTailPage(away, page, new Set(['message-251']))).toEqual(first)
+    // Newer than the page: it stays shown.
+    const ahead = withTailPage({ messages: range(252, 252) }, page, new Set(['message-252']))
+    expect(sequences(ahead.messages)).toEqual([...sequences(page.messages), 252])
+    expect(ahead.olderBefore).toBe(152)
+  })
 })
 
 test('a row shows a body that opened after the page that listed it', () => {

@@ -107,10 +107,14 @@
 [data-slot='popover-content'].flex-col:has([data-slot='command-list']) {
   max-height: var(--available-height);
 
-  :is([data-slot='command'], [data-slot='tabs'], [data-slot='tabs-content']):has(
+  /* No second :has() here: on `tabs` and `tabs-content` it was tested for every tabbed area in the
+     window, each time walking all it holds, such as every open file's editor. */
+  :is(
+    [data-slot='command'],
+    [data-slot='tabs'],
+    [data-slot='tabs-content'],
     [data-slot='command-list']
-  ),
-  [data-slot='command-list'] {
+  ) {
     min-height: 0;
   }
 

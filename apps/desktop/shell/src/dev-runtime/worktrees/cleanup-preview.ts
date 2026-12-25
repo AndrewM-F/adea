@@ -111,6 +111,17 @@ function cleanupConsequences(facts: CleanupFacts): CleanupConsequence[] {
   } else if (facts.unpushedCommits > 0) {
     list.push(consequence('unpushed_commits', `${facts.unpushedCommits} unpushed commit(s)`, true))
   }
+  if (facts.detachedCommits !== 0) {
+    list.push(
+      consequence(
+        'unpushed_commits',
+        facts.detachedCommits === null
+          ? 'commits on a detached HEAD could not be counted'
+          : `${facts.detachedCommits} commit(s) on a detached HEAD and on no branch`,
+        true
+      )
+    )
+  }
   if (facts.behind === null) {
     list.push(consequence('behind_remote', 'behind state is unknown', true))
   }

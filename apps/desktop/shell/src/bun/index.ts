@@ -78,7 +78,12 @@ import { retireInstallerArchive } from '../installer-archive'
 import { createMemoryStore } from '../memory/store'
 import { createWorkspaceCleanup, type WorkspaceCleanup } from '../workspace-cleanup'
 import { workspaceLocalData, assertWorkspaceDataPath } from '../workspace-local-data'
-import { createFilePicker, createFolderPicker } from '../folder-picker'
+import {
+  createFilePicker,
+  createFolderPicker,
+  FILE_PICKER_BUSY_EVENT,
+  filePickerForPages,
+} from '../folder-picker'
 import { browserLaneProfileDirectory } from '../dev-runtime/browser/engine'
 import { deriveLaneProfileId } from '../dev-runtime/browser/lane-registry'
 import {
@@ -247,7 +252,7 @@ import {
   requestDeveloperStart,
 } from '../developer-handoff'
 import { createDeviceLegacyArchive } from '../local-agent/archive-host'
-import { createDeviceLocalAgent } from '../local-agent'
+import { createDeviceLocalAgent, LOCAL_CONVERSATION_CHANGED_EVENT } from '../local-agent'
 import { createExternalAgentSecrets } from '../local-agent/external-agent-secrets'
 import {
   createMessagingTokenStore,
@@ -1479,9 +1484,12 @@ function createLegacyLocalAgent() {
     ...(externalAgentSecrets ? { externalAgentSecrets } : {}),
     log: shellLog,
     activity: (event) => void activityDelivery.deliver(event),
+    conversationChanged: (channelId) =>
+      gateway.publish(LOCAL_CONVERSATION_CHANGED_EVENT, { channelId }),
   })
 }
-const localAgent = agentOwner === 'roam' ? undefined : createLegacyLocalAgent()
+const localAgent: ReturnType<typeof createDeviceLocalAgent> | undefined =
+  agentOwner === 'roam' ? undefined : createLegacyLocalAgent()
 // Restart the connector from durable opt-ins. A locked vault cannot block desktop startup.
 try {
   localAgent?.messaging?.start()
@@ -1672,6 +1680,7 @@ const automationStepWorker: AutomationWorker | undefined = automations
         dispatch: (command) => authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command),
       },
       turnStopped: (harnessRunId) => host?.harness?.turnStopped(harnessRunId) ?? false,
+      promptUnsent: (harnessRunId) => host?.harness?.firstPromptUnsent(harnessRunId) ?? false,
     })
   : undefined
 automationStepWorker?.start()
@@ -2145,7 +2154,9 @@ function composeHost(scope = identity.currentScope()): {
           }),
         ],
         // A browser lane page's file input opens the same files dialog as the agent toolbar.
-        pickFiles: () => pickFiles({}),
+        pickFiles: filePickerForPages(pickFiles, () =>
+          gateway.publish(FILE_PICKER_BUSY_EVENT, null)
+        ),
         runLsof: async () => {
           const proc = Bun.spawn(['lsof', '-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'], {
             stdout: 'pipe',
@@ -2399,6 +2410,7 @@ function createLegacyPiDevice() {
     ),
     readSession: loadDesktopSession,
     sessionSettled: () => authStore.flushed?.() ?? Promise.resolve(),
+    turnUnderWay: (runtimeNodeRefId) => localAgent?.turnUnderWay(runtimeNodeRefId) ?? false,
     onHostedPairingFailed: (code) => {
       piRoute = undefined
       shellLog(

@@ -39,6 +39,7 @@ import {
   groupResultsByWeek,
   presentGroups,
   resultsScopeKey,
+  rowsPastPage,
   unresolvedArtifactRefs,
   type AgentResult,
   type ResultGroup,
@@ -62,8 +63,10 @@ type ProjectOption = Readonly<{ value: string; label: string }>
 const ALL_PROJECTS: ProjectOption = { value: 'all', label: 'All projects' }
 
 type Read = Readonly<{
-  /** The newest page, and the artifacts the agent's Tasks name that it did not cover. */
-  first: readonly ArtifactSummary[]
+  /** The newest page. */
+  page: readonly ArtifactSummary[]
+  /** The artifacts the agent's Tasks name that the newest page did not cover. */
+  named: readonly ArtifactSummary[]
   /** Older pages, read on request; a refresh keeps them. */
   older: readonly ArtifactSummary[]
   /** The cursor after the last page read; absent at the end. */
@@ -98,9 +101,16 @@ export function AgentResults(props: {
 
   // Every answer is for the scope it was asked in; one that arrives after a switch is dropped.
   let epoch = 0
+  // Reads of one scope can overlap (a slow one, then the window shown again): one that answers
+  // after a newer read did is dropped.
+  let started = 0
+  let answered = 0
   const current = (asked: number, askedScope: string) => asked === epoch && scope() === askedScope
 
-  /** Artifacts the agent's Tasks name that no page returned, read by id when the client can. */
+  /**
+   * Artifacts the agent's Tasks name that no page returned, read by id when the client can. While
+   * they cannot be read, the ones already shown stay.
+   */
   const resolveListed = async (
     port: AgentResultsPort,
     workspaceId: string,
@@ -118,7 +128,10 @@ export function AgentResults(props: {
       tasks,
       limit: PAGE,
     })
-    return ids.length ? port.listArtifactsByIds(workspaceId, ids).catch(() => []) : []
+    if (!ids.length) return []
+    return port
+      .listArtifactsByIds(workspaceId, ids)
+      .catch(() => untrack(read)?.named.filter(({ id }) => ids.includes(id)) ?? [])
   }
 
   type Scope = Readonly<{
@@ -130,6 +143,7 @@ export function AgentResults(props: {
   }>
   const readFirst = async ({ askedScope, port, workspaceId, agent, channelId }: Scope) => {
     const asked = epoch
+    const turn = ++started
     try {
       const [page, tasks, projects] = await Promise.all([
         port.listArtifactsPage(workspaceId, { limit: PAGE }),
@@ -137,13 +151,17 @@ export function AgentResults(props: {
         port.listProjects(workspaceId).catch(() => [] as readonly ProjectSummary[]),
       ])
       const named = await resolveListed(port, workspaceId, agent, channelId, page.artifacts, tasks)
-      if (!current(asked, askedScope)) return
+      if (!current(asked, askedScope) || turn < answered) return
+      answered = turn
       const last = read()
-      const older = last?.older ?? []
+      const older = last?.older.length
+        ? [...rowsPastPage(last.page, page.artifacts), ...last.older]
+        : []
       // With older pages shown, their cursor stands; otherwise the first page's.
       const next = older.length > 0 ? last?.next : page.next
       setRead({
-        first: [...page.artifacts, ...named],
+        page: page.artifacts,
+        named,
         older,
         ...(next === undefined ? {} : { next }),
         tasks,
@@ -152,7 +170,7 @@ export function AgentResults(props: {
       setFailed(false)
       setError(undefined)
     } catch {
-      if (!current(asked, askedScope)) return
+      if (!current(asked, askedScope) || turn < answered) return
       if (!read()) setFailed(true)
       setError('Results could not be loaded. Try again.')
     }
@@ -165,6 +183,8 @@ export function AgentResults(props: {
     if (!askedScope || !shown?.next || !workspaceId || loadingOlder()) return
     const asked = epoch
     setLoadingOlder(true)
+    // Cleared first, so failing again is told again.
+    setError(undefined)
     try {
       const page = await props.port.listArtifactsPage(workspaceId, {
         before: shown.next,
@@ -176,7 +196,8 @@ export function AgentResults(props: {
         const { next: _done, ...rest } = last
         return {
           ...rest,
-          older: [...last.older, ...page.artifacts],
+          // The newest page may have been read again since this one was asked for.
+          older: [...last.older, ...rowsPastPage(shown.page, last.page), ...page.artifacts],
           ...(page.next === undefined ? {} : { next: page.next }),
         }
       })
@@ -247,7 +268,7 @@ export function AgentResults(props: {
       agent,
       channelId: props.channelId,
       conversationRef: conversationRef(),
-      artifacts: [...shown.first, ...shown.older],
+      artifacts: [...shown.page, ...shown.named, ...shown.older],
       tasks: shown.tasks,
     })
   })
@@ -260,11 +281,23 @@ export function AgentResults(props: {
       .toSorted((a, b) => a.label.localeCompare(b.label))
     return named.length ? [ALL_PROJECTS, ...named] : []
   })
+  // A chosen kind or project with no results left has no control to clear it, so it stops counting.
+  const shownGroup = () => {
+    const chosen = group()
+    return chosen !== 'all' && groups().includes(chosen) ? chosen : 'all'
+  }
+  const shownProject = () =>
+    projectOptions().find((option) => option.value === projectId()) ?? ALL_PROJECTS
   const shown = createMemo(() =>
-    filterResults(results() ?? [], { query: query(), group: group(), projectId: projectId() })
+    filterResults(results() ?? [], {
+      query: query(),
+      group: shownGroup(),
+      projectId: shownProject().value,
+    })
   )
   const byWeek = createMemo(() => groupResultsByWeek(shown()))
-  const filtering = () => query().trim() !== '' || group() !== 'all' || projectId() !== 'all'
+  const filtering = () =>
+    query().trim() !== '' || shownGroup() !== 'all' || shownProject() !== ALL_PROJECTS
 
   const empty = () => {
     if (!props.agent) return 'Open a conversation to see its agent’s results.'
@@ -293,9 +326,7 @@ export function AgentResults(props: {
             <Show when={projectOptions().length > 0}>
               <Select<ProjectOption>
                 options={[...projectOptions()]}
-                value={
-                  projectOptions().find((option) => option.value === projectId()) ?? ALL_PROJECTS
-                }
+                value={shownProject()}
                 onChange={(option) => setProjectId(option?.value ?? 'all')}
                 optionValue="value"
                 optionTextValue="label"
@@ -319,7 +350,7 @@ export function AgentResults(props: {
               aria-label="Kind"
               size="sm"
               class="flex-wrap"
-              value={group()}
+              value={shownGroup()}
               onChange={(value: string | null) =>
                 setGroup((value as ResultGroup | 'all' | null) ?? 'all')
               }

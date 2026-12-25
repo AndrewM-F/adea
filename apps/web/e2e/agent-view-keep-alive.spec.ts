@@ -107,3 +107,41 @@ test('Agent view keeps its DOM across a trip to the library and ignores shortcut
   await sent
   expect(markAllRead).toHaveLength(1)
 })
+
+test('a failed re-read after a dropped connection keeps the open workspace', async ({
+  consoleGuard,
+  context,
+  page,
+}) => {
+  test.setTimeout(150_000)
+  consoleGuard.expect({
+    why: 'the reads after the reconnect are refused on purpose',
+    status: 503,
+    url: /\/api\/(v1\/)?workspaces\//,
+  })
+  await page.route('**/api/workspaces', (route) => route.fulfill({ json: [workspace] }))
+  await openShell(page)
+  const agentMain = page.locator(
+    'main.conventional-workspace:not(.conventional-workspace--loading)'
+  )
+  await expect(agentMain).toBeVisible({ timeout: 60_000 })
+  const picker = page.getByText('Choose workspace', { exact: true })
+  await expect(picker).toHaveCount(0)
+
+  // Reads are fresh for 30 seconds; only an older one is read again on reconnect.
+  await page.waitForTimeout(31_000)
+  let refused = 0
+  await page.route('**/api/workspaces/bootstrap', (route) => {
+    refused += 1
+    return route.fulfill({ status: 503, json: { error: 'unavailable' } })
+  })
+  await context.setOffline(true)
+  await context.setOffline(false)
+  await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(2)
+  // Past the last retry (they back off to 4 seconds), so the read has settled as failed.
+  await page.waitForTimeout(12_000)
+
+  await expect(page.getByText('Something interrupted the workspace')).toHaveCount(0)
+  await expect(picker).toHaveCount(0)
+  await expect(agentMain).toBeVisible()
+})

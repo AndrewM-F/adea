@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { readTaskFollowUpCommand } from '@adea-ai/types'
+import { parseWorkspaceId, readTaskFollowUpCommand } from '@adea-ai/types'
 import { Effect } from 'effect'
 
 import {
@@ -30,9 +30,15 @@ import {
   type WorkspaceRouteFailure,
   routeFailureResponse,
   WorkspaceRouteInvalidRequest,
+  WorkspaceRouteUnavailable,
 } from './effect/error-catalogue'
-import { admitWorkspaceRoute, workspaceRouteCommandStep } from './effect/workspace-route'
-import { RequestDatabase } from './effect/database'
+import {
+  guardWorkspaceRoute,
+  resolveWorkspaceRouteCaller,
+  workspaceRouteCommandStep,
+} from './effect/workspace-route'
+import { RequestDatabase, requestDatabaseClient } from './effect/database'
+import { RequestAuthority, requestAuthorizationEffect } from './effect/request-authority'
 import type { RequestServices } from './effect/services'
 
 export function isUuid(value: unknown): value is string {
@@ -43,7 +49,11 @@ function optionalUuid(value: unknown): value is string | null | undefined {
   return value === undefined || value === null || isUuid(value)
 }
 
-export function readTaskCommand(request: Request, requireVersion: boolean): TaskCommand | null {
+export function readTaskCommand(
+  request: Request,
+  requireVersion: boolean,
+  projectEditorOnly: boolean
+): TaskCommand | null {
   const idempotencyKey = request.headers.get('idempotency-key')?.trim()
   const requestId = request.headers.get('x-request-id')?.trim()
   const correlationId = request.headers.get('x-correlation-id')?.trim()
@@ -61,6 +71,7 @@ export function readTaskCommand(request: Request, requireVersion: boolean): Task
     ...(correlationId ? { correlationId } : {}),
     ...(expectedVersion !== undefined ? { expectedVersion } : {}),
     idempotencyKey,
+    ...(projectEditorOnly ? { projectEditorOnly } : {}),
     requestId,
   }
 }
@@ -126,6 +137,37 @@ export function taskRouteMapping(request: Request) {
     routeFailureResponse(error, request, taskErrorResponse)
 }
 
+/**
+ * The checks a task write makes. A workspace member without the write role is let through to the
+ * store as a project editor only: it allows the write in a members-only project they edit
+ * (ADR 0012) and answers any other task as unavailable.
+ */
+export const admitTaskWriteRoute = (request: Request, workspaceId: string) =>
+  Effect.gen(function* () {
+    yield* guardWorkspaceRoute(request)
+    const caller = yield* resolveWorkspaceRouteCaller(request, workspaceId)
+    const { resolution } = caller
+    if (!workspaceId) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    const authority = yield* RequestAuthority
+    const database = yield* requestDatabaseClient
+    let { membership } = caller
+    const decision = yield* requestAuthorizationEffect(
+      authority,
+      resolution.principal,
+      'workspace.update',
+      parseWorkspaceId(workspaceId),
+      {
+        database,
+        ...(membership !== undefined ? { membership } : {}),
+        observeMembership: (read) => (membership = read),
+      }
+    )
+    if (decision.allowed) return { projectEditorOnly: false, resolution }
+    if (!membership || membership.deletionPending)
+      return yield* Effect.fail(new WorkspaceRouteUnavailable())
+    return { projectEditorOnly: true, resolution }
+  })
+
 export const invalidTaskRequest = Effect.fail(new WorkspaceRouteInvalidRequest())
 
 export function taskActionProgram(
@@ -136,8 +178,8 @@ export function taskActionProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const { taskId, workspaceId } = yield* Effect.promise(async () => params)
-      const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const command = readTaskCommand(request, true)
+      const { projectEditorOnly, resolution } = yield* admitTaskWriteRoute(request, workspaceId)
+      const command = readTaskCommand(request, true, projectEditorOnly)
       const body = yield* Effect.tryPromise({
         try: () => readJsonRequest(request),
         catch: () => new WorkspaceRouteInvalidRequest(),

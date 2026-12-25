@@ -77,6 +77,7 @@ export function AgentChannelsSection(props: {
   const [state, setState] = createSignal<MessagingConnections>()
   const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal<string | false>(false)
+  const [unread, setUnread] = createSignal(false)
   const [open, setOpen] = createSignal<MessagingProvider>()
   createNoticeToast(failed, { key: 'agent-channels-error' })
   let alive = true
@@ -84,11 +85,15 @@ export function AgentChannelsSection(props: {
   onCleanup(() => (alive = false))
   const load = async () => {
     const mine = ++revision
+    setUnread(false)
     try {
       const next = await props.service.list(props.agent.id)
       if (alive && mine === revision) setState(next)
     } catch {
-      if (alive && mine === revision) setFailed('Couldn’t load channels. Try again.')
+      if (alive && mine === revision) {
+        setUnread(true)
+        setFailed('Couldn’t load channels. Try again.')
+      }
     }
   }
   onSettled(() => void load())
@@ -112,8 +117,9 @@ export function AgentChannelsSection(props: {
     } catch {
       if (alive) setFailed('Couldn’t disconnect. Try again.')
     } finally {
-      if (alive) setBusy(false)
+      // Off until the row is gone: a second press would fail on a channel already disconnected.
       await load()
+      if (alive) setBusy(false)
     }
   }
   return (
@@ -123,81 +129,102 @@ export function AgentChannelsSection(props: {
       data-agent-channels
     >
       <h3 class="truncate text-sm font-medium">{`Channels · talk to ${props.agent.name} outside ADEA`}</h3>
-      <ItemGroup>
-        <For each={PROVIDERS}>
-          {(provider) => (
-            <ItemGroupEntry
-              stackTrailing
-              data-channel={provider}
-              media={<ServiceMark serviceId={provider} name={MESSAGING_PROVIDER_NAMES[provider]} />}
-              trailing={
-                <div class="flex shrink-0 items-center gap-2">
-                  <Show
-                    when={binding(provider)}
-                    fallback={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!state() || !available(provider)}
-                        onClick={() => setOpen(provider)}
-                      >
-                        Connect
-                      </Button>
-                    }
-                  >
-                    {(row) => (
-                      <>
-                        <Show
-                          when={messagingConnectionReady(row())}
-                          fallback={
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setOpen(provider)}
-                            >
-                              Manage
-                            </Button>
-                          }
-                        >
-                          <Badge variant="success">Ready</Badge>
-                        </Show>
+      <Show
+        when={state() || !unread()}
+        fallback={
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFailed(false)
+                void load()
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        }
+      >
+        <ItemGroup>
+          <For each={PROVIDERS}>
+            {(provider) => (
+              <ItemGroupEntry
+                stackTrailing
+                data-channel={provider}
+                media={
+                  <ServiceMark serviceId={provider} name={MESSAGING_PROVIDER_NAMES[provider]} />
+                }
+                trailing={
+                  <div class="flex shrink-0 items-center gap-2">
+                    <Show
+                      when={binding(provider)}
+                      fallback={
                         <Button
                           type="button"
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
-                          disabled={busy()}
-                          onClick={() => void disconnect(row())}
+                          disabled={!state() || !available(provider)}
+                          onClick={() => setOpen(provider)}
                         >
-                          Disconnect
+                          Connect
                         </Button>
-                      </>
-                    )}
-                  </Show>
-                </div>
-              }
-            >
-              <ItemTitle>
-                <span class="block truncate">{MESSAGING_PROVIDER_NAMES[provider]}</span>
-              </ItemTitle>
-              <ItemDescription clamp={false}>
-                <span class="block truncate">
-                  {state()
-                    ? channelLine(
-                        provider,
-                        binding(provider),
-                        available(provider),
-                        Date.now(),
-                        unsupported(provider)
-                      )
-                    : 'Checking…'}
-                </span>
-              </ItemDescription>
-            </ItemGroupEntry>
-          )}
-        </For>
-      </ItemGroup>
+                      }
+                    >
+                      {(row) => (
+                        <>
+                          <Show
+                            when={messagingConnectionReady(row())}
+                            fallback={
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setOpen(provider)}
+                              >
+                                Manage
+                              </Button>
+                            }
+                          >
+                            <Badge variant="success">Ready</Badge>
+                          </Show>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy()}
+                            onClick={() => void disconnect(row())}
+                          >
+                            Disconnect
+                          </Button>
+                        </>
+                      )}
+                    </Show>
+                  </div>
+                }
+              >
+                <ItemTitle>
+                  <span class="block truncate">{MESSAGING_PROVIDER_NAMES[provider]}</span>
+                </ItemTitle>
+                <ItemDescription clamp={false}>
+                  <span class="block truncate">
+                    {state()
+                      ? channelLine(
+                          provider,
+                          binding(provider),
+                          available(provider),
+                          Date.now(),
+                          unsupported(provider)
+                        )
+                      : 'Checking…'}
+                  </span>
+                </ItemDescription>
+              </ItemGroupEntry>
+            )}
+          </For>
+        </ItemGroup>
+      </Show>
       <Show when={open()} keyed>
         {(provider) => (
           <MessagingConnectDialog

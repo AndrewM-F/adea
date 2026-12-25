@@ -1,6 +1,6 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import type { QueryClient } from '@tanstack/solid-query'
-import { createWorkspaceEventSubscription } from '../../src/events'
+import { createWorkspaceEventSubscription, STREAM_SILENCE_MS } from '../../src/events'
 
 const settle = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve()
@@ -186,4 +186,128 @@ test('visibility preserves a pending server retry deadline across repeated hide/
   expect(requests).toBe(2)
   expect(retry.size).toBe(0)
   subscription.stop()
+})
+
+test('a pause and a refusal say why the stream ended; a drop does not', async () => {
+  const ends: Array<string | undefined> = []
+  const visible = visibility()
+  const answers = [200, 200, 401]
+  let close: (() => void) | undefined
+  const subscription = createWorkspaceEventSubscription({
+    workspaceId: 'workspace',
+    url: '/events',
+    visibility: visible,
+    onDiagnostic: ({ event, reason }) => {
+      if (event === 'disconnected') ends.push(reason)
+    },
+    queryClient: {
+      getQueryCache: () => ({ find: () => undefined, findAll: () => [] }),
+    } as unknown as QueryClient,
+    schedule(run) {
+      run()
+      return () => undefined
+    },
+    fetchImpl: (async () => {
+      const status = answers.shift()!
+      if (status !== 200) return new Response(null, { status })
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            close = () => controller.close()
+          },
+        })
+      )
+    }) as unknown as typeof fetch,
+  })
+  await settle()
+  visible.set(false)
+  await settle()
+  expect(ends).toEqual(['paused'])
+  visible.set(true)
+  await settle()
+  close!()
+  await settle()
+  expect(ends).toEqual(['paused', undefined, 'stopped'])
+  subscription.stop()
+})
+
+/** A stream that opens and then goes silent, as after the network under it is gone. */
+function silentStream() {
+  const visible = visibility()
+  const signals: AbortSignal[] = []
+  const urls: string[] = []
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = []
+  const subscription = createWorkspaceEventSubscription({
+    workspaceId: 'workspace',
+    url: '/events',
+    visibility: visible,
+    random: () => 0,
+    queryClient: {
+      getQueryCache: () => ({ find: () => undefined, findAll: () => [] }),
+      invalidateQueries: () => Promise.resolve(),
+    } as unknown as QueryClient,
+    fetchImpl: (async (url, options) => {
+      urls.push(String(url))
+      signals.push(options!.signal as AbortSignal)
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controllers.push(controller)
+            controller.enqueue(
+              new TextEncoder().encode(
+                'id: c2lnbmVk.Y3Vyc29y\nevent: workspace.withheld\ndata: {"workspaceSequence":7}\n\n'
+              )
+            )
+          },
+        })
+      )
+    }) as typeof fetch,
+  })
+  return { controllers, signals, subscription, urls, visible }
+}
+
+test('a stream whose heartbeats stop is replaced from its cursor', async () => {
+  jest.useFakeTimers()
+  try {
+    const { controllers, signals, subscription, urls } = silentStream()
+    await settle()
+    // Heartbeats keep a quiet stream open.
+    for (let beat = 0; beat < 8; beat++) {
+      jest.advanceTimersByTime(15_000)
+      controllers[0]!.enqueue(new TextEncoder().encode(': heartbeat\n\n'))
+      await settle()
+    }
+    expect(urls).toHaveLength(1)
+    jest.advanceTimersByTime(STREAM_SILENCE_MS)
+    await settle()
+    expect(signals[0]!.aborted).toBe(true)
+    jest.advanceTimersByTime(1_000)
+    await settle()
+    expect(urls).toEqual(['/events', '/events?cursor=c2lnbmVk.Y3Vyc29y'])
+    subscription.stop()
+    await settle()
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('coming back after a sleep replaces the stream that went silent at once', async () => {
+  jest.useFakeTimers()
+  try {
+    const { subscription, urls, visible } = silentStream()
+    await settle()
+    // The clock moved on while the computer slept; its timers did not run.
+    jest.setSystemTime(Date.now() + 20 * 60_000)
+    visible.set(true)
+    await settle()
+    expect(urls).toHaveLength(2)
+    // The new stream is heard: nothing else restarts it.
+    visible.set(true)
+    await settle()
+    expect(urls).toHaveLength(2)
+    subscription.stop()
+  } finally {
+    jest.useRealTimers()
+  }
 })

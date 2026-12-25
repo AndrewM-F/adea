@@ -353,15 +353,45 @@ describe.skipIf(!connectionUrl)('persistent Agent identity', () => {
     })
     expect(roster.map((agent) => agent.id)).toContain(draft.id)
 
+    // Customize edits a draft before it is enabled, as it edits an Agent that is on.
+    const renamed = await updateAgentPresentation(
+      connection.db,
+      a.workspace.id,
+      draft.id,
+      owner.principal,
+      { expectedRevision: draft.revision!, name: 'Reviewed', roleSummary: 'Finds sources' }
+    )
+    expect(renamed).toMatchObject({ lifecycleState: 'draft', name: 'Reviewed' })
+    const project = await createProject(connection.db, a.workspace.id, owner.principal, {
+      iconKey: 'general',
+      name: 'Research',
+    })
+    const placed = await assignAgentToProject(
+      connection.db,
+      a.workspace.id,
+      draft.id,
+      owner.principal,
+      { expectedRevision: renamed.revision!, projectId: project.id }
+    )
+    expect(placed).toMatchObject({ lifecycleState: 'draft', projectId: project.id })
+    const reviewed = await changeAgentProfile(
+      connection.db,
+      a.workspace.id,
+      draft.id,
+      owner.principal,
+      { expectedRevision: draft.profile.revision!, profileId: 'general', profileVersion: '2' }
+    )
+    expect(reviewed).toMatchObject({ lifecycleState: 'draft', profile: { version: '2' } })
+
     await expect(
-      enableAgent(connection.db, a.workspace.id, draft.id, owner.principal, draft.revision + 1)
+      enableAgent(connection.db, a.workspace.id, draft.id, owner.principal, draft.revision)
     ).rejects.toBeInstanceOf(AgentRevisionConflictError)
     const enabled = await enableAgent(
       connection.db,
       a.workspace.id,
       draft.id,
       owner.principal,
-      draft.revision
+      reviewed.revision
     )
     expect(enabled.lifecycleState).toBe('active')
     // Enabling again answers the agent as it is.
@@ -399,6 +429,7 @@ describe.skipIf(!connectionUrl)('persistent Agent identity', () => {
     for (const workspaceId of [a.workspace.id, b.workspace.id]) {
       await connection.db.delete(agents).where(eq(agents.workspaceId, workspaceId))
       await connection.db.delete(channels).where(eq(channels.workspaceId, workspaceId))
+      await connection.db.delete(projects).where(eq(projects.workspaceId, workspaceId))
       await connection.db
         .delete(workspaceMemberships)
         .where(eq(workspaceMemberships.workspaceId, workspaceId))

@@ -1,3 +1,5 @@
+import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid-query'
+
 /**
  * Query results that Solid's store keeps as they are, and that keep their identity across refetches.
  *
@@ -86,4 +88,39 @@ export function shareSnapshotList<T extends object>(
 /** Whether two arrays hold the same records in the same order. */
 export function sameRecords(left: readonly unknown[], right: readonly unknown[]): boolean {
   return left.length === right.length && left.every((record, index) => record === right[index])
+}
+
+/** Queries whose running read is followed by one more, for a change that read may have missed. */
+const followed = new WeakSet<Query>()
+
+/**
+ * `invalidateQueries` for data that has just changed. Query restarts a refetch that is already
+ * running, but not a first load, and not a read no view is watching any more: their answer, which
+ * may have left the server before the change, would land as current and hide the change until the
+ * next one. Those reads finish (a first load restarted by every message might never end) and are
+ * then invalidated again.
+ */
+export async function invalidateChanged(
+  queryClient: QueryClient,
+  filters: InvalidateQueryFilters
+): Promise<void> {
+  const running = queryClient
+    .getQueryCache()
+    .findAll({ ...filters, fetchStatus: 'fetching' })
+    .filter((query) => query.state.data === undefined || !query.isActive())
+  const watched: Promise<void>[] = []
+  for (const query of running) {
+    if (followed.has(query)) continue
+    followed.add(query)
+    // Joins the running read: a query that is already fetching starts nothing new.
+    const again = query.fetch().then(
+      () => {
+        followed.delete(query)
+        return queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true })
+      },
+      () => void followed.delete(query)
+    )
+    if (query.isActive()) watched.push(again)
+  }
+  await Promise.all([queryClient.invalidateQueries(filters), ...watched])
 }

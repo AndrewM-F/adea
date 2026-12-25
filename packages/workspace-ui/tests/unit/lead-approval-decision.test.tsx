@@ -231,3 +231,104 @@ test('an action that always asks offers Allow once and Deny only', () => {
   expect(button(`Deny: ${prompt}`)).not.toBeNull()
   expect(document.body.textContent).not.toContain('Always allow')
 })
+
+test('a re-read of the same request leaves its card, and focus in it, in place', async () => {
+  const { createSignal } = await import('solid-js')
+  const read = (): Parameters<typeof LeadApprovalDecision>[0]['approvals'] => [
+    { approvalId: 'int_1', prompt, effectDigest },
+  ]
+  const [approvals, setApprovals] = createSignal(read())
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <LeadApprovalDecision approvals={approvals()} canDecide onDecide={async () => undefined} />
+    ),
+    root
+  )
+  const deny = button(`Deny: ${prompt}`)!
+  deny.focus()
+  // The turn is read again every few seconds: the same request in new objects, then another one.
+  setApprovals([...read(), { approvalId: 'int_2', prompt: 'Another action.', effectDigest }])
+  await settle()
+  expect(button('Deny: Another action.')).not.toBeNull()
+  expect(button(`Deny: ${prompt}`)).toBe(deny)
+  expect(document.activeElement).toBe(deny)
+})
+
+test('Always allow stays with the turn it was pressed in when the person moves on meanwhile', async () => {
+  const { createSignal } = await import('solid-js')
+  const [turn, setTurn] = createSignal({ dispatchId: 'dispatch_1', approvalId: 'int_1' })
+  const decided: string[] = []
+  let saved!: () => void
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => {
+    const onDecide = () => {
+      const { dispatchId } = turn()
+      return async (approval: { approvalId: string }, decision: string) => {
+        decided.push(`${decision}:${dispatchId}:${approval.approvalId}`)
+      }
+    }
+    return (
+      <LeadApprovalDecision
+        approvals={[
+          { approvalId: turn().approvalId, prompt: turn().approvalId, effectDigest, proposal },
+        ]}
+        canDecide
+        onDecide={onDecide()}
+        onAlwaysAllow={() => new Promise<void>((resolve) => (saved = resolve))}
+      />
+    )
+  }, root)
+  button('Always allow draft MRs in adea: int_1')!.click()
+  await settle()
+  // Another conversation, whose own request the first one's slow machine does not hold up.
+  setTurn({ dispatchId: 'dispatch_2', approvalId: 'int_2' })
+  await settle()
+  expect(button('Deny: int_2')!.disabled).toBe(false)
+  button('Deny: int_2')!.click()
+  await settle()
+  saved()
+  await settle()
+  expect(decided).toEqual(['deny:dispatch_2:int_2', 'approve:dispatch_1:int_1'])
+})
+
+test('a rule saved before its approval fails is said, and is not saved twice', async () => {
+  const calls: string[] = []
+  mount({
+    approvals: [{ approvalId: 'int_1', prompt, effectDigest, proposal }],
+    canDecide: true,
+    onDecide: async (_approval, decision) => {
+      calls.push(decision)
+      if (calls.length === 2)
+        throw Object.assign(new Error('refused'), { code: 'RELAY_APPROVAL_UNVERIFIABLE' })
+    },
+    onAlwaysAllow: async () => {
+      calls.push('rule')
+    },
+  })
+  button(`Always allow draft MRs in adea: ${prompt}`)!.click()
+  await settle()
+  // The rule stands from here on, whatever the person decides about this one action.
+  expect(recordedToasts.find((entry) => entry.tone === 'error')?.title).toBe(
+    `${leadApprovalErrorMessage({ code: 'RELAY_APPROVAL_UNVERIFIABLE' })} The rule was saved.`
+  )
+  button(`Always allow draft MRs in adea: ${prompt}`)!.click()
+  await settle()
+  expect(calls).toEqual(['rule', 'approve', 'approve'])
+})
+
+test('a decision whose answer was lost never reads as one that did nothing', () => {
+  for (const code of [
+    'RELAY_UNAVAILABLE',
+    'RELAY_RESULT_INVALID',
+    'RELAY_LEAD_RESPONSE_INVALID',
+    'LEAD_APPROVAL_ANSWER_RESPONSE_INVALID',
+  ])
+    expect(leadApprovalErrorMessage({ code })).not.toContain('Nothing was approved')
+  // A machine that was offline never got it.
+  expect(leadApprovalErrorMessage({ code: 'RELAY_DEVICE_OFFLINE' })).toContain(
+    'Nothing was approved'
+  )
+})

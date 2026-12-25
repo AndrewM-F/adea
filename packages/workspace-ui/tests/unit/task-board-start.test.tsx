@@ -10,6 +10,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { TaskBoard } = await import('../../src/task-board')
+const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 
 const mounted: (() => void)[] = []
 afterEach(() => {
@@ -43,7 +44,11 @@ function task(id: string, overrides: Partial<TaskSummary> = {}): TaskSummary {
   } as TaskSummary
 }
 
-function mountBoard(initial: readonly TaskSummary[], busy = false) {
+function mountBoard(
+  initial: readonly TaskSummary[],
+  busy = false,
+  writes: Partial<Parameters<typeof TaskBoard>[0]> = {}
+) {
   const [tasks, setTasks] = createSignal(initial)
   const [selected, setSelected] = createSignal<string | null>(null)
   const started: string[] = []
@@ -78,6 +83,7 @@ function mountBoard(initial: readonly TaskSummary[], busy = false) {
           projects={[]}
           selectedTaskId={selected()}
           tasks={tasks()}
+          {...writes}
         />
       ),
       root
@@ -185,4 +191,45 @@ test('closing the panel of a task that changed lane returns focus to its card', 
   await settle()
   expect(board.lane('a')).toBe('Queued')
   expect(document.activeElement).toBe(title())
+})
+
+const refused = () => document.body.textContent?.includes('Couldn’t move this task') ?? false
+
+test('a refused move is reported only while the card is not where it was put last', async () => {
+  mounted.push(render(() => <Toaster />, document.body.appendChild(document.createElement('div'))))
+  const answers: { accept: () => void; refuse: () => void }[] = []
+  const write = (lane: TaskSummary['lifecycleState']) => (moved: TaskSummary) => {
+    board.move(moved.id, lane)
+    return new Promise<void>((resolve, reject) =>
+      answers.push({ accept: resolve, refuse: () => reject(new Error('refused')) })
+    )
+  }
+  const board = mountBoard([task('a')], false, {
+    onQueue: write('queued'),
+    onStart: write('in_progress'),
+    onReview: write('in_review'),
+  })
+  await settle()
+  const right = async () => {
+    board.card('a')!.focus()
+    board
+      .card('a')!
+      .dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, ctrlKey: true, key: 'ArrowRight' })
+      )
+    await settle()
+  }
+  await right()
+  await right()
+  expect(board.lane('a')).toBe('In progress')
+  answers[0]!.refuse()
+  await settle()
+  answers[1]!.accept()
+  await settle()
+  expect(refused()).toBe(false)
+
+  await right()
+  answers[2]!.refuse()
+  await settle()
+  expect(refused()).toBe(true)
 })

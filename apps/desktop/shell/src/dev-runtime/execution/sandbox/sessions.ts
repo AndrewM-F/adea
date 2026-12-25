@@ -103,6 +103,8 @@ export type SandboxSessions = Readonly<{
     liveTerminalIds: readonly string[],
     wrapper?: GuestShellWrapper
   ): Promise<SandboxTerminalLaunch>
+  /** Writes a harness line too long to type as a script in the guest; answers its path there. */
+  writeLaunchScript(sessionId: string, terminalId: string, line: string): Promise<string>
   /** One guest read, answered as the read it stands for. */
   saveFile(sessionId: string, request: SandboxFileSave): Promise<FileWriteResult>
   gitIndex(
@@ -410,6 +412,19 @@ export function createSandboxSessions(input: SandboxSessionsInput): SandboxSessi
         ...(context.resource.kind === 'sandbox' && context.resource.guestPath
           ? { cwd: context.resource.guestPath }
           : {}),
+      }
+    },
+
+    async writeLaunchScript(sessionId, terminalId, line) {
+      sandboxSession(sessionId)
+      await pending.get(sessionId)
+      const context = await resumed(sessionId)
+      if (context?.state !== 'ready')
+        throw devError('invalid_state', 'Session stopped. Restart it to open a terminal.')
+      try {
+        return await input.provider.writeLaunchScript(context, terminalId, line)
+      } catch (error) {
+        throw sandboxDevError(error)
       }
     },
 

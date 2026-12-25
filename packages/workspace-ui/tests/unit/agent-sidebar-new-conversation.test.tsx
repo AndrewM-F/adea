@@ -89,3 +89,12 @@ test('with only one Agent there is nothing to pick, so no chevron', async () => 
   await until(() => control('New conversation') !== null, 'the New conversation button')
   expect(control('Start with another Agent')).toBeNull()
 })
+
+test('pressing the open New conversation row keeps the Agent it was started with', async () => {
+  const started: (string | undefined)[] = []
+  mount([RESEARCH, OCTY], started)
+  await until(() => document.querySelector('[data-new-conversation-row]') !== null, 'the row')
+  // It is the current page already: starting again would address it to the default Agent.
+  document.querySelector<HTMLElement>('[data-new-conversation-row]')!.click()
+  expect(started).toHaveLength(0)
+})

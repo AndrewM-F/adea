@@ -236,6 +236,9 @@ export async function fetchFromSidecar(
   const { port, token } = current.info
   if (typeof port !== 'number' || !Number.isInteger(port) || port <= 0 || port > 65_535)
     throw new AppHostError('the sidecar named no port')
+  // The port is the app's word. Adea's own is no sidecar, and this window's requests carry its origin.
+  if (globalThis.location?.origin === `http://127.0.0.1:${port}`)
+    throw new AppHostError('the sidecar named a port that is not its own')
   const headers = new Headers(init.headers)
   if (typeof token === 'string' && !headers.has('authorization'))
     headers.set('authorization', `Bearer ${token}`)

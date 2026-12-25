@@ -119,6 +119,34 @@ describe('the local read state', () => {
     expect(state).toMatchObject({ lastReadSequence: 10, topLevelUnreadCount: 100 })
   })
 
+  test('marking a conversation unread keeps what was read, as Adea does', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    message(store, 'ch1', 'a1')
+    message(store, 'ch1', 'a2')
+    const latest = store.latestSequence('ch1')
+    const local = localAgent(store)
+    const mark = async (action: string) => {
+      const answer = await local.request({
+        method: 'POST',
+        path: `/v1/workspaces/${WORKSPACE}/read-state/channels/ch1`,
+        body: { action },
+      })
+      if (!answer.handled) throw new Error('unhandled')
+      return (answer.body as { readState: Record<string, unknown>[] }).readState[0]
+    }
+    await mark('read')
+    expect(await mark('unread')).toMatchObject({
+      lastReadSequence: latest,
+      manuallyUnread: true,
+      readAt: STAMP,
+      topLevelUnreadCount: 0,
+      unread: true,
+    })
+    message(store, 'ch1', 'a3')
+    expect((await readStates(local))[0]).toMatchObject({ topLevelUnreadCount: 1 })
+  })
+
   test('names the changed conversations and answers only those', async () => {
     const store = seededStore()
     for (const id of ['ch1', 'ch2', 'ch3']) channel(store, id)
@@ -190,6 +218,72 @@ describe('the local read state', () => {
     ])
   })
 
+  test('a stale read mark never makes messages already read unread again', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    for (let index = 0; index < 8; index += 1) message(store, 'ch1', `a${index}`)
+    const local = localAgent(store)
+    await readStates(local, 'POST')
+    const answer = await local.request({
+      method: 'POST',
+      path: `/v1/workspaces/${WORKSPACE}/read-state/channels/ch1`,
+      body: { action: 'read', lastReadSequence: 5 },
+    })
+    expect(answer).toMatchObject({
+      handled: true,
+      status: 200,
+      body: { readState: [{ lastReadSequence: 8, topLevelUnreadCount: 0, unread: false }] },
+    })
+  })
+
+  test('renaming a conversation is not activity in it', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    message(store, 'ch1', 'a1')
+    store.updateChannel('ch1', 1, { title: 'Renamed' }, '2026-11-09T00:00:00.000Z')
+    const [state] = await readStates(localAgent(store))
+    expect(state).toMatchObject({ latestActivityAt: STAMP })
+  })
+
+  test('a thread lists its replies, not the message it is about', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    message(store, 'ch1', 'root')
+    message(store, 'ch1', 'other')
+    message(store, 'ch1', 'reply', { fromUser: true, thread: 'root' })
+    for (const page of ['', '&tail=true', '&beforeSequence=9']) {
+      const answer = await localAgent(store).request({
+        method: 'GET',
+        path: `/v1/workspaces/${WORKSPACE}/channels/ch1/messages?threadRootMessageId=root${page}`,
+      })
+      if (!answer.handled) throw new Error('unhandled')
+      const { messages } = answer.body as { messages: { id: string }[] }
+      expect(messages.map(({ id }) => id)).toEqual(['reply'])
+    }
+  })
+
+  test('a thread read mark is answered on this machine, never left to the network', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    message(store, 'ch1', 'root')
+    message(store, 'ch1', 'reply', { fromUser: true, thread: 'root' })
+    const local = localAgent(store)
+    const mark = (root: string, action: string) =>
+      local.request({
+        method: 'POST',
+        path: `/v1/workspaces/${WORKSPACE}/read-state/threads/${root}`,
+        body: { action, channelId: 'ch1' },
+      })
+    expect(await mark('root', 'read')).toMatchObject({
+      handled: true,
+      status: 200,
+      // The thread's mark leaves the conversation's own alone.
+      body: { readState: [{ channelId: 'ch1', lastReadSequence: 0, topLevelUnreadCount: 1 }] },
+    })
+    expect(await mark('root', 'unread')).toMatchObject({ handled: true, status: 501 })
+    expect(await mark('missing', 'read')).toMatchObject({ handled: true, status: 404 })
+  })
+
   test('reading the badges decodes no message rows', async () => {
     const store = seededStore()
     channel(store, 'ch1')
@@ -204,6 +298,46 @@ describe('the local read state', () => {
     } finally {
       parse.mockRestore()
     }
+  })
+})
+
+describe('the turns that wait on the person', () => {
+  const turn = (store: LocalAgentStore, intentId: string, status: object) =>
+    store.insertLeadTurn({
+      intentId,
+      channelId: 'ch1',
+      messageId: `m-${intentId}`,
+      status: { intentId, ...status },
+      requested: null,
+      admittedAt: STAMP,
+    })
+  const turns = async (store: LocalAgentStore, state: string) => {
+    const answer = await localAgent(store).request({
+      method: 'GET',
+      path: `/v1/workspaces/${WORKSPACE}/lead-turns?state=${state}`,
+    })
+    if (!answer.handled) throw new Error('unhandled')
+    return (answer.body as { leadTurns: { intentId: string }[] }).leadTurns.map(
+      ({ intentId }) => intentId
+    )
+  }
+
+  test('a message held behind a waiting turn does not hide it', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    turn(store, 'asks', { state: 'awaiting_input', dispatchId: `dispatch_${'a'.repeat(32)}` })
+    turn(store, 'held', { state: 'blocked', reasonCode: 'CONVERSATION_BUSY' })
+    expect(await turns(store, 'awaiting_input')).toEqual(['asks'])
+    expect(await turns(store, 'active')).toEqual(['asks'])
+  })
+
+  test('a later turn that ran leaves the earlier one behind', async () => {
+    const store = seededStore()
+    channel(store, 'ch1')
+    turn(store, 'asks', { state: 'awaiting_input', dispatchId: `dispatch_${'a'.repeat(32)}` })
+    turn(store, 'done', { state: 'succeeded', dispatchId: `dispatch_${'b'.repeat(32)}` })
+    turn(store, 'held', { state: 'blocked', reasonCode: 'CONVERSATION_BUSY' })
+    expect(await turns(store, 'active')).toEqual([])
   })
 })
 

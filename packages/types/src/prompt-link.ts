@@ -86,6 +86,41 @@ const HIDDEN = /[\p{Default_Ignorable_Code_Point}\u{fff9}-\u{fffb}\u{13430}-\u{1
 const EMOJI_SEQUENCE =
   /[0-9#*]\u{fe0f}\u{20e3}|(?![0-9#*])\p{Emoji}[\u{fe0e}\u{fe0f}]|\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f}/gu
 
+/** An emoji made of several, such as a family or a profession: each one joined to the next. */
+const JOINED_EMOJI =
+  /\p{Extended_Pictographic}(?:\u{fe0f}|\p{Emoji_Modifier})?(?:\u{200d}\p{Extended_Pictographic}(?:\u{fe0f}|\p{Emoji_Modifier})?)+/gu
+
+/** A letter of a script whose spelling uses the zero-width joiner and non-joiner. */
+const JOINING_LETTER = String.raw`(?=\p{L})[${[
+  'Adlam',
+  'Arabic',
+  'Bengali',
+  'Devanagari',
+  'Gujarati',
+  'Gurmukhi',
+  'Kannada',
+  'Khmer',
+  'Malayalam',
+  'Mongolian',
+  'Myanmar',
+  'Nko',
+  'Oriya',
+  'Sinhala',
+  'Syriac',
+  'Tamil',
+  'Telugu',
+]
+  .map((script) => String.raw`\p{Script_Extensions=${script}}`)
+  .join('')}]`
+/**
+ * Where those scripts write one: after such a letter and its marks, and, in Arabic script, between
+ * a word or number of any script and its ending. One at a time, so a second one stays hidden.
+ */
+const SPELLED_JOINER = /* @__PURE__ */ new RegExp(
+  String.raw`${JOINING_LETTER}\p{M}*[\u200c\u200d](?:\p{M}+[\u200c\u200d])*|[\p{L}\p{N}]\p{M}*\u200c(?=(?=\p{L})\p{Script_Extensions=Arabic})`,
+  'gu'
+)
+
 /** C0/C1 controls other than tab and newline. */
 function isControl(code: number): boolean {
   return (code <= 0x1f && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f)
@@ -109,8 +144,14 @@ export function promptLooksLikeCredential(text: string): boolean {
  */
 export function promptHasHiddenCharacters(text: string): boolean {
   for (const char of text) if (isControl(char.codePointAt(0)!)) return true
-  // A space stands in for each sequence, so what is left on either side never joins into another.
-  return HIDDEN.test(text.replace(EMOJI_SEQUENCE, ' '))
+  // A space stands in for each one, so what is left on either side never joins into another. The
+  // marks beside a joiner stay, because some of them are hidden characters themselves.
+  return HIDDEN.test(
+    text
+      .replace(JOINED_EMOJI, ' ')
+      .replace(EMOJI_SEQUENCE, ' ')
+      .replace(SPELLED_JOINER, (spelled) => spelled.replace(/[\u200c\u200d]/g, ' '))
+  )
 }
 
 /** A prompt as a link carries it: NFC, `\n` line ends, no trailing whitespace on the whole. */

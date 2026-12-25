@@ -127,7 +127,7 @@ describe('harness approval prompts', () => {
         kind: 'execute',
         rawInput: { command: ['bash', '-lc', 'make\nall'] },
       })
-    ).toBe('Run make all')
+    ).toBe('Run make ⏎ all')
     expect(
       harnessApprovalPrompt(
         { kind: 'edit', title: 'Edit file', locations: [{ path: '/work/tree/src/app.ts' }] },
@@ -143,6 +143,50 @@ describe('harness approval prompts', () => {
     expect(harnessApprovalPrompt({ kind: 'other', title: 'deploy: prod' })).toBe('deploy: prod')
     expect(harnessApprovalPrompt({})).toBe('Use a tool')
     expect(harnessApprovalPrompt({ kind: 'execute' })).toBe('Run a command')
+  })
+
+  test('show the whole action: every line, both ends of a long one, the real program', () => {
+    const run = (command: unknown) =>
+      harnessApprovalPrompt({ kind: 'execute', rawInput: { command } })
+    const long = `first ${'x'.repeat(1_000)} last`
+    expect(run(long)).toBe(`Run ${long}`)
+    const longer = run(`first ${'x'.repeat(9_000)} last`)
+    expect(longer).toStartWith('Run first ')
+    expect(longer).toContain('characters not shown')
+    expect(longer).toEndWith(' last')
+    expect(longer.length).toBeLessThanOrEqual(4_096)
+    expect(run('one\r\ntwo\nthree')).toBe('Run one ⏎ two ⏎ three')
+    expect(run('a\u202eb\u200bc\x07')).toBe('Run a\\u{202e}b\\u{200b}c\\u{7}')
+    expect(run(['/bin/zsh', '-lc', 'ls'])).toBe('Run ls')
+    expect(run(['/opt/homebrew/bin/fish', '-c', 'ls'])).toBe('Run ls')
+    expect(run(['./tools/sh', '-c', 'ls'])).toBe('Run ./tools/sh -c ls')
+    expect(run(['/work/bin/bash', '-lc', 'ls'])).toBe('Run /work/bin/bash -lc ls')
+    expect(run(['python3', '-c', 'print(1)'])).toBe('Run python3 -c print(1)')
+    expect(run(['env', 'sh', '-c', 'ls'])).toBe('Run env sh -c ls')
+    expect(
+      harnessApprovalPrompt(
+        { kind: 'edit', locations: [{ path: '/w/a' }, { path: '/w/a' }, { path: '/etc/b' }] },
+        '/w'
+      )
+    ).toBe('Edit a and 1 more')
+  })
+
+  test('a tool without a command, path or URL shows its arguments', () => {
+    const call = (rawInput: unknown) =>
+      harnessApprovalPrompt({ kind: 'other', title: 'tracker: comment', rawInput })
+    for (const none of [{}, [], '', null, undefined]) expect(call(none)).toBe('tracker: comment')
+    expect(call('close all')).toBe('tracker: comment with "close all"')
+    expect(call(7)).toBe('tracker: comment with 7')
+    expect(call({ issue: 7, body: 'one\ntwo\u202e' })).toBe(
+      'tracker: comment with {"issue":7,"body":"one\\ntwo\\u{202e}"}'
+    )
+    const long = call({ body: 'x'.repeat(9_000), to: 'all' })
+    expect(long).toContain('characters not shown')
+    expect(long).toEndWith('"to":"all"}')
+    expect(long.length).toBeLessThanOrEqual(4_096)
+    expect(
+      harnessApprovalPrompt({ kind: 'execute', title: 'Shell', rawInput: { script: 'ls' } })
+    ).toBe('Shell with {"script":"ls"}')
   })
 
   test('the digest binds session, generation, run, request and tool call', () => {

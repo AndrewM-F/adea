@@ -15,7 +15,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { AgentChannelsSection, channelLine, messagingConnectionReady } =
   await import('../../src/agent-channels-section')
-const { until } = await import('./until')
+const { promisesSettled, until } = await import('./until')
 
 const mounted: (() => void)[] = []
 afterEach(() => {
@@ -116,6 +116,23 @@ describe('Customize › Channels', () => {
     expect(buttonIn(row(root, 'discord'), 'Connect')?.disabled).toBe(false)
   })
 
+  test('channels that could not be read offer another try', async () => {
+    const { service } = fakeService([telegram])
+    let refuse = true
+    const root = mount({
+      ...service,
+      list: async (agentId) => {
+        if (refuse) throw new Error('offline')
+        return service.list(agentId)
+      },
+    })
+    await until(() => buttonIn(root, 'Try again') !== undefined, 'the retry')
+    expect(root.textContent).not.toContain('Checking…')
+    refuse = false
+    buttonIn(root, 'Try again')!.click()
+    await until(() => row(root, 'telegram')?.textContent?.includes('Ready') ?? false, 'listed')
+  })
+
   test('pairs Discord with a code, and never reads Ready before a verified reply', async () => {
     const { service, paired } = fakeService([telegram])
     const root = mount(service)
@@ -158,6 +175,28 @@ describe('Customize › Channels', () => {
     await until(() => row(root, 'slack').textContent?.includes('Not connected') ?? false)
     expect(calls).toEqual(['revoke:binding-slack'])
     expect(row(root, 'telegram').textContent).toContain('Ready')
+  })
+
+  test('Disconnect stays off until the channel is shown as gone', async () => {
+    const { service, calls } = fakeService([telegram])
+    let hold: Promise<void> | undefined
+    const root = mount({
+      ...service,
+      list: async (agentId) => {
+        await hold
+        return service.list(agentId)
+      },
+    })
+    await until(() => row(root, 'telegram')?.textContent?.includes('Ready') ?? false)
+    const reading = Promise.withResolvers<void>()
+    hold = reading.promise
+    buttonIn(row(root, 'telegram'), 'Disconnect')!.click()
+    await until(() => calls.length === 1)
+    await promisesSettled()
+    // A second press would disconnect a channel that is already gone, and say it failed.
+    expect(buttonIn(row(root, 'telegram'), 'Disconnect')?.disabled).toBe(true)
+    reading.resolve()
+    await until(() => row(root, 'telegram').textContent?.includes('Not connected') ?? false)
   })
 
   test('Ready needs a proven round trip that is still reading and replying', () => {

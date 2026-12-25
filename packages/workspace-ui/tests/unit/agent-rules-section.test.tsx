@@ -12,7 +12,7 @@ GlobalRegistrator.register()
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { AgentRulesSection } = await import('../../src/agent-rules-section')
-const { alwaysAskClassOf, ruleDraftProblem, ruleProposalOf } =
+const { alwaysAskClassOf, ruleButtonWords, ruleDraftProblem, ruleProposalOf } =
   await import('../../src/octy-rules-model')
 const { until } = await import('./until')
 
@@ -231,4 +231,171 @@ test('the app reads always-ask actions as the Control Plane does', () => {
     })
   ).toMatchObject({ alwaysAsk: 'messages_to_others' })
   expect(ruleProposalOf({ standingRule: { tool: 'gitlab' } })).toBeUndefined()
+})
+
+const words = (short: string, scope: string) => ruleButtonWords({ short, scope })
+
+test('the Always allow words say the scope the rule grants', () => {
+  expect(words('draft MRs in adea', 'project:adea')).toBe('draft MRs in adea')
+  expect(words('draft MRs in adea', '*')).toBe('draft MRs in adea (anywhere)')
+  expect(words('draft MRs in adea', 'project:*')).toBe('draft MRs in adea (any project)')
+  expect(words('draft MRs in adea', 'project:ad*')).toBe(
+    'draft MRs in adea (any project starting with ad)'
+  )
+  expect(words('draft MRs in adea', 'project:other')).toBe('draft MRs in adea (project:other)')
+  // A word that only happens to match the place does not name it.
+  expect(words('read files in web', 'folder:in')).toBe('read files in web (folder:in)')
+  expect(words('draft MRs in adea and docs', 'project:docs')).toBe(
+    'draft MRs in adea and docs (project:docs)'
+  )
+  expect(words('type into a terminal here', 'machine:m1')).toBe(
+    'type into any terminal on this machine'
+  )
+  expect(words('type into a terminal here', 'machine:*')).toBe(
+    'type into a terminal here (any machine)'
+  )
+})
+
+test('a rule that was removed says so even when the list cannot be read after it', async () => {
+  const { service } = fakeService()
+  let offline = false
+  const list = service.list
+  service.list = async (owner) => {
+    if (offline) throw new Error('offline')
+    return list(owner)
+  }
+  mount(service)
+  const remove = 'Remove rule: Open draft merge requests in adea'
+  await until(() => button(remove)?.disabled === false, 'the rule')
+  offline = true
+  button(remove)!.click()
+  await until(() => button(remove) === undefined, 'the rule to go')
+  expect(recordedTitles()).toEqual([])
+})
+
+test('an added rule closes the form even when the list cannot be read after it', async () => {
+  const { service, calls } = fakeService()
+  let offline = false
+  const list = service.list
+  service.list = async (owner) => {
+    if (offline) throw new Error('offline')
+    return list(owner)
+  }
+  mount(service)
+  await until(() => button('Add rule')?.disabled === false, 'ready')
+  button('Add rule')!.click()
+  await until(() => button('Save rule') !== undefined, 'the form')
+  typeInto('Tool', 'gmail')
+  typeInto('Action', 'draft.save')
+  typeInto('Scope', 'mailbox:me')
+  typeInto('Describe it', 'Save email drafts')
+  await tick()
+  offline = true
+  button('Save rule')!.click()
+  await until(() => document.body.textContent?.includes('Save email drafts') === true, 'saved')
+  // Still open, it would add the same rule again.
+  expect(button('Save rule')).toBeUndefined()
+  expect(recordedTitles()).toEqual([])
+  expect(calls.filter((call) => call.startsWith('grant:'))).toHaveLength(1)
+})
+
+test('rules that could not be loaded can be asked for again', async () => {
+  const { service } = fakeService()
+  let offline = true
+  const list = service.list
+  service.list = async (owner) => {
+    if (offline) throw new Error('offline')
+    return list(owner)
+  }
+  mount(service)
+  await until(
+    () => recordedTitles().includes('Rules could not be loaded. Try again.'),
+    'the failure'
+  )
+  await until(() => button('Try again')?.disabled === false, 'a way to try again')
+  offline = false
+  button('Try again')!.click()
+  await until(
+    () => document.body.textContent?.includes('Open draft merge requests in adea') === true,
+    'the rule'
+  )
+})
+
+test('Enter in a rule’s field saves the rule, not the form around it', async () => {
+  const { service, calls } = fakeService()
+  mount(service)
+  await until(() => button('Add rule') !== undefined && !button('Add rule')!.disabled, 'ready')
+  button('Add rule')!.click()
+  await until(() => button('Save rule') !== undefined, 'the form')
+  typeInto('Tool', 'gmail')
+  typeInto('Action', 'draft.save')
+  typeInto('Scope', 'mailbox:me')
+  typeInto('Describe it', 'Save email drafts')
+  await tick()
+  const field = document.querySelector<HTMLInputElement>('input[placeholder="project:adea"]')!
+  const press = (init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    })
+    field.dispatchEvent(event)
+    return event
+  }
+  // Choosing a composed word is not a save.
+  press({ isComposing: true })
+  await tick()
+  expect(calls.some((call) => call.startsWith('grant:'))).toBe(false)
+  // Unprevented, the browser submits the Customize form this section sits in and closes it.
+  expect(press().defaultPrevented).toBe(true)
+  await until(() => document.body.textContent?.includes('Save email drafts') === true, 'saved')
+  expect(calls.filter((call) => call.startsWith('grant:'))).toHaveLength(1)
+})
+
+/** Opens the rule's editor, then changes it elsewhere, as a second window does. */
+async function editedElsewhere(change: (rule: Rule) => Rule) {
+  const { service, calls } = fakeService()
+  let rule = draftMr
+  mount({
+    ...service,
+    list: async () => [rule],
+    edit: async (_owner, _ruleId, next) => {
+      calls.push(`edit:${next.scope}:${next.expectedRevision}`)
+      if (rule.revokedAt || next.expectedRevision !== rule.revision) throw new Error('conflict')
+      rule = { ...rule, ...next, revision: rule.revision + 1 }
+      return rule
+    },
+  })
+  const edit = 'Edit rule: Open draft merge requests in adea'
+  await until(() => button(edit)?.disabled === false, 'the rule')
+  button(edit)!.click()
+  await until(() => button('Save rule') !== undefined, 'the form')
+  rule = change(rule)
+  typeInto('Scope', 'project:adea/*')
+  await tick()
+  button('Save rule')!.click()
+  await until(() => recordedTitles().length > 0, 'the refusal')
+  return calls
+}
+
+test('a rule changed elsewhere shows as it is now, and the next save goes through', async () => {
+  const calls = await editedElsewhere((rule) => ({
+    ...rule,
+    label: 'Open merge requests',
+    revision: 2,
+  }))
+  expect(recordedTitles()).toEqual(['This rule changed. Check the newer one, then save again.'])
+  expect(document.body.textContent).toContain('Open merge requests')
+  await until(() => button('Save rule')?.disabled === false, 'Save again')
+  button('Save rule')!.click()
+  await until(() => button('Save rule') === undefined, 'saved')
+  expect(calls).toEqual(['edit:project:adea/*:1', 'edit:project:adea/*:2'])
+})
+
+test('a rule removed elsewhere leaves the list and its editor', async () => {
+  await editedElsewhere((rule) => ({ ...rule, revokedAt: '2026-12-19T11:00:00.000Z' }))
+  expect(recordedTitles()).toEqual(['This rule was removed.'])
+  await until(() => button('Save rule') === undefined, 'the form closed')
+  expect(button('Edit rule: Open draft merge requests in adea')).toBeUndefined()
 })

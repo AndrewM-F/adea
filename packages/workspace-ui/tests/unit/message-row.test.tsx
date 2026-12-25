@@ -1,10 +1,11 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentSummary, ArtifactSummary, MessageSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { MessageRow } = await import('../../src/message-row')
 
 let dispose: (() => void) | undefined
@@ -258,15 +259,6 @@ test('a linked task opens from the row', () => {
   expect(opened).toEqual(['task-1'])
 })
 
-test('a sealed body this device cannot open says so instead of an empty bubble', () => {
-  const root = mount({
-    message: message({ bodyText: undefined, bodySealed: {} as MessageSummary['bodySealed'] }),
-  })
-  expect(root.querySelector('[data-slot="bubble"]')?.textContent).toBe(
-    'Can’t be read on this device'
-  )
-})
-
 test('a body without plain text is passed to the private content reader', async () => {
   let reads = 0
   const root = mount({
@@ -281,6 +273,71 @@ test('a body without plain text is passed to the private content reader', async 
   await settle()
   expect(reads).toBe(1)
   expect(root.textContent).toContain('opened privately')
+})
+
+test('a private body that is still opening is not called unauthorized', async () => {
+  let refuse!: (error: Error) => void
+  const root = mount({
+    message: message({ bodyText: undefined, bodyContentRefId: 'content-opening' }),
+    privateContent: {
+      read: () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject
+        }),
+    },
+  })
+  await settle()
+  expect(root.querySelector('[aria-label="Opening private content"]')).not.toBeNull()
+  expect(root.textContent).not.toContain('not currently authorized')
+  refuse(new Error('refused'))
+  await settle()
+  expect(root.textContent).toContain('Private content unavailable')
+  expect(root.textContent).toContain('This device is not currently authorized for this content.')
+})
+
+const sealedBody = { workspaceId: 'w', messageId: 'message-1', field: 'body', ckv: 1 } as never
+
+test('a sealed message this device cannot open says so instead of drawing an empty bubble', async () => {
+  jest.useFakeTimers()
+  try {
+    const root = mount({ message: message({ bodyText: undefined, bodySealed: sealedBody }) })
+    // Its key can still arrive: the machine has not answered yet.
+    expect(root.querySelector('[aria-label="Opening private content"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('Can’t be read')
+    jest.advanceTimersByTime(10_000)
+    flush()
+    expect(root.querySelector('[data-slot="bubble"]')?.textContent).toBe(
+      'Can’t be read on this device'
+    )
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a sealed message shows its text once the body opens', async () => {
+  const [shown, setShown] = createSignal(message({ bodyText: undefined, bodySealed: sealedBody }))
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => <MessageRow agents={agents} artifacts={new Map()} message={shown()} />,
+    root
+  )
+  setShown(message({ bodyText: 'Opened', bodySealed: sealedBody }))
+  flush()
+  expect(root.textContent).toContain('Opened')
+  expect(root.querySelector('[role="status"]')).toBeNull()
+})
+
+test('a reply with no text says so and offers nothing to copy', () => {
+  for (const bodyText of ['', ' \n ']) {
+    const root = mount({
+      message: message({ bodyText, sender: { kind: 'agent', agentId: 'agent-1' } }),
+    })
+    expect(root.querySelector('[data-slot="message-content"]')?.textContent).toBe('Empty message')
+    expect(root.querySelector('button[aria-label^="Copy"]')).toBeNull()
+    dispose?.()
+    document.body.innerHTML = ''
+  }
 })
 
 test('a remounted private row shows its opened body at once without reading again', async () => {

@@ -84,6 +84,8 @@ test('the notice speaks only over history already shown, a dropped stream first'
   expect(conversationConnection({ ...shown, stream: 'reconnecting', refreshFailed: true })).toBe(
     'reconnecting'
   )
+  // A stream that stopped is not reconnecting: what is shown is only earlier history.
+  expect(conversationConnection({ ...shown, stream: 'stopped' })).toBe('refresh-failed')
   // Loading and error surfaces own an empty transcript; a device-local workspace has no stream.
   expect(
     conversationConnection({ stream: 'reconnecting', refreshFailed: true, historyShown: false })

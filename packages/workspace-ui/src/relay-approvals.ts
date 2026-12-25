@@ -43,24 +43,27 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
     equals: sameRequests,
   })
   const answering = new Set<string>()
-  // Reads can overlap: one that began before the newest applied read, or before an answer, is
-  // dropped, so it cannot bring back a request that is already answered.
+  // Reads overlap: one older than what is shown, or begun before an answer, is out of date.
   let started = 0
-  let applied = 0
+  let settled = 0
   async function refresh() {
     if (!service) return
     const read = ++started
-    const waiting = await service.list().catch((): readonly RelayApprovalRequest[] => [])
-    if (read <= applied) return
-    applied = read
-    setApprovals(waiting)
+    try {
+      const requests = await service.list()
+      if (read <= settled) return
+      settled = read
+      setApprovals(requests)
+    } catch {
+      // The requests still wait on the machine: they stay until the next read answers.
+    }
   }
   async function answer(requestId: string, approve: boolean) {
     if (!service || answering.has(requestId)) return
     answering.add(requestId)
     try {
       await service.answer(requestId, approve)
-      applied = started
+      settled = started
       setApprovals((current) => current.filter((request) => request.requestId !== requestId))
       await refresh()
     } finally {

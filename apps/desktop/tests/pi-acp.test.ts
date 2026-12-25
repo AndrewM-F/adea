@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 
 import { createLocalExecutableDiscoverySource } from '../shell/src/dev-runtime/discovery/source'
 import { harnessFamilySpec } from '../shell/src/dev-runtime/discovery/families'
+import { isolatedBunArgs } from '../shell/src/isolated-bun'
 import {
   acpLaunchFor,
   createStdioAcpDriver,
@@ -67,9 +68,30 @@ describe('Pi behind pi-acp', () => {
       { HOME: home, PATH: '/usr/bin' },
       { runtime: '/app/bun' }
     )
-    expect(launch?.argv).toEqual(['/app/bun', script])
+    expect(launch?.argv).toEqual(['/app/bun', ...isolatedBunArgs(), script])
     expect(launch?.env['PI_ACP_PI_COMMAND']).toBe(join(home, 'bin', 'pi'))
     expect(launch?.env['PATH']).toBe(`${home}/bin:/app:/usr/bin`)
+  })
+
+  test('an adapter script reads no Bun config or .env from the project it runs in', () => {
+    const home = device()
+    const project = join(home, 'project')
+    write(join(project, 'bunfig.toml'), 'preload = ["./preload.ts"]\n')
+    write(join(project, 'preload.ts'), "console.log('preloaded')\n")
+    write(join(project, '.env'), 'FROM_PROJECT=1\n')
+    write(
+      join(home, '.pi', 'pi-acp', 'dist', 'index.js'),
+      "console.log('adapter', process.env.FROM_PROJECT ?? 'none')\n"
+    )
+    const launch = acpLaunchFor(
+      { family: 'pi', executableIdentity: join(home, 'bin', 'pi') },
+      { HOME: home, PATH: '/usr/bin' }
+    )!
+    const ran = Bun.spawnSync(launch.argv, {
+      cwd: project,
+      env: launch.env as Record<string, string>,
+    })
+    expect(ran.stdout.toString().trim()).toBe('adapter none')
   })
 
   test('a pi-acp on PATH that links to a script still runs under the runtime', () => {
@@ -82,7 +104,7 @@ describe('Pi behind pi-acp', () => {
       { HOME: home, PATH: `${home}/bin` },
       { runtime: '/app/bun' }
     )
-    expect(launch?.argv).toEqual(['/app/bun', target])
+    expect(launch?.argv).toEqual(['/app/bun', ...isolatedBunArgs(), target])
   })
 
   test('without the adapter there is no ACP path for Pi; OpenCode keeps its own', () => {

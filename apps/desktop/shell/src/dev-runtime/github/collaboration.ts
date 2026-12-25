@@ -10,6 +10,7 @@
 // merge outcome (auto-merge, branch update) are plan/commit pairs that bind
 // the head SHA and re-prove it at commit time; everything else re-reads
 // server truth before reporting success.
+import { CappedMap, ExpiringMap, PROVIDER_CACHE_MAX } from '../bounded-map'
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -134,8 +135,8 @@ function encodeCursor(text: string): string {
 export function createCollaborationHandlers(
   ctx: CollaborationContext
 ): Partial<Record<DevOperation, (command: DevCommand) => unknown>> {
-  const plans = new Map<string, CollaborationPlan>()
-  const cache = new Map<string, { value: unknown; observedAt: number }>()
+  const plans = new ExpiringMap<CollaborationPlan>(ctx.now)
+  const cache = new CappedMap<{ value: unknown; observedAt: number }>(PROVIDER_CACHE_MAX)
   const STALEABLE: ReadonlySet<DevError['code']> = new Set([
     'rate_limited',
     'remote_unavailable',

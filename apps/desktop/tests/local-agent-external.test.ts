@@ -60,6 +60,7 @@ type FakeReply = {
 function fakeRelay() {
   const relay = {
     signedIn: true,
+    keyringLocked: false,
     recipientKey: '',
     revoked: false,
     deliveries: new Map<string, FakeDelivery>(),
@@ -200,6 +201,7 @@ function setup() {
   const { hook, fetchImpl } = fakeWebhook()
   const credentialStore = createInMemoryVaultKeyStore()
   const externalAgentSecrets = createMemoryKeychainPort()
+  const changed: string[] = []
   const realFetch = globalThis.fetch
   globalThis.fetch = fetchImpl
   stops.push(() => {
@@ -210,7 +212,11 @@ function setup() {
     credentialStore,
     externalAgentSecrets,
     host: () => undefined,
-    externalAgentCloud: () => (relay.signedIn ? cloud : undefined),
+    externalAgentCloud: () => {
+      if (relay.keyringLocked) throw new Error('keyring unavailable')
+      return relay.signedIn ? cloud : undefined
+    },
+    conversationChanged: (channelId) => changed.push(channelId),
   })
   stops.push(() => local.externalAgents?.stop())
   const call = async (method: string, path: string, body?: unknown) => {
@@ -228,6 +234,7 @@ function setup() {
   }
   return {
     local,
+    changed,
     call,
     settle,
     relay,
@@ -305,6 +312,41 @@ describe('connecting an agent that lives with a provider', () => {
     expect(context.relay.acknowledged).toHaveLength(1)
   })
 
+  test('a check the provider refused says why, until another one is on its way', async () => {
+    const context = setup()
+    const created = await linkedGrok(context)
+    const agentId = created.agent.id
+    const link = async () => (await context.call('GET', `/external-agents/${agentId}`)).body.link
+    context.hook.status = 401
+    const webhook = { url: 'https://grok.test/routines/abc/webhook', key: 'mistyped' }
+    await context.call('POST', `/external-agents/${agentId}/webhook`, webhook)
+    await context.settle()
+    expect(await link()).toMatchObject({ state: 'pending', checkFailure: 'WEBHOOK_REFUSED' })
+
+    context.hook.status = 200
+    const saved = await context.call('POST', `/external-agents/${agentId}/webhook`, {
+      ...webhook,
+      key: 'routine-key',
+    })
+    expect(saved.body.link.checkFailure).toBeNull()
+    await context.settle()
+    await context.answer(context.hook.received.at(-1)!.body.claim, 'pong', 'r-ping')
+    await context.settle()
+    expect(await link()).toMatchObject({ state: 'ready', checkFailure: null })
+  })
+
+  test('a link taken back before its setup leaves no agent in the roster', async () => {
+    const context = setup()
+    const { agent } = await linkedGrok(context)
+    const names = async () =>
+      (await context.call('GET', '/agents')).body.map((entry: { id: string }) => entry.id)
+    expect(await names()).toContain(agent.id)
+    // What the Connect sheet's Cancel asks for.
+    expect((await context.call('DELETE', `/agents/${agent.id}`)).status).toBe(200)
+    expect(await names()).not.toContain(agent.id)
+    expect(context.relay.revoked).toBe(true)
+  })
+
   test('is refused signed out, since replies come back through Adea', async () => {
     const context = setup()
     context.relay.signedIn = false
@@ -368,9 +410,15 @@ describe('chatting with a linked agent', () => {
       .deliveries
     expect(deliveries[0]).toMatchObject({ messageId: 'msg-1', state: 'sent' })
 
+    // The window is told an answer landed, with no read of its own, so the chat shows it unread.
+    context.changed.length = 0
     await context.answer(sent.claim, 'Two releases shipped.', 'r-1', true)
     await context.answer(sent.claim, 'Two releases shipped.', 'r-1', true)
     await context.settle()
+    expect(context.changed).toEqual([channel.id])
+    expect((await context.call('GET', '/read-state')).body.readState).toContainEqual(
+      expect.objectContaining({ channelId: channel.id, topLevelUnreadCount: 1, unread: true })
+    )
     const messages = (await context.call('GET', `/channels/${channel.id}/messages?limit=10`)).body
       .messages
     // The same reply id twice is one message.
@@ -402,6 +450,16 @@ describe('chatting with a linked agent', () => {
     expect(delivery).toMatchObject({ state: 'failed', failureCode: 'RATE_LIMITED' })
     expect(context.relay.deliveries.get('msg-1')!.state).toBe('failed')
     expect(context.hook.received).toHaveLength(2)
+  })
+
+  test('a message too large for the provider says so', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    await post(context, channel.id, 'msg-1', 'x'.repeat(210_000))
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'failed', failureCode: 'MESSAGE_TOO_LARGE' })
   })
 
   test('one agent in two chats: each answer lands in the chat its message came from', async () => {
@@ -668,6 +726,31 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(() =>
       context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-2', 'Follow up?', [])
     ).toThrow('external_agent_revoked')
+  })
+
+  test('a message too large for the provider fails with its reason, and the next one still goes', async () => {
+    const context = signedInSetup()
+    await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Bot' })
+    await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    const deliver = (messageId: string, text: string) =>
+      context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, messageId, text, [])
+    expect(deliver('msg-large', 'x'.repeat(70_000))).toMatchObject({
+      state: 'failed',
+      failureCode: 'MESSAGE_TOO_LARGE',
+    })
+    deliver('msg-next', 'Still there?')
+    await context.agents.tick()
+    await context.agents.tick()
+    expect(context.hook.received.at(-1)!.body.text).toBe('Still there?')
+    expect(context.agents.deliveries(CLOUD_WORKSPACE, CHANNEL)).toContainEqual({
+      messageId: 'msg-large',
+      state: 'failed',
+      failureCode: 'MESSAGE_TOO_LARGE',
+      late: false,
+    })
   })
 
   test('an agent that never answers is asked for ever more rarely, and its late answer still lands', async () => {
@@ -947,6 +1030,19 @@ describe('where a link keeps its keys', () => {
 })
 
 describe('checking for replies in the background', () => {
+  test('a message sent while the keyring is locked does not end the shell', async () => {
+    const context = setup()
+    const { agent } = await linkedGrok(context)
+    const unhandled: unknown[] = []
+    const note = (error: unknown) => unhandled.push(error)
+    process.on('unhandledRejection', note)
+    context.relay.keyringLocked = true
+    expect((await context.call('POST', `/external-agents/${agent.id}/ping`)).status).toBe(200)
+    await Bun.sleep(5)
+    process.off('unhandledRejection', note)
+    expect(unhandled).toEqual([])
+  })
+
   test('a check that fails is reported once, does not end the shell, and is tried again', async () => {
     const lines: string[] = []
     let resolveThreeChecks = () => {}

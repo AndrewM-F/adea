@@ -2,11 +2,16 @@
 // (one argument, the question; no terminal) and answered the way Settings answers it.
 // machines.test.ts runs the same helper under a real ssh and Herdr Core.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { askpassKind, createSshAskpass, type SshAskpass } from '../shell/src/herdr-core/askpass'
+import {
+  askpassKind,
+  createSshAskpass,
+  launcherScript,
+  type SshAskpass,
+} from '../shell/src/herdr-core/askpass'
 
 const opened: SshAskpass[] = []
 const dirs: string[] = []
@@ -196,10 +201,38 @@ describe('ssh askpass', () => {
     expect((await second).code).toBe(1)
   })
 
+  unixOnly('the helper reads no Bun config from the folder ssh runs in', async () => {
+    const { helper, dir } = open()
+    writeFileSync(join(dir, 'bunfig.toml'), 'preload = ["./preload.js"]\n')
+    writeFileSync(join(dir, 'preload.js'), "console.log('folder code ran')\n")
+    // A notice needs no answer, so the helper itself prints nothing.
+    const env = { PATH: process.env.PATH ?? '', SSH_ASKPASS_PROMPT: 'none' }
+    const run = Bun.spawnSync([helper, 'Touch your key'], { cwd: dir, env })
+    expect(run.stdout.toString()).toBe('')
+    expect(run.exitCode).toBe(0)
+  })
+
+  test('the helper Windows starts through BUN_OPTIONS reads no config from that folder', () => {
+    const { dir } = open()
+    const helper = join(dir, 'question.mjs')
+    const config = join(dir, 'empty.toml')
+    writeFileSync(config, '')
+    writeFileSync(helper, 'console.log(process.argv[2])\n')
+    writeFileSync(join(dir, 'bunfig.toml'), 'preload = ["./preload.js"]\n')
+    writeFileSync(join(dir, 'preload.js'), "console.log('folder code ran')\n")
+    const text = launcherScript(process.execPath, helper, config)
+    const options = JSON.parse(/BUN_OPTIONS: (".*"),/.exec(text)![1]!) as string
+    const env = { ...process.env, BUN_OPTIONS: options }
+    const run = Bun.spawnSync([process.execPath, 'Password'], { cwd: dir, env })
+    expect(run.stdout.toString()).toBe('Password\n')
+  })
+
   windowsOnly('Windows starts ssh through the launcher under the app Bun', () => {
     const { askpass, dir } = open()
     expect(askpass.launcher('studio')).toEqual([
       process.execPath,
+      '--no-env-file',
+      `--config=${join(dir, 'askpass-adea-unit.bunfig.toml')}`,
       join(dir, 'askpass-adea-unit-launch.mjs'),
       'studio',
     ])

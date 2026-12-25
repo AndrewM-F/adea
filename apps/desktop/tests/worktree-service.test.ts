@@ -8,17 +8,20 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { ensureManagedWorktreeBase } from '../shell/src/dev-runtime/repos/managed'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
+import { registerWorktreeRuntime } from '../shell/src/dev-runtime/worktrees/register'
 import { isSafeWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/identity'
 import { WorktreeError } from '../shell/src/dev-runtime/worktrees/errors'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
@@ -324,6 +327,81 @@ describe('the derived worktree base directory', () => {
       // The primary checkout's status stays clean.
       const status = Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: f.repoPath })
       expect(status.stdout.toString()).toBe('')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test("nothing is created through a project's .adea that leads into another project", () => {
+    const f = fixture()
+    try {
+      const parent = realpathSync(scratch('adea-base-parent-'))
+      const primary = realpathSync(initRepo(join(parent, 'primary')))
+      const other = join(parent, 'other')
+      mkdirSync(join(other, 'kept'), { recursive: true })
+      // Both projects are under a folder the person authorized.
+      f.roots.mint({
+        scope,
+        label: 'Parent folder',
+        kind: 'directory',
+        absolutePath: parent,
+        approval: approved(),
+      })
+      const base = () =>
+        ensureWorktreeBaseDir({ roots: f.roots, scope, repoCanonicalRoot: primary })
+      const refused = expect.objectContaining({ code: 'unauthorized_root' })
+
+      symlinkSync(other, join(primary, '.adea'))
+      expect(base).toThrow(refused)
+      expect(existsSync(join(other, 'worktrees'))).toBe(false)
+
+      rmSync(join(primary, '.adea'))
+      mkdirSync(join(primary, '.adea'))
+      symlinkSync(other, join(primary, '.adea', 'worktrees'))
+      expect(base).toThrow(refused)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test("a project whose .adea is a link gets its worktree in ADEA's own folder, and is told", async () => {
+    const f = fixture()
+    try {
+      const repo = await f.registerRepo()
+      const handlers = new Map<string, (command: never) => unknown>()
+      const runtime = registerWorktreeRuntime({
+        authority: {
+          registerCommandProvider: (operation: string, handler: (command: never) => unknown) =>
+            handlers.set(operation, handler),
+        } as never,
+        dataDir: f.dataDir,
+        scope,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        vault: {} as never,
+        service: f.service,
+      })
+      const create = async (branchName: string) =>
+        (await handlers.get('dev.worktree.create')!({
+          body: { repoId: repo.id, projectId: projectIdA, baseRef: 'main', branchName },
+          idempotencyKey: randomUUID(),
+        } as never)) as { worktree: { canonicalRoot: string }; projectFolderLinked?: true }
+      const elsewhere = scratch('adea-linked-elsewhere-')
+      symlinkSync(elsewhere, join(f.repoPath, '.adea'))
+
+      const linked = await create('linked')
+      expect(linked.projectFolderLinked).toBe(true)
+      expect(linked.worktree.canonicalRoot).toStartWith(
+        ensureManagedWorktreeBase(f.dataDir, repo.id)
+      )
+      expect(readdirSync(elsewhere)).toEqual([])
+      // A sandbox's host worktree has no such folder: it is refused with the reason.
+      expect(() => runtime.baseDirFor({ id: '', canonicalRoot: repo.canonicalRoot })).toThrow(
+        expect.objectContaining({ message: expect.stringContaining('.adea folder is a link') })
+      )
+
+      rmSync(join(f.repoPath, '.adea'))
+      expect((await create('plain')).projectFolderLinked).toBeUndefined()
     } finally {
       f.cleanup()
     }

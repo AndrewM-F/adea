@@ -6,6 +6,7 @@
 //   adea-<version>-<os>-<arch>/
 //     bin/adea (bin/adea.cmd on Windows)   runs lib/adea.js on lib/bun
 //     lib/bun (bun.exe)                     the runtime the Pi host also runs on
+//     lib/bunfig.toml                       empty: the launcher names it as Bun's only config
 //     lib/adea.js                           the CLI
 //     lib/chunks/adea.*.js                  the CLI's per-command modules, loaded on use
 //     lib/herdr-core/                       the pinned terminal Core and companion files
@@ -89,7 +90,11 @@ export function cliArtifactName(
   return `adea-${version}-${os}-${arch}`
 }
 
-/** The launcher: runs the bundled CLI on the bundled runtime, passing every argument through. */
+/**
+ * The launcher: runs the bundled CLI on the bundled runtime, passing every argument through. The
+ * CLI is run from any folder, a cloned repository's among them, so Bun is told to read neither
+ * that folder's bunfig.toml nor its .env files.
+ */
 export function cliLauncher(platform: string = process.platform): string {
   if (platform === 'win32')
     return [
@@ -98,7 +103,7 @@ export function cliLauncher(platform: string = process.platform): string {
       'set "ERRORLEVEL="',
       // Entering a subroutine gives cmd the batch file's full path after a quoted PATH invocation.
       'call :resolveLauncher',
-      '"%adeaBin%..\\lib\\bun.exe" "%adeaBin%..\\lib\\adea.js" %*',
+      '"%adeaBin%..\\lib\\bun.exe" --no-env-file "--config=%adeaBin%..\\lib\\bunfig.toml" "%adeaBin%..\\lib\\adea.js" %*',
       'exit /b %ERRORLEVEL%',
       ':resolveLauncher',
       'set "adeaBin=%~dp0"',
@@ -115,7 +120,7 @@ export function cliLauncher(platform: string = process.platform): string {
     '  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac',
     'done',
     'lib="$(cd "$(dirname "$self")/../lib" && pwd)"',
-    'exec "$lib/bun" "$lib/adea.js" "$@"',
+    'exec "$lib/bun" --no-env-file "--config=$lib/bunfig.toml" "$lib/adea.js" "$@"',
     '',
   ].join('\n')
 }
@@ -201,6 +206,7 @@ function buildCliArtifactEffect({
     const runtimeName = platform === 'win32' ? 'bun.exe' : 'bun'
     yield* hostSync(() => copyFileSync(runtime, join(lib, runtimeName)))
     yield* hostSync(() => chmodSync(join(lib, runtimeName), 0o755))
+    yield* hostSync(() => writeFileSync(join(lib, 'bunfig.toml'), ''))
 
     yield* hostSync(() =>
       writeFileSync(join(lib, DESKTOP_TARGET_FILE), serializeDesktopTarget(target))

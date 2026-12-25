@@ -175,3 +175,45 @@ export function agentViewConversations(
     group: orderConversationsByActivity(navigation.groupChannels, byChannel),
   }
 }
+
+/**
+ * The conversation before or after the open one in the list as it is shown, wrapping at its ends.
+ * With none of them open, next starts at the first and previous at the last.
+ */
+export function neighbourConversation(
+  shown: readonly ChannelSummary[],
+  openId: string | null,
+  step: 1 | -1
+): ChannelSummary | undefined {
+  const at = shown.findIndex(({ id }) => id === openId)
+  if (at < 0) return step === 1 ? shown[0] : shown.at(-1)
+  return shown[(at + step + shown.length) % shown.length]
+}
+
+/** A write refused because the record changed since it was read (409 or 412). */
+function isVersionConflict(error: unknown): boolean {
+  const status =
+    typeof error === 'object' && error !== null ? (error as { status?: unknown }).status : undefined
+  return status === 409 || status === 412
+}
+
+/**
+ * Writes to a conversation at the version its row holds. A row can be behind (another device
+ * renamed it, its people changed, a lead turn moved it on): then the conversation is read again and
+ * written at its current version, instead of failing on every try until the list refreshes.
+ */
+export async function writeAtCurrentVersion(
+  channel: ChannelSummary,
+  read: () => Promise<ChannelSummary>,
+  write: (expectedVersion: number) => Promise<unknown>,
+  /** The write already happened elsewhere (deleted on another device): nothing is left to do. */
+  done: (current: ChannelSummary) => boolean = () => false
+): Promise<void> {
+  try {
+    await write(channel.version)
+  } catch (error) {
+    if (!isVersionConflict(error)) throw error
+    const current = await read()
+    if (!done(current)) await write(current.version)
+  }
+}

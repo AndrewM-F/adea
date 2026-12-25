@@ -12,12 +12,14 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
+const { Toaster, toast } = await import('@adea-ai/ui/components/ui/toast')
 const { default: LeadModelPane } = await import('../../src/lead-model-pane')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
   dispose = undefined
+  toast.clear()
   document.body.innerHTML = ''
 })
 afterAll(async () => {
@@ -74,6 +76,7 @@ function mount(
     }),
     setWorkspaceModelDefaults: async (_workspaceId: string, input: ApiModelDefaultsSetInput) => {
       saves.push(input)
+      if (input.expectedRevision !== defaults.revision) throw new Error('revision moved')
       const { expectedRevision, idempotencyKey: _key, ...choices } = input
       defaults = { revision: expectedRevision + 1, ...choices }
       return { defaults }
@@ -94,11 +97,32 @@ function mount(
     () => (
       <QueryClientProvider client={queryClient}>
         <LeadModelPane client={client as never} workspaceId={workspaceId} />
+        <Toaster />
       </QueryClientProvider>
     ),
     root
   )
-  return { saves }
+  return {
+    saves,
+    /** Another window saved these defaults; this pane has not read them. */
+    movedElsewhere: (next: ApiWorkspaceModelDefaults) => {
+      defaults = next
+    },
+  }
+}
+
+const choose = async (label: string, model: string) => {
+  const trigger = row(label).querySelector<HTMLButtonElement>('button')!
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))
+  trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+  trigger.click()
+  await settle()
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((element) =>
+    element.textContent?.includes(model)
+  )!
+  option.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))
+  option.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }))
+  option.click()
 }
 
 const row = (label: string) =>
@@ -165,4 +189,31 @@ test('a model names the harness it runs on beside its provider, so OpenCode Go r
   mount({ revision: 5, lead: pick('mimo-v2.6-flash') }, 'active')
   await settle()
   expect(row('Lead').textContent).toContain('OpenCode Go · Pi')
+})
+
+test('Retry works after another window saved the models first', async () => {
+  const { saves, movedElsewhere } = mount(
+    { revision: 1, lead: pick('deepseek-v4.1-flash') },
+    'active',
+    'w-agent-models-conflict'
+  )
+  await settle()
+  movedElsewhere({
+    revision: 4,
+    lead: pick('deepseek-v4.1-flash'),
+    direct: pick('mimo-v2.6-flash'),
+  })
+  await choose('Lead', 'mimo-v2.6-flash')
+  await settle()
+  expect(document.body.textContent).toContain('Couldn’t save. Try again.')
+  ;[...document.querySelectorAll('button')]
+    .find((button) => button.textContent?.trim() === 'Retry')!
+    .click()
+  await settle()
+  // The other window's choice is kept; only the lead changes.
+  expect(saves.at(-1)).toMatchObject({
+    expectedRevision: 4,
+    lead: pick('mimo-v2.6-flash'),
+    direct: pick('mimo-v2.6-flash'),
+  })
 })

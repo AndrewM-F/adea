@@ -1,6 +1,8 @@
 // The workspace client's named model profile routes (#437), as the Profile picker uses them. Kept
 // apart from the dialog so the shell can hand it over without loading the dialog's UI.
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
+import type { AgentSummary } from '@adea-ai/types'
 
 import type { AgentModelProfilesService } from './agent-model-profile-dialog'
 
@@ -28,4 +30,30 @@ export function agentModelProfilesService(
     update: (profileId, input) => client.updateAgentModelProfile(workspaceId(), profileId, input),
     remove: (profileId) => client.deleteAgentModelProfile(workspaceId(), profileId),
   }
+}
+
+type AgentCreateInput = Parameters<AgentHqApiClient['createAgent']>[1] &
+  Readonly<{ idempotencyKey?: string }>
+
+/** Makes an Agent, then sets the named model profile picked for it (#437), which needs it to exist. */
+export async function createAgentWithModelProfile(
+  deps: Readonly<{
+    client: Pick<AgentHqApiClient, 'setAgentModelProfile'>
+    workspaceId: string
+    create(input: AgentCreateInput): Promise<AgentSummary>
+    refresh(): Promise<unknown>
+  }>,
+  { modelProfileId, ...input }: AgentCreateInput & Readonly<{ modelProfileId?: string }>
+): Promise<void> {
+  const created = await deps.create(input)
+  if (!modelProfileId) return
+  try {
+    await deps.client.setAgentModelProfile(deps.workspaceId, created.id, modelProfileId)
+  } catch {
+    // The Agent exists: failing the create would have the person make a second one.
+    notifyError(`${created.name} was created without its profile. Choose it in Customize.`, {
+      key: 'agent-create-error',
+    })
+  }
+  await deps.refresh()
 }

@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test'
 import assert from 'node:assert/strict'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
-import { remoteApprovals, sortWorkspaceStatuses } from '../src/lib/remote-approvals'
+import { remoteApprovals, sortWorkspaceStatuses, workspaceTurns } from '../src/lib/remote-approvals'
 
 const DIGEST = `sha256:${'a'.repeat(64)}`
 
@@ -92,6 +92,35 @@ describe('remoteApprovals', () => {
       { workspace, channel, dispatchId: 'dsp_2', events: [requested('apr_1')] },
     ])
     assert.equal(approvals.length, 2)
+  })
+})
+
+// The machine lets a request run out by moving its turn on: it sends no `approval.expired`.
+const waiting = async (machine: () => Promise<unknown>) => {
+  const turns = await workspaceTurns(workspace, {
+    listChannels: async () => [{ ...channel, lifecycleState: 'active' }],
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'int_1', dispatchId: 'dsp_1', messageId: 'm', state: 'running' }],
+    }),
+    getLeadTurnStatus: machine,
+    leadTurnEvents: () => ({
+      events: async () => ({ events: [requested('apr_1')], nextSeq: 1, complete: true }),
+    }),
+  } as never)
+  return remoteApprovals(turns).map((approval) => approval.approvalId)
+}
+
+describe('workspaceTurns', () => {
+  it('asks only while the machine says the turn waits', async () => {
+    assert.deepEqual(await waiting(async () => ({ leadTurn: { state: 'awaiting_input' } })), [
+      'apr_1',
+    ])
+    assert.deepEqual(await waiting(async () => ({ leadTurn: { state: 'running' } })), [])
+    assert.deepEqual(await waiting(async () => ({ leadTurn: { state: 'timed_out' } })), [])
+  })
+
+  it('still asks when that status cannot be read', async () => {
+    assert.deepEqual(await waiting(async () => Promise.reject(new Error('busy'))), ['apr_1'])
   })
 })
 

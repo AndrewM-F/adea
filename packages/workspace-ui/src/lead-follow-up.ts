@@ -1,8 +1,7 @@
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { leadMessageRequestIdFor } from '@adea-ai/api-client/relay-lead'
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null
+import { leadRefusalCode } from './lead-turn-state'
 
 /** The longest follow-up the machine takes into a running turn, in characters. */
 const FOLLOW_UP_MAX_CHARS = 8192
@@ -19,6 +18,14 @@ function steerableLeadTurn(
     : null
 }
 
+/** The steer was sent on and its answer never came back, or could not be read. */
+const OUTCOME_UNKNOWN: ReadonlySet<string> = new Set([
+  'RELAY_UNAVAILABLE',
+  'RELAY_RESULT_INVALID',
+  'RELAY_OUTCOME_UNKNOWN',
+  'RELAY_LEAD_RESPONSE_INVALID',
+])
+
 /**
  * Steers a person's follow-up into the running lead turn of their chat (#386), as Pi does with a
  * message typed while it works: the run takes it at its next step, in the chat's own session, and
@@ -26,7 +33,9 @@ function steerableLeadTurn(
  * moment ago or its machine predates follow-ups (`leadMessage`); the message then goes as a turn of
  * its own, which waits behind the running one. The request id comes from the message's own
  * idempotency key, so a retried send steers the same follow-up, and one the machine already took
- * reads as taken rather than going again as a turn of its own.
+ * reads as taken rather than going again as a turn of its own. A steer whose answer was lost is asked
+ * once more, as the same request: the run may have taken it, and a turn of its own would then answer
+ * the message twice.
  */
 export async function steerLeadFollowUp(
   client: Pick<AgentHqApiClient, 'messageLeadTurn'>,
@@ -39,16 +48,21 @@ export async function steerLeadFollowUp(
   if (!turn) return false
   // Attachments and long messages are only carried by a message's own turn.
   if (!text || text.length > FOLLOW_UP_MAX_CHARS || submission.artifactIds.length) return false
-  try {
-    const result = await client.messageLeadTurn(workspaceId, {
-      dispatchId: turn.dispatchId,
-      messageId: turn.messageId,
-      requestId: await leadMessageRequestIdFor(submission.idempotencyKey),
-      text,
-    })
-    return result.outcome === 'delivered' || result.outcome === 'already_delivered'
-  } catch (error) {
-    // The machine already took this very send (a retry after it settled): it is not sent twice.
-    return isRecord(error) && error.code === 'PI_LEAD_COMMAND_CONFLICT'
+  const request = {
+    dispatchId: turn.dispatchId,
+    messageId: turn.messageId,
+    requestId: await leadMessageRequestIdFor(submission.idempotencyKey),
+    text,
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const result = await client.messageLeadTurn(workspaceId, request)
+      return result.outcome === 'delivered' || result.outcome === 'already_delivered'
+    } catch (error) {
+      const code = leadRefusalCode(error)
+      if (attempt === 0 && code && OUTCOME_UNKNOWN.has(code)) continue
+      // The machine already took this very send (a retry after it settled): it is not sent twice.
+      return code === 'PI_LEAD_COMMAND_CONFLICT'
+    }
   }
 }

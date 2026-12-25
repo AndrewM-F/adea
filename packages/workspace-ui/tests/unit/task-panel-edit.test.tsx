@@ -129,7 +129,9 @@ test('a draft of a field someone else changed meanwhile stays open until it is s
   const saved: unknown[] = []
   const errors: string[] = []
   const panel = await openPanel(task(), {
-    onError: (message) => errors.push(message),
+    onError: (message) => {
+      if (message) errors.push(message)
+    },
     onUpdate: async (sent, update) => void saved.push([sent.version, update]),
   })
   type(titleField(), 'Publish the launch note')
@@ -269,4 +271,41 @@ test('a large board lists the linked task first and a page of the others', async
   type(dialog().querySelector<HTMLInputElement>('input[type="search"]')!, 'other 250')
   await settle()
   expect(rows()).toEqual(['Other 250'])
+})
+
+test('Reopen puts a resolved task back in the state it left', async () => {
+  const moves: string[] = []
+  const panel = await openPanel(task({ lifecycleState: 'completed' }), {
+    onQueue: async () => void moves.push('queued'),
+    onReview: async () => void moves.push('in_review'),
+  })
+  button('Reopen')!.click()
+  await settle()
+  await panel.update(task({ lifecycleState: 'cancelled', version: 2 }))
+  button('Reopen')!.click()
+  await settle()
+  await panel.update(
+    task({ conversation: { channelId: 'channel-1' }, lifecycleState: 'cancelled', version: 3 })
+  )
+  button('Reopen')!.click()
+  await settle()
+  expect(moves).toEqual(['in_review', 'queued', 'in_review'])
+  await panel.update(task({ lifecycleState: 'in_review', version: 4 }))
+  expect(button('Reopen')).toBeUndefined()
+})
+
+test('a field the person left alone follows a change made elsewhere, one they edited stays', async () => {
+  const saved: unknown[] = []
+  const panel = await openPanel(task(), {
+    onUpdate: async (sent, update) => void saved.push([sent.version, update]),
+  })
+  type(titleField(), 'Publish the launch note')
+  await panel.update(task({ objective: 'Say what ships and when', priority: 'high', version: 2 }))
+  const description = dialog().querySelector<HTMLTextAreaElement>('textarea')!
+  expect(description.value).toBe('Say what ships and when')
+  expect(dialog().textContent).toContain('High')
+  expect(titleField().value).toBe('Publish the launch note')
+  button('Save')!.click()
+  await settle()
+  expect(saved).toEqual([[2, { title: 'Publish the launch note' }]])
 })

@@ -192,8 +192,8 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
       if (opening) void keepOpening(opening, new TypeError('No network'))
     }
   )
-  const [threadDraft, setThreadDraft] = createSignal('')
   const [threadRoot, setThreadRoot] = createSignal<string | null>(null)
+  const threadDraft = useWorkspaceState((state) => state.drafts[`thread:${threadRoot()}`] ?? '')
 
   // The page stays while the person moves between conversations; what was open in one is not in the
   // next, and a conversation this list has not heard of yet is looked for once before it is missing.
@@ -202,7 +202,6 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
     () => props.channelId,
     () => {
       setThreadRoot(null)
-      setThreadDraft('')
       setFound(null)
       setSearching(false)
     }
@@ -358,7 +357,10 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
                       })
                       .then(() => undefined)
                   }
-                  onThreadDraftChange={setThreadDraft}
+                  onThreadDraftChange={(value) =>
+                    threadRoot() &&
+                    workspaceStore.getState().setDraft(`thread:${threadRoot()}`, value)
+                  }
                   onThreadChange={setThreadRoot}
                   searchTargetMessageId={found()}
                   tasks={settledData(tasks) ?? []}

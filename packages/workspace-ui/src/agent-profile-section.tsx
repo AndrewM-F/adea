@@ -61,12 +61,20 @@ const codeOf = (error: unknown) =>
     ? String((error as { code?: unknown }).code)
     : undefined
 
-export function AgentProfileSection(props: { agent: AgentSummary; service: AgentProfileService }) {
+export function AgentProfileSection(props: {
+  agent: AgentSummary
+  service: AgentProfileService
+  /** Hands the form around this section a check for edits it has not saved yet. */
+  onUnsaved?: (check: () => boolean) => void
+}) {
   const [view, setView] = createSignal<ApiAgentProfileView>()
   const [draft, setDraft] = createSignal<ApiAgentProfileDraft>()
   const [preview, setPreview] = createSignal<ApiAgentProfilePreview>()
   const [previewing, setPreviewing] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
+  // A read or a preview that failed offers another try instead of loading forever.
+  const [unread, setUnread] = createSignal(false)
+  const [previewFailed, setPreviewFailed] = createSignal(false)
   const [managing, setManaging] = createSignal(false)
   let alive = true
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -78,6 +86,7 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
   })
 
   const load = async () => {
+    setUnread(false)
     try {
       const next = await props.service.read(props.agent.id)
       if (!alive) return
@@ -85,22 +94,29 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
       setDraft(draftOfSettings(next.settings))
       setPreview(undefined)
     } catch {
-      if (alive) notifyError('Profile could not be loaded. Try again.', { key: 'agent-profile' })
+      if (!alive) return
+      setUnread(true)
+      notifyError('Profile could not be loaded. Try again.', { key: 'agent-profile' })
     }
   }
-  onSettled(() => void load())
+  onSettled(() => {
+    props.onUnsaved?.(dirty)
+    void load()
+  })
 
   const runPreview = async () => {
     const current = draft()
     if (!current) return
     const request = ++previewRequest
     setPreviewing(true)
+    setPreviewFailed(false)
     try {
       const next = await props.service.preview(props.agent.id, current)
       if (alive && request === previewRequest) setPreview(next)
     } catch (error) {
       if (!alive || request !== previewRequest) return
       setPreview(undefined)
+      setPreviewFailed(true)
       const code = codeOf(error)
       notifyError(
         code === 'skill_not_installed' || code === 'skill_out_of_scope'
@@ -118,6 +134,7 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
     if (!current) return
     setDraft({ ...current, ...patch })
     setPreview(undefined)
+    setPreviewFailed(false)
     previewRequest++
     if (timer) clearTimeout(timer)
     const saved = view()
@@ -145,8 +162,21 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
       })
       if (!alive) return
       setView(next)
-      setDraft(draftOfSettings(next.settings))
       setPreview(undefined)
+      const typed = draft()
+      if (typed && typed !== current) {
+        // Changed while this was saving: that is kept, unsaved, and previewed over what was saved.
+        const renewed = current.renewSkillIds ?? []
+        const kept = {
+          ...typed,
+          renewSkillIds: (typed.renewSkillIds ?? []).filter((id) => !renewed.includes(id)),
+        }
+        setDraft(kept)
+        previewRequest++
+        if (timer) clearTimeout(timer)
+        if (draftChanged(kept, next.settings))
+          timer = setTimeout(() => void runPreview(), PREVIEW_DELAY_MS)
+      } else setDraft(draftOfSettings(next.settings))
       notifySuccess(`${props.agent.name}'s profile was saved`, { key: 'agent-profile' })
     } catch (error) {
       if (!alive) return
@@ -186,7 +216,18 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
   return (
     <Show
       when={draft() && view()}
-      fallback={<LoadingSkeleton label="Loading profile" shape="lines" count={3} />}
+      fallback={
+        <Show
+          when={unread()}
+          fallback={<LoadingSkeleton label="Loading profile" shape="lines" count={3} />}
+        >
+          <div>
+            <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+              Try again
+            </Button>
+          </div>
+        </Show>
+      }
     >
       {(loaded) => {
         const options = () => loaded().options
@@ -195,6 +236,18 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
         const skillState = (id: string) =>
           (preview()?.effective ?? loaded().effective).skills.find((skill) => skill.id === id)
             ?.state
+        // A saved skill that was uninstalled since is still on, so it is listed to be turned off.
+        const listed = () => [
+          ...options().skills,
+          ...settings()
+            .skills.filter(({ id }) => !options().skills.some((skill) => skill.id === id))
+            .map(({ id, name }) => ({
+              id,
+              name,
+              state: 'missing' as const,
+              description: 'Not installed',
+            })),
+        ]
         const turnedOn = () =>
           current().skillIds.map((id) => ({
             id,
@@ -295,7 +348,7 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
               </Show>
               <Show when={managing()}>
                 <ItemGroup>
-                  <For each={options().skills}>
+                  <For each={listed()}>
                     {(skill) => {
                       const on = () => current().skillIds.includes(skill.id)
                       const changed = () =>
@@ -319,7 +372,7 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
                               </Show>
                               <Switch
                                 checked={on()}
-                                disabled={skill.state !== 'ready' && !on()}
+                                disabled={skill.state === 'invalid' && !on()}
                                 onChange={(checked: boolean) => toggleSkill(skill.id, checked)}
                                 aria-label={`${skill.name} on for ${props.agent.name}`}
                                 children={false}
@@ -356,7 +409,23 @@ export function AgentProfileSection(props: { agent: AgentSummary; service: Agent
                 <Show
                   when={preview()}
                   fallback={
-                    <LoadingSkeleton label="Checking these settings" shape="lines" count={2} />
+                    <Show
+                      when={previewFailed()}
+                      fallback={
+                        <LoadingSkeleton label="Checking these settings" shape="lines" count={2} />
+                      }
+                    >
+                      <div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void runPreview()}
+                        >
+                          Try again
+                        </Button>
+                      </div>
+                    </Show>
                   }
                 >
                   {(shown) => (

@@ -3,7 +3,7 @@
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { apiKeyProvider } from '@adea-ai/types/model-providers'
-import type { RoamConnection, RoamError } from '@adea-ai/types/roam/core'
+import { RoamError, type RoamConnection } from '@adea-ai/types/roam/core'
 import type {
   RoamProvider,
   RoamProviderChoice,
@@ -31,6 +31,7 @@ import { createMemo, createSignal, onCleanup, onSettled, Show, untrack } from 's
 
 import { focusWithAttentionOnMount } from '../focus-attention'
 import { roamProviderErrorText } from './provider-words'
+import { webAddress } from './web-address'
 
 /** Without a type the person picks the provider; `replace` is the one whose key this takes over. */
 export type RoamProviderTarget = Readonly<{ type?: string; replace?: string }>
@@ -294,6 +295,13 @@ function SignIn(props: {
 
   const cancel = (id: string) =>
     void connection.call('providers.cancelSignIn', { attempt: id }).catch(() => undefined)
+  const fail = (error?: RoamError) => {
+    attempt = undefined
+    waiting = false
+    if (over) return
+    setStep(undefined)
+    setProblem(roamProviderErrorText(error))
+  }
   const begin = () => {
     stop?.()
     attempt = undefined
@@ -310,6 +318,12 @@ function SignIn(props: {
           return
         }
         if (event.state === 'working') {
+          if (event.url && !webAddress(event.url)) {
+            cancel(event.attempt)
+            fail(new RoamError('refused', 'sign_in_address'))
+            stop?.()
+            return
+          }
           attempt = event.attempt
           waiting = false
           setStep(event)
@@ -320,13 +334,7 @@ function SignIn(props: {
         over = true
         props.onDone()
       },
-      onEnd: (error?: RoamError) => {
-        attempt = undefined
-        waiting = false
-        if (over) return
-        setStep(undefined)
-        setProblem(roamProviderErrorText(error))
-      },
+      onEnd: fail,
     })
   }
   onSettled(begin)

@@ -113,6 +113,72 @@ export function cloudProxyRequest(
   return { target: `${cloudOrigin}${url.pathname}${url.search}`, headers }
 }
 
+const MAX_CLOUD_REDIRECTS = 5
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+function isAccessLogin(url: URL): boolean {
+  return (
+    url.hostname.endsWith('.cloudflareaccess.com') &&
+    url.pathname.startsWith('/cdn-cgi/access/login/')
+  )
+}
+
+/**
+ * Fetches from the cloud origin and follows its redirects only while they stay on that origin: a
+ * forwarded request carries session headers and a body meant for the cloud alone. Returns the URL
+ * instead of a response when a redirect leaves the origin.
+ */
+async function fetchFromCloud(
+  target: string,
+  init: { method: string; headers: Headers; body?: ArrayBuffer; signal: AbortSignal }
+): Promise<Response | URL> {
+  const { origin } = new URL(target)
+  let { method, body } = init
+  const headers = new Headers(init.headers)
+  let url = target
+  for (let followed = 0; followed <= MAX_CLOUD_REDIRECTS; followed += 1) {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body,
+      redirect: 'manual',
+      signal: init.signal,
+    })
+    const location = response.headers.get('location')
+    if (!REDIRECT_STATUSES.has(response.status) || !location) return response
+    await response.body?.cancel().catch(() => undefined)
+    const next = new URL(location, url)
+    if (next.origin !== origin) return next
+    if (
+      (response.status === 303 && method !== 'HEAD') ||
+      ((response.status === 301 || response.status === 302) && method === 'POST')
+    ) {
+      method = 'GET'
+      body = undefined
+      headers.delete('content-type')
+    }
+    url = next.href
+  }
+  throw new Error('too many cloud redirects')
+}
+
+function webPageResponse(accessLogin: boolean): Response {
+  return Response.json(
+    accessLogin
+      ? {
+          code: 'cloud_access_required',
+          message:
+            'A web access sign-in page is blocking the workspace API. Contact your deployment administrator, then retry.',
+        }
+      : {
+          code: 'cloud_response_invalid',
+          message:
+            'The workspace API returned a web page instead of data. Contact your deployment administrator, then retry.',
+        },
+    { status: 502 }
+  )
+}
+
 export async function proxyCloudRequest(
   request: Request,
   cloudOrigin: string,
@@ -129,46 +195,26 @@ export async function proxyCloudRequest(
   const upstreamAbort = new AbortController()
   request.signal.addEventListener('abort', () => upstreamAbort.abort(), { once: true })
   try {
-    const upstream = await fetch(target, {
+    const upstream = await fetchFromCloud(target, {
       method: request.method,
       headers,
       body:
         request.method === 'GET' || request.method === 'HEAD'
           ? undefined
           : await request.arrayBuffer(),
-      redirect: 'follow',
       signal: upstreamAbort.signal,
     })
-    // API clients request JSON. An edge sign-in page can follow a successful
-    // redirect and arrive as HTTP 200; never pass that HTML to JSON bootstrap.
-    // Do not expose its URL/query, challenge body, or authentication cookies.
+    // An edge sign-in page answers as a redirect to another origin. Do not
+    // expose its URL/query, challenge body, or authentication cookies.
+    if (upstream instanceof URL) return webPageResponse(isAccessLogin(upstream))
+    // API clients request JSON; never pass an HTML page to JSON bootstrap.
     const expectsJson = (request.headers.get('accept') ?? '')
       .split(',')
       .some((value) => value.trim().split(';')[0]?.toLowerCase() === 'application/json')
     const mediaType = upstream.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
     if (expectsJson && (mediaType === 'text/html' || mediaType === 'application/xhtml+xml')) {
-      let accessLogin = false
-      if (upstream.redirected && upstream.url) {
-        const destination = new URL(upstream.url)
-        accessLogin =
-          destination.hostname.endsWith('.cloudflareaccess.com') &&
-          destination.pathname.startsWith('/cdn-cgi/access/login/')
-      }
       await upstream.body?.cancel().catch(() => undefined)
-      return Response.json(
-        accessLogin
-          ? {
-              code: 'cloud_access_required',
-              message:
-                'A web access sign-in page is blocking the workspace API. Contact your deployment administrator, then retry.',
-            }
-          : {
-              code: 'cloud_response_invalid',
-              message:
-                'The workspace API returned a web page instead of data. Contact your deployment administrator, then retry.',
-            },
-        { status: 502 }
-      )
+      return webPageResponse(false)
     }
     const responseHeaders = new Headers(upstream.headers)
     for (const name of DROPPED_RESPONSE_HEADERS) responseHeaders.delete(name)

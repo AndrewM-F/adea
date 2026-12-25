@@ -39,6 +39,8 @@ export type LeadTurnTranscriptProps = Readonly<{
    * is no progress yet.
    */
   inline?: boolean
+  /** Inline, draw what the turn answered: it ended without posting it as a message. */
+  showAnswer?: boolean
   /** Hold long replies behind "Show more": the threads panel is narrow. */
   clampProse?: boolean
 }>
@@ -52,13 +54,16 @@ const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string
 
 /**
  * A failed answer in plain words. The relay client's refusal is matched by name, not class, so
- * Agent view's static graph stays clear of it (the relay lead client loads with the machine).
+ * Agent view's static graph stays clear of it (the relay lead client loads with the machine). This
+ * computer's own agent host answers with the refusal's code as the message alone.
  */
 function questionAnswerErrorMessage(error: unknown): string {
   if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to answer.'
-  if (error instanceof Error && error.name === 'LeadQuestionAnswerError') {
-    const message = QUESTION_ANSWER_ERRORS[(error as { code?: unknown }).code as never]
-    if (message) return message
+  if (error instanceof Error) {
+    const code =
+      error.name === 'LeadQuestionAnswerError' ? (error as { code?: unknown }).code : error.message
+    if (typeof code === 'string' && Object.hasOwn(QUESTION_ANSWER_ERRORS, code))
+      return QUESTION_ANSWER_ERRORS[code as LeadQuestionAnswerErrorCode]!
   }
   return 'Your answer could not be sent. Try again.'
 }
@@ -148,6 +153,7 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
             onAnswerQuestion={props.onAnswerQuestion}
             detail={detail()}
             inline={props.inline}
+            showAnswer={props.showAnswer}
             clampProse={props.clampProse}
           />
         )}

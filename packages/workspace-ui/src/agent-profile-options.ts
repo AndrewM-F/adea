@@ -81,6 +81,7 @@ export function agentProfileOptions(
       detail: current.state === 'available' ? 'pinned' : current.state,
       profileId: current.id,
       profileVersion: current.version,
+      ...(modelProfiles ? { modelProfileId: null } : {}),
     },
   ]
 }
@@ -131,7 +132,12 @@ export function selectedAgentProfileOption(
     )
   return (
     options.find(
-      (option) => option.profileId === profile.id && option.profileVersion === profile.version
+      (option) =>
+        // A named model profile keeps the Agent's pin, so its pin alone never means this Agent
+        // runs with it.
+        typeof option.modelProfileId !== 'string' &&
+        option.profileId === profile.id &&
+        option.profileVersion === profile.version
     ) ??
     options[0] ??
     OCTY_PROFILE_OPTION

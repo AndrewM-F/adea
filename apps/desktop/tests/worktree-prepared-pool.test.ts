@@ -3,7 +3,15 @@
 // falls back to the plain `git worktree add`, a stale entry follows the base,
 // prepared checkouts never list as worktrees, and unbinding removes them.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { createWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -362,6 +370,38 @@ describe('prepared worktree pool', () => {
       await w.done()
     }
   })
+
+  test.skipIf(process.platform === 'win32')(
+    'a prepared folder that is a link is never filled or cleared through',
+    async () => {
+      const w = world()
+      try {
+        // A folder elsewhere holding a checkout whose git folder is gone.
+        const elsewhere = join(w.root, 'elsewhere')
+        const kept = join(elsewhere, 'kept')
+        mkdirSync(kept, { recursive: true })
+        writeFileSync(join(kept, '.git'), `gitdir: ${join(w.root, 'gone')}\n`)
+        writeFileSync(join(kept, 'work.txt'), 'work\n')
+        symlinkSync(elsewhere, join(w.baseDir, PREPARED_DIR_NAME))
+        const repo = await w.register()
+        await w.service.prepareWorktrees({ scope, repoId: repo.id, worktreeBaseDir: w.baseDir })
+        await w.service.preparedIdle()
+        expect(readdirSync(elsewhere)).toEqual(['kept'])
+        expect(readFileSync(join(kept, 'work.txt'), 'utf8')).toBe('work\n')
+        // A create still works, without the pool.
+        const created = await w.service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: w.baseDir,
+        })
+        expect(created.worktree.lifecycle).toBe('ready')
+      } finally {
+        await w.done()
+      }
+    }
+  )
 
   test('a claim that fails part way leaves nothing behind and reports a miss', async () => {
     const w = world()

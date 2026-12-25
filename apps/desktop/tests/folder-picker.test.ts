@@ -4,6 +4,8 @@ import {
   createFilePicker,
   createFolderPicker,
   FileChooserMissingError,
+  FilePickerBusyError,
+  filePickerForPages,
   linuxChoosers,
   pickedFiles,
   pickedFolders,
@@ -92,6 +94,37 @@ describe('file picker (terminal agent toolbar)', () => {
     expect(await pick({})).toEqual(['/Users/me/a.png', '/Users/me/b c.txt'])
     expect(await pick({ startingFolder: '/elsewhere' })).toEqual([])
     expect(pickedFiles('relative\n/abs\n')).toEqual(['/abs'])
+  })
+
+  test("a page's file dialog is never shared with another ask", async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const answers: Array<(stdout: string) => void> = []
+      const pick = createFilePicker({
+        platform,
+        native,
+        run: () => new Promise((resolve) => answers.push((stdout) => resolve({ code: 0, stdout }))),
+        find: (name) => (name === 'zenity' ? '/usr/bin/zenity' : undefined),
+        home: '/Users/me',
+      })
+      let told = 0
+      const pickForPage = filePickerForPages(pick, () => told++)
+      // ADEA's own dialog is open: a page that asks meanwhile is refused, and the window hears why.
+      const own = pick({})
+      const shared = pick({})
+      await expect(pickForPage()).rejects.toBeInstanceOf(FilePickerBusyError)
+      expect(told).toBe(1)
+      answers[0]?.('/Users/me/own.txt\n')
+      expect(await own).toEqual(['/Users/me/own.txt'])
+      expect(await shared).toEqual(['/Users/me/own.txt'])
+      // The page's dialog is open: ADEA and another page are refused.
+      const page = pickForPage()
+      await expect(pick({})).rejects.toBeInstanceOf(FilePickerBusyError)
+      await expect(pickForPage()).rejects.toBeInstanceOf(FilePickerBusyError)
+      expect(told).toBe(2)
+      answers[1]?.('/Users/me/page.txt\n')
+      expect(await page).toEqual(['/Users/me/page.txt'])
+      expect(answers).toHaveLength(2)
+    }
   })
 
   test('Windows uses the native dialog', async () => {

@@ -261,6 +261,20 @@ test('a sign-in opens the page the person chose to open, and finishes by itself'
   expect(on.asked('providers.cancelSignIn')).toEqual([])
 })
 
+test('a sign-in page that is not a web address is not offered, and ends the attempt', async () => {
+  const on = await dialog({ type: 'openai-codex' })
+  button('Sign in with browser')!.click()
+  await settle()
+  const watch = on.watch('providers.signIn')
+  const step = { state: 'working', attempt: 'a1', code: null, prompt: null }
+  watch.handlers.onEvent({ ...step, url: 'app-link:open' })
+  await settle()
+  expect(button('Open sign-in page')).toBeUndefined()
+  expect(text()).toContain('isn’t secure')
+  expect(on.asked('providers.cancelSignIn')).toEqual([{ attempt: 'a1' }])
+  expect(watch.stopped).toBe(true)
+})
+
 test('a question may be left empty where that is an answer', async () => {
   const on = await dialog({ type: 'openai-codex' })
   button('Sign in with browser')!.click()

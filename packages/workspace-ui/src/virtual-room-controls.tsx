@@ -1,6 +1,7 @@
 import type { ChannelSummary } from '@adea-ai/types'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import {
+  keptData,
   settledData,
   settledConversationPage,
   useAgentListQuery,
@@ -24,7 +25,11 @@ import {
   setStoreSelection,
 } from './workspace-selection-authority'
 import { useWorkspacePersistence } from './use-workspace-persistence'
-import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
+import {
+  projectWorkspaceNavigation,
+  reconcileWorkspaceChannelSelection,
+  writeAtCurrentVersion,
+} from './workspace-model'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { requestNewConversation } from './new-conversation-intent'
 import { useViewActive } from './view-active'
@@ -161,18 +166,32 @@ export function VirtualRoomControls(props: {
     workspaceStore.getState().setSelectedChannelId(channelId)
     routeToAgent('conversation')
   }
+  const currentChannel = (channel: ChannelSummary) => () =>
+    client()
+      .getChannel(channel.workspaceId, channel.id)
+      .then((current) => current.channel)
+  // As in Agent view: a row that is behind, or a delete whose Undo ends after a switch, still
+  // changes that conversation in its own workspace.
   const archiveChannel = (channel: ChannelSummary) =>
-    archiveChannelMutation
-      .mutateAsync({ channelId: channel.id, expectedVersion: channel.version })
-      .then(() => undefined)
+    writeAtCurrentVersion(
+      channel,
+      currentChannel(channel),
+      (expectedVersion) =>
+        channel.workspaceId === workspaceId()
+          ? archiveChannelMutation.mutateAsync({ channelId: channel.id, expectedVersion })
+          : client().archiveChannel(channel.workspaceId, channel.id, expectedVersion),
+      ({ lifecycleState }) => lifecycleState === 'archived'
+    )
   const renameChannel = (channel: ChannelSummary, title: string) =>
-    updateChannelMutation
-      .mutateAsync({
-        channelId: channel.id,
-        expectedVersion: channel.version,
-        update: { title },
-      })
-      .then(() => undefined)
+    writeAtCurrentVersion(channel, currentChannel(channel), (expectedVersion) =>
+      channel.workspaceId === workspaceId()
+        ? updateChannelMutation.mutateAsync({
+            channelId: channel.id,
+            expectedVersion,
+            update: { title },
+          })
+        : client().updateChannel(channel.workspaceId, channel.id, { title }, expectedVersion)
+    )
   const workspaceHost = (): WorkspaceNavHost => props.workspaceHost ?? {}
   const queryIssue = () => {
     if (bootstrap.isError)
@@ -227,7 +246,7 @@ export function VirtualRoomControls(props: {
         view="virtual"
         activeWorkspace={activeWorkspace()}
         host={workspaceHost()}
-        agents={settledData(agents) ?? []}
+        agents={keptData(agents) ?? []}
         channelBusy={updateChannelMutation.isPending || archiveChannelMutation.isPending}
         mobileOpen={sidebarOpen()}
         navigation={navigation()}
@@ -249,7 +268,7 @@ export function VirtualRoomControls(props: {
         onSelectChannel={selectChannel}
         onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
         selectedChannelId={selectedChannelId()}
-        readState={settledData(readState)?.readState ?? []}
+        readState={keptData(readState)?.readState ?? []}
         restoreFocusRef={props.restoreFocusRef}
         status={sidebarStatus()}
         workspaceReady={!!activeWorkspace()}

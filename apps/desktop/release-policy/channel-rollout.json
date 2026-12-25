@@ -73,8 +73,7 @@
       "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
         "sudo install -d -m 0755 /etc/apt/keyrings",
-        "curl -fsSL https://adea.dev/releases/apt/adea/adea.gpg | sudo tee /etc/apt/keyrings/adea.gpg >/dev/null",
-        "gpg --show-keys --with-colons /etc/apt/keyrings/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:'",
+        "sh -c 'set -e; key=$(mktemp); trap \"rm -f \\\"\\$key\\\"\" EXIT; curl -fsSL https://adea.dev/releases/apt/adea/adea.gpg -o \"$key\"; keys=$(gpg --show-keys --with-colons \"$key\"); test \"$(printf \"%s\\n\" \"$keys\" | grep -c \"^pub:\")\" = 1; test \"$(printf \"%s\\n\" \"$keys\" | grep -m1 \"^fpr:\")\" = \"fpr:::::::::{fingerprint}:\"; sudo install -m 0644 \"$key\" /etc/apt/keyrings/adea.gpg'",
         "echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/adea.gpg] https://adea.dev/releases/apt/adea stable main' | sudo tee /etc/apt/sources.list.d/adea.list >/dev/null",
         "sudo apt update"
       ],
@@ -98,9 +97,7 @@
       "repository": "https://adea.dev/releases/arch/adea/",
       "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
-        "curl -fsSL https://adea.dev/releases/arch/adea/x86_64/adea.gpg -o /tmp/adea.gpg",
-        "gpg --show-keys --with-fingerprint --with-colons /tmp/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:'",
-        "sudo pacman-key --add /tmp/adea.gpg && sudo pacman-key --lsign-key {fingerprint}",
+        "sh -c 'set -e; key=$(mktemp); trap \"rm -f \\\"\\$key\\\"\" EXIT; curl -fsSL https://adea.dev/releases/arch/adea/x86_64/adea.gpg -o \"$key\"; keys=$(gpg --show-keys --with-colons \"$key\"); test \"$(printf \"%s\\n\" \"$keys\" | grep -c \"^pub:\")\" = 1; test \"$(printf \"%s\\n\" \"$keys\" | grep -m1 \"^fpr:\")\" = \"fpr:::::::::{fingerprint}:\"; sudo pacman-key --add \"$key\" && sudo pacman-key --lsign-key {fingerprint}'",
         "printf '\\n[adea]\\nSigLevel = Required TrustedOnly\\nServer = https://adea.dev/releases/arch/adea/$arch\\n' | sudo tee -a /etc/pacman.conf >/dev/null"
       ],
       "install": "sudo pacman -Sy adea-bin",
@@ -140,7 +137,7 @@
       "repository": "https://adea.dev/releases/rpm/adea/",
       "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
-        "curl -fsSL https://adea.dev/releases/rpm/adea/adea.gpg -o /tmp/adea.gpg && gpg --show-keys --with-colons /tmp/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:' && sudo rpm --import /tmp/adea.gpg",
+        "sh -c 'set -e; key=$(mktemp); trap \"rm -f \\\"\\$key\\\"\" EXIT; curl -fsSL https://adea.dev/releases/rpm/adea/adea.gpg -o \"$key\"; keys=$(gpg --show-keys --with-colons \"$key\"); test \"$(printf \"%s\\n\" \"$keys\" | grep -c \"^pub:\")\" = 1; test \"$(printf \"%s\\n\" \"$keys\" | grep -m1 \"^fpr:\")\" = \"fpr:::::::::{fingerprint}:\"; sudo rpm --import \"$key\"'",
         "sudo curl -fsSLo /etc/yum.repos.d/adea.repo https://adea.dev/releases/rpm/adea/adea.repo"
       ],
       "install": "sudo dnf install adea",

@@ -706,6 +706,27 @@ describe('local git provider', () => {
     expect(readFileSync(join(repoPath, 'checkpointed.txt'), 'utf8')).toBe('checkpoint state\n')
   })
 
+  test('a relative PATH entry never picks a git out of the worktree', async () => {
+    const tools = join(repoPath, 'tools')
+    mkdirSync(tools, { recursive: true })
+    writeFileSync(join(tools, 'git'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const savedPath = process.env.PATH
+    process.env.PATH = `tools:${savedPath}`
+    try {
+      const { authority } = runtime()
+      const channel = handshakeChannel(authority)
+      const checkpoint = await execute(
+        channel,
+        authority,
+        makeCommand('dev.git.checkpoint', { worktreeId: WORKTREE_ID, label: 'own git' })
+      )
+      expect(checkpoint.ok).toBe(true)
+    } finally {
+      process.env.PATH = savedPath
+      rmSync(tools, { recursive: true, force: true })
+    }
+  })
+
   test('discard is a plan/commit pair that restores tracked paths from HEAD', async () => {
     writeFileSync(join(repoPath, 'discardable.txt'), 'wanted\n')
     git(repoPath, ['add', 'discardable.txt'])
@@ -750,6 +771,60 @@ describe('local git provider', () => {
     expect(untrackedPlan.ok).toBe(true)
     if (untrackedPlan.ok) expect(untrackedPlan.value.blockers.length).toBe(1)
     expect(readFileSync(join(repoPath, 'untracked-keep.txt'), 'utf8')).toBe('precious\n')
+  })
+
+  test('a file name with wildcards selects only that file', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-gitprov-literal-'))
+    scratch.push(base)
+    const checkout = initRepo(join(base, 'worktree'))
+    const identity = { ...directoryIdentity(checkout).identity } as FileIdentity
+    const file = (name: string) => join(checkout, name)
+    const names = ['[A].txt', 'A.txt']
+    for (const name of names) writeFileSync(file(name), 'base\n')
+    git(checkout, ['add', '-A'])
+    git(checkout, ['commit', '-q', '-m', 'base'])
+    for (const name of names) writeFileSync(file(name), 'changed\n')
+
+    const { authority } = runtime(checkout, identity)
+    const channel = handshakeChannel(authority)
+    const paths = [{ worktreeId: WORKTREE_ID, rootIdentity: identity, relativePath: '[A].txt' }]
+    const run = async (operation: DevOperation, body: Record<string, unknown>) => {
+      const reply = await execute(channel, authority, makeCommand(operation, body))
+      if (!reply.ok) throw new Error(reply.error.message)
+      return reply.value as { id: string; digest: string; items: unknown[] }
+    }
+    const staged = () =>
+      git(checkout, ['diff', '--cached', '--name-only']).stdout.trim().split('\n').filter(Boolean)
+
+    const diff = await run('dev.git.diff', {
+      worktreeId: WORKTREE_ID,
+      mode: 'worktree',
+      path: paths[0],
+    })
+    expect(diff.items).toHaveLength(1)
+
+    await run('dev.git.stage', { worktreeId: WORKTREE_ID, paths })
+    expect(staged()).toEqual(['[A].txt'])
+    git(checkout, ['add', '-A'])
+    await run('dev.git.unstage', { worktreeId: WORKTREE_ID, paths })
+    expect(staged()).toEqual(['A.txt'])
+    git(checkout, ['reset', '-q'])
+
+    const discard = await run('dev.git.discardPlan', { worktreeId: WORKTREE_ID, paths })
+    await run('dev.git.discardCommit', { planId: discard.id, planDigest: discard.digest })
+    expect(readFileSync(file('[A].txt'), 'utf8')).toBe('base\n')
+    expect(readFileSync(file('A.txt'), 'utf8')).toBe('changed\n')
+
+    const checkpoint = await run('dev.git.checkpoint', { worktreeId: WORKTREE_ID })
+    for (const name of names) writeFileSync(file(name), 'later\n')
+    const restore = await run('dev.git.restorePlan', {
+      worktreeId: WORKTREE_ID,
+      checkpointId: checkpoint.id,
+      paths,
+    })
+    await run('dev.git.restoreCommit', { planId: restore.id, planDigest: restore.digest })
+    expect(readFileSync(file('[A].txt'), 'utf8')).toBe('base\n')
+    expect(readFileSync(file('A.txt'), 'utf8')).toBe('later\n')
   })
 
   test('foreign scope, missing worktree context, and stale generation fail closed', async () => {

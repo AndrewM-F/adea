@@ -5,10 +5,12 @@ import { registerReadStateReader } from '../../src/read-state-delta'
 import { addressedTurnQueryKeys } from '../../src/addressed-turns'
 import {
   createWorkspaceEventSubscription,
+  refreshLocalConversation,
   type WorkspaceEventDiagnostic,
   type WorkspaceEventEnvelope,
 } from '../../src/events'
 import {
+  accountQueryKeys,
   agentQueryKeys,
   artifactQueryKeys,
   channelQueryKeys,
@@ -206,6 +208,125 @@ test('one incoming message refetches only the open conversation and read state, 
     JSON.stringify(addressedTurnQueryKeys.list(workspaceId, otherChannel))
   )
   cache.stop()
+})
+
+/** A stream resumed at 41 that delivers one new message in the open channel. */
+function oneNewMessage() {
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+  const { fetchImpl } = scriptedFetch([
+    [
+      frame(
+        envelope(42, 'message.created', {
+          actorUserId: 'someone-else',
+          channelId: openChannel,
+          messageId: 'm-42',
+          sequence: 42,
+        }),
+        'NDI.c2ln'
+      ),
+    ],
+  ])
+  return { fetchImpl, schedule: () => () => undefined, selfUserId: () => self, storage, url }
+}
+
+test('a message that arrives while a conversation first loads is read once the load lands', async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const queryKey = messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true })
+  let reads = 0
+  let answerFirst: (() => void) | undefined
+  const queryFn = () => {
+    reads += 1
+    // The first read left before the message was written, and answers after its event.
+    return reads === 1
+      ? new Promise((resolve) => {
+          answerFirst = () => resolve({ messages: [{ id: 'm-41' }] })
+        })
+      : Promise.resolve({ messages: [{ id: 'm-41' }, { id: 'm-42' }] })
+  }
+  const unsubscribe = new QueryObserver(queryClient, { queryFn, queryKey }).subscribe(
+    () => undefined
+  )
+  const subscription = createWorkspaceEventSubscription({
+    ...oneNewMessage(),
+    queryClient,
+    workspaceId,
+  })
+  await settle()
+  expect(reads).toBe(1)
+  answerFirst!()
+  await settle()
+  expect(queryClient.getQueryData<{ messages: { id: string }[] }>(queryKey)?.messages).toEqual([
+    { id: 'm-41' },
+    { id: 'm-42' },
+  ])
+  expect(reads).toBe(2)
+  subscription.stop()
+  unsubscribe()
+})
+
+test('a page prefetched while a message arrives is not kept as current', async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const queryKey = messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true })
+  let answer: (() => void) | undefined
+  void queryClient.prefetchQuery({
+    queryFn: () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ messages: [{ id: 'm-41' }] })
+      }),
+    queryKey,
+  })
+  const subscription = createWorkspaceEventSubscription({
+    ...oneNewMessage(),
+    queryClient,
+    workspaceId,
+  })
+  await settle()
+  answer!()
+  await settle()
+  expect(queryClient.getQueryState(queryKey)).toMatchObject({
+    data: { messages: [{ id: 'm-41' }] },
+    isInvalidated: true,
+  })
+  subscription.stop()
+})
+
+test("an agent's message on this machine shows its conversation unread with no event stream", async () => {
+  const cache = openConversationCache()
+  registerReadStateReader(
+    cache.queryClient,
+    workspaceId,
+    async (channelIds) =>
+      ({
+        readState: channelIds.map((channelId) => ({ channelId, unread: true, threads: [] })),
+      }) as never
+  )
+  await refreshLocalConversation(cache.queryClient, workspaceId, openChannel)
+  const { readState } = cache.queryClient.getQueryData<{
+    readState: { channelId: string; unread?: boolean }[]
+  }>(readStateQueryKeys.detail(workspaceId))!
+  expect(readState.find(({ channelId }) => channelId === openChannel)?.unread).toBe(true)
+})
+
+test("an agent's message on this machine asks Adea for nothing", async () => {
+  const { queryClient } = openConversationCache()
+  registerReadStateReader(queryClient, workspaceId, async () => ({ readState: [] }) as never)
+  let reads = 0
+  const stops = [accountQueryKeys.summary, accountQueryKeys.inbox({})].map((queryKey) => {
+    queryClient.setQueryData(queryKey, {})
+    return new QueryObserver(queryClient, {
+      queryFn: async () => {
+        reads += 1
+        return {}
+      },
+      queryKey,
+    }).subscribe(() => undefined)
+  })
+  await refreshLocalConversation(queryClient, workspaceId, openChannel)
+  await settle()
+  expect(reads).toBe(0)
+  for (const stop of stops) stop()
 })
 
 test("a new message reads only its conversation's read state and merges it in", async () => {
@@ -540,4 +661,120 @@ test('an edit or a deletion refreshes a page that holds the message', async () =
     ])
     expect(pages).toContain(JSON.stringify(tailPage))
   }
+})
+
+test('a list whose refresh failed while the server was away is read once it is back', async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  let away = true
+  const reads: string[] = []
+  const stops = [taskQueryKeys.list(workspaceId), projectQueryKeys.list(workspaceId)].map(
+    (queryKey) => {
+      queryClient.setQueryData(queryKey, ['before'])
+      return new QueryObserver(queryClient, {
+        queryFn: async () => {
+          reads.push(String(queryKey[2]))
+          if (away) throw new Error('unreachable')
+          return ['after']
+        },
+        queryKey,
+      }).subscribe(() => undefined)
+    }
+  )
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+  // The event arrives, the server goes away under its refresh, and the stream drops.
+  const { fetchImpl, requested } = scriptedFetch([
+    [frame(envelope(42, 'task.updated', {}), 'NDI.c2ln')],
+    [],
+    [],
+  ])
+  const retries: Array<() => void> = []
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient,
+    schedule: (run) => {
+      retries.push(run)
+      return () => undefined
+    },
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  expect(reads).toEqual(['tasks'])
+  away = false
+  // The cursor is past the event, so nothing replays it.
+  retries.shift()!()
+  await settle()
+  expect(requested[1]).toBe(`${url}?cursor=NDI.c2ln`)
+  expect(queryClient.getQueryData<string[]>(taskQueryKeys.list(workspaceId))).toEqual(['after'])
+  // Only the failed read is repeated, and only once.
+  retries.shift()!()
+  await settle()
+  expect(reads).toEqual(['tasks', 'tasks'])
+  subscription.stop()
+  for (const stop of stops) stop()
+})
+
+test('a conversation read in another window while its new message is counted does not stay unread', async () => {
+  const cache = openConversationCache()
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+  // The changed-conversation read left the server before the mark, and answers after its event.
+  let answer: (() => void) | undefined
+  registerReadStateReader(cache.queryClient, workspaceId, async () => {
+    await new Promise<void>((resolve) => (answer = resolve))
+    return {
+      readState: [
+        {
+          channelId: openChannel,
+          lastReadSequence: 41,
+          latestTopLevelSequence: 42,
+          manuallyUnread: false,
+          threads: [],
+          topLevelUnreadCount: 1,
+        },
+      ],
+    } as never
+  })
+  const { fetchImpl } = scriptedFetch([
+    [
+      frame(
+        envelope(42, 'message.created', {
+          actorUserId: 'someone-else',
+          channelId: openChannel,
+          messageId: 'm-42',
+          sequence: 42,
+        }),
+        'NDI.c2ln'
+      ),
+      frame(
+        envelope(43, 'channel.read', { actorUserId: self, channelId: openChannel }),
+        'NDM.c2ln'
+      ),
+    ],
+  ])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: cache.queryClient,
+    schedule: () => () => undefined,
+    selfUserId: () => self,
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  expect(subscription.appliedSequence()).toBe(43)
+  answer!()
+  await settle()
+  subscription.stop()
+  const readState = cache.queryClient.getQueryData<{
+    readState: { topLevelUnreadCount?: number }[]
+  }>(readStateQueryKeys.detail(workspaceId))
+  expect(readState?.readState[0]?.topLevelUnreadCount ?? 0).toBe(0)
+  cache.stop()
 })

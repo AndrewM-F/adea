@@ -176,26 +176,33 @@ export function createPageVisible(): Accessor<boolean> {
  * runs `task` once, `debounceMs` after the last one. While the page is hidden
  * the run waits, and one run happens when it is visible again, however many
  * pushes arrived meanwhile (an agent editing files in the background used to
- * cost one git status per burst while nobody could see the result). Owned:
- * a pending run is dropped with the owner.
+ * cost one git status per burst while nobody could see the result). Runs never
+ * overlap: a push due while one is still out waits for it and is one more run.
+ * In a repository where a status takes longer than the gap between pushes, each
+ * push started another one: they slowed each other down, and as every reply was
+ * already superseded when it landed, the pane showed nothing new until the
+ * writing stopped. Owned: a pending run is dropped with the owner.
  */
 export function createDebouncedRefresh(task: () => unknown, debounceMs: number): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let owed = false
+  let running = false
   const visible = createPageVisible()
   // Runs from the debounce timer (no tracking scope) or from the effect below,
   // which hands in the visibility its compute read.
   const run = (isVisible: boolean = visible()) => {
     timer = undefined
-    if (!isVisible) {
-      owed = true
-      return
-    }
-    owed = false
+    owed = running || !isVisible
+    if (owed) return
+    running = true
     void Promise.resolve()
       .then(task)
       .catch(() => {
         // The task reports its own failures.
+      })
+      .then(() => {
+        running = false
+        if (owed && timer === undefined) run()
       })
   }
   createEffect(visible, (isVisible) => {

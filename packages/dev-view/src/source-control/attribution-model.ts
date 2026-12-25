@@ -155,7 +155,7 @@ export function attributionLabel(
 
 // ─── Editor saves (device-local evidence) ──────────────────────────────────
 
-type LedgerStorage = Pick<Storage, 'getItem' | 'setItem'>
+type LedgerStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'length' | 'key'>
 
 /** Editor-save evidence kept per worktree on this device. */
 export const HUMAN_LEDGER_TTL_MS = 30 * 24 * 60 * 60 * 1000
@@ -163,16 +163,13 @@ const HUMAN_LEDGER_PATHS_MAX = 200
 const HUMAN_LEDGER_SAVES_PER_PATH = 20
 const HUMAN_LEDGER_MAX_CHARS = 512 * 1024
 
+const LEDGER_PREFIX = 'adea.dev-attribution-saves.v1:'
+
 type LedgerRecord = Readonly<{ at: string; digests: string }>
 type Ledger = Readonly<{ version: 1; files: Readonly<Record<string, readonly LedgerRecord[]>> }>
 
 export function humanLedgerKey(scope: Scope, worktreeId: string): string {
-  return `adea.dev-attribution-saves.v1:${[
-    scope.accountId,
-    scope.workspaceId,
-    scope.runtimeNodeId,
-    worktreeId,
-  ]
+  return `${LEDGER_PREFIX}${[scope.accountId, scope.workspaceId, scope.runtimeNodeId, worktreeId]
     .map(encodeURIComponent)
     .join(':')}`
 }
@@ -218,6 +215,14 @@ export function loadHumanEvidence(
   return evidence
 }
 
+/** Removes the ledgers of worktrees whose saves have all expired: nothing reads them any more. */
+function dropExpiredLedgers(storage: LedgerStorage, now: Date) {
+  const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index))
+  for (const key of keys)
+    if (key?.startsWith(LEDGER_PREFIX) && loadHumanEvidence(storage, key, now).length === 0)
+      storage.removeItem(key)
+}
+
 const evidenceListeners = new Set<(key: string) => void>()
 
 /**
@@ -248,19 +253,33 @@ export async function recordEditorSave(input: {
   if (lines.length === 0) return false
   const digests = (await Promise.all(lines.map(lineDigest))).join('')
   const ledger = readLedger(input.storage, input.key)
-  const files: Record<string, readonly LedgerRecord[]> = { ...ledger.files }
-  files[input.path] = [
-    ...(files[input.path] ?? []),
-    { at: input.now.toISOString(), digests },
-  ].slice(-HUMAN_LEDGER_SAVES_PER_PATH)
-  // The least recently saved files go first when the ledger is full.
-  const ordered = Object.entries(files)
-    .map(([path, records]) => [path, records] as const)
-    .toSorted((left, right) => time(right[1].at(-1)!.at) - time(left[1].at(-1)!.at))
-    .slice(0, HUMAN_LEDGER_PATHS_MAX)
+  const saves: (readonly [string, LedgerRecord])[] = [
+    [input.path, { at: input.now.toISOString(), digests }],
+  ]
+  for (const [path, records] of Object.entries(ledger.files))
+    for (const record of records) saves.push([path, record])
+  // The newest saves that fit are kept: a full ledger lets its oldest go, never the new one.
+  const files = new Map<string, LedgerRecord[]>()
+  let room = HUMAN_LEDGER_MAX_CHARS - 1024
+  for (const [path, record] of saves.toSorted(
+    (left, right) => time(right[1].at) - time(left[1].at)
+  )) {
+    const size = JSON.stringify([path, record]).length
+    const kept = files.get(path) ?? []
+    if (
+      size > room ||
+      input.now.getTime() - time(record.at) > HUMAN_LEDGER_TTL_MS ||
+      kept.length >= HUMAN_LEDGER_SAVES_PER_PATH ||
+      (kept.length === 0 && files.size >= HUMAN_LEDGER_PATHS_MAX)
+    )
+      continue
+    room -= size
+    files.set(path, [record, ...kept])
+  }
   try {
-    const text = JSON.stringify({ version: 1, files: Object.fromEntries(ordered) })
-    if (text.length > HUMAN_LEDGER_MAX_CHARS) return false
+    const text = JSON.stringify({ version: 1, files: Object.fromEntries(files) })
+    // A worktree's first save is when the store grows by a ledger.
+    if (input.storage.getItem(input.key) === null) dropExpiredLedgers(input.storage, input.now)
     input.storage.setItem(input.key, text)
     for (const listener of evidenceListeners) listener(input.key)
     return true

@@ -13,7 +13,7 @@ test('an interrupted or repeated unchanged save retries the same canonical key',
   expect(identity.key(input)).toBe('key-1')
   expect(identity.key({ ...input, artifactIds: ['artifact'] })).toBe('key-1')
   expect(generated).toBe(1)
-  identity.reset()
+  identity.reset('topic')
   expect(identity.key(input)).toBe('key-2')
 })
 

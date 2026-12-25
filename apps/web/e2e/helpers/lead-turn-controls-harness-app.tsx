@@ -1,5 +1,6 @@
 import './harness.css'
 import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
+import { AgentHqQueryProvider } from '@adea-ai/data'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
@@ -34,6 +35,7 @@ function Harness() {
     new Promise((resolve) => {
       resolveLatest = resolve
     })
+  client.getChannelLeadTurns = async () => ({ leadTurns: [current] })
   client.getLeadTurnStatus = async () => ({ leadTurn: current })
   client.getLeadTurnProgress = async () => ({ leadTurn: current, events: [], nextSequence: 0 })
   client.cancelLeadTurn = async () => {
@@ -73,4 +75,11 @@ function Harness() {
     </>
   )
 }
-render(() => <Harness />, document.querySelector('#harness-root')!)
+render(
+  () => (
+    <AgentHqQueryProvider>
+      <Harness />
+    </AgentHqQueryProvider>
+  ),
+  document.querySelector('#harness-root')!
+)

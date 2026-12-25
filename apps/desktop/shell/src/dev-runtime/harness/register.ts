@@ -153,6 +153,9 @@ import type { FirstReplyRecorder } from '../../../../../../packages/types/src/fi
 import { devError } from '../dev-error'
 import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
+/** How long a first message waits for its terminal harness to report itself ready. */
+const FIRST_PROMPT_WAIT_MS = 120_000
+
 /** The reason a stopped terminal run carries once its agent was seen to end. */
 const AGENT_STOPPED = 'stopped; the agent and its processes ended'
 
@@ -233,6 +236,10 @@ export type HarnessRuntimeInput = {
     terminalGeneration: number
     text: string
   }) => Promise<{ ok: true; bytes: number } | { ok: false; code: string; message: string }>
+  /** Whether the harness of a terminal has it now (the terminal runtime's `harnessInFront`). */
+  harnessInFront?: (terminalId: string, generation: number) => boolean
+  /** Test seam: how long a held first message waits for its harness to report itself ready. */
+  firstPromptWaitMs?: number
   /**
    * #1392: opens a queued message's stored attachments at delivery. Read lazily because the
    * attachment store is composed after this runtime; absent, messages with attachments refuse.
@@ -486,6 +493,8 @@ export type HarnessRuntimeRegistration = Readonly<{
    * with 0 after one (adea#499). Kept in memory, for runs this app has followed.
    */
   turnStopped(harnessRunId: string): boolean
+  /** Whether the run's first message was recorded as not sent. In memory, as `turnStopped` is. */
+  firstPromptUnsent(harnessRunId: string): boolean
   /** Runs waiting to continue after a usage limit resets (adea#403); absent when not opted in. */
   limitRecovery?: LimitRecoveryHost
   /**
@@ -651,6 +660,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   const observedTerminalRuns = new Set<string>()
   /** Runs whose last turn was stopped before it finished; `turnStopped` in the registration. */
   const stoppedTurns = new Set<string>()
+  /** Runs whose first message was recorded as not sent; `firstPromptUnsent` in the registration. */
+  const unsentFirstPrompts = new Set<string>()
   const noteTurnEnd = (runId: string, stopReason: unknown) => {
     if (stopReason === 'cancelled') stoppedTurns.add(runId)
     else stoppedTurns.delete(runId)
@@ -1194,6 +1205,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     /** Defaults to workspace_metadata; user-content facts are workspace_private. */
     classification?: RuntimeEvent['classification']
   }): void {
+    if (
+      event.kind === 'capability.degraded' &&
+      event.harnessRunId !== undefined &&
+      event.sourceEventId === `host:prompt:${event.harnessRunId}`
+    )
+      unsentFirstPrompts.add(event.harnessRunId)
     events.append({
       runtimeSessionId: event.session.id,
       generation: event.session.generation,
@@ -1737,6 +1754,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
    *   never a harness turn event over the lane's own tier (the harness
    *   fabricates nothing here and the host fabricates nothing there). A
    *   typed lane refusal appends `capability.degraded` naming the reason;
+   * - a run in a terminal the launch made is not typed to yet: its harness is
+   *   still starting, so the message is held (`holdInitialPrompt`);
    * - otherwise a PTY-backed launch delivers through the terminal runtime's
    *   fenced input authority exactly once (dedupe key `host:prompt:<runId>`,
    *   and the idempotent-launch early return precedes delivery, so a retry
@@ -1755,6 +1774,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     prompt: string
     /** The admitted transport, captured before run creation; never select a later lane. */
     connection?: AcpConnection
+    /** The run's harness is starting in a terminal this launch made. */
+    startingInTerminal?: boolean
     /** Original user input only; never the memory preamble prepended to delivery. */
     userPrompt?: string
     /** Counts of the memory preamble leading `prompt`, when one does. */
@@ -1834,6 +1855,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       })
       return
     }
+    if (params.startingInTerminal) {
+      holdInitialPrompt({ ...params, sourceEventId, facts: { ...content, ...memoryProvenance } })
+      return
+    }
     if (!input.deliverPrompt) {
       appendEventFact({
         session: params.session,
@@ -1895,6 +1920,104 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       },
       sourceEventId,
     })
+  }
+
+  /**
+   * Holds a run's first message until its harness reports it waits for one (idle or done, from the
+   * run's own terminal generation, with the harness in front), then types it once. A terminal that
+   * ends first, a report that never comes, or a refused write records the message as not sent, with
+   * its text, and nothing is tried again.
+   */
+  function holdInitialPrompt(held: {
+    session: RuntimeSession
+    run: HarnessRun
+    prompt: string
+    userPrompt?: string
+    sourceEventId: string
+    facts: Readonly<Record<string, unknown>>
+  }): void {
+    const { run } = held
+    const { terminalId, terminalGeneration } = run
+    let settled = false
+    const release: (() => void)[] = []
+    const settle = (): boolean => {
+      if (settled) return false
+      settled = true
+      for (const stop of release) stop()
+      return true
+    }
+    const record = (sent: boolean, facts: Readonly<Record<string, unknown>>): void => {
+      appendEventFact({
+        session: input.resolveSession(held.session.id) ?? held.session,
+        harnessRunId: run.id,
+        kind: sent ? 'turn.user_input' : 'capability.degraded',
+        classification: 'workspace_private',
+        payload: {
+          harnessRunId: run.id,
+          ...held.facts,
+          transport: 'pty_input',
+          terminalId,
+          terminalGeneration,
+          ...facts,
+        },
+        sourceEventId: held.sourceEventId,
+      })
+    }
+    const notSent = (why: string): void => {
+      const reason = `The first message was not sent: ${why}. Send it again from here.`
+      const text = held.facts['text']
+      record(false, {
+        reason,
+        ...(typeof text === 'string' && text !== ''
+          ? { text: `${reason} Your message: ${text}` }
+          : {}),
+      })
+    }
+    const { deliverTyped, observeTerminalStatus, harnessInFront } = input
+    if (
+      !deliverTyped ||
+      !observeTerminalStatus ||
+      !harnessInFront ||
+      terminalId === undefined ||
+      terminalGeneration === undefined
+    ) {
+      notSent('this agent takes none as it starts')
+      return
+    }
+    const onStatus = (notice: TerminalStatusNotice): void => {
+      if (settled || notice.terminalId !== terminalId || notice.generation !== terminalGeneration)
+        return
+      if (notice.status.state !== 'idle' && notice.status.state !== 'done') return
+      const current = runs.get(run.id)
+      if (!current || RUN_TERMINAL_STATES.includes(current.state)) {
+        if (settle()) notSent('the agent ended first')
+        return
+      }
+      // Something in the shell's own start-up may report too: wait for the harness's report.
+      if (!harnessInFront(terminalId, terminalGeneration) || !settle()) return
+      deliverTyped({
+        runtimeSessionId: held.session.id,
+        terminalId,
+        terminalGeneration,
+        text: held.prompt,
+      }).then(
+        (result) =>
+          result.ok ? record(true, { bytes: result.bytes }) : notSent('its terminal refused it'),
+        () => notSent('its terminal refused it')
+      )
+    }
+    release.push(observeTerminalStatus(onStatus))
+    const stopExit = input.observeTerminalExit?.((exit) => {
+      if (exit.terminalId === terminalId && settle()) notSent('the agent ended first')
+    })
+    if (stopExit) release.push(stopExit)
+    const timer = setTimeout(() => {
+      if (settle()) notSent('the agent did not say it was ready')
+    }, input.firstPromptWaitMs ?? FIRST_PROMPT_WAIT_MS)
+    timer.unref?.()
+    release.push(() => clearTimeout(timer))
+    const reported = input.readTerminalStatus?.(terminalId)
+    if (reported) onStatus(reported)
   }
 
   /** What follows each terminal run's native session, by run id (native-transcript.ts, native-session.ts). */
@@ -2986,11 +3109,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
     // A terminal harness is handed its first prompt on its own command line where its CLI takes
     // one (adea#399): typed into the terminal, the prompt reached the login shell the harness is
-    // typed into before the harness had started, and the harness never got it. Not in a Sandbox
-    // session, whose harness is typed at the guest's prompt.
+    // typed into before the harness had started, and the harness never got it.
     const deliveryText = attachTerminal === true ? delivery(params.session) : undefined
     const promptArgs =
-      deliveryText !== undefined && input.sandboxHarnessView?.(params.session.id) === undefined
+      deliveryText !== undefined
         ? harnessInitialPromptArgs(installation.family, deliveryText)
         : undefined
     // #400 residue: harness-in-PTY spawn (pre-`starting`, pre-record). The
@@ -3294,6 +3416,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         session: nextSession,
         run,
         ...(deliveryConnection ? { connection: deliveryConnection } : {}),
+        ...(spawned ? { startingInTerminal: true } : {}),
         prompt: delivery(nextSession) ?? '',
         ...(prompt !== undefined ? { userPrompt: prompt } : {}),
         ...(memoryText !== undefined && memory.preamble
@@ -4629,6 +4752,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     preferences,
     history: runs,
     turnStopped: (harnessRunId) => stoppedTurns.has(harnessRunId),
+    firstPromptUnsent: (harnessRunId) => unsentFirstPrompts.has(harnessRunId),
     ...(limitRecoveryHost ? { limitRecovery: limitRecoveryHost } : {}),
     ingestSessionPublish,
     discoveredFamilies,

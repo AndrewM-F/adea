@@ -1,7 +1,7 @@
 // #387: an agent that lives with a provider shows where it lives and how far its link got, its chat
 // says what became of a message (sent is never answered), and providers are connected from their own
 // cards, not from a header button.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentSummary } from '@adea-ai/types'
 
@@ -38,7 +38,7 @@ const service = {
   ping: async () => {
     throw new Error('unused')
   },
-  unlink: async () => {
+  remove: async () => {
     throw new Error('unused')
   },
 }
@@ -286,7 +286,7 @@ describe('connecting an OpenAI dot', () => {
         },
         connector: { url: 'https://adea.test/api/mcp/external-agents', token: 'xat_key' },
       }),
-      unlink: async (agentId: string) => {
+      remove: async (agentId: string) => {
         unlinked.push(agentId)
         return { agentId } as never
       },
@@ -314,5 +314,165 @@ describe('connecting an OpenAI dot', () => {
       ?.click()
     await until(() => closed, 'the sheet to close')
     expect(unlinked).toEqual(['agent-dot'])
+  })
+})
+
+describe('taking back a link whose setup was not finished', () => {
+  test('removes the agent it made, then has the roster read again', async () => {
+    const { externalAgentService } = await import('../../src/external-agent-labels')
+    const calls: string[] = []
+    const client = {
+      archiveAgent: async (workspaceId: string, agentId: string) => {
+        calls.push(`archive ${workspaceId} ${agentId}`)
+        return { archived: true as const }
+      },
+    }
+    await externalAgentService(client as never, 'workspace-1', () => calls.push('read')).remove(
+      'agent-dot'
+    )
+    expect(calls).toEqual(['archive workspace-1 agent-dot', 'read'])
+  })
+})
+
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (entry) => entry.textContent?.trim() === label
+  )
+
+const pass = (ms = 0) => jest.advanceTimersByTimeAsync(ms)
+
+describe('checking a link after its setup', () => {
+  const pending = {
+    agentId: 'agent-grok',
+    provider: 'grok_bot' as const,
+    state: 'pending' as const,
+    webhookSet: true,
+    capabilities: {
+      sharedContext: true,
+      progress: false,
+      cancel: false,
+      multipleAgents: true,
+      replyNeedsApproval: true,
+      inbound: 'device_webhook' as const,
+    },
+  }
+  type Link = Omit<typeof pending, 'state'> & {
+    state: 'pending' | 'ready' | 'revoked'
+    checkFailure?: string | null
+  }
+  beforeEach(() => {
+    jest.useFakeTimers()
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  /** The sheet with its webhook saved, waiting for the Bot to answer the check. */
+  async function checking(over: { link?: () => Promise<Link>; ping?: () => Promise<Link> }) {
+    const { ExternalAgentConnectDialog } = await import('../../src/external-agent-connect')
+    const calls = { link: 0, ping: 0, saved: [] as unknown[] }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <ExternalAgentConnectDialog
+          open
+          service={{
+            connect: async () => ({
+              agent: grok,
+              link: pending,
+              connector: { url: 'https://adea.test/mcp', token: 'xat_key' },
+            }),
+            saveWebhook: async (_agentId, webhook) => {
+              calls.saved.push(webhook)
+              return pending
+            },
+            link: () => {
+              calls.link += 1
+              return over.link?.() ?? Promise.resolve(pending)
+            },
+            ping: () => {
+              calls.ping += 1
+              return over.ping?.() ?? Promise.resolve(pending)
+            },
+            remove: async () => pending,
+          }}
+          provider="grok_bot"
+          onClose={() => undefined}
+          onConnected={() => undefined}
+          onOpenChat={() => undefined}
+        />
+      ),
+      root
+    )
+    mounted.push(dispose)
+    await pass()
+    const save = async () => {
+      const form = document.querySelector('form')!
+      form.querySelector<HTMLInputElement>('[name=url]')!.value = 'https://grok.test/hook'
+      form.querySelector<HTMLInputElement>('[name=key]')!.value = 'routine-key'
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      await pass()
+    }
+    await save()
+    expect(document.body.textContent).toContain('Waiting for the Bot to answer a check')
+    return { calls, dispose, save }
+  }
+
+  test('an answer read slowly is not undone by an older read that lands after it', async () => {
+    const reads: ((link: Link) => void)[] = []
+    await checking({ link: () => new Promise((resolve) => reads.push(resolve)) })
+    await pass(3_000)
+    await pass(3_000)
+    const [first, second] = reads
+    ;(second ?? first)!({ ...pending, state: 'ready' })
+    await pass()
+    first!(pending)
+    await pass(3_000)
+    expect(document.body.textContent).toContain('Connected.')
+  })
+
+  test('each look at the link leaves the buttons in place', async () => {
+    await checking({})
+    const open = button('Open chat')!
+    await pass(3_000)
+    expect(button('Open chat')).toBe(open)
+  })
+
+  test('Check again answered after the sheet closed starts no more looking', async () => {
+    const answers: ((link: Link) => void)[] = []
+    const { calls, dispose } = await checking({
+      ping: () => new Promise((resolve) => answers.push(resolve)),
+    })
+    button('Check again')!.click()
+    await pass()
+    dispose()
+    answers[0]!(pending)
+    await pass()
+    const before = calls.link
+    await pass(30_000)
+    expect(calls.link).toBe(before)
+  })
+
+  test('a check the provider refused says so, and the webhook can be entered again', async () => {
+    const { calls, save } = await checking({
+      link: async () => ({ ...pending, checkFailure: 'WEBHOOK_REFUSED' }),
+    })
+    await pass(3_000)
+    expect(document.body.textContent).toContain(
+      'Not delivered: the provider refused it; check the routine webhook'
+    )
+    expect(document.body.textContent).not.toContain('Waiting for the Bot')
+    button('Change webhook')!.click()
+    await pass()
+    await save()
+    expect(calls.saved).toHaveLength(2)
+  })
+
+  test('a link removed elsewhere stops waiting', async () => {
+    await checking({ link: async () => ({ ...pending, state: 'revoked' }) })
+    await pass(3_000)
+    expect(document.body.textContent).toContain('This agent was unlinked. Connect it again.')
+    expect(document.body.textContent).not.toContain('Waiting for the Bot')
   })
 })

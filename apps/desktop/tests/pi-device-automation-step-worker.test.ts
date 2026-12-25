@@ -76,6 +76,8 @@ function harness(
     turnStopped?: (sinceMs: number) => boolean
     /** What a forge read answers with; a DevError is a refusal, absent is an empty answer. */
     forge?: (command: DevCommand) => unknown
+    /** Whether the step's prompt was recorded as not sent, by the time since the start. */
+    promptUnsent?: (sinceMs: number) => boolean
     /** What each report answers with: undefined accepts it. */
     reportErrors?: (Error | undefined)[]
   } = {}
@@ -216,6 +218,7 @@ function harness(
       },
     },
     ...(options.turnStopped ? { turnStopped: () => options.turnStopped!(clock - T0) } : {}),
+    ...(options.promptUnsent ? { promptUnsent: () => options.promptUnsent!(clock - T0) } : {}),
     now: () => clock,
     sleep: async (ms) => void (clock += ms),
   })
@@ -437,6 +440,22 @@ describe('the automation step worker', () => {
     })
     await worker.tick()
     expect(reports[0]).toMatchObject({ outcome: 'succeeded' })
+  })
+
+  test('a step whose prompt never reached its agent fails, and the agent is stopped', async () => {
+    // Told at the launch, or only after the agent waited a while to become ready.
+    for (const since of [0, 60_000]) {
+      const { worker, reports, commands } = harness({
+        chosen: 'wt_1',
+        states: Array.from({ length: 30 }, () => 'awaiting_input'),
+        promptUnsent: (sinceMs) => sinceMs >= since,
+      })
+      await worker.tick()
+      expect(reports).toEqual([
+        expect.objectContaining({ outcome: 'failed', failureCode: 'STEP_PROMPT_NOT_SENT' }),
+      ])
+      expect(commands.map((command) => command.operation)).toContain('dev.session.cancelHarness')
+    }
   })
 
   test('a malformed claim is not run, and no claim means nothing happens', async () => {

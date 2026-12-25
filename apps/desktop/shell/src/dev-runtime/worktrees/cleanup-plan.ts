@@ -31,6 +31,9 @@ export type CleanupFacts = Readonly<{
   /** Commits on the branch that no remote ref contains; null when it could
    *  not be measured (unknown push state fails closed). */
   unpushedCommits: number | null
+  /** Commits only the worktree's detached HEAD holds, so they go with the folder; 0 on a branch,
+   *  null when it could not be measured. */
+  detachedCommits: number | null
   isDefaultBranch: boolean
   isProtectedBranch: boolean
   hasLiveLeases: boolean
@@ -94,6 +97,9 @@ export function computeCleanupBlockers(facts: CleanupFacts): CleanupBlocker[] {
       add('unpushed', 'the branch has unpushed commits')
     }
     if (facts.behind === null) add('behind', 'behind state is unknown')
+  }
+  if (facts.detachedCommits !== 0) {
+    add('unpushed', 'the detached HEAD has commits on no branch, or they could not be counted')
   }
   if (facts.isDefaultBranch) add('protected_branch', 'the checked-out branch is the default branch')
   if (facts.isProtectedBranch) add('protected_branch', 'the checked-out branch is protected')
@@ -178,13 +184,16 @@ export function cleanupHasDestructiveStep(selectedSteps: readonly CleanupStepKin
 /**
  * A blocker a plan may drop once the worktree's uncommitted and untracked files were saved and the
  * branch, with every commit on it, stays: dirty and untracked files (saved), and unpushed or unknown
- * push state (the branch is kept). Never while the plan deletes the branch.
+ * push state (the branch is kept). Never while the plan deletes the branch, nor while a detached HEAD
+ * holds commits no branch keeps.
  */
 function waivedForSavedWork(
   blocker: Readonly<{ code: string }>,
-  selectedSteps: readonly CleanupStepKind[]
+  selectedSteps: readonly CleanupStepKind[],
+  facts: CleanupFacts
 ): boolean {
   if (selectedSteps.includes('delete_branch')) return false
+  if (blocker.code === 'unpushed' && facts.detachedCommits !== 0) return false
   return blocker.code === 'dirty' || blocker.code === 'unpushed' || blocker.code === 'behind'
 }
 
@@ -213,7 +222,7 @@ export function buildCleanupPlan(input: {
 }): CleanupPlan {
   const selected = [...new Set(input.selectedSteps)]
   const blockers = computeCleanupBlockers(input.facts).filter(
-    (blocker) => !(input.workSaved && waivedForSavedWork(blocker, selected))
+    (blocker) => !(input.workSaved && waivedForSavedWork(blocker, selected, input.facts))
   )
   const fields = {
     planId: input.planId,
@@ -245,6 +254,7 @@ export function factsChanged(planned: CleanupFacts, observed: CleanupFacts): str
     'ahead',
     'behind',
     'unpushedCommits',
+    'detachedCommits',
     'isDefaultBranch',
     'isProtectedBranch',
     'hasLiveLeases',

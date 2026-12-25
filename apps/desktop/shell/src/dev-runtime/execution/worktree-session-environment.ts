@@ -127,7 +127,7 @@ export function createWorktreeSessionEnvironment(
 
   async function status(record: WorktreeRecord) {
     const result = await input.git(
-      ['status', '--porcelain', '--untracked-files=all'],
+      ['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'],
       record.canonicalRoot
     )
     if (result.exitCode !== 0)
@@ -204,6 +204,10 @@ export function createWorktreeSessionEnvironment(
   async function saveWork(record: WorktreeRecord, dir: string): Promise<void> {
     const root = record.canonicalRoot
     const work = await status(record)
+    // A diff names a submodule's commit only, not the work inside it.
+    const entries = await input.git(['status', '--porcelain=v2', '--ignore-submodules=none'], root)
+    if (entries.exitCode !== 0 || /^[12u] \S+ S/m.test(entries.stdout))
+      throw new Error('a submodule has changes that cannot be saved; the worktree is kept')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     if (work.untracked > 0) {
       const listed = await input.git(['ls-files', '--others', '--exclude-standard', '-z'], root)
@@ -222,7 +226,7 @@ export function createWorktreeSessionEnvironment(
       writeFileSync(join(dir, 'untracked.txt'), `${paths.join('\n')}\n`, { mode: 0o600 })
     }
     if (work.uncommitted > 0) {
-      const diff = await input.git(['diff', '--binary', 'HEAD'], root)
+      const diff = await input.git(['diff', '--binary', '--ignore-submodules=none', 'HEAD'], root)
       if (diff.exitCode !== 0 || !diff.stdout.trim())
         throw new Error("the worktree's uncommitted changes could not be saved; it is kept")
       writeFileSync(join(dir, 'changes.diff'), diff.stdout, { mode: 0o600 })

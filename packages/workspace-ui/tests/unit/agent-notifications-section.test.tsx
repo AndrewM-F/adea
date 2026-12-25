@@ -103,6 +103,73 @@ describe('agent notifications', () => {
     expect(view.host.querySelector('[role="alert"]')).toBeNull()
   })
 
+  test('a second change made while the first is saving is not lost', async () => {
+    let saved: Preferences = defaultWorkspacePreferences
+    const answers: (() => void)[] = []
+    const settings = {
+      load: async () => saved,
+      save: async (next: Preferences) => (saved = next),
+      update: async (patch: Partial<Preferences>) => {
+        saved = normalizeWorkspacePreferences({ ...saved, ...patch })
+        const answer = saved
+        await new Promise<void>((resolve) => answers.push(resolve))
+        return answer
+      },
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    disposers.push(
+      render(() => <AgentNotificationsSection agent={agent} settings={settings} />, host)
+    )
+    await waitFor(() => host.textContent?.includes('Notify me when') ?? false, 'the section')
+    const press = async (label: string) => {
+      const count = answers.length
+      const control =
+        host.querySelector<HTMLElement>(`[aria-label="${label}"] input`) ??
+        host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+      control.click()
+      await waitFor(() => answers.length === count + 1, `${label} saving`)
+    }
+    // Finished starts off; the other two start on.
+    await press('A task finishes')
+    await press('A task is ready for review')
+    // The first answer does not hold the second change yet.
+    answers[0]!()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await press('An automation finds something')
+    for (const answer of answers) answer()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(saved.agentNotifications?.['agent-1']).toEqual({
+      needsDecision: true,
+      readyForReview: false,
+      finished: true,
+      automationFinding: false,
+    })
+  })
+
+  test('preferences that could not be read offer another try', async () => {
+    let refuse = true
+    const settings = {
+      load: async () => {
+        if (refuse) throw new Error('locked')
+        return defaultWorkspacePreferences
+      },
+      save: async (next: Preferences) => next,
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    disposers.push(
+      render(() => <AgentNotificationsSection agent={agent} settings={settings} />, host)
+    )
+    const retry = () =>
+      [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Try again')
+    await waitFor(() => retry() !== undefined, 'the retry')
+    expect(host.querySelector('[aria-label="Loading notifications"]')).toBeNull()
+    refuse = false
+    retry()!.click()
+    await waitFor(() => host.textContent?.includes('Notify me when') ?? false, 'the section')
+  })
+
   test('offers every half hour and names a zone by its city', () => {
     expect(QUIET_HOUR_OPTIONS).toHaveLength(48)
     expect(QUIET_HOUR_OPTIONS.find((option) => option.value === '22:00')?.label).toBe('10:00 PM')

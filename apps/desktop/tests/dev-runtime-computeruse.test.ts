@@ -702,6 +702,32 @@ describe('computer-use consent gate', () => {
     await expect(gate.verifyFresh(consent.consentId)).rejects.toThrow(/accessibility grant/)
   }, 2000)
 
+  test('a consent revoked while its permissions are read again is refused', async () => {
+    const clock = { now: 0 }
+    const base = scriptedPermissions(snapshotWith('granted'))
+    let duringRead: (() => void) | undefined
+    const gate = gateFor(
+      {
+        ...base,
+        async snapshot(options) {
+          const snapshot = await base.snapshot(options)
+          duringRead?.()
+          return snapshot
+        },
+      },
+      clock
+    )
+    const consent = await gate.issue({
+      scope,
+      lane: { id: 'lane-1', runtimeSessionId: sessionId, generation: 1 },
+      confirmationId: ownerConfirms(),
+    })
+    gate.consume({ consentId: consent.consentId, scope, laneId: 'lane-1', generation: 2 })
+    clock.now += 60_000
+    duringRead = () => gate.revokeForLane('lane-1')
+    await expect(gate.verifyFresh(consent.consentId)).rejects.toThrow(/revoked/)
+  })
+
   test('revokeForLane drops records immediately (kill switch support)', async () => {
     const gate = gateFor(scriptedPermissions(snapshotWith('granted')))
     const consent = await gate.issue({
@@ -1264,6 +1290,34 @@ function frameFor(
 }
 
 describe('revocation timing (input stops within one interaction)', () => {
+  test.each([
+    [
+      'its session closes',
+      (h: ReturnType<typeof timingHarness>) => void h.lanes.closeForSession(sessionId),
+    ],
+    [
+      'its consent expires',
+      (h: ReturnType<typeof timingHarness>) => {
+        h.clock.now += 30_000
+      },
+    ],
+  ])('input is refused when %s while permissions are read again', async (_name, change) => {
+    const h = timingHarness()
+    const { laneId } = await activateLiveLane(h)
+    h.clock.now += 40_000 // past the freshness window, inside the consent's life
+    let reads = 0
+    h.permissions.snapshot = async () => {
+      reads += 1
+      change(h)
+      return snapshotWith('granted')
+    }
+    await expect(h.providers.admitInputFrame(frameFor(laneId, 2, '1'))).rejects.toThrow(
+      ComputerUseLaneError
+    )
+    expect(reads).toBe(1)
+    expect(h.engine.injected).toHaveLength(0)
+  })
+
   test('takeover stops admitted input at the very next frame, on the same clock tick', async () => {
     const h = timingHarness()
     const { laneId } = await activateLiveLane(h)
@@ -1768,7 +1822,10 @@ describe('desktop-frames publication (read direction, #624)', () => {
     const { session, closed } = readSession(lane.id, lane.generation)
     ;(h.streamHandler as (s: unknown) => void)(session)
     await until(() => engine.captures >= 1, 'the publisher to start capturing')
+    const consentId = lane.consent!.consentId
     h.runtime.closeForSession(sessionId)
     expect(closed[0]?.code).toBe('revoked')
+    // Its consent record is dropped with it.
+    await expect(h.runtime.gate.verifyObservation(consentId)).rejects.toThrow(/already dropped/)
   }, 2000)
 })

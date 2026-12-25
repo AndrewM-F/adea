@@ -483,6 +483,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
       expect(shell.stdin().toString('utf8')).toBe('ship the residue\n')
       expect(promptEventsOf(shell, session.id)).toHaveLength(1)
+      expect(shell.host().harness!.firstPromptUnsent(launched.id as string)).toBe(false)
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
@@ -508,6 +509,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
         classification: 'workspace_metadata',
       })
       expect((events[0]!.payload as { reason: string }).reason).toContain('no terminal')
+      expect(shell.host().harness!.firstPromptUnsent(launched.id as string)).toBe(true)
       // The launch itself still succeeded: partial failure retains the session.
       const runs = okValue(await channel.execute(commandFor('dev.harness.runs', SCOPE_A, {})))
       expect((runs.items as Array<{ id: string }>)[0]!.id).toBe(launched.id)

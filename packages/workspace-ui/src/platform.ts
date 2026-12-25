@@ -1474,7 +1474,12 @@ export type CustomCompletionSoundChoice =
   | Readonly<{ chosen: true; customName: string }>
   | Readonly<{
       chosen: false
-      reason: 'cancelled' | 'unsupported_format' | 'too_large' | 'player_unavailable'
+      reason:
+        | 'cancelled'
+        | 'dialog_open'
+        | 'unsupported_format'
+        | 'too_large'
+        | 'player_unavailable'
     }>
 
 export type CompletionSoundService = Readonly<{

@@ -322,6 +322,17 @@ describe('signing in', () => {
     await press('Try again')
     expect(watches).toHaveLength(2)
   })
+  test('a page that is not a web address is not offered, and ends the attempt', async () => {
+    const { roam, sent, watches } = connection()
+    await mount(() => <Toaster />)
+    await openSignIn(roam)
+    watches[0]!.handlers.onEvent(signInStep({ url: 'app-link:open' }))
+    await settle()
+    expect(document.querySelector('a')).toBeNull()
+    expect(toastTitles().join()).toContain('isn’t secure')
+    expect(sent).toEqual([['mcp.cancelSignIn', { attempt: 'a1' }]])
+    expect(watches[0]!.stopped).toBe(true)
+  })
 })
 
 describe('instructions and files', () => {

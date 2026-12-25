@@ -28,6 +28,10 @@ export function useRemoteApprovals() {
   return { approvals, refetch }
 }
 
+/** A request's own key: a list read again keeps its row, with a decision under way in it. */
+export const remoteApprovalKey = (approval: RemoteApproval) =>
+  `${approval.workspaceId}:${approval.dispatchId}:${approval.approvalId}`
+
 /**
  * One request in an `ItemGroup`: what the agent wants to do, where, and Approve or Deny. The
  * machine checks the decision on its own; a refusal keeps the row and says why.
@@ -35,7 +39,7 @@ export function useRemoteApprovals() {
 export function ApprovalRow(props: { approval: RemoteApproval; onDecided: () => void }) {
   const [busy, setBusy] = createSignal<'approve' | 'deny'>()
   const [failure, setFailure] = createSignal<string>()
-  createNoticeToast(failure, { key: `remote-approval-${props.approval.approvalId}` })
+  createNoticeToast(failure, { key: `remote-approval-${remoteApprovalKey(props.approval)}` })
   const decide = async (decision: 'approve' | 'deny') => {
     if (busy()) return
     setBusy(decision)

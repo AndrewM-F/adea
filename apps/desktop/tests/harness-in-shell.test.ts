@@ -26,6 +26,7 @@ import {
   shellWord,
   typedHarnessLine,
   agentMessageInput,
+  typedText,
 } from '../shell/src/dev-runtime/terminal/harness-in-shell'
 
 const KEY = '0123456789abcdef'.repeat(2)
@@ -65,6 +66,24 @@ describe('harness command line', () => {
     expect(shellWord('$HOME;rm -rf /')).toBe(`'$HOME;rm -rf /'`)
     expect(shellWord('')).toBe(`''`)
   })
+
+  for (const shell of ['bash', 'zsh', 'fish'])
+    test.skipIf(!Bun.which(shell))(`${shell} reads every quoted word back unchanged`, () => {
+      const words = [
+        'a\\b',
+        "it\\'s one word",
+        '\\\\',
+        'ends with \\',
+        "'\\''",
+        'two\nlines "$HOME"',
+      ]
+      for (const word of words) {
+        const read = spawnSync(shell, ['-c', `printf '%s.' ${shellWord(word)}`], {
+          encoding: 'utf8',
+        })
+        expect(read.stdout).toBe(`${word}.`)
+      }
+    })
 
   test('the host-built environment is assigned ahead of the command', () => {
     expect(harnessCommandLine({ executable: '/opt/bin/pi' })).toBe('/opt/bin/pi')
@@ -385,6 +404,27 @@ describe('a harness line too long for one terminal line', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('a short line with any other control character in it is sourced, never typed', () => {
+    for (const code of [0x01, 0x03, 0x04, 0x09, 0x15, 0x1b, 0x7f, 0x9b]) {
+      const written: string[] = []
+      const line = harnessCommandLine({
+        executable: 'pi',
+        args: [`before${String.fromCharCode(code)}after`],
+      })
+      const script = { path: '/tmp/launch.sh', write: (content: string) => written.push(content) }
+      expect(typedHarnessLine(line, script)).toBe('. /tmp/launch.sh')
+      expect(written).toEqual([`rm -f -- /tmp/launch.sh\n${line}\n`])
+    }
+  })
+
+  test('a message for an agent TUI carries no control character but line breaks and tabs', () => {
+    const controls = Array.from({ length: 0xa0 }, (_, code) => String.fromCharCode(code)).join('')
+    expect(agentMessageInput('a\x03b\x04c\x7fd\x9be').body).toBe('abcde')
+    expect(agentMessageInput('a\tb').body).toBe('\x1b[200~a\tb\x1b[201~')
+    expect(typedText(controls)).not.toMatch(/[^\P{Cc}\n\t]/u)
+    expect(typedText('one\r\ntwo\rthree\t\u00e9')).toBe('one\ntwo\nthree\t\u00e9')
   })
 
   test('a message for an agent TUI pastes many lines as one block and submits once (#395)', () => {

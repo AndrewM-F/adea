@@ -133,23 +133,33 @@ export async function pickDesktopFolder(): Promise<string | null> {
 /** What the Attach files button says when this Linux desktop has no file chooser (#336). */
 export const FILE_CHOOSER_MISSING = 'No file chooser found. Install zenity to attach files.'
 
+/** What an ask for files says while another file dialog is open and cannot be shared. */
+export const FILE_CHOOSER_BUSY = 'Another file dialog is open. Close it and try again.'
+
+/** Says so when a page in the browser pane asked for files while another file dialog was open. */
+export function listenFileChooserBusy(say: (message: string) => void): Promise<() => void> {
+  return listen('desktop-file-picker-busy', () => say(FILE_CHOOSER_BUSY))
+}
+
 /**
  * Files for the terminal's agent toolbar (`desktop_file_pick`), opening in `startingFolder` (the
  * session's folder); none when the shell cannot pick. Throws `FILE_CHOOSER_MISSING` when the shell
- * found no chooser to show, so the button can say what to install instead of doing nothing.
+ * found no chooser to show, and `FILE_CHOOSER_BUSY` while another dialog is open, so the button can
+ * say what to do instead of doing nothing.
  */
 export async function pickDesktopFiles(
   request: Readonly<{ startingFolder?: string }> = {}
 ): Promise<readonly string[]> {
   const result = await Promise.resolve()
     .then(() =>
-      invoke<{ paths?: readonly string[]; chooserMissing?: boolean } | null>(
+      invoke<{ paths?: readonly string[]; chooserMissing?: boolean; chooserBusy?: boolean } | null>(
         'desktop_file_pick',
         request.startingFolder ? { startingFolder: request.startingFolder } : undefined
       )
     )
     .catch(() => null)
   if (result?.chooserMissing === true) throw new Error(FILE_CHOOSER_MISSING)
+  if (result?.chooserBusy === true) throw new Error(FILE_CHOOSER_BUSY)
   return Array.isArray(result?.paths)
     ? result.paths.filter(
         (path): path is string => typeof path === 'string' && path.startsWith('/')

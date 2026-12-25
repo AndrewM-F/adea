@@ -3,7 +3,7 @@
 // it from the cookie bootstrap. See
 // https://adea.dev/docs/decisions/adea/adr-038-browser-lanes-and-desktop-shell/.
 import { createApiClient } from '@adea-ai/api-client'
-import { settledData, useWorkspaceBootstrapQuery } from '@adea-ai/data'
+import { keptData, useWorkspaceBootstrapQuery } from '@adea-ai/data'
 import { useWorkspaceState } from '@adea-ai/state'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
@@ -75,7 +75,7 @@ function WebNavigationEntry(props: {
   const client = createApiClient()
   const bootstrap = useWorkspaceBootstrapQuery(client)
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
-  const bootstrapData = () => settledData(bootstrap)
+  const bootstrapData = () => keptData(bootstrap)
   const activeWorkspace = () =>
     bootstrapData()?.workspaces.find(({ id }) => id === selectedWorkspaceId()) ??
     bootstrapData()?.workspaces.find(({ scene }) => scene === requestedScene()) ??
@@ -134,7 +134,7 @@ function WebNavigationEntry(props: {
       }}
       accountPrincipalId={accountPrincipalId}
       initialBootstrap={bootstrapData}
-      bootstrapFailed={() => bootstrap.isError}
+      bootstrapFailed={() => bootstrap.isError && !bootstrapData()}
       retryBootstrap={() => void bootstrap.refetch()}
       activeWorkspace={activeWorkspace() ?? undefined}
       client={client}

@@ -17,7 +17,7 @@ import {
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
 import { Check, Pencil, Plus, X } from '@lucide/solid'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import {
   ALWAYS_ASK_SUMMARY,
@@ -31,9 +31,16 @@ import {
 
 type Editing = Readonly<{ ruleId?: string; draft: OctyRuleDraft; revision?: number }>
 
+const LOAD_FAILED = 'Rules could not be loaded. Try again.'
+
 const EMPTY: OctyRuleDraft = { tool: '', action: '', scope: '', label: '' }
 
-export function AgentRulesSection(props: { agent: AgentSummary; service: OctyRulesService }) {
+export function AgentRulesSection(props: {
+  agent: AgentSummary
+  service: OctyRulesService
+  /** Hands the form around this section a check for edits it has not saved yet. */
+  onUnsaved?: (check: () => boolean) => void
+}) {
   const owner = (): OctyRulesAgent => ({
     workspaceId: props.agent.workspaceId,
     profileId: props.agent.profile.id,
@@ -47,34 +54,91 @@ export function AgentRulesSection(props: { agent: AgentSummary; service: OctyRul
   createNoticeToast(() => notice(), { key: 'agent-rules' })
   let alive = true
   onCleanup(() => (alive = false))
-  const run = async (work: () => Promise<unknown>, failed: string) => {
+  /** Shows the rules as just read, and closes the editor of one that is gone. */
+  const show = (next: readonly OctyRule[]) => {
+    const kept = next.filter((rule) => rule.revokedAt === undefined)
+    setRules(kept)
+    setEditing((current) =>
+      !current?.ruleId || kept.some((rule) => rule.ruleId === current.ruleId) ? current : undefined
+    )
+  }
+  const load = async () => {
     setBusy(true)
     setNotice(undefined)
     try {
-      await work()
       const next = await props.service.list(owner())
-      if (alive) setRules(next.filter((rule) => rule.revokedAt === undefined))
+      if (alive) show(next)
+    } catch {
+      if (alive) setNotice(LOAD_FAILED)
+    } finally {
+      if (alive) setBusy(false)
+    }
+  }
+  /** Makes one change. What it answers is shown even when the list cannot be read after it. */
+  const run = async (change: () => Promise<OctyRule>, failed: string) => {
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      const changed = await change()
+      const next = await props.service.list(owner()).catch(() => undefined)
+      if (!alive) return true
+      const current = rules()
+      if (next) show(next)
+      else if (!current) setNotice(LOAD_FAILED)
+      else
+        show(
+          current.some((rule) => rule.ruleId === changed.ruleId)
+            ? current.map((rule) => (rule.ruleId === changed.ruleId ? changed : rule))
+            : [...current, changed]
+        )
       return true
     } catch {
-      if (alive) setNotice(failed)
+      // The rules may have changed elsewhere since they were read: the next try needs the revision
+      // they are at now, or it is refused the same way.
+      const before = untrack(editing)
+      const next = await props.service.list(owner()).catch(() => undefined)
+      if (!alive) return false
+      if (next) show(next)
+      const now = next?.find((rule) => rule.ruleId === before?.ruleId && !rule.revokedAt)
+      if (now) setEditing((current) => current && { ...current, revision: now.revision })
+      setNotice(
+        !next || !before?.ruleId
+          ? failed
+          : !now
+            ? 'This rule was removed.'
+            : now.revision !== before.revision
+              ? 'This rule changed. Check the newer one, then save again.'
+              : failed
+      )
       return false
     } finally {
       if (alive) setBusy(false)
     }
   }
+  const unsaved = () => {
+    const current = editing()
+    if (!current) return false
+    const from = rules()?.find((rule) => rule.ruleId === current.ruleId) ?? EMPTY
+    return (
+      current.draft.scope !== from.scope ||
+      current.draft.label !== from.label ||
+      (!current.ruleId && Boolean(current.draft.tool || current.draft.action))
+    )
+  }
   onSettled(() => {
+    props.onUnsaved?.(unsaved)
     void props.service
       .available(props.agent.workspaceId)
       .catch(() => false)
       .then((served) => {
         if (!alive) return
         setAvailable(served)
-        if (served) void run(async () => undefined, 'Rules could not be loaded. Try again.')
+        if (served) void load()
       })
   })
   const save = async () => {
     const current = editing()
-    if (!current) return
+    if (!current || busy()) return
     const draft = {
       tool: current.draft.tool.trim(),
       action: current.draft.action.trim(),
@@ -125,7 +189,22 @@ export function AgentRulesSection(props: { agent: AgentSummary; service: OctyRul
         </div>
         <Show
           when={rules()}
-          fallback={<LoadingSkeleton label="Loading rules" shape="lines" count={2} />}
+          fallback={
+            <Show
+              when={notice() && !busy()}
+              fallback={<LoadingSkeleton label="Loading rules" shape="lines" count={2} />}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="self-start"
+                onClick={() => void load()}
+              >
+                Try again
+              </Button>
+            </Show>
+          }
         >
           {(list) => (
             <Show when={list().length}>
@@ -194,6 +273,13 @@ export function AgentRulesSection(props: { agent: AgentSummary; service: OctyRul
               class="flex min-w-0 flex-col gap-2"
               aria-label={current().ruleId ? 'Edit rule' : 'New rule'}
               role="group"
+              onKeyDown={(event) => {
+                // Unprevented, Enter in a field submits the Customize form around this section,
+                // which closes it and drops the rule.
+                if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return
+                event.preventDefault()
+                if (!event.isComposing) void save()
+              }}
             >
               <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
                 <FormField label="Tool">

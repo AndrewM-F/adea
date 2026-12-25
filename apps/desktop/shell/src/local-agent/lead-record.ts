@@ -214,6 +214,8 @@ export function recordLeadStep(
   if (failed) return failed
   switch (step) {
     case 'prepare': {
+      // Another window started the turn first: preparing it again says nothing about how it runs.
+      if (current.dispatchId) return current
       const answer = answerFor(answers, 'pi-durable.lead.prepare')
       if (!answer) return current
       const data = dataOf(answer)
@@ -327,6 +329,8 @@ export function recordLeadStep(
       return next
     }
     case 'cancel': {
+      // The turn finished before the stop reached its host, which refuses it: nothing changed.
+      if (SETTLED.has(current.state)) return current
       const answer = answerFor(answers, 'pi-durable.lead.cancel')
       if (!answer) return current
       const data = dataOf(answer)

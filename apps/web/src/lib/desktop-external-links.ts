@@ -27,6 +27,16 @@ export function externalLinkTarget(href: string, base: Pick<Location, 'href' | '
   return url.href
 }
 
+/** A web address on another origin, one with a user name in it included. */
+function leavesOrigin(href: string, base: Pick<Location, 'href' | 'origin'>): boolean {
+  try {
+    const url = new URL(href, base.href)
+    return /^https?:$/.test(url.protocol) && url.origin !== base.origin
+  } catch {
+    return false
+  }
+}
+
 function anchorOf(event: Event): HTMLAnchorElement | null {
   for (const node of event.composedPath()) {
     const element = node as Partial<HTMLAnchorElement> & { tagName?: string }
@@ -37,8 +47,11 @@ function anchorOf(event: Event): HTMLAnchorElement | null {
 }
 
 /**
- * Sends the top document's new-window links (`target="_blank"`, and `window.open`) to the system
- * browser through the shell. Same-window links and links the page already handled are left alone.
+ * Sends the top document's links to other origins to the system browser through the shell: new
+ * windows (`target="_blank"`, and `window.open`), and same-window links too, `download` ones
+ * included (a browser ignores `download` on another origin and opens the address instead). The app's
+ * window has the shell's bridges, so it never follows a link off its own origin; one the shell
+ * would refuse (a user name in the address) opens nothing. Links on that origin and links the page already handled are left alone.
  */
 export function startExternalLinkHandoff(
   target: LinkWindow = window,
@@ -49,9 +62,12 @@ export function startExternalLinkHandoff(
     const mouse = event as MouseEvent
     if (mouse.defaultPrevented || mouse.button !== 0) return
     const anchor = anchorOf(mouse)
-    if (!anchor || anchor.target !== '_blank' || anchor.hasAttribute('download')) return
+    if (!anchor) return
     const url = externalLinkTarget(anchor.href, target.location)
-    if (url === null) return
+    if (url === null) {
+      if (leavesOrigin(anchor.href, target.location)) mouse.preventDefault()
+      return
+    }
     mouse.preventDefault()
     handOff(url)
   })

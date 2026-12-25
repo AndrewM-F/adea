@@ -204,10 +204,10 @@ export function createChannelGateway(input: {
     })
   }
 
-  function sseStream(event: string, multiplexedChannelId?: string): Response {
+  function sseStream(event: string, identity: ChannelIdentity, multiplexed: boolean): Response {
+    const multiplexedChannelId = identity.channelId
     let heartbeat: ReturnType<typeof setInterval> | undefined
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
-    const multiplexed = multiplexedChannelId !== undefined
     const release = () => {
       for (const name of subscriber.events) unsubscribe(name, subscriber)
       if (heartbeat) clearInterval(heartbeat)
@@ -238,7 +238,13 @@ export function createChannelGateway(input: {
     const subscriber: EventSubscriber = {
       kind: multiplexed ? 'mux' : 'sse',
       events: new Set(),
-      deliver: write,
+      deliver: (frame) => {
+        if (!authority.canDeliverEvents(identity)) {
+          subscriber.close()
+          return false
+        }
+        return write(frame)
+      },
       queued,
       close: () => {
         release()
@@ -255,7 +261,7 @@ export function createChannelGateway(input: {
           controller = streamController
           controller.enqueue(sseEncoder.encode(': connected\n\n'))
           heartbeat = setInterval(
-            () => write(`data: ${JSON.stringify({ at: Date.now() })}\n\n`),
+            () => subscriber.deliver(`data: ${JSON.stringify({ at: Date.now() })}\n\n`),
             30_000
           )
         },
@@ -568,12 +574,17 @@ export function createChannelGateway(input: {
         socket.close(1003, 'event subscription refused')
         return
       }
+      const { identity } = data
       data.subscriptions.add(event)
       subscribe(event, {
         kind: 'ws',
         socket,
         events: new Set(),
         deliver: (frame) => {
+          if (!authority.canDeliverEvents(identity)) {
+            socket.close(1008)
+            return false
+          }
           socket.send(frame as string, false)
           return true
         },
@@ -715,7 +726,7 @@ export function createChannelGateway(input: {
           // Bun ignores the fallback response after a successful upgrade.
           return accepted ? new Response(null) : unauthenticated()
         }
-        return sseStream(event, multiplexed ? channel : undefined)
+        return sseStream(event, identity, multiplexed)
       }
       if (path === '/__adea/events-subscribe' && request.method === 'POST') {
         if (!trusted(request)) return untrusted()

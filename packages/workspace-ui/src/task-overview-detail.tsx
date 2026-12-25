@@ -63,6 +63,7 @@ import {
   type LeadTurnTranscriptProps,
 } from './lead-turn-transcript'
 import {
+  followedTaskTurn,
   TASK_OVERVIEW_STATUS_LABELS,
   taskTurnSignal,
   updatedLabel,
@@ -100,8 +101,8 @@ export function leadDevSessionId(
   return session
 }
 
-/** How many of the conversation's turns the detail reads: the newest is the one it follows. */
-const RECENT_TURNS = 5
+/** How many of the conversation's turns the detail reads: see `followedTaskTurn`. */
+export const RECENT_TURNS = 5
 /** How often an open task with no running turn re-reads its conversation's turns. */
 const IDLE_POLL_MS = 30_000
 
@@ -216,19 +217,20 @@ export function TaskOverviewDetail(props: {
         setRead({ state: 'unavailable' })
         return
       }
-      const [latest, ...earlier] = response.leadTurns
+      const latest = followedTaskTurn(response.leadTurns)
+      const rest = response.leadTurns.filter((entry) => entry !== latest)
+      const turns = latest ? [latest, ...rest] : rest
       if (!latest?.dispatchId || !leadTurnCanCancel({ turn: latest, busy: false })) {
-        setRead({ state: 'ready', turns: response.leadTurns })
+        setRead({ state: 'ready', turns })
         return
       }
       // The list is Adea's record. Only the turn's machine knows that a request ran out or that the
       // turn moved on, so a turn still under way is read there too, which records it. The record
       // shows meanwhile, but asks nothing (`askedIntent`): it may be long out of date.
-      if (turn()?.intentId !== latest.intentId)
-        setRead({ state: 'ready', turns: response.leadTurns })
+      if (latestTurn()?.intentId !== latest.intentId) setRead({ state: 'ready', turns })
       const observed = await observedTurn(latest)
       if (current !== epoch) return
-      setRead({ state: 'ready', turns: [observed, ...earlier] })
+      setRead({ state: 'ready', turns: [observed, ...rest] })
       setAskedIntent(observed.intentId)
     } catch {
       // A failed read keeps what this task already showed.
@@ -243,9 +245,22 @@ export function TaskOverviewDetail(props: {
     setRead({ state: 'loading' })
     void refresh()
   })
-  const turn = () => {
+  const turns = () => {
     const value = read()
-    return value.state === 'ready' ? (value.turns[0] ?? null) : null
+    return value.state === 'ready' ? value.turns : []
+  }
+  const latestTurn = () => turns()[0]
+  /** The open subtask, with the turn that runs it. */
+  const [subtask, setSubtask] = createSignal<
+    Readonly<{ delegationId: string; turn: ApiLeadTurnStatus }> | undefined
+  >(undefined)
+  // An open subtask stays with the turn that started it: when the conversation starts another turn,
+  // its job is still read, replied to and cancelled through its own.
+  const turn = () => {
+    const opened = subtask()?.turn
+    return opened
+      ? (turns().find((entry) => entry.intentId === opened.intentId) ?? opened)
+      : (latestTurn() ?? null)
   }
   const live = () => leadTurnCanCancel({ turn: turn(), busy: false })
   const active = useViewActive()
@@ -253,6 +268,22 @@ export function TaskOverviewDetail(props: {
   createEffect(pollMs, (ms) => {
     if (ms === undefined) return
     return visibleInterval(() => void refresh(), ms)
+  })
+
+  // Bound to the turn on show, so a decision goes to the turn it was made in even when the person
+  // has opened another task before it is sent.
+  const decideApproval = createMemo(() => {
+    const dispatchId = turn()?.dispatchId
+    const { client, workspaceId } = props
+    return (approval: PendingLeadApproval, decision: 'approve' | 'deny') =>
+      dispatchId
+        ? client.answerLeadApproval(workspaceId, {
+            dispatchId,
+            approvalId: approval.approvalId,
+            effectDigest: approval.effectDigest,
+            decision,
+          })
+        : Promise.reject(new Error('The lead turn is not dispatched.'))
   })
 
   // The lead turn's live progress, read from the main machine once the turn is dispatched.
@@ -282,6 +313,8 @@ export function TaskOverviewDetail(props: {
     live,
     observed: () => subagentProgress(progress.events()),
   })
+  // What a job's cancel did, or that it did not go through.
+  createNoticeToast(children.notice, { key: 'task-detail-cancel', tone: 'info' })
   const childRows = () => {
     const value = children.read()
     return value?.availability === 'available'
@@ -346,13 +379,14 @@ export function TaskOverviewDetail(props: {
 
   const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
     answerLeadTurnQuestion(props.client, props.workspaceId, turn(), ...input)
+  // A turn that ran out of time leaves its question open in the events; no machine takes an answer.
+  const onAnswerQuestion = () => (leadTurnEnded(turn()) ? undefined : answerQuestion)
 
-  const [subtask, setSubtask] = createSignal<string | undefined>(undefined)
   type SubtaskEntry = ReturnType<typeof childRows>[number]
   // The open subtask keeps its last read while a poll re-reads the jobs, so its chat (and the
   // reply being typed there) stays put; it closes only when it is closed.
   const openSubtask = createMemo<SubtaskEntry | undefined>((previous) => {
-    const id = subtask() ?? job()?.delegationId
+    const id = subtask()?.delegationId ?? job()?.delegationId
     if (!id) return undefined
     return childRows().find(({ row }) => row.delegationId === id) ?? previous
   })
@@ -399,7 +433,11 @@ export function TaskOverviewDetail(props: {
   }
 
   // A job the lead spun off is cancelled as a job, below its chat.
-  const cancellable = () => Boolean(props.onCancel) && !job() && props.item.status !== 'resolved'
+  const cancellable = () =>
+    Boolean(props.onCancel) &&
+    !job() &&
+    !props.item.task.readOnly &&
+    props.item.status !== 'resolved'
   const [confirmingCancel, setConfirmingCancel] = createSignal(false)
   const cancelTask = async () => {
     setConfirmingCancel(false)
@@ -434,7 +472,7 @@ export function TaskOverviewDetail(props: {
       followUps={props.item.task.followUps}
       now={props.now}
       {...(props.item.note ? { note: props.item.note } : {})}
-      {...(props.onFollowUp
+      {...(props.onFollowUp && !props.item.task.readOnly
         ? {
             onCancel: (entry: TaskFollowUp) =>
               void followUp({ op: 'cancel', followUpId: entry.id }),
@@ -468,6 +506,14 @@ export function TaskOverviewDetail(props: {
       updatedLabel(props.item.updatedAt, props.now),
       props.projectName ? `#${props.projectName}` : undefined,
     ].filter(Boolean)
+
+  // Someone who can only read the task may have nothing to choose.
+  const hasOptions = () =>
+    Boolean(props.onOpenConversation && channelId()) ||
+    Boolean(props.onOpenSession && turn() && leadDevSessionId(turn()!)) ||
+    (!props.item.task.readOnly &&
+      (props.item.status !== 'resolved' ||
+        Boolean(props.onReopen && taskReopenTarget(props.item.task))))
 
   /** What was asked for, unless it only repeats the title. */
   const details = () => {
@@ -527,6 +573,7 @@ export function TaskOverviewDetail(props: {
             as={ActionButton}
             variant="ghost"
             size="icon-sm"
+            disabled={!hasOptions()}
             touchTarget={touchTarget()}
             tooltip="Task options"
             aria-label="Task options"
@@ -550,7 +597,11 @@ export function TaskOverviewDetail(props: {
                 </DropdownMenuItem>
               )}
             </Show>
-            <Show when={props.onFollowUp && props.item.status !== 'resolved'}>
+            <Show
+              when={
+                props.onFollowUp && props.item.status !== 'resolved' && !props.item.task.readOnly
+              }
+            >
               <For each={FOLLOW_UP_PRESETS}>
                 {(preset) => (
                   <DropdownMenuItem
@@ -561,10 +612,14 @@ export function TaskOverviewDetail(props: {
                 )}
               </For>
             </Show>
-            <Show when={props.item.status !== 'resolved'}>
+            <Show when={props.item.status !== 'resolved' && !props.item.task.readOnly}>
               <DropdownMenuItem onSelect={() => void complete()}>Mark as done</DropdownMenuItem>
             </Show>
-            <Show when={props.onReopen && taskReopenTarget(props.item.task)}>
+            <Show
+              when={
+                props.onReopen && !props.item.task.readOnly && taskReopenTarget(props.item.task)
+              }
+            >
               <DropdownMenuItem onSelect={() => void reopen()}>Reopen</DropdownMenuItem>
             </Show>
             <Show when={cancellable()}>
@@ -749,26 +804,12 @@ export function TaskOverviewDetail(props: {
                                         ) => props.alwaysAllow!(proposal, approval.approvalId),
                                       }
                                     : {})}
-                                  onDecide={(approval, decision) => {
-                                    const dispatchId = turn()?.dispatchId
-                                    if (!dispatchId)
-                                      return Promise.reject(
-                                        new Error('The lead turn is not dispatched.')
-                                      )
-                                    return props.client.answerLeadApproval(props.workspaceId, {
-                                      dispatchId,
-                                      approvalId: approval.approvalId,
-                                      effectDigest: approval.effectDigest,
-                                      decision,
-                                    })
-                                  }}
+                                  onDecide={decideApproval()}
                                 />
                                 <LeadTurnTranscript
                                   events={transcriptEvents()}
                                   state={progress.state()}
-                                  onAnswerQuestion={
-                                    leadTurnEnded(turn()) ? undefined : answerQuestion
-                                  }
+                                  onAnswerQuestion={onAnswerQuestion()}
                                   clampProse
                                 />
                               </div>
@@ -783,7 +824,7 @@ export function TaskOverviewDetail(props: {
                     <LeadTurnTranscript
                       events={transcriptEvents()}
                       state={progress.state()}
-                      onAnswerQuestion={leadTurnEnded(turn()) ? undefined : answerQuestion}
+                      onAnswerQuestion={onAnswerQuestion()}
                       clampProse
                     />
                   </Show>
@@ -805,7 +846,14 @@ export function TaskOverviewDetail(props: {
                             type="button"
                             variant="ghost"
                             class="h-auto w-full min-w-0 justify-start"
-                            onClick={() => setSubtask(entry().row.delegationId)}
+                            onClick={() => {
+                              const started = turn()
+                              if (started)
+                                setSubtask({
+                                  delegationId: entry().row.delegationId,
+                                  turn: started,
+                                })
+                            }}
                           >
                             <TaskStatusRing
                               kind={
@@ -903,7 +951,7 @@ export function TaskOverviewDetail(props: {
             <ArrowDown aria-hidden="true" />
           </ActionButton>
         </Show>
-        <Show when={props.item.status === 'ready_for_review'}>
+        <Show when={props.item.status === 'ready_for_review' && !props.item.task.readOnly}>
           <Button
             variant="secondary"
             class="self-start"

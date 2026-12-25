@@ -724,6 +724,8 @@ describe('failure wording never states an outcome it does not know', () => {
     expect(attachmentFailureText('timeout', '')).toBe('The host did not give a usable answer.')
     expect(attachmentFailureText('timeout', '', 'refused')).toBe('The host refused the request.')
     expect(attachmentFailureText('limit_exceeded', '', 'refused')).toContain('limit')
+    // A full store says what frees it: the host drops the files of deleted sessions.
+    expect(attachmentFailureText('limit_exceeded', '', 'refused')).toContain('Delete old sessions')
   })
 
   test('a thrown value with no code and no message is "not confirmed", not "not stored"', async () => {

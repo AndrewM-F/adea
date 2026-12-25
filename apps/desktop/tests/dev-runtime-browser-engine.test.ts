@@ -307,6 +307,7 @@ describe('live Bun WebView/CDP browser engine', () => {
       'DOM.enable',
       'Network.enable',
       'Fetch.enable',
+      'Browser.setDownloadBehavior',
       'Runtime.addBinding',
       'Page.addScriptToEvaluateOnNewDocument',
       'Log.enable',
@@ -315,6 +316,10 @@ describe('live Bun WebView/CDP browser engine', () => {
       'Fetch.continueRequest',
       'Page.getFrameTree',
     ])
+    // Downloads are default denied for a lane.
+    expect(
+      views[0]?.cdpCalls.find((call) => call.method === 'Browser.setDownloadBehavior')?.params
+    ).toEqual({ behavior: 'deny', eventsEnabled: true })
     expect(engine.targets(browserLane)[0]).toMatchObject({
       url: 'https://example.test/',
       title: 'Example',
@@ -1311,6 +1316,79 @@ describe('the lane fast path', () => {
       (call) => call.method === 'Emulation.setDeviceMetricsOverride'
     )
     expect(after.length).toBe(before + 1)
+  })
+
+  test('a refused download is told to the pane, once per attempt', async () => {
+    const { view, controls } = await live()
+    const told = () => controls().filter((message) => message.kind === 'download')
+    expect(told()).toEqual([])
+    view.emit('Browser.downloadWillBegin', { guid: 'a', url: 'https://example.test/a.zip' })
+    expect(told()).toEqual([{ kind: 'download' }])
+    view.emit('Browser.downloadWillBegin', { guid: 'b', url: 'https://example.test/a.zip' })
+    expect(told()).toHaveLength(2)
+  })
+
+  test('a window the page opens passes the gate of a page navigation, hop by hop', async () => {
+    const calls: { method: string; params?: Record<string, unknown> }[] = []
+    let gated: Listener = () => undefined
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({
+      webViewFactory: (options) => {
+        const view = new (class extends FakeWebView {
+          readonly windows = {
+            gateDocuments: async (listener: Listener) => {
+              gated = listener
+            },
+            cdp: async <T = unknown>(method: string, params?: Record<string, unknown>) => {
+              calls.push({ method, ...(params ? { params } : {}) })
+              return {} as T
+            },
+            addEventListener: () => undefined,
+          }
+        })(options)
+        views.push(view)
+        return view
+      },
+    })
+    let gates = 0
+    await engine.navigate(lane(), 'https://example.test/', {
+      admitHop: admission,
+      pageNavigation: () => {
+        gates += 1
+        return {
+          admitHop: async (url) =>
+            url.startsWith('https://private.test/')
+              ? { allowed: false, code: 'ssrf_blocked', reason: 'refused' }
+              : admission(url),
+        }
+      },
+    })
+    calls.length = 0
+    const request = async (requestId: string, url: string, redirectedRequestId?: string) => {
+      gated({
+        data: {
+          requestId,
+          frameId: 'window-frame',
+          resourceType: 'Document',
+          request: { url },
+          ...(redirectedRequestId ? { redirectedRequestId } : {}),
+        },
+      })
+      await tick()
+    }
+    await request('w1', 'https://login.test/')
+    await request('w2', 'https://private.test/', 'w1')
+    expect(gates).toBe(1)
+    expect(calls).toEqual([
+      {
+        method: 'Fetch.continueRequest',
+        params: { requestId: 'w1', url: 'https://login.test/' },
+      },
+      {
+        method: 'Fetch.failRequest',
+        params: { requestId: 'w2', errorReason: 'BlockedByClient' },
+      },
+    ])
   })
 
   test('a link, a history push and a same-page anchor move the address the pane shows', async () => {

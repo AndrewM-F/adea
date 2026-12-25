@@ -841,6 +841,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             ...(retired?.retiredRepoIds ?? []),
           ])
           void discardPreparedOf(records.filter((record) => released.has(record.id)))
+          git?.statusWatchers.prune()
           // Its shells and harnesses would otherwise keep running in a folder this device no
           // longer uses, out of reach of the UI, until the app quits. Their runs end as cancelled
           // first, so neither the kill's exit nor the start-up reconcile calls them disconnected.
@@ -1405,6 +1406,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                 } satisfies DevError)
               return sandboxSessions.terminalLaunch(id, terminalId, live, wrapper)
             },
+            writeLaunchScript: async (id, terminalId, line) =>
+              sandboxSessions!.writeLaunchScript(id, terminalId, line),
           },
           // A shell (New terminal, or the fallback when a harness is refused) re-proves the root too.
           ...(assertSessionRoot ? { assertWorktreeRoot: assertSessionRoot } : {}),
@@ -1777,6 +1780,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               observeTerminalStatus: terminal.onTerminalStatus,
               readTerminalStatus: terminal.terminalStatus,
               terminalAlive: terminal.terminalAlive,
+              harnessInFront: terminal.harnessInFront,
               // Waits for Herdr Core, then settles the runs whose terminal did not outlive the app.
               terminalCensus: terminal.census,
               // Session sleep (adea#394): only the agent's own terminal ends; shells stay.

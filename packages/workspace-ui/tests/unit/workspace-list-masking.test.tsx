@@ -9,10 +9,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
+import type { Accessor } from 'solid-js'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { AgentRoster } = await import('../../src/agent-roster')
 const { TaskBoard } = await import('../../src/task-board')
@@ -84,7 +86,11 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
   } as TaskSummary
 }
 
-function mountRoster(agents: readonly AgentSummary[], projects: readonly ProjectSummary[]) {
+function mountRoster(
+  agents: readonly AgentSummary[],
+  projects: readonly ProjectSummary[],
+  loading?: Accessor<boolean>
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const root = document.createElement('div')
   document.body.append(root)
@@ -95,6 +101,7 @@ function mountRoster(agents: readonly AgentSummary[], projects: readonly Project
           <AgentRoster
             agents={agents}
             busy={false}
+            {...(loading ? { loading: loading() } : {})}
             onArchive={noop}
             onCreate={noop}
             onMessage={noop}
@@ -167,6 +174,18 @@ test('an empty workspace Agents list offers New Agent and opens the create form 
   const form = document.querySelector('#agent-create-form')
   expect(form).not.toBeNull()
   expect(form?.querySelector('[name="name"]')).not.toBeNull()
+})
+
+test('the Agents list says there are none only once it has loaded', async () => {
+  const [loading, setLoading] = createSignal(true)
+  const { root } = mountRoster([], [], loading)
+  await until(() => button('New Agent') !== undefined, 'the Agents page')
+  expect(root.textContent).not.toContain('No Agents yet')
+  expect(root.querySelector('[role="status"][aria-label="Loading agents"]')).not.toBeNull()
+
+  setLoading(false)
+  await until(() => root.textContent!.includes('No Agents yet'), 'the empty Agents list')
+  expect(root.querySelector('[role="status"][aria-label="Loading agents"]')).toBeNull()
 })
 
 test('an Agent in a Project the reader cannot see never shows that Project id on its card', async () => {

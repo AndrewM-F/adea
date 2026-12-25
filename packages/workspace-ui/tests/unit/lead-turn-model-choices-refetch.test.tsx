@@ -11,6 +11,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { modelConnectionsQueryKeys } = await import('@adea-ai/data/model-connections')
+const { NewConversationSurface } = await import('../../src/new-conversation')
 const { LeadTurnModelChoices } = await import('../../src/lead-turn-model-choices')
 
 let dispose: (() => void) | undefined
@@ -56,7 +57,7 @@ const inventory = () => ({
   })),
 })
 
-function mount() {
+function mount(initial: object = {}, listed: () => object = inventory) {
   const waiting: (() => void)[] = []
   let reads = 0
   const client = {
@@ -64,7 +65,7 @@ function mount() {
     listModelConnections: async () => {
       reads += 1
       if (reads > 1) await new Promise<void>((done) => waiting.push(done))
-      return inventory()
+      return listed()
     },
     getWorkspaceModelDefaults: async () => ({
       availability: 'available',
@@ -78,7 +79,7 @@ function mount() {
   const root = document.createElement('div')
   document.body.append(root)
   dispose = render(() => {
-    const [choices, setChoices] = createSignal({})
+    const [choices, setChoices] = createSignal(initial)
     return (
       <QueryClientProvider client={queryClient}>
         <LeadTurnModelChoices
@@ -137,4 +138,83 @@ test('the composer has no payer pill: who pays is set in Settings â€º Machines â
   await settle()
   expect(pill('Model')).not.toBeNull()
   expect(pill('Who pays')).toBeNull()
+})
+
+test('a picked model whose provider key was replaced keeps its name and its reasoning', async () => {
+  const old = `mconn_${'9'.repeat(32)}`
+  mount(
+    { lead: { connectionRef: old, providerModel: 'model-0-2', thinkingLevel: 'high' } },
+    () => ({
+      ...inventory(),
+      connections: [
+        { ...inventory().connections[0], connectionRef: old, revision: 2, status: 'revoked' },
+        ...inventory().connections,
+      ],
+    })
+  )
+  await settle()
+  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: model-0-2')
+  expect(pill('Reasoning')?.getAttribute('aria-label')).toBe('Reasoning: High')
+})
+
+test('a picked model that is no longer offered is named, not shown as its connection id', async () => {
+  mount({ lead: { connectionRef: `mconn_${'9'.repeat(32)}`, providerModel: 'model-gone' } })
+  await settle()
+  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: model-gone')
+  pill('Model')!.click()
+  await settle()
+  expect(document.body.textContent).toContain(
+    'This model is no longer offered. Pick another model.'
+  )
+})
+
+test('New conversation: a chosen model that is gone goes back to Default in the pill, as it is sent', async () => {
+  let connections = inventory().connections
+  const client = {
+    listModelConnections: async () => ({ ...inventory(), connections }),
+    getWorkspaceModelDefaults: async () => ({
+      availability: 'available',
+      canManage: true,
+      defaults: { revision: 1, lead: { connectionRef: ref(0), providerModel: 'model-0-1' } },
+    }),
+    listProviderKeys: async () => ({ canManage: true, connections: [] }),
+    hasLocalAgent: () => false,
+    localAgentPort: () => undefined,
+    listArtifacts: async () => ({ artifacts: [], nextCursor: null }),
+  }
+  const queryClient = new QueryClient()
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <NewConversationSurface
+          agents={
+            [{ id: 'octy', name: 'Octy', isWorkspaceLead: true, lifecycleState: 'active' }] as never
+          }
+          artifacts={[]}
+          client={client as never}
+          draft=""
+          onDraftChange={() => undefined}
+          onStart={async () => undefined}
+          projects={[]}
+          workspaceId={WORKSPACE}
+        />
+      </QueryClientProvider>
+    ),
+    root
+  )
+  await settle()
+  pill('Model')!.click()
+  await settle()
+  const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+    (element) => element.textContent?.includes('model-1-2')
+  )!
+  option.click()
+  await settle()
+  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: model-1-2')
+  connections = connections.slice(0, 1)
+  void queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(WORKSPACE) })
+  await settle()
+  expect(pill('Model')?.getAttribute('aria-label')).toBe('Model: Default')
 })

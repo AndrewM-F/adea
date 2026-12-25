@@ -10,6 +10,8 @@
 // fd 3 and writes replies and events to fd 4, one JSON message per NUL-terminated record.
 // Commands are not serialized: Bun.WebView allowed one pending `cdp()` at a time ("a cdp() is
 // already pending"), which raced the engine's acks, inputs and Fetch continuations.
+import { closeSync } from 'node:fs'
+
 import type { BrowserWebView, BrowserWebViewFactory } from './engine'
 import { hostLogWriter } from './host-log'
 
@@ -332,11 +334,19 @@ export function laneBrowserEnvironment(
   return clean
 }
 
+function closePipe(fd: number): void {
+  try {
+    closeSync(fd)
+  } catch {
+    // Already closed.
+  }
+}
+
 /** The production spawn: Chrome with fds 3 (its input) and 4 (its output) as pipes. */
 const bunPipeSpawn: PipeSpawn = (argv, options) => {
   const [executable, ...args] = argv
   if (!executable) throw new Error('no browser executable')
-  let child: { stdio: unknown[]; stderr: unknown; kill: () => void }
+  let child: { stdio: unknown[]; stderr: unknown; exited: Promise<unknown>; kill: () => void }
   try {
     child = Bun.spawn([executable, ...args], {
       stdio: ['ignore', 'ignore', options.logPath ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -371,6 +381,11 @@ const bunPipeSpawn: PipeSpawn = (argv, options) => {
     stop()
     throw pipeHandoverError(error) ?? error
   }
+  // Bun hands both pipes over: nothing else closes them once the browser is gone.
+  void child.exited
+    .then(() => sink.end())
+    .catch(() => undefined)
+    .then(() => closePipe(input))
   if (options.logPath && child.stderr instanceof ReadableStream)
     void pipeStderr(child.stderr, hostLogWriter(options.logPath))
   return {
@@ -387,6 +402,8 @@ const bunPipeSpawn: PipeSpawn = (argv, options) => {
           // The pipe closed with the browser. One that never opened leaves the browser deaf, so
           // it is stopped, and its exit before a first record reports the pipe as unusable.
           if (pipeHandoverError(error)) stop()
+        } finally {
+          closePipe(output)
         }
       })()
     },
@@ -710,6 +727,32 @@ export function createPipeWebView(
         set.add(listener)
         frameListeners.set(type, set)
         subscribeFrames(type)
+      },
+    },
+    windows: {
+      async gateDocuments(listener) {
+        await ready
+        connection.on('Fetch.requestPaused', (params, from) => {
+          if (from !== undefined) return
+          const record = params as { requestId?: unknown; frameId?: unknown }
+          // A top frame's id is its target's: this is the lane's own page, gated in its session.
+          if (record.frameId === targetId)
+            connection
+              .send('Fetch.continueRequest', { requestId: record.requestId })
+              .catch(() => undefined)
+          else listener({ data: params })
+        })
+        await connection.send('Fetch.enable', {
+          patterns: [{ requestStage: 'Request', resourceType: 'Document' }],
+        })
+      },
+      cdp<T = unknown>(method: string, params?: Record<string, unknown>) {
+        return ready.then(() => connection.send<T>(method, params))
+      },
+      addEventListener(type, listener) {
+        connection.on(type, (params, from) => {
+          if (from === undefined) listener({ data: params })
+        })
       },
     },
     async resize(nextWidth, nextHeight) {

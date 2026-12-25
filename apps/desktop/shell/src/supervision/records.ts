@@ -115,6 +115,21 @@ function persistRecords(path: string, records: SupervisionRecord[]): void {
 }
 
 /**
+ * The newest `max` records, plus any older launch that is still its component's last word: it may
+ * run yet, and the next boot adopts it, or journals its exit, only from this record.
+ */
+function retained(records: SupervisionRecord[], max: number): SupervisionRecord[] {
+  if (records.length <= max) return records
+  const last = new Map<ComponentId, SupervisionRecord>()
+  for (const record of records) last.set(record.componentId, record)
+  const cut = records.length - max
+  return records.filter(
+    (record, index) =>
+      index >= cut || (record.kind === 'launched' && last.get(record.componentId) === record)
+  )
+}
+
+/**
  * Create (or reopen) the durable record journal under `dir`. The directory
  * and journal are owner-only from creation. Corrupt lines found on load are
  * moved to the quarantine file and counted; they never block recovery.
@@ -130,7 +145,10 @@ export function createRecordStore(dir: string, options?: { maxRecords?: number }
   chmodSync(path, 0o600)
 
   const { records: loaded, corrupt } = loadRecords(path)
-  let records = loaded
+  let onDisk = loaded.length
+  let records = retained(loaded, maxRecords)
+  // The file may run a tenth past the cap, so a full journal is not rewritten on every launch.
+  const maxLines = maxRecords + Math.floor(maxRecords / 10)
 
   if (corrupt.length > 0) {
     const quarantinePath = join(dir, CORRUPT_FILE)
@@ -142,14 +160,17 @@ export function createRecordStore(dir: string, options?: { maxRecords?: number }
     )
     chmodSync(quarantinePath, 0o600)
     persistRecords(path, records)
+    onDisk = records.length
   }
 
   return {
     append(record: SupervisionRecord): void {
       records.push(record)
-      if (records.length > maxRecords) {
-        records = records.slice(records.length - maxRecords)
+      onDisk += 1
+      records = retained(records, maxRecords)
+      if (onDisk > maxLines) {
         persistRecords(path, records)
+        onDisk = records.length
         return
       }
       appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 })

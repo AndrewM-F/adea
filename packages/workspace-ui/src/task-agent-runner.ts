@@ -418,6 +418,8 @@ export function taskPrompt(task: TaskSummary): string {
 }
 
 const taskRunKey = (taskId: string) => `task-run:${taskId}`
+/** A turn to start, and whether this pass posted its message. */
+type OpenedTurn = Readonly<{ intentId: string; turn: ApiLeadTurnStatus; posted?: boolean }>
 type Work = Readonly<{ key: string; body: string; followUp?: TaskFollowUp }>
 /** What the runner asks the lead for, and the key it asks under. */
 const taskWork = (task: TaskSummary): Work => ({ key: taskRunKey(task.id), body: taskPrompt(task) })
@@ -490,6 +492,8 @@ export function createTaskAgentRunner(options: {
    * task opened before it ran is linked to it. Undefined when it is not known.
    */
   takesLeadTurns?: (channelId: string) => boolean | undefined
+  /** The person this runner works for. */
+  userId?: () => string | undefined
   /** Re-reads the board after the runner moved a task. */
   refresh: () => void
   /**
@@ -497,6 +501,8 @@ export function createTaskAgentRunner(options: {
    * new state (Working, then Ready for review) instead of showing the stale one until a re-read.
    */
   settle?: (workspaceId: string, task: TaskSummary) => void
+  /** A task's conversation was made: signed out, no event tells the channel list about it. */
+  onConversation?: () => void
   /**
    * The payer gate (the chat's Confirm payer): resolves true only once the person confirmed the
    * model and payer for this start. Absent, nothing the runner takes is ever started by it; the
@@ -644,7 +650,8 @@ export function createTaskAgentRunner(options: {
 
   /** The same for a due follow-up: the person's own always goes ahead, the agent's asks the hold. */
   const followUpAdmission = (workspaceId: string, lead: AgentSummary, followUp: TaskFollowUp) =>
-    followUp.author === 'person'
+    followUp.author === 'person' &&
+    (!followUp.scheduledByUserId || followUp.scheduledByUserId === options.userId?.())
       ? Promise.resolve<BackgroundAdmission>({ admitted: true })
       : admission(workspaceId, lead, { kind: 'task_follow_up', scheduledBy: 'agent' })
 
@@ -836,7 +843,7 @@ export function createTaskAgentRunner(options: {
     work: Work,
     epoch: number,
     spent?: string
-  ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | undefined> {
+  ): Promise<OpenedTurn | undefined> {
     const { key } = work
     const words = wordsKey(work.body)
     const before = storedAsked(workspaceId, key)
@@ -870,13 +877,14 @@ export function createTaskAgentRunner(options: {
           (asked.words !== words || (await queuedSince(workspaceId, taskId, key, turn)))
         const waits =
           turn && !turn.dispatchId && (turn.state === 'prepared' || turn.state === 'blocked')
+        const posted = posts > 0
         // One that ran the task's earlier words, or before it was queued again, is no answer now.
-        if (turn && !waits && !answered) return { intentId, turn }
+        if (turn && !waits && !answered) return { intentId, turn, posted }
         if (asked.words === words) {
           const age = now() - sentAt
           const late =
             !turn || answered || lapsed(turn) || (turn.state === 'blocked' && age >= INTENT_MS)
-          if (turn && !late && !refused) return { intentId, turn }
+          if (turn && !late && !refused) return { intentId, turn, posted }
           if (posts === 0) {
             const resent = sentAgain(workspaceId, taskId, channelId, work, asked.turn, listed)
             // A declined start stays with the person whether or not that could be read.
@@ -948,7 +956,7 @@ export function createTaskAgentRunner(options: {
     channelId: string,
     work: Work,
     epoch: number,
-    known?: Readonly<{ intentId: string; turn: ApiLeadTurnStatus }>
+    known?: OpenedTurn
   ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | undefined> {
     if (known && declined.has(`${task.id}\u0000${known.intentId}`)) {
       const { intentId } = known
@@ -962,10 +970,10 @@ export function createTaskAgentRunner(options: {
     while (live(epoch)) {
       opened ??= await openTurn(workspaceId, task.id, channelId, work, epoch, spent)
       if (!opened || !live(epoch)) return undefined
-      const { intentId, turn } = opened
-      const ready = await admitted(workspaceId, task, channelId, intentId, turn, work, epoch)
+      const { intentId } = opened
+      const ready = await admitted(workspaceId, task, channelId, opened, work, epoch)
       if (!ready) return undefined
-      if (!lapsed(ready.turn)) return ready
+      if (ready !== 'other_words' && !lapsed(ready.turn)) return ready
       spent = intentId
       opened = undefined
     }
@@ -1149,6 +1157,9 @@ export function createTaskAgentRunner(options: {
       note(task.id, undefined)
       return
     }
+    // Renamed while the gate was open: the person is asked about the new words.
+    if (!turn.dispatchId && followUpPrompt(current, still) !== followUpPrompt(task, followUp))
+      return check(workspaceId, current, still, lead, epoch)
     // The admission boundary, as for a card: the hold is read again right before the fire claims
     // the check. Held, it stays scheduled and its turn undispatched, for the resume to pick up.
     const claim = await followUpAdmission(workspaceId, lead, followUp)
@@ -1190,6 +1201,7 @@ export function createTaskAgentRunner(options: {
     task: TaskSummary,
     followUp: TaskFollowUp,
     fired: string,
+    lead: AgentSummary,
     epoch: number
   ): Promise<boolean> {
     const read = await readTurn(workspaceId, fired)
@@ -1204,6 +1216,16 @@ export function createTaskAgentRunner(options: {
       note(task.id, STOPPED_NOTE)
       return false
     }
+    // Never started, it is still held by paused background work, before and after the gate.
+    const held = async (turn: ApiLeadTurnStatus) => {
+      if (turn.dispatchId || TERMINAL.has(turn.state)) return false
+      const admitting = await followUpAdmission(workspaceId, lead, followUp)
+      if (!admitting.admitted && live(epoch)) holdCard(task.id, admitting)
+      return !admitting.admitted
+    }
+    const waits = await held(read)
+    if (!live(epoch)) return true
+    if (waits) return false
     const ready = await readyTurn(
       workspaceId,
       task,
@@ -1214,6 +1236,7 @@ export function createTaskAgentRunner(options: {
     )
     if (!ready || !live(epoch)) return true
     const { intentId, turn } = ready
+    if ((await held(turn)) || !live(epoch)) return true
     // The person may have moved the task, or the first machine come back, while the gate was open.
     const current = await latest(workspaceId, task.id)
     if (current.version !== task.version) {
@@ -1306,17 +1329,20 @@ export function createTaskAgentRunner(options: {
     workspaceId: string,
     task: TaskSummary,
     channelId: string,
-    intentId: string,
-    turn: ApiLeadTurnStatus,
+    { intentId, turn, posted }: OpenedTurn,
     work: Work,
     epoch: number
-  ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | undefined> {
+  ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | 'other_words' | undefined> {
     const { followUp } = work
     if (turn.dispatchId || TERMINAL.has(turn.state)) return { intentId, turn }
     // Declined already: it waits as it is, without asking the machine or Adea again.
     if (declined.has(`${task.id}\u0000${intentId}`)) return declinedHold(task.id, intentId)
     const funding = await funded(workspaceId, task, turn)
     if (!funding || !live(epoch)) return undefined
+    // The person is shown the work as it reads now, so that is what a yes may start.
+    if (!posted && !(await turnsSaying(workspaceId, channelId, work.body, [turn])).length)
+      return 'other_words'
+    if (!live(epoch)) return undefined
     const answer = await payerConfirmed(
       { workspaceId, task, intentId, funding, ...(followUp ? { followUp } : {}) },
       epoch
@@ -1379,6 +1405,7 @@ export function createTaskAgentRunner(options: {
         { channelId },
         command('conversation', current.version)
       )
+      options.onConversation?.()
     }
     return channelId
   }
@@ -1558,7 +1585,7 @@ export function createTaskAgentRunner(options: {
       const left = unfinishedFollowUp(tasks, lead.id, now(), waiting, stoppedFollowUps)
       if (left) {
         target = left.task
-        if (await finish(workspaceId, left.task, left.followUp, left.intentId, epoch)) return
+        if (await finish(workspaceId, left.task, left.followUp, left.intentId, lead, epoch)) return
       }
       const held = new Set([...heldFollowUps].filter(([, at]) => at > now()).map(([id]) => id))
       // A follow-up that is due comes before new work: it was promised for this time.

@@ -30,6 +30,7 @@ export const ACCOUNT_SEALED_OWNER_KEY = 'adea:account-sealed-owner:v1'
 const SIGNED_OUT = ''
 
 const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
+  'adea.dev-layout-recent.v1',
   'adea.dev-onboarding.v1',
   'adea.dev.sessionLineage.v1',
   'adea.dev.terminal-agents.v1',

@@ -16,6 +16,9 @@ export type TranscriptPage = Readonly<{
   nextBeforeSequence?: number
 }>
 
+/** Older pages read on the way to one search hit, so a hit that is gone does not read everything. */
+export const SEARCH_HIT_PAGES = 20
+
 /**
  * Whether a row can keep showing its earlier copy of a message. A sealed body opens on this device
  * after the page that listed it, so the opened text counts as well as the server's version.
@@ -26,6 +29,21 @@ export function sameShownMessage(previous: OpenedMessage, next: OpenedMessage): 
     previous.updatedAt === next.updatedAt &&
     previous.createdAt === next.createdAt &&
     previous.bodyText === next.bodyText
+  )
+}
+
+/** A sealed body this device has not opened. */
+export const isUnopened = (message: OpenedMessage): boolean =>
+  message.bodySealed !== undefined && message.bodyText === undefined && !message.deleted
+
+/** Whether a page opens a body its loaded copy could not: the key that opens them has arrived. */
+export function bodiesOpened(
+  loaded: readonly OpenedMessage[],
+  page: readonly OpenedMessage[]
+): boolean {
+  const unopened = new Set(loaded.filter(isUnopened).map(({ id }) => id))
+  return (
+    unopened.size > 0 && page.some((message) => unopened.has(message.id) && !isUnopened(message))
   )
 }
 
@@ -78,9 +96,19 @@ export function mergeMessages(
  * Applies the newest page. It extends the loaded window when the two meet; when
  * messages may sit between the newest loaded one and the page (more arrived than
  * one page holds while the window was away), the window restarts at the page so
- * it never shows history with a hole in it.
+ * it never shows history with a hole in it. `unlisted` names messages sent from here that no page
+ * has listed yet: they stay, but say nothing about what was loaded before them.
  */
-export function withTailPage(history: TranscriptHistory, page: TranscriptPage): TranscriptHistory {
+export function withTailPage(
+  history: TranscriptHistory,
+  page: TranscriptPage,
+  unlisted: ReadonlySet<string> = new Set()
+): TranscriptHistory {
+  if (unlisted.size) {
+    const listed = withTailPage(withoutUnlisted(history, unlisted), page)
+    const sent = history.messages.filter(({ id }) => unlisted.has(id))
+    return { ...listed, messages: mergeMessages(sent, listed.messages) }
+  }
   const newest = history.messages.at(-1)?.sequence
   if (
     newest === undefined ||
@@ -92,6 +120,15 @@ export function withTailPage(history: TranscriptHistory, page: TranscriptPage): 
     // A tail with nothing before it holds the whole conversation.
     olderBefore: page.nextBeforeSequence === undefined ? undefined : history.olderBefore,
   }
+}
+
+/** The history as pages listed it, without the messages in `unlisted`. */
+export function withoutUnlisted(
+  history: TranscriptHistory,
+  unlisted: ReadonlySet<string>
+): TranscriptHistory {
+  if (!unlisted.size) return history
+  return { ...history, messages: history.messages.filter(({ id }) => !unlisted.has(id)) }
 }
 
 /** Applies the page read before `history.olderBefore`. */

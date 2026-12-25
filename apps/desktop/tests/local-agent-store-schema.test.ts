@@ -63,4 +63,62 @@ describe('local agent store schema', () => {
     // Opening again is a no-op.
     openLocalAgentStore(path).close()
   })
+
+  test('a long history gains its open-turn and dispatch indexes, and the lookups use them', () => {
+    const path = storePath()
+    openLocalAgentStore(path).close()
+    const older = new Database(path)
+    older.exec('PRAGMA foreign_keys = OFF')
+    // A store from before turns were restored or indexed this way, with turns in it.
+    older.exec('DROP INDEX IF EXISTS lead_turns_open')
+    older.exec('DROP INDEX IF EXISTS lead_turns_by_dispatch')
+    older.exec('ALTER TABLE lead_turns DROP COLUMN restored')
+    const insert = older.query(
+      `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, admitted_at, created_seq)
+         VALUES (?, 'c', ?, ?, '2026-01-01T00:00:00.000Z', ?)`
+    )
+    const states = ['completed', 'failed', 'cancelled', 'running', 'completed', 'dispatch_pending']
+    for (const [index, state] of states.entries())
+      insert.run(
+        `t${index}`,
+        `m${index}`,
+        JSON.stringify({ state, ...(index === 5 ? {} : { dispatchId: `d${index}` }) }),
+        index + 1
+      )
+    older.close()
+
+    const store = openLocalAgentStore(path)
+    const db = new Database(path)
+    const asked: string[] = []
+    try {
+      const open = () => store.openLeadTurns('c').map((turn) => turn.intentId)
+      expect(open()).toEqual(['t3', 't5'])
+      expect(store.leadTurnForDispatch('d4')?.intentId).toBe('t4')
+      expect(store.leadTurnForDispatch('d5')).toBeUndefined()
+      store.saveLeadTurnStatus('t3', { state: 'completed', dispatchId: 'd3' })
+      store.saveLeadTurnStatus('t5', { state: 'running', dispatchId: 'd5' })
+      expect(open()).toEqual(['t5'])
+      expect(store.leadTurnForDispatch('d5')?.intentId).toBe('t5')
+
+      // The plans of the statements the store itself runs.
+      const query = Database.prototype.query
+      Database.prototype.query = function (this: Database, sql: string) {
+        asked.push(sql)
+        return query.call(this, sql)
+      } as typeof query
+      try {
+        store.openLeadTurns('c')
+        store.leadTurnForDispatch('d5')
+      } finally {
+        Database.prototype.query = query
+      }
+      expect(asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))).toEqual([
+        expect.stringContaining('USING INDEX lead_turns_open'),
+        expect.stringContaining('USING INDEX lead_turns_by_dispatch'),
+      ])
+    } finally {
+      db.close()
+      store.close()
+    }
+  })
 })

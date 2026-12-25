@@ -272,6 +272,8 @@ export type ApiExternalAgentLink = Readonly<{
   provider: 'grok_bot' | 'openai_dot'
   state: 'pending' | 'ready' | 'revoked'
   webhookSet: boolean
+  /** Why the last check could not be delivered, while the link still waits for an answer. */
+  checkFailure?: string | null
   capabilities: Readonly<{
     sharedContext: boolean
     progress: boolean

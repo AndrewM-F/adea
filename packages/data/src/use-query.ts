@@ -267,18 +267,36 @@ export function useMutation<
       })
     })
   )
-  createEffect(options, (next) => observer.setOptions(next), { defer: true })
+  // A mutation keeps the options it started under. Query hands an observer's new options to its
+  // running mutation, so a workspace or conversation switch while a write was in flight settled
+  // the write into the one switched to. New options wait for the next `mutate` instead.
+  let waiting: MutationObserverOptions<TData, TError, TVariables, TOnMutateResult> | undefined
+  createEffect(
+    options,
+    (next) => {
+      if (observer.getCurrentResult().isPending) waiting = next
+      else {
+        waiting = undefined
+        observer.setOptions(next)
+      }
+    },
+    { defer: true }
+  )
   onCleanup(unsubscribe)
 
   const mutateAsync = ((
     variables: TVariables,
     mutateOptions?: MutateOptions<TData, TError, TVariables, TOnMutateResult>
-  ) => observer.mutate(variables, mutateOptions)) as MutateFunction<
-    TData,
-    TError,
-    TVariables,
-    TOnMutateResult
-  >
+  ) => {
+    if (waiting) {
+      const next = waiting
+      waiting = undefined
+      // Lets go of a write still running, as `mutate` would, before the options change.
+      observer.reset()
+      observer.setOptions(next)
+    }
+    return observer.mutate(variables, mutateOptions)
+  }) as MutateFunction<TData, TError, TVariables, TOnMutateResult>
   const result = {
     mutate: (...args: Parameters<typeof mutateAsync>) => {
       // The failure is in `error` (and the caller's `onError`); never an unhandled rejection.

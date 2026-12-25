@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Square,
   type LucideIcon,
@@ -27,6 +28,7 @@ import {
   For,
   onCleanup,
   Show,
+  untrack,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Dynamic } from '@solidjs/web'
@@ -69,6 +71,7 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { keyedRows } from './keyed-rows'
 import type { PrivateContentResolver } from './platform'
 import { ProjectIcon } from './project-icon'
+import { createClientRequestId } from './request-id'
 import {
   dropTaskBackgroundLease,
   hasTaskBackgroundLease,
@@ -81,6 +84,9 @@ import {
   swatchTone,
   taskWriteFailureCopy,
 } from './task-presentation'
+import { editableTaskProjects } from './task-write-access'
+import { taskReopenTarget } from './task-reopen'
+import { taskUnreadable } from './unlisted-task'
 
 type TaskUpdate = Readonly<{
   kind?: TaskSummary['kind']
@@ -93,8 +99,10 @@ type SharedProps = Readonly<{
   agents: readonly AgentSummary[]
   busy: boolean
   onClose: () => void
-  /** Reports a write that failed after the panel closed. */
-  onError?: (message: string) => void
+  /** The edits of a write that failed, to carry on with. */
+  draft?: TaskDraft
+  /** Shows why something failed as a toast; null takes the last one down. */
+  onError?: (message: string | null) => void
   /**
    * The element focused when the person asked for this panel. A host that
    * loads the panel on demand captures it at the request, since focus can move
@@ -106,25 +114,39 @@ type SharedProps = Readonly<{
   privateContent?: PrivateContentResolver
   projects: readonly ProjectSummary[]
   tasks: readonly TaskSummary[]
+  /** The person changes tasks only in the projects they edit (`WorkspaceSummary.tasksReadOnly`). */
+  tasksReadOnly?: boolean
 }>
 
 type CreateProps = SharedProps &
   Readonly<{
     mode: 'create'
+    /** A create failed after the panel closed: its draft, and why. */
+    onCreateFailed?: (draft: TaskDraft, message: string) => void
     onCreate: (
       input: Readonly<{
         kind?: TaskSummary['kind']
         objective: string
         priority: TaskSummary['priority']
+        projectId?: string
         title: string
-      }>
+      }>,
+      /** The same for every try of the same draft, so a lost answer never makes a second task. */
+      requestKey: string
     ) => Promise<void>
   }>
 
 type EditProps = SharedProps &
   Readonly<{
     mode: 'edit'
+    /** The open task; once it left the list, as it was last there. */
     task: TaskSummary
+    /** The task is not in the board's list any more. */
+    unlisted?: boolean
+    /** Reads the task by its id. */
+    onRead?: (taskId: string) => Promise<TaskSummary>
+    /** A save failed after the panel closed: its edits, why, and the task. */
+    onSaveFailed?: (draft: TaskDraft, message: string, task: TaskSummary) => void
     onArchive: (task: TaskSummary) => Promise<void>
     onAssign: (task: TaskSummary, agentId: string | null) => Promise<void>
     onCancel: (task: TaskSummary) => Promise<void>
@@ -137,6 +159,62 @@ type EditProps = SharedProps &
     onStart: (task: TaskSummary) => Promise<void>
     onUpdate: (task: TaskSummary, update: TaskUpdate) => Promise<void>
   }>
+
+/** The fields a person edits, as the panel holds them. */
+type TaskFields = Readonly<{
+  title: string
+  objective: string
+  kind: TaskSummary['kind']
+  priority: TaskSummary['priority']
+  agentId: string | null
+  projectId: string | null
+  dependencyIds: readonly string[]
+}>
+
+/** The fields an edit changed, and what each held when the person changed it. */
+export type TaskDraft = Readonly<{
+  changes: Partial<TaskFields>
+  from: TaskBase
+  request?: CreateRequest
+}>
+
+/** A create already sent, by what it asked for. */
+type CreateRequest = Readonly<{ content: string; key: string }>
+
+/** A task's fields as last read, with the sealed description its text may stand for. */
+type TaskBase = TaskFields & Readonly<{ sealedObjective?: string }>
+
+const FIELDS = [
+  'title',
+  'objective',
+  'kind',
+  'priority',
+  'agentId',
+  'projectId',
+  'dependencyIds',
+] as const satisfies readonly (keyof TaskFields)[]
+
+const taskBase = (task: TaskSummary | undefined): TaskBase => ({
+  title: task?.title ?? '',
+  objective: task?.objective ?? '',
+  sealedObjective: task?.objectiveContentRefId,
+  kind: task?.kind ?? 'feature',
+  priority: task?.priority ?? 'normal',
+  agentId: task?.agentId ?? null,
+  projectId: task?.projectId ?? null,
+  dependencyIds: task?.dependencyIds ?? [],
+})
+
+const sameField = (name: keyof TaskFields, left: TaskFields, right: TaskFields) =>
+  name === 'dependencyIds'
+    ? JSON.stringify(left.dependencyIds.toSorted()) ===
+      JSON.stringify(right.dependencyIds.toSorted())
+    : left[name] === right[name]
+
+/** Whether a field changed between two reads of the task. */
+const fieldMoved = (name: keyof TaskFields, left: TaskBase, right: TaskBase) =>
+  !sameField(name, left, right) ||
+  (name === 'objective' && left.sealedObjective !== right.sealedObjective)
 
 const TITLE_LIMIT = 200
 const OBJECTIVE_LIMIT = 20_000
@@ -220,7 +298,7 @@ const iconOption = (
 
 /** An archived project or agent still holds the task, so its field says so instead of going blank. */
 const missingOption = (
-  id: string | undefined,
+  id: string | null,
   rows: readonly { key: string }[],
   label: string,
   Icon: LucideIcon
@@ -247,18 +325,35 @@ const priorityPickerOptions = priorityOptions.map((option) =>
  */
 export function TaskPanel(props: CreateProps | EditProps) {
   const editing = () => (props.mode === 'edit' ? props : undefined)
+  const [readTask, setReadTask] = createSignal<TaskSummary>()
+  const [unreadable, setUnreadable] = createSignal(false)
+  /** The open task as it is now: the board's copy, or a newer one read since it left the list. */
+  const openTask = () => {
+    const listed = editing()?.task
+    const read = readTask()
+    return listed && read && read.version > listed.version ? read : listed
+  }
+  const readOnly = () => Boolean(openTask()?.readOnly)
+  /** Set when the person must keep the task in a project they edit. */
+  const editableProjects = () => editableTaskProjects(props.tasksReadOnly, props.projects)
   const initial = props.mode === 'edit' ? props.task : undefined
-  const [title, setTitle] = createSignal(initial?.title ?? '')
-  const [objective, setObjective] = createSignal(initial?.objective ?? '')
-  const [kind, setKind] = createSignal<TaskSummary['kind']>(initial?.kind ?? 'feature')
-  const [priority, setPriority] = createSignal<TaskSummary['priority']>(
-    initial?.priority ?? 'normal'
-  )
-  const [agentId, setAgentId] = createSignal<string | null>(initial?.agentId ?? null)
-  const [projectId, setProjectId] = createSignal<string | null>(initial?.projectId ?? null)
-  const [dependencyIds, setDependencyIds] = createSignal<readonly string[]>(
-    initial?.dependencyIds ?? []
-  )
+  const restored = props.draft
+  let request = restored?.request
+  const first: TaskFields = {
+    ...taskBase(initial),
+    ...(initial ? {} : { projectId: untrack(editableProjects)?.[0]?.id ?? null }),
+    ...restored?.changes,
+  }
+  const [title, setTitle] = createSignal(first.title)
+  const [objective, setObjective] = createSignal(first.objective)
+  const [kind, setKind] = createSignal<TaskSummary['kind']>(first.kind)
+  const [priority, setPriority] = createSignal<TaskSummary['priority']>(first.priority)
+  const [agentId, setAgentId] = createSignal<string | null>(first.agentId)
+  const [projectId, setProjectId] = createSignal<string | null>(first.projectId)
+  const [dependencyIds, setDependencyIds] = createSignal<readonly string[]>(first.dependencyIds)
+  // What the draft is an edit of. A field the person left alone follows the task; one they
+  // changed keeps the value they started from, which is how a clash with a newer edit is seen.
+  const [base, setBase] = createSignal<TaskBase>(restored?.from ?? taskBase(initial))
   const [dependencyQuery, setDependencyQuery] = createSignal('')
   const [status, setStatus] = createSignal<string | null>(null)
   createNoticeToast(status, { key: 'task-detail-error' })
@@ -277,6 +372,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   // stale callback still fires — on a detached content element. It must then
   // do nothing: the newer panel owns the selection, the background, and focus.
   let disposed = false
+  const { promise: unmounted, resolve: unmount } = Promise.withResolvers<void>()
   const closeSheet = () => {
     if (closePending()) return
     setClosePending(true)
@@ -343,6 +439,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   // the previous modal's hidden state and would write it back after closing.
   onCleanup(() => {
     disposed = true
+    unmount()
     if (typeof document === 'undefined' || !capturedBackground) return
     if (hasTaskBackgroundLease()) return
     let cancelled = false
@@ -401,48 +498,106 @@ export function TaskPanel(props: CreateProps | EditProps) {
 
   const trimmedTitle = () => title().trim()
   const trimmedObjective = () => objective().trim()
-  const titleChanged = () => trimmedTitle() !== (initial?.title ?? '')
-  const objectiveChanged = () =>
-    (trimmedObjective() || undefined) !== (initial?.objective ?? undefined)
-  const kindChanged = () => kind() !== (initial?.kind ?? 'feature')
-  const priorityChanged = () => priority() !== (initial?.priority ?? 'normal')
-  const agentChanged = () => agentId() !== (initial?.agentId ?? null)
-  const projectChanged = () => projectId() !== (initial?.projectId ?? null)
-  const dependenciesChanged = () =>
-    JSON.stringify([...dependencyIds()].toSorted()) !==
-    JSON.stringify([...(initial?.dependencyIds ?? [])].toSorted())
-  const dirty = () =>
-    titleChanged() ||
-    objectiveChanged() ||
-    kindChanged() ||
-    priorityChanged() ||
-    agentChanged() ||
-    projectChanged() ||
-    dependenciesChanged()
-  /** The task as the person last knew it: the one opened, then the one a clash told them about. */
-  let known = initial
+  const draft = (): TaskFields => ({
+    title: trimmedTitle(),
+    objective: trimmedObjective(),
+    kind: kind(),
+    priority: priority(),
+    agentId: agentId(),
+    projectId: projectId(),
+    dependencyIds: dependencyIds(),
+  })
+  const changed = (name: keyof TaskFields) => !sameField(name, draft(), base())
+  const dirty = () => FIELDS.some(changed)
   // Someone else changed a field this draft also changes: saving would overwrite their edit.
-  const overwritesNewerEdit = (task: TaskSummary) =>
-    (titleChanged() && task.title !== known?.title) ||
-    (objectiveChanged() &&
-      (task.objective !== known?.objective ||
-        task.objectiveContentRefId !== known?.objectiveContentRefId)) ||
-    (kindChanged() && task.kind !== known?.kind) ||
-    (priorityChanged() && task.priority !== known?.priority) ||
-    (agentChanged() && task.agentId !== known?.agentId) ||
-    (projectChanged() && task.projectId !== known?.projectId) ||
-    (dependenciesChanged() &&
-      JSON.stringify([...task.dependencyIds].toSorted()) !==
-        JSON.stringify([...(known?.dependencyIds ?? [])].toSorted()))
+  const overwritesNewerEdit = (task: TaskSummary) => {
+    const now = taskBase(task)
+    return FIELDS.some(
+      (name) => changed(name) && fieldMoved(name, base(), now) && !sameField(name, draft(), now)
+    )
+  }
+  createEffect(
+    () => openTask(),
+    (task) => {
+      if (!task) return
+      untrack(() => {
+        const now = taskBase(task)
+        const mine = draft()
+        const before = base()
+        const moved = FIELDS.filter((name) => fieldMoved(name, before, now))
+        const untouched = moved.filter((name) => sameField(name, mine, before))
+        const settled = moved.filter(
+          (name) => untouched.includes(name) || sameField(name, mine, now)
+        )
+        if (!settled.length) return
+        if (untouched.includes('title')) setTitle(now.title)
+        if (untouched.includes('objective')) setObjective(now.objective)
+        if (untouched.includes('kind')) setKind(now.kind)
+        if (untouched.includes('priority')) setPriority(now.priority)
+        if (untouched.includes('agentId')) setAgentId(now.agentId)
+        if (untouched.includes('projectId')) setProjectId(now.projectId)
+        if (untouched.includes('dependencyIds')) setDependencyIds(now.dependencyIds)
+        setBase({
+          ...before,
+          ...Object.fromEntries(settled.map((name) => [name, now[name]])),
+          ...(settled.includes('objective') ? { sealedObjective: now.sealedObjective } : {}),
+        })
+      })
+    }
+  )
+  /** Archive was pressed in this panel, which then closes itself. */
+  const [archiving, setArchiving] = createSignal(false)
+  const gone = () => {
+    if (!openTask() || archiving()) return undefined
+    if (openTask()!.lifecycleState === 'archived') return 'archived'
+    return editing()!.unlisted && unreadable() ? 'unavailable' : undefined
+  }
+  // A task out of the list is read by itself, and again each time the list changes without it.
+  createEffect(
+    () => {
+      const edit = editing()
+      return edit?.unlisted
+        ? { id: edit.task.id, onRead: edit.onRead, tasks: edit.tasks }
+        : undefined
+    },
+    (left) => {
+      if (!left) return
+      let active = true
+      left.onRead?.(left.id).then(
+        (found) => {
+          if (!active) return
+          setUnreadable(false)
+          setReadTask(found)
+        },
+        // Any other failure says nothing about the task, so the panel carries on.
+        (error: unknown) => {
+          if (active && taskUnreadable(error)) setUnreadable(true)
+        }
+      )
+      return () => {
+        active = false
+      }
+    }
+  )
+  createEffect(gone, (why) => {
+    if (!why || !untrack(sheetOpen)) return
+    untrack(() => {
+      props.onError?.(
+        why === 'archived' ? 'This task was archived.' : 'This task is no longer available.'
+      )
+      // Unsaved text stays up to be copied.
+      if (!dirty()) closeSheet()
+    })
+  })
   const titleValid = () => trimmedTitle().length > 0 && trimmedTitle().length <= TITLE_LIMIT
   const canSave = () =>
-    !saving() && !props.busy && titleValid() && (props.mode === 'create' || dirty())
-  const fieldsDisabled = () => props.busy || saving()
+    !saving() && !props.busy && !gone() && titleValid() && (props.mode === 'create' || dirty())
+  const fieldsDisabled = () => props.busy || saving() || readOnly()
 
   // Refetches hand these lists fresh object identities; keying by id keeps the
   // open list's rows (and their hover/focus) stable.
   const projectRows = keyedRows(
-    () => props.projects,
+    () => (readOnly() ? props.projects : (editableProjects() ?? props.projects)),
     (project) => project.id
   )
   const agentRows = keyedRows(
@@ -450,8 +605,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
     (agent) => agent.id
   )
   const projectOptions = createMemo<PickerOption[]>(() => [
-    { value: NONE, label: 'No project', Icon: () => <CircleSlash aria-hidden="true" /> },
-    ...missingOption(initial?.projectId, projectRows(), 'Unavailable project', Archive),
+    ...(editableProjects() && !readOnly()
+      ? []
+      : [{ value: NONE, label: 'No project', Icon: () => <CircleSlash aria-hidden="true" /> }]),
+    ...missingOption(base().projectId, projectRows(), 'Unavailable project', Archive),
     ...projectRows().map((entry) => ({
       value: entry.item().id,
       label: entry.item().name,
@@ -460,7 +617,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   ])
   const agentOptions = createMemo<PickerOption[]>(() => [
     { value: NONE, label: 'Unassigned', Icon: () => <CircleSlash aria-hidden="true" /> },
-    ...missingOption(initial?.agentId, agentRows(), 'Unavailable agent', Bot),
+    ...missingOption(base().agentId, agentRows(), 'Unavailable agent', Bot),
     ...agentRows().map((entry) => ({
       value: entry.item().id,
       label: entry.item().name,
@@ -494,7 +651,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
   // Saved links lead, and a page of the rest follows: a large board has thousands of tasks. The
   // order follows the saved links, so a row stays put when it is pressed.
   const dependencyPage = createMemo(() => {
-    const saved = new Set(initial?.dependencyIds)
+    const saved = new Set(base().dependencyIds)
     const linked = new Set(dependencyIds())
     const matches = dependencyCandidates()
     const rest = matches.filter((task) => !saved.has(task.id))
@@ -531,19 +688,19 @@ export function TaskPanel(props: CreateProps | EditProps) {
       priority?: TaskSummary['priority']
       title?: string
     } = {}
-    if (titleChanged()) update.title = trimmedTitle()
+    if (changed('title')) update.title = trimmedTitle()
     // A task always has an objective, so a cleared description keeps the one it had.
-    if (objectiveChanged() && trimmedObjective() && trimmedObjective().length <= OBJECTIVE_LIMIT)
+    if (changed('objective') && trimmedObjective() && trimmedObjective().length <= OBJECTIVE_LIMIT)
       update.objective = trimmedObjective()
-    if (kindChanged()) update.kind = kind()
-    if (priorityChanged()) update.priority = priority()
+    if (changed('kind')) update.kind = kind()
+    if (changed('priority')) update.priority = priority()
     if (Object.keys(update).length) writes.push((task) => edit.onUpdate(task, update))
     const nextAgent = agentId()
     const nextProject = projectId()
     const nextDependencies = dependencyIds()
-    if (agentChanged()) writes.push((task) => edit.onAssign(task, nextAgent))
-    if (projectChanged()) writes.push((task) => edit.onMoveProject(task, nextProject))
-    if (dependenciesChanged()) writes.push((task) => edit.onDependencies(task, nextDependencies))
+    if (changed('agentId')) writes.push((task) => edit.onAssign(task, nextAgent))
+    if (changed('projectId')) writes.push((task) => edit.onMoveProject(task, nextProject))
+    if (changed('dependencyIds')) writes.push((task) => edit.onDependencies(task, nextDependencies))
     return writes
   }
 
@@ -556,21 +713,30 @@ export function TaskPanel(props: CreateProps | EditProps) {
   const save = async () => {
     if (!canSave() || !validate()) return
     setStatus(null)
+    props.onError?.(null)
     if (props.mode === 'create') {
       setSaving(true)
-      const report = reportTo(props.onError)
+      const input = {
+        kind: kind(),
+        // The description is optional; the title is what needs doing when it is left blank.
+        objective: trimmedObjective() || trimmedTitle(),
+        priority: priority(),
+        ...(projectId() ? { projectId: projectId()! } : {}),
+        title: trimmedTitle(),
+      }
+      const content = JSON.stringify(input)
+      if (request?.content !== content) request = { content, key: createClientRequestId() }
+      const failed: TaskDraft = { changes: draft(), from: base(), request }
+      const { onCreateFailed, onError } = props
       let created = false
       try {
-        await props.onCreate({
-          kind: kind(),
-          // The description is optional; the title is what needs doing when it is left blank.
-          objective: trimmedObjective() || trimmedTitle(),
-          priority: priority(),
-          title: trimmedTitle(),
-        })
+        await props.onCreate(input, request.key)
         created = true
       } catch (error) {
-        report(taskWriteFailureCopy(error, 'create'))
+        const message = taskWriteFailureCopy(error, 'create')
+        if (!disposed) setStatus(message)
+        else if (onCreateFailed) onCreateFailed(failed, message)
+        else onError?.(message)
       } finally {
         setSaving(false)
       }
@@ -581,16 +747,22 @@ export function TaskPanel(props: CreateProps | EditProps) {
     }
     const edit = props
     // The draft stays open on a clash, and a second Save is the person's choice to replace it.
-    if (overwritesNewerEdit(edit.task)) {
-      known = edit.task
+    if (overwritesNewerEdit(openTask()!)) {
+      setBase(taskBase(openTask()!))
       edit.onError?.('This task changed elsewhere. Save again to replace that change.')
       return
     }
     const writes = pendingWrites(edit)
     // A task moves on while its panel is open (Octy starts it, a card is reviewed), so a save
     // names its version now.
-    let current: TaskSummary = edit.task
-    const savedTitle = current.title
+    const saved = openTask()!
+    let current: TaskSummary = saved
+    const mine = draft()
+    const onSaveFailed = edit.onSaveFailed
+    const failed: TaskDraft = {
+      changes: Object.fromEntries(FIELDS.filter(changed).map((name) => [name, mine[name]])),
+      from: base(),
+    }
     // Close through the dialog lifecycle: the writes are optimistic, so the
     // board already shows the result, but the panel must stay mounted until
     // the modal has restored the background (a bare onClose unmounts early and
@@ -601,10 +773,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
         await write(current)
         current = { ...current, version: current.version + 1 }
       }
-    } catch {
-      edit.onError?.(
-        `“${savedTitle}” could not be saved. It may have changed elsewhere; open it and try again.`
-      )
+    } catch (error) {
+      // The panel that brings the edits back is a new one: it opens once this one has gone.
+      await unmounted
+      onSaveFailed?.(failed, taskWriteFailureCopy(error, 'save'), saved)
     }
   }
 
@@ -614,7 +786,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
     setStatus(null)
     const report = reportTo(edit.onError)
     try {
-      await action(edit.task)
+      await action(openTask()!)
       return true
     } catch (error) {
       report(taskWriteFailureCopy(error, 'save'))
@@ -624,10 +796,10 @@ export function TaskPanel(props: CreateProps | EditProps) {
 
   const lane = () => {
     const edit = editing()
-    return edit ? laneFor(edit.task.lifecycleState) : undefined
+    return edit ? laneFor(openTask()!.lifecycleState) : undefined
   }
   const activeState = () => {
-    const state = editing()?.task.lifecycleState
+    const state = openTask()?.lifecycleState
     return (
       state === 'created' || state === 'queued' || state === 'in_progress' || state === 'in_review'
     )
@@ -677,13 +849,28 @@ export function TaskPanel(props: CreateProps | EditProps) {
         }}
       >
         <SheetHeader>
-          <SheetTitle>{props.mode === 'create' ? 'New task' : 'Edit task'}</SheetTitle>
+          <SheetTitle>
+            {props.mode === 'create' ? 'New task' : readOnly() ? 'Task' : 'Edit task'}
+          </SheetTitle>
           <SheetDescription>
-            <Show when={lane()} fallback="New tasks start in Planned.">
+            <Show
+              when={!gone() && lane()}
+              fallback={
+                gone() === 'archived'
+                  ? 'Archived. Copy what you need.'
+                  : gone()
+                    ? 'No longer available. Copy what you need.'
+                    : 'New tasks start in Planned.'
+              }
+            >
               {(current) => (
                 <span class="conventional-task-panel__state">
                   <Badge variant="subtle">{current().label}</Badge>
-                  <span class="min-w-0">Changes apply when you save.</span>
+                  <span class="min-w-0">
+                    {readOnly()
+                      ? 'You can view this task, not change it.'
+                      : 'Changes apply when you save.'}
+                  </span>
                 </span>
               )}
             </Show>
@@ -734,7 +921,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                 rows={5}
                 maxlength={OBJECTIVE_LIMIT}
                 placeholder={
-                  initial?.objectiveContentRefId && !initial.objective
+                  base().sealedObjective && !base().objective
                     ? 'Replace linked content with plain text…'
                     : 'What should be done, and how will you know it is done?'
                 }
@@ -759,6 +946,15 @@ export function TaskPanel(props: CreateProps | EditProps) {
                 onChange={(value) => setPriority(value as TaskSummary['priority'])}
               />
             </div>
+            <Show when={!editing() && editableProjects()}>
+              <PickerField
+                label="Project"
+                value={projectId() ?? NONE}
+                options={projectOptions()}
+                disabled={fieldsDisabled()}
+                onChange={(value) => setProjectId(value || null)}
+              />
+            </Show>
             <Show when={editing()}>
               <div class="conventional-task-panel__grid">
                 <PickerField
@@ -829,7 +1025,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                   </ul>
                 </div>
               </FormField>
-              <Show when={initial?.execution} keyed>
+              <Show when={openTask()?.execution} keyed>
                 {(execution) => (
                   <FormField label="Execution" group>
                     <ul class="conventional-task-panel__executions">
@@ -852,14 +1048,14 @@ export function TaskPanel(props: CreateProps | EditProps) {
               </Show>
             </Show>
           </form>
-          <Show when={editing()}>
+          <Show when={!gone() && editing()}>
             {(edit) => (
               <section class="conventional-task-panel__actions" aria-label="Task actions">
-                <Show when={edit().task.lifecycleState === 'in_review'}>
+                <Show when={openTask()!.lifecycleState === 'in_review'}>
                   <p class="conventional-task-panel__note">Waiting on review.</p>
                 </Show>
                 <div class="conventional-task-panel__action-row">
-                  <Show when={edit().task.lifecycleState === 'created'}>
+                  <Show when={!readOnly() && openTask()!.lifecycleState === 'created'}>
                     <Button
                       type="button"
                       variant="default"
@@ -871,7 +1067,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       Start
                     </Button>
                   </Show>
-                  <Show when={edit().task.lifecycleState === 'queued'}>
+                  <Show when={!readOnly() && openTask()!.lifecycleState === 'queued'}>
                     <Button
                       type="button"
                       variant="default"
@@ -883,7 +1079,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       Begin work
                     </Button>
                   </Show>
-                  <Show when={edit().task.lifecycleState === 'in_progress'}>
+                  <Show when={!readOnly() && openTask()!.lifecycleState === 'in_progress'}>
                     <Button
                       type="button"
                       variant="outline"
@@ -895,7 +1091,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       Submit for review
                     </Button>
                   </Show>
-                  <Show when={activeState()}>
+                  <Show when={!readOnly() && activeState()}>
                     <Button
                       type="button"
                       variant="outline"
@@ -917,22 +1113,43 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       Cancel task
                     </Button>
                   </Show>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => edit().onOpenConversation(edit().task)}
-                  >
-                    <MessageCircle aria-hidden="true" />
-                    Open conversation
-                  </Button>
+                  <Show when={!readOnly() && taskReopenTarget(openTask()!)}>
+                    {(target) => (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={fieldsDisabled()}
+                        onClick={() =>
+                          void runLifecycle(
+                            target() === 'in_review' ? edit().onReview : edit().onQueue
+                          )
+                        }
+                      >
+                        <RotateCcw aria-hidden="true" />
+                        Reopen
+                      </Button>
+                    )}
+                  </Show>
+                  {/* Opening one the task does not have yet links it, which is a change. */}
+                  <Show when={!readOnly() || openTask()!.conversation.channelId}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => edit().onOpenConversation(openTask()!)}
+                    >
+                      <MessageCircle aria-hidden="true" />
+                      Open conversation
+                    </Button>
+                  </Show>
                 </div>
               </section>
             )}
           </Show>
         </SheetBody>
         <SheetFooter>
-          <Show when={editing()}>
+          <Show when={!gone() && !readOnly() && editing()}>
             {(edit) => (
               <AlertDialog>
                 <AlertDialogTrigger
@@ -950,7 +1167,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Archive this task?</AlertDialogTitle>
                     <AlertDialogDescription class="wrap-anywhere">
-                      “{edit().task.title}” leaves the board. Archived tasks cannot be moved back.
+                      “{openTask()!.title}” leaves the board. Archived tasks cannot be moved back.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -961,9 +1178,13 @@ export function TaskPanel(props: CreateProps | EditProps) {
                       as={Button}
                       type="button"
                       variant="destructive"
-                      onClick={() =>
-                        void runLifecycle(edit().onArchive).then((done) => done && requestClose())
-                      }
+                      onClick={() => {
+                        setArchiving(true)
+                        void runLifecycle(edit().onArchive).then((done) => {
+                          if (done) requestClose()
+                          else setArchiving(false)
+                        })
+                      }}
                     >
                       Archive
                     </AlertDialogAction>
@@ -984,14 +1205,16 @@ export function TaskPanel(props: CreateProps | EditProps) {
             disabled={saving()}
             onClick={requestClose}
           >
-            Cancel
+            {readOnly() ? 'Close' : 'Cancel'}
           </Button>
-          <Button type="submit" size="sm" form="task-panel-form" disabled={!canSave()}>
-            <Show when={props.mode === 'create' && saving()}>
-              <Spinner size="inline" label={false} />
-            </Show>
-            {props.mode === 'create' ? 'Create task' : 'Save'}
-          </Button>
+          <Show when={!readOnly()}>
+            <Button type="submit" size="sm" form="task-panel-form" disabled={!canSave()}>
+              <Show when={props.mode === 'create' && saving()}>
+                <Spinner size="inline" label={false} />
+              </Show>
+              {props.mode === 'create' ? 'Create task' : 'Save'}
+            </Button>
+          </Show>
         </SheetFooter>
       </SheetContent>
     </Sheet>

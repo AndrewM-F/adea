@@ -161,6 +161,21 @@ describe('agent setup bundle', () => {
       expect(exported.text).not.toContain(word)
   })
 
+  test('keeps instructions and names written with joiners', () => {
+    const written: AgentSetupSource = {
+      name: 'Helper \u{1f469}\u200d\u{1f4bb}',
+      instructions: '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0915\u094d\u200d\u0937',
+    }
+    const exported = exportAgentSetup(written, everything)
+    if (!exported.ok) throw new Error('export failed')
+    expect(exported.withheld).toEqual([])
+    const parsed = parseAgentSetup(exported.text)
+    expect(parsed.ok && parsed.bundle.agent).toEqual({
+      name: written.name,
+      instructions: written.instructions!,
+    })
+  })
+
   test.each([
     ['a provider key', 'sk-ant-api03-abcdefghijklmnop'],
     ['a GitLab token', 'glpat-abcdefghij1234567890'],
@@ -170,6 +185,8 @@ describe('agent setup bundle', () => {
     ['a credentialed URL', 'https://me:pa55word@example.com/x'],
     ['a file URL', 'file:///etc/hosts'],
     ['a home path', 'see ~/secrets.txt'],
+    ['a hidden character', 'Be brief.\u200b Be kind.'],
+    ['a reordering character', 'Be brief. \u202eBe kind.'],
     ['a Windows path', 'open C:\\Users\\me\\file'],
     ['a shebang', '#!/bin/sh\nrm -rf x'],
     ['a shell block', '```bash\nrm -rf /\n```'],

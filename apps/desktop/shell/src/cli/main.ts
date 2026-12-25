@@ -4,7 +4,8 @@
 // pi-device, vault and auth code, and pairs the machine with the person's Adea account. Web and
 // mobile drive it through the end-to-end encrypted relay; nothing here listens beyond loopback.
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve as resolvePath } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, join, resolve as resolvePath } from 'node:path'
 
 import desktopPackage from '../../../package.json'
 import {
@@ -127,6 +128,8 @@ export type CliIo = Readonly<{
   updateRun?: CliUpdateRun
   updateKeys?: Readonly<Record<string, string>>
   waitForStop?: (handle: ServeHandle) => Promise<void>
+  /** Moves a foreground serve out of the folder it was started in, before it starts anything. */
+  leaveStartFolder?: () => void
   sleep?: (ms: number) => Promise<void>
 }>
 
@@ -318,7 +321,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   }
 
   const { cliDataDir, readCliConfig, writeCliConfig } = await import('./state')
-  const dataDir = cliDataDir(io.environment)
+  const dataDir = resolvePath(cliDataDir(io.environment))
   const config = readCliConfig(dataDir)
   try {
     // Windows has no mode bits: a data directory made outside the user profile would inherit
@@ -571,18 +574,20 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           (io.platform ?? process.platform) === 'win32' ? 'bun.exe' : 'bun'
         )
         const { startServe, stampServeLine } = await import('./serve')
+        const bundle = resolvePiHostBundle(
+          io.environment,
+          existsSync(packagedBundle) ? packagedBundle : undefined,
+          release
+        )
         let handle: ServeHandle
         try {
           const devRuntime = headlessDev ? await import('./dev-runtime') : undefined
+          io.leaveStartFolder?.()
           handle = (io.serve ?? startServe)({
             dataDir,
             cloudOrigin,
             store,
-            bundle: resolvePiHostBundle(
-              io.environment,
-              existsSync(packagedBundle) ? packagedBundle : undefined,
-              release
-            ),
+            bundle: bundle && { ...bundle, path: resolvePath(bundle.path) },
             softwareVersion: CLI_VERSION,
             port,
             ...(existsSync(packagedRuntime) ? { runtime: packagedRuntime } : {}),
@@ -1105,6 +1110,16 @@ if (import.meta.main) {
     readSecret: readSecretFromTerminal,
     environment: process.env,
     entryDir: import.meta.dir,
+    // The Pi host, harness probes and package managers serve starts read config from their working
+    // directory, which must not be whatever repository serve was started in. A service starts here.
+    leaveStartFolder: () => {
+      try {
+        process.chdir(homedir())
+      } catch {
+        // A service account may have no home folder.
+        process.chdir(dirname(process.execPath))
+      }
+    },
   })
   process.exit(code)
 }

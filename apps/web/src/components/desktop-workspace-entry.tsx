@@ -22,6 +22,7 @@ import type {
   WorkspacePlatformServices,
   UpdateChannelSetting,
 } from '@adea-ai/workspace-ui/platform'
+import { notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import { devPullStatus } from '../lib/dev-pull'
 import { showChatConversation } from '../lib/dev-chat-open'
@@ -32,6 +33,7 @@ import {
   currentDesktopWindow,
   invoke,
   listen,
+  listenFileChooserBusy,
   openExternalUrl,
   pickDesktopFolder,
 } from '../lib/desktop-bridge'
@@ -499,12 +501,14 @@ export function DesktopWorkspaceEntry(props: {
     let unlistenSettings: (() => void) | undefined
     let unlistenRefused: (() => void) | undefined
     let unlistenPromptLink: (() => void) | undefined
+    let unlistenFileChooser: (() => void) | undefined
     const cleanup = () => {
       disposed = true
       stopWatchingLocalActivity()
       unlisten?.()
       unlistenSettings?.()
       unlistenPromptLink?.()
+      unlistenFileChooser?.()
       unlistenRefused?.()
       signInWait.settle()
     }
@@ -611,6 +615,13 @@ export function DesktopWorkspaceEntry(props: {
       unlistenPromptLink = dispose
       takePromptLink()
     })
+
+    void listenFileChooserBusy((words) => notifyWarning(words, { key: 'file-chooser-busy' })).then(
+      (dispose) => {
+        if (disposed) return dispose()
+        unlistenFileChooser = dispose
+      }
+    )
 
     void listen('desktop-auth-callback-ready', () => void receiveCallback()).then((dispose) => {
       if (disposed) return dispose()
@@ -1098,13 +1109,21 @@ function DesktopWorkspace(props: {
   // The chat model is Dev's alone: it loads with the session chat (once the workspace is idle, or
   // when Dev first shows a chat), not with the workspace.
   const [chatModelWanted, setChatModelWanted] = createSignal(false)
+  const chatDrafts = new AbortController()
+  onCleanup(() => chatDrafts.abort())
   const [chatModelHost] = createAsyncResource(chatModelWanted, () =>
     import('../lib/desktop-chat-host').then(({ createDesktopChatModelHost }) =>
       createDesktopChatModelHost(devRuntime, {
         // One unsent draft per session across the main window and its pop-outs (adea#404).
         ...(typeof window === 'undefined'
           ? {}
-          : { draftSync: { storage: window.localStorage, events: window } }),
+          : {
+              draftSync: {
+                storage: window.localStorage,
+                events: window,
+                signal: chatDrafts.signal,
+              },
+            }),
         initialModel: async () => {
           if (!props.hostedWorkspaceReachable) return { kind: 'harness_default' }
           const { readDirectLaunchModel } =

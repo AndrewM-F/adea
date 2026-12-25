@@ -14,6 +14,7 @@
 // this contract — updating a branch with a merge commit, requesting changes
 // as a review verdict, or team reviewers — is refused with a typed
 // `unsupported_capability`, and the app hides those actions.
+import { CappedMap, ExpiringMap, PROVIDER_CACHE_MAX } from '../bounded-map'
 import { randomUUID } from 'node:crypto'
 
 import type {
@@ -142,8 +143,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         : CACHE_TTL_MS
   }
   const trustedHosts = [...new Set([...(input.trustedHosts ?? []), DEFAULT_HOST])]
-  const plans = new Map<string, Plan>()
-  const cache = new Map<string, { value: unknown; at: number }>()
+  const plans = new ExpiringMap<Plan>(now)
+  const cache = new CappedMap<{ value: unknown; at: number }>(PROVIDER_CACHE_MAX)
   const inFlight = new Map<string, Promise<unknown>>()
   const rateLimitedUntil = new Map<string, number>()
   const hostLanes = new Map<string, { active: number; queue: Array<() => void> }>()
