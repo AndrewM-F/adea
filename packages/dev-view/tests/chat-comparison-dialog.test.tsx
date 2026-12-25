@@ -327,6 +327,12 @@ test('the table follows candidates on their way without Refresh', async () => {
     button('Open')!.click()
     await flush(20)
     expect(firstRow()).toContain('Starting')
+    const stop = host.ownerDocument.querySelector<HTMLElement>('[data-comparison-stop="0"]')!
+    stop.focus()
+    // Longer than the time between two reads: the button under the finger stays.
+    for (let tick = 0; tick < 40; tick += 1) await pause(100)
+    expect(stop.isConnected).toBe(true)
+    expect(document.activeElement === stop).toBe(true)
     state = 'awaiting_input'
     for (let tick = 0; tick < 50 && !firstRow().includes('Finished'); tick += 1) await pause(100)
     expect(firstRow()).toContain('Finished')

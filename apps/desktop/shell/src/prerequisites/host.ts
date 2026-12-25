@@ -39,10 +39,11 @@ export function parseOsRelease(text: string): LinuxRelease | undefined {
   }
 }
 
-/** Darwin 20 is macOS 11; each Darwin major after it is one macOS major. */
+/** Darwin 20 to 24 are macOS 11 to 15. Apple then named macOS by year: Darwin 25 is macOS 26. */
 export function macosMajorFromKernel(release: string): number | undefined {
   const major = Number.parseInt(release.split('.')[0] ?? '', 10)
-  return Number.isFinite(major) && major >= 20 ? major - 9 : undefined
+  if (!Number.isFinite(major) || major < 20) return undefined
+  return major >= 25 ? major + 1 : major - 9
 }
 
 /** `10.0.22631` → 22631. */

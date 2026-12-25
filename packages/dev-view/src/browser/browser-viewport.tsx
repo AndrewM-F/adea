@@ -13,9 +13,10 @@ import { Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } 
 import { type JSX } from '@solidjs/web'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import type { DevStreamTransport } from '../platform'
 import { createFrameDecoder } from './browser-frame-decoder'
-import { createInputCoalescer, type PaneInputEvent } from './browser-input-coalescer'
+import { createInputCoalescer, pasteParts, type PaneInputEvent } from './browser-input-coalescer'
 import { createLatencyTracker, type StreamStats } from './browser-latency'
 import { BrowserPagePopup, pagePopupFrom, type PagePopup } from './browser-page-popup'
 import { createScrollPredictor, type ScrollOffset } from './browser-scroll-prediction'
@@ -206,6 +207,8 @@ export function BrowserViewport(props: {
   onStats?: (stats: StreamStats) => void
   /** The page moved to another address on its own (a link, a form, script, history). */
   onLocation?: (url: string) => void
+  /** The lane was closed, is gone, or moved to another generation than the one given here. */
+  onLaneMoved?: () => void
   /** The page started a download, which the lane refused. */
   onDownload?: () => void
   /**
@@ -305,12 +308,15 @@ export function BrowserViewport(props: {
   // ── Clipboard ────────────────────────────────────────────────────────────────
   let nextCopyId = 1
   const copies = new Map<number, (text: string) => void>()
+  /** The parts of a long copy received so far. */
+  const copyParts = new Map<number, string>()
   /** Asks the lane for its selection and puts it on the clipboard when it answers. */
   const copyFromPage = (cut: boolean) => {
     const id = nextCopyId++
     const text = new Promise<string>((resolve) => {
       copies.set(id, resolve)
       setTimeout(() => {
+        copyParts.delete(id)
         if (copies.delete(id)) resolve('')
       }, 2000)
     })
@@ -333,7 +339,9 @@ export function BrowserViewport(props: {
   }
   let pastePending: ReturnType<typeof setTimeout> | undefined
   const pasteText = (text: string) => {
-    if (text) push({ t: 'text', text: text.slice(0, 4096) })
+    const { parts, cut } = pasteParts(text)
+    for (const part of parts) push({ t: 'text', text: part })
+    if (cut) toast.error('The text is too long to paste here. Only its start was pasted.')
   }
 
   const onControl = (message: ViewportControl) => {
@@ -352,8 +360,16 @@ export function BrowserViewport(props: {
       case 'clipboard': {
         const resolve = typeof message.id === 'number' ? copies.get(message.id) : undefined
         if (!resolve) return
-        copies.delete(message.id as number)
-        resolve(typeof message.text === 'string' ? message.text : '')
+        const id = message.id as number
+        const text =
+          (copyParts.get(id) ?? '') + (typeof message.text === 'string' ? message.text : '')
+        if (message.more === true) {
+          copyParts.set(id, text)
+          return
+        }
+        copies.delete(id)
+        copyParts.delete(id)
+        resolve(text)
         return
       }
       case 'location':
@@ -402,6 +418,7 @@ export function BrowserViewport(props: {
           setState(next)
         },
         onControl,
+        onLaneMoved: () => props.onLaneMoved?.(),
         draw: async (frame) => {
           if (disposed || !canvas) return false
           let bitmap = await decoder.decode(frame.bytes)

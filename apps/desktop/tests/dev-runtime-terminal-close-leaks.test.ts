@@ -32,6 +32,7 @@ import {
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDevRuntimeHost } from '../shell/src/dev-runtime'
+import { controlGrantsPath, createControlGrantStore } from '../shell/src/pi-device/control-grants'
 import { channelExecutor, commandFor, okValue } from './fixtures/dev-runtime-commands'
 import type { CoreHost } from '../shell/src/herdr-core'
 import {
@@ -361,6 +362,36 @@ describe('Closing a pane or tab ends what runs in it', () => {
       const fresh = (answer.body as { value: { id: string } }).value.id
       expect(fresh).not.toBe(closed.terminalId)
       expect(processAlive(await livePid(app, fresh))).toBe(true)
+    } finally {
+      await app.dispose()
+    }
+  })
+
+  test('a paired machine counts only sessions with something running as activity', async () => {
+    const app = await boot({ serve: true })
+    try {
+      createControlGrantStore({ path: controlGrantsPath(join(app.dataDir, 'serve')) }).grant({
+        peerId: 'key:paired',
+        peerLabel: 'Paired test',
+        workspaceId: SCOPE.workspaceId,
+        access: 'full',
+        direction: 'it-controls-this',
+        via: 'direct',
+      })
+      const project = await addProject(app, 'placement')
+      execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/adea-ai/adea.git'], {
+        cwd: project.folder,
+      })
+      const running = await newSession(app, project.projectId, project.primary)
+      await newSession(app, project.projectId, project.primary)
+      await newSession(app, project.projectId, project.primary)
+      await openShell(app, running, project.primary)
+      expect(
+        await app.host.directPeerDev!(
+          { v: 1, operation: 'peer.placement.inspect', body: { worktreeId: project.primary.id } },
+          { peerId: 'key:paired', peerLabel: 'Paired test', access: 'full' }
+        )
+      ).toMatchObject({ status: 200, body: { activity: { active: 1, preparing: 0 } } })
     } finally {
       await app.dispose()
     }

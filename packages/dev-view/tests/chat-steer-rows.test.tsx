@@ -7,8 +7,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { flush } = await import('solid-js')
-const { ChatSteers } = await import('../src/chat/chat-steer')
+const { createSignal, flush } = await import('solid-js')
+const { ChatSteers, createSteerBinding } = await import('../src/chat/chat-steer')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -36,8 +36,13 @@ test('lost, unknown and offered corrections each say so, and only known words ca
   const dispose = render(
     () => (
       <ChatSteers
-        binding={{ view: () => ({ rows, pending: false }) } as never}
-        sendNextTurn={(text) => void sent.push(text)}
+        binding={
+          {
+            view: () => ({ rows, pending: false }),
+            offersNextTurn: (row: { nextTurnOffered: boolean }) => row.nextTurnOffered,
+            sendNextTurn: (row: { text: string }) => void sent.push(row.text),
+          } as never
+        }
       />
     ),
     host
@@ -56,4 +61,98 @@ test('lost, unknown and offered corrections each say so, and only known words ca
   buttons[0]!.click()
   expect(sent).toEqual(['skip e2e'])
   dispose()
+})
+
+const snapshot = {
+  runtimeSessionId: 'session-1',
+  generation: 1,
+  capability: { mode: 'unsupported', reason: 'turn_not_running' },
+  commands: [
+    {
+      commandId: 'offered-1',
+      sequence: 0,
+      mode: 'immediate',
+      text: 'skip e2e',
+      state: 'failed',
+      failure: 'turn_ended',
+      nextTurnOffered: true,
+    },
+  ],
+}
+
+test('an offered correction is sent as the next message once, and offered again if that failed', async () => {
+  const sent: string[] = []
+  let refuse = true
+  let settle: (() => void) | undefined
+  const mount = () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => {
+      const binding = createSteerBinding({
+        port: { read: async () => snapshot, send: async () => snapshot } as never,
+        identity: { runtimeSessionId: 'session-1', generation: 1 },
+        sendNextTurn: async (text) => {
+          sent.push(text)
+          await new Promise<void>((resolve) => (settle = resolve))
+          if (refuse) throw new Error('The agent is not connected.')
+        },
+      })
+      return <ChatSteers binding={binding} />
+    }, host)
+    const drawn = async () => {
+      for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+      flush()
+      return host.querySelector('button')
+    }
+    return { drawn, dispose }
+  }
+  const first = mount()
+  const offer = await first.drawn()
+  expect(offer?.textContent).toBe('Send as next message')
+  offer!.click()
+  offer!.click()
+  // Not offered while it is on its way, and a double press sends it once.
+  expect(await first.drawn()).toBeNull()
+  expect(sent).toEqual(['skip e2e'])
+  settle?.()
+  const again = await first.drawn()
+  expect(again).not.toBeNull()
+  refuse = false
+  again!.click()
+  await first.drawn()
+  settle?.()
+  expect(await first.drawn()).toBeNull()
+  expect(sent).toEqual(['skip e2e', 'skip e2e'])
+  first.dispose()
+  // The host still offers it when the session is shown again; it was sent.
+  const second = mount()
+  expect(await second.drawn()).toBeNull()
+  second.dispose()
+})
+
+const offered = (pending: boolean) => ({
+  rows: [{ commandId: 'c', text: 'skip e2e', state: 'failed', nextTurnOffered: true }],
+  pending,
+})
+
+test('Send as next message keeps the focus while the corrections are read again', () => {
+  const [view, setView] = createSignal(offered(false))
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => <ChatSteers binding={{ view, offersNextTurn: () => true } as never} />,
+    host
+  )
+  try {
+    flush()
+    const send = host.querySelector('button')!
+    send.focus()
+    setView(offered(true))
+    flush()
+    expect(host.querySelector('button') === send).toBe(true)
+    expect(document.activeElement === send).toBe(true)
+  } finally {
+    dispose()
+    host.remove()
+  }
 })

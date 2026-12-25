@@ -704,24 +704,24 @@ function ComparisonView(props: {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  <For each={items()}>
+                  <For each={items()} keyed={(item) => item.candidate.index}>
                     {(item) => (
-                      <TableRow data-comparison-row={item.candidate.index}>
+                      <TableRow data-comparison-row={item().candidate.index}>
                         <TableCell>
                           <div class="flex min-w-48 max-w-64 flex-col">
                             <div class="flex items-center gap-2">
                               <Text variant="label" class="min-w-0">
-                                <span class="block truncate" title={item.candidate.agent.harness}>
-                                  {item.candidate.agent.harness}
+                                <span class="block truncate" title={item().candidate.agent.harness}>
+                                  {item().candidate.agent.harness}
                                 </span>
                               </Text>
-                              <Show when={current().preferredIndex === item.candidate.index}>
+                              <Show when={current().preferredIndex === item().candidate.index}>
                                 <Badge variant="success">Preferred</Badge>
                               </Show>
                             </div>
                             <Text variant="caption" tone="muted">
-                              <span class="block truncate" title={item.model}>
-                                {item.model ?? 'Harness default'}
+                              <span class="block truncate" title={item().model}>
+                                {item().model ?? 'Harness default'}
                               </span>
                             </Text>
                           </div>
@@ -729,11 +729,13 @@ function ComparisonView(props: {
                         <TableCell>
                           <div class="flex flex-col gap-1">
                             <StatusChip
-                              tone={STATUS_TONES[item.status]}
-                              label={item.statusLabel}
-                              data-comparison-status={item.status}
+                              tone={STATUS_TONES[item().status]}
+                              label={item().statusLabel}
+                              data-comparison-status={item().status}
                             />
-                            <Show when={candidateFailureLabel(item.candidate) ?? item.readError}>
+                            <Show
+                              when={candidateFailureLabel(item().candidate) ?? item().readError}
+                            >
                               {(reason) => (
                                 <Text variant="caption" tone="muted">
                                   {reason()}
@@ -742,28 +744,28 @@ function ComparisonView(props: {
                             </Show>
                           </div>
                         </TableCell>
-                        <TableCell>{elapsed(item.elapsedMs)}</TableCell>
-                        <TableCell>{tokens(item)}</TableCell>
-                        <TableCell>{cost(item)}</TableCell>
+                        <TableCell>{elapsed(item().elapsedMs)}</TableCell>
+                        <TableCell>{tokens(item())}</TableCell>
+                        <TableCell>{cost(item())}</TableCell>
                         <TableCell>
                           <div class="flex min-w-48 max-w-64 flex-col wrap-anywhere">
-                            <Text variant="caption">{diff(item)}</Text>
-                            <Show when={item.changedPaths?.length}>
+                            <Text variant="caption">{diff(item())}</Text>
+                            <Show when={item().changedPaths?.length}>
                               <Text variant="caption" tone="muted">
-                                <span class="block truncate" title={changedPaths(item)}>
-                                  {changedPaths(item)}
+                                <span class="block truncate" title={changedPaths(item())}>
+                                  {changedPaths(item())}
                                 </span>
                               </Text>
                             </Show>
                           </div>
                         </TableCell>
-                        <TableCell>{tests(item)}</TableCell>
+                        <TableCell>{tests(item())}</TableCell>
                         <TableCell>
                           <div class="flex flex-wrap gap-1">
                             <Show
                               when={
-                                item.candidate.cleanedAt === undefined
-                                  ? item.candidate.runtimeSessionId
+                                item().candidate.cleanedAt === undefined
+                                  ? item().candidate.runtimeSessionId
                                   : undefined
                               }
                             >
@@ -774,7 +776,7 @@ function ComparisonView(props: {
                                   size="sm"
                                   disabled={pending() !== undefined}
                                   onClick={() =>
-                                    void act(`open:${item.candidate.index}`, async () =>
+                                    void act(`open:${item().candidate.index}`, async () =>
                                       props.onOpen(await props.model.attach(id()))
                                     )
                                   }
@@ -785,24 +787,24 @@ function ComparisonView(props: {
                             </Show>
                             <Show
                               when={
-                                item.status === 'working' ||
-                                item.status === 'starting' ||
-                                item.status === 'needs_input' ||
-                                item.status === 'idle'
+                                item().status === 'working' ||
+                                item().status === 'starting' ||
+                                item().status === 'needs_input' ||
+                                item().status === 'idle'
                               }
                             >
                               <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                data-comparison-stop={item.candidate.index}
+                                data-comparison-stop={item().candidate.index}
                                 disabled={pending() !== undefined}
                                 onClick={() =>
-                                  void act(`stop:${item.candidate.index}`, () =>
+                                  void act(`stop:${item().candidate.index}`, () =>
                                     stopCandidate(
                                       { model: props.model, runtime: props.runtime },
                                       current(),
-                                      item.candidate
+                                      item().candidate
                                     )
                                   )
                                 }
@@ -812,45 +814,45 @@ function ComparisonView(props: {
                             </Show>
                             <Show
                               when={
-                                item.candidate.state === 'launched' &&
-                                item.candidate.cleanedAt === undefined
+                                item().candidate.state === 'launched' &&
+                                item().candidate.cleanedAt === undefined
                               }
                             >
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                data-comparison-prefer={item.candidate.index}
+                                data-comparison-prefer={item().candidate.index}
                                 onClick={() =>
                                   preferCandidate(
                                     props.journal,
                                     current(),
-                                    current().preferredIndex === item.candidate.index
+                                    current().preferredIndex === item().candidate.index
                                       ? undefined
-                                      : item.candidate.index
+                                      : item().candidate.index
                                   )
                                 }
                               >
-                                {current().preferredIndex === item.candidate.index
+                                {current().preferredIndex === item().candidate.index
                                   ? 'Unprefer'
                                   : 'Prefer'}
                               </Button>
                             </Show>
                             <Show
                               when={
-                                item.candidate.worktreeId &&
-                                item.candidate.cleanedAt === undefined &&
-                                current().preferredIndex !== item.candidate.index
+                                item().candidate.worktreeId &&
+                                item().candidate.cleanedAt === undefined &&
+                                current().preferredIndex !== item().candidate.index
                               }
                             >
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
-                                data-comparison-cleanup={item.candidate.index}
+                                data-comparison-cleanup={item().candidate.index}
                                 disabled={pending() !== undefined}
                                 onClick={() => {
-                                  setCleanup(item.candidate.index)
+                                  setCleanup(item().candidate.index)
                                   setDiscard(false)
                                 }}
                               >

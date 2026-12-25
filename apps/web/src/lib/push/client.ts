@@ -81,6 +81,8 @@ const readStatus = (deviceId?: string) =>
     { method: 'GET', priority: 'high' }
   )
 
+const timeZoneHere = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
 const signedInOf = (record: PushDeviceRecord): SignedIn => ({
   owner: record.owner,
   sessionId: record.sessionId ?? '',
@@ -91,13 +93,14 @@ async function sendRegistration(
   address: Address,
   extra: Readonly<{ deviceId?: string; preferences?: PushPreferences }>
 ): Promise<PushDeviceView> {
+  const timeZone = timeZoneHere()
   const { device } = await remoteClient().relayJson<{ device: PushDeviceView }>(path('/devices'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       ...address,
       ...extra,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone,
     }),
   })
   const record: PushDeviceRecord = {
@@ -106,6 +109,8 @@ async function sendRegistration(
     deviceId: device.id,
     address: address.address,
     registeredAt: Date.now(),
+    timeZone,
+    preferences: device.preferences,
   }
   await writePushDeviceRecord(record)
   return device
@@ -146,11 +151,8 @@ export type PushState =
   | Readonly<{ state: 'off' }>
   | Readonly<{ state: 'on'; device: PushDeviceView }>
 
-async function blocked(support: PushSupport): Promise<boolean> {
-  return support === 'native'
-    ? (await native.permission()) === 'denied'
-    : Notification.permission === 'denied'
-}
+const permissionHere = async (support: PushSupport) =>
+  support === 'native' ? native.permission() : Notification.permission
 
 const platformHere = (support: PushSupport): PushPlatform =>
   support !== 'native' ? 'web' : /\bAndroid\b/.test(navigator.userAgent) ? 'android' : 'ios'
@@ -164,8 +166,12 @@ export async function readPushState(): Promise<PushState> {
   const status = await readStatus(record?.deviceId)
   if (!status.platforms.includes(platformHere(support)))
     return { state: 'unavailable', reason: 'unsupported' }
-  if (await blocked(support)) return { state: 'blocked' }
-  return status.device ? { state: 'on', device: status.device } : { state: 'off' }
+  const permission = await permissionHere(support)
+  if (permission === 'denied') return { state: 'blocked' }
+  // Without the permission nothing shows, whatever the server would still send.
+  return status.device && permission === 'granted'
+    ? { state: 'on', device: status.device }
+    : { state: 'off' }
 }
 
 /** Turns notifications on. Call it from a tap: that is when browsers and phones may ask. */
@@ -223,7 +229,7 @@ export async function forgetPushDevice(): Promise<void> {
 
 /**
  * Keeps an already registered device reachable: sends its address again when the browser or phone
- * replaced it, or now and then. It never asks for permission, and never turns on by itself: another
+ * replaced it, its time zone changed, or now and then. It never asks for permission, and never turns on by itself: another
  * person signing in here starts without notifications.
  */
 export async function renewPushDevice(signedIn: SignedIn): Promise<void> {
@@ -252,10 +258,14 @@ export async function renewPushDevice(signedIn: SignedIn): Promise<void> {
   if (
     address.address === record.address &&
     record.sessionId === signedIn.sessionId &&
+    record.timeZone === timeZoneHere() &&
     Date.now() - record.registeredAt < RENEW_MS
   )
     return
-  await sendRegistration(signedIn, address, { deviceId: record.deviceId })
+  await sendRegistration(signedIn, address, {
+    deviceId: record.deviceId,
+    ...(record.preferences ? { preferences: record.preferences } : {}),
+  })
 }
 
 /** The phone gave this app another address while it was open. */

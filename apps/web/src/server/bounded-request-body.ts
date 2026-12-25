@@ -102,6 +102,23 @@ export function readBoundedRequestBytes(
   return runEffectPromise(readBoundedRequestBytesEffect(request, limit))
 }
 
+function holdsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\0')
+  if (typeof value !== 'object' || value === null) return false
+  return Object.entries(value).some(([key, held]) => holdsNul(key) || holdsNul(held))
+}
+
+/**
+ * JSON whose strings PostgreSQL can hold. It has no way to store a NUL character, so one that got
+ * past here would fail the query and answer as an outage. Throws like `JSON.parse`.
+ */
+export function parseStorableJson(text: string): unknown {
+  const value: unknown = JSON.parse(text)
+  // Only the escape can spell it (a raw one is not JSON), so other bodies are not walked.
+  if (text.includes('\\u0000') && holdsNul(value)) throw new SyntaxError('NUL in a JSON string')
+  return value
+}
+
 /** Ordinary JSON commands are bounded to one MiB unless their route names a different limit. */
 export const DEFAULT_JSON_BODY_LIMIT = 1024 * 1024
 
@@ -126,7 +143,7 @@ export function readBoundedJsonEffect(
       awaitCancellation: false,
     })
     const value = yield* Effect.try({
-      try: () => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown,
+      try: () => parseStorableJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
       catch: () => new RequestBodyError('invalid'),
     })
     return { ok: true, value } as const

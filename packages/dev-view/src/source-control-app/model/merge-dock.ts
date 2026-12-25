@@ -20,6 +20,7 @@ import {
   checksFailing,
   checksPassing,
   hasConflicts,
+  heldByHost,
   isBehind,
   reviewFacet,
   sameLogin,
@@ -149,7 +150,7 @@ function mergeControl(
   conflicts: boolean,
   behind: boolean
 ): MergeControl {
-  const noun = termsOf(pr.id).noun
+  const { noun } = termsOf(pr.id)
   const verb = method ? mergeVerb[method] : 'Merge'
   if (pr.state === 'merged')
     return { kind: 'disabled', label: 'Merged', helper: `This ${noun} is merged.` }
@@ -177,19 +178,26 @@ function mergeControl(
     return { kind: 'disabled', label: verb, helper: 'A reviewer requested changes.' }
   if (checksFailing(pr.checks))
     return { kind: 'disabled', label: verb, helper: 'Fix the failing checks first.' }
-  const ready = approvalsMet(pr) && checksPassing(pr.checks) && !behind
-  if (ready) return { kind: 'merge_now', label: verb, helper: 'Every requirement is met.' }
+  const green = approvalsMet(pr) && checksPassing(pr.checks) && !behind
+  const held = green && heldByHost(pr)
+  if (green && !held) return { kind: 'merge_now', label: verb, helper: 'Every requirement is met.' }
   if (capabilities.autoMerge && pr.autoMergeAllowed)
     return {
       kind: 'merge_when_ready',
       label: `${verb} when ready`,
       helper: behind
         ? 'Update the branch to merge.'
-        : 'Merges on its own once approvals and checks are in.',
+        : held
+          ? 'Merges on its own once every requirement is met.'
+          : 'Merges on its own once approvals and checks are in.',
     }
   return {
     kind: 'disabled',
     label: verb,
-    helper: behind ? 'Update the branch with its base first.' : 'Waiting on approvals or checks.',
+    helper: behind
+      ? 'Update the branch with its base first.'
+      : held
+        ? 'GitLab is waiting on another requirement.'
+        : 'Waiting on approvals or checks.',
   }
 }

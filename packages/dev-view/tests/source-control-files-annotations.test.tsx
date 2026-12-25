@@ -56,6 +56,8 @@ const storage = {
   saveViewed: () => {},
   loadDraft: () => undefined,
   saveDraft: () => {},
+  loadComment: () => '',
+  saveComment: () => {},
 }
 
 function thread(id: string, path: string, line: number) {
@@ -208,4 +210,292 @@ test('the keyboard keeps its place through a review comment, and changed lines s
   expect(document.activeElement?.tagName).toBe('ARTICLE')
   dispose()
   host.remove()
+})
+
+const comment = (id: string) => ({ id, path: 'src/a.ts', line: 2, side: 'right', body: id })
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (candidate) =>
+      candidate.getAttribute('aria-label') === label ||
+      candidate.textContent?.trim().startsWith(label)
+  )
+const field = () =>
+  document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Review comment on src/a.ts line 3"]'
+  )
+
+test('a comment added while a review is being submitted stays in the next review', async () => {
+  // Regression: the finished submit emptied the whole draft, with whatever was added meanwhile.
+  let saved: { body: string; comments: { body: string }[] } | undefined
+  const submitted: string[][] = []
+  const answer = Promise.withResolvers<object>()
+  let done = false
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <FilesChanged
+        pr={pr as never}
+        files={[
+          {
+            path: 'src/a.ts',
+            status: 'modified',
+            additions: 2,
+            deletions: 0,
+            patch: '@@ -1,1 +1,3 @@\n context\n+added one\n+added two',
+          } as never,
+        ]}
+        loading={false}
+        threads={[]}
+        client={
+          {
+            submitReview: (
+              _id: string,
+              _head: string,
+              _verdict: string,
+              _body: string,
+              comments: { body: string }[]
+            ) => {
+              submitted.push(comments.map((entry) => entry.body))
+              return answer.promise
+            },
+          } as never
+        }
+        storage={
+          {
+            ...storage,
+            loadDraft: () => ({
+              headSha: 'head-1',
+              body: 'Summary',
+              verdict: 'comment',
+              comments: [comment('first')],
+            }),
+            saveDraft: (_id: string, draft: typeof saved) => (saved = draft),
+          } as never
+        }
+        viewer="sam"
+        canRequestChanges
+        now={0}
+        layout="unified"
+        actions={{ notify: () => {} } as never}
+        onLayout={() => {}}
+        onThread={() => {}}
+        onSubmitted={() => (done = true)}
+      />
+    ),
+    host
+  )
+  await until(() => button('Review changes') !== undefined, 'the review button')
+  button('Review changes')!.click()
+  await until(() => button('Submit review') !== undefined, 'the review form')
+  button('Submit review')!.click()
+  await until(() => submitted.length === 1, 'the submit')
+  expect(submitted).toEqual([['first']])
+
+  button('Comment on src/a.ts line 3')!.click()
+  await until(() => field() !== null, 'the review comment composer')
+  field()!.value = 'second'
+  field()!.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => button('Add to review')?.disabled === false, 'the add button')
+  button('Add to review')!.click()
+  await until(() => saved?.comments.length === 2, 'the saved comment')
+
+  answer.resolve({})
+  await until(() => done, 'the finished submit')
+  expect(saved!.body).toBe('')
+  expect(saved!.comments.map((entry) => entry.body)).toEqual(['second'])
+
+  dispose()
+  host.remove()
+})
+
+const changedFile = (path: string) =>
+  ({
+    path,
+    status: 'modified',
+    additions: 2,
+    deletions: 0,
+    patch: '@@ -1,1 +1,3 @@\n context\n+added one\n+added two',
+  }) as never
+
+test('the file list scrolls to its own file when another path looks alike', async () => {
+  // Regression: `src/a-b.ts` and `src/a/b.ts` shared one anchor, so the second opened the first.
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <FilesChanged
+        pr={pr as never}
+        files={[changedFile('src/a-b.ts'), changedFile('src/a/b.ts')]}
+        threads={[]}
+        viewer="sam"
+        layout="unified"
+        loading={false}
+        client={{} as never}
+        capabilities={{ inlineComments: true } as never}
+        storage={storage as never}
+        actions={{ notify: () => 0 } as never}
+        now={Date.parse(NOW)}
+        onLayout={() => {}}
+        onItem={() => {}}
+      />
+    ),
+    host
+  )
+  await until(() => button('src/a/b.ts'), 'the file list')
+  const scrolled: (string | null)[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this.getAttribute('aria-label'))
+  }
+  try {
+    button('src/a/b.ts')!.click()
+  } finally {
+    Element.prototype.scrollIntoView = original
+  }
+  expect(scrolled).toEqual(['src/a/b.ts'])
+  dispose()
+  host.remove()
+})
+
+/** The Files tab on its own, with a review draft and viewed files already saved. */
+function showFiles(options: {
+  id: string
+  paths: readonly string[]
+  draft?: object
+  viewed?: readonly string[]
+  client?: object
+}) {
+  const saved: { headSha: string; comments: { id: string; path: string }[] }[] = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <FilesChanged
+        pr={{ ...pr, id: options.id, headSha: 'head-2' } as never}
+        files={options.paths.map(changedFile)}
+        loading={false}
+        threads={[]}
+        client={(options.client ?? {}) as never}
+        storage={
+          {
+            ...storage,
+            loadDraft: () => options.draft,
+            loadViewed: () => new Set(options.viewed ?? []),
+            saveDraft: (_id: string, draft: (typeof saved)[number]) => saved.push(draft),
+          } as never
+        }
+        viewer="sam"
+        canRequestChanges
+        now={0}
+        layout="unified"
+        actions={{ notify: () => {} } as never}
+        onLayout={() => {}}
+        onThread={() => {}}
+        onSubmitted={() => {}}
+      />
+    ),
+    host
+  )
+  const labelled = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const close = () => {
+    dispose()
+    host.remove()
+  }
+  return { host, saved, button: labelled, close }
+}
+
+const form = () => document.querySelector('[aria-label="Finish your review"]')
+async function addComment(files: ReturnType<typeof showFiles>, body: string) {
+  const line = () => files.button('Comment on src/a.ts line 2')
+  await until(() => line() !== null, 'the line 2 button')
+  line()!.click()
+  const typing = () => files.host.querySelector('textarea')
+  await until(() => typing() !== null, 'the composer')
+  typing()!.value = body
+  typing()!.dispatchEvent(new Event('input', { bubbles: true }))
+  const add = () =>
+    [...files.host.querySelectorAll('button')].find((item) =>
+      item.textContent!.includes('Add to review')
+    )!
+  await until(() => !add().disabled, 'the add button')
+  add().click()
+}
+
+const pendingComment = (id: string, path: string, line: number) => ({
+  id,
+  path,
+  line,
+  side: 'right',
+  body: `note ${id}`,
+})
+
+// A review holding a comment on a line that a push removed is refused whole, and the comment was
+// shown nowhere, so the review could be neither sent nor repaired.
+test('a pending comment whose line is gone can be found and removed', async () => {
+  const files = showFiles({
+    id: 'gh:acme/widgets#9',
+    paths: ['src/a.ts'],
+    draft: {
+      headSha: 'head-1',
+      body: '',
+      verdict: 'comment',
+      comments: [
+        pendingComment('kept', 'src/a.ts', 3),
+        pendingComment('lost-line', 'src/a.ts', 90),
+        pendingComment('lost-file', 'src/deleted.ts', 1),
+      ],
+    },
+  })
+  await until(() => files.host.textContent!.includes('note kept'), 'the pending comment in place')
+  const review = [...files.host.querySelectorAll('button')].find((item) =>
+    item.textContent!.includes('Review changes')
+  )!
+  review.click()
+  await until(() => form() !== null, 'the review form')
+  await until(() => form()!.textContent!.includes('note lost-line'), 'the lost comments')
+  expect(form()!.textContent).toContain('a.ts:90 is gone')
+  expect(form()!.textContent).toContain('deleted.ts:1 is gone')
+  expect(form()!.textContent).not.toContain('note kept')
+
+  form()!.querySelector<HTMLButtonElement>('button[aria-label^="Remove pending comment"]')!.click()
+  await until(() => !form()!.textContent!.includes('note lost-line'), 'the comment to go')
+  expect(files.saved.at(-1)!.comments.map((entry) => entry.id)).toEqual(['kept', 'lost-file'])
+  files.close()
+})
+
+// Adding a comment stamped the whole draft with the new head, which hid "Branch moved" while the
+// older comments still pointed at lines of the old one.
+test('adding a comment keeps the head the older pending comments were written on', async () => {
+  const files = showFiles({
+    id: 'gh:acme/widgets#10',
+    paths: ['src/a.ts'],
+    draft: {
+      headSha: 'head-1',
+      body: '',
+      verdict: 'comment',
+      comments: [pendingComment('old', 'src/a.ts', 3)],
+    },
+  })
+  await addComment(files, 'a second note')
+  await until(() => files.saved.length > 0, 'the saved draft')
+  expect(files.saved.at(-1)!.comments).toHaveLength(2)
+  expect(files.saved.at(-1)!.headSha).toBe('head-1')
+  files.close()
+})
+
+test('commenting on a file marked viewed opens the composer', async () => {
+  // Regression: a viewed file is folded, and its comment button then did nothing at all.
+  const files = showFiles({
+    id: 'gh:acme/widgets#12',
+    paths: ['src/a.ts'],
+    viewed: ['src/a.ts'],
+  })
+  await until(() => files.button('Comment on src/a.ts') !== null, 'the comment button')
+  await promisesSettled()
+  expect(files.button('Comment on src/a.ts line 2')).toBeNull()
+  files.button('Comment on src/a.ts')!.click()
+  await until(() => files.host.querySelector('textarea') !== null, 'the composer')
+  files.close()
 })

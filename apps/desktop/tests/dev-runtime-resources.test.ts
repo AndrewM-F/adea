@@ -15,7 +15,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { DevCommand, DevOperation, Scope } from '../../../packages/types/src/dev-runtime'
+import {
+  decodeDevReply,
+  type DevCommand,
+  type DevOperation,
+  type Scope,
+} from '../../../packages/types/src/dev-runtime'
 import type { SupervisionRecord } from '../shell/src/supervision/records'
 import type { SupervisionSnapshot } from '../shell/src/supervision/supervisor'
 import { registerResourcesRuntime } from '../shell/src/dev-runtime/resources/register'
@@ -38,6 +43,7 @@ import {
   createOfficialApiUsageAdapter,
   parseUsagePayload,
 } from '../shell/src/dev-runtime/usage/adapters'
+import { createHarnessUsageAdapter } from '../shell/src/dev-runtime/usage/on-device'
 import { createUsageService, MANUAL_REFRESH_FLOOR_MS } from '../shell/src/dev-runtime/usage/service'
 import { admitUsageEndpoint, isDeniedAddress } from '../shell/src/dev-runtime/usage/fetch-policy'
 
@@ -451,6 +457,37 @@ describe('safe stop plan/commit', () => {
     expect(supervision.stops).toHaveLength(1)
   })
 
+  test('a stop that worked leaves the next launch its own graceful first stop', async () => {
+    const exited = {
+      ok: true as const,
+      value: {
+        kind: 'exited' as const,
+        at: new Date(5_000).toISOString(),
+        componentId: 'comp-a',
+        generation: 1,
+        processRecordId: 'record-comp-a',
+        expected: true,
+        exitDetail: 'signalled; exit observed',
+      },
+    }
+    // The scripted engine keeps reporting the server as running: it was started again.
+    const { authority, supervision } = boot([exited, exited])
+    const resource = { kind: 'process', id: 'record-comp-a', generation: 1 }
+    for (let round = 0; round < 2; round += 1) {
+      const plan = (await authority.providers['dev.resources.stopPlan']!(
+        command(
+          'dev.resources.stopPlan',
+          { processRecordId: 'record-comp-a', expectedGeneration: 1, reason: 'stop' },
+          resource
+        )
+      )) as { id: string; digest: string }
+      await authority.providers['dev.resources.stopCommit']!(
+        command('dev.resources.stopCommit', { planId: plan.id, planDigest: plan.digest }, resource)
+      )
+    }
+    expect(supervision.stops.map((stop) => stop.opts?.escalate)).toEqual([false, false])
+  })
+
   test('a second plan after an unconfirmed stop escalates explicitly', async () => {
     const { authority, supervision } = boot([
       { ok: false, code: 'stop_unconfirmed', message: 'did not exit within the window' },
@@ -519,6 +556,21 @@ describe('metric history', () => {
     history.recordSample({ ownerId: 'p1', processRecordId: 'p1' }, { pid: 1, cpuSeconds: 4.0 })
     expect(history.list()).toHaveLength(2)
     expect(history.list().every((point) => point.confidence === 'measured')).toBe(true)
+  })
+
+  test('samples from two windows at almost the same time share one CPU reading', () => {
+    let clock = 1_000
+    const history = createMetricsHistory({ now: () => clock })
+    const read = (cpuSeconds: number, elapsed: number) => {
+      clock += elapsed
+      history.recordSample({ ownerId: 'p1', processRecordId: 'p1' }, { pid: 1, cpuSeconds })
+      return history.list().at(-1)?.cpuPercent
+    }
+    read(10, 0)
+    expect(read(11, 5_000)).toBeCloseTo(20)
+    // Linux `ps` counts whole seconds: the tick falls between the two reads.
+    expect(read(12, 20)).toBeCloseTo(20)
+    expect(read(13, 4_980)).toBeCloseTo(40)
   })
 
   test('a replacement launch starts a fresh CPU baseline even when the terminal record ID stays', () => {
@@ -981,6 +1033,31 @@ describe('usage adapters and cache', () => {
     expect(service.list('ccusage')).toEqual([])
   })
 
+  // They were sent with an empty provider: a row with no name in Agents & usage, and a reply that
+  // its own wire decoder refuses.
+  test('agent session rows name their provider and decode on the wire', async () => {
+    const authority = stubAuthority()
+    const usage = createUsageService({
+      adapters: [createHarnessUsageAdapter({ runs: { list: () => [] } })],
+    })
+    registerResourcesRuntime({ authority: authority as never, usage })
+    const request = command('dev.resources.usage', {})
+    const value = (await authority.providers['dev.resources.usage']!(request)) as {
+      items: { provider: string }[]
+    }
+    expect(value.items.map((row) => row.provider)).toEqual(['device:harness', 'device:harness'])
+    expect(() =>
+      decodeDevReply({
+        schemaVersion: 1,
+        operation: 'dev.resources.usage',
+        requestId: request.requestId,
+        ok: true,
+        value,
+        observedAt: new Date().toISOString(),
+      })
+    ).not.toThrow()
+  })
+
   test('fetch policy refuses non-HTTPS, unlisted hosts, and private DNS results', async () => {
     expect(
       admitUsageEndpoint('http://api.example.com/usage', { allowedHosts: ['api.example.com'] })
@@ -1009,6 +1086,11 @@ describe('usage adapters and cache', () => {
     ).toMatchObject({ ok: false, code: 'ssrf_blocked' })
     expect(isDeniedAddress('169.254.169.254')).toBe(true)
     expect(isDeniedAddress('8.8.8.8')).toBe(false)
+    // 169.254.169.254, 10.1.2.3 and 192.168.0.1 in the forms IPv6 also allows.
+    for (const address of ['::ffff:a9fe:a9fe', '0:0:0:0:0:ffff:0a01:0203', '::FFFF:192.168.0.1'])
+      expect(isDeniedAddress(address)).toBe(true)
+    expect(isDeniedAddress('::ffff:808:808')).toBe(false)
+    expect(isDeniedAddress('2606:4700::1111')).toBe(false)
   })
 })
 

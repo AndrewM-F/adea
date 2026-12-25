@@ -11,6 +11,7 @@ import {
   taskOverviewItem,
   type TaskOverviewStatus,
 } from '@adea-ai/workspace-ui/task-overview-model'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { TaskSummary } from '@adea-ai/types'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { HomeDevAttention, HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
@@ -30,6 +31,7 @@ export async function readHomeDev(
     /** Whether the caller stopped waiting: a read that has not started then never does. */
     cancelled?: () => boolean
     onSessions?: (snapshot: HomeDevSnapshot) => void
+    projectName?: (projectId: string) => string | undefined
   } = {}
 ): Promise<HomeDevSnapshot | undefined> {
   homeSources ??= import('@adea-ai/dev-view/home-sources')
@@ -158,6 +160,27 @@ export type HomeAgentMemoryProposal = Readonly<{
   }>
 }>
 
+/**
+ * What these Agents proposed to remember, one request each. An Agent whose read failed keeps what
+ * it last proposed (`shown`, asked once its read is back).
+ */
+export async function readAgentProposals(
+  client: Pick<AgentHqApiClient, 'listAgentMemory'>,
+  workspaceId: string,
+  agents: readonly Readonly<{ id: string; name: string }>[],
+  shown: () => readonly HomeAgentMemoryProposal[]
+): Promise<HomeAgentMemoryProposal[]> {
+  const found = await Promise.all(
+    agents.map(({ id: agentId, name: agentName }) =>
+      client.listAgentMemory(workspaceId, agentId).then(
+        (memory) => (memory.proposals ?? []).map((entry) => ({ agentId, agentName, entry })),
+        () => shown().filter((proposal) => proposal.agentId === agentId)
+      )
+    )
+  )
+  return found.flat()
+}
+
 /** Facts an Agent proposed to remember, waiting for the person's Save or Reject. */
 function agentMemoryProposalItems(proposals: readonly HomeAgentMemoryProposal[]): HomeApproval[] {
   return proposals.flatMap(({ agentId, agentName, entry }) =>
@@ -200,10 +223,24 @@ const TASK_TONES: Readonly<Record<TaskOverviewStatus, NonNullable<HomeRow['tone'
   resolved: 'neutral',
 }
 
+/** What this window's runner says about a task: a run that stopped waits for the person. */
+type TaskNote = (taskId: string) => NonNullable<Parameters<typeof taskOverviewItem>[1]>['note']
+
 /** Tasks: the open ones, worded and ordered as the Tasks list has them (task-overview-model). */
-export function openTaskRows(tasks: readonly TaskSummary[]): HomeRow[] {
+export function openTaskRows(
+  tasks: readonly TaskSummary[],
+  noteOf?: TaskNote,
+  /** The conversations whose lead turn waits on the person: their tasks do too. */
+  waiting: ReadonlySet<string> = new Set()
+): HomeRow[] {
   const { important } = groupTaskOverview(
-    tasks.map((task) => taskOverviewItem(task)),
+    tasks.map((task) => {
+      const note = noteOf?.(task.id)
+      return taskOverviewItem(task, {
+        ...(note ? { note } : {}),
+        ...(waiting.has(task.conversation.channelId ?? '') ? { turn: 'awaiting_input' } : {}),
+      })
+    }),
     DEFAULT_TASK_OVERVIEW_QUERY
   )
   return important.map(({ id, title, status }) => ({
@@ -316,6 +353,27 @@ export function limitUsage(
   return rows
 }
 
+/**
+ * A sessions read laid over what is shown. A source that could not be read is absent from it and
+ * keeps its last rows: one failed read does not empty Home or put the notifications' dot out.
+ * `attentionOnly` (Home closed) takes only Needs you; what Home showed last stays until it opens.
+ */
+export function mergeHomeDev(
+  shown: HomeDevSnapshot | undefined,
+  read: HomeDevSnapshot,
+  attentionOnly: boolean
+): HomeDevSnapshot {
+  if (!shown) return read
+  const rows = attentionOnly ? shown : read
+  return {
+    running: rows.running ?? shown.running,
+    recent: rows.recent ?? shown.recent,
+    attention: read.attention ?? shown.attention,
+    pullRequests: rows.pullRequests ?? shown.pullRequests,
+    targets: new Map([...shown.targets, ...read.targets]),
+  }
+}
+
 /** Everything Home shows, from the live sources; a missing source keeps its widget's empty state. */
 export function homeData(sources: {
   dev?: HomeDevSnapshot
@@ -324,6 +382,7 @@ export function homeData(sources: {
   /** What the person's own Agents proposed to remember about them (adea#440). */
   agentMemories?: readonly HomeAgentMemoryProposal[]
   tasks?: readonly TaskSummary[]
+  taskNote?: TaskNote
   lead?: readonly HomeLeadWait[]
   spend?: SpendAlertNotice
   /** The subscriptions' plan usage (desktop); undefined where the host cannot read it. */
@@ -335,6 +394,8 @@ export function homeData(sources: {
    * permission request answerable here stays until it is answered.
    */
   seen?: (runtimeSessionId: string) => boolean
+  /** The Needs you items answered here, off the list whatever a read under way still says. */
+  answered?: ReadonlySet<string>
 }): HomeData {
   const cap = spendCapUsage(sources.spend)
   const usage = [...limitUsage(sources.limits, sources.now), ...(cap ? [cap] : [])]
@@ -359,28 +420,36 @@ export function homeData(sources: {
       ...memoryProposalItems(sources.memories ?? []),
       ...agentMemoryProposalItems(sources.agentMemories ?? []),
       ...attention,
-    ],
+    ].filter((item) => sources.answered?.has(item.id) !== true),
     running: dev?.running,
     recent: dev?.recent,
     pullRequests: dev?.pullRequests?.state === 'connected' ? dev.pullRequests.rows : undefined,
     pullRequestsDisconnected: dev?.pullRequests?.state === 'disconnected',
     usage: usage.length > 0 ? usage : undefined,
-    tasks: sources.tasks ? openTaskRows(sources.tasks) : undefined,
+    tasks: sources.tasks
+      ? openTaskRows(
+          sources.tasks,
+          sources.taskNote,
+          new Set(sources.lead?.map((wait) => wait.channelId))
+        )
+      : undefined,
   }
 }
 
 /**
  * Stamps each Needs you item with when it started waiting: its own time when the source has one
  * (a relay request), otherwise when this window first saw it, kept in `firstSeen` across reads.
- * Items that are gone are forgotten, so one that comes back later counts from then.
+ * Items that are gone are forgotten, so one that comes back later counts from then; one that is
+ * off the list because it was `answered` keeps its time, for when the answer fails.
  */
 export function stampNeedsYou(
   items: readonly HomeApproval[],
   firstSeen: Map<string, string>,
-  now = Date.now()
+  now = Date.now(),
+  answered?: ReadonlySet<string>
 ): HomeApproval[] {
   const live = new Set(items.map((item) => item.id))
-  for (const id of firstSeen.keys()) if (!live.has(id)) firstSeen.delete(id)
+  for (const id of firstSeen.keys()) if (!live.has(id) && !answered?.has(id)) firstSeen.delete(id)
   return items.map((item) => {
     if (item.since) return item
     let since = firstSeen.get(item.id)

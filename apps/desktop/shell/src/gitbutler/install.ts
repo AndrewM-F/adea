@@ -244,6 +244,11 @@ export type RunProcess = (
  */
 export const runProcess: RunProcess = (command, args, options) =>
   new Promise((resolve, reject) => {
+    // Cancelled between two steps: an aborted signal never fires again, so the next would run.
+    if (options.signal?.aborted) {
+      reject(new GitButlerInstallError('gitbutler_install_cancelled', 'install cancelled'))
+      return
+    }
     const child = spawn(command, [...args], {
       env: withTelemetryOptOut(options.env),
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -362,7 +362,11 @@ export function createPiDeviceManager(
      * Asks this machine's person whether to let a browser or phone session send commands, after
      * comparing both fingerprints. Without it this machine approves nothing.
      */
-    confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<RelayApprovalDecision>
+    confirmRelaySession?: (
+      prompt: RelaySessionApprovalPrompt,
+      /** Aborts when the question no longer waits: answered elsewhere, or this relay stopped. */
+      withdrawn: AbortSignal
+    ) => Promise<RelayApprovalDecision>
     /**
      * Whether this app's own window named the session key with this fingerprint as its own
      * (self-relay-sessions.ts). That window is not asked about before it controls this machine.
@@ -924,6 +928,8 @@ export function createPiDeviceManager(
       })
       return chosen
     }
+    // Whatever this relay still asks its person is withdrawn when it stops.
+    const relayStopped = new AbortController()
     const octyGate = createOctyGate({
       store: controlGrants,
       workspaceId,
@@ -932,7 +938,10 @@ export function createPiDeviceManager(
       ...(options.confirmRelaySession
         ? {
             ask: async (prompt: OctyAccessPrompt) =>
-              options.confirmRelaySession!(await octyControlPrompt(keyringInput, prompt)),
+              options.confirmRelaySession!(
+                await octyControlPrompt(keyringInput, prompt),
+                relayStopped.signal
+              ),
           }
         : {}),
     })
@@ -990,7 +999,10 @@ export function createPiDeviceManager(
         ...(options.confirmRelaySession
           ? {
               ask: async (entry: AuthorizedSenderKey) =>
-                options.confirmRelaySession!(await controlPrompt(keyringInput, entry)),
+                options.confirmRelaySession!(
+                  await controlPrompt(keyringInput, entry),
+                  relayStopped.signal
+                ),
             }
           : {}),
       }),
@@ -1119,6 +1131,7 @@ export function createPiDeviceManager(
           const result = await answerApprovals({
             ...keyringInput,
             confirm: confirm!,
+            signal: relayStopped.signal,
             onRefused: (step) => {
               refusedStep ??= step
             },
@@ -1257,6 +1270,7 @@ export function createPiDeviceManager(
         if (shutdown) return shutdown
         if (!stopped) {
           stopped = true
+          relayStopped.abort()
           clearInterval(enrollment)
           approvalPoll.stop()
           if (wakeApprovals === wake) wakeApprovals = undefined

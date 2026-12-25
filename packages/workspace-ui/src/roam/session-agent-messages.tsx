@@ -179,7 +179,7 @@ export function RoamSessionAgentMessages(props: {
               fallback={<ItemEmpty>No messages from other agents</ItemEmpty>}
             >
               <ul class="flex flex-col gap-2">
-                <For each={now().messages}>
+                <For each={now().messages} keyed={(message) => message.entry}>
                   {(message) => (
                     <li>
                       <Item
@@ -190,8 +190,8 @@ export function RoamSessionAgentMessages(props: {
                               <Button
                                 size="xs"
                                 variant="ghost"
-                                aria-label={`Open ${message.from.name}`}
-                                onClick={() => open()(message.from.session)}
+                                aria-label={`Open ${message().from.name}`}
+                                onClick={() => open()(message().from.session)}
                               >
                                 Open
                               </Button>
@@ -199,8 +199,8 @@ export function RoamSessionAgentMessages(props: {
                           </Show>
                         }
                       >
-                        <ItemTitle>{message.from.name}</ItemTitle>
-                        <p class="text-sm whitespace-pre-wrap wrap-anywhere">{message.text}</p>
+                        <ItemTitle>{message().from.name}</ItemTitle>
+                        <p class="text-sm whitespace-pre-wrap wrap-anywhere">{message().text}</p>
                       </Item>
                     </li>
                   )}

@@ -4,6 +4,7 @@
 // on the header of each of its agent panes. Focusing one of those panes is seeing the wait: the
 // dot leaves both places. It comes back only when the session stops waiting and then waits again.
 // The sidebar reports the waits (it lists every session); the Dev view on screen marks them seen.
+// While Dev view is closed, Home's reads end them.
 import { createCurrentSignal } from '../current-signal'
 
 const sameSet = (left: ReadonlySet<string>, right: ReadonlySet<string>) =>
@@ -22,6 +23,27 @@ export function reportNeedsYou(sessionIds: Iterable<string>): void {
   setWaiting(next)
   const kept = new Set([...seen()].filter((id) => next.has(id)))
   setSeen(kept)
+}
+
+let reporters = 0
+
+/** The sidebar is open and reports the waits; returns what to call when it closes. */
+export function openNeedsYouReporter(): () => void {
+  reporters += 1
+  return () => {
+    reporters -= 1
+  }
+}
+
+/**
+ * Sessions that Home read as not waiting. The sidebar closes with Dev view; from then on Home's
+ * reads end the waits, or one seen before would hide every later wait of its session from Needs
+ * you and the notifications. An open sidebar has the newer word.
+ */
+export function endNeedsYou(sessionIds: readonly string[]): void {
+  if (reporters > 0) return
+  const ended = new Set(sessionIds)
+  reportNeedsYou([...waiting()].filter((id) => !ended.has(id)))
 }
 
 /** The person looked at the session (focused one of its agent panes): its wait drops its dot. */

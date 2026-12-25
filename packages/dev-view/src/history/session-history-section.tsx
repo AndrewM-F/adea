@@ -20,6 +20,7 @@ import '@adea-ai/app-ui/dev-view.css'
 import { createNoticeToast, notifyInfo, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 
+import { HARNESS_RUNS_POLL_MS } from '../agents/harness-status-model'
 import { reopenRun } from '../agents/reopen-run'
 import { openRuntimeEventStream } from '../chat/model/event-stream-core'
 import { readRuntimeEventHistory } from '../chat/model/history'
@@ -53,6 +54,7 @@ import {
   type DevUtilityContextReader,
   type DevUtilityFence,
 } from '../utility-context'
+import { createPoll } from '../polling'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 
 /** Where a "Go to" or a finished resume sends the host: open this session. */
@@ -325,6 +327,10 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
     })
   }
 
+  // An agent that ends by itself changes its run and nothing else this pane reads.
+  let rereadRuns: (() => Promise<void>) | undefined
+  createPoll(() => rereadRuns?.(), HARNESS_RUNS_POLL_MS, { immediate: false })
+
   const [resumingRun, setResumingRun] = createSignal(false)
   const [resumeError, setResumeError] = createSignal<string>()
   createNoticeToast(() => resumeError() && `The run could not be resumed: ${resumeError()}`, {
@@ -381,6 +387,22 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
           ...(installationCapabilities ? { installationCapabilities } : {}),
         })
       }
+      const readRuns = async () => {
+        const page = await executeDevUtilityCommand<{ items: readonly HarnessRun[] }>(
+          fence,
+          'dev.harness.runs',
+          { runtimeSessionId: runtimeSessionId! }
+        )
+        return page.items.filter(
+          (run) => run.runtimeSessionId === runtimeSessionId && sameScope(run.scope, scope)
+        )
+      }
+      // A failed re-read keeps the runs shown; the poll asks again.
+      rereadRuns = async () => {
+        if (!shown || !fence.isCurrent()) return
+        runs = await readRuns()
+        publish(shown)
+      }
       // Beside the history, never ahead of it: the inventory can take a while to read.
       void readCapabilities(fence).then((capabilities) => {
         installationCapabilities = capabilities
@@ -388,25 +410,21 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
       })
       void (async () => {
         try {
-          const [record, page] = await Promise.all([
+          const [record, listed] = await Promise.all([
             executeDevUtilityCommand<RuntimeSession>(
               fence,
               'dev.session.get',
               { runtimeSessionId: runtimeSessionId! },
               { kind: 'runtime_session', id: runtimeSessionId!, generation: sessionGeneration! }
             ),
-            executeDevUtilityCommand<{ items: readonly HarnessRun[] }>(fence, 'dev.harness.runs', {
-              runtimeSessionId: runtimeSessionId!,
-            }).catch((error: unknown) => {
+            readRuns().catch((error: unknown) => {
               if (isDevUtilityContextChanged(error)) throw error
-              return { items: [] as readonly HarnessRun[] }
+              return []
             }),
           ])
           if (closed) return
           session = record
-          runs = page.items.filter(
-            (run) => run.runtimeSessionId === runtimeSessionId && sameScope(run.scope, scope)
-          )
+          runs = listed
           // A terminal-only session publishes no structured feed; saying so is
           // truer than an empty list that looks like "nothing was ever asked".
           if (record.projection === 'terminal_fallback') {
@@ -445,6 +463,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
       })()
       return () => {
         closed = true
+        rereadRuns = undefined
         unsubscribe?.()
         stream?.close()
       }

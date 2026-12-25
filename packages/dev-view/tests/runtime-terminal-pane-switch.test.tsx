@@ -132,3 +132,44 @@ describe('RuntimeTerminalPane switching between a location’s terminals (adea#3
     dispose()
   })
 })
+
+describe('RuntimeTerminalPane opening beside the pane in use', () => {
+  // Every terminal took the keyboard as it opened. After a reload the last pane to open had it,
+  // not the one the person left, and a slow split pulled it out of the pane being typed in.
+  test('takes the keyboard only when its pane is the focused one', async () => {
+    const typingIn = document.createElement('input')
+    document.body.appendChild(typingIn)
+    const open = async (takesFocus: boolean) => {
+      const { runtime } = fakeRuntime()
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      typingIn.focus()
+      const dispose = render(
+        () => (
+          <RuntimeTerminalPane
+            runtime={runtime}
+            scope={scope}
+            runtimeSessionId={session}
+            worktreeId={root}
+            terminalId={shellId}
+            capabilityStatus="ready"
+            canAttach
+            canInput
+            takesFocus={() => takesFocus}
+          />
+        ),
+        container
+      )
+      await until(() => tuiBridge(shellId) !== undefined, 'the shell on show')
+      await until(() => container.querySelector('.xterm-screen') !== null, 'the open terminal')
+      await promisesSettled()
+      const focused = container.contains(document.activeElement)
+      dispose()
+      container.remove()
+      return focused
+    }
+    expect(await open(false)).toBe(false)
+    expect(await open(true)).toBe(true)
+    typingIn.remove()
+  })
+})

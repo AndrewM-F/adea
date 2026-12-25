@@ -44,6 +44,9 @@ function fixture(initial: string) {
   let text = initial
   let serial = 1
   const readStreamPins: FileIdentity[] = []
+  const writePins: FileIdentity[] = []
+  const heldReads: (() => void)[] = []
+  let holdReads = false
   const identity = (): FileIdentity => ({
     device: 'd',
     inode: '42',
@@ -76,7 +79,11 @@ function fixture(initial: string) {
           readStreamPins.push(body.expectedIdentity!)
           if (body.expectedIdentity!.mtimeNs !== identity().mtimeNs) return refuse(command)
           return reply(command, { fromSequence: '0' })
+        case 'dev.files.write':
+          writePins.push(body.expectedIdentity!)
+          return refuse(command)
         case 'dev.files.read':
+          if (holdReads) await new Promise<void>((answer) => heldReads.push(answer))
           return reply(command, {
             entry: { identity: identity() },
             offset: '0',
@@ -94,6 +101,11 @@ function fixture(initial: string) {
     runtime: runtime as never,
     identity,
     readStreamPins,
+    writePins,
+    heldReads,
+    holdReads() {
+      holdReads = true
+    },
     changeOnDisk(next: string) {
       text = next
       serial += 1
@@ -172,4 +184,157 @@ test('closing the editor while it loads mounts no editor', async () => {
   open.dispose()
   closed.host.remove()
   open.host.remove()
+})
+
+/** An editor tab as the deck mounts it for a session. */
+function mountTab(
+  file: ReturnType<typeof fixture>,
+  options: Readonly<{ identity: FileIdentity; sessionId?: string; restoreUnsaved?: boolean }>
+) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  let dirty = false
+  const dispose = render(
+    () => (
+      <CodeEditor
+        runtime={file.runtime}
+        worktree={worktree}
+        relativePath="kept.txt"
+        onDirtyChange={(next) => (dirty = next)}
+        {...options}
+      />
+    ),
+    host
+  )
+  return {
+    host,
+    text: () => host.querySelector('.cm-content')?.textContent ?? '',
+    dirty: () => dirty,
+    close() {
+      dispose()
+      host.remove()
+    },
+  }
+}
+
+test('unsaved text comes back with its session, and a disk change made meanwhile still conflicts', async () => {
+  const file = fixture('on disk\n')
+  const opened = file.identity()
+  const first = mountTab(file, { identity: opened, sessionId: 'session-a' })
+  await until(() => first.text() === 'on disk', 'the file in the editor')
+  const { EditorView } = await import('@codemirror/view')
+  EditorView.findFromDOM(first.host.querySelector<HTMLElement>('.cm-editor')!)!.dispatch({
+    changes: { from: 0, insert: 'my edit, ' },
+  })
+  await until(first.dirty, 'the edit to mark the tab')
+  first.close()
+  file.changeOnDisk('an agent wrote this\n')
+
+  // Another session in the same checkout reads the file as it is on disk.
+  const other = mountTab(file, { identity: file.identity(), sessionId: 'session-b' })
+  await until(() => other.text() !== '', 'the file in the other session')
+  expect(other.text()).toBe('an agent wrote this')
+  expect(other.dirty()).toBe(false)
+  other.close()
+
+  const back = mountTab(file, { identity: opened, sessionId: 'session-a', restoreUnsaved: true })
+  await until(() => back.text() !== '', 'the file in the first session')
+  expect(back.text()).toBe('my edit, on disk')
+  expect(back.dirty()).toBe(true)
+  back.host.querySelector<HTMLButtonElement>('button[aria-label="Save file"]')!.click()
+  await until(() => file.writePins.length === 1, 'the save')
+  expect(file.writePins[0]!.mtimeNs).toBe(opened.mtimeNs)
+  back.close()
+})
+
+test('unsaved text in two panes comes back whichever pane reads the file first', async () => {
+  const file = fixture('on disk\n')
+  const opened = file.identity()
+  const pane = (restoreUnsaved: boolean) =>
+    mountTab(file, { identity: opened, sessionId: 'session-two-panes', restoreUnsaved })
+  const left = pane(false)
+  await until(() => left.text() === 'on disk', 'the file in the left pane')
+  const right = pane(false)
+  await until(() => right.text() === 'on disk', 'the file in the right pane')
+  const { EditorView } = await import('@codemirror/view')
+  EditorView.findFromDOM(left.host.querySelector<HTMLElement>('.cm-editor')!)!.dispatch({
+    changes: { from: 0, insert: 'my edit, ' },
+  })
+  await until(() => left.dirty() && right.dirty(), 'the edit in both panes')
+  left.close()
+  right.close()
+  file.changeOnDisk('an agent wrote this\n')
+
+  file.holdReads()
+  const leftAgain = pane(true)
+  const rightAgain = pane(true)
+  await until(() => file.heldReads.length === 2, 'both reads')
+  file.heldReads[1]!()
+  await until(() => rightAgain.text() !== '', 'the right pane')
+  file.heldReads[0]!()
+  await until(() => leftAgain.text() !== '', 'the left pane')
+  expect([leftAgain.text(), rightAgain.text()]).toEqual(['my edit, on disk', 'my edit, on disk'])
+  expect([leftAgain.dirty(), rightAgain.dirty()]).toEqual([true, true])
+  // Neither pane may write over what the agent wrote meanwhile without a conflict.
+  leftAgain.host.querySelector<HTMLButtonElement>('button[aria-label="Save file"]')!.click()
+  await until(() => file.writePins.length === 1, 'the save')
+  expect(file.writePins[0]!.mtimeNs).toBe(opened.mtimeNs)
+  leftAgain.close()
+  rightAgain.close()
+})
+
+test('a session shows its own copy of a file another session was editing in the same pane', async () => {
+  const { EditorDeck } = await import('../src/editor/editor-deck')
+  const { createSignal, flush } = await import('solid-js')
+  const file = fixture('on disk\n')
+  const key = 'worktree-1\u0000kept.txt'
+  const tab = {
+    key,
+    file: { ...worktree, relativePath: 'kept.txt', identity: file.identity() },
+    preview: false,
+  }
+  const [sessionId, setSessionId] = createSignal('deck-a')
+  const dirty: Record<string, boolean> = {}
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <EditorDeck
+        runtime={file.runtime}
+        sessionId={sessionId()}
+        state={{ tabs: [{ ...tab, dirty: dirty[sessionId()] === true }], activeKey: key }}
+        onActivate={() => {}}
+        onPin={() => {}}
+        onClose={() => {}}
+        onDirtyChange={(_key, next) => (dirty[sessionId()] = next)}
+      />
+    ),
+    host
+  )
+  const text = () => host.querySelector('.cm-content')?.textContent ?? ''
+  await until(() => text() === 'on disk', 'the file in the first session')
+  const { EditorView } = await import('@codemirror/view')
+  EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!.dispatch({
+    changes: { from: 0, insert: 'my edit, ' },
+  })
+  await until(() => dirty['deck-a'] === true, 'the edit')
+  setSessionId('deck-b')
+  flush()
+  await until(() => text() !== '', 'the file in the other session')
+  expect(text()).toBe('on disk')
+  setSessionId('deck-a')
+  flush()
+  await until(() => text() !== '', 'the file back in the first session')
+  expect(text()).toBe('my edit, on disk')
+  dispose()
+  host.remove()
+})
+
+test('a large file saved since its tab opened still opens when its session comes back', async () => {
+  const file = fixture(`${'x'.repeat(300 * 1024)}\n`)
+  const opened = file.identity()
+  file.changeOnDisk(`${'y'.repeat(300 * 1024)}\n`)
+  const tab = mountTab(file, { identity: opened, sessionId: 'session-a' })
+  await until(() => tab.text().startsWith('yyyy'), 'the large file in the editor')
+  tab.close()
 })

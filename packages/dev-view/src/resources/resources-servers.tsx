@@ -17,6 +17,7 @@ import { Sparkline } from './resources-charts'
 import { sectionExpanded, toggleSection } from './resources-preview'
 import {
   formatSize,
+  isAdeaRow,
   leakText,
   listPreview,
   LIST_PREVIEW_LIMIT,
@@ -38,9 +39,7 @@ function portLabels(row: ServerRow): string[] {
 
 /** ADEA's rows (its launches and what runs in its terminals) or another app's. */
 function rowTone(row: ServerRow): 'adea' | 'elsewhere' {
-  return row.kind === 'owned' || row.record.attribution.kind === 'adea_terminal'
-    ? 'adea'
-    : 'elsewhere'
+  return isAdeaRow(row) ? 'adea' : 'elsewhere'
 }
 
 function protectionText(row: ServerRow): string | undefined {

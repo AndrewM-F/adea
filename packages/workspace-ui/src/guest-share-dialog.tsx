@@ -383,15 +383,15 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
                   }
                 >
                   <ItemGroup>
-                    <For each={list()}>
+                    <For each={list()} keyed={(share) => share.id}>
                       {(share) => (
                         <GuestShareRow
-                          share={share}
+                          share={share()}
                           busy={busy()}
                           client={props.client}
                           workspaceId={props.workspaceId}
-                          shareKey={keys.get(share.id)}
-                          onRevoke={() => void revoke(share.id)}
+                          shareKey={keys.get(share().id)}
+                          onRevoke={() => void revoke(share().id)}
                           onUseSuggestion={(text) => {
                             props.onUseSuggestion(text)
                             props.onClose()
@@ -483,12 +483,12 @@ function GuestShareRow(props: {
           </Button>
         </div>
       </Show>
-      <Show when={failed()}>
+      <Show when={live() && failed()}>
         <Text variant="caption" tone="muted">
           Suggestions could not be loaded.
         </Text>
       </Show>
-      <Show when={suggestions()}>
+      <Show when={live() ? suggestions() : undefined}>
         {(list) => (
           <div class="flex flex-col gap-2 pt-2">
             <Show

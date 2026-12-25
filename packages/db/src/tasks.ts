@@ -16,23 +16,23 @@ import {
   type TaskSummary,
   type UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, desc, eq, inArray, isNull, not, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, not, or, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { attachTaskContentRef } from './content-refs'
 import { requireChannelAccess } from './conversations/channels'
 import { filterVisibleMessageRows } from './message-visibility'
 import {
-  canReadProject,
   canWriteProjectTasks,
   requireProjectAccessScope,
   requireProjectWrite,
+  requireTaskAccessScope,
   type ProjectAccessScope,
-  visibleProjectCondition,
+  type TaskAccessScope,
   visibleTaskCondition,
+  visibleTaskRowCondition,
 } from './project-access'
 import { taskExecutionFromAttempts } from './task-execution'
-import { readVisibleLeadJobCondition, requireVisibleLeadJob } from './task-visibility'
 import type { WorkspaceEventType } from './event-contract'
 import {
   appendWorkspaceEvent,
@@ -150,16 +150,21 @@ type TaskSummaryReads = Readonly<{
 }>
 
 /** Single-task convenience wrapper; lists use the batched read instead. */
-async function summarize(database: Database, row: TaskRow): Promise<TaskSummary> {
-  const reads = await readTaskSummaryReads(database, row.workspaceId, [row.id])
+async function summarize(
+  database: Database,
+  row: TaskRow,
+  scope: TaskAccessScope
+): Promise<TaskSummary> {
+  const reads = await readTaskSummaryReads(database, scope, [row.id])
   return summarizeRow(row, reads.get(row.id) ?? { dependencies: [], executions: [] })
 }
 
 async function readTaskSummaryReads(
   database: Database,
-  workspaceId: string,
+  scope: TaskAccessScope,
   taskIds: readonly string[]
 ): Promise<Map<string, TaskSummaryReads>> {
+  const { workspaceId } = scope
   const byTask = new Map<
     string,
     {
@@ -176,7 +181,9 @@ async function readTaskSummaryReads(
     database
       .select({
         id: taskDependencies.dependsOnTaskId,
-        lifecycleState: tasks.lifecycleState,
+        // A dependency the reader cannot see still holds the task back, so its id stays; its state
+        // is not said.
+        lifecycleState: sql<TaskLifecycleState | null>`case when ${visibleTaskRowCondition(scope)} then ${tasks.lifecycleState} end`,
         taskId: taskDependencies.taskId,
       })
       .from(taskDependencies)
@@ -281,11 +288,18 @@ function summarizeRow(row: TaskRow, reads: TaskSummaryReads): TaskSummary {
   })
 }
 
-async function requireTask(database: Database, workspaceId: string, taskId: string) {
+/** A task this person can see; any other answers like a missing one. */
+async function requireTask(database: Database, taskId: string, scope: TaskAccessScope) {
   const [task] = await database
     .select()
     .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.workspaceId, workspaceId)))
+    .where(
+      and(
+        eq(tasks.id, taskId),
+        eq(tasks.workspaceId, scope.workspaceId),
+        visibleTaskRowCondition(scope)
+      )
+    )
     .limit(1)
   if (!task) throw new Error('Task unavailable')
   return task
@@ -308,14 +322,11 @@ async function requireTaskRead(
   taskId: string,
   principal: UserPrincipalRef
 ) {
-  const scope = await requireProjectAccessScope(
+  await requireTask(
     database,
-    workspaceId,
-    principal,
-    'Task unavailable'
+    taskId,
+    await requireTaskAccessScope(database, workspaceId, principal, 'Task unavailable')
   )
-  const task = await requireTask(database, workspaceId, taskId)
-  if (!canReadProject(scope, task.projectId)) throw new Error('Task unavailable')
 }
 
 async function runMutation(
@@ -470,12 +481,7 @@ async function requireArtifacts(
   listed: readonly string[] = []
 ) {
   if (!artifactRefs.length) return
-  const scope = await requireProjectAccessScope(
-    database,
-    workspaceId,
-    principal,
-    'Task unavailable'
-  )
+  const scope = await requireTaskAccessScope(database, workspaceId, principal, 'Task unavailable')
   const visible = visibleTaskCondition(database, artifacts.taskId, scope)
   const available = await database
     .select({ id: artifacts.id })
@@ -485,7 +491,7 @@ async function requireArtifacts(
         eq(artifacts.workspaceId, workspaceId),
         eq(artifacts.deletionState, 'active'),
         inArray(artifacts.id, [...artifactRefs]),
-        visible && listed.length ? or(visible, inArray(artifacts.id, [...listed])) : visible
+        listed.length ? or(visible, inArray(artifacts.id, [...listed])) : visible
       )
     )
   if (available.length !== artifactRefs.length) throw new Error('Task Artifact unavailable')
@@ -505,14 +511,9 @@ async function validateDependencies(
     .from(taskDependencies)
     .where(eq(taskDependencies.workspaceId, workspaceId))
   if (dependencyIds.length) {
-    const scope = await requireProjectAccessScope(
-      database,
-      workspaceId,
-      principal,
-      'Task unavailable'
-    )
+    const scope = await requireTaskAccessScope(database, workspaceId, principal, 'Task unavailable')
     const found = await database
-      .select({ id: tasks.id, projectId: tasks.projectId })
+      .select({ id: tasks.id, visible: sql<boolean>`${visibleTaskRowCondition(scope)}` })
       .from(tasks)
       .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, [...dependencyIds])))
     // A task it already waits on stays, though this person may not see that one.
@@ -521,7 +522,7 @@ async function validateDependencies(
     )
     if (
       found.length !== dependencyIds.length ||
-      found.some((row) => !linked.has(row.id) && !canReadProject(scope, row.projectId))
+      found.some((row) => !linked.has(row.id) && !row.visible)
     )
       throw new Error('Task dependency unavailable')
   }
@@ -634,7 +635,11 @@ export async function createTask(
               workspaceId,
             }))
           )
-        return summarize(transaction, created)
+        return summarize(
+          transaction,
+          created,
+          await requireTaskAccessScope(transaction, workspaceId, principal, 'Task unavailable')
+        )
       }
     )
   })
@@ -656,12 +661,7 @@ export async function listTasksForUser(
   principal: UserPrincipalRef,
   options: Readonly<{ includeArchived?: boolean; limit?: number }> = {}
 ): Promise<TaskSummary[]> {
-  const scope = await requireProjectAccessScope(
-    database,
-    workspaceId,
-    principal,
-    'Task unavailable'
-  )
+  const scope = await requireTaskAccessScope(database, workspaceId, principal, 'Task unavailable')
   // Bounded, like `search` and `listMessagesForUser`. This read is reachable
   // from the workspace bootstrap endpoint, so an unbounded scan of every task
   // in a workspace was both a round-trip problem and a resource one.
@@ -672,8 +672,7 @@ export async function listTasksForUser(
     .where(
       and(
         eq(tasks.workspaceId, workspaceId),
-        visibleProjectCondition(tasks.projectId, scope),
-        await readVisibleLeadJobCondition(database, workspaceId, scope),
+        visibleTaskRowCondition(scope),
         ...(options.includeArchived ? [] : [not(eq(tasks.lifecycleState, 'archived'))])
       )
     )
@@ -693,7 +692,7 @@ export async function listTasksForUser(
     )
   const reads = await readTaskSummaryReads(
     database,
-    workspaceId,
+    scope,
     rows.map((row) => row.id)
   )
   return rows.map((row) =>
@@ -708,7 +707,7 @@ export async function getTaskForUser(
   principal: UserPrincipalRef,
   options: Readonly<{ includeArchived?: boolean }> = {}
 ): Promise<TaskSummary | null> {
-  const scope = await requireProjectAccessScope(
+  const scope = await requireTaskAccessScope(
     database,
     workspaceId,
     principal,
@@ -722,18 +721,13 @@ export async function getTaskForUser(
       and(
         eq(tasks.id, taskId),
         eq(tasks.workspaceId, workspaceId),
+        visibleTaskRowCondition(scope),
         ...(options.includeArchived ? [] : [not(eq(tasks.lifecycleState, 'archived'))])
       )
     )
     .limit(1)
-  if (!row || !canReadProject(scope, row.task.projectId)) return null
-  try {
-    await requireVisibleLeadJob(database, row.task, scope, 'Task unavailable')
-  } catch (error) {
-    if (error instanceof Error && error.message === 'Task unavailable') return null
-    throw error
-  }
-  return forReader(scope, await summarize(database, row.task))
+  if (!row) return null
+  return forReader(scope, await summarize(database, row.task, scope))
 }
 
 async function mutateExisting(
@@ -758,20 +752,18 @@ async function mutateExisting(
       { ...payload, expectedVersion: command.expectedVersion, taskId },
       command,
       async () => {
-        const row = await requireTask(transaction, workspaceId, taskId)
-        // A hidden project's task is answered like a missing one; a viewer of a
-        // members-only project cannot change its tasks.
-        const scope = await requireProjectAccessScope(
+        const scope = await requireTaskAccessScope(
           transaction,
           workspaceId,
           principal,
           'Task unavailable'
         )
+        const row = await requireTask(transaction, taskId, scope)
+        // A viewer of a members-only project cannot change its tasks.
         requireTaskWrite(scope, row.projectId, command, 'Task unavailable')
-        await requireVisibleLeadJob(transaction, row, scope, 'Task unavailable')
         requireExpectedVersion(row, command)
         if (row.lifecycleState === 'archived') throw new Error('Task unavailable')
-        return summarize(transaction, await mutate(transaction, row))
+        return summarize(transaction, await mutate(transaction, row), scope)
       }
     )
   })
@@ -1052,7 +1044,13 @@ export async function reopenTasksForChannelMessage(
           requestId: randomUUID(),
         },
         async () => {
-          const row = await requireTask(transaction, workspaceId, candidate.id)
+          const scope = await requireTaskAccessScope(
+            transaction,
+            workspaceId,
+            principal,
+            'Task unavailable'
+          )
+          const row = await requireTask(transaction, candidate.id, scope)
           if (row.lifecycleState !== 'in_review' || row.version !== candidate.version)
             throw new Error('Task version conflict')
           const [updated] = await transaction
@@ -1070,7 +1068,7 @@ export async function reopenTasksForChannelMessage(
               )
             )
             .returning()
-          return summarize(transaction, requireUpdated(updated))
+          return summarize(transaction, requireUpdated(updated), scope)
         }
       )
     } catch (error) {

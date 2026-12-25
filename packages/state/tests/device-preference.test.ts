@@ -68,3 +68,44 @@ test('storage that refuses keeps the choice for this session', () => {
   preference.set('on')
   expect(preference.get()).toBe('on')
 })
+
+/** One window: the storage every window shares, and the events the others' writes send it. */
+function installWindow(entries: Map<string, string>) {
+  const events = new EventTarget()
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: memoryStorage(entries),
+      addEventListener: events.addEventListener.bind(events),
+    },
+  })
+  return (key: string | null) =>
+    events.dispatchEvent(Object.assign(new Event('storage'), { key, storageArea: null }))
+}
+
+test("another window's choice reaches this one and is not written back over", () => {
+  const entries = new Map<string, string>()
+  const said = installWindow(entries)
+  const preference = createDevicePreference<{ a: boolean; b: boolean }>({
+    key: KEY,
+    shared: Symbol('preference'),
+    parse: (saved) => ({ a: false, b: false, ...(saved ? JSON.parse(saved) : {}) }),
+    serialize: (value) => JSON.stringify(value),
+  })
+  expect(preference.get()).toEqual({ a: false, b: false })
+  let heard = 0
+  preference.subscribe(() => (heard += 1))
+
+  entries.set(KEY, '{"a":true}')
+  said('adea:something-else')
+  expect(heard).toBe(0)
+  said(KEY)
+  expect(heard).toBe(1)
+  preference.set({ ...preference.get(), b: true })
+  expect(JSON.parse(entries.get(KEY)!)).toEqual({ a: true, b: true })
+
+  // Storage cleared as a whole has no key.
+  entries.clear()
+  said(null)
+  expect(preference.get()).toEqual({ a: false, b: false })
+})

@@ -219,3 +219,42 @@ test('nobody is offered as a sender while agent messages are off', async () => {
   expect(text()).toContain('No agent.')
   expect(named('Any agent')).toBeUndefined()
 })
+
+const messageFrom = (entry: number, name: string) => ({
+  entry,
+  from: { session: `s${entry}`, name },
+  text: 'Hi',
+})
+
+test('Open keeps the focus when another message comes in', async () => {
+  let reads = 0
+  const roam = fakeRoam<RoamAgentMessagesOps>({
+    'agentMessages.inbox': () => ({ inbox: 'open', set: true, private: false }),
+    'agentMessages.received': () => {
+      reads += 1
+      return {
+        messages: [...(reads > 1 ? [messageFrom(4, 'Planner')] : []), messageFrom(3, 'Tester')],
+      }
+    },
+  })
+  const [revision, setRevision] = createSignal(1)
+  dispose = render(
+    () => (
+      <RoamSessionAgentMessages
+        roam={roam.connection}
+        session="s1"
+        revision={revision()}
+        onOpenSession={() => {}}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const open = named('Open Tester')!
+  open.focus()
+  setRevision(2)
+  await settle()
+  expect(named('Open Planner')).toBeDefined()
+  expect(named('Open Tester') === open).toBe(true)
+  expect(document.activeElement === open).toBe(true)
+})

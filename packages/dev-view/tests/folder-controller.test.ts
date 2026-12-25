@@ -147,10 +147,10 @@ describe('an approved folder', () => {
 
   test('a change opens its diff for the file, staged or not, and says when it is cut short', async () => {
     await withController(world(), async (controller, commands) => {
-      await controller.showChange('src/main.ts', false)
+      await controller.showChange({ index: ' ', worktree: 'M', path: 'src/main.ts' })
       expect(controller.preview()).toMatchObject({ kind: 'change', text: 'diff of src/main.ts' })
       expect(controller.preview()?.note).toBeUndefined()
-      await controller.showChange('src/main.ts', true)
+      await controller.showChange({ index: 'M', worktree: ' ', path: 'src/main.ts' })
       expect(controller.preview()?.note).toBe('The diff is cut short.')
       const diff = commands.findLast((command) => command.operation === 'dev.machine.gitDiff')
       expect(diff?.body).toEqual({ rootId: 'root-1', file: 'src/main.ts', staged: true })
@@ -197,7 +197,7 @@ describe('an approved folder', () => {
       expect(controller.loading()).toBe(false)
       await controller.up()
       const readme = controller.open('README.md', 'file')
-      const change = controller.showChange('src/main.ts', false)
+      const change = controller.showChange({ index: ' ', worktree: 'M', path: 'src/main.ts' })
       await Promise.all([readme, change])
       expect(controller.preview()).toMatchObject({ kind: 'change', title: 'src/main.ts' })
     })

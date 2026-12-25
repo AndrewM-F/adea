@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -125,12 +126,16 @@ function command(operation: string, body: unknown, scope = scopeA): DevCommand {
 }
 
 /** Machine B: its project, its peer host and the folder sync host behind it. */
-function machineB(root: string, options: { access?: 'full' | 'view'; peerId?: string } = {}) {
+function machineB(
+  root: string | (() => string),
+  options: { access?: 'full' | 'view'; peerId?: string } = {}
+) {
   const dataDir = temp('adea-sync-b-data-')
   const accepted = createFolderSyncAcceptedStore({ dataDir, scope: scopeB })
   const sync = createFolderSyncPeerHost({
     accepted,
-    projectRoot: (id) => projectRootOf([project(projectB, scopeB, root)], id),
+    projectRoot: (id) =>
+      projectRootOf([project(projectB, scopeB, typeof root === 'string' ? root : root())], id),
     stagingDir: join(dataDir, 'staging'),
   })
   const host = createPeerDevRuntimeHost({
@@ -147,6 +152,7 @@ function machineB(root: string, options: { access?: 'full' | 'view'; peerId?: st
     access: options.access ?? ('full' as const),
   }
   let reachable = true
+  let writesLeft = Number.POSITIVE_INFINITY
   const sent: string[] = []
   /** The link: every request and answer crosses as JSON, checked as serve checks it. */
   const peerDev = async (_id: string, request: PeerDevRequest): Promise<PeerDevAnswer> => {
@@ -154,6 +160,10 @@ function machineB(root: string, options: { access?: 'full' | 'view'; peerId?: st
     const parsed = parsePeerDevRequest(JSON.parse(JSON.stringify(request)))
     if (!parsed) return { kind: 'answered', status: 400, body: { code: 'PEER_DEV_INVALID' } }
     sent.push(parsed.operation)
+    if (parsed.operation === 'peer.sync.write' && writesLeft-- === 0) {
+      reachable = false
+      return { kind: 'refused', reason: 'unreachable', code: 'DIRECT_UNREACHABLE' }
+    }
     const answer = await host(parsed, caller)
     return {
       kind: 'answered',
@@ -169,11 +179,15 @@ function machineB(root: string, options: { access?: 'full' | 'view'; peerId?: st
     setReachable: (value: boolean) => {
       reachable = value
     },
+    /** The link goes away once this many more writes arrived. */
+    afterWrites: (count: number) => {
+      writesLeft = count
+    },
   }
 }
 
 /** Machine A: the computer that runs the pair, with its runtime registered. */
-function machineA(rootA: string, b: ReturnType<typeof machineB>) {
+function machineA(rootA: string | (() => string), b: ReturnType<typeof machineB>) {
   const dataDir = temp('adea-sync-a-data-')
   const providers = new Map<string, (command: DevCommand) => Promise<unknown>>()
   const runtime = registerFolderSyncRuntime({
@@ -186,7 +200,7 @@ function machineA(rootA: string, b: ReturnType<typeof machineB>) {
     pairs: createFolderSyncPairStore({ dataDir, scope: scopeA }),
     accepted: createFolderSyncAcceptedStore({ dataDir, scope: scopeA }),
     peerHost: { forget: () => undefined },
-    projects: () => [project(projectA, scopeA, rootA)],
+    projects: () => [project(projectA, scopeA, typeof rootA === 'string' ? rootA : rootA())],
     direct: {
       list: () => [{ id: MACHINE_B, name: 'desktop', state: 'paired' }],
       peerDev: b.peerDev,
@@ -332,8 +346,19 @@ describe('gitignore rules', () => {
     ['out/', 'x/out', true, true],
     ['out/', 'x/out', false, false],
     ['*', 'any/thing', false, true],
+    // A rule names a whole file or folder, never the end of a longer name.
+    ['env', 'myenv', false, false],
+    ['build/', 'rebuild', true, false],
+    ['.log', 'x/a.log', false, false],
+    ['[ab]', 'ab', false, false],
+    ['a/**/b', 'a/x/ab', false, false],
+    ['a/**/b', 'a/x/y/b', false, true],
   ] as const)('%p vs %s (dir %p): %p', (line, path, directory, ignored) => {
     expect(isIgnored(parseGitignore(`${line}\r\n`, ''), path, directory)).toBe(ignored)
+  })
+
+  test('a byte order mark does not hide the first rule', () => {
+    expect(isIgnored(parseGitignore('\uFEFFnode_modules/\n', ''), 'node_modules', true)).toBe(true)
   })
 
   test('negation re-includes and the last matching rule wins', () => {
@@ -502,6 +527,33 @@ describe('a folder root', () => {
     folder.close()
   })
 
+  // A file size limit stops a write short exactly as a disk that fills up does.
+  test.skipIf(process.platform === 'win32')(
+    'a chunk the disk took only part of never becomes a truncated file',
+    () => {
+      const root = temp('adea-sync-root-')
+      put(root, 'full.txt', 'the whole old file')
+      const module = join(import.meta.dir, '../shell/src/dev-runtime/folder-sync/root.ts')
+      const script =
+        `const { createFolderSyncRoot } = await import(${JSON.stringify(module)});` +
+        `const hash = (data) => new Bun.CryptoHasher('sha256').update(data).digest('hex');` +
+        `const folder = createFolderSyncRoot({ root: ${JSON.stringify(root)}, stagingDir: '/nowhere' });` +
+        `const data = new Uint8Array(150_000).fill(97);` +
+        `try { await folder.write({ upload: crypto.randomUUID(), offset: 0, data, size: data.length,` +
+        ` sha256: hash(data), target: { path: 'full.txt', base: hash('the whole old file') } });` +
+        ` console.log('saved') } catch { console.log('refused') }` +
+        // What did arrive is dropped at once, so a repeat of the chunk cannot be added after it.
+        ` console.log((await import('node:fs')).readdirSync(${JSON.stringify(root)}).join()); folder.close()`
+      const child = Bun.spawnSync(
+        ['bash', '-c', 'trap "" XFSZ; ulimit -f 100; exec "$0" -e "$1"', process.execPath, script],
+        { stdout: 'pipe', stderr: 'pipe' }
+      )
+      expect(child.stdout.toString().trim().split('\n')).toEqual(['refused', 'full.txt'])
+      expect(read(root, 'full.txt')).toBe('the whole old file')
+      expect(readdirSync(root)).toEqual(['full.txt'])
+    }
+  )
+
   test('never follows a link out of the folder', async () => {
     const root = temp('adea-sync-root-')
     const outside = temp('adea-sync-outside-')
@@ -527,6 +579,217 @@ describe('a folder root', () => {
 })
 
 describe('Files mode between two machines', () => {
+  test('a file that becomes ignored on one machine is not deleted from the other', async () => {
+    const rootA = temp('adea-sync-a-')
+    const rootB = temp('adea-sync-b-')
+    for (const name of ['here.env', 'there.env', 'gone.txt', 'kind/inner.txt'])
+      put(rootA, name, `text of ${name}`)
+    const b = machineB(rootB)
+    const a = machineA(rootA, b)
+    const pair = await pairUp(a, 'files')
+    expect(read(rootB, 'there.env')).toBe('text of there.env')
+
+    // Each machine starts to ignore one file it still holds. A real delete still travels, and so
+    // does a folder that became a file.
+    put(rootA, '.gitignore', 'here.env\n')
+    rmSync(join(rootA, 'gone.txt'))
+    rmSync(join(rootA, 'kind'), { recursive: true })
+    put(rootA, 'kind', 'now a file')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    put(rootB, '.gitignore', 'here.env\nthere.env\n')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    for (const root of [rootA, rootB]) {
+      expect(read(root, 'here.env')).toBe('text of here.env')
+      expect(read(root, 'there.env')).toBe('text of there.env')
+      expect(existsSync(join(root, 'gone.txt'))).toBe(false)
+      expect(read(root, 'kind')).toBe('now a file')
+    }
+    a.runtime.stop()
+  })
+
+  test('a folder that cannot be found deletes nothing on the other machine', async () => {
+    for (const missing of ['here', 'there'] as const) {
+      const rootA = temp('adea-sync-a-')
+      const rootB = temp('adea-sync-b-')
+      put(rootA, 'work.txt', 'all of it')
+      const b = machineB(rootB)
+      const a = machineA(rootA, b)
+      const pair = await pairUp(a, 'files')
+      rmSync(missing === 'here' ? rootA : rootB, { recursive: true })
+      await a.call('dev.sync.now', { pairId: pair.pairId })
+      expect(read(missing === 'here' ? rootB : rootA, 'work.txt')).toBe('all of it')
+      expect((await listed(a, pair.pairId)).state).toBe('failed')
+      a.runtime.stop()
+    }
+  })
+
+  /** One round between two folders on this machine, with `local` changed for the test. */
+  const roundBetween = (
+    rootA: string,
+    rootB: string,
+    base: Parameters<typeof runRound>[0]['base'],
+    changed: Partial<ReturnType<typeof createFolderSyncRoot>> = {}
+  ) =>
+    runRound({
+      mode: 'files',
+      local: {
+        ...createFolderSyncRoot({ root: rootA, stagingDir: join(rootA, '..', 'stage-a') }),
+        ...changed,
+      },
+      remote: createFolderSyncRoot({ root: rootB, stagingDir: join(rootB, '..', 'stage-b') }),
+      base,
+      localName: 'Laptop',
+      remoteName: 'Desktop',
+    })
+
+  /**
+   * `rounds` rounds one after the other in a process of their own. The superuser may read and write
+   * everything, so for a superuser that process becomes somebody else, who owns both folders.
+   */
+  function roundsWithPermissions(
+    rootA: string,
+    rootB: string,
+    base: Parameters<typeof runRound>[0]['base'],
+    rounds = 1
+  ): { failed: boolean; code?: string } {
+    const nobody = 65534
+    if (process.getuid!() === 0) Bun.spawnSync(['chown', '-R', String(nobody), rootA, rootB])
+    const source = join(import.meta.dir, '../shell/src/dev-runtime/folder-sync')
+    const script =
+      `const { createFolderSyncRoot } = await import(${JSON.stringify(join(source, 'root.ts'))});` +
+      `const { runRound } = await import(${JSON.stringify(join(source, 'round.ts'))});` +
+      `if (process.getuid() === 0) process.setuid(${nobody});` +
+      `const folder = (root) => createFolderSyncRoot({ root, stagingDir: '/nowhere' });` +
+      `let result = { base: ${JSON.stringify(base)} };` +
+      `for (let round = 0; round < ${rounds}; round++)` +
+      ` result = await runRound({ mode: 'files', local: folder(${JSON.stringify(rootA)}),` +
+      ` remote: folder(${JSON.stringify(rootB)}), base: result.base,` +
+      ` localName: 'Laptop', remoteName: 'Desktop' });` +
+      `console.log(JSON.stringify({ failed: result.error !== undefined, code: result.error?.code }))`
+    const child = Bun.spawnSync([process.execPath, '-e', script], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    return JSON.parse(child.stdout.toString())
+  }
+
+  test.skipIf(process.platform === 'win32')(
+    'what this machine may not read is not deleted from the other, and the rest still syncs',
+    async () => {
+      const rootA = temp('adea-sync-a-')
+      const rootB = temp('adea-sync-b-')
+      put(rootA, 'private/keep.txt', 'in a folder')
+      put(rootA, 'secret.txt', 'in a file')
+      const first = await roundBetween(rootA, rootB, { files: {} })
+      expect(read(rootB, 'private/keep.txt')).toBe('in a folder')
+
+      put(rootA, 'new.txt', 'new')
+      chmodSync(join(rootA, 'private'), 0)
+      chmodSync(join(rootA, 'secret.txt'), 0)
+      const result = roundsWithPermissions(rootA, rootB, first.base)
+      chmodSync(join(rootA, 'private'), 0o755)
+      expect(result.failed).toBe(false)
+      expect(read(rootB, 'private/keep.txt')).toBe('in a folder')
+      expect(read(rootB, 'secret.txt')).toBe('in a file')
+      expect(read(rootB, 'new.txt')).toBe('new')
+    }
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a file one machine may not write fails the pair but not the files after it',
+    async () => {
+      const rootA = temp('adea-sync-a-')
+      const rootB = temp('adea-sync-b-')
+      put(rootA, 'locked/a.txt', 'old')
+      put(rootA, 'locked/gone.txt', 'old')
+      const first = await roundBetween(rootA, rootB, { files: {} })
+      put(rootA, 'locked/a.txt', 'new')
+      rmSync(join(rootA, 'locked/gone.txt'))
+      put(rootA, 'z.txt', 'later')
+      chmodSync(join(rootB, 'locked'), 0o555)
+      const result = roundsWithPermissions(rootA, rootB, first.base)
+      chmodSync(join(rootB, 'locked'), 0o755)
+      expect(read(rootB, 'z.txt')).toBe('later')
+      expect(result).toEqual({ failed: true, code: 'unwritable' })
+      expect(read(rootB, 'locked/a.txt')).toBe('old')
+    }
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a conflict the other machine cannot take keeps one copy, not one more each round',
+    async () => {
+      const rootA = temp('adea-sync-a-')
+      const rootB = temp('adea-sync-b-')
+      put(rootA, 'locked/a.txt', 'old')
+      const first = await roundBetween(rootA, rootB, { files: {} })
+      put(rootA, 'locked/a.txt', 'mine')
+      put(rootB, 'locked/a.txt', 'theirs')
+      chmodSync(join(rootB, 'locked'), 0o555)
+      roundsWithPermissions(rootA, rootB, first.base, 3)
+      chmodSync(join(rootB, 'locked'), 0o755)
+      const copy = folderSyncConflictPath('locked/a.txt', 'Desktop')
+      expect(readdirSync(join(rootA, 'locked')).length).toBe(2)
+      expect(read(rootA, copy)).toBe('theirs')
+
+      // Once it can, both machines end with both versions.
+      const settled = await roundBetween(rootA, rootB, first.base)
+      await roundBetween(rootA, rootB, settled.base)
+      for (const root of [rootA, rootB]) {
+        expect(readdirSync(join(root, 'locked')).length).toBe(2)
+        expect(read(root, 'locked/a.txt')).toBe('mine')
+        expect(read(root, copy)).toBe('theirs')
+      }
+    }
+  )
+
+  test('a rename that only changes capitals leaves no old name on the other machine', async () => {
+    const rootA = temp('adea-sync-a-')
+    const rootB = temp('adea-sync-b-')
+    put(rootA, 'readme.md', 'words')
+    const first = await roundBetween(rootA, rootB, { files: {} })
+    rmSync(join(rootA, 'readme.md'))
+    put(rootA, 'README.md', 'words')
+    // A disk that ignores capitals (a Mac's) still finds the old name after the rename.
+    await roundBetween(rootA, rootB, first.base, {
+      remove: async () => {
+        throw new FolderSyncError('changed')
+      },
+    })
+    expect(readdirSync(rootB)).toEqual(['README.md'])
+  })
+
+  test('a round the link cut short remembers what it already moved', async () => {
+    const rootA = temp('adea-sync-a-')
+    const rootB = temp('adea-sync-b-')
+    put(rootA, 'draft.txt', 'one')
+    const b = machineB(rootB)
+    const a = machineA(rootA, b)
+    const pair = await pairUp(a, 'files')
+
+    // The link goes away after the first of two files arrived.
+    put(rootA, 'draft.txt', 'two')
+    put(rootA, 'fresh.txt', 'new')
+    put(rootA, 'later.txt', 'new too')
+    b.afterWrites(2)
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect((await listed(a, pair.pairId)).state).toBe('offline')
+    expect(read(rootB, 'draft.txt')).toBe('two')
+    expect(read(rootB, 'fresh.txt')).toBe('new')
+
+    // Only this machine changed anything since, so nothing conflicts and nothing comes back.
+    put(rootA, 'draft.txt', 'three')
+    rmSync(join(rootA, 'fresh.txt'))
+    b.setReachable(true)
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect((await listed(a, pair.pairId)).issues).toEqual([])
+    expect(read(rootA, 'draft.txt')).toBe('three')
+    expect(read(rootB, 'draft.txt')).toBe('three')
+    expect(existsSync(join(rootA, 'fresh.txt'))).toBe(false)
+    expect(existsSync(join(rootB, 'fresh.txt'))).toBe(false)
+    a.runtime.stop()
+  })
+
   test('brings both folders in step, honours .gitignore and never loses an edit', async () => {
     const rootA = temp('adea-sync-a-')
     const rootB = temp('adea-sync-b-')
@@ -608,6 +871,79 @@ describe('Files mode between two machines', () => {
     const off = await a.call<FolderSyncPair>('dev.sync.set', { pairId: pair.pairId, mode: 'off' })
     expect(off.state).toBe('stopped')
     expect((await a.call<DevRuntimePage<FolderSyncPair>>('dev.sync.list', {})).items).toEqual([])
+    a.runtime.stop()
+  })
+
+  test('a file that .gitignore starts to name stays on both machines', async () => {
+    for (const side of ['this', 'peer'] as const) {
+      const rootA = temp('adea-sync-a-')
+      const rootB = temp('adea-sync-b-')
+      put(rootA, 'debug.log', 'lines')
+      const b = machineB(rootB)
+      const a = machineA(rootA, b)
+      const pair = await pairUp(a, 'files')
+      expect(read(rootB, 'debug.log')).toBe('lines')
+      put(side === 'this' ? rootA : rootB, '.gitignore', '*.log\n')
+      // The rule travels in the first round; from then on neither folder lists the file.
+      for (let round = 0; round < 2; round++) {
+        await a.call('dev.sync.now', { pairId: pair.pairId })
+        expect(existsSync(join(rootA, 'debug.log'))).toBe(true)
+        expect(existsSync(join(rootB, 'debug.log'))).toBe(true)
+      }
+      expect((await listed(a, pair.pairId)).state).toBe('synced')
+      // Ignored on both now, so a delete stays where it was made.
+      rmSync(join(rootA, 'debug.log'))
+      await a.call('dev.sync.now', { pairId: pair.pairId })
+      expect(existsSync(join(rootB, 'debug.log'))).toBe(true)
+      a.runtime.stop()
+    }
+  })
+
+  test('a project that moves to another folder here deletes nothing there', async () => {
+    const first = temp('adea-sync-a-')
+    const second = temp('adea-sync-a2-')
+    const rootB = temp('adea-sync-b-')
+    let current = first
+    put(first, 'a.txt', 'from A')
+    put(rootB, 'b.txt', 'from B')
+    const b = machineB(rootB)
+    const a = machineA(() => current, b)
+    const pair = await pairUp(a, 'files')
+    // The first folder was removed from the project: the next one is now the project's folder.
+    current = second
+    put(second, 'c.txt', 'from the second folder')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    for (const root of [second, rootB]) {
+      expect(read(root, 'a.txt')).toBe('from A')
+      expect(read(root, 'b.txt')).toBe('from B')
+      expect(read(root, 'c.txt')).toBe('from the second folder')
+    }
+    // Deletes travel again from here on.
+    rmSync(join(second, 'a.txt'))
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect(existsSync(join(rootB, 'a.txt'))).toBe(false)
+    a.runtime.stop()
+  })
+
+  test('a project that moves to another folder there stops the pair and deletes nothing here', async () => {
+    const first = temp('adea-sync-b-')
+    const second = temp('adea-sync-b2-')
+    const rootA = temp('adea-sync-a-')
+    let current = first
+    put(rootA, 'a.txt', 'from A')
+    const b = machineB(() => current)
+    const a = machineA(rootA, b)
+    const pair = await pairUp(a, 'files')
+    current = second
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect(read(rootA, 'a.txt')).toBe('from A')
+    expect((await listed(a, pair.pairId)).state).toBe('stopped')
+    // Choosing the mode again accepts the new folder, which is filled rather than followed.
+    await a.call('dev.sync.set', { pairId: pair.pairId, mode: 'files' })
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect(read(rootA, 'a.txt')).toBe('from A')
+    expect(read(second, 'a.txt')).toBe('from A')
+    expect((await listed(a, pair.pairId)).remotePath).toBe(second)
     a.runtime.stop()
   })
 
@@ -760,6 +1096,63 @@ describe('Git mode between two checkouts', () => {
     await pairUp(a, 'git')
     expect(git(rootA, 'rev-parse', 'HEAD')).toBe(git(rootB, 'rev-parse', 'HEAD'))
     expect(git(rootA, 'status', '--porcelain')).toBe('')
+    a.runtime.stop()
+  })
+
+  test('a commit that goes on from work already copied does not fight with the copy', async () => {
+    const { rootA, rootB } = checkouts()
+    put(rootA, 'gone.txt', 'short lived\n')
+    const b = machineB(rootB)
+    const a = machineA(rootA, b)
+    const pair = await pairUp(a, 'git')
+    put(rootA, 'README.md', 'draft\n')
+    put(rootA, 'new.ts', 'draft\n')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect(read(rootB, 'README.md')).toBe('draft\n')
+
+    // Between two rounds: the last touches, and the commit. B nobody touched.
+    put(rootA, 'README.md', 'final\n')
+    put(rootA, 'new.ts', 'final\n')
+    rmSync(join(rootA, 'gone.txt'))
+    commitAll(rootA, 'done')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect((await listed(a, pair.pairId)).issues).toEqual([])
+    expect(git(rootB, 'rev-parse', 'HEAD')).toBe(git(rootA, 'rev-parse', 'HEAD'))
+    expect(git(rootB, 'status', '--porcelain')).toBe('')
+    expect(git(rootB, 'stash', 'list')).toBe('')
+    expect(read(rootB, 'README.md')).toBe('final\n')
+
+    // The same again, with work that already goes on past the commit.
+    put(rootA, 'README.md', 'copied\n')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    put(rootA, 'README.md', 'committed\n')
+    commitAll(rootA, 'more')
+    put(rootA, 'README.md', 'after the commit\n')
+    put(rootA, 'new.ts', 'after the commit\n')
+    await a.call('dev.sync.now', { pairId: pair.pairId })
+    expect((await listed(a, pair.pairId)).issues).toEqual([])
+    expect(git(rootB, 'show', 'HEAD:README.md')).toBe('committed')
+    expect(read(rootB, 'README.md')).toBe('after the commit\n')
+    expect(read(rootB, 'new.ts')).toBe('after the commit\n')
+    expect(git(rootB, 'stash', 'list')).toBe('')
+    a.runtime.stop()
+  })
+
+  test('a new pair takes over work in progress without a conflict copy', async () => {
+    const { rootA, rootB } = checkouts()
+    put(rootA, 'more.txt', 'one\n')
+    commitAll(rootA, 'more')
+    git(rootB, 'pull', '-q')
+    put(rootA, 'README.md', 'edited on A\n')
+    put(rootB, 'more.txt', 'edited on B\n')
+    const a = machineA(rootA, machineB(rootB))
+    const pair = await pairUp(a, 'git')
+    expect((await listed(a, pair.pairId)).issues).toEqual([])
+    for (const root of [rootA, rootB]) {
+      expect(read(root, 'README.md')).toBe('edited on A\n')
+      expect(read(root, 'more.txt')).toBe('edited on B\n')
+      expect(git(root, 'status', '--porcelain')).toBe('M README.md\n M more.txt')
+    }
     a.runtime.stop()
   })
 

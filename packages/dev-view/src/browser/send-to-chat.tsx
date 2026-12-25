@@ -9,6 +9,7 @@ import type {
   BrowserCapture,
   BrowserInspection,
 } from '@adea-ai/types/dev-runtime'
+import { FOLLOW_UP_ATTACHMENT_BYTES_MAX } from '@adea-ai/types/dev-runtime-follow-ups'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
@@ -25,7 +26,8 @@ import { Camera, ClipboardCopy, GalleryVerticalEnd, MessageSquarePlus, X } from 
 import { For, Show, createSignal, onCleanup, type Accessor } from 'solid-js'
 
 import { isTerminalTarget } from '../keyboard'
-import { chordCaps, matchShortcut } from '../shortcuts'
+import { followShortcuts } from '../shortcut-tooltip'
+import { chordCaps, matchShortcut, shortcutTaken } from '../shortcuts'
 import { commandError } from '../utility-command'
 import { ToolbarActionButton } from '../toolbar-action-button'
 import { burnMarks, captureBytes, capturePng, copyImageLater } from './capture-image'
@@ -40,6 +42,7 @@ import {
   elementContextMarkdown,
   elementTerminalText,
   groupAnnotationShots,
+  type AnnotationGroup,
   type AnnotationShot,
 } from './send-to-chat-model'
 import { chooseSendTarget, sentToWords } from './send-target-model'
@@ -94,19 +97,24 @@ function failure(error: unknown): string {
   return shown.message || 'The capture failed.'
 }
 
+const annotationWords = (count: number) => (count === 1 ? 'annotation' : `${count} annotations`)
+
 /** The chord a tooltip draws as keys. */
 export function chordTooltip(id: string): string[] {
+  followShortcuts()
   return chordCaps(id, platformModifierKey())
 }
 
 /** The chord a menu row shows, in the platform's own form. */
 export function chordText(id: string): string {
   const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+  followShortcuts()
   const caps = chordCaps(id, platformModifierKey())
   return mac ? caps.map((key) => (key === 'Alt' ? '⌥' : key)).join('') : caps.join('+')
 }
 
-async function deliver(target: SendTarget, delivery: Delivery, what: string): Promise<void> {
+/** Hands the content over and says how it went; false when the target refused it. */
+async function deliver(target: SendTarget, delivery: Delivery, what: string): Promise<boolean> {
   const refusal = await deliverToTarget(target, delivery)
   if (refusal) toast.error(refusal)
   // A chat stages the files for the person's next message; a terminal takes the text now.
@@ -116,6 +124,7 @@ async function deliver(target: SendTarget, delivery: Delivery, what: string): Pr
         ? `Added the ${what} to ${sentToWords(target)}`
         : `Sent the ${what} to ${sentToWords(target)}`
     )
+  return !refusal
 }
 
 /** Copies an image that is still being made; the call stays inside the click. */
@@ -275,60 +284,64 @@ export function createSendToChat(deps: SendToChatDeps) {
     setShots([])
   }
 
-  async function annotatedImages() {
-    const groups = groupAnnotationShots(shots())
-    if (groups.length > ANNOTATION_IMAGES_MAX)
-      throw new Error(
-        `A message carries marks on up to ${ANNOTATION_IMAGES_MAX} views. Send these first.`
+  /** The notes and marked images of these views, together within what one message carries. */
+  async function annotationFiles(groups: readonly AnnotationGroup[]) {
+    const names = groups.map((group, index) =>
+      chatFileName(
+        group.capture.page.url,
+        groups.length > 1 ? `annotations ${index + 1}` : 'annotations',
+        '.jpg'
       )
+    )
+    const notes = textFile(
+      chatFileName(deps.pageUrl(), 'annotations', '.md'),
+      annotationContextMarkdown(groups, names)
+    )
+    const share = Math.floor((FOLLOW_UP_ATTACHMENT_BYTES_MAX - notes.size) / groups.length)
     const images = await Promise.all(
       groups.map(async (group, index) => {
         const burned = await burnMarks(
           group.capture,
           (width, height) => annotationMarks(group, width, height),
-          CHAT_IMAGE_BYTES
+          Math.min(CHAT_IMAGE_BYTES, share)
         )
-        const name = chatFileName(
-          group.capture.page.url,
-          groups.length > 1 ? `annotations ${index + 1}` : 'annotations',
-          '.jpg'
-        )
-        return { name, bytes: burned.bytes }
+        return bytesFile(names[index]!, burned.bytes)
       })
     )
-    return { groups, images }
+    return [...images, notes]
   }
 
-  /** Every batched annotation, as one message: the marked images and one notes file. */
+  /**
+   * The batched annotations as one message: the marked images and one notes file to a chat, the
+   * notes alone to a terminal. Marks on more views than a message takes wait for the next one.
+   */
   function sendAnnotations(): void {
     if (shots().length === 0) return
-    const count = shots().length
-    const what = count === 1 ? 'annotation' : `${count} annotations`
     route(
-      what,
+      annotationWords(shots().length),
       false,
       (target) =>
         guarded(async () => {
           try {
-            const { groups, images } = await annotatedImages()
-            const notes = annotationContextMarkdown(
-              groups,
-              images.map((image) => image.name)
+            const all = groupAnnotationShots(shots())
+            const groups = target.kind === 'chat' ? all.slice(0, ANNOTATION_IMAGES_MAX) : all
+            const sent = new Set(
+              groups.flatMap((group) => group.marks.map((mark) => mark.annotation))
             )
-            const sent = shots()
-            await deliver(
+            const left = shots().length - sent.size
+            const taken = await deliver(
               target,
-              {
-                files: [
-                  ...images.map((image) => bytesFile(image.name, image.bytes)),
-                  textFile(chatFileName(deps.pageUrl(), 'annotations', '.md'), notes),
-                ],
-                text: notes,
-              },
-              what
+              target.kind === 'chat'
+                ? { files: await annotationFiles(groups), text: '' }
+                : { files: [], text: annotationContextMarkdown(groups, []) },
+              annotationWords(sent.size)
             )
-            // Annotations made while this one was on its way stay in the batch.
-            setShots((current) => current.filter((shot) => !sent.includes(shot)))
+            // Annotations made while this one was on its way stay in the batch, and so does a
+            // batch the chat refused.
+            if (!taken) return
+            setShots((current) => current.filter((shot) => !sent.has(shot.annotation)))
+            if (left > 0)
+              toast.info(`${left} more ${left === 1 ? 'is' : 'are'} ready for your next message.`)
           } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Could not send the annotations')
           }
@@ -339,7 +352,7 @@ export function createSendToChat(deps: SendToChatDeps) {
 
   /** The browser chords, from anywhere in the view but a terminal; returns the stop. */
   const keyHandler = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.repeat || isTerminalTarget(event.target)) return
+    if (shortcutTaken(event) || event.repeat || isTerminalTarget(event.target)) return
     const run = matchShortcut(event, 'dev.browser-pick')
       ? deps.togglePicker
       : matchShortcut(event, 'dev.browser-screenshot')

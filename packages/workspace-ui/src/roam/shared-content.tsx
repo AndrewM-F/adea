@@ -105,7 +105,7 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
           }
         >
           {(rows) => (
-            <For each={rows()} fallback={empty()}>
+            <For each={rows()} keyed={(row) => row.id} fallback={empty()}>
               {(row) => (
                 <ListRow
                   class="w-full text-start"
@@ -117,9 +117,9 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
                       <AppWindow aria-hidden="true" />
                     )
                   }
-                  onClick={() => setOpen({ ...row, kind: shown().kind })}
+                  onClick={() => setOpen({ ...row(), kind: shown().kind })}
                 >
-                  {row.name}
+                  {row().name}
                 </ListRow>
               )}
             </For>

@@ -7,10 +7,13 @@ import { terminalYieldsChord } from '../src/keyboard'
 import {
   ariaKeyshortcuts,
   chordCaps,
+  chordKeyOf,
   defaultShortcuts,
   matchShortcut,
   matchingShortcut,
   parseChord,
+  resetShortcuts,
+  setShortcutChord,
   setShortcutPlatform,
   shortcutConflicts,
   shortcutRegistry,
@@ -125,6 +128,27 @@ describe('shortcut registry', () => {
     expect(matchShortcut({ key: 'k', code: 'KeyT', metaKey: true }, 'dev.new-terminal')).toBe(false)
   })
 
+  test('on another layout a letter is the one its key types, and a non-Latin one goes by position', () => {
+    setShortcutPlatform('linux')
+    // French: A sits where a US keyboard has Q.
+    const frenchA = { key: 'A', code: 'KeyQ', altKey: true, shiftKey: true }
+    expect(matchShortcut(frenchA, 'dev.browser-annotate')).toBe(true)
+    expect(matchShortcut({ ...frenchA, key: 'Q', code: 'KeyA' }, 'dev.browser-annotate')).toBe(
+      false
+    )
+    // Its digit row types & with no Shift held.
+    expect(matchShortcut({ key: '&', code: 'Digit1', altKey: true }, 'dev.tab-1')).toBe(true)
+    // Russian and Greek report their own letters.
+    expect(
+      matchShortcut({ key: 'Е', code: 'KeyT', ctrlKey: true, shiftKey: true }, 'dev.new-terminal')
+    ).toBe(true)
+    expect(
+      matchShortcut({ key: 'τ', code: 'KeyT', ctrlKey: true, shiftKey: true }, 'dev.new-terminal')
+    ).toBe(true)
+    // A Swedish Å is a letter of its own, wherever the layout puts it.
+    expect(chordKeyOf({ key: 'å', code: 'KeyQ', ctrlKey: true })).toBe('å')
+  })
+
   test('with Shift held, a bracket is matched as the bracket, not its brace', () => {
     const left = { key: '{', code: 'BracketLeft', metaKey: true, shiftKey: true }
     expect(matchShortcut(left, 'dev.tab-previous')).toBe(true)
@@ -212,6 +236,13 @@ describe('toast region hotkey', () => {
     expect(matchShortcut(chord, 'dev.new-agent-terminal')).toBe(true)
     expect(toastHotkeyFires(chord)).toBe(false)
     expect(toastHotkeyFires({ ...chord, metaKey: false, shiftKey: true })).toBe(true)
+  })
+
+  test('the space bar is named, since a space separates two hotkeys', () => {
+    expect(setShortcutChord('app.toast-focus', { ctrl: true, shift: true, key: ' ' }).ok).toBe(true)
+    const hotkey = toastRegionHotkey()
+    resetShortcuts('app.toast-focus')
+    expect(hotkey).toBe('ctrl+shift+space')
   })
 })
 

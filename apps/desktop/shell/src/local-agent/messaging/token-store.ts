@@ -15,6 +15,8 @@ export type MessagingTokenStore = Readonly<{
   get: (id: string) => string | undefined
   set: (id: string, token: string) => void
   delete: (id: string) => void
+  /** Resolves once the credential store holds every change; rejects, and forgets them, if not. */
+  flushed: () => Promise<void>
 }>
 
 /** The stored map, or an empty one when the item is missing or not a map of strings. */
@@ -36,14 +38,16 @@ function parseTokens(raw: string | undefined): Map<string, string> {
 /**
  * The messaging connector's token store over one credential-store account. `port` must already
  * hold the account (read at boot): it is read once here, never again, so a write still pending in
- * the port never blocks a read. Reads answer from memory; a write the store later refuses is the
- * port's to report (its `onWriteFailure`).
+ * the port never blocks a read. Reads answer from memory; `flushed` tells whether the store took the
+ * writes.
  */
 export function createMessagingTokenStore(
   port: DesktopAuthKeychainPort,
   account: string = MESSAGING_TOKENS_ACCOUNT
 ): MessagingTokenStore {
   let tokens = parseTokens(port.get(account))
+  /** What the credential store is known to hold. */
+  let kept = tokens
   // The port takes the whole map first; memory follows only once the port has accepted it.
   const save = (next: Map<string, string>) => {
     if (next.size === 0) port.delete(account)
@@ -61,6 +65,16 @@ export function createMessagingTokenStore(
       const next = new Map(tokens)
       next.delete(id)
       save(next)
+    },
+    async flushed() {
+      const written = tokens
+      try {
+        await port.flushed?.()
+        kept = written
+      } catch (error) {
+        tokens = kept
+        throw error
+      }
     },
   }
 }

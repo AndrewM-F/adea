@@ -50,7 +50,7 @@ import {
   type ProjectGrantAuthority,
   type ProjectGrantRecord,
 } from './grants'
-import { createRootBookmarkAuthority, type RootBookmarkAuthority } from './roots'
+import { createRootBookmarkAuthority, everyRootBookmark, type RootBookmarkAuthority } from './roots'
 import { createSessionRootCheck, revokeReleasedRoots } from './project-roots'
 import { createRepoRegistryStore, type RepoRegistryRecord } from './repos/registry-store'
 import type { SupervisionRecord } from '../supervision/records'
@@ -130,6 +130,8 @@ import {
 } from './resources/policy'
 import { createProcessSampler } from './resources/sample-processes'
 import { createCappedCommandRunner, type CappedCommandRunner } from './resources/capped-command'
+import { withLinuxProcAnswers } from './resources/linux-proc-ports'
+import { linuxFootprintReader } from './resources/process-footprint'
 import { observeSessionPorts } from './resources/session-ports'
 import { createPlacementObserver } from './peer/placement-observation'
 import {
@@ -146,6 +148,7 @@ import { createMachineInventory, type MachineStats } from './resources/machine-i
 import { createResourcePreferenceStore } from './resources/preferences'
 import {
   createJanitorAuthority,
+  pruneJanitorWorktree,
   readJanitorIgnoredPaths,
   readJanitorWorktreeFacts,
 } from './resources/janitor'
@@ -192,7 +195,9 @@ import {
   type WorktreeRecord,
   type WorktreeService,
 } from './worktrees/service'
+import { INDEX_SETTLE_MS } from './worktrees/prepared-pool'
 import { WorktreeError } from './worktrees/errors'
+import type { WorktreeRunning } from './worktrees/cleanup-plan'
 import { runGit, runGitChecked } from './worktrees/git-run'
 import {
   createWorktreeSessionEnvironment,
@@ -297,6 +302,8 @@ export type DevRuntimeHost = Readonly<{
    * every replaced host stayed subscribed and reachable for the life of the app. Processes keep
    * running: terminals live on in Core and are found again by the next composition.
    */
+  /** Stops every project action still running: nothing could show or stop it after this host. */
+  stopActions(): Promise<void>
   dispose(): void
 }>
 
@@ -658,6 +665,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ...(preparedWorktreesFor(input)
             ? { preparedWorktrees: { size: preparedWorktreesFor(input) } }
             : {}),
+          settleIndexMs: INDEX_SETTLE_MS,
         })
       : undefined)
   // GitButler (Settings › Source control): the user's own `but`, the consent-gated installer and
@@ -700,7 +708,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           sessions: (): readonly WorktreeEnvironmentSession[] =>
             projectSession?.localSessions() ?? [],
           handoffDir: join(input.dataDir, 'dev-runtime', 'worktrees', 'handoff'),
-          git: (args, cwd) => runGit(args, { cwd, timeoutMs: 120_000 }),
+          git: (args, cwd, options) => runGit(args, { cwd, timeoutMs: 120_000, ...options }),
         })
       : undefined
   // Folder authority over a project's lifetime: Remove project revokes the
@@ -845,11 +853,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           // Its shells and harnesses would otherwise keep running in a folder this device no
           // longer uses, out of reach of the UI, until the app quits. Their runs end as cancelled
           // first, so neither the kill's exit nor the start-up reconcile calls them disconnected.
-          if (!terminal || ending.length === 0) return
-          const endTerminals = terminal.endTerminals
+          // Its project actions (a dev server) are out of reach the same way.
           return async () => {
-            harness?.endTerminalRuns(new Set(ending), PROJECT_REMOVED)
-            await endTerminals(ending, PROJECT_REMOVED)
+            const actions = (retired?.retiredWorktreeIds ?? []).map((id) =>
+              projectActions?.stopIn(id)
+            )
+            if (terminal && ending.length > 0) {
+              harness?.endTerminalRuns(new Set(ending), PROJECT_REMOVED)
+              await terminal.endTerminals(ending, PROJECT_REMOVED)
+            }
+            await Promise.all(actions)
           }
         },
         // An archived session (a closed session tab) keeps nothing running: its shells, terminal
@@ -864,6 +877,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           // worktree leases go. The checkout or worktree itself, and every file in it, stay. A
           // Sandbox session's sandbox is archived: stopped, kept, and recorded as archived.
           await stopSessionExecution(runtimeSessionId, 'archive')
+          // A worktree archived with it is off every list, so an action left running there (a dev
+          // server) could not be stopped any more.
+          const worktreeId = projectSession?.getSession(runtimeSessionId)?.worktreeId
+          if (worktreeId && lookupWorktree(worktreeId)?.archived)
+            await projectActions?.stopIn(worktreeId)
         },
         // A deleted Sandbox session's sandbox goes with it (#336 Q18/Q32): its work exported, then
         // removed with its remote and refs. A Worktree session's own worktree goes the same way:
@@ -1206,6 +1224,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               only: true,
             })
             const released = new Set(retired.retiredRepoIds)
+            for (const id of retired.retiredWorktreeIds) void projectActions?.stopIn(id)
             void discardPreparedOf(records.filter((record) => released.has(record.id)))
           },
           resolveRoot: (rootBookmarkId) => {
@@ -1276,7 +1295,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // their own adapter).
   /**
    * Stops a closed session's execution context; never fails the close. Archiving a Sandbox
-   * session goes through the session lifecycle, which stops its sandbox and records it archived.
+   * session stops its sandbox and records it archived, once nothing else runs on it.
    */
   async function stopSessionExecution(
     runtimeSessionId: string,
@@ -1288,7 +1307,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       if (!session || !('worktreeId' in session) || typeof session.worktreeId !== 'string') return
       const kind = lookupWorktree(session.worktreeId)?.kind
       if (reason === 'archive' && session.executionMode === 'sandbox')
-        await execution.applySessionLifecycle('archive_session', session, { worktreeKind: kind })
+        await sandboxSessions?.followArchive(session.id)
       else await execution.stopSession(session, kind)
       // A Worktree session's own worktree is archived with it, so neither is left listed alone.
       if (reason === 'archive' && session.executionMode !== 'sandbox')
@@ -1300,9 +1319,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
 
   /** Takes a restored Sandbox session's sandbox out of the archive; it reads stopped. */
   async function restoreSessionExecution(session: RuntimeSession): Promise<void> {
-    const sandbox = execution?.sandbox
-    const context = sandbox?.storedContext(session.id)
-    if (sandbox && context) await sandbox.unarchive(context)
+    await sandboxSessions?.followArchive(session.id)
   }
 
   /**
@@ -1531,13 +1548,29 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               .filter((entry) => entry.auth === 'ready')
               .map((entry) => entry.harnessId) ?? [],
           activity() {
+            // Only a session with a live terminal or agent run uses this machine. Its lifecycle says
+            // nothing about that: it is `preparing` until its first agent, then `active` for good.
+            const running = new Map<string, boolean>()
+            for (const entry of terminal.terminals())
+              if (entry.state !== 'exited') running.set(entry.runtimeSessionId, false)
+            for (const run of harness?.history.list() ?? [])
+              if (!RUN_TERMINAL_STATES.includes(run.state))
+                running.set(
+                  run.runtimeSessionId,
+                  run.state === 'resolving' || run.state === 'starting'
+                )
             let active = 0
             let preparing = 0
             for (const entry of projectSession?.localSessions() ?? []) {
-              if (entry.archived || sessionResourceMode(input.scope!, entry.id) === 'external')
+              const starting = running.get(entry.id)
+              if (
+                starting === undefined ||
+                entry.archived ||
+                sessionResourceMode(input.scope!, entry.id) === 'external'
+              )
                 continue
-              if (entry.lifecycle === 'preparing') preparing += 1
-              if (entry.lifecycle === 'active' || entry.lifecycle === 'ready') active += 1
+              if (starting) preparing += 1
+              else active += 1
             }
             return { active, preparing }
           },
@@ -1844,6 +1877,17 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(input.computerUseEngine ? { engine: input.computerUseEngine } : {}),
   })
 
+  const runningIn = (worktreeId: string): WorktreeRunning => ({
+    terminals: (terminal?.terminals() ?? []).filter(
+      (entry) => entry.worktreeId === worktreeId && entry.state !== 'exited'
+    ).length,
+    // A Chat agent has no terminal, and its worktree no lease once another session there closed.
+    agents: (projectSession?.localSessions() ?? [])
+      .filter((session) => session.worktreeId === worktreeId)
+      .flatMap((session) => harness?.lane.list({ runtimeSessionId: session.id }) ?? [])
+      .filter((lane) => lane.state === 'ready' || lane.state === 'connecting').length,
+    actions: projectActions?.running(worktreeId) ?? 0,
+  })
   const worktrees = input.scope
     ? registerWorktreeRuntime({
         authority: input.authority,
@@ -1857,6 +1901,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         gitButlerGuard: gitButler.gitWriteGuard,
         copyEnvFiles: () => readWorktreeCopyEnv(input.dataDir),
         worktreeLocation: () => readWorktreeLocation(input.dataDir),
+        running: runningIn,
       })
     : undefined
   worktreeRuntime = worktrees
@@ -1873,6 +1918,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       scope: input.scope,
       dataDir: input.dataDir,
       worktrees: worktreeService,
+      running: runningIn,
     })
   // Locked prepared registrations a failed or aborted prepare left behind (folder gone) are swept
   // on start, one repository after another, not only on the next refill (#336).
@@ -1948,12 +1994,21 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     })
     registerSandboxRuntime({ authority: input.authority, sessions: sandboxSessions })
     // Half-made sandboxes a failed create could not remove (#336 Q15) are removed on start, then
-    // the warm sandbox is made when Sandbox is the default of the project worked in last.
+    // the warm sandbox is made when Sandbox is the default of the project worked in last. Then each
+    // sandbox its session's archiving or restoring did not reach follows it now.
     const startedSessions = sandboxSessions
     void execution.sandbox
       .reconcile()
       .catch(() => undefined)
-      .then(() => startedSessions.prewarm())
+      .then(() => {
+        startedSessions.prewarm()
+        return startedSessions.followArchives(
+          (projectSession?.localSessions() ?? [])
+            .filter((session) => session.executionMode === 'sandbox')
+            .map((session) => session.id)
+        )
+      })
+      .catch(() => undefined)
   }
 
   // Files/search + local git (#399): the providers consume the worktree
@@ -2270,7 +2325,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     const runResourceCommand =
       input.runResourceCommand ??
       (process.platform === 'darwin' || process.platform === 'linux'
-        ? createCappedCommandRunner()
+        ? withLinuxProcAnswers(createCappedCommandRunner())
         : undefined)
     let ownedPids: (() => ReadonlySet<number>) | undefined
     const machine = runResourceCommand
@@ -2283,7 +2338,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               ?.listWorktrees({ scope: input.scope! })
               .map((worktree) => ({ id: worktree.id, root: worktree.canonicalRoot })) ?? [],
           ...(input.machineStats ? { machineStats: input.machineStats } : {}),
+          // A scripted process table has no matching /proc.
+          ...(process.platform === 'linux' && !input.runResourceCommand
+            ? { footprint: linuxFootprintReader() }
+            : {}),
           otherWorkspaceTerminals: () => terminal?.otherScopeTerminals(),
+          terminalPids: () => terminal?.livePids() ?? [],
         })
       : undefined
     const foreignStop =
@@ -2320,10 +2380,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                 cwd: root,
                 timeoutMs: 5_000,
               }).then((result) => result.stdout),
-            gitWorktreePrune: (root) =>
-              runGitChecked(['worktree', 'prune'], { cwd: root, timeoutMs: 10_000 }).then(
-                () => undefined
-              ),
+            gitWorktreePrune: pruneJanitorWorktree,
             gitWorktreeLock: (root, path, reason) =>
               runGitChecked(['worktree', 'lock', '--reason', reason, '--', path], {
                 cwd: root,
@@ -2347,16 +2404,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             ],
             gitWorktreeFacts: readJanitorWorktreeFacts,
             gitIgnoredPaths: readJanitorIgnoredPaths,
-            registeredRoots: () =>
-              worktreeService
-                ?.listWorktrees({ scope: input.scope! })
-                .map((worktree) => worktree.canonicalRoot) ?? [],
+            registeredRoots: () => worktreeService?.registeredRoots() ?? [],
             scanRoots:
               input.janitorScanRoots ??
               (() =>
-                roots
-                  .list({ scope: input.scope!, kind: 'repository' })
-                  .items.map((bookmark) => bookmark.canonicalRoot)),
+                everyRootBookmark(roots, { scope: input.scope!, kind: 'repository' }).map(
+                  (bookmark) => bookmark.canonicalRoot
+                )),
           }))
         : undefined
     if (sandboxSessions || (terminal && runResourceCommand)) {
@@ -2541,9 +2595,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ...(accountPeerDev ? { accountPeerDev } : {}),
     ...(directPeerDev ? { directPeerDev } : {}),
     registration: completeRuntimeRegistration(input.authority),
+    stopActions: async () => projectActions?.dispose(),
     dispose: () => {
       stopRevokingOnRebind()
-      projectActions?.dispose()
+      void projectActions?.dispose()
       git?.statusWatchers.stopAll()
       directPeerDev?.detach()
       peerRuntime?.dispose()

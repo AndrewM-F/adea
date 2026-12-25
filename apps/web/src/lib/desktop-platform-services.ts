@@ -195,48 +195,55 @@ export function registerDesktopWindowOpacity(): () => void {
     dismiss?.()
     dismiss = undefined
   }
+  const showFailure = (retry: () => void) => {
+    clearNotice()
+    const generation = noticeGeneration
+    // The notice is UI (Solid JSX): loaded only when needed, which keeps this module importable
+    // outside the web client, as the desktop shell's preference tests do.
+    void import('../components/desktop-surface-notice').then(
+      ({ showDesktopSurfaceMirrorFailure }) => {
+        if (generation !== noticeGeneration) return
+        dismiss = showDesktopSurfaceMirrorFailure(() => {
+          clearNotice()
+          retry()
+        })
+      }
+    )
+  }
+  let levelSave: Promise<void> | undefined
   const mirror = createWindowOpacityMirror(
-    desktopSettingsProvider.updateWindowOpacity,
+    (choice) => (levelSave = desktopSettingsProvider.updateWindowOpacity(choice)),
     500,
     desktopSettingsProvider.whenSettled,
-    (_choice, retry) => {
-      clearNotice()
-      const generation = noticeGeneration
-      // The notice is UI (Solid JSX): loaded only when needed, which keeps this module importable
-      // outside the web client, as the desktop shell's preference tests do.
-      void import('../components/desktop-surface-notice').then(
-        ({ showDesktopSurfaceMirrorFailure }) => {
-          if (generation !== noticeGeneration) return
-          dismiss = showDesktopSurfaceMirrorFailure(() => {
-            clearNotice()
-            retry()
-          })
-        }
-      )
-    }
+    (_choice, retry) => showFailure(retry)
   )
-  // The Transparent slider saves once it rests (each save re-fades the window), not on every step.
-  let transparencyTimer: ReturnType<typeof setTimeout> | undefined
-  let glassTimer: ReturnType<typeof setTimeout> | undefined
+  // A slider saves once it rests (each save re-fades the window), not on every step.
+  const timers = new Set<() => void>()
+  const onceRested = (update: (value: number | null) => Promise<void>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let latest = 0
+    timers.add(() => clearTimeout(timer))
+    return (value: number | null) => {
+      const mine = ++latest
+      const save = (): Promise<void> =>
+        update(value).catch(() => {
+          if (mine === latest) showFailure(() => void save())
+        })
+      clearNotice()
+      clearTimeout(timer)
+      return new Promise<void>((resolve) => {
+        timer = setTimeout(() => resolve(save()), 120)
+      })
+    }
+  }
   registerWindowOpacityService({
     save(choice) {
       clearNotice()
       mirror(choice)
+      return levelSave
     },
-    saveTransparency(value) {
-      if (transparencyTimer !== undefined) clearTimeout(transparencyTimer)
-      transparencyTimer = setTimeout(() => {
-        transparencyTimer = undefined
-        void desktopSettingsProvider.updateWindowTransparency(value).catch(() => undefined)
-      }, 120)
-    },
-    saveGlass(value) {
-      if (glassTimer !== undefined) clearTimeout(glassTimer)
-      glassTimer = setTimeout(() => {
-        glassTimer = undefined
-        void desktopSettingsProvider.updateWindowGlass(value).catch(() => undefined)
-      }, 120)
-    },
+    saveTransparency: onceRested(desktopSettingsProvider.updateWindowTransparency),
+    saveGlass: onceRested(desktopSettingsProvider.updateWindowGlass),
   })
 
   let disposed = false
@@ -271,8 +278,7 @@ export function registerDesktopWindowOpacity(): () => void {
     .catch(() => undefined)
   return () => {
     disposed = true
-    if (transparencyTimer !== undefined) clearTimeout(transparencyTimer)
-    if (glassTimer !== undefined) clearTimeout(glassTimer)
+    for (const stop of timers) stop()
     unlisten?.()
     stopLayers?.()
     registerWindowOpacityService(undefined)

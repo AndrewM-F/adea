@@ -1,3 +1,4 @@
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   DropdownMenu,
@@ -310,7 +311,14 @@ export function NavMenuItems(
                     {item().label}
                   </SubTrigger>
                   <SubContent>
-                    <For each={choices()}>{(choice) => choiceItem(item(), choice)}</For>
+                    <MenuSearch
+                      items={choices()}
+                      text={(choice) => `${choice.label} ${choice.detail ?? ''}`}
+                    >
+                      {(shown) => (
+                        <For each={shown()}>{(choice) => choiceItem(item(), choice)}</For>
+                      )}
+                    </MenuSearch>
                   </SubContent>
                 </Sub>
               )

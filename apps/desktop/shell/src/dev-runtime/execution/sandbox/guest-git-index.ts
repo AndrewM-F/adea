@@ -80,6 +80,31 @@ lock=
 printf '%s\\n%s\\n' "$after" "$head"
 `
 
+/** What Git, or a hook of the checkout, printed last: the line that says why it refused. */
+function refusalReason(stderr: string): string {
+  const said = Bun.stripANSI(stderr)
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .at(-1)
+  return said ? said.slice(0, 300) : 'inspect the checkout.'
+}
+
+/** The old names of the staged renames among `paths`: `git status` shows a rename as one row. */
+async function renamedFrom(run: RunGuest, paths: readonly string[]): Promise<string[]> {
+  const listed = await run(
+    'cd "$1" && git -c diff.autoRefreshIndex=false diff --cached --name-status -M -z --diff-filter=R HEAD',
+    []
+  )
+  if (listed.exitCode !== 0) return []
+  const named = new Set(paths)
+  const fields = listed.stdout.split('\0')
+  const from: string[] = []
+  for (let at = 0; at + 2 < fields.length; at += 3)
+    if (named.has(fields[at + 2]!)) from.push(fields[at + 1]!)
+  return from
+}
+
 export async function changeGuestGitIndex(
   run: RunGuest,
   request: SandboxGitIndexInput,
@@ -97,6 +122,9 @@ export async function changeGuestGitIndex(
       ))
   )
     throw new SandboxGuestError('path_escape', 'Select individual files in the sandbox checkout.')
+  // Unstaging the new name alone would leave the old one staged as deleted.
+  if (request.action === 'unstage' && request.expectedHeadSha !== 'unborn')
+    paths.push(...(await renamedFrom(run, paths)))
   const result = await run(
     CHANGE_INDEX,
     [
@@ -121,7 +149,7 @@ export async function changeGuestGitIndex(
   if (result.exitCode === 74)
     throw new SandboxGuestError(
       'invalid_state',
-      'Git refused the change in the sandbox. Inspect the checkout.'
+      `Git refused the change in the sandbox: ${refusalReason(result.stderr)}`
     )
   if (result.exitCode === 78)
     throw new SandboxGuestError(

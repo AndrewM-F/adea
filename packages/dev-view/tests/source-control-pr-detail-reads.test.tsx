@@ -51,9 +51,21 @@ const summaryAt = (head: string) => ({
   observedAt: NOW,
 })
 
+/** Typed comments by pull request and thread, as the app's storage keeps them. */
+function commentStore() {
+  const typed = new Map<string, string>()
+  return {
+    loadComment: (id: string, thread = '') => typed.get(`${id} ${thread}`) ?? '',
+    saveComment: (id: string, text: string, thread = '') => void typed.set(`${id} ${thread}`, text),
+  }
+}
+
+const comments = commentStore()
+
 const stateFor = (client: object) => ({
   client,
   openPulls: () => [],
+  pulls: () => new Map([['repo-1', { more: false }]]),
   // A fresh view per read, as a re-linked session gives.
   link: (pr: object) => ({ ...pr, authorIsAgent: false }),
   absorb: () => {},
@@ -68,6 +80,7 @@ const stateFor = (client: object) => ({
     saveViewed: () => {},
     loadDraft: () => undefined,
     saveDraft: () => {},
+    ...comments,
   },
 })
 
@@ -115,6 +128,67 @@ test('a summary re-read with the same head does not re-read the files', async ()
   head = 'sha-2'
   setRevision(2)
   await until(() => fileReads === 2, 'the files read for the new head')
+
+  dispose()
+  host.remove()
+})
+
+// Regression: the sync read only the lists, so an open pull request kept saying that its checks
+// ran, under "Synced just now", until it was closed and opened again.
+test('an open pull request follows what the sync found', async () => {
+  const running = { state: 'pending', passing: 0, failing: 0, running: 1, skipped: 0, total: 1 }
+  let current: ReturnType<typeof summaryAt> = { ...summaryAt('sha-1'), checks: running }
+  const reads = { summary: 0, timeline: 0 }
+  const client = {
+    summary: async () => {
+      reads.summary += 1
+      return current
+    },
+    timeline: async () => {
+      reads.timeline += 1
+      return []
+    },
+  }
+  const [rows, setRows] = createSignal<readonly object[]>([current])
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <PullRequestDetail
+        pullRequestId="gh:acme/widgets#7"
+        repoId="repo-1"
+        tab="conversation"
+        revision={0}
+        state={{ ...stateFor(client), openPulls: rows } as never}
+        actions={{ notify: () => {} } as never}
+        onTab={() => {}}
+      />
+    ),
+    host
+  )
+  await until(() => host.textContent!.includes('0 passing, 1 running'), 'the running check')
+  await promisesSettled()
+  expect(reads).toEqual({ summary: 1, timeline: 1 })
+
+  // A sync that found nothing new asks for nothing, nor does a row older than what is shown.
+  setRows([{ ...current }])
+  setRows([{ ...current, updatedAt: '2026-11-12T00:00:00.000Z' }])
+  await promisesSettled()
+  expect(reads).toEqual({ summary: 1, timeline: 1 })
+
+  current = summaryAt('sha-1')
+  setRows([{ ...current }])
+  await until(() => host.textContent!.includes('1 of 1 passing'), 'the finished check')
+  setRows([{ ...current }])
+  await promisesSettled()
+  expect(reads).toEqual({ summary: 2, timeline: 2 })
+
+  // Merged elsewhere: its row leaves the list of open ones.
+  current = { ...summaryAt('sha-1'), state: 'merged' }
+  setRows([])
+  await until(() => host.textContent!.includes('This pull request is merged'), 'the merge')
+  await promisesSettled()
+  expect(reads).toEqual({ summary: 3, timeline: 3 })
 
   dispose()
   host.remove()
@@ -293,4 +367,164 @@ test('the keyboard keeps its place through a merge dock action', async () => {
   await until(() => document.activeElement?.tagName === 'H1', 'focus on the title')
   dispose()
   host.remove()
+})
+
+const commentButton = () =>
+  [...document.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Comment')
+
+/** A detail whose tab and pull request the test changes, as the app's route does. */
+function openDetail(client: object, notify: (text: string) => void = () => {}) {
+  const [tab, setTab] = createSignal<'conversation' | 'files'>('conversation')
+  const [id, setId] = createSignal('gh:acme/widgets#7')
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <PullRequestDetail
+        pullRequestId={id()}
+        repoId="repo-1"
+        tab={tab()}
+        revision={0}
+        state={stateFor(client) as never}
+        actions={{ notify } as never}
+        onTab={() => {}}
+      />
+    ),
+    host
+  )
+  const field = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]')
+  return {
+    host,
+    setTab,
+    setId,
+    field,
+    type(text: string) {
+      field()!.value = text
+      field()!.dispatchEvent(new Event('input', { bubbles: true }))
+    },
+    async post() {
+      await until(() => commentButton()?.disabled === false, 'the Comment button')
+      commentButton()!.click()
+    },
+    close() {
+      dispose()
+      host.remove()
+    },
+  }
+}
+
+const detailReads = {
+  summary: async (id: string) => ({ ...summaryAt('sha-1'), id, title: `Title of ${id}` }),
+  timeline: async () => [],
+  files: async () => [],
+}
+
+test('a half-typed comment survives a look at the files, and stays with its pull request', async () => {
+  // Regression: opening Files changed threw the comment away, and opening another pull request
+  // from the search carried it over there, one Enter away from being posted on the wrong one.
+  const view = openDetail(detailReads)
+  await until(() => view.field() !== null, 'the comment field')
+  view.type('half a thought')
+
+  view.setTab('files')
+  await until(() => view.field() === null, 'the Files tab')
+  view.setTab('conversation')
+  await until(() => view.field() !== null, 'the comment field again')
+  expect(view.field()!.value).toBe('half a thought')
+
+  view.setId('gh:acme/widgets#8')
+  await until(() => view.host.textContent!.includes('Title of gh:acme/widgets#8'), 'the other one')
+  expect(view.field()!.value).toBe('')
+  view.setId('gh:acme/widgets#7')
+  await until(() => view.host.textContent!.includes('Title of gh:acme/widgets#7'), 'the first one')
+  expect(view.field()!.value).toBe('half a thought')
+  view.type('')
+  view.close()
+})
+
+test('a comment that lands or fails after its pull request was left goes nowhere else', async () => {
+  const posts: PromiseWithResolvers<object>[] = []
+  const notices: string[] = []
+  const view = openDetail(
+    {
+      ...detailReads,
+      comment: () => {
+        const post = Promise.withResolvers<object>()
+        posts.push(post)
+        return post.promise
+      },
+    },
+    (text) => notices.push(text)
+  )
+  await until(() => view.field() !== null, 'the comment field')
+  view.type('for number seven')
+  await view.post()
+  await until(() => posts.length === 1, 'the post')
+  view.setId('gh:acme/widgets#8')
+  await until(() => view.host.textContent!.includes('Title of gh:acme/widgets#8'), 'the other one')
+  posts[0]!.resolve({
+    kind: 'comment',
+    id: 'c-1',
+    author: { login: 'sam', kind: 'user' },
+    body: 'for number seven',
+    createdAt: NOW,
+  })
+  await promisesSettled()
+  expect(view.host.textContent).not.toContain('for number seven')
+
+  // It was sent, so it is not offered again; one that failed is.
+  view.setId('gh:acme/widgets#7')
+  await until(() => view.host.textContent!.includes('Title of gh:acme/widgets#7'), 'the first one')
+  expect(view.field()!.value).toBe('')
+  view.type('second try')
+  await view.post()
+  await until(() => posts.length === 2, 'the second post')
+  view.setTab('files')
+  await until(() => view.field() === null, 'the Files tab')
+  posts[1]!.reject(new Error('no network'))
+  await until(() => notices.length === 1, 'the failure notice')
+  view.setTab('conversation')
+  await until(() => view.field() !== null, 'the comment field again')
+  expect(view.field()!.value).toBe('second try')
+  view.type('')
+  view.close()
+})
+
+// An open thread is one of the rules GitLab blocks a merge on: with the last one resolved, the
+// Merge button must not wait for the next sync.
+test('resolving a thread re-reads a merge request that GitLab blocks', async () => {
+  const thread = {
+    kind: 'thread',
+    id: 'abc12345',
+    path: 'src/a.ts',
+    side: 'right',
+    resolved: false,
+    outdated: false,
+    comments: [{ id: '1', body: 'Why?', createdAt: NOW }],
+    createdAt: NOW,
+  }
+  let resolved = false
+  const view = openDetail(
+    {
+      ...detailReads,
+      summary: async (id: string) => ({
+        ...summaryAt('sha-1'),
+        id,
+        mergeState: resolved ? 'clean' : 'blocked',
+      }),
+      timeline: async () => [{ ...thread, resolved }],
+      threadResolve: async () => {
+        resolved = true
+        return { ...thread, resolved }
+      },
+    },
+    () => {}
+  )
+  view.setId('gl:acme/widgets!7')
+  await until(() => view.host.textContent!.includes('once every requirement is met'), 'the block')
+  ;[...view.host.querySelectorAll('button')]
+    .find((button) => button.textContent!.includes('Resolve conversation'))!
+    .click()
+  await until(() => view.host.textContent!.includes('Every requirement is met'), 'the merge')
+  view.close()
 })

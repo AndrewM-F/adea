@@ -252,6 +252,26 @@ describe('root bookmark identity survives inode reuse', () => {
     })
   })
 
+  test('a folder on a disk that came back under another device number is the same folder', () => {
+    withDataDir((dataDir) => {
+      const folder = projectFolder(join(dataDir, 'app'))
+      const bookmark = authority(dataDir).authorize({ scope, absolutePath: folder })
+      // The number a disk was mounted with last time: another NVMe or USB disk, a btrfs
+      // subvolume or an APFS volume can get a different one on every start.
+      rewriteStore(dataDir, (record) => {
+        ;(record.rootIdentity as Record<string, unknown>).device = '1'
+      })
+      const roots = authority(dataDir)
+      if (platform.hasBirthtime) {
+        sessionCheck(roots, folder, bookmark.id)()
+        expect(roots.validate({ scope, bookmarkId: bookmark.id }).state).toBe('active')
+      }
+      // Without a creation time to compare, the device still decides.
+      rewriteStore(dataDir, (record) => delete record.rootBirthtimeNs)
+      expectReplaced(authority(dataDir), bookmark.id)
+    })
+  })
+
   test('a bookmark minted before creation times were recorded upgrades on its next validate', () => {
     withDataDir((dataDir) => {
       const folder = projectFolder(join(dataDir, 'app'))

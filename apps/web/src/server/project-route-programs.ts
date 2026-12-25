@@ -43,10 +43,22 @@ import {
 } from './management-composition'
 import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
+import { isRecord } from './is-record'
 import { isUuid } from './sharing-request'
 
 type Context = { params: { projectId: string; workspaceId: string } }
 type Params = Readonly<{ projectId: string; userId: string; workspaceId: string }>
+
+/** The request's JSON object; `null` and other JSON that has no fields is an invalid request. */
+const readFields = (request: Request) =>
+  Effect.tryPromise({
+    try: () => readJsonRequest(request),
+    catch: () => new WorkspaceRouteInvalidRequest(),
+  }).pipe(
+    Effect.flatMap((body) =>
+      isRecord(body) ? Effect.succeed(body) : Effect.fail(new WorkspaceRouteInvalidRequest())
+    )
+  )
 
 export function projectCreateProgram(
   request: Request,
@@ -55,11 +67,7 @@ export function projectCreateProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      const candidate = body as Record<string, unknown>
+      const candidate = yield* readFields(request)
       if (candidate.id !== undefined && !isProjectId(candidate.id)) {
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       }
@@ -241,18 +249,9 @@ export function projectMemberSetProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const resolution = yield* authorized(request, params)
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      const fields = body as Record<string, unknown>
+      const fields = yield* readFields(request)
       const role = fields.role
-      if (
-        !fields ||
-        typeof fields !== 'object' ||
-        Object.keys(fields).length !== 1 ||
-        !isProjectMemberRole(role)
-      )
+      if (Object.keys(fields).length !== 1 || !isProjectMemberRole(role))
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const operations = yield* requestManagementOperations
       const outcome = yield* operations.projectMemberSet({
@@ -308,18 +307,9 @@ export function projectVisibilityProgram(
       yield* guardWorkspaceRoute(request)
       const resolution = yield* resolveWorkspaceRoutePrincipal(request)
       if (!isUuid(projectId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      const fields = body as Record<string, unknown>
+      const fields = yield* readFields(request)
       const visibility = fields.visibility
-      if (
-        !fields ||
-        typeof fields !== 'object' ||
-        Object.keys(fields).length !== 1 ||
-        !isProjectVisibility(visibility)
-      )
+      if (Object.keys(fields).length !== 1 || !isProjectVisibility(visibility))
         return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
       const operations = yield* requestManagementOperations
       const outcome = yield* operations.projectVisibilitySet({
@@ -346,11 +336,7 @@ export function projectReorderProgram(
   return provideRequestDatabase(
     Effect.gen(function* () {
       const resolution = yield* admitWorkspaceRoute(request, 'workspace.update', workspaceId)
-      const body = yield* Effect.tryPromise({
-        try: () => readJsonRequest(request),
-        catch: () => new WorkspaceRouteInvalidRequest(),
-      })
-      const projectIds = (body as Record<string, unknown>).projectIds
+      const { projectIds } = yield* readFields(request)
       if (
         !Array.isArray(projectIds) ||
         projectIds.some((id) => typeof id !== 'string' || !id.trim())

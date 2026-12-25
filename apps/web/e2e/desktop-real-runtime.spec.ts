@@ -343,6 +343,32 @@ for (const window of MAC_WINDOWS) {
       await expect(note).toBeVisible()
     })
 
+    test('a rename onto a taken name keeps the tree in place and Overwrite in the pane', async ({
+      page,
+    }) => {
+      await openSessionTerminal(page, 'feature/rename')
+      await openUtilitySidebar(page, 'left')
+      const tree = page.locator('[data-files-tree]')
+      await tree.getByRole('treeitem', { name: /README\.md/ }).focus()
+      await page.getByRole('button', { name: 'New file', exact: true }).click()
+      const created = page.getByRole('textbox', { name: 'New file name' })
+      await created.fill('TAKEN.md')
+      await created.press('Enter')
+      await expect(tree.getByRole('treeitem', { name: /TAKEN\.md/ })).toBeVisible()
+      await tree.getByRole('treeitem', { name: /README\.md/ }).click({ button: 'right' })
+      await page.getByRole('menuitem', { name: /^Rename/ }).click()
+      const rename = page.getByRole('textbox', { name: 'Rename README.md' })
+      await expect(rename).toBeFocused()
+      await rename.fill('TAKEN.md')
+      await rename.press('Enter')
+      const overwrite = page.getByRole('button', { name: 'Confirm overwrite TAKEN.md' })
+      await expect(overwrite).toBeVisible()
+      const pane = (await tree.boundingBox())!
+      const button = (await overwrite.boundingBox())!
+      expect(button.x + button.width).toBeLessThanOrEqual(pane.x + pane.width + 1)
+      expect(await tree.evaluate((element) => element.scrollLeft)).toBe(0)
+    })
+
     test('the terminal toolbar and its menus stay inside the window beside two panes', async ({
       page,
     }) => {
@@ -452,6 +478,7 @@ for (const window of MAC_WINDOWS) {
 }
 
 /** The project's main checkout has `file`: with worktrees off, sessions work in it. */
+const sessionRows = (page: Page) => page.getByRole('tree').getByRole('treeitem', { level: 2 })
 const checkoutHas = (file: string) => existsSync(join(shell.repository, file))
 
 // Worktrees OFF: the project is its checkout. "New session" starts a session there at once (the
@@ -501,6 +528,24 @@ for (const window of MAC_WINDOWS) {
       await expect(page.getByRole('tree').getByRole('treeitem', { level: 2 })).toHaveCount(2)
       await expect(page.getByRole('tree').getByText('main', { exact: true })).toHaveCount(0)
       await expect(page.locator('body')).not.toContainText('is not listed by the runtime')
+    })
+
+    // Live Dev View 2026-12-25: a session started in one window of the app never showed in the other.
+    test('a session started in another window shows on the way back to this one', async ({
+      page,
+    }) => {
+      await openDev(page)
+      await addProjectWithRepository(page)
+      await expect(sessionRows(page)).toHaveCount(1)
+      const other = await page.context().newPage()
+      await other.goto(page.url())
+      await expect(sessionRows(other)).toHaveCount(1)
+      await other.keyboard.press('Control+Shift+T')
+      await expect(sessionRows(other)).toHaveCount(2)
+      await other.close()
+      // The browser keeps every page focused under test: say what the window hears on a real return.
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await expect(sessionRows(page)).toHaveCount(2)
     })
   })
 }

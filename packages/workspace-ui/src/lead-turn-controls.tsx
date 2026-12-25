@@ -668,15 +668,14 @@ export function LeadTurnControls(props: {
     if (funding() && !readyFunding()) return blockedFundingMessage(funding())
     return presentation().detail || undefined
   }
-  const localQuestionTurn = () => {
+  // Answered here wherever the turn runs: one that handed no work off has no Task to answer it in.
+  // These controls show the person's own turn, and its machine checks every answer.
+  const questionTurn = () => {
     const turn = currentTurn()
-    return turn?.state === 'awaiting_input' && props.client.hasLocalAgent(props.workspaceId)
-      ? turn
-      : undefined
+    return turn?.state === 'awaiting_input' ? turn : undefined
   }
-  const answerLocalQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (
-    ...input
-  ) => answerLeadTurnQuestion(props.client, props.workspaceId, localQuestionTurn(), ...input)
+  const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
+    answerLeadTurnQuestion(props.client, props.workspaceId, questionTurn(), ...input)
   const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
   const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
   /**
@@ -959,7 +958,7 @@ export function LeadTurnControls(props: {
           <LeadTurnTranscript
             events={transcriptEvents()}
             state={turnEvents.state()}
-            onAnswerQuestion={localQuestionTurn() ? answerLocalQuestion : undefined}
+            onAnswerQuestion={questionTurn() ? answerQuestion : undefined}
             inline
             showAnswer={UNPOSTED_STATES.has(currentTurn()?.state ?? '')}
           />

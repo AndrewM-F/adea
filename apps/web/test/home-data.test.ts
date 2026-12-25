@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import { readFileSync } from 'node:fs'
 import type { TaskSummary } from '@adea-ai/types'
 import type { HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
@@ -234,6 +235,42 @@ describe('rows', () => {
     ])
   })
 
+  test('a task whose agent stopped waits for the person, as the Tasks list says', () => {
+    const tasks = [task('c', 'in_progress', '2026-11-12T09:00:00Z')]
+    const rows = homeData({
+      tasks,
+      taskNote: () => ({
+        text: 'Octy stopped. Open its conversation.',
+        tone: 'blocked',
+        stopped: true,
+      }),
+    }).tasks!
+    expect(rows.map((row) => [row.status, row.tone])).toEqual([['Needs input', 'warning']])
+    expect(homeData({ tasks }).tasks![0]!.status).toBe('Working')
+  })
+
+  test('a task whose conversation waits on the person needs input, beside its Needs you item', () => {
+    const working = {
+      ...task('c', 'in_progress', '2026-11-12T09:00:00Z'),
+      conversation: { channelId: 'channel-1' },
+    }
+    const lead = [
+      {
+        channelId: 'channel-1',
+        channelTitle: 'Release',
+        dispatchId: 'd1',
+        messageId: 'm1',
+        approvalId: 'a1',
+        prompt: 'Which branch?',
+        question: true as const,
+      },
+    ]
+    const data = homeData({ tasks: [working], lead })
+    expect(data.approvals).toHaveLength(1)
+    expect(data.tasks!.map((row) => row.status)).toEqual(['Needs input'])
+    expect(homeData({ tasks: [working], lead: [] }).tasks![0]!.status).toBe('Working')
+  })
+
   test('rows open their session, pull request in Source control or task', () => {
     expect(homeRowOpen('running', 's1', dev)).toEqual({
       kind: 'session',
@@ -391,9 +428,48 @@ test('Needs you items carry when they started waiting', () => {
   // Read again later: the session keeps the time it was first seen.
   const again = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:05:00Z'))
   expect(again[1]?.since).toBe('2026-12-02T10:00:00.000Z')
+  // Answered here, then back because the answer failed: it still waits since it was first seen.
+  stampNeedsYou([items[0]!], firstSeen, undefined, new Set([items[1]!.id]))
+  const back = stampNeedsYou(items, firstSeen, Date.parse('2026-12-02T10:10:00Z'))
+  expect(back[1]?.since).toBe('2026-12-02T10:00:00.000Z')
   // Gone, then back: it counts from its return.
   stampNeedsYou([], firstSeen)
   expect(firstSeen.size).toBe(0)
+})
+
+const items = (list: readonly unknown[]) => ({ ok: true, value: { items: list } })
+
+test('the Dev rows carry the project names the app shows, not folder names', async () => {
+  const replies: Record<string, unknown> = {
+    'dev.session.list': items([{ id: 's1', projectId: 'p1', displayName: 'Fix' }]),
+    'dev.project.list': items([{ id: 'p1', repoIds: ['r1'] }]),
+    'dev.repo.list': items([{ id: 'r1', canonicalRoot: '/code/old-folder' }]),
+    'dev.harness.runs': items([
+      {
+        id: 'run-1',
+        runtimeSessionId: 's1',
+        state: 'working',
+        agentProfile: { displayName: 'Claude Code' },
+        startedAt: new Date().toISOString(),
+      },
+    ]),
+  }
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => ({ workspaceId: 'w', runtimeId: 'r' }),
+    execute: async ({ operation }: { operation: string }) => replies[operation] ?? items([]),
+  } as unknown as Parameters<typeof readHomeDev>[0]
+  const detail = async (options: Parameters<typeof readHomeDev>[1]) =>
+    (await readHomeDev(runtime, { attentionOnly: true, ...options })).running?.[0]?.detail
+  expect(await detail({})).toBe('old-folder')
+  expect(await detail({ projectName: () => 'Renamed' })).toBe('Renamed')
+  // The navigation passes the names its own lists use.
+  const navigation = readFileSync(
+    new URL('../src/components/workspace-navigation.tsx', import.meta.url),
+    'utf8'
+  )
+  const call = /readHomeDev\(utilityRuntime, \{[^]*?onSessions/.exec(navigation)?.[0]
+  expect(call).toContain('projectName: (id) => devProjectNames().get(id)')
 })
 
 describe('subscription usage per provider account (adea#403)', () => {

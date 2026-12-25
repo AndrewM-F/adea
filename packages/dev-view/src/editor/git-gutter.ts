@@ -30,11 +30,13 @@ export function baseTextFromHunks(
     for (let at = cursor; at < start; at++) base.push(current[at]!)
     let read = start
     for (const line of hunk.lines) {
+      // Git keeps a CRLF line's carriage return; the editor's text has none.
+      const text = line.text.replace(/\r$/, '')
       if (line.kind !== 'delete') {
-        if (current[read] !== line.text) return undefined
+        if (current[read] !== text) return undefined
         read += 1
       }
-      if (line.kind !== 'add') base.push(line.text)
+      if (line.kind !== 'add') base.push(text)
     }
     if (read !== start + hunk.newLines) return undefined
     cursor = read
@@ -51,11 +53,12 @@ export type LineChange = Readonly<{ line: number; kind: LineChangeKind }>
 /** Past this many edits the changed middle is marked as one modified block. */
 const MAX_EDIT_DISTANCE = 600
 
-/**
- * The gutter marks for `current` against `base`, one per line, in line order. Removed lines mark
- * the line above the gap (the first line when the gap is at the top).
- */
-export function diffLineChanges(base: readonly string[], current: readonly string[]): LineChange[] {
+/** Where `base` and `current` differ: the lines both start with, and the edits after them up to
+ *  the lines both end with. */
+export function changedMiddle(
+  base: readonly string[],
+  current: readonly string[]
+): Readonly<{ start: number; script: readonly EditOp[] }> {
   let start = 0
   while (start < base.length && start < current.length && base[start] === current[start]) start += 1
   let baseEnd = base.length
@@ -70,6 +73,15 @@ export function diffLineChanges(base: readonly string[], current: readonly strin
     ...oldMiddle.map(() => '-' as const),
     ...newMiddle.map(() => '+' as const),
   ]
+  return { start, script }
+}
+
+/**
+ * The gutter marks for `current` against `base`, one per line, in line order. Removed lines mark
+ * the line above the gap (the first line when the gap is at the top).
+ */
+export function diffLineChanges(base: readonly string[], current: readonly string[]): LineChange[] {
+  const { start, script } = changedMiddle(base, current)
   const changes: LineChange[] = []
   let line = start
   let at = 0

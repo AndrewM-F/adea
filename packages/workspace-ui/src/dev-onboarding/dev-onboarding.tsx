@@ -197,17 +197,6 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
     update((current) => advanceDevOnboarding(current, outcome))
   const back = () => update(backDevOnboarding)
   const stageIndex = () => DEV_ONBOARDING_STAGES.indexOf(state().stage)
-  // The button that changed the stage goes with it, which left the keyboard at the top of the
-  // window. The setup itself takes the focus, so Tab carries on in it and its new title is read out.
-  let setup: HTMLElement | undefined
-  createEffect(
-    () => state().stage,
-    () => {
-      if (setup?.isConnected) setup.focus()
-    },
-    { defer: true }
-  )
-
   // Each step takes the button just pressed with it, so focus follows to what replaced it: the
   // next stage's title, or Dev view's own content once the setup is left.
   let title: HTMLHeadingElement | undefined
@@ -248,8 +237,6 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
       }
     >
       <section
-        ref={(element: HTMLElement) => (setup = element)}
-        tabindex={-1}
         class="flex h-full min-h-0 flex-col items-center overflow-y-auto px-6 py-10 outline-none"
         aria-labelledby="dev-onboarding-title"
         data-dev-onboarding={state().stage}

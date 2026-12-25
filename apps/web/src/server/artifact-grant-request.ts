@@ -7,7 +7,7 @@ import {
 } from '@adea-ai/db'
 import type { ArtifactReferenceGrantState } from '@adea-ai/types'
 
-import { readBoundedRequestBytes } from './bounded-request-body'
+import { parseStorableJson, readBoundedRequestBytes } from './bounded-request-body'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import {
   workspaceInvalidRequestResponse,
@@ -57,7 +57,9 @@ export async function readArtifactGrantBody(
   const bytes = await readBoundedRequestBytes(request, BODY_LIMIT_BYTES)
   if (!bytes) return null
   try {
-    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    const value: unknown = parseStorableJson(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    )
     return value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : null

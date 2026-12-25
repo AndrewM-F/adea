@@ -71,7 +71,7 @@ export function UsageTab(props: { cards: readonly UsageCard[] }) {
                         />
                       }
                     >
-                      {card.quantityIsUnknown ? 'unknown' : `${card.quantity} ${card.unit}`}
+                      {card.amount}
                     </Show>
                     <Show when={card.stale && !card.notTracked}>
                       <StatusChip

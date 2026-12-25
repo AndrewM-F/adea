@@ -7,7 +7,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import { requireChannelAccess } from './conversations/channels'
-import { canReadProject, resolveProjectAccessScope } from './project-access'
+import { canReadProject, resolveTaskAccessScope, visibleTaskRowCondition } from './project-access'
 import {
   agentMemory,
   agents,
@@ -148,11 +148,7 @@ async function sourcesOf(
   const sources = new Map<string, AgentMemorySource>()
   const ids = [...new Set(channelIds)]
   if (ids.length === 0) return sources
-  const access = await resolveProjectAccessScope(
-    database,
-    scope.workspaceId,
-    scope.principal.userId
-  )
+  const access = await resolveTaskAccessScope(database, scope.workspaceId, scope.principal.userId)
   const rows = access
     ? await database
         .select({
@@ -177,7 +173,11 @@ async function sourcesOf(
         )
         .leftJoin(
           tasks,
-          and(eq(tasks.id, channels.taskId), eq(tasks.workspaceId, channels.workspaceId))
+          and(
+            eq(tasks.id, channels.taskId),
+            eq(tasks.workspaceId, channels.workspaceId),
+            visibleTaskRowCondition(access)
+          )
         )
         .where(and(eq(channels.workspaceId, scope.workspaceId), inArray(channels.id, ids)))
     : []

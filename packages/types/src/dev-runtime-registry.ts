@@ -975,7 +975,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.gitlab.account': {
-    body: '{}',
+    body: '{ refresh?: boolean }',
     capabilities: ['dev.gitlab.read'],
     reply: 'GitHubAccount',
     resource: null,

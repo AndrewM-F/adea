@@ -17,6 +17,7 @@ import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-grou
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createEffect, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 
+import { createTickingClock } from '../ticking-clock'
 import {
   ACCESS_HOURS,
   answerable,
@@ -200,7 +201,9 @@ export function RoamRequestCard(props: RoamRequestCardProps) {
             </Match>
           </Switch>
           <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>{`Expires ${whenLabel(props.request.expiresAt, now())}`}</span>
+            <span>
+              {`${props.request.expiresAt < now() ? 'Expired' : 'Expires'} ${whenLabel(props.request.expiresAt, now())}`}
+            </span>
             <span class="flex-1" />
             {openButton()}
             <Show when={props.request.canWithdraw}>
@@ -241,6 +244,7 @@ export function RoamTranscriptRequest(props: {
   at?: Readonly<{ session: string; conversation: string; entry: string }>
   now?: number
 }) {
+  const clock = createTickingClock()
   const [row, setRow] = createSignal<RoamRequest>()
   const [failed, setFailed] = createSignal<string>()
   let latest = 0
@@ -297,7 +301,7 @@ export function RoamTranscriptRequest(props: {
         <RoamRequestCard
           roam={props.roam}
           request={request()}
-          now={props.now}
+          now={props.now ?? clock()}
           onSettled={(next) => {
             latest += 1
             show(next)

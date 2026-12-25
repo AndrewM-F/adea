@@ -647,10 +647,10 @@ describe('Worktree provider (#328)', () => {
       const path = pathOf(context)
       const pane = provider.attachPane(context, { kind: 'terminal', id: 't1' })
 
-      // Leased and without an upstream: refused, nothing removed.
+      // Leased: refused, nothing removed.
       const leased = await provider.remove(context).catch((error) => error)
       expect(leased).toMatchObject({ code: 'provider_failed', providerCode: 'cleanup_blocked' })
-      expect(leased.blockers).toEqual(expect.arrayContaining(['leased', 'unpushed']))
+      expect(leased.blockers).toContain('leased')
 
       provider.detachPane(context, pane.leaseId)
       writeFileSync(join(path, 'draft.txt'), 'unsaved\n')

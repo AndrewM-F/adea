@@ -25,9 +25,11 @@ import {
 } from '../utility-context'
 import { createShownResource, sameKey } from '../shown-resource'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
+import { createPoll } from '../polling'
 import { reopenRun } from './reopen-run'
 import {
   buildHarnessInventoryRows,
+  HARNESS_RUNS_POLL_MS,
   storedWorkspaceDefault,
   summarizeHarnessDefault,
   type HarnessInventoryRow,
@@ -124,12 +126,15 @@ export function createHarnessStatusController(
     return fence && devUtilityContextKey(fence.context) === key ? fence : undefined
   }
 
-  const [runs] = createShownResource(
+  const [runs, { refetch: refetchRuns }] = createShownResource<
+    Readonly<{ contextKey: string | undefined; items: readonly HarnessRun[]; failure?: string }>,
+    { key: string; retry: number }
+  >(
     staticKey,
-    async ({ key }) => {
+    async ({ key }, info) => {
       const fence = fenceFor(key)
       if (!fence) return { contextKey: undefined, items: [] as readonly HarnessRun[] }
-      return guarded(
+      const read = await guarded(
         key!,
         'the harness runs',
         async () => {
@@ -148,9 +153,14 @@ export function createHarnessStatusController(
         },
         { items: [] as readonly HarnessRun[] }
       )
+      // A quiet re-read that fails keeps the runs it could not replace.
+      return info.refetching === 'poll' && 'failure' in read && info.value?.contextKey === key
+        ? info.value
+        : read
     },
     sameKey
   )
+  createPoll(() => refetchRuns('poll'), HARNESS_RUNS_POLL_MS, { immediate: false })
   const [preferences] = createShownResource(
     refetchKey,
     async ({ key }) => {

@@ -27,6 +27,14 @@ export class ButCliError extends Error {
   }
 }
 
+/** The files of `paths` a refused commit names: each stands on its own indented line of the error.
+ *  0.23.2 commits nothing when one file builds on another branch's lines. */
+export function refusedPaths(error: unknown, paths: readonly string[]): string[] {
+  if (!(error instanceof ButCliError)) return []
+  const named = new Set(error.stderr.split('\n'))
+  return paths.filter((path) => named.has(`  ${path}`))
+}
+
 type ButRunResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>
 export type ButRun = (
   binary: string,
@@ -53,11 +61,12 @@ const runBut: ButRun = (binary, args, options) =>
     }
     let stdout = ''
     let stderr = ''
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (stdout.length < MAX_OUTPUT) stdout += chunk.toString('utf8')
+    // Decoded by the stream: a character can be split between two chunks of a long reply.
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stdout.length < MAX_OUTPUT) stdout += chunk
     })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      if (stderr.length < 65_536) stderr += chunk.toString('utf8')
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stderr.length < 65_536) stderr += chunk
     })
     const timer = setTimeout(() => {
       child.kill('SIGKILL')

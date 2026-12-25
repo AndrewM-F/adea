@@ -279,7 +279,9 @@ or stolen, set the workspace up again from another machine.
 - Any manager can approve or deny a machine or session, revoke a key, and make another device a
   manager or stop it managing (Settings › Machines, or the desktop commands
   `relay_device_set_manager` and `relay_device_revoke`). The last manager cannot be removed, and a
-  manager cannot revoke itself.
+  manager cannot revoke itself. While a manager asks its person about a request it reads the list
+  again every 30 seconds, and takes the question back once the request is gone (answered on another
+  manager, or expired); a relay that stops takes back its questions too and removes no request.
 - A manager keeps a revision it signed only once Adea took it. When Adea answers 409, it reads the
   newest keyring, which must extend the one it holds and be newer, and signs its change again on
   top; a 409 that comes with an older keyring, or a branch, is refused and nothing is kept.

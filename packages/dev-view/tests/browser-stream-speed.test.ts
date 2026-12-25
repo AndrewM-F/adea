@@ -9,6 +9,7 @@ import {
   createInputCoalescer,
   PANE_BATCH_EVENTS_MAX,
   PANE_CONTINUOUS_FLUSH_MS,
+  pasteParts,
   type PaneInputBatch,
   type PaneInputEvent,
 } from '../src/browser/browser-input-coalescer'
@@ -56,6 +57,23 @@ function harness(maxEvents?: number) {
   }
   return { sent, frames, coalescer, runFrame, advance: (ms: number) => (clock += ms) }
 }
+
+describe('pasted text', () => {
+  test('parts hold whole characters within the byte bound, and a paste too long says so', () => {
+    expect(pasteParts('')).toEqual({ parts: [], cut: false })
+    expect(pasteParts('hello')).toEqual({ parts: ['hello'], cut: false })
+    const { parts, cut } = pasteParts('a😀'.repeat(2000))
+    expect(cut).toBe(false)
+    expect(parts.join('')).toBe('a😀'.repeat(2000))
+    for (const part of parts) {
+      expect(Buffer.byteLength(part)).toBeLessThanOrEqual(3000)
+      expect(part.isWellFormed()).toBe(true)
+    }
+    const long = pasteParts('x'.repeat(1_000_000))
+    expect(long.cut).toBe(true)
+    expect(long.parts.join('')).toHaveLength(480_000)
+  })
+})
 
 describe('input coalescer', () => {
   test('moves fold into the newest position; wheels add their deltas', () => {

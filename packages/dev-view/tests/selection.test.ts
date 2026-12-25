@@ -274,3 +274,9 @@ describe('selectionRecoveryNotice', () => {
     expect(selectionRecoveryNotice('project_missing')).toContain('first live project')
   })
 })
+
+test('archiving the open session says so without calling it a broken link', () => {
+  const notice = selectionRecoveryNotice('session_archived')
+  expect(notice).toContain('That session is archived, so another one is open.')
+  expect(notice).not.toContain('link')
+})

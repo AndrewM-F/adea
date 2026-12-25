@@ -15,22 +15,14 @@ import { homedir } from 'node:os'
 
 import { interpreterDirs, prependPath } from './dev-runtime/discovery/probe'
 import { envPath, withPath } from './env-path'
+import { accountCredentialEnv } from './provider-credential-env'
 import { withTelemetryOptOut } from './telemetry-opt-out'
 
 /** The ACP auth method id Gemini CLI uses for "Log in with Google". */
 const GEMINI_GOOGLE_SIGN_IN_METHOD = 'oauth-personal'
 
 /** Settings that would make Gemini sign in with something other than the person's Google account. */
-const LEFT_OUT = [
-  'GEMINI_API_KEY',
-  'GOOGLE_API_KEY',
-  'GOOGLE_GENAI_USE_VERTEXAI',
-  'GOOGLE_GENAI_USE_GCA',
-  'GOOGLE_CLOUD_ACCESS_TOKEN',
-  'GOOGLE_APPLICATION_CREDENTIALS',
-  'GEMINI_CLI_HOME',
-  'NO_BROWSER',
-]
+const LEFT_OUT = [...accountCredentialEnv('gemini'), 'GEMINI_CLI_HOME', 'NO_BROWSER']
 
 type Json = Record<string, unknown>
 

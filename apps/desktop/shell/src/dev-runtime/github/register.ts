@@ -52,12 +52,15 @@ import {
   hostnameArg,
   httpCredentialRefusal,
 } from '../connections/transport-env'
+import { isBranchName } from '../git/branch-name'
 import { createDurableJsonStore } from '../host-store'
 import { GIT_CHILD_TIMEOUT_MS, runGit } from '../worktrees/git-run'
 import {
   applyDraftState,
   createCollaborationHandlers,
+  forgetCollaborationReads,
   readDefaultBranchHead,
+  type CollaborationReads,
 } from './collaboration'
 import { VIEWER_REPOSITORIES_QUERY, graphqlData } from './graphql'
 import {
@@ -82,7 +85,6 @@ import {
   PAGE_MAX,
   PLAN_TTL_MS,
   PR_ID_PATTERN,
-  REF_PATTERN,
   OPEN_MEMBERSHIP_ALLOWANCE,
   ORGANIZATION_LIST_MAX,
   ORGANIZATION_LOGIN,
@@ -94,6 +96,7 @@ import {
   isOpenMembershipOrganization,
   iso,
   mapCheck,
+  mapCommitStatus,
   mapGithubError,
   mapMilestone,
   parseGitHubRemote,
@@ -112,6 +115,9 @@ import type {
   PrCreateRecord,
 } from './register-support'
 export { redactCredentials, parseGitHubRemote } from './register-support'
+
+/** Check-run pages read for one commit: 1,000 runs, GitHub's own ceiling per check suite. */
+const CHECK_PAGES_MAX = 10
 
 /** git's own words for a push the remote refused because its branch moved. */
 const REMOTE_MOVED = /\(non-fast-forward\)|\(fetch first\)|\(stale info\)|non-fast-forward/i
@@ -201,23 +207,37 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
    *  redacted and bounded, and never echoes raw transport text unredacted. */
   function classifyGh(result: GhRunResult, operation: string): DevError {
     const stderr = redactCredentials(result.stderr.trim().slice(0, 512))
+    // Matched without the URLs a message quotes: a repository named "form-validation" is not a
+    // validation failure.
+    const words = stderr.replace(/https?:\/\/\S+/gi, '')
     if (result.spawnCode === 'capability_unavailable')
       return devError(
         'capability_unavailable',
         'the gh CLI is not available; install and authenticate it to use GitHub operations',
         true
       )
-    if (result.exitCode === GH_EXIT_AUTH || /gh auth|authentication required/i.test(stderr))
+    // The bounded runner ends a gh that never answers with a signal, so it exits without a word.
+    if (result.exitCode === 143 || result.exitCode === 137)
+      return devError('timeout', `${operation} took too long; GitHub did not answer`, true)
+    if (
+      result.exitCode === GH_EXIT_AUTH ||
+      /gh auth|authentication required|HTTP 401|bad credentials/i.test(words)
+    )
       return devError('unauthenticated', `gh is not authenticated for this operation: ${stderr}`)
-    if (/rate limit/i.test(stderr))
+    if (/rate limit/i.test(words))
       return devError('rate_limited', `GitHub rate limit was hit: ${stderr}`, true)
-    if (/HTTP 404|not found/i.test(stderr))
+    // GraphQL's not found is "Could not resolve to a Repository"; a DNS failure names a host.
+    if (/HTTP 404|not found|could not resolve to an? /i.test(words))
       return devError('not_found', `${operation} target was not found on the remote: ${stderr}`)
-    if (/HTTP 403|resource not accessible/i.test(stderr))
+    if (/HTTP 403|resource not accessible/i.test(words))
       return devError('unauthorized', `GitHub refused the operation: ${stderr}`)
-    if (/HTTP 422|already_exists|validation/i.test(stderr))
+    if (/HTTP 422|already_exists|validation/i.test(words))
       return devError('invalid_state', `GitHub rejected the request: ${stderr}`)
-    if (/could not resolve|dial tcp|connection refused|context deadline|network/i.test(stderr))
+    if (
+      /HTTP 5\d\d|error connecting to|could not resolve|dial tcp|connection refused|context deadline|network/i.test(
+        words
+      )
+    )
       return devError('remote_unavailable', `GitHub was unreachable: ${stderr}`, true)
     return devError(
       'invalid_state',
@@ -501,8 +521,9 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     const name = str(item.name, 'repository.name', 100)
     const visibility =
       item.visibility !== undefined && item.visibility !== null
-        ? literal(
-            String(item.visibility).replace('in', ''),
+        ? // The DTO knows two: an enterprise's `internal` repository is not public.
+          literal(
+            item.visibility === 'internal' ? 'private' : item.visibility,
             ['public', 'private'],
             'repository.visibility'
           )
@@ -704,19 +725,50 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     }
   }
 
+  /** The commit last listed by `checks`, whose later pages slice the same list. */
+  let listedChecks: { key: string; checks: readonly GitHubCheck[] } | undefined
+
+  /** Every check run on a commit, following GitHub's pages to the end. */
   async function checkRunsFor(
     parts: { owner: string; repo: string },
     headSha: string
   ): Promise<readonly GitHubCheck[]> {
-    const payload = await ghJson(
-      apiArgs(
-        DEFAULT_HOST,
-        `repos/${parts.owner}/${parts.repo}/commits/${headSha}/check-runs?per_page=100`
+    const checks: GitHubCheck[] = []
+    for (let page = 1; page <= CHECK_PAGES_MAX; page += 1) {
+      const rows = decodeJsonList(
+        await ghJson(
+          apiArgs(
+            DEFAULT_HOST,
+            `repos/${parts.owner}/${parts.repo}/commits/${headSha}/check-runs?per_page=${PAGE_MAX}${page > 1 ? `&page=${page}` : ''}`
+          )
+        ),
+        'check_runs'
       )
-    )
-    return decodeJsonList(payload, 'check_runs')
-      .map((entry) => mapCheck(entry))
-      .toSorted((left, right) => left.name.localeCompare(right.name))
+      checks.push(...rows.map((entry) => mapCheck(entry)))
+      if (rows.length < PAGE_MAX) break
+    }
+    return checks
+  }
+
+  /** A commit's statuses, newest per context. They decorate the check runs: the rollup counts them,
+   *  so the list shows them, but a refused read never hides the check runs. */
+  async function commitStatusesFor(
+    parts: { owner: string; repo: string },
+    headSha: string
+  ): Promise<readonly GitHubCheck[]> {
+    try {
+      return decodeJsonList(
+        await ghJson(
+          apiArgs(
+            DEFAULT_HOST,
+            `repos/${parts.owner}/${parts.repo}/commits/${headSha}/status?per_page=${PAGE_MAX}`
+          )
+        ),
+        'statuses'
+      ).map((entry) => mapCommitStatus(entry))
+    } catch {
+      return []
+    }
   }
 
   function planEnvelope(
@@ -769,7 +821,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     headRef: string
   ): Promise<boolean> {
     try {
-      if (!REF_PATTERN.test(headRef) || headRef.includes('..')) return false
+      if (!isBranchName(headRef)) return false
       const raw = obj(
         await ghJson(
           apiArgs(DEFAULT_HOST, `repos/${parts.owner}/${parts.repo}/pulls/${parts.number}`),
@@ -813,6 +865,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     }
   }
 
+  const reads: CollaborationReads = { cache: new CappedMap(PROVIDER_CACHE_MAX), epoch: 0 }
   const collaborationContext = {
     scope: input.scope,
     host: DEFAULT_HOST,
@@ -830,6 +883,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     ghJson: (args: readonly string[], options?: { staleFallback?: boolean }) =>
       ghJson(args, options ?? {}),
     apiArgs,
+    reads,
     invalidatePullRequest: (parts: { owner: string; repo: string; number: number }) => {
       cache.delete(prCacheKey(parts))
     },
@@ -937,6 +991,8 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       const body = devOperationDecoders['dev.github.repository'].request(command.body)
       const { repoId, record } = repoContext(command)
       const parsed = await remoteOf(record.canonicalRoot, 'origin')
+      // Sync now asks for a fresh repository, its pull request lists included.
+      if (body.refresh === true) forgetCollaborationReads(reads, parsed)
       const cacheKey = `repo:${parsed.owner}/${parsed.repo}`
       const entry = cache.get(cacheKey)
       const stale =
@@ -989,8 +1045,28 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         body.sha !== undefined ? String(body.sha) : (await readPullRequest(parts, false)).headSha
       const limit = Math.min(Number(body.limit ?? PAGE_MAX), PAGE_MAX)
       const start = body.cursor !== undefined ? offsetOf(body.cursor) : 0
-      const checks = await checkRunsFor(parts, sha)
-      return serverPageOf(checks, start, limit)
+      // The whole list is read and sorted here, so a page is a slice of it: the pages after the
+      // first slice what that one read instead of asking GitHub for everything again.
+      const key = `${parts.owner}/${parts.repo}@${sha}`
+      let checks = start > 0 && listedChecks?.key === key ? listedChecks.checks : undefined
+      if (checks === undefined) {
+        const [runs, statuses] = await Promise.all([
+          checkRunsFor(parts, sha),
+          commitStatusesFor(parts, sha),
+        ])
+        checks = [...runs, ...statuses].toSorted((left, right) =>
+          left.name.localeCompare(right.name)
+        )
+        listedChecks = { key, checks }
+      }
+      const items = checks.slice(start, start + limit)
+      return {
+        items,
+        ...(start + items.length < checks.length
+          ? { nextCursor: Buffer.from(String(start + items.length)).toString('base64url') }
+          : {}),
+        observedAt: iso(now()),
+      }
     },
 
     'dev.github.issues': async (command) => {
@@ -1045,10 +1121,9 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       if (worktree.lifecycle !== 'ready')
         throw devError('invalid_state', 'push requires a ready worktree')
       const ref = String(body.ref)
-      if (!REF_PATTERN.test(ref) || ref.includes('..'))
-        throw devError('identity_mismatch', 'ref is not a simple branch name')
+      if (!isBranchName(ref)) throw devError('identity_mismatch', 'ref is not a simple branch name')
       const forced = body.forceWithLease !== undefined
-      const resolved = await runGit(['rev-parse', '--verify', `${ref}^{commit}`], {
+      const resolved = await runGit(['rev-parse', '--verify', `refs/heads/${ref}^{commit}`], {
         cwd: worktree.canonicalRoot,
       }).catch(() => ({ stdout: '', stderr: 'unknown revision', exitCode: 128 }))
       if (resolved.exitCode !== 0)
@@ -1157,7 +1232,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       // Re-prove every fact at execution time: the push runs from the
       // canonical worktree root only when the ref still points at the planned
       // commit and the remote still resolves to the planned repository.
-      const resolved = await runGit(['rev-parse', '--verify', `${entry.ref}^{commit}`], {
+      const resolved = await runGit(['rev-parse', '--verify', `refs/heads/${entry.ref}^{commit}`], {
         cwd: worktree.canonicalRoot,
       }).catch(() => ({ stdout: '', exitCode: 128, stderr: '' }))
       if (resolved.exitCode !== 0 || resolved.stdout.trim() !== entry.localSha)
@@ -1173,12 +1248,12 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
             'stale_version',
             'force push requires the expected remote sha observed at plan time'
           )
-        args.push(`--force-with-lease=${entry.ref}:${entry.remoteSha}`)
+        args.push(`--force-with-lease=refs/heads/${entry.ref}:${entry.remoteSha}`)
       } else if (!hadUpstream) {
         // Upstream selection: a first push binds the tracking ref.
         args.push('-u')
       }
-      args.push('origin', `${entry.ref}:${entry.ref}`)
+      args.push('origin', `refs/heads/${entry.ref}:refs/heads/${entry.ref}`)
       const pushEnv = await originEnv?.({
         canonicalRoot: worktree.canonicalRoot,
         remote: 'origin',
@@ -1226,7 +1301,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         throw devError('invalid_state', `title must be 1..${TITLE_MAX} characters`)
       if (description.length > BODY_MAX)
         throw devError('invalid_state', `body must be at most ${BODY_MAX} characters`)
-      if (!REF_PATTERN.test(headRef) || !REF_PATTERN.test(baseRef) || headRef === baseRef)
+      if (!isBranchName(headRef) || !isBranchName(baseRef) || headRef === baseRef)
         throw devError('identity_mismatch', 'head/base refs must be distinct simple branch names')
       if (body.draft !== true)
         throw devError('invalid_state', 'pull requests are created as draft in this slice')
@@ -1396,6 +1471,8 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         clearPrCreateRecord(key)
         return { ...pr, reconciled: false }
       } finally {
+        // Whatever the outcome, GitHub may now list a pull request the cache does not.
+        forgetCollaborationReads(reads, parsed)
         if (lockHandle !== undefined) {
           closeSync(lockHandle)
           unlinkSync(lockFile)
@@ -1467,8 +1544,10 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       if (patch.state !== undefined && current.state === 'merged')
         throw devError('invalid_state', 'a merged pull request cannot be closed or reopened')
       // REST PATCH cannot change draft state; GraphQL owns that half.
-      if (typeof patch.draft === 'boolean' && patch.draft !== current.draft)
+      if (typeof patch.draft === 'boolean' && patch.draft !== current.draft) {
         await applyDraftState(collaborationContext, parts, patch.draft)
+        forgetCollaborationReads(reads, parts)
+      }
       const extra: string[] = ['--method', 'PATCH']
       if (patch.title !== undefined)
         extra.push('-f', `title=${String(patch.title).slice(0, TITLE_MAX)}`)
@@ -1476,7 +1555,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         extra.push('-f', `body=${String(patch.body).slice(0, BODY_MAX)}`)
       if (patch.baseRef !== undefined) {
         const baseRef = String(patch.baseRef)
-        if (!REF_PATTERN.test(baseRef))
+        if (!isBranchName(baseRef))
           throw devError('identity_mismatch', 'baseRef is not a simple branch name')
         extra.push('-f', `base=${baseRef}`)
       }
@@ -1494,6 +1573,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         { staleFallback: false }
       )
       cache.delete(cacheKey)
+      forgetCollaborationReads(reads, parts)
       const pr = mapPullRequest(
         updated,
         repoIdForRemote(parts),
@@ -1617,7 +1697,12 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       obj(merged, 'mergeResult')
       const cacheKey = prCacheKey(parts)
       cache.delete(cacheKey)
-      const pr = await readPullRequest(parts, true)
+      forgetCollaborationReads(reads, parts)
+      // The merge landed: a read that fails after it must not report it as failed.
+      const pr = await readPullRequest(parts, true).catch(() => ({
+        ...current,
+        state: 'merged' as const,
+      }))
       plans.delete(String(body.planId))
       if (!entry.deleteBranch || pr.state !== 'merged') return pr
       return { ...pr, headBranchDeleted: await deleteMergedHead(parts, pr.headRef) }
@@ -1772,13 +1857,11 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         // Conflict: leave the state exactly as git produced it (recoverable,
         // never silently aborted or reset) and report the exact paths plus the
         // explicit abort/continue actions.
-        const status = await runGit(['status', '--porcelain=v1', '-z'], {
+        // Every kind of conflict (also deleted on one side), and nothing else.
+        const unmerged = await runGit(['diff', '--name-only', '--diff-filter=U', '-z'], {
           cwd: worktree.canonicalRoot,
         })
-        const conflicted = status.stdout
-          .split(NUL)
-          .filter((field) => field.length > 3 && /^(?:U|AA|DD)/.test(field.slice(0, 2)))
-          .map((field) => field.slice(3))
+        const conflicted = [...new Set(unmerged.stdout.split(NUL).filter((path) => path !== ''))]
         if (conflicted.length > 0) {
           plans.delete(String(body.planId))
           return {

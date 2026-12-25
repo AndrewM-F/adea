@@ -237,7 +237,9 @@ and gives every event one of four outcomes:
 How an event maps to a project: the payload's `projectId`; the aggregate id of `project` events;
 the channel's project for `channelId`; the message's channel for every `messageId`, even when a
 `channelId` is also present; the task's project for `taskId`; an artifact's task; and a content ref's task or
-message channel. Lookups use current state, so a task moved into a hidden project is hidden in
+message channel. A task the lead recorded is also listed only to the people in its conversation and its
+creator ([who a Task is listed to](tasks.md#who-a-task-is-listed-to)), and so are its artifacts and
+content refs. Lookups use current state, so a task moved into a hidden project is hidden in
 replay too, and a removed project member stops seeing the project's history on the next page.
 Channel, message, thread/reply and content references also require current channel audience access.
 A group message event must also lie within the subscriber's effective join-point history window (or

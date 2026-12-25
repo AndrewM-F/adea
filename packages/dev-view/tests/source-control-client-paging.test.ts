@@ -45,3 +45,38 @@ test('changed files read at most 30 pages', async () => {
   expect(calls[29]!.operation).toBe('dev.gitlab.files')
   expect(files).toHaveLength(30)
 })
+
+test('checks follow the cursor past the first hundred', async () => {
+  // Regression: only the first page was read, so a failing job on the second never showed.
+  const { calls, runtime } = endlessRuntime()
+  const checks = await createScmClient(runtime as never, scope).checks('gh:acme/widgets#7', 'a')
+  expect(calls[1]).toEqual({ operation: 'dev.github.checks', cursor: 'cursor-1' })
+  expect(checks[1]!.id).toBe('item-2')
+})
+
+test('commits past the first hundred are read, oldest first on both providers', async () => {
+  // Regression: only the first page was read, so a long pull request had no head commit in its
+  // Commits and Checks lists. GitLab pages from the newest commit, GitHub from the oldest.
+  const github = endlessRuntime()
+  const commits = await createScmClient(github.runtime as never, scope).commits('gh:acme/widgets#7')
+  expect(github.calls[1]).toEqual({ operation: 'dev.github.commits', cursor: 'cursor-1' })
+  expect((commits as unknown as { id: string }[]).slice(0, 2).map((item) => item.id)).toEqual([
+    'item-1',
+    'item-2',
+  ])
+  const gitlab = endlessRuntime()
+  const reversed = await createScmClient(gitlab.runtime as never, scope).commits(
+    'gl:acme/widgets!7'
+  )
+  expect((reversed as unknown as { id: string }[]).slice(-2).map((item) => item.id)).toEqual([
+    'item-2',
+    'item-1',
+  ])
+})
+
+test('labels follow the cursor past the first hundred', async () => {
+  // Regression: a repository's labels after the hundredth could not be picked.
+  const { calls, runtime } = endlessRuntime()
+  await createScmClient(runtime as never, scope).labels('repo-1')
+  expect(calls[1]!.cursor).toBe('cursor-1')
+})

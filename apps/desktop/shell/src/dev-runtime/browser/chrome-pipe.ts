@@ -228,6 +228,16 @@ export function createCdpConnection(write: (text: string) => void) {
   }
 }
 
+/** The parts of a CDP `Page.Frame` the view reads. `url` never carries the fragment. */
+type MainFrame = Readonly<{
+  id?: string
+  parentId?: string
+  loaderId?: string
+  url?: string
+  urlFragment?: string
+  unreachableUrl?: string
+}>
+
 /** Key definitions for the named keys the engine presses (DOM `key` -> CDP key event fields). */
 export const NAMED_KEY_DEFINITIONS: Readonly<
   Record<string, Readonly<{ code: string; keyCode: number; text?: string }>>
@@ -455,7 +465,9 @@ export function createPipeWebView(
         if (!connection.closed)
           log?.(`browser exited (code ${code ?? 'none'}, signal ${signal ?? 'none'})`)
         if (!heard) deps.onExitBeforeFirstRecord?.()
+        const closing = connection.closed
         connection.close('the browser process exited')
+        if (!closing) gone('the browser process exited')
       },
     })
     browserProcess.read(
@@ -476,6 +488,17 @@ export function createPipeWebView(
 
   let url = 'about:blank'
   let title = ''
+  const goneListeners = new Set<(reason: string) => void>()
+  /** The browser or its page died: nothing waited for will come, and the engine is told. */
+  const gone = (reason: string) => {
+    failWaits(reason)
+    for (const listener of goneListeners) listener(reason)
+  }
+  const failWaits = (reason: string) => {
+    const error = new Error(reason)
+    for (const waiter of loadWaiters) waiter.fail(error)
+    for (const waiter of commitWaiters) waiter.fail(error)
+  }
   let width = options.width
   let height = options.height
   let targetId: string | undefined
@@ -483,7 +506,18 @@ export function createPipeWebView(
   let mainFrameId: string | undefined
   // Lifecycle "load" by loader id, kept briefly: it can arrive before Page.navigate's reply.
   const loaded = new Set<string>()
-  const loadWaiters = new Map<string, () => void>()
+  let mainLoaderId: string | undefined
+  // More than one may wait on a document: a stopped reload takes the next one for its own.
+  const loadWaiters = new Set<{
+    loaderId: string
+    done: () => void
+    fail: (error: Error) => void
+  }>()
+  /** Told of each document the main frame commits; a reload waits on the next one. */
+  const commitWaiters = new Set<{
+    done: (frame: MainFrame) => void
+    fail: (error: Error) => void
+  }>()
   const listeners = new Map<string, Set<(event: { data: unknown }) => void>>()
 
   // Whether an event came from this view's page session. Until the attach reply names the session
@@ -538,6 +572,34 @@ export function createPipeWebView(
     if (typeof record.sessionId === 'string') frameSessions.delete(record.sessionId)
   })
 
+  // A window the page opened: nothing shows it, it loads outside the lane's gate, and it takes the
+  // visible place from the page, which then stops drawing. The engine follows its link in the page.
+  connection.on('Target.attachedToTarget', (params, from) => {
+    const {
+      sessionId: opened,
+      targetInfo: info,
+      waitingForDebugger,
+    } = params as {
+      sessionId?: string
+      targetInfo?: { targetId?: string; type?: string }
+      waitingForDebugger?: boolean
+    }
+    if (from !== undefined || targetId === undefined || info?.targetId === targetId) return
+    const quietly = (method: string, call?: Record<string, unknown>, session?: string) =>
+      connection.send(method, call, session).catch(() => undefined)
+    // The lane has this browser to itself, so any page that starts later came from its page. One
+    // opened with a middle or Ctrl click names no opener.
+    const ours = info?.type === 'page' && waitingForDebugger === true
+    // Its first request is held for good, or a link that works once would be used up (the headless
+    // shell never sends it; full Chrome sometimes has already). It must run to close, or a page
+    // that shares its process hangs.
+    if (ours) void quietly('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, opened)
+    void quietly('Runtime.runIfWaitingForDebugger', undefined, opened)
+    if (ours) void quietly('Target.closeTarget', { targetId: info.targetId })
+  })
+  connection.on('Target.targetCrashed', (params) => {
+    if ((params as { targetId?: string }).targetId === targetId) gone('the page crashed')
+  })
   connection.on('Target.targetInfoChanged', (params) => {
     const info = (
       params as {
@@ -550,10 +612,17 @@ export function createPipeWebView(
   })
   connection.on('Page.frameNavigated', (params, from) => {
     if (!fromPage(from)) return
-    const frame = (params as { frame?: { id?: string; parentId?: string; url?: string } }).frame
+    const frame = (params as { frame?: MainFrame }).frame
     if (!frame || frame.parentId) return
     if (typeof frame.id === 'string') mainFrameId = frame.id
-    if (typeof frame.url === 'string') url = frame.url
+    if (typeof frame.url === 'string') url = `${frame.url}${frame.urlFragment ?? ''}`
+    // Another document took the main frame's place (a page that redirects itself before its load):
+    // the one before it will never report its load.
+    if (typeof frame.loaderId === 'string' && frame.loaderId !== mainLoaderId) {
+      if (mainLoaderId) finishLoad(mainLoaderId)
+      mainLoaderId = frame.loaderId
+    }
+    for (const waiter of commitWaiters) waiter.done(frame)
   })
   connection.on('Page.navigatedWithinDocument', (params, from) => {
     if (!fromPage(from)) return
@@ -568,12 +637,7 @@ export function createPipeWebView(
       frameId?: string
     }
     if (record.name !== 'load' || typeof record.loaderId !== 'string') return
-    const waiter = loadWaiters.get(record.loaderId)
-    if (waiter) waiter()
-    else {
-      loaded.add(record.loaderId)
-      if (loaded.size > 32) loaded.delete(loaded.values().next().value as string)
-    }
+    finishLoad(record.loaderId)
   })
 
   const ready = (async () => {
@@ -590,6 +654,15 @@ export function createPipeWebView(
     })
     sessionId = attached.sessionId
     frameSessions.delete(sessionId)
+    // Attaches each window the page opens, so it can be closed before it loads anything.
+    await connection
+      .send('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+        filter: [{ type: 'page' }],
+      })
+      .catch(() => undefined)
     await connection.send('Page.enable', undefined, sessionId)
     await connection.send('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId)
   })()
@@ -598,21 +671,63 @@ export function createPipeWebView(
   const page = <T = unknown>(method: string, params?: Record<string, unknown>) =>
     ready.then(() => connection.send<T>(method, params, sessionId))
 
+  const finishLoad = (loaderId: string) => {
+    for (const waiter of loadWaiters) if (waiter.loaderId === loaderId) waiter.done()
+    loaded.add(loaderId)
+    if (loaded.size > 32) loaded.delete(loaded.values().next().value as string)
+  }
+
   const waitForLoad = (loaderId: string): Promise<void> =>
-    new Promise((resolve) => {
-      if (loaded.delete(loaderId)) {
+    new Promise((resolve, reject) => {
+      if (loaded.has(loaderId)) {
         resolve()
         return
       }
-      const done = () => {
+      const settled = () => {
         clearTimeout(timer)
-        loadWaiters.delete(loaderId)
+        loadWaiters.delete(waiter)
+      }
+      const done = () => {
+        settled()
         resolve()
       }
       // A page whose load never ends (a hanging subresource) still committed: stop waiting.
       const timer = setTimeout(done, NAVIGATION_SETTLE_MS)
-      loadWaiters.set(loaderId, done)
+      const waiter = {
+        loaderId,
+        done,
+        fail: (error: Error) => {
+          settled()
+          reject(error)
+        },
+      }
+      loadWaiters.add(waiter)
     })
+
+  /** The next document the main frame commits. */
+  const nextCommit = (): Promise<MainFrame> =>
+    new Promise((resolve, reject) => {
+      const waiter = {
+        done: (frame: MainFrame) => {
+          commitWaiters.delete(waiter)
+          resolve(frame)
+        },
+        fail: (error: Error) => {
+          commitWaiters.delete(waiter)
+          reject(error)
+        },
+      }
+      commitWaiters.add(waiter)
+    })
+
+  /** The document's own title: the target's title event can trail the load, or never come. */
+  const readTitle = async () => {
+    const named = await page<{ result?: { value?: unknown } }>('Runtime.evaluate', {
+      expression: 'document.title',
+      returnByValue: true,
+    }).catch(() => ({ result: undefined }))
+    if (typeof named.result?.value === 'string') title = named.result.value
+  }
 
   const mouse = (params: Record<string, unknown>) => page('Input.dispatchMouseEvent', params)
   const key = async (name: string) => {
@@ -673,12 +788,16 @@ export function createPipeWebView(
       if (result.errorText) throw new Error(result.errorText)
       if (result.loaderId) await waitForLoad(result.loaderId)
       if (!url || url === 'about:blank') url = next
-      // The target's title event can trail the load; the document's own title is current.
-      const named = await page<{ result?: { value?: unknown } }>('Runtime.evaluate', {
-        expression: 'document.title',
-        returnByValue: true,
-      }).catch(() => ({ result: undefined }))
-      if (typeof named.result?.value === 'string') title = named.result.value
+      await readTitle()
+    },
+    async reload() {
+      const commit = nextCommit()
+      commit.catch(() => undefined)
+      await page('Page.reload')
+      const frame = await commit
+      if (frame.unreachableUrl) throw new Error('net::ERR_FAILED')
+      if (frame.loaderId) await waitForLoad(frame.loaderId)
+      await readTitle()
     },
     async evaluate<T = unknown>(script: string): Promise<T> {
       const result = await page<{
@@ -715,6 +834,9 @@ export function createPipeWebView(
       set.add(listener)
       listeners.set(type, set)
       subscribe(type)
+    },
+    onGone(listener) {
+      goneListeners.add(listener)
     },
     frames: {
       cdp<T = unknown>(frameSession: string, method: string, params?: Record<string, unknown>) {
@@ -822,6 +944,7 @@ export function createPipeWebView(
       if (connection.closed) return
       void connection.send('Browser.close', undefined).catch(() => undefined)
       connection.close('the browser view was closed')
+      failWaits('the browser view was closed')
       const running = browserProcess
       if (running && !exited) setTimeout(() => running.kill(), CLOSE_GRACE_MS).unref?.()
     },

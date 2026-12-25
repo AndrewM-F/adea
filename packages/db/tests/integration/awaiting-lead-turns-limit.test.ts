@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm'
 
 import { ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
-import { createDirectAgentTopic } from '../../src/conversations'
+import { createDirectAgentTopic, createMessage } from '../../src/conversations'
 import { createUserWithAuthIdentity } from '../../src/identity'
 import {
   markLeadTurnDispatchPending,
@@ -33,7 +33,8 @@ describe.skipIf(!connectionUrl)('turns waiting on a person in a busy workspace',
   })
   afterAll(async () => connection.close())
 
-  test('a colleague’s newer private turn does not push the reader’s own off the list', async () => {
+  /** A workspace and a maker of conversations whose latest turn waits on a person. */
+  async function busyWorkspace() {
     const db = connection.db
     const person = () =>
       createUserWithAuthIdentity(db, {
@@ -81,17 +82,38 @@ describe.skipIf(!connectionUrl)('turns waiting on a person in a busy workspace',
         state: 'awaiting_input',
         observedAt: new Date().toISOString(),
       })
-      return leadTurn.intentId
+      return { channelId: chat.id, intentId: leadTurn.intentId }
     }
+    const listed = async (principal: UserPrincipalRef, limit = 1) =>
+      (await listAwaitingLeadTurnsForUser(db, workspace.id, principal, limit)).map(
+        ({ intentId }) => intentId
+      )
+    return { colleague, db, listed, reader, waitingTurn, workspace }
+  }
+
+  test('a colleague’s newer private turn does not push the reader’s own off the list', async () => {
+    const { colleague, listed, reader, waitingTurn } = await busyWorkspace()
     const mine = await waitingTurn(reader)
     const theirs = await waitingTurn(colleague)
 
-    const listed = async (principal: UserPrincipalRef) =>
-      (await listAwaitingLeadTurnsForUser(db, workspace.id, principal, 1)).map(
-        ({ intentId }) => intentId
-      )
-    expect(await listed(reader)).toEqual([mine])
-    expect(await listed(colleague)).toEqual([theirs])
+    expect(await listed(reader)).toEqual([mine.intentId])
+    expect(await listed(colleague)).toEqual([theirs.intentId])
+  })
+
+  test('the conversation with the latest message comes first, not the one last created', async () => {
+    const { db, listed, reader, waitingTurn, workspace } = await busyWorkspace()
+    const older = await waitingTurn(reader)
+    const newer = await waitingTurn(reader)
+    expect(await listed(reader, 2)).toEqual([newer.intentId, older.intentId])
+
+    await createMessage(db, workspace.id, older.channelId, reader, {
+      ...sealedBody('Any news?'),
+      idempotencyKey: crypto.randomUUID(),
+      sender: reader,
+    })
+    expect(await listed(reader, 2)).toEqual([older.intentId, newer.intentId])
+    // The list is cut after ordering, so the busiest conversation is the one that stays.
+    expect(await listed(reader)).toEqual([older.intentId])
   })
   test('a finished turn does not answer for a later message the reader is refused', async () => {
     const db = connection.db

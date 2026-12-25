@@ -89,6 +89,25 @@ describe('source control app provider accounts', () => {
     expect(state.settledAccount('github')?.status).toBe('disconnected')
   })
 
+  test("only the person's own check asks past a cached account", async () => {
+    const asked: boolean[] = []
+    const state = createState({
+      account: async (_provider: ScmProvider, refresh = false) => {
+        asked.push(refresh)
+        return ACCOUNT
+      },
+      projects: async () => [],
+      repos: async () => [],
+      worktrees: async () => [],
+      sessions: async () => [],
+      setRepoProviders: () => undefined,
+      accountRepositories: async () => [],
+      browse: async () => [],
+    } as unknown as ScmClient)
+    await state.checkProvider('gitlab')
+    expect(asked).toEqual([true])
+  })
+
   test('providers settle independently', async () => {
     const { client, release } = gatedAccountClient()
     const state = createState(client)
@@ -178,6 +197,90 @@ describe('a sync that changed nothing keeps every row', () => {
     expect(state.openPulls('repo-1')[1]).not.toBe(second!)
     expect(state.openPulls('repo-1')[1]?.title).toBe('Second, renamed')
   })
+
+  test('a background account check that got no answer keeps the page and its lists', async () => {
+    let failure: { code: string } | undefined
+    const client = {
+      ...syncingClient(() => ['First', 'Second']),
+      account: async () => {
+        if (failure) throw Object.assign(new Error('no answer'), failure)
+        return ACCOUNT
+      },
+    } as unknown as ScmClient
+    const state = createState(client)
+    await state.sync()
+    expect(state.openPulls('repo-1')).toHaveLength(2)
+
+    // Regression: one timed out check replaced the whole page with "Connect GitHub", closing the
+    // open pull request with any half-typed comment, and emptied every inbox.
+    for (const code of ['remote_unavailable', 'rate_limited', 'timeout', 'unavailable']) {
+      failure = { code }
+      await state.sync()
+      expect(state.openPulls('repo-1')).toHaveLength(2)
+      expect(state.disconnected()).toBeUndefined()
+    }
+
+    // Signed out is a fact about the account: its lists go.
+    failure = { code: 'unauthenticated' }
+    await state.sync()
+    expect(state.disconnected()?.reason).toBe('no answer')
+    expect(state.openPulls('repo-1')).toEqual([])
+  })
+
+  test('a background sync that cannot read the projects keeps the page', async () => {
+    let down = true
+    const base = syncingClient(() => ['First'])
+    const client = {
+      ...base,
+      projects: async () => {
+        if (down) throw new Error('no answer')
+        return (base as unknown as { projects(): Promise<unknown> }).projects()
+      },
+      accountRepositories: async () => [],
+      browse: async () => [],
+    } as unknown as ScmClient
+    const state = createState(client)
+    await state.sync()
+    expect(state.catalogError()).toBe('no answer')
+    down = false
+    await state.sync()
+    expect(state.catalogError()).toBeUndefined()
+
+    // Regression: one missed answer replaced the open pull request with "Projects could not be
+    // loaded" until the next sync.
+    down = true
+    await state.sync()
+    expect(state.catalogError()).toBeUndefined()
+    expect(state.openPulls('repo-1')).toHaveLength(1)
+    // Asked for by the viewer, it says what went wrong.
+    await state.sync(true)
+    expect(state.catalogError()).toBe('no answer')
+  })
+
+  test('Sync now reads past the caches, even while a background sync runs', async () => {
+    // Regression: the button answered from the host's cached lists, up to two minutes old, and a
+    // press during a background sync did nothing at all.
+    const reads: string[] = []
+    const base = syncingClient(() => ['First'])
+    const client = {
+      ...base,
+      summaries: async (repoId: string) => {
+        reads.push('list')
+        return (base as { summaries(id: string): Promise<unknown> }).summaries(repoId)
+      },
+      repository: async (_repoId: string, refresh?: boolean) => {
+        reads.push(refresh ? 'fresh repository' : 'repository')
+        return { id: 'repo-1' }
+      },
+      accountRepositories: async () => [],
+      browse: async () => [],
+    } as unknown as ScmClient
+    const state = createState(client)
+    const background = state.sync()
+    await Promise.all([background, state.sync(true)])
+    // The fresh repository read drops the cached list, so the list is read after it.
+    expect(reads).toEqual(['repository', 'list', 'fresh repository', 'list'])
+  })
 })
 
 const catalogRepo = (id: string) => ({
@@ -264,6 +367,104 @@ describe('source control app session snapshot', () => {
     })
     await state.sync()
     expect(log[0]).toBe('repo-b')
+  })
+})
+
+describe('source control app shortcuts', () => {
+  test('a repository checked out twice counts and lists each pull request once', async () => {
+    const state = createState({
+      ...catalogClient([]),
+      repos: async () => ['repo-a', 'repo-b'].map((id) => ({ ...catalogRepo('app'), id })),
+      worktrees: async () => [
+        { id: 'w', repoId: 'repo-b', headRef: 'branch-gh:adea-ai/app#1', archived: false },
+      ],
+      sessions: async () => [
+        { id: 's', projectId: 'project-b', worktreeId: 'w', lifecycle: 'ready', archived: false },
+      ],
+      summaries: async (repoId: string) => ({
+        items: [
+          {
+            ...pull('gh:adea-ai/app#1', 'Mine'),
+            repoId,
+            author: { login: 'octocat', kind: 'user' },
+          },
+        ],
+      }),
+    } as unknown as ScmClient)
+    await state.sync()
+    expect(state.shortcutCounts()).toEqual({ needsYou: 1, ready: 1 })
+    // The checkout whose session works on it is the one that lists it.
+    expect(state.everyOpen().map(({ project }) => project.repoId)).toEqual(['repo-b'])
+  })
+})
+
+describe('source control app open pull requests', () => {
+  test('a repository with more than one page of them reads the next pages too', async () => {
+    const reads: Record<string, number> = {}
+    const pages: Record<string, unknown> = {
+      first: { items: [pull('pr-1', 'One'), pull('pr-2', 'Two')], nextCursor: 'second' },
+      // Two moved down a page while the first was read.
+      second: { items: [pull('pr-2', 'Two'), pull('pr-3', 'Three')], nextCursor: 'third' },
+    }
+    const state = createState({
+      ...catalogClient([]),
+      summaries: async (repoId: string, _state: string, cursor = 'first') => {
+        reads[repoId] = (reads[repoId] ?? 0) + 1
+        if (repoId !== 'repo-a') return { items: [] }
+        if (!pages[cursor]) throw new Error('rate limited')
+        return pages[cursor]
+      },
+    } as unknown as ScmClient)
+    await state.sync()
+    expect(state.openPulls('repo-a').map((pr) => pr.id)).toEqual(['pr-1', 'pr-2', 'pr-3'])
+    // Every sync pays for each page: a repository whose first page is all of them costs one read.
+    expect(reads).toEqual({ 'repo-a': 3, 'repo-b': 1 })
+    // The third page failed: what was read stays, and the count says there is more.
+    expect(state.pulls().get('repo-a')).toMatchObject({ more: true })
+    expect(state.pulls().get('repo-a')?.error).toBeUndefined()
+    expect(state.pulls().get('repo-b')).toMatchObject({ more: false })
+  })
+})
+
+const failure = (code: string) => Object.assign(new Error(code), { code })
+
+describe('source control app while a provider does not answer', () => {
+  test('a network failure keeps the account and the last pull requests; a sign-out drops them', async () => {
+    let refusal: Error | undefined
+    const answer = <T>(value: T) => {
+      if (refusal) throw refusal
+      return value
+    }
+    const state = createState({
+      ...catalogClient([]),
+      account: async () => answer(ACCOUNT),
+      summaries: async (repoId: string) =>
+        answer({
+          items: repoId === 'repo-a' ? [pull('pr-1', 'One')] : [],
+          ...(repoId === 'repo-a' ? { nextCursor: 'loop' } : {}),
+        }),
+    } as unknown as ScmClient)
+    const shown = () => state.openPulls('repo-a').map((pr) => pr.id)
+    await state.sync()
+    expect(shown()).toEqual(['pr-1'])
+
+    refusal = failure('remote_unavailable')
+    await state.sync()
+    expect(shown()).toEqual(['pr-1'])
+    expect(state.viewer('github')).toBe('octocat')
+    expect(state.disconnected()).toBeUndefined()
+    // The project says why its list may be old, and still that it is a part of them.
+    expect(state.pulls().get('repo-a')).toMatchObject({ error: 'remote_unavailable', more: true })
+
+    // A check the person asks for reports the failure; the list still stays through the next sync.
+    expect((await state.checkProvider('github')).status).toBe('disconnected')
+    await state.sync()
+    expect(shown()).toEqual(['pr-1'])
+
+    refusal = failure('unauthenticated')
+    await state.sync()
+    expect(state.account('github').status).toBe('disconnected')
+    expect(shown()).toEqual([])
   })
 })
 
@@ -453,5 +654,91 @@ describe('source control app checkouts on this device', () => {
       openCountMore: false,
     })
     expect(added?.projectId).toBe('project-themes')
+  })
+})
+
+type Listing = { items: ReturnType<typeof pull>[] }
+const listed = (repoId: string, titles: readonly string[]): Listing => ({
+  items: titles.map((title, index) => ({ ...pull(`pr-${index + 1}`, title), repoId })),
+})
+
+describe('answers that land late', () => {
+  const remote = {
+    provider: 'github',
+    host: 'github.com',
+    ownerPath: 'octo',
+    displayUrl: 'github.com/octo/app',
+  }
+  /** Two checkouts of one repository whose list reads wait for the test. */
+  function gated() {
+    const reads: { repoId: string; land(titles: readonly string[]): void }[] = []
+    const client = {
+      summaries: (repoId: string) =>
+        new Promise<Listing>((resolve) => {
+          reads.push({ repoId, land: (titles) => resolve(listed(repoId, titles)) })
+        }),
+      repository: async () => ({}),
+      repos: async () => [
+        { id: 'repo-1', remote },
+        { id: 'repo-2', remote },
+      ],
+    } as unknown as ScmClient
+    const state = createState(client)
+    const titles = (repoId: string) =>
+      state
+        .pulls()
+        .get(repoId)
+        ?.items.map((item) => item.title)
+    return { state, reads, titles }
+  }
+
+  test('a merged pull request stays gone when an older list lands after it', async () => {
+    // Regression: a background sync that started before a merge put the merged pull request back.
+    const { state, reads, titles } = gated()
+    const first = state.loadRepo('repo-1')
+    reads[0]!.land(['First', 'Second'])
+    await first
+    const sync = state.loadRepo('repo-1')
+    state.absorb({ ...pull('pr-1', 'First'), state: 'merged' } as never)
+    expect(titles('repo-1')).toEqual(['Second'])
+    reads[1]!.land(['First', 'Second'])
+    await sync
+    expect(titles('repo-1')).toEqual(['Second'])
+    // A list asked for after the merge is the truth again.
+    const later = state.loadRepo('repo-1')
+    reads[2]!.land(['First, reopened', 'Second'])
+    await later
+    expect(titles('repo-1')).toEqual(['First, reopened', 'Second'])
+  })
+
+  test('of two reads of one repository, the one asked for last wins', async () => {
+    const { state, reads, titles } = gated()
+    const older = state.loadRepo('repo-1')
+    const newer = state.loadRepo('repo-1')
+    reads[1]!.land(['New title'])
+    await newer
+    reads[0]!.land(['Old title'])
+    await older
+    expect(titles('repo-1')).toEqual(['New title'])
+  })
+
+  test('a change reaches every checkout of the repository that lists it', async () => {
+    // Regression: with two checkouts of one repository, merging from one left the other's row, the
+    // counts and the shortcuts showing the pull request as open.
+    const { state, reads, titles } = gated()
+    const loads = [state.loadRepo('repo-1'), state.loadRepo('repo-2')]
+    for (const read of reads) read.land(['First', 'Second'])
+    await Promise.all(loads)
+    state.absorb({ ...pull('pr-2', 'Second, renamed') } as never)
+    expect(titles('repo-2')).toEqual(['First', 'Second, renamed'])
+    expect(
+      state
+        .pulls()
+        .get('repo-2')
+        ?.items.map((item) => item.repoId)
+    ).toEqual(['repo-2', 'repo-2'])
+    state.absorb({ ...pull('pr-1', 'First'), state: 'merged' } as never)
+    expect(titles('repo-1')).toEqual(['Second, renamed'])
+    expect(titles('repo-2')).toEqual(['Second, renamed'])
   })
 })

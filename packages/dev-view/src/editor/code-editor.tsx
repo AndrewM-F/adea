@@ -28,7 +28,9 @@ import {
   editorPreferences,
   subscribeEditorPreferences,
 } from './editor-preferences'
-import { executeOperation, type WorktreeContext } from '../files/worktree-context'
+import { createCurrentSignal } from '../current-signal'
+import { createDebouncedRefresh } from '../polling'
+import { executeOperation, fileErrorText, type WorktreeContext } from '../files/worktree-context'
 import type { DevRuntimeService } from '../platform'
 import {
   classifySaveReply,
@@ -60,7 +62,14 @@ import {
   type TextPreviewKind,
 } from './file-preview'
 import { FilePreview } from './file-preview-view'
-import { joinDocument, type DocumentMembership, type DocumentPeer } from './editor-sync'
+import { dropEditorDraft, editorDraft, keepEditorDraft } from './editor-drafts'
+import {
+  joinDocument,
+  savesSettled,
+  saveInTurn,
+  type DocumentHold,
+  type DocumentMembership,
+} from './editor-sync'
 import { baseTextFromHunks, type GutterHunk } from './git-gutter'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 
@@ -76,12 +85,18 @@ export type CodeEditorProps = Readonly<{
   previewOnlyReason?: string | undefined
   /** Saving on this provider requires the identity of a complete file read. */
   requireContentIdentity?: boolean
+  /** The Sandbox session whose guest holds the file, not the worktree on this computer. */
+  guestSessionId?: string
   /** The paired machine that owns this file. */
   machineLabel?: string
   /** Shows a close button; the tabbed editor closes from its tab instead. */
   onClose?(): void
   /** Reports unsaved edits, so the tab can mark them and pin itself. */
   onDirtyChange?(dirty: boolean): void
+  /** The session the tab belongs to: text not saved yet is kept for it while it is off screen. */
+  sessionId?: string | undefined
+  /** The tab holds unsaved edits: show the text kept when its session left the screen. */
+  restoreUnsaved?: boolean
   /** Moves the cursor here once the file is ready; a new `serial` moves it again. */
   reveal?: Readonly<{ line: number; column: number; serial: number }> | undefined
 }>
@@ -89,6 +104,7 @@ export type CodeEditorProps = Readonly<{
 type MirrorHandle = {
   getText(): string
   applyRemoteChanges(changes: import('@codemirror/state').ChangeSet): void
+  setText(text: string): void
   setGitBase(text: string | undefined): void
   setEditable(editable: boolean): void
   setLineWrapping(wrapping: boolean): void
@@ -112,7 +128,16 @@ type FileReadReply = {
 // when the host exposes a stream transport, and stay bounded read-only
 // previews otherwise (#399 residue).
 const CONTROL_INLINE_MAX = 256 * 1024
+// A save carries its bytes as base64 inside the 256 KiB command, so it holds about 190 KiB of file;
+// the rest goes through the write stream.
+const CONTROL_SAVE_MAX = 180 * 1024
 const FILE_STREAM_MAX = 64 * 1024 * 1024
+/** Pins "no file here", as the host reports a path with nothing at it. */
+const ABSENT_IDENTITY: FileIdentity = { mtimeNs: '0', size: '0' }
+/** How often an open re-reads a file that keeps changing while it is read. */
+const READ_ATTEMPTS = 3
+/** A burst of changes on disk (a checkout, an agent's edits) is looked at once. */
+const FOLLOW_DISK_DEBOUNCE_MS = 150
 
 /** The host stream transport, when this runtime can attach minted grants. */
 function streamTransportOf(runtime: DevRuntimeService) {
@@ -120,18 +145,27 @@ function streamTransportOf(runtime: DevRuntimeService) {
 }
 
 export function CodeEditor(props: CodeEditorProps): JSX.Element {
-  const [mirror, setMirror] = createSignal<MirrorHandle | undefined>()
-  const [document, setDocument] = createSignal<EditorDocument | undefined>()
+  // What the save, load and reload flows below decide with is read right after it is written.
+  const [mirror, setMirror] = createCurrentSignal<MirrorHandle>()
+  const [document, setDocument] = createCurrentSignal<EditorDocument>()
   // The compare-and-swap chain (#677): the identity the next save pins and
   // whether a conflict against an external writer is being surfaced — one
   // model state, transitioned only through the save-conflict records.
-  const [cas, setCas] = createSignal<EditorCasState>(
+  const [cas, setCas] = createCurrentSignal<EditorCasState>(
     untrack(() => initialEditorCas(props.identity))
   )
-  const [dirty, setDirty] = createSignal(false)
-  const [readOnlyReason, setReadOnlyReason] = createSignal<string | undefined>()
+  // The same file open in another pane is the same document (editor-sync.ts).
+  const documentScope = props.runtime.preferenceScope?.()
+  const documentKey =
+    `${documentScope?.accountId ?? ''}\u0000${documentScope?.workspaceId ?? ''}\u0000` +
+    `${documentScope?.runtimeNodeId ?? ''}\u0000${props.guestSessionId ?? props.worktree.worktreeId}\u0000${props.relativePath}`
+  const draftKey = untrack(() => `${props.sessionId ?? ''}\u0000${documentKey}`)
+  /** The text kept when this tab's session left the screen, until an editor shows it. */
+  const keptDraft = () => (untrack(() => props.restoreUnsaved) ? editorDraft(draftKey) : undefined)
+  const [dirty, setDirty] = createCurrentSignal(keptDraft() !== undefined)
+  const [readOnlyReason, setReadOnlyReason] = createCurrentSignal<string>()
   const [notice, setNotice] = createSignal<string | undefined>()
-  const [status, setStatus] = createSignal<'loading' | 'ready' | 'failed'>('loading')
+  const [status, setStatus] = createCurrentSignal<'loading' | 'ready' | 'failed'>('loading')
   const [previewText, setPreviewText] = createSignal<string | undefined>()
   // Images and PDFs show as themselves; Markdown, tables and SVG open on their preview and switch
   // to the editable source (T3 Code's file viewer).
@@ -148,27 +182,37 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     return mirror()?.getText() ?? document()?.text ?? ''
   }
 
-  // The same file open in another pane is the same document (editor-sync.ts).
-  const documentScope = props.runtime.preferenceScope?.()
-  const documentKey =
-    `${documentScope?.accountId ?? ''}\u0000${documentScope?.workspaceId ?? ''}\u0000` +
-    `${documentScope?.runtimeNodeId ?? ''}\u0000${props.worktree.worktreeId}\u0000${props.relativePath}`
-  let membership: DocumentMembership<FileIdentity> | undefined
-  const peer: DocumentPeer<FileIdentity> = {
-    text: () => mirror()?.getText(),
-    identity: () => cas().pinnedIdentity,
-    applyChanges: (changes) => mirror()?.applyRemoteChanges(changes),
-    baselineChanged: (baseline) => {
-      if (baseline.kind === 'reloaded') {
-        void reload({ broadcast: false })
-        return
-      }
-      setCas((current) => editorCasAfterSave(current, { kind: 'saved' }, baseline.identity))
-      setDirty(mirror()?.getText() !== baseline.text)
-      // Another pane saved this file and recorded its own evidence.
-      savedText = baseline.text
-    },
+  /** Everything this editor knows about the file, once it shows it. */
+  const held = (): DocumentHold<FileIdentity> | undefined => {
+    const text = mirror()?.getText()
+    const current = document()
+    if (text === undefined || !current) return undefined
+    const { pinnedIdentity: identity, conflict } = cas()
+    return { text, document: current, savedText, identity, conflict, dirty: dirty() }
   }
+  /** Shows `next` in the open editor, in place; what was there is one undo away. */
+  const show = (handle: MirrorHandle, next: DocumentHold<FileIdentity>): void => {
+    setDocument(next.document)
+    setCas({ pinnedIdentity: next.identity, conflict: next.conflict })
+    savedText = next.savedText
+    handle.setText(next.text)
+    setDirty(next.dirty)
+    if (savedText !== undefined) void loadGitBase(handle, savedText)
+  }
+  const membership: DocumentMembership<FileIdentity> = joinDocument(documentKey, {
+    held,
+    applyChanges: (changes) => mirror()?.applyRemoteChanges(changes),
+    shown: (next) => {
+      const handle = mirror()
+      if (handle) show(handle, next)
+    },
+    saved: (text, identity) => {
+      setCas((current) => editorCasAfterSave(current, { kind: 'saved' }, identity))
+      setDirty(mirror()?.getText() !== text)
+      // Another pane saved this file and recorded its own evidence.
+      savedText = text
+    },
+  })
 
   // Autosave follows the Settings choice live; it never writes a file with nothing to save, one in
   // a conflict (that needs the person's choice), or one that is read-only.
@@ -184,6 +228,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   let loads = 0
   let disposed = false
 
+  const scheduleFollowDisk = createDebouncedRefresh(followDisk, FOLLOW_DISK_DEBOUNCE_MS)
+
   onSettled(() => {
     void load(props.identity)
     const stopPreferences = subscribeEditorPreferences(() => {
@@ -193,13 +239,34 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       mirror()?.setHighlightActiveLine(preferences.highlightActiveLine)
       autosave.setMode(preferences.autosave)
     })
-    return stopPreferences
+    // An open file follows the disk while it has no unsaved edits; with some, the save finds out.
+    const scope = props.runtime.preferenceScope?.()
+    const stopEvents =
+      scope &&
+      props.runtime.events?.()?.on('git.statusInvalidated', scope, (event) => {
+        // The files pane's rule, written out: importing it loads the utility panes with the editor.
+        if (event.worktreeId !== props.worktree.worktreeId) return
+        if (event.reason === 'refreshed' || event.reason === 'stopped') return
+        const { directories } = event
+        const folder = props.relativePath.slice(0, Math.max(0, props.relativePath.lastIndexOf('/')))
+        // A commit in a terminal changes Git's folder only.
+        if (Array.isArray(directories) && !directories.some((at) => at === folder || at === '.git'))
+          return
+        scheduleFollowDisk()
+      })
+    return () => {
+      stopPreferences()
+      stopEvents?.()
+    }
   })
 
   onCleanup(() => {
     disposed = true
     autosave.dispose()
-    membership?.leave()
+    membership.leave()
+    // Another pane that shows the file still has the text. A draft no editor has shown yet stays.
+    const mine = held()
+    if (mine?.dirty && !membership.existing()) keepEditorDraft(draftKey, mine)
     mirror()?.destroy()
     revokeMedia()
   })
@@ -226,6 +293,17 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       // A line only means something in the source.
       setView('source')
       handle.revealLine(reveal.line, reveal.column)
+    }
+  )
+
+  // A file that was kept or jumped to moves the person into its pane before the text is there: the
+  // pane itself holds the keys until then, and hands them over.
+  createEffect(
+    () => mirror() !== undefined && !showingPreview(),
+    (shown) => {
+      const pane = surfaceElement?.closest('[data-pane-id]')
+      if (shown && pane && pane === pane.ownerDocument.activeElement)
+        surfaceElement?.querySelector<HTMLElement>('.cm-content')?.focus()
     }
   )
 
@@ -275,25 +353,61 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     return (await onFile<{ identity: FileIdentity }>('dev.files.stat')).identity
   }
 
-  /** Opens the file as `identity` describes it: its size picks the read path. */
-  async function load(identity: FileIdentity, fromPeer = true): Promise<void> {
+  /** Whether a file this large is read through the bulk stream. */
+  const streams = ({ size }: FileIdentity) =>
+    Number(size) > CONTROL_INLINE_MAX &&
+    Number(size) <= FILE_STREAM_MAX &&
+    props.maxInlineWriteBytes === undefined &&
+    props.previewOnlyReason === undefined
+
+  /** The whole file as it is now. `identity` is what the caller last saw, whose size picks the read
+   *  path; a file that changed since is looked at again rather than refused or cut short. */
+  async function readFile(identity: FileIdentity): Promise<FileReadReply> {
+    let seen = identity
+    for (let attempt = 1; ; attempt += 1) {
+      if (!streams(seen)) {
+        const read = await onFile<FileReadReply>('dev.files.read')
+        if (read.eof || attempt === READ_ATTEMPTS || !streamTransportOf(props.runtime)) return read
+        if (!streams(read.entry.identity)) return read
+        seen = read.entry.identity
+      }
+      try {
+        return await streamOpen(seen)
+      } catch (reply) {
+        if (attempt === READ_ATTEMPTS || classifySaveReply(reply).kind !== 'conflict') throw reply
+        seen = await liveIdentity()
+      }
+    }
+  }
+
+  /**
+   * Reads the file and shows it. `purpose`: the first `open` starts from the text another pane shows
+   * or the draft kept for this tab, a `reload` drops local edits, and to `follow` the disk is given
+   * up as soon as there are edits to lose. Until the read succeeds nothing on screen changes.
+   */
+  async function load(
+    identity: FileIdentity,
+    purpose: 'open' | 'reload' | 'follow' = 'open'
+  ): Promise<void> {
     const ticket = (loads += 1)
     const current = () => !disposed && ticket === loads
+    // A file already shown stays on screen, and stays editable, while it is read again.
+    const showsFile = status() === 'ready'
     try {
-      setStatus('loading')
-      const size = Number(identity.size)
-      const read =
-        size > CONTROL_INLINE_MAX &&
-        size <= FILE_STREAM_MAX &&
-        props.maxInlineWriteBytes === undefined &&
-        props.previewOnlyReason === undefined
-          ? await streamOpen(identity)
-          : await onFile<FileReadReply>('dev.files.read')
+      if (!showsFile) setStatus('loading')
+      // A save still running when the tab left the screen settles what its draft is based on.
+      if (keptDraft()) await savesSettled(documentKey)
+      const read = await readFile(identity).catch((reply: unknown) => {
+        // The text kept for this tab needs no disk to be shown.
+        if (!keptDraft()) throw reply
+        if (current()) setNotice(fileErrorText(reply))
+        return undefined
+      })
       if (!current()) return
-      // (Re)loading pins the disk identity and clears any conflict — the
-      // Reload resolution's model transition; local edits are dropped here.
-      setCas(editorCasAfterReload(read.entry.identity))
+      if (!read) return await mount(undefined, current)
+      if (purpose === 'follow' && (dirty() || cas().conflict)) return
       if (isMediaPreview(previewKind)) {
+        setCas(editorCasAfterReload(read.entry.identity))
         revokeMedia()
         setMediaUrl(undefined)
         if (!read.eof) {
@@ -320,60 +434,86 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
           : props.requireContentIdentity && !read.entry.identity.contentSha256
             ? 'this host cannot save Sandbox files'
             : undefined)
-      if (!readiness.editable || previewReason) {
+      if ((!readiness.editable || previewReason) && !(purpose === 'open' && keptDraft())) {
+        mirror()?.destroy()
+        setMirror(undefined)
+        setDirty(false)
+        setCas(editorCasAfterReload(read.entry.identity))
         setReadOnlyReason(readiness.editable ? previewReason : readiness.reason)
         setPreviewText(new TextDecoder('utf-8', { fatal: false }).decode(read.bytes))
         setStatus('ready')
         return
       }
       const parsed = documentFromRead(read)
-      setDocument(parsed)
-      savedText = parsed.text
-      setReadOnlyReason(undefined)
-      const { createMirror } = await import('./editor-mirror')
-      if (!current()) return
-      setStatus('ready')
-      const container = surfaceElement
-      if (!container) return
-      container.innerHTML = ''
-      membership?.leave()
-      membership = joinDocument(documentKey, peer)
-      const other = fromPeer ? membership.existing() : undefined
-      const sharedText = other?.text()
-      // The other pane's text belongs to the disk copy that pane saw, not to the one just read:
-      // pinning the newer one would let a save silently replace an outside change.
-      const sharedIdentity = other?.identity?.()
-      if (sharedIdentity) setCas(editorCasAfterReload(sharedIdentity))
-      const shared = membership
-      const handle = createMirror({
-        parent: container,
-        initialText: sharedText ?? parsed.text,
-        editable: true,
-        onDocChanged: (edited, local) => {
-          setDirty(edited)
-          setTextVersion((version) => version + 1)
-          // Only the pane typed in saves on its own; the other follows its save.
-          if (local) autosave.edited()
-        },
-        onLocalChanges: (changes) => shared.changed(changes),
-        onSave: () => void save(),
-        lineWrapping: editorPreferences().wordWrap,
-        lineNumbers: editorPreferences().lineNumbers,
-        highlightActiveLine: editorPreferences().highlightActiveLine,
-        onBlur: () => autosave.blurred(),
-        restoreKey: documentKey,
-        filename: props.relativePath,
-        label: props.relativePath,
-        describedBy: keysHintId,
-      })
-      setMirror(handle)
-      if (sharedText !== undefined && sharedText !== parsed.text) setDirty(true)
-      void loadGitBase(handle, parsed.text)
+      const disk: DocumentHold<FileIdentity> = {
+        text: parsed.text,
+        document: parsed,
+        savedText: parsed.text,
+        identity: read.entry.identity,
+        conflict: false,
+        dirty: false,
+      }
+      const open = mirror()
+      if (!open) return await mount(disk, current)
+      show(open, disk)
+      membership.show(disk)
     } catch (reply) {
-      if (!current()) return
-      setNotice(describeError(reply))
-      setStatus('failed')
+      if (!current() || purpose === 'follow') return
+      setNotice(fileErrorText(reply))
+      if (!showsFile) setStatus('failed')
     }
+  }
+
+  /**
+   * Puts the editor on screen. It starts from the text another pane shows, else the draft kept for
+   * this tab, else the disk (undefined when it could not be read). Unsaved text comes with the file
+   * it was typed on, so a save still finds an outside change.
+   */
+  async function mount(
+    disk: DocumentHold<FileIdentity> | undefined,
+    current: () => boolean
+  ): Promise<void> {
+    const { createMirror } = await import('./editor-mirror')
+    if (!current()) return
+    const container = surfaceElement
+    const other = membership.existing()
+    const kept = keptDraft()
+    // A draft the disk already has is saved.
+    const draft = kept && kept.text !== disk?.text ? kept : undefined
+    const next = draft && !other?.dirty ? draft : (other ?? disk)
+    setReadOnlyReason(undefined)
+    setStatus(next ? 'ready' : 'failed')
+    if (!container || !next) return
+    // An empty file has nothing to preview: it was opened to be written.
+    if (next.text === '') setView('source')
+    container.innerHTML = ''
+    const handle = createMirror({
+      parent: container,
+      initialText: next.text,
+      editable: true,
+      onDocChanged: (edited, local) => {
+        setDirty(edited)
+        setTextVersion((version) => version + 1)
+        // Only the pane typed in saves on its own; the other follows its save.
+        if (local) autosave.edited()
+      },
+      onLocalChanges: (changes) => membership.changed(changes),
+      onSave: () => void save(),
+      lineWrapping: editorPreferences().wordWrap,
+      lineNumbers: editorPreferences().lineNumbers,
+      highlightActiveLine: editorPreferences().highlightActiveLine,
+      onBlur: () => autosave.blurred(),
+      restoreKey: documentKey,
+      filename: props.relativePath,
+      label: props.relativePath,
+      describedBy: keysHintId,
+    })
+    setMirror(handle)
+    show(handle, next)
+    if (kept) dropEditorDraft(draftKey)
+    if (next === draft) membership.show(next)
+    // The other pane saved after this read, or the disk changed since that pane read it.
+    else if (next === other && !next.dirty) void followDisk().catch(() => undefined)
   }
 
   /**
@@ -459,21 +599,11 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       .catch(() => undefined)
   }
 
-  let lastSave: Promise<void> | undefined
+  const save = (): Promise<void> => saveInTurn(documentKey, saveNow)
 
-  /** One save at a time: a second one beside it would be refused for the first one's own write. */
-  function save(): Promise<void> {
-    const next = lastSave
-      ? lastSave.then(() => (disposed || !dirty() || cas().conflict ? undefined : writeNow()))
-      : writeNow()
-    const running = next.finally(() => {
-      if (lastSave === running) lastSave = undefined
-    })
-    lastSave = running
-    return running
-  }
-
-  async function writeNow(): Promise<void> {
+  async function saveNow(waited: boolean): Promise<void> {
+    // The save before this one wrote the same text, or the editor closed while this one waited.
+    if (waited && (disposed || !dirty())) return
     const currentDocument = document()
     const handle = mirror()
     const scope = props.runtime.preferenceScope?.()
@@ -486,7 +616,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     }
     try {
       let savedIdentity: FileIdentity | undefined
-      if (content.byteLength > CONTROL_INLINE_MAX && streamTransportOf(props.runtime)) {
+      if (content.byteLength > CONTROL_SAVE_MAX && streamTransportOf(props.runtime)) {
         savedIdentity = await streamSave(content)
       } else {
         savedIdentity = await controlSave(content)
@@ -497,7 +627,16 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       // Typing during the write leaves the file edited: only a still-matching text is clean.
       setDirty(mirror()?.getText() !== text)
       setNotice(undefined)
-      membership?.baseline({ kind: 'saved', text, identity: savedIdentity })
+      membership.saved(text, savedIdentity)
+      // The tab left the screen during the write: its draft now builds on what was written.
+      const draft = disposed ? editorDraft(draftKey) : undefined
+      if (draft)
+        keepEditorDraft(draftKey, {
+          ...draft,
+          savedText: text,
+          identity: savedIdentity,
+          conflict: false,
+        })
     } catch (reply) {
       const decision = classifySaveReply(reply)
       setCas((current) => editorCasAfterSave(current, decision))
@@ -540,46 +679,47 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     try {
       const identity = props.requireContentIdentity
         ? (await onFile<FileReadReply>('dev.files.read')).entry.identity
-        : await liveIdentity()
+        : await liveIdentity().catch((reply: unknown) => {
+            // Deleted since it was opened: the write creates it again.
+            const code = (reply as { error?: { code?: string } } | undefined)?.error?.code
+            if (code === 'not_found') return ABSENT_IDENTITY
+            throw reply
+          })
       setCas(editorCasAfterOverwritePin(identity))
       // The save below pins what `cas()` reads, which is the refused identity until a flush.
       flush()
       await save()
     } catch (reply) {
-      setNotice(describeError(reply))
+      setNotice(fileErrorText(reply))
     }
   }
 
-  /** Drops local edits and reads the file again, in every pane that shows it. */
-  async function reload(options: Readonly<{ broadcast?: boolean }> = {}): Promise<void> {
-    const followsPeer = options.broadcast === false
-    const dropEdits = () => {
-      mirror()?.destroy()
-      setMirror(undefined)
-      setDirty(false)
-      setNotice(undefined)
-    }
-    if (followsPeer) dropEdits()
-    let identity: FileIdentity
+  /** Drops local edits and reads the file again, in every pane that shows it. When the file cannot
+   *  be read, the edits stay. */
+  async function reload(): Promise<void> {
+    setNotice(undefined)
     try {
-      identity = await liveIdentity()
+      await savesSettled(documentKey)
+      const identity = await liveIdentity()
+      if (!disposed) await load(identity, mirror() ? 'reload' : 'open')
     } catch (reply) {
       // The file cannot be read now, so the edits stay.
-      setNotice(describeError(reply))
-      return
+      setNotice(fileErrorText(reply))
     }
+  }
+
+  /** Shows a change made on disk by something else, when there are no edits here to lose. A file
+   *  that did not change may still have been staged or committed: its change marks are read again. */
+  async function followDisk(): Promise<void> {
+    await savesSettled(documentKey)
+    if (disposed || cas().conflict || status() !== 'ready') return
+    const live = await liveIdentity()
     if (disposed) return
-    if (!followsPeer) dropEdits()
-    // Another pane still holds the edits being dropped here, so only a pane that follows one starts
-    // from its text.
-    await load(identity, followsPeer)
+    const pinned = cas().pinnedIdentity
     const handle = mirror()
-    if (options.broadcast !== false && handle)
-      membership?.baseline({
-        kind: 'reloaded',
-        text: handle.getText(),
-        identity: cas().pinnedIdentity,
-      })
+    if (live.mtimeNs !== pinned.mtimeNs || live.size !== pinned.size) {
+      if (!dirty()) await load(live, 'follow')
+    } else if (handle && savedText !== undefined) await loadGitBase(handle, savedText)
   }
 
   const keysHintId = createUniqueId()
@@ -717,9 +857,4 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       />
     </section>
   )
-}
-
-function describeError(reply: unknown): string {
-  const error = reply as { error?: { code?: string; message?: string } }
-  return `${error?.error?.code ?? 'error'}: ${error?.error?.message ?? 'operation failed'}`
 }

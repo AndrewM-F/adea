@@ -666,6 +666,8 @@
 .dev-sc__review-composer-head,
 .dev-sc__review-note-head {
   display: flex;
+  /* In the narrow sidebar a state badge would push Edit and Remove past the edge. */
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: calc(var(--spacing) * 1);

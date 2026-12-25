@@ -14,6 +14,7 @@ import {
 import { getAgentForUser } from './agents'
 import type { AgentHqDatabase } from './connection'
 import { agentModelProfiles, agents } from './schema'
+import { isUniqueViolation } from './unique-violation'
 
 export {
   AGENT_MODEL_PROFILE_THINKING_LEVELS,
@@ -40,12 +41,6 @@ export class AgentModelProfileLimitError extends Error {
   override readonly name = 'AgentModelProfileLimitError'
 }
 
-const uniqueViolation = (error: unknown) =>
-  typeof error === 'object' &&
-  error !== null &&
-  ((error as { code?: unknown }).code === '23505' ||
-    (error as { cause?: { code?: unknown } }).cause?.code === '23505')
-
 export async function createAgentModelProfile(
   database: AgentHqDatabase,
   workspaceId: string,
@@ -69,7 +64,7 @@ export async function createAgentModelProfile(
       createdByUserId: principal.userId,
     })
   } catch (error) {
-    if (uniqueViolation(error)) throw new AgentModelProfileNameTakenError('Name taken')
+    if (isUniqueViolation(error)) throw new AgentModelProfileNameTakenError('Name taken')
     throw error
   }
   return listAgentModelProfiles(database, workspaceId, principal)
@@ -105,7 +100,7 @@ export async function updateAgentModelProfile(
       )
       .returning({ id: agentModelProfiles.id })
   } catch (error) {
-    if (uniqueViolation(error)) throw new AgentModelProfileNameTakenError('Name taken')
+    if (isUniqueViolation(error)) throw new AgentModelProfileNameTakenError('Name taken')
     throw error
   }
   if (!row) throw new AgentModelProfileConflictError('Profile changed')

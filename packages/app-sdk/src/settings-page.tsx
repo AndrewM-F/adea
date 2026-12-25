@@ -154,6 +154,7 @@ function SettingControl(
   if (field.type === 'switch')
     return (
       <Switch
+        aria-label={field.label}
         checked={value() === true}
         onChange={(checked) => props.onChange(field.key, checked)}
       />

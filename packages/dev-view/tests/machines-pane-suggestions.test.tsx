@@ -321,7 +321,52 @@ test('a machine shows its nickname and kind, and Edit changes them', async () =>
   form.querySelector<HTMLSelectElement>('select[name="kind"]')!.value = 'desktop'
   form.requestSubmit()
   await settle()
-  expect(described).toEqual([[{ name: 'devbox' }, { nickname: 'Box', kind: 'desktop' }]])
+  expect(described).toEqual([[[{ name: 'devbox' }], { nickname: 'Box', kind: 'desktop' }]])
+  done()
+})
+
+test('Edit renames a machine reached over SSH and paired directly on both ways in', async () => {
+  const described: unknown[] = []
+  const hostKey = 'a'.repeat(64)
+  const { container, done } = renderPane({
+    variant: 'settings',
+    machines: [
+      {
+        name: 'devbox',
+        hostname: 'devbox',
+        state: 'connected',
+        version: '1',
+        temporary: false,
+        nickname: 'devbox',
+        coreId: '0123456789abcdef0123456789abcdef',
+        adeaHostKeySha256: hostKey,
+      },
+    ],
+    // Set up Adea with Direct pair gives the pairing the SSH machine's nickname.
+    direct: [
+      {
+        id: 'direct-1',
+        name: 'devbox',
+        machineCode: 'AAAA-BBBB',
+        state: 'reachable',
+        addresses: ['192.0.2.4:3290'],
+        nickname: 'devbox',
+        adeaHostKeySha256: hostKey,
+      } as never,
+    ],
+    onDescribe: (...args) => described.push(args),
+  })
+  // One row: this computer, then the machine both ways reach.
+  expect(container.querySelectorAll('ul[aria-label="Your machines"] > li')).toHaveLength(2)
+  clickButton('Edit')
+  await settle()
+  const form = container.querySelector<HTMLFormElement>('form[aria-label="Edit devbox"]')!
+  form.querySelector<HTMLInputElement>('input[name="nickname"]')!.value = 'Studio'
+  form.requestSubmit()
+  await settle()
+  expect(described).toEqual([
+    [[{ name: 'devbox' }, { directId: 'direct-1' }], { nickname: 'Studio', kind: 'server' }],
+  ])
   done()
 })
 

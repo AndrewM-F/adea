@@ -13,6 +13,7 @@ import {
   isShortcutChanged,
   resetShortcuts,
   setShortcutChord,
+  setShortcutRecording,
   shortcutConflicts,
   shortcutRows,
   shortcutScopeLabels,
@@ -30,11 +31,19 @@ import { focusAfterChange } from './settings-focus'
 import { shortcutsSynced } from './roam/commands/shortcut-sync'
 
 const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev', 'focus']
-const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta'])
 
 // A row whose id names no single chord stands for a group.
 const isGroup = (id: string) => !effectiveShortcuts().some((entry) => entry.id === id)
 
+/** Keys as people type them, so ⇧ is found by its name and Ctrl+K as well as Ctrl K. */
+const spelled = (text: string) =>
+  text
+    .toLowerCase()
+    .replaceAll('⇧', 'shift')
+    .replaceAll('⌘', 'cmd')
+    .replaceAll('⌃', 'ctrl')
+    .replaceAll('+', ' ')
 /** The Change button of the row a pressed button is in: it stays when Turn off or Reset leaves. */
 const changeButton = (pressed: HTMLElement) =>
   pressed
@@ -80,7 +89,7 @@ export function KeyboardShortcutsSettings() {
         return
       }
       event.preventDefault()
-      event.stopPropagation()
+      event.stopImmediatePropagation()
       if (event.key === 'Escape') {
         stopListening()
         return
@@ -89,9 +98,11 @@ export function KeyboardShortcutsSettings() {
       if (result.ok) stopListening()
       else setRefusal(result.reason)
     }
+    setShortcutRecording(true)
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('focusin', onFocusIn)
     return () => {
+      setShortcutRecording(false)
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('focusin', onFocusIn)
     }
@@ -100,6 +111,7 @@ export function KeyboardShortcutsSettings() {
   const sections = createMemo(() => {
     revision()
     const needle = query().trim().toLowerCase()
+    const keys = spelled(query()).trim()
     const entries = effectiveShortcuts()
     return scopes
       .map((scope) => ({
@@ -111,7 +123,8 @@ export function KeyboardShortcutsSettings() {
           (row) =>
             needle === '' ||
             row.label.toLowerCase().includes(needle) ||
-            row.keys.join(' ').toLowerCase().includes(needle)
+            row.keys.join(' ').toLowerCase().includes(needle) ||
+            (keys !== '' && spelled(row.keys.join(' ')).includes(keys))
         ),
       }))
       .filter((section) => section.rows.length > 0)
@@ -120,6 +133,11 @@ export function KeyboardShortcutsSettings() {
     revision()
     return shortcutConflicts()
   })
+  /** What else uses a row's keys; a group's row names what any of its shortcuts shares keys with. */
+  const sharedWith = (row: string) =>
+    effectiveShortcuts()
+      .filter((entry) => entry.id === row || entry.group?.id === row)
+      .flatMap((entry) => conflicts().get(entry.id) ?? [])
   const anyChanged = () => {
     revision()
     return effectiveShortcuts().some((entry) => isShortcutChanged(entry.id))
@@ -172,8 +190,8 @@ export function KeyboardShortcutsSettings() {
                       description={
                         listening() === row().id
                           ? prompt(row().id)
-                          : conflicts().has(row().id)
-                            ? `Also used by ${conflicts().get(row().id)!.map(labelOf).join(', ')}.`
+                          : sharedWith(row().id).length > 0
+                            ? `Also used by ${sharedWith(row().id).map(labelOf).join(', ')}.`
                             : (revision() >= 0 && shortcutSystemConflict(row().id)) || undefined
                       }
                     >

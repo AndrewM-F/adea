@@ -9,6 +9,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ComposerMenuPill, ComposerStaticPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Monitor } from '@lucide/solid'
@@ -146,49 +147,61 @@ export function MachinePicker(props: {
           icon={<Monitor aria-hidden="true" />}
           disabled={props.disabled || props.machines.length === 0}
         >
-          <Show when={machinePillReason(props.choice, props.machines, props.thisDeviceId)}>
-            {(reason) => (
-              <EmptyDescription role="status" class="mx-2 my-1.5 text-start">
-                {reason()}
-              </EmptyDescription>
-            )}
-          </Show>
-          <Show when={thisComputerOffer(props.choice, props.machines, props.thisDeviceId)}>
-            {(here) => (
+          <MenuSearch items={options()} text={(option) => option.label}>
+            {(shown, searching) => (
               <>
-                <DropdownMenuItem
-                  data-use-this-computer=""
-                  onSelect={() => props.onChoose(here().deviceId)}
+                <Show when={machinePillReason(props.choice, props.machines, props.thisDeviceId)}>
+                  {(reason) => (
+                    <EmptyDescription role="status" class="mx-2 my-1.5 text-start">
+                      {reason()}
+                    </EmptyDescription>
+                  )}
+                </Show>
+                <Show
+                  when={
+                    searching()
+                      ? undefined
+                      : thisComputerOffer(props.choice, props.machines, props.thisDeviceId)
+                  }
                 >
-                  Use this computer
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                  {(here) => (
+                    <>
+                      <DropdownMenuItem
+                        data-use-this-computer=""
+                        onSelect={() => props.onChoose(here().deviceId)}
+                      >
+                        Use this computer
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                </Show>
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Machine that runs Octy</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={selected()?.value ?? ''}
+                    onChange={(value: unknown) => typeof value === 'string' && choose(value)}
+                  >
+                    {/* Keyed by machine: the presence read republishes the machines every 30 seconds,
+    and rows keyed by object were rebuilt under the pointer in an open menu. */}
+                    <For each={shown()} keyed={(option) => option.value}>
+                      {(option) => (
+                        <DropdownMenuRadioItem
+                          value={option().value}
+                          disabled={option().disabled}
+                          closeOnSelect
+                        >
+                          <span class="truncate" title={option().label}>
+                            {option().label}
+                          </span>
+                        </DropdownMenuRadioItem>
+                      )}
+                    </For>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
               </>
             )}
-          </Show>
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Machine that runs Octy</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={selected()?.value ?? ''}
-              onChange={(value: unknown) => typeof value === 'string' && choose(value)}
-            >
-              {/* Keyed by machine: the presence read republishes the machines every 30 seconds,
-                  and rows keyed by object were rebuilt under the pointer in an open menu. */}
-              <For each={options()} keyed={(option) => option.value}>
-                {(option) => (
-                  <DropdownMenuRadioItem
-                    value={option().value}
-                    disabled={option().disabled}
-                    closeOnSelect
-                  >
-                    <span class="truncate" title={option().label}>
-                      {option().label}
-                    </span>
-                  </DropdownMenuRadioItem>
-                )}
-              </For>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
+          </MenuSearch>
         </ComposerMenuPill>
       </span>
       <Show when={props.notice !== false}>

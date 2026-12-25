@@ -172,6 +172,8 @@ test('groups by project, newest first, and the search narrows the list', async (
 test('each row names its branch and how it ended, and the search finds a branch', async () => {
   const { runtime, rows } = fakeRuntime()
   ;(rows[0] as { lifecycle?: string }).lifecycle = 'failed'
+  // A Sandbox session names its own branch; its worktree is the main checkout.
+  ;(rows[1] as { branch?: string }).branch = 'sandbox/split'
   const host = mount(runtime)
   await listed(host, 3)
   const detail = (id: string) =>
@@ -180,12 +182,16 @@ test('each row names its branch and how it ended, and the search finds a branch'
       ?.textContent?.trim()
   expect(detail('s1')).toBe('fix/toastsFailed')
   expect(detail('s3')).toBe('relay-pin')
-  expect(detail('s2')).toBe('')
+  expect(detail('s2')).toBe('sandbox/split')
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
   search.value = 'fix/'
   search.dispatchEvent(new Event('input', { bubbles: true }))
   await listed(host, 1)
   expect(sessionIds(host)).toEqual(['s1'])
+  search.value = 'sandbox/'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => sessionIds(host)[0] === 's2', 'the session on its own branch')
+  expect(sessionIds(host)).toEqual(['s2'])
 })
 
 test('Unarchive restores a session and Delete asks before removing it', async () => {

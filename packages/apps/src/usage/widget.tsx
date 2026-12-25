@@ -53,31 +53,33 @@ export function UsageWidget() {
     rows()
       .slice(0, frame.rows())
       .reduce((count, row) => count + row.items.filter(Boolean).length, 0)
+  // Made once: the header is read again on every count, and a new button would drop its focus.
+  const action = (
+    <Show when={usage()?.length && store}>
+      {/* One toggle, like a theme switch: the icon is the view a click turns to. */}
+      <span class="flex items-center opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
+        <ActionButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label={gauges() ? 'Show as bars' : 'Show as rings'}
+          tooltip={gauges() ? 'Show as bars' : 'Show as rings'}
+          onClick={() =>
+            store?.update({ ...store.settings(), usageView: gauges() ? 'bars' : 'gauges' })
+          }
+        >
+          <Show when={gauges()} fallback={<Gauge aria-hidden="true" />}>
+            <ChartBar aria-hidden="true" />
+          </Show>
+        </ActionButton>
+      </span>
+    </Show>
+  )
   frame.header(() => ({
     hidden: hiddenItems(usage()?.length ?? 0, shown()),
     opens: 'Providers',
     onOpen: openProviders,
     pending: home?.pending.includes('usage'),
-    action: (
-      <Show when={usage()?.length && store}>
-        {/* One toggle, like a theme switch: the icon is the view a click turns to. */}
-        <span class="flex items-center opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
-          <ActionButton
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gauges() ? 'Show as bars' : 'Show as rings'}
-            tooltip={gauges() ? 'Show as bars' : 'Show as rings'}
-            onClick={() =>
-              store?.update({ ...store.settings(), usageView: gauges() ? 'bars' : 'gauges' })
-            }
-          >
-            <Show when={gauges()} fallback={<Gauge aria-hidden="true" />}>
-              <ChartBar aria-hidden="true" />
-            </Show>
-          </ActionButton>
-        </span>
-      </Show>
-    ),
+    action,
   }))
   return (
     <Show
@@ -91,21 +93,26 @@ export function UsageWidget() {
         </div>
       }
     >
-      <RowList items={rows()} visible={frame.rows()} gap={gauges() ? 'tight' : 'loose'}>
+      <RowList
+        items={rows()}
+        visible={frame.rows()}
+        gap={gauges() ? 'tight' : 'loose'}
+        rowKey={(row, slot) => (gauges() ? `row-${slot}` : (row.items[0]?.id ?? ''))}
+      >
         {(row) => (
           <>
-            <Show when={row.divided}>
+            <Show when={row().divided}>
               {/* The bars' own gap is the wider one, so only gauges add to it. */}
               <hr class={cn('mb-2 border-border/60', { 'mt-1': gauges() })} />
             </Show>
             <Show
               when={gauges()}
-              fallback={<For each={row.items}>{(item) => item && UsageBarRow(item)}</For>}
+              fallback={<Show when={row().items[0]}>{(item) => <UsageBarRow {...item()} />}</Show>}
             >
               <div class={cn('grid gap-2', GAUGE_GRID[sections().columns])}>
-                <For each={row.items}>
+                <For each={row().items} keyed={false}>
                   {(gauge) => (
-                    <Show when={gauge} fallback={<span aria-hidden="true" />}>
+                    <Show when={gauge()} fallback={<span aria-hidden="true" />}>
                       {(item) => <UsageGauge usage={item()} onOpen={openProviders} />}
                     </Show>
                   )}

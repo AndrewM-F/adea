@@ -7,6 +7,7 @@ GlobalRegistrator.register()
 
 const { recordedToasts, clearRecordedToasts } = await import('./toast-recorder')
 
+const { createSignal } = await import('solid-js')
 const { render } = await import('@solidjs/web')
 const { PromptLinkReview, promptLinkDraft } = await import('../../src/prompt-link-review')
 const { decodePromptLinkPayload, encodePromptLink, parsePromptLinkRef } =
@@ -137,6 +138,46 @@ test('a merge request resolves to the project bound to that exact repository', a
   expect(text).toContain('Project adea')
   expect(text).not.toContain('fork')
   expect(text).toContain('The link asks for Codex')
+})
+
+const about = (prompt: string, path: string) =>
+  opened({ prompt, ref: parsePromptLinkRef(`https://gitlab.com/${path}`)! })
+
+test('a link opened over another one is reviewed on its own', async () => {
+  const [result, setResult] = createSignal(about('First', 'team/one'))
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <PromptLinkReview
+        result={result()}
+        existingDraft="mine"
+        loadProjects={async () => [
+          {
+            projectId: 'p2',
+            name: 'Second project',
+            provider: 'gitlab',
+            host: 'gitlab.com',
+            ownerPath: 'team/two',
+          },
+        ]}
+        onUseDraft={() => undefined}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  await settle()
+  expect(document.body.textContent).toContain('No project here holds team/one')
+  buttonNamed('Open as draft')!.click()
+  await settle()
+  expect(document.body.textContent).toContain('You already have a draft')
+  setResult(() => about('Second', 'team/two'))
+  await settle()
+  await settle()
+  expect(buttonNamed('Open as draft')).toBeDefined()
+  expect(document.body.textContent).toContain('Project Second project')
 })
 
 test('a repository nobody bound asks for setup instead of cloning', async () => {

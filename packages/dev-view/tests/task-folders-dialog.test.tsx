@@ -56,11 +56,13 @@ const scope = {
 
 const refusal = 'legacy has no branch or commit main. Its default branch is master.'
 
-function runtime() {
+function runtime(answers: Record<string, () => Promise<unknown>> = {}) {
   const plans: unknown[] = []
   return {
     plans,
     execute: async (command: { operation: string; body: unknown }) => {
+      const answer = answers[command.operation]
+      if (answer) return answer()
       switch (command.operation) {
         case 'dev.taskFolder.list':
           return { ok: true, value: { items: [] } }
@@ -97,6 +99,48 @@ function runtime() {
 
 const buttonNamed = (name: string) =>
   [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)
+
+const unreadable = async () => ({
+  ok: false,
+  error: { code: 'invalid_state', retryable: true, message: 'Local Core is starting.' },
+})
+
+function open(host: ReturnType<typeof runtime>) {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <TaskFoldersDialog
+        runtime={host as never}
+        scope={scope}
+        projectId="p"
+        projectName="Legacy"
+        onClose={() => undefined}
+      />
+    ),
+    container
+  )
+  return () => {
+    dispose()
+    container.remove()
+  }
+}
+
+const baseField = () =>
+  document.querySelector<HTMLInputElement>('input[aria-label="legacy base branch"]')!
+
+async function typeName(value: string) {
+  const name = document.querySelector<HTMLInputElement>('#dev-task-folder-name')!
+  name.value = value
+  name.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+}
+
+async function openForm(name: string) {
+  buttonNamed('New task folder')!.click()
+  await settle()
+  await typeName(name)
+}
 
 describe('New task folder (adea#401)', () => {
   test('a master repository starts from master, and each refused Preview toasts why', async () => {
@@ -145,6 +189,98 @@ describe('New task folder (adea#401)', () => {
     } finally {
       dispose()
       container.remove()
+    }
+  })
+
+  test('a base branch is typed without losing the field after each letter', async () => {
+    const close = open(runtime())
+    try {
+      await settle()
+      buttonNamed('New task folder')!.click()
+      await settle()
+      const base = baseField()
+      base.focus()
+      base.value = 'dev'
+      base.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      expect(baseField()).toBe(base)
+      expect(document.activeElement).toBe(base)
+    } finally {
+      close()
+    }
+  })
+
+  test('repositories that cannot be read lead back to the list, to try again', async () => {
+    const close = open(runtime({ 'dev.repo.list': unreadable }))
+    try {
+      await settle()
+      toasts.length = 0
+      buttonNamed('New task folder')!.click()
+      await settle()
+      expect(toasts).toEqual(['Local Core is starting.'])
+      expect(buttonNamed('New task folder')?.disabled).toBe(false)
+    } finally {
+      close()
+    }
+  })
+
+  test('task folders that cannot be read are never called none', async () => {
+    const close = open(runtime({ 'dev.taskFolder.list': unreadable }))
+    try {
+      await settle()
+      expect(document.body.textContent).not.toContain('No task folders in Legacy yet.')
+      toasts.length = 0
+      buttonNamed('Try again')!.click()
+      await settle()
+      expect(toasts).toEqual(['Local Core is starting.'])
+    } finally {
+      close()
+    }
+  })
+
+  test('a failure after the dialog was closed is still said', async () => {
+    const refused = Promise.withResolvers<void>()
+    const close = open(runtime({ 'dev.taskFolder.plan': () => refused.promise.then(unreadable) }))
+    await settle()
+    await openForm('Shared toolbar')
+    toasts.length = 0
+    buttonNamed('Preview')!.click()
+    await settle()
+    close()
+    refused.resolve()
+    await settle()
+    expect(toasts).toEqual(['Local Core is starting.'])
+  })
+
+  test('a preview the form has moved on from is not offered', async () => {
+    const planned = Promise.withResolvers<void>()
+    const close = open(
+      runtime({
+        'dev.taskFolder.plan': () =>
+          planned.promise.then(() => ({
+            ok: true,
+            value: {
+              digest: 'd',
+              root: '/tasks/shared',
+              members: [
+                { relativePath: 'legacy', branchName: 'adea/a', baseRef: 'master', baseSha: 'ab' },
+              ],
+            },
+          })),
+      })
+    )
+    try {
+      await settle()
+      await openForm('Shared toolbar')
+      buttonNamed('Preview')!.click()
+      await settle()
+      await typeName('Another task')
+      planned.resolve()
+      await settle()
+      expect(buttonNamed('Create task folder')).toBeUndefined()
+      expect(buttonNamed('Preview')).toBeDefined()
+    } finally {
+      close()
     }
   })
 })

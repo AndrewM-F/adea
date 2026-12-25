@@ -26,6 +26,7 @@ import {
 } from '../shell/src/dev-runtime/resources/foreign-stop'
 import { classifyAdeaTree } from '../shell/src/dev-runtime/resources/adea-memory'
 import {
+  linuxFootprintReader,
   macFootprintReader,
   physFootprintFrom,
 } from '../shell/src/dev-runtime/resources/process-footprint'
@@ -38,6 +39,7 @@ import {
   protectionFor,
   redactCommand,
 } from '../shell/src/dev-runtime/resources/machine-inventory'
+import { withLinuxProcAnswers } from '../shell/src/dev-runtime/resources/linux-proc-ports'
 import {
   createMemoryResourcePreferenceStore,
   createResourcePreferenceStore,
@@ -156,6 +158,8 @@ function inventoryOver(
     owned?: number[]
     now?: () => number
     footprint?: Record<number, number>
+    terminalPids?: number[]
+    worktreeRoots?: { id: string; root: string }[]
   } = {}
 ) {
   const footprint = options.footprint
@@ -168,6 +172,8 @@ function inventoryOver(
     selfPid: SELF_PID,
     selfUid: SELF_UID,
     home: HOME,
+    ...(options.worktreeRoots ? { worktreeRoots: () => options.worktreeRoots! } : {}),
+    ...(options.terminalPids ? { terminalPids: () => options.terminalPids! } : {}),
     machineStats: () => ({
       memoryTotalBytes: 32 * 1024 ** 3,
       memoryFreeBytes: 20 * 1024 ** 3,
@@ -484,6 +490,8 @@ describe('machine inventory', () => {
           comm: '/opt/homebrew/bin/bun',
           args: 'bun run dev',
         },
+        // An agent the person started there: named for itself, still in an ADEA terminal.
+        { pid: 122, ppid: 120, rssKiB: 400 * 1024, comm: '/opt/homebrew/bin/claude' },
         // An Adea helper (not under a shell) stays excluded.
         {
           pid: 130,
@@ -514,14 +522,58 @@ describe('machine inventory', () => {
     const server = foreign.find((record) => record.pid === 121)
     expect(server).toMatchObject({
       attribution: { kind: 'adea_terminal' },
+      adeaTerminal: true,
       worktreeId: 'wt-tokens',
       listeningPorts: [3000],
       stoppable: true,
     })
+    const agent = foreign.find((record) => record.pid === 122)
+    expect(agent).toMatchObject({
+      attribution: { kind: 'harness', harness: 'Claude Code' },
+      adeaTerminal: true,
+    })
+    expect(foreign.find((record) => record.pid === 400)?.adeaTerminal).toBeUndefined()
     const pids = foreign.map((record) => record.pid)
     expect(pids).not.toContain(120)
     expect(pids).not.toContain(130)
     expect(pids).not.toContain(101)
+  })
+
+  test('terminals Herdr Core kept across an app restart stay ADEA, never stoppable rows', async () => {
+    const core = '/Applications/Adea.app/Contents/Resources/app/herdr-core/herdr-core'
+    const fake = machine(
+      [
+        ...BASE,
+        // Core was started by the app's previous run, so launchd is its parent now.
+        { pid: 900, ppid: 1, rssKiB: 3000 * 1024, comm: core, args: 'herdr-core serve' },
+        { pid: 901, ppid: 900, rssKiB: 3000 * 1024, comm: core, args: 'herdr-core hold' },
+        { pid: 910, ppid: 901, rssKiB: 3000 * 1024, comm: '-zsh' },
+        { pid: 911, ppid: 910, rssKiB: 3000 * 1024, comm: '/opt/homebrew/bin/node' },
+        { pid: 920, ppid: 901, rssKiB: 3000 * 1024, comm: '/opt/homebrew/bin/codex' },
+        // The person's own Core session is not Adea's.
+        { pid: 950, ppid: 1, rssKiB: 3000 * 1024, comm: '/opt/homebrew/bin/herdr-core' },
+      ],
+      { listeners: LISTENERS }
+    )
+    const inventory = inventoryOver(fake, { terminalPids: [910, 920] })
+    const { foreign, machine: summary } = await inventory.observe()
+    const listed = foreign.filter((row) => row.pid >= 900)
+    expect(listed.map((row) => row.pid).toSorted()).toEqual([911, 950])
+    expect(listed.find((row) => row.pid === 911)?.attribution).toEqual({ kind: 'adea_terminal' })
+    // ADEA's own memory still leaves Core out.
+    expect(summary.adeaComponents?.some((part) => part.kind === 'terminal_core')).toBe(false)
+  })
+
+  test('a server in a folder with accents still names its worktree', async () => {
+    const root = `${HOME}/projets/caf\u00e9 \\ bar`
+    const fake = machine(BASE, {
+      listeners: LISTENERS,
+      // What `LC_ALL=C lsof -F n` prints for that folder.
+      cwd: { 400: String.raw`${HOME}/projets/caf\xc3\xa9 \\ bar/web` },
+    })
+    const inventory = inventoryOver(fake, { worktreeRoots: [{ id: 'wt', root }] })
+    const row = (await inventory.observe()).foreign.find((record) => record.pid === 400)
+    expect(row).toMatchObject({ worktreeId: 'wt', cwdLabel: '~/projets/caf\u00e9 \\ bar/web' })
   })
 
   test('adea coverage lists no foreign rows and runs no process scan', async () => {
@@ -560,6 +612,61 @@ describe('machine inventory', () => {
     fake.table.set(400, { ...fake.table.get(400)!, start: 'Tue Oct  6 10:00:00 2026' })
     const reused = (await inventory.observe()).foreign.find((record) => record.pid === 400)!
     expect(reused.id).not.toBe(before.id)
+  })
+
+  test("a child that moves into its parent's row does not look like a CPU spike", async () => {
+    let clock = 1_000_000
+    const children = Array.from({ length: 64 }, (_, index) => ({
+      pid: 1000 + index,
+      ppid: 1,
+      rssKiB: 4000 * 1024,
+      comm: '/opt/homebrew/bin/node',
+    }))
+    const fake = machine([
+      { pid: 1, ppid: 0, uid: 0, comm: '/sbin/launchd' },
+      { pid: 100, ppid: 1, comm: '/Applications/Adea.app/Contents/MacOS/Adea' },
+      ...children.slice(0, 62),
+      { pid: 400, ppid: 1, rssKiB: 9000 * 1024, time: '0:10.00', comm: '/usr/local/bin/make' },
+      { pid: 401, ppid: 400, rssKiB: 5000 * 1024, time: '90:00.00', comm: '/usr/local/bin/cc' },
+    ])
+    const inventory = inventoryOver(fake, { now: () => clock })
+    await inventory.observe()
+    clock += 5_000
+    // Two larger processes push the compiler out of the listed rows.
+    for (const proc of children.slice(62)) fake.table.set(proc.pid, { ...proc, rssKiB: 6e6 })
+    fake.table.set(401, { ...fake.table.get(401)!, rssKiB: 1024, time: '90:02.00' })
+    const second = await inventory.observe()
+    const row = second.foreign.find((entry) => entry.pid === 400)!
+    expect(row.childCount).toBe(1)
+    expect(row.cpuPercent).toBeCloseTo(40, 5)
+  })
+
+  test('two windows reading at almost the same time keep the same CPU reading', async () => {
+    let clock = 1_000_000
+    const fake = machine(BASE, { listeners: LISTENERS })
+    const inventory = inventoryOver(fake, { now: () => clock })
+    const read = async (time: string, elapsed: number) => {
+      clock += elapsed
+      fake.table.set(400, { ...fake.table.get(400)!, time })
+      return (await inventory.observe()).foreign.find((row) => row.pid === 400)?.cpuPercent
+    }
+    expect(await read('00:00:10', 0)).toBeUndefined()
+    expect(await read('00:00:11', 5_000)).toBeCloseTo(20, 5)
+    // Linux `ps` counts whole seconds: the tick falls between the two reads.
+    expect(await read('00:00:12', 20)).toBeCloseTo(20, 5)
+    expect(await read('00:00:13', 4_980)).toBeCloseTo(40, 5)
+  })
+
+  test('two servers on one port are both listed; a worker sharing its socket is not', async () => {
+    const fake = machine(
+      [...BASE, { pid: 910, ppid: 1, comm: '/usr/local/bin/python3' }],
+      // 910 holds 4000 on IPv6 while 310 holds it on IPv4; 311 is 310's worker.
+      { listeners: { 310: [4000], 311: [4000], 910: [4000] } }
+    )
+    const { foreign } = await inventoryOver(fake).observe()
+    const holders = foreign.filter((row) => row.listeningPorts.includes(4000))
+    expect(holders.map((row) => row.pid).toSorted()).toEqual([310, 910])
+    expect(foreign.some((row) => row.pid === 311)).toBe(false)
   })
 
   test('the listener scan is rate limited to the visible sample interval', async () => {
@@ -785,6 +892,29 @@ describe("Adea's memory", () => {
     expect(physFootprintFrom(new Uint8Array(40))).toBeUndefined()
     expect(macFootprintReader('linux')).toBeUndefined()
   })
+})
+
+test('on Linux a process is measured without the files its app shares', () => {
+  const root = mkdtempSync(join(tmpdir(), 'adea-proc-status-'))
+  const status = (pid: number, lines: string[]) => {
+    mkdirSync(join(root, String(pid)))
+    writeFileSync(join(root, String(pid), 'status'), [...lines, ''].join('\n'))
+  }
+  // A Chromium renderer: most of its resident pages are the browser's own files.
+  status(10, [
+    'Name:\tchrome',
+    'VmRSS:\t  180224 kB',
+    'RssAnon:\t   40960 kB',
+    'RssFile:\t  131072 kB',
+    'RssShmem:\t    8192 kB',
+  ])
+  status(11, ['Name:\tkworker'])
+  const footprint = linuxFootprintReader(root)
+  expect(footprint(10)).toBe(48 * 1024 * 1024)
+  // Unknown reads as unknown, and the row then falls back to its resident bytes.
+  expect(footprint(11)).toBeUndefined()
+  expect(footprint(12)).toBeUndefined()
+  rmSync(root, { recursive: true, force: true })
 })
 
 describe('foreign stop', () => {
@@ -1065,6 +1195,28 @@ describe('worktree storage', () => {
     }
   })
 
+  test('asking again during a walk does not start another one', async () => {
+    let walks = 0
+    const folder = { isDirectory: true, isFile: false, isSymbolicLink: false, dev: 1, bytes: 0 }
+    const storage = createWorktreeStorage({
+      worktrees: () => [{ id: 'wt-1', root: '/wt' }],
+      fs: {
+        lstat: async (path) => {
+          if (path === '/wt') walks += 1
+          return path === '/wt' ? folder : { ...folder, isDirectory: false, isFile: true }
+        },
+        readdir: async () => {
+          storage.list() // The open tab polls while the walk runs.
+          return ['a.txt']
+        },
+      },
+    })
+    storage.list()
+    await storage.idle()
+    expect(walks).toBe(1)
+    expect(storage.list()[0]?.state).toBe('measured')
+  })
+
   test('a missing root is unreadable with no bytes, never zero', async () => {
     const storage = createWorktreeStorage({
       worktrees: () => [{ id: 'wt-gone', root: join(tmpdir(), `adea-missing-${randomUUID()}`) }],
@@ -1183,6 +1335,20 @@ describe('registrar: machine coverage, restart, and settings', () => {
     expect(restarted).toMatchObject({ id: 'record-2', generation: 2, pid: 4200 })
   })
 
+  test('Junk & leftovers says in plain words where it works', async () => {
+    const authority = stubAuthority()
+    registerResourcesRuntime({ authority: authority as never, scope: SCOPE })
+    const refused = await errorOf(() =>
+      authority.providers['dev.resources.janitorScan']!(
+        command('dev.resources.janitorScan', { phase: 'junk' })
+      )
+    )
+    expect(refused).toMatchObject({
+      code: 'capability_unavailable',
+      message: 'Junk & leftovers works on Mac computers only.',
+    })
+  })
+
   test('restart without an engine restart fails closed', async () => {
     const authority = stubAuthority()
     const engine = supervision()
@@ -1295,5 +1461,88 @@ describe('capped command runner', () => {
     const run = createCappedCommandRunner()
     const result = await run([`adea-missing-${randomUUID()}`])
     expect(result.spawnFailed || result.exitCode !== 0).toBe(true)
+  })
+})
+
+describe('servers lsof leaves out on Linux', () => {
+  /** A /proc of a Next.js server (which lsof 4.95 skips by its name) and a plain Node server. */
+  const proc = () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-proc-'))
+    const listening = (port: string, inode: number) =>
+      `0: 0100007F:${port} 00000000:0000 0A 0:0 0:0 0 1000 0 ${inode} 1`
+    mkdirSync(join(root, 'net'))
+    writeFileSync(join(root, 'net', 'tcp'), [listening('0BB8', 1), listening('1435', 2)].join('\n'))
+    for (const [pid, comm, inode] of [
+      [200, 'next-server (v1', 1],
+      [300, 'node', 2],
+    ] as const) {
+      mkdirSync(join(root, String(pid), 'fd'), { recursive: true })
+      writeFileSync(join(root, String(pid), 'comm'), `${comm}\n`)
+      symlinkSync(`socket:[${inode}]`, join(root, String(pid), 'fd', '18'))
+      symlinkSync(`/work/caf\u00e9 ${pid}`, join(root, String(pid), 'cwd'))
+    }
+    return root
+  }
+  const observe = async (lsof: (argv: readonly string[]) => Partial<CappedCommandResult>) => {
+    const root = proc()
+    const fake = machine([
+      { pid: SELF_PID, ppid: 1, comm: '/Applications/Adea' },
+      { pid: 200, ppid: 1, comm: 'next-server (v1' },
+      { pid: 300, ppid: 1, comm: 'node' },
+    ])
+    const run = withLinuxProcAnswers(
+      async (argv) =>
+        argv[0] === 'lsof'
+          ? {
+              exitCode: 0,
+              stdout: '',
+              timedOut: false,
+              truncated: false,
+              spawnFailed: false,
+              ...lsof(argv),
+            }
+          : fake.run(argv),
+      'linux',
+      root
+    )
+    const observed = await createMachineInventory({
+      run,
+      preferences: () => DEFAULT_RESOURCE_PREFERENCES,
+      ownedPids: () => new Set(),
+      selfPid: SELF_PID,
+      selfUid: SELF_UID,
+      home: HOME,
+      machineStats: () => ({}),
+      footprint: null,
+    }).observe()
+    rmSync(root, { recursive: true, force: true })
+    return Object.fromEntries(
+      observed.foreign.map((row) => [row.label, [row.listeningPorts, row.cwdLabel]])
+    )
+  }
+
+  test('a Next.js server keeps its port and folder', async () => {
+    expect(
+      await observe((argv) => ({
+        stdout: argv.includes('cwd')
+          ? 'p300\nn/work/caf\\xc3\\xa9 300\n'
+          : 'p300\ncnode\nn*:5173\n',
+      }))
+    ).toEqual({
+      'next-server (v1': [[3000], '/work/caf\u00e9 200'],
+      node: [[5173], '/work/caf\u00e9 300'],
+    })
+  })
+
+  test('it is found when it is the only server', async () => {
+    const rows = await observe(() => ({ exitCode: 1 }))
+    expect(rows['next-server (v1']?.[0]).toEqual([3000])
+  })
+
+  test('without lsof every server keeps its port and folder', async () => {
+    expect(await observe(() => ({ exitCode: null, spawnFailed: true }))).toEqual({
+      'next-server (v1': [[3000], '/work/caf\u00e9 200'],
+      node: [[5173], '/work/caf\u00e9 300'],
+    })
   })
 })

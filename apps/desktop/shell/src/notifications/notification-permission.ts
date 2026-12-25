@@ -138,6 +138,8 @@ export function createNotificationPermission(input: {
    */
   presentInForeground?: () => boolean
   run?: HostCommandRunner
+  /** Hears every answer read, so what it decides changes with the Permission row. */
+  onState?: (state: NotificationPermissionState) => void
   /** How long Send test waits for macOS to answer a first request (tests shorten it). */
   answerWaitMs?: number
   sleep?: (ms: number) => Promise<void>
@@ -147,6 +149,12 @@ export function createNotificationPermission(input: {
   const pane = NOTIFICATION_SETTINGS_PANES[platform]
 
   async function state(): Promise<NotificationPermissionState> {
+    const answer = await read()
+    input.onState?.(answer)
+    return answer
+  }
+
+  async function read(): Promise<NotificationPermissionState> {
     try {
       if (platform === 'darwin') {
         const report = await input.macPermissions.probe('notifications')

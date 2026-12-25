@@ -1,7 +1,11 @@
 // Devices pane model: inventory grouping with typed capability guidance.
 import { describe, expect, test } from 'bun:test'
 
-import { findResponsiveInventoryItem, groupDeviceInventory } from '../src/devices/device-model'
+import {
+  findResponsiveInventoryItem,
+  groupDeviceInventory,
+  runningResponsiveSession,
+} from '../src/devices/device-model'
 
 const item = (
   overrides: Partial<{ id: string; kind: string; name: string; state: string }> = {}
@@ -19,6 +23,8 @@ const item = (
   generation: 0,
   observedAt: '2026-09-18T12:00:00.000Z',
 })
+
+const session = (id: string, state: string) => ({ id, kind: 'responsive', state }) as never
 
 describe('device inventory grouping', () => {
   test('responsive inventory lookup uses kind when a host ID resembles the old responsive ID', () => {
@@ -40,6 +46,24 @@ describe('device inventory grouping', () => {
     expect(groups[0].items).toEqual([])
     expect(groups[1].items).toHaveLength(1)
     expect(groups[2].items).toHaveLength(1)
+  })
+
+  test('a phone on a cable is an Android device, not an iOS simulator', () => {
+    const phone = {
+      ...item({ id: 'R5CT', kind: 'physical', name: 'SM_S911B' }),
+      platform: 'android',
+    }
+    const groups = groupDeviceInventory([phone as never], { ios: false, android: true })
+    expect(groups[1].items).toEqual([])
+    expect(groups[1].guidance).toMatch(/Xcode/)
+    expect(groups[2].items).toHaveLength(1)
+  })
+
+  test('a stopped responsive session leaves room for a new one', () => {
+    expect(runningResponsiveSession([session('one', 'stopped')])).toBeUndefined()
+    expect(
+      runningResponsiveSession([session('one', 'stopped'), session('two', 'attached')])?.id
+    ).toBe('two')
   })
 
   test('missing toolchains show typed guidance instead of an empty list', () => {

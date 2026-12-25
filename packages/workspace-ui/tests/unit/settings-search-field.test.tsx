@@ -7,6 +7,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 await import('../fixtures/built-in-apps')
 
+await import('../fixtures/built-in-apps')
 const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { SettingsNavigationSearch, SettingsSearchField, stepResult } =
@@ -134,8 +135,10 @@ describe('Settings search field, for the keyboard', () => {
   test('picking a result moves focus to the setting itself', async () => {
     const { type, key } = mount()
     const section = document.createElement('div')
+    section.setAttribute('role', 'tabpanel')
+    section.id = 'settings-content-account'
     section.innerHTML =
-      '<div data-slot="settings-row"><span data-slot="settings-row-label">Open at login</span>' +
+      '<div data-slot="settings-row"><div data-slot="settings-row-content"><span data-slot="settings-row-label">Open at login</span></div>' +
       '<button data-slot="settings-row-help">About</button><button id="wanted">On</button></div>'
     document.body.appendChild(section)
     type('open at login')
@@ -146,6 +149,95 @@ describe('Settings search field, for the keyboard', () => {
 })
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+/** The framework's open Settings dialog: its section list beside the panels. */
+function settingsDialog(sections: readonly string[], selected: string) {
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog')
+  dialog.tabIndex = -1
+  const root = document.createElement('div')
+  root.dataset.navigationLayout = 'rail'
+  const nav = document.createElement('div')
+  nav.dataset.slot = 'settings-navigation'
+  const panels = document.createElement('div')
+  panels.dataset.slot = 'settings-layout-panels'
+  const tabs = sections.map((section) => {
+    const tab = document.createElement('button')
+    tab.setAttribute('role', 'tab')
+    tab.textContent = section
+    nav.append(tab)
+    return tab
+  })
+  const open = (section: string) => {
+    for (const tab of tabs) tab.setAttribute('aria-selected', String(tab.textContent === section))
+    panels.replaceChildren(document.createElement('p'))
+  }
+  open(selected)
+  root.append(nav, panels)
+  dialog.append(root)
+  document.body.append(dialog)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const mountSearch = () => {
+    disposers.push(render(() => <SettingsNavigationSearch onPick={() => undefined} />, container))
+    flush()
+  }
+  return {
+    dialog,
+    nav,
+    panels,
+    open,
+    mountSearch,
+    tab: (name: string) => tabs[sections.indexOf(name)]!,
+  }
+}
+
+describe('Settings navigation follows the open page', () => {
+  test('the open section is scrolled into the space the field leaves', async () => {
+    const { nav, tab, mountSearch } = settingsDialog(['account', 'voice'], 'voice')
+    nav.getBoundingClientRect = () => new DOMRect(0, 40, 200, 100)
+    tab('voice').getBoundingClientRect = () => new DOMRect(0, 130, 200, 30)
+    mountSearch()
+    await nextFrame()
+    expect(nav.scrollTop).toBe(20)
+  })
+
+  test('focus goes from the old section to the one a link opened', async () => {
+    const { open, tab, mountSearch } = settingsDialog(['account', 'voice'], 'account')
+    tab('account').focus()
+    mountSearch()
+    await nextFrame()
+    open('voice')
+    await nextFrame()
+    await nextFrame()
+    expect(document.activeElement).toBe(tab('voice'))
+  })
+
+  test('focus goes to the open section when the button that opened it is gone', async () => {
+    const { open, panels, tab, mountSearch } = settingsDialog(['agents', 'providers'], 'agents')
+    const button = document.createElement('button')
+    panels.append(button)
+    button.focus()
+    mountSearch()
+    await nextFrame()
+    open('providers')
+    await nextFrame()
+    await nextFrame()
+    expect(document.activeElement).toBe(tab('providers'))
+  })
+
+  test('focus in the search field stays there', async () => {
+    const { dialog, open, mountSearch } = settingsDialog(['account', 'voice'], 'account')
+    mountSearch()
+    await nextFrame()
+    const input = dialog.querySelector<HTMLInputElement>('input')!
+    input.focus()
+    open('voice')
+    await nextFrame()
+    await nextFrame()
+    expect(document.activeElement).toBe(input)
+  })
+})
 
 describe('Settings navigation search placement', () => {
   test('places the field once per frame, however many DOM batches the page makes', async () => {

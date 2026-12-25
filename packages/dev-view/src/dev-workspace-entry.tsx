@@ -62,7 +62,7 @@ import {
   type SessionSurface,
 } from './session-surface'
 
-import { createDevKeyboardController } from './keyboard'
+import { createDevKeyboardController, isEditableTarget } from './keyboard'
 import { ToolbarActionButton } from './toolbar-action-button'
 import { LAST_TERMINAL_CLOSE_HINT } from './shortcuts'
 import {
@@ -83,24 +83,31 @@ import {
   createLayoutState,
   focusPane,
   highestPaneIdNumber,
+  MAX_LAYOUT_LEAVES,
   listLeaves,
   neighborLeaf,
   normalizeLayout,
   resizeSplit,
   splitPane,
+  splitPaneFrom,
   splitPaneFitting,
   splitPaneDisabled,
-  undoClosePane,
+  paneViewAfterEdit,
+  reopenPane,
+  replacePane,
   movePane,
   PANE_TITLE_MAX_LENGTH,
   paneTitle,
   withPaneTitle,
   type DevLayoutState,
+  EMPTY_PANE_VIEW,
+  type PaneView,
 } from './layout/operations'
 import { chooseSplitPlacement } from './layout/placement'
 import type { DevPaneActionHandlers } from './layout/layout-view'
 import type { RunningPane } from './layout/close-running-panes'
 import { AgentPaneSurface } from './layout/agent-pane-surface'
+import { paneTerminalInput, typeInClickedPane } from './layout/pane-keyboard'
 import { agentTerminalMarks, paneAgentSurface, paneAgentTerminal } from './layout/pane-agents'
 import type { EndedPaneAgent } from './terminal/toolbar-menus'
 import type { LayoutStorage } from './layout/storage'
@@ -108,6 +115,8 @@ import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
 import {
+  contextRereadMs,
+  createGuestEditorRuntime,
   createRuntimeGuestBridge,
   createSandboxRestartWatch,
   restartSandbox,
@@ -143,11 +152,11 @@ import {
   createExclusiveRunner,
   launchWithin,
   isTerminalPlaceholderLeaf,
-  replaceLeaf,
   endedTerminalLeafId,
   terminalReachable,
   terminalsLeftBehind,
   terminatesOnLastClose,
+  TERMINAL_PLACEHOLDER_PREFIX,
 } from './terminal/terminal-close'
 import type { ClipboardOutcome } from './terminal/clipboard'
 import {
@@ -200,6 +209,7 @@ import {
   updateEditorPane,
   type EditorPanesState,
 } from './editor/editor-panes'
+import { keepEditorPanes, keptEditorPanes } from './editor/editor-drafts'
 import type { EditorTabsState } from './editor/editor-tabs'
 import {
   DevWorkspaceSidebar,
@@ -219,7 +229,14 @@ import {
 } from './terminal/running-agents'
 import { markNeedsYouSeen, needsYouUnseen } from './layout/needs-you'
 import { pendingDevOpen, requestDevSessionOpen, settleDevOpen } from './layout/open-request'
-import { layoutOwnerAfterEdit, reportSessionPanes, type SessionPane } from './layout/session-panes'
+import {
+  layoutOwnerAfterEdit,
+  paneFolder,
+  reportSessionPanes,
+  withPaneFolder,
+  type PaneFolders,
+  type SessionPane,
+} from './layout/session-panes'
 import { terminalShellName } from './terminal/terminal-shells'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Toolbar } from '@adea-ai/ui/components/ui/toolbar'
@@ -570,10 +587,6 @@ const RuntimeTerminalPane = lazy(() =>
 const loadTerminals = () => import('./terminal/runtime-terminal-pane')
 const loadSessionRunTerminal = () => import('./terminal/session-run-terminal')
 
-/**
- * Moves focus to a pane. `typing` is for keyboard moves: the pane's terminal takes the keys, so
- * the next thing typed goes to its program instead of nowhere.
- */
 /** The pane's close button, which the close's ask points at; else the pane itself. */
 function closeAnchor(leafId: string): Element | undefined {
   if (typeof document === 'undefined') return undefined
@@ -584,16 +597,31 @@ function closeAnchor(leafId: string): Element | undefined {
   return pane?.querySelector('.dev-pane-actions') ?? pane ?? undefined
 }
 
-function focusPaneElement(leafId: string, options: { typing?: boolean } = {}) {
+/**
+ * Moves focus to a pane. `typing` is for keyboard moves: the pane's terminal takes the keys, so the
+ * next thing typed goes there instead of nowhere. `'file'`, for a file just opened to stay, gives
+ * them to its text too; a move between panes does not, since the pane shortcuts are off in there.
+ */
+function focusPaneElement(leafId: string, options: { typing?: boolean | 'file' } = {}) {
   requestAnimationFrame(() => {
     const target = [...document.querySelectorAll<HTMLElement>('[data-pane-id]')].find(
       (element) => element.dataset.paneId === leafId
     )
-    const input = options.typing
-      ? target?.querySelector<HTMLElement>('.xterm-helper-textarea')
-      : undefined
-    ;(input ?? target)?.focus()
+    const terminal = options.typing && target ? paneTerminalInput(target) : undefined
+    const input =
+      terminal ??
+      (options.typing === 'file'
+        ? target?.querySelector<HTMLElement>('[role="tabpanel"][data-selected] .cm-content')
+        : undefined)
+    input?.focus()
+    // Also when the editor cannot take them: it is still loading, or its preview is shown.
+    if (!input || input !== document.activeElement) target?.focus()
   })
+}
+
+/** Whether the keys typed now go to this pane. */
+function paneHasKeyboard(leafId: string): boolean {
+  return document.activeElement?.closest<HTMLElement>('[data-pane-id]')?.dataset.paneId === leafId
 }
 
 function sameRuntimeScope(left: Scope, right: Scope | undefined): boolean {
@@ -799,7 +827,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     'freed' | 'kept' | undefined
   >(undefined)
   const [newTerminalPending, setNewTerminalPending] = createCurrentSignal(false)
-  const newTerminalWith = createExclusiveRunner()
+  const newTerminalWith = createExclusiveRunner(setNewTerminalPending)
   /** Sessions whose harness launch passed its deadline after dispatch and has not answered yet. */
   const harnessLaunchInFlight = new Set<string>()
   /** The same sessions, read reactively: a Sandbox pane keeps its start animation meanwhile. */
@@ -820,6 +848,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const sandboxGuest = createRuntimeGuestBridge(props.runtime, () =>
     props.runtime.preferenceScope?.()
   )
+  const guestEditorRuntime = (sessionId: string) =>
+    createGuestEditorRuntime(props.runtime, sandboxGuest, sessionId, sessionContexts.settled)
   const sessionRoutingAuthority = (): SessionRoutingAuthority => {
     const scope = props.runtime.preferenceScope?.()
     const state = props.runtime.state()
@@ -1051,6 +1081,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   createEffect(projectOverridesRevision, () => void loadProjection(), { defer: true })
   // Idle sleep runs for the whole workspace (adea#394): a session it put to sleep shows asleep.
   onCleanup(onIdleSessionsSlept(() => void loadProjection()))
+  // Another window of the app (Open in new window) can start, rename or close sessions: coming back
+  // to this one reads them.
+  if (typeof window !== 'undefined') {
+    const onFocus = () => void loadProjection()
+    window.addEventListener('focus', onFocus)
+    onCleanup(() => window.removeEventListener('focus', onFocus))
+  }
 
   const capabilityOf = (pane: DevUtilityPane) => capabilities().get(PANE_CAPABILITY[pane])
   /** The scope the capability map on screen was read for. */
@@ -1305,19 +1342,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       })
     }
   )
-  // A sandbox still being made is read again until it is ready or failed. A ready or stopped one
-  // is read again now and then: Docker Sandboxes can stop it under the session (a daemon restart),
-  // and the panes must then say "Session stopped" and offer Restart (#336 Q21).
+  // A session still being made, or whose state could not be told, is read again until it is ready
+  // or failed. A ready or stopped sandbox is read again now and then: Docker Sandboxes can stop it
+  // under the session (a daemon restart), and the panes must then say "Session stopped" and offer
+  // Restart (#336 Q21).
   createEffect(
-    () => {
-      // Each read publishes a new context, so this runs again after every read.
-      const context = sessionExecution()
-      return context?.mode === 'sandbox' ? context : undefined
-    },
+    // Each read publishes a new context, so this runs again after every read.
+    sessionExecution,
     (context) => {
-      const state = context?.state
-      const delay =
-        state === 'preparing' ? 2_000 : state === 'ready' || state === 'stopped' ? 10_000 : 0
+      const delay = contextRereadMs(context)
       if (!delay) return undefined
       const timer = setTimeout(() => setContextEpoch((epoch) => epoch + 1), delay)
       return () => clearTimeout(timer)
@@ -1627,6 +1660,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   )
   // A restored layout keeps its saved pane ids; new ids are numbered above them.
   nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(layout()))
+  // Float Pane and Zoom Pane are views of the layout, not edits to it: the floating pane stays in
+  // the saved tree (a reload docks it again) and a zoomed pane only covers its neighbours. Kept
+  // per session: pane ids repeat between sessions, so one session's zoom showed in the next.
+  const [paneViews, setPaneViews] = createCurrentSignal<ReadonlyMap<string, PaneView>>(new Map())
+  const paneView = (): PaneView => paneViews().get(layoutSessionId() ?? '') ?? EMPTY_PANE_VIEW
+  const setPaneView = (view: PaneView) => {
+    if (view !== paneView()) setPaneViews(new Map(paneViews()).set(layoutSessionId() ?? '', view))
+  }
+  const setFloatingLeafId = (floatingLeafId: string | undefined) =>
+    setPaneView({ ...paneView(), floatingLeafId })
+  const setZoomedLeafId = (zoomedLeafId: string | undefined) =>
+    setPaneView({ ...paneView(), zoomedLeafId })
   const updateLayout = (update: (state: DevLayoutState) => DevLayoutState) => {
     const before = layout()
     const next = update(before)
@@ -1638,6 +1683,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         selectedLayoutLoading: utilityOwner.layoutLoadState() === 'loading',
       })
     )
+    setPaneView(paneViewAfterEdit(paneView(), next))
     endTerminalsLeftBehind(before, next)
     schedulePreferences(next)
     return next
@@ -1651,10 +1697,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * Each terminal pane's working directory relative to its worktree root, as its shell last
    * reported it. The Files tree follows the focused terminal's, so a `cd` reveals that folder.
    */
-  const [terminalFolders, setTerminalFolders] = createCurrentSignal<
-    ReadonlyMap<string, string | undefined>
-  >(new Map())
-  const focusedTerminalFolder = () => terminalFolders().get(layout().focusedLeafId)
+  const [terminalFolders, setTerminalFolders] = createCurrentSignal<PaneFolders>(new Map())
+  const focusedTerminalFolder = () =>
+    paneFolder(terminalFolders(), layoutSessionId(), layout().focusedLeafId)
   const canManageTerminal = () => capabilities().get('dev.terminal.manage')?.granted === true
   /**
    * Ends the split terminals a layout change left with no pane and no way to reopen one. Until
@@ -1751,6 +1796,26 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   let centerPanes: HTMLDivElement | undefined
   const centerWidth = () => centerPanes?.clientWidth ?? 0
   const centerSize = () => ({ width: centerWidth(), height: centerPanes?.clientHeight ?? 0 })
+  /**
+   * Shows a terminal that has just opened: in the pane it was started for, or split off the pane
+   * that was focused when it was asked for. Opening takes a moment, and the person can be typing
+   * in another pane by then: that pane is not split, and keeps the keyboard.
+   */
+  const placeTerminal = (
+    leaf: PaneLeaf,
+    where: Readonly<{
+      placeholderId?: string | undefined
+      askedFrom: string
+      direction?: 'row' | 'column' | undefined
+    }>
+  ) => {
+    const splitId = `dev-split-${nextPaneId}`
+    updateLayout((state) =>
+      where.placeholderId
+        ? replacePane(state, where.placeholderId, leaf)
+        : splitPaneFrom(state, { ...where, leaf, splitId, centerWidth: centerWidth() })
+    )
+  }
   const startTerminal = async (
     shellProfileId: string,
     placeholderId?: string,
@@ -1772,6 +1837,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       )
       return
     }
+    const askedFrom = layout().focusedLeafId
     const hasRoom = () =>
       placeholderId
         ? listLeaves(layout().center).some((leaf) => leaf.id === placeholderId)
@@ -1792,52 +1858,30 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return
     }
     await newTerminalWith.run(async () => {
-      setNewTerminalPending(true)
-      try {
-        const opened = await openTerminalLazily({
-          scope,
-          runtimeSessionId,
-          worktreeId,
-          shellProfileId,
-          canAttach: () =>
-            sameRuntimeScope(scope, activeScope()) &&
-            selectedSession() === runtimeSessionId &&
-            selectedSessionWorktreeId() === worktreeId &&
-            hasRoom(),
-          attach: (terminal) => {
-            if (initialCommand)
-              setInitialCommands((current) => new Map(current).set(terminal.id, initialCommand))
-            const suffix = ++nextPaneId
-            const leaf: PaneLeaf = {
-              kind: 'leaf',
-              id: `dev-terminal-${suffix}`,
-              pane: 'terminal',
-              resourceId: terminal.id,
-            }
-            updateLayout((state) =>
-              placeholderId
-                ? { ...state, center: replaceLeaf(state.center, placeholderId, leaf) }
-                : direction
-                  ? splitPane(state, state.focusedLeafId, {
-                      direction,
-                      placement: 'after',
-                      leaf,
-                      splitId: `dev-split-${suffix}`,
-                    })
-                  : splitPaneFitting(
-                      state,
-                      state.focusedLeafId,
-                      { placement: 'after', leaf, splitId: `dev-split-${suffix}` },
-                      centerWidth()
-                    )
-            )
-          },
-        })
-        if (opened.ok) setAnnouncement(opened.message)
-        else reportTerminalFailure(opened.message)
-      } finally {
-        setNewTerminalPending(false)
-      }
+      const opened = await openTerminalLazily({
+        scope,
+        runtimeSessionId,
+        worktreeId,
+        shellProfileId,
+        canAttach: () =>
+          sameRuntimeScope(scope, activeScope()) &&
+          selectedSession() === runtimeSessionId &&
+          selectedSessionWorktreeId() === worktreeId &&
+          hasRoom(),
+        attach: (terminal) => {
+          if (initialCommand)
+            setInitialCommands((current) => new Map(current).set(terminal.id, initialCommand))
+          const leaf: PaneLeaf = {
+            kind: 'leaf',
+            id: `dev-terminal-${++nextPaneId}`,
+            pane: 'terminal',
+            resourceId: terminal.id,
+          }
+          placeTerminal(leaf, { placeholderId, askedFrom, direction })
+        },
+      })
+      if (opened.ok) setAnnouncement(opened.message)
+      else reportTerminalFailure(opened.message)
     })
   }
   // A sandbox that comes back after it stopped has lost its guest tmux sessions, so the panes
@@ -1860,7 +1904,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   })
   const openNewTerminal = () => {
     const placeholder = listLeaves(layout().center).find(isTerminalPlaceholderLeaf)
-    if (placeholder) void startTerminal('device-default', placeholder.id)
+    if (!placeholder) return
+    updateLayout((state) => focusPane(state, placeholder.id))
+    void startTerminal('device-default', placeholder.id)
   }
   /**
    * A session the sidebar just created opens its first terminal at once, running the person's
@@ -1868,8 +1914,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * host launcher, or when the harness cannot start, the device's default shell opens instead.
    */
   const [firstTerminalFor, setFirstTerminalFor] = createCurrentSignal<string>()
-  /** When ⌘T last asked for a shell tab: the session created next opens a shell, not the harness. */
-  let shellTabRequestedAt = 0
+  /**
+   * New sessions the person left before their first terminal opened: it opens when they come back.
+   * Without this the session stayed on "No terminal open".
+   */
+  const firstTerminalOwed = new Set<string>()
+  createEffect(selectedSession, (sessionId) => {
+    if (firstTerminalOwed.delete(sessionId)) setFirstTerminalFor(sessionId)
+  })
+  /** When ⌘⌥T asked for a shell tab: that many sessions created next open a shell, not the harness. */
+  let shellTabsRequestedAt: number[] = []
   /** Sessions ⌘T created, whose first terminal is the device's default shell. */
   const shellFirstSessions = new Set<string>()
   // While the first terminal is on its way (the session is listed, the grant arrives, the harness
@@ -1894,7 +1948,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   createEffect(firstTerminalFor, (pending) => {
     if (!pending) return
     const timer = setTimeout(() => {
-      if (firstTerminalFor() === pending) setFirstTerminalFor(undefined)
+      if (firstTerminalFor() !== pending) return
+      if (selectedSession() !== pending) firstTerminalOwed.add(pending)
+      setFirstTerminalFor(undefined)
     }, FIRST_TERMINAL_WAIT_MS)
     return () => clearTimeout(timer)
   })
@@ -1908,21 +1964,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * focused pane when there is none to fill. With `agent`, that harness instead, alongside the
    * session's running agent (the launch menu's pick for a new pane): the host binds it to its own
    * terminal and conversation so Chat UI can follow it there. A launch that fails types the
-   * agent's command into a shell instead.
+   * agent's command into a shell instead. Answers whether the harness launch settled it, so no
+   * shell is still owed.
    */
   const openFirstTerminal = async (
     target: DevSessionChatTarget,
     leafId?: string,
     agent?: Readonly<{ harness: string; command: string }>
-  ) => {
+  ): Promise<boolean> => {
     const launch = props.launchHarnessTerminal
+    const askedFrom = layout().focusedLeafId
     const hasRoom = () =>
       leafId
         ? listLeaves(layout().center).some((leaf) => leaf.id === leafId)
         : !splitPaneDisabled(countLeaves(layout().center), selectedProject())
     if (!hasRoom()) {
       if (!leafId) setAnnouncement('Close a pane to open another terminal.')
-      return
+      return false
     }
     const stillHere = () => selectedSession() === target.runtimeSessionId && hasRoom()
     const ownPane = leafId !== undefined && leafId === agentLeafId()
@@ -1944,83 +2002,83 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         runtimeSessionId: target.runtimeSessionId,
         terminalId,
         leafId,
+        askedFrom,
         ...(agent ? { harness: agent.harness, own: ownPane } : {}),
       })
       setAnnouncement('Default harness started in a new terminal')
     }
     if (harnessLaunchInFlight.has(target.runtimeSessionId)) {
       setAnnouncement('The default harness is still starting.')
-      return
+      return true
     }
     if (await sessionToolRefusal('harness_tui')) {
       // A context that runs terminals but not harnesses opens a shell; one that runs neither says
       // so through the terminal's own refusal.
       if (!agent) markShellSession(target.runtimeSessionId)
       await startTerminal('device-default', leafId, undefined, agent?.command)
-      return
+      return false
     }
     let fallback = launch === undefined
+    let settled = false
     if (launch)
       await newTerminalWith.run(async () => {
-        setNewTerminalPending(true)
-        try {
-          const outcome = await launchWithin(
-            (signal) =>
-              launch(target, {
-                signal,
-                ...(agent ? { harness: agent.harness, alongside: true as const } : {}),
-              }),
-            HARNESS_LAUNCH_WAIT_MS
-          ).catch((error: unknown) => ({ kind: 'settled' as const, value: launchFailure(error) }))
-          if (outcome.kind === 'dispatched') {
-            // Already sent: no shell in its place and no second launch. Its answer, when it
-            // comes, is shown here rather than dropped.
-            harnessLaunchInFlight.add(target.runtimeSessionId)
+        const outcome = await launchWithin(
+          (signal) =>
+            launch(target, {
+              signal,
+              ...(agent ? { harness: agent.harness, alongside: true as const } : {}),
+            }),
+          HARNESS_LAUNCH_WAIT_MS
+        ).catch((error: unknown) => ({ kind: 'settled' as const, value: launchFailure(error) }))
+        if (outcome.kind === 'dispatched') {
+          // Already sent: no shell in its place and no second launch. Its answer, when it
+          // comes, is shown here rather than dropped.
+          settled = true
+          harnessLaunchInFlight.add(target.runtimeSessionId)
+          setLaunchesInFlight(new Set(harnessLaunchInFlight))
+          setAnnouncement('The default harness is still starting.')
+          void outcome.late.catch(launchFailure).then((late) => {
+            harnessLaunchInFlight.delete(target.runtimeSessionId)
             setLaunchesInFlight(new Set(harnessLaunchInFlight))
-            setAnnouncement('The default harness is still starting.')
-            void outcome.late.catch(launchFailure).then((late) => {
-              harnessLaunchInFlight.delete(target.runtimeSessionId)
-              setLaunchesInFlight(new Set(harnessLaunchInFlight))
-              if (!late.ok)
-                reportTerminalFailure(`The default harness did not start (${late.message}).`)
-              else if (stillHere()) showHarnessTerminal(late.terminalId)
-              else if (selectedSession() === target.runtimeSessionId)
-                setAnnouncement('The default harness started. Close a pane to show its terminal.')
-            })
-            return
-          }
-          const result = outcome.value
-          if (!result.ok) {
-            if (result.noHarness) {
-              // A shell still opens; the terminal menu's Install rows are the way to add a harness.
-              setAnnouncement('No harness is installed. Opening a shell.')
-              notifyInfo('No harness is installed. Opening a shell.', {
-                key: 'dev-new-terminal',
-                description: 'Install one from the terminal menu.',
-              })
-            } else if (result.folderRefused) {
-              // A shell would be refused for the same folder: say why once, and open nothing.
-              reportTerminalFailure(`The session could not start: ${result.message}.`)
-              return
-            } else if (agent && result.notLaunchable) {
-              // The menu lists every installed agent; one the host does not start runs as typed.
-              setAnnouncement('Opening a shell.')
-            } else
-              reportTerminalFailure(
-                `The default harness did not start (${result.message}); opening a shell.`
-              )
-            fallback = stillHere()
-            return
-          }
-          if (stillHere()) showHarnessTerminal(result.terminalId)
-        } finally {
-          setNewTerminalPending(false)
+            if (!late.ok)
+              reportTerminalFailure(`The default harness did not start (${late.message}).`)
+            else if (stillHere()) showHarnessTerminal(late.terminalId)
+            else if (selectedSession() === target.runtimeSessionId)
+              setAnnouncement('The default harness started. Close a pane to show its terminal.')
+          })
+          return
         }
+        const result = outcome.value
+        settled = result.ok || result.folderRefused === true
+        if (!result.ok) {
+          if (result.noHarness) {
+            // A shell still opens; the terminal menu's Install rows are the way to add a harness.
+            setAnnouncement('No harness is installed. Opening a shell.')
+            notifyInfo('No harness is installed. Opening a shell.', {
+              key: 'dev-new-terminal',
+              description: 'Install one from the terminal menu.',
+            })
+          } else if (result.folderRefused) {
+            // A shell would be refused for the same folder: say why once, and open nothing.
+            reportTerminalFailure(`The session could not start: ${result.message}.`)
+            return
+          } else if (agent && result.notLaunchable) {
+            // The menu lists every installed agent; one the host does not start runs as typed.
+            setAnnouncement('Opening a shell.')
+          } else
+            reportTerminalFailure(
+              `The default harness did not start (${result.message}); opening a shell.`
+            )
+          fallback = stillHere()
+          return
+        }
+        if (stillHere()) showHarnessTerminal(result.terminalId)
       })
     if (fallback) {
       if (!agent) markShellSession(target.runtimeSessionId)
       await startTerminal('device-default', leafId, undefined, agent?.command)
     }
+    return settled
   }
   createEffect(
     () => {
@@ -2034,6 +2092,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (!record || !scope || !projectId || !selectedSessionWorktreeId() || !canManageTerminal())
         return undefined
       if (utilityOwner.layoutLoadState() === 'loading') return undefined
+      // One terminal starts at a time: another session's, just created too, goes first.
+      if (newTerminalPending()) return undefined
       const leafId =
         firstUnboundTerminalLeafId() ??
         listLeaves(layout().center).find(isTerminalPlaceholderLeaf)?.id
@@ -2046,9 +2106,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       const shellFirst = shellFirstSessions.delete(ready.runtimeSessionId)
       if (ready.hasTerminal) return
       const { scope, projectId, runtimeSessionId, leafId } = ready
+      const oweIfLeft = () => {
+        if (selectedSession() === runtimeSessionId) return
+        firstTerminalOwed.add(runtimeSessionId)
+        if (shellFirst) shellFirstSessions.add(runtimeSessionId)
+      }
       if (shellFirst) {
         markShellSession(runtimeSessionId)
-        void untrack(() => startTerminal('device-default', leafId))
+        void untrack(() => startTerminal('device-default', leafId)).then(oweIfLeft)
         return
       }
       // On Chat UI too: chat is a view of the harness's own TUI, which starts here under it, so
@@ -2062,7 +2127,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           leafId,
           locked ? LOCKED_REVIEW_AGENT : undefined
         )
-      )
+      ).then((settled) => {
+        if (!settled && !locked) oweIfLeft()
+      })
     }
   )
   /**
@@ -2109,15 +2176,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             primaryTerminalId: selectedSessionRecord()?.terminalId,
           })
           if (!leafId) return
-          updateLayout((state) => ({
-            ...state,
-            center: replaceLeaf(state.center, leafId, {
+          updateLayout((state) =>
+            replacePane(state, leafId, {
               kind: 'leaf',
               id: `dev-terminal-${++nextPaneId}`,
               pane: 'terminal',
               resourceId: terminalId,
-            }),
-          }))
+            })
+          )
           setAnnouncement('Showing the terminal this session runs in')
         })
         .catch(() => undefined)
@@ -2195,6 +2261,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       ended: endedTerminals(),
     })
   }
+  /** The pane a terminal the person asks for fills, focused now: the new terminal takes its keys. */
+  const paneToFill = () => {
+    const leafId = emptyTerminalLeafId()
+    if (leafId) updateLayout((state) => focusPane(state, leafId))
+    return leafId
+  }
   /**
    * ⌘T: a terminal with the default shell. Chat covers the panes, so the session is shown as
    * terminals first. Returns false when nothing can open.
@@ -2210,7 +2282,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   const newTerminalFromShortcut = (direction?: 'row' | 'column', initialCommand?: string) => {
     if (!terminalFromShortcut()) return
-    const leafId = emptyTerminalLeafId()
+    const leafId = paneToFill()
     void startTerminal('device-default', leafId, leafId ? undefined : direction, initialCommand)
   }
   /**
@@ -2223,6 +2295,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       runtimeSessionId: string
       terminalId: string
       leafId?: string
+      /** The pane that was focused when it was asked for. */
+      askedFrom: string
       harness?: string
       own?: boolean
     }>
@@ -2241,16 +2315,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       pane: 'terminal',
       resourceId: terminalId,
     }
-    updateLayout((state) =>
-      leafId
-        ? { ...state, center: replaceLeaf(state.center, leafId, leaf) }
-        : splitPaneFitting(
-            state,
-            state.focusedLeafId,
-            { placement: 'after', leaf, splitId: `dev-split-${++nextPaneId}` },
-            centerWidth()
-          )
-    )
+    placeTerminal(leaf, { placeholderId: leafId, askedFrom: started.askedFrom })
   }
   /**
    * The ended agent a pane's launch menu offers to start again, read as the menu opens: the last
@@ -2275,7 +2340,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (!ended) return undefined
     const start = async (here: boolean) => {
       const own = ended.run.alongside !== true
-      const target = here ? leafId : emptyTerminalLeafId()
+      const target = here ? leafId : paneToFill()
+      const askedFrom = layout().focusedLeafId
       const hasRoom = () =>
         target
           ? listLeaves(layout().center).some((leaf) => leaf.id === target)
@@ -2301,6 +2367,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         runtimeSessionId,
         terminalId: reopened.value.terminalId,
         leafId: target,
+        askedFrom,
         harness: ended.agent.id,
         own,
       })
@@ -2310,12 +2377,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       agent: ended.agent,
       start: (here) =>
         void newTerminalWith.run(async () => {
-          setNewTerminalPending(true)
-          try {
-            await start(here)
-          } finally {
-            setNewTerminalPending(false)
-          }
+          await start(here)
         }),
     }
   }
@@ -2339,7 +2401,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return
     }
     if (!terminalFromShortcut()) return
-    void openFirstTerminal({ scope, projectId, runtimeSessionId }, emptyTerminalLeafId(), {
+    void openFirstTerminal({ scope, projectId, runtimeSessionId }, paneToFill(), {
       harness,
       command,
     })
@@ -2408,7 +2470,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   /** #399: selecting a file opens it in the editor leaf beside the focused pane. One editor
    *  leaf holds every open file as a tab; a plain open lands in the preview tab. */
-  const openFileInEditorLeaf = (request: FilesOpenRequest) => {
+  const openFileInEditorLeaf = (request: FilesOpenRequest & { guestSessionId?: string }) => {
     const { pin, line, column, side, ...file } = request
     // A file opened to the side is kept, so the next plain open does not replace it.
     const tabOptions = {
@@ -2440,7 +2502,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         )
       )
       updateLayout((state) => focusPane(state, target))
-      if (moveFocus) focusPaneElement(target)
+      if (moveFocus) focusPaneElement(target, { typing: 'file' })
+      return
+    }
+    if (countLeaves(layout().center) >= MAX_LAYOUT_LEAVES) {
+      notifyInfo('Close a pane to open a file.', { key: 'dev-editor-no-room' })
       return
     }
     const suffix = ++nextPaneId
@@ -2467,7 +2533,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         splitId: `dev-split-${suffix}`,
       })
     })
-    if (moveFocus) focusPaneElement(leafId)
+    if (moveFocus) focusPaneElement(leafId, { typing: 'file' })
   }
   // The editor pane the person moves into takes the next plain open; closed panes drop their tabs.
   createEffect(
@@ -2485,6 +2551,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       })
     }
   )
+  onCleanup(() => keepEditorPanes(layoutSessionId(), editorPanes()))
   /** The open editor file's path, when it belongs to the given worktree —
    *  the Files tree marks that row with the shared selected affordance. */
   const openEditorPathFor = (worktreeId: string | undefined): string | undefined => {
@@ -2527,10 +2594,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         setAnnouncement('Stored Dev layout was unreadable and is kept for recovery.')
       const restored = normalizeLayout(createLayoutState<PaneLeaf>(saved.center))
       nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(restored))
-      setLayout({
-        ...restored,
-        focusedLeafId: saved.focusTargetId ?? restored.focusedLeafId,
-      })
+      // The files open in the session leaving the screen wait for it to come back.
+      const shownSessionId = layoutSessionId()
+      const focusedLeafId = saved.focusTargetId ?? restored.focusedLeafId
+      if (shownSessionId !== saved.runtimeSessionId) {
+        keepEditorPanes(shownSessionId, editorPanes())
+        setEditorPanes(keptEditorPanes(saved.runtimeSessionId))
+        // Its panes can come back as they were left, which takes no focus: the keys go to them, as
+        // they do to a terminal that opens. Someone typing in a field outside the panes stays there.
+        const active = document.activeElement
+        if (active?.closest('[data-pane-id]') || !isEditableTarget(active))
+          focusPaneElement(focusedLeafId, { typing: true })
+      }
+      setLayout({ ...restored, focusedLeafId })
       setLayoutSessionId(saved.runtimeSessionId || undefined)
       workspaceStore.getState().setDevFocusMode(saved.focusMode)
     }
@@ -2548,7 +2624,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       const panes = listLeaves(state.center).flatMap((leaf): SessionPane[] => {
         if (leaf.pane !== 'terminal' || isTerminalPlaceholderLeaf(leaf)) return []
         const terminalId = leaf.resourceId ?? (leaf.id === unbound ? primary : undefined)
-        const folder = folders.get(leaf.id)
+        const folder = paneFolder(folders, sessionId, leaf.id)
         return [
           {
             leafId: leaf.id,
@@ -2601,7 +2677,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               const swapped = swapInDirection(state, state.focusedLeafId, arrow)
               if (swapped !== state) {
                 updateLayout(() => swapped)
-                focusPaneElement(state.focusedLeafId)
+                focusPaneElement(state.focusedLeafId, { typing: true })
                 setAnnouncement('Pane moved')
                 return
               }
@@ -2622,7 +2698,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 `dev-move-${suffix}`
               )
             )
-            focusPaneElement(state.focusedLeafId)
+            focusPaneElement(state.focusedLeafId, { typing: true })
             setAnnouncement('Pane moved')
           })
         },
@@ -2638,7 +2714,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         newAgentTerminal: () => {
           const projectId = selectedProject()
           if (!projectId || !openNewSessionPanel) return
-          shellTabRequestedAt = Date.now()
+          shellTabsRequestedAt.push(Date.now())
           openNewSessionPanel(projectId)
         },
         splitFocusedPane: (direction) => {
@@ -2658,24 +2734,40 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             setAnnouncement(LAST_TERMINAL_CLOSE_HINT)
             return
           }
-          if (zoomedLeaf()?.id === layout().focusedLeafId) setZoomedLeafId(undefined)
-          if (floatingLeaf()?.id === layout().focusedLeafId) setFloatingLeafId(undefined)
           const leafId = layout().focusedLeafId
           guardClose([leafId], () => {
             focusPaneElement(closeLeaf(leafId), { typing: true })
-            setAnnouncement('Pane closed')
+            if (!leafById(leafId)) setAnnouncement('Pane closed')
           })
         },
         reopenClosedPane: () => {
           if (layout().closed.length === 0) return
-          updateLayout(undoClosePane)
-          focusPaneElement(layout().focusedLeafId, { typing: true })
+          const next = updateLayout((state) =>
+            reopenPane(state, {
+              // Its terminal ended with the pane, unless it is the session's own.
+              terminalGone: (leaf) => {
+                const primary = selectedSessionRecord()?.terminalId
+                const terminalId = leaf.resourceId ?? primary
+                if (terminalId === undefined || !canManageTerminal()) return false
+                return endedTerminals().has(terminalId) || terminalId !== primary
+              },
+              createPlaceholderId: () => `${TERMINAL_PLACEHOLDER_PREFIX}${++nextPaneId}`,
+            })
+          )
+          const reopened = leafById(next.focusedLeafId)
+          const files = closedEditorTabs.get(next.focusedLeafId)
+          if (files && reopened?.pane === 'editor')
+            setEditorPanes((state) => updateEditorPane(state, reopened.id, () => files))
+          focusPaneElement(next.focusedLeafId, { typing: true })
           setAnnouncement('Pane reopened')
+          if (reopened && isTerminalPlaceholderLeaf(reopened))
+            void startTerminal('device-default', reopened.id)
         },
         focusNeighborPane: (step) => {
           const state = layout()
           const leaves = listLeaves(state.center)
-          if (leaves.length < 2) return
+          // A zoomed pane covers its neighbours: the keyboard would land in one nobody sees.
+          if (leaves.length < 2 || zoomedLeaf()) return
           const index = leaves.findIndex((leaf) => leaf.id === state.focusedLeafId)
           const target = leaves[(Math.max(index, 0) + step + leaves.length) % leaves.length]
           if (!target) return
@@ -2862,12 +2954,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       // A new session follows Appearance › Agent view: on Agent TUI it opens straight into a
       // terminal running the default harness; on Chat UI it opens as chat, ready for the first
       // message. A shell tab (⌘T) is no agent: it stays a terminal whatever Agent view says.
-      if (shellTabRequestedAt && Date.now() - shellTabRequestedAt < FIRST_TERMINAL_WAIT_MS) {
+      shellTabsRequestedAt = shellTabsRequestedAt.filter(
+        (at) => Date.now() - at < FIRST_TERMINAL_WAIT_MS
+      )
+      if (shellTabsRequestedAt.shift() !== undefined) {
         shellFirstSessions.add(sessionId)
         if (props.renderSessionChat && sessionSurfacePreferences().defaultSurface === 'chat')
           setSessionSurface(sessionId, 'terminal')
       }
-      shellTabRequestedAt = 0
+      const waiting = firstTerminalFor()
+      if (waiting && waiting !== sessionId) firstTerminalOwed.add(waiting)
       setFirstTerminalFor(sessionId)
     }
     // Together, then clear: the two store writes must not be seen one at a time (Solid 2 lands
@@ -3084,14 +3180,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       readEndedAgent={() =>
                         readEndedPaneAgent(leaf.id, current.runtimeSessionId, current.terminalId)
                       }
+                      takesFocus={() => layout().focusedLeafId === leaf.id}
                       onEnded={noteTerminalEnded}
                       onReplace={() => replaceEndedTerminal(leaf.id, current.runtimeSessionId)}
                       onWorktreeCwd={(relativePath) =>
-                        shown() &&
                         setTerminalFolders((folders) =>
-                          folders.get(leaf.id) === relativePath && folders.has(leaf.id)
-                            ? folders
-                            : new Map(folders).set(leaf.id, relativePath)
+                          withPaneFolder(folders, current.runtimeSessionId, leaf.id, relativePath)
                         )
                       }
                       openExternal={props.openExternalUrl ? openTerminalLink : undefined}
@@ -3269,7 +3363,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   /** Splits the focused pane to the side the button or chord names (Split right, Split down). */
   const splitFocusedPane = (direction: 'row' | 'column') => {
     if (splitPaneDisabled(countLeaves(layout().center), selectedProject())) {
-      if (selectedProject()) setAnnouncement('Close a pane to split again.')
+      if (selectedProject())
+        notifyInfo('Close a pane to split again.', { key: 'dev-split-no-room' })
       return
     }
     // Splitting a terminal opens a new terminal beside it, running the device's default shell,
@@ -3302,6 +3397,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       }
       return splitPane(state, state.focusedLeafId, { ...input, direction })
     })
+    focusPaneElement(`dev-pane-${suffix}`)
   }
   /**
    * Closing a terminal pane ends its terminal and whatever runs in it (an agent, a server). When
@@ -3315,6 +3411,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       run: () => void
     }>
   >()
+  // The ask names a pane of the session on show, and pane ids repeat between sessions: confirmed
+  // after a switch, it ended the terminal in the other session's pane.
+  createEffect(selectedSession, () => void setPendingClose(undefined), { defer: true })
   /** The terminal a terminal pane shows: its own, else (the first unbound pane) the session's. */
   const paneTerminalId = (leaf: PaneLeaf): string | undefined =>
     leaf.resourceId ??
@@ -3332,7 +3431,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const showRunningPane = (leafId: string) => {
     setPendingClose(undefined)
     updateLayout((state) => focusPane(state, leafId))
-    focusPaneElement(leafId)
+    focusPaneElement(leafId, { typing: true })
   }
   /**
    * A session keeps at least one terminal: its last terminal pane has no close (button, ⌘W, Close
@@ -3380,9 +3479,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (selectedSession() !== runtimeSessionId) return false
     if (!listLeaves(layout().center).some((leaf) => leaf.id === leafId)) return false
     if (!isLastTerminalPane(leafId)) {
-      if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
-      if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
-      closeLeaf(leafId)
+      // The person can be typing elsewhere: only the pane that had the keyboard hands it on.
+      const typing = paneHasKeyboard(leafId)
+      const nextFocusId = closeLeaf(leafId)
+      if (typing) focusPaneElement(nextFocusId, { typing: true })
       setAnnouncement('Terminal ended')
       return true
     }
@@ -3399,6 +3499,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (running.length === 0) return run()
     setPendingClose({ panes: running, anchor: closeAnchor(running[0]!.leafId), run })
   }
+  /** The files each closed editor pane had open, so Reopen brings them back with it. */
+  const closedEditorTabs = new Map<string, EditorTabsState>()
   const closeLeaf = (leafId: string): string => {
     const stateBefore = layout()
     const closedLeaf = listLeaves(stateBefore.center).find((leaf) => leaf.id === leafId)
@@ -3408,9 +3510,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         setEditorPanes((state) =>
           updateEditorPane(state, leafId, (tabs) => activateEditorTab(tabs, unsaved.key))
         )
-        setAnnouncement('Save or discard the open changes first')
+        notifyInfo('Save or discard the open changes first.', { key: 'dev-editor-unsaved' })
         return leafId
       }
+      closedEditorTabs.set(leafId, editorPaneTabs(editorPanes(), leafId))
       setEditorPanes((state) => dropEditorPane(state, leafId))
     }
     let nextFocusId = stateBefore.focusedLeafId
@@ -3421,13 +3524,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     })
     setTerminalCloseOutcome(undefined)
     maybeTerminateClosedTerminal(stateBefore, closedLeaf)
-    focusPaneElement(nextFocusId)
     return nextFocusId
   }
-  // Float Pane and Zoom Pane are views of the layout, not edits to it: the floating pane stays in
-  // the saved tree (a reload docks it again) and a zoomed pane only covers its neighbours.
-  const [floatingLeafId, setFloatingLeafId] = createCurrentSignal<string>()
-  const [zoomedLeafId, setZoomedLeafId] = createCurrentSignal<string>()
   const leafById = (leafId: string | undefined) =>
     leafId === undefined
       ? undefined
@@ -3514,18 +3612,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
   const floatingLeaf = createMemo(() =>
-    countLeaves(layout().center) > 1 ? leafById(floatingLeafId()) : undefined
+    countLeaves(layout().center) > 1 ? leafById(paneView().floatingLeafId) : undefined
   )
-  const zoomedLeaf = createMemo(() => leafById(zoomedLeafId()))
+  const zoomedLeaf = createMemo(() => leafById(paneView().zoomedLeafId))
   /** The terminal pane whose rename dialog is open. Its name lives on the leaf, in the layout. */
   const [renamingPaneId, setRenamingPaneId] = createCurrentSignal<string>()
   const renamePane = (leafId: string, title: string) => {
     const leaf = leafById(leafId)
     if (!leaf) return 'This pane is no longer open.'
-    updateLayout((state) => ({
-      ...state,
-      center: replaceLeaf(state.center, leafId, withPaneTitle(leaf, title)),
-    }))
+    updateLayout((state) => replacePane(state, leafId, withPaneTitle(leaf, title)))
     setAnnouncement(title.trim() ? `Pane renamed to ${title.trim()}` : 'Pane name cleared')
     return undefined
   }
@@ -3705,7 +3800,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         const beside = placement.kind === 'split' ? placement.besideLeafId : undefined
         updateLayout((state) =>
           replaced
-            ? { ...state, center: replaceLeaf(state.center, replaced, leaf) }
+            ? replacePane(state, replaced, leaf)
             : splitPaneFitting(
                 state,
                 beside ?? state.focusedLeafId,
@@ -3771,8 +3866,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     close: (leafId) => {
       if (isLastTerminalPane(leafId)) return
       guardClose([leafId], () => {
-        if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
-        if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
         focusPaneElement(closeLeaf(leafId), { typing: true })
       })
     },
@@ -3876,6 +3969,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       runtimeSessionId={
                         browseCheckoutId() ? undefined : selectedSession() || undefined
                       }
+                      projectSelected={!fixtureMode() && Boolean(selectedProject())}
                       sessionToolLabel={(tool) => {
                         if (browseCheckoutId() || fixtureMode()) return undefined
                         const result = sessionTool(tool)
@@ -3897,7 +3991,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         if (pane === 'files' || pane === 'source_control') setFilesSection({ pane })
                         showPane(pane)
                       }}
-                      onOpenFile={openFileInEditorLeaf}
+                      onOpenFile={(file) => {
+                        const sessionId = selectedSession()
+                        const guest = !browseCheckoutId() && sandboxGuestFor(sessionId)
+                        openFileInEditorLeaf(guest ? { ...file, guestSessionId: sessionId } : file)
+                      }}
                       onCollapse={() => setFilesSection({ open: false })}
                       parts={fileSourceControlParts}
                       recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
@@ -4280,6 +4378,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           <div
                             ref={(element) => {
                               centerPanes = element
+                              element.addEventListener('click', typeInClickedPane)
                             }}
                             class="dev-center-panes"
                           >
@@ -4348,7 +4447,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                     <Loading fallback={<LoadingIndicator label="Loading editor" />}>
                                       <EditorDeck
                                         runtime={props.runtime}
+                                        guestRuntime={guestEditorRuntime}
                                         state={editorPaneTabs(editorPanes(), leaf.id)}
+                                        sessionId={layoutSessionId()}
                                         onActivate={(key) =>
                                           update((tabs) => activateEditorTab(tabs, key))
                                         }
@@ -4406,7 +4507,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                       `dev-move-${suffix}`
                                     )
                                   )
-                                  focusPaneElement(leafId)
+                                  focusPaneElement(leafId, { typing: true })
                                   setAnnouncement('Pane moved')
                                 }}
                               />
@@ -4534,7 +4635,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               allowEmpty
               maxLength={PANE_TITLE_MAX_LENGTH}
               onSubmit={async (title) => renamePane(leaf().id, title)}
-              onClose={() => setRenamingPaneId(undefined)}
+              onClose={() => {
+                const leafId = leaf().id
+                setRenamingPaneId(undefined)
+                focusPaneElement(leafId, { typing: true })
+              }}
             />
           </Loading>
         )}

@@ -27,12 +27,12 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
+  createEffect,
   createMemo,
   createSignal,
   For,
   Match,
   onCleanup,
-  onSettled,
   Show,
   Switch as SwitchCase,
 } from 'solid-js'
@@ -54,7 +54,8 @@ export type SourceControlSettingsProps = {
   /** This computer's default execution mode; null until one is chosen (then `worktrees` holds). */
   executionMode?: ExecutionMode | null
   worktrees: WorkspacePreferences['worktrees']
-  worktreeCopyEnv: boolean
+  /** Undefined until the saved choice is read. */
+  worktreeCopyEnv: boolean | undefined
   onWorktreeCopyEnvChange: (value: boolean) => Promise<unknown> | void
   /** Opens Settings › Machines › Execution for this computer. */
   onOpenExecution?: () => void
@@ -154,7 +155,10 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
     }
   }
 
-  onSettled(() => void refresh())
+  createEffect(
+    () => props.gitbutler,
+    () => void refresh()
+  )
 
   const act = async (run: (gitbutler: SourceControlGitButler) => Promise<GitButlerState>) => {
     const gitbutler = props.gitbutler
@@ -402,12 +406,14 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               label="Copy into new worktrees"
               description=".env, .env.local and .worktreeinclude"
             >
-              <Switch
-                checked={props.worktreeCopyEnv}
-                onChange={(checked: boolean) => void props.onWorktreeCopyEnvChange(checked)}
-                aria-label="Copy into new worktrees"
-                children={false}
-              />
+              <Show when={props.worktreeCopyEnv !== undefined}>
+                <Switch
+                  checked={props.worktreeCopyEnv === true}
+                  onChange={(checked: boolean) => void props.onWorktreeCopyEnvChange(checked)}
+                  aria-label="Copy into new worktrees"
+                  children={false}
+                />
+              </Show>
             </SettingsRow>
           </Show>
         </div>
@@ -435,9 +441,11 @@ export function effectiveWorktreesOn(input: {
 export function SourceControlPanel(
   props: Omit<SourceControlSettingsProps, 'gitbutler'> & { runtime?: DevRuntimeService }
 ) {
-  const gitbutler = createMemo(() =>
-    props.runtime ? createGitButlerClient(props.runtime) : undefined
-  )
+  const gitbutler = createMemo(() => {
+    // Tracked: Source control can open before the runtime connects, and reads GitButler again then.
+    props.runtime?.preferenceScope?.()
+    return props.runtime ? createGitButlerClient(props.runtime) : undefined
+  })
   return (
     <SourceControlSettings
       gitbutler={gitbutler()}

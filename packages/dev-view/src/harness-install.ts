@@ -98,6 +98,33 @@ export function createHarnessInstallController(
     return status
   }
 
+  /** Reads an install that `first` started or found running until it settles. */
+  const follow = async (
+    id: string,
+    first: () => Promise<HarnessInstallStatus>
+  ): Promise<HarnessInstallStatus | undefined> => {
+    set(id, { state: 'installing' })
+    try {
+      let status = await first()
+      const deadline = now() + POLL_LIMIT_MS
+      while (status.state === 'installing' && now() < deadline) {
+        await sleep(POLL_MS)
+        status = await port.status(id)
+      }
+      if (status.state === 'installing') {
+        set(id, {
+          state: 'failed',
+          error: `${nameOf(id)} is still installing. Check again soon.`,
+        })
+        return status
+      }
+      return settle(status)
+    } catch {
+      set(id, { state: 'failed', error: `${nameOf(id)} could not be installed. Try again.` })
+      return undefined
+    }
+  }
+
   return {
     /** The install state ADEA knows for `id`, if an install was started or read here. Reactive. */
     view: (id: string): HarnessInstallView | undefined => views()[id],
@@ -105,26 +132,14 @@ export function createHarnessInstallController(
     busy: (): boolean => Object.values(views()).some((view) => view.state === 'installing'),
     async install(id: string): Promise<HarnessInstallStatus | undefined> {
       if (views()[id]?.state === 'installing') return undefined
-      set(id, { state: 'installing' })
-      try {
-        let status = await port.install(id)
-        const deadline = now() + POLL_LIMIT_MS
-        while (status.state === 'installing' && now() < deadline) {
-          await sleep(POLL_MS)
-          status = await port.status(id)
-        }
-        if (status.state === 'installing') {
-          set(id, {
-            state: 'failed',
-            error: `${nameOf(id)} is still installing. Check again soon.`,
-          })
-          return status
-        }
-        return settle(status)
-      } catch {
-        set(id, { state: 'failed', error: `${nameOf(id)} could not be installed. Try again.` })
-        return undefined
-      }
+      return follow(id, () => port.install(id))
+    },
+    /** Picks up an install that was already running, as when Settings closed and opened again. */
+    async resume(id: string): Promise<void> {
+      if (views()[id]) return
+      const status = await port.status(id).catch(() => undefined)
+      if (status?.state !== 'installing' || views()[id]) return
+      await follow(id, async () => status)
     },
   }
 }

@@ -28,6 +28,8 @@ import { createDeviceSessionRegistry, type VerifiedInventory } from '../devices/
 import { createBunDeviceRunner, createHostDeviceEngine, type DeviceEngine } from '../devices/engine'
 import {
   ADB_DEVICES_ARGV,
+  adbAvdNameArgv,
+  avdNameFrom,
   buildDeviceCapabilityReport,
   parseAdbDevices,
   parseAvdList,
@@ -122,6 +124,9 @@ export type BrowserDeviceRuntimeInput = Readonly<{
   dpapi?: Dpapi
 }>
 
+/** How long one read of the device tools answers for. */
+const DEVICE_INVENTORY_FRESH_MS = 3_000
+
 async function runDeviceProbe(argv: string[]): Promise<DeviceToolProbe> {
   try {
     const process = Bun.spawn(argv, { stdout: 'pipe', stderr: 'ignore' })
@@ -198,10 +203,8 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   const deviceEngine: DeviceEngine =
     input.deviceEngine ?? createHostDeviceEngine(createBunDeviceRunner())
   const deviceSessions = createDeviceSessionRegistry({
-    // Stop re-checks the launch identity immediately before signalling: an
-    // iOS identity is device-scoped (boot state), an Android one is the
-    // launched emulator process.
-    probeProcess: (identity) => deviceEngine.probe(identity),
+    // The stop command asks the engine itself, right before it shuts a device down.
+    probeProcess: () => true,
   })
 
   // Inventory probing: real host tooling where installed, parsed into
@@ -214,6 +217,18 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   let deviceCapabilityReport: DeviceCapabilityReport
   let inventoryGeneration = 0
   let inventorySignature = ''
+  /** Running emulators of an AVD in the list: that row stands for them, running or not. */
+  const listedEmulators = async (adb: string, avds: string): Promise<ReadonlySet<string>> => {
+    const names = new Set(parseAvdList(avds))
+    const running = parseAdbDevices(adb).filter((device) => device.isEmulator)
+    const listed = await Promise.all(
+      running.map(async ({ serial }) => {
+        const named = await runDeviceProbe(['adb', ...adbAvdNameArgv(serial)])
+        return names.has(avdNameFrom(named.stdout)) ? [serial] : []
+      })
+    )
+    return new Set(listed.flat())
+  }
   const refreshInventory = async () => {
     const observedAt = new Date().toISOString()
     const [simctl, adb, avds] = await Promise.all([
@@ -229,6 +244,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
       deviceCapabilityReport.items.find((row) => row.platform === 'ios')?.state === 'available'
     const androidAvailable =
       deviceCapabilityReport.items.find((row) => row.platform === 'android')?.state === 'available'
+    const listed = androidAvailable ? await listedEmulators(adb.stdout, avds.stdout) : undefined
     const simulators = iosAvailable ? parseSimctlDevicesJson(simctl.stdout) : []
     const simulatorNames = simulatorDisplayNames(simulators)
     const iosItems = simulators.map((device) => ({
@@ -241,15 +257,17 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
       observedAt,
     }))
     const androidItems = [
-      ...(androidAvailable ? parseAdbDevices(adb.stdout) : []).map((device) => ({
-        id: device.serial,
-        kind: device.isEmulator ? ('android_emulator' as const) : ('physical' as const),
-        name: device.model ?? device.serial,
-        platform: 'android' as const,
-        state: device.state === 'device' ? ('available' as const) : ('offline' as const),
-        generation: 0,
-        observedAt,
-      })),
+      ...(androidAvailable ? parseAdbDevices(adb.stdout) : [])
+        .filter((device) => !listed?.has(device.serial))
+        .map((device) => ({
+          id: device.serial,
+          kind: device.isEmulator ? ('android_emulator' as const) : ('physical' as const),
+          name: device.model ?? device.serial,
+          platform: 'android' as const,
+          state: device.state === 'device' ? ('available' as const) : ('offline' as const),
+          generation: 0,
+          observedAt,
+        })),
       ...(androidAvailable ? parseAvdList(avds.stdout) : []).map((name) => ({
         id: name,
         kind: 'android_emulator' as const,
@@ -288,8 +306,18 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
         : {}),
     }
   }
-  const initialInventoryRefresh = refreshInventory()
-  void initialInventoryRefresh
+  // Read again whenever the devices are asked for: tools, simulators and phones come and go while
+  // Adea runs, and the first `simctl` or `adb` call after a boot can outlast the probe. One read
+  // serves the list and the capability report, which the pane asks for together.
+  let inventoryRead = refreshInventory()
+  let inventoryReadAt = Date.now()
+  const currentInventory = () => {
+    if (Date.now() - inventoryReadAt > DEVICE_INVENTORY_FRESH_MS) {
+      inventoryReadAt = Date.now()
+      inventoryRead = refreshInventory()
+    }
+    return inventoryRead
+  }
 
   // Attach/input mint stream grants through the channel authority against
   // the caller's authenticated identity: bound to the channel, scope,
@@ -384,12 +412,15 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
         })
       },
       assertTargetIdle: (lane) => {
-        // A started lane owns its profile: the engine holds the cookie database
-        // open and rewrites it from memory, so an import into a live profile is
-        // lost work, not a merge. Import is a stopped-profile operation;
-        // starting the lane afterwards is what makes the imported cookies live.
+        // Asked only when no browser of the engine's runs the lane: one that does takes the
+        // cookies itself, since rows written into the file it holds open are lost.
         const state = lanes.get(lane.id).state
-        if (state !== 'provisioning' && state !== 'closed' && state !== 'crashed')
+        if (
+          state !== 'provisioning' &&
+          state !== 'suspended' &&
+          state !== 'closed' &&
+          state !== 'crashed'
+        )
           throw new DevCommandProviderError(
             'invalid_state',
             `close the browser lane before importing cookies (lane is ${state})`,
@@ -463,7 +494,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     sessions: deviceSessions,
     verifiedInventory: () => verifiedInventory,
     platformCapabilities: async () => {
-      await initialInventoryRefresh
+      await currentInventory()
       return deviceCapabilityReport
     },
     iosInputHint: 'simctl exposes no tap; a future automation helper may add it',
@@ -509,7 +540,17 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   }
 
   const browserCount = register(browser.providers, browserProviderError)
-  const deviceCount = register(devices.providers, deviceProviderError)
+  const listDevices = devices.providers['dev.device.list']
+  const deviceCount = register(
+    {
+      ...devices.providers,
+      'dev.device.list': async (command, identity) => {
+        await currentInventory()
+        return listDevices?.(command, identity)
+      },
+    },
+    deviceProviderError
+  )
 
   // Reclaim expired captures even when the store is idle, but only for this runtime's lifetime.
   let screenshotSweep: ReturnType<typeof setInterval> | undefined = setInterval(

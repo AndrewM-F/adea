@@ -5,6 +5,7 @@
  * string renders as text; nothing here forwards text to an agent.
  */
 import { matchShortcut } from '../../shortcuts'
+import { isImeComposing } from '../../terminal/pane-keys'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import type { GitHubTimelineItem } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -28,7 +29,16 @@ import {
   Upload,
   UserPlus,
 } from '@lucide/solid'
-import { For, Match, Show, Switch, createMemo, createSignal, type Component } from 'solid-js'
+import {
+  For,
+  Match,
+  Show,
+  Switch,
+  createMemo,
+  createSignal,
+  untrack,
+  type Component,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { focusReturn } from '../../focus-return'
@@ -36,6 +46,7 @@ import { errorText, type ScmClient } from '../client'
 import { threadExcerpt } from '../model/diff'
 import { displayLogin, relativeTime, shortSha } from '../model/format'
 import { keepEqual } from '../model/keep-equal'
+import type { AppStorage } from '../model/persistence'
 import { termsOf, type PullRequestView } from '../model/types'
 import type { AppActions } from './actions'
 import { DiffMarker } from './diff-lines'
@@ -128,15 +139,44 @@ const reviewText: Record<string, string> = {
   pending: 'started a review',
 }
 
+/**
+ * A comment being typed, kept in storage until it is sent: closing the view, another tab or
+ * another pull request must not lose it. Read when the field is made, so the caller mounts one
+ * field per pull request and thread.
+ */
+function createCommentText(storage: CommentStorage, pullRequestId: string, threadId?: string) {
+  const [text, setText] = createSignal(storage.loadComment(pullRequestId, threadId))
+  const update = (value: string) => {
+    setText(value)
+    storage.saveComment(pullRequestId, value, threadId)
+  }
+  /** Sends the text; it is gone from storage meanwhile, and back when that fails. */
+  const send = async (task: (body: string) => Promise<void>) => {
+    const typed = text()
+    storage.saveComment(pullRequestId, '', threadId)
+    try {
+      await task(typed.trim())
+      setText('')
+    } catch (error) {
+      storage.saveComment(pullRequestId, typed, threadId)
+      throw error
+    }
+  }
+  return { text, update, send }
+}
+
+type CommentStorage = Pick<AppStorage, 'loadComment' | 'saveComment'>
+
 export function ThreadCard(props: {
   thread: Thread
   pr: PullRequestView
   client: ScmClient
+  storage: CommentStorage
   now: number
   actions: AppActions
   onChanged(thread: Thread): void
 }): JSX.Element {
-  const [reply, setReply] = createSignal('')
+  const reply = untrack(() => createCommentText(props.storage, props.pr.id, props.thread.id))
   const [busy, setBusy] = createSignal(false)
   // A changed thread is drawn as a new card: focus goes to the same control on it.
   const cardControl = (control: 'reply' | 'resolve') =>
@@ -145,14 +185,14 @@ export function ThreadCard(props: {
     )
   const where = () => `${props.thread.path}${props.thread.line ? ` line ${props.thread.line}` : ''}`
   const send = async () => {
-    const body = reply().trim()
-    if (!body || busy()) return
+    if (!reply.text().trim() || busy()) return
     const returnFocus = focusReturn(() => cardControl('reply'))
     setBusy(true)
     try {
-      const updated = await props.client.threadReply(props.pr.id, props.thread.id, body)
-      if (updated.kind === 'thread') props.onChanged(updated)
-      setReply('')
+      await reply.send(async (body) => {
+        const updated = await props.client.threadReply(props.pr.id, props.thread.id, body)
+        if (updated.kind === 'thread') props.onChanged(updated)
+      })
     } catch (error) {
       props.actions.notify(errorText(error), 'error')
     } finally {
@@ -241,18 +281,19 @@ export function ThreadCard(props: {
               placeholder="Reply"
               aria-label={`Reply to the thread on ${where()}`}
               data-thread-reply=""
-              value={reply()}
+              value={reply.text()}
               // Not `disabled`: that would drop focus on the page.
               readonly={busy()}
-              onInput={(event) => setReply(event.currentTarget.value)}
+              onInput={(event) => reply.update(event.currentTarget.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                // The Enter that ends an input method's composition is the method's.
+                if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
                   event.preventDefault()
                   void send()
                 }
               }}
             />
-            <Show when={reply().trim().length > 0}>
+            <Show when={reply.text().trim().length > 0}>
               <Button
                 type="button"
                 size="sm"
@@ -286,6 +327,7 @@ export function Conversation(props: {
   loading: boolean
   error?: string
   client: ScmClient
+  storage: CommentStorage
   viewer?: string
   /** The signed-in account's avatar on this provider. */
   viewerAvatarUrl?: string
@@ -302,18 +344,18 @@ export function Conversation(props: {
     () => (props.error ? `The timeline could not be loaded: ${props.error}` : undefined),
     { key: 'scm-timeline' }
   )
-  const [comment, setComment] = createSignal('')
+  const comment = untrack(() => createCommentText(props.storage, props.pr.id))
   const [posting, setPosting] = createSignal(false)
   let commentField: HTMLTextAreaElement | undefined
   const post = async () => {
-    const body = comment().trim()
-    if (!body || posting()) return
+    if (!comment.text().trim() || posting()) return
     // The Comment button turns off with the emptied field.
     const returnFocus = focusReturn(() => commentField)
     setPosting(true)
     try {
-      props.onItem(await props.client.comment(props.pr.id, body))
-      setComment('')
+      await comment.send(async (body) =>
+        props.onItem(await props.client.comment(props.pr.id, body))
+      )
     } catch (error) {
       props.actions.notify(errorText(error), 'error')
     } finally {
@@ -437,6 +479,7 @@ export function Conversation(props: {
                   thread={thread()}
                   pr={props.pr}
                   client={props.client}
+                  storage={props.storage}
                   now={props.now}
                   actions={props.actions}
                   onChanged={props.onItem}
@@ -491,9 +534,9 @@ export function Conversation(props: {
               placeholder="Leave a comment"
               aria-label="Comment"
               ref={(element) => (commentField = element)}
-              value={comment()}
+              value={comment.text()}
               readonly={posting()}
-              onInput={(event) => setComment(event.currentTarget.value)}
+              onInput={(event) => comment.update(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (matchShortcut(event, 'focus.submit')) {
                   event.preventDefault()
@@ -504,7 +547,7 @@ export function Conversation(props: {
             <Button
               type="button"
               variant="secondary"
-              disabled={posting() || comment().trim().length === 0}
+              disabled={posting() || comment.text().trim().length === 0}
               onClick={() => void post()}
             >
               Comment

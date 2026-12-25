@@ -20,8 +20,11 @@ export type BrowserNavigationRequest = Readonly<{
 }>
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
-const LOCAL_HOST = /^(localhost|\[[0-9a-f:]+\]|\d{1,3}(\.\d{1,3}){3})(:\d+)?([/?#].*)?$/i
-const HOST_LIKE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#].*)?$/i
+const LOCAL_HOST =
+  /^(([a-z0-9-]+\.)*localhost|\[[0-9a-f:.]+\]|\d{1,3}(\.\d{1,3}){3})(:\d+)?([/?#].*)?$/i
+/** A machine's own name with a port (`devbox:3000`), as a dev server on the network is given. */
+const NAMED_PORT = /^[a-z0-9-]+:\d{1,5}([/?#].*)?$/i
+const HOST_LIKE = /^[\p{L}\p{M}\p{N}-]+(\.[\p{L}\p{M}\p{N}-]+)+(:\d+)?([/?#].*)?$/iu
 
 /** A lane with nothing loaded reports `about:blank`; the address field shows that as empty. */
 export function displayBrowserUrl(url: string | undefined): string {
@@ -37,7 +40,7 @@ export function resolveBrowserAddress(input: string): string {
   const text = input.trim()
   if (!text) return ''
   if (SCHEME.test(text)) return text
-  if (LOCAL_HOST.test(text)) return `http://${text}`
+  if (LOCAL_HOST.test(text) || NAMED_PORT.test(text)) return `http://${text}`
   if (HOST_LIKE.test(text)) return `https://${text}`
   return `https://duckduckgo.com/?q=${encodeURIComponent(text)}`
 }

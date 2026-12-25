@@ -212,9 +212,7 @@ test('check log copy reports success, failure, and the WebView fallback', async 
     commits: [],
     capabilities: { checkLogs: true },
     client: {
-      checks: async () => ({
-        items: [{ id: '1', name: 'Build', status: 'completed', conclusion: 'failure' }],
-      }),
+      checks: async () => [{ id: '1', name: 'Build', status: 'completed', conclusion: 'failure' }],
       checkLog: async () => ({ text: 'build completed\n', truncated: false }),
     },
     actions: { notify() {} },

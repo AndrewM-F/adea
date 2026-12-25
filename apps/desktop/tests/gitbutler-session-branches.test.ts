@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { createButCli, decodeButStatus, type ButCli } from '../shell/src/gitbutler/cli'
+import { ButCliError, createButCli, decodeButStatus, type ButCli } from '../shell/src/gitbutler/cli'
 import { detectGitButler } from '../shell/src/gitbutler/detect'
 import {
+  createSavedBranches,
   createSessionBranchCoordinator,
   repoRelative,
   sessionBranchName,
@@ -21,6 +22,10 @@ import {
 } from '../shell/src/gitbutler/agent-hunks'
 
 const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'gitbutler', 'fixtures')
+
+const twoBranches = decodeButStatus(
+  JSON.parse(readFileSync(join(fixtures, 'but-0.23.2-status-two-branches.json'), 'utf8'))
+)
 
 const scratch: string[] = []
 const tempDir = () => {
@@ -327,6 +332,170 @@ describe('session branch coordinator', () => {
     expect(commits).toEqual([])
   })
 
+  test('a file left uncommitted for the person is not taken by the next turn', async () => {
+    let failing = false
+    // `notes.txt`: the agent changed the person's own line. `list.txt`: it changed another one.
+    const text = new Map([
+      ['notes.txt', 'mine\n'],
+      ['list.txt', 'x\nmine\n'],
+    ])
+    const dirty = [...text.keys()]
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => ({
+        ...cli,
+        commit: async (...args) => {
+          if (failing) throw new Error('but failed')
+          return cli.commit(...args)
+        },
+      }),
+      files: {
+        read: async (_repo, path) => text.get(path),
+        committed: async () => 'x\n',
+        write: async (_repo, path, content) => {
+          text.set(path, content)
+        },
+      },
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Notes' })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'n-1', '/repo/notes.txt')
+    text.set('notes.txt', 'agent\n')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    failing = true
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'l-1', '/repo/list.txt')
+    text.set('list.txt', 'agent\nmine\n')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'failed',
+    })
+    failing = false
+    // A turn that only answers a question touches neither file.
+    await coordinator.turnStarted('a')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toEqual([])
+    expect(text.get('list.txt')).toBe('agent\nmine\n')
+  })
+
+  test('an edit the agent undoes in the same turn leaves the person’s change alone', async () => {
+    const { cli, commits } = fakeCli(() => ['app.ts'])
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => cli,
+      // The person's line is there when the turn starts, and the file is the same when it ends.
+      files: {
+        read: async () => 'one\nmine\n',
+        committed: async () => 'one\n',
+        write: async () => {},
+      },
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Debug' })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'add-log', '/repo/app.ts')
+    await edit(coordinator, 'a', 'remove-log', '/repo/app.ts')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    // A terminal agent's log can tell of the turn only after its write: the file is its work.
+    await coordinator.turnStarted('a', { late: true })
+    await edit(coordinator, 'a', 'write', '/repo/app.ts')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['app.ts'],
+    })
+    expect(commits).toHaveLength(1)
+  })
+
+  test('a file of the agent’s own is committed by the next turn when a commit failed', async () => {
+    const dirty: string[] = []
+    const { cli, commits } = fakeCli(() => dirty)
+    let failing = true
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => ({
+        ...cli,
+        commit: async (...args) => {
+          if (failing) throw new Error('but failed')
+          return cli.commit(...args)
+        },
+      }),
+      files: { read: async () => 'new\n', committed: async () => undefined, write: async () => {} },
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Retry' })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'write', '/repo/new.ts')
+    dirty.push('new.ts')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'failed',
+    })
+    failing = false
+    await coordinator.turnStarted('a')
+    await coordinator.observe('a', { sessionUpdate: 'prompt_response' })
+    expect(commits).toEqual([{ branch: 'adea/retry', paths: ['new.ts'] }])
+  })
+
+  test('a file on another session’s lines does not hold back the rest of the turn', async () => {
+    const dirty = ['shared.ts']
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => ({
+        ...cli,
+        commit: async (...args) => {
+          // What 0.23.2 answers, and it commits nothing.
+          if (args[3].includes('shared.ts'))
+            throw new ButCliError(
+              'but_failed',
+              'but commit failed (exit 1)',
+              'Error: Cannot commit: 1 change could not be applied:\n  shared.ts\n    line 2 depends on adea/first (wtn)'
+            )
+          return cli.commit(...args)
+        },
+      }),
+      files: { read: async () => undefined, committed: async () => '', write: async () => {} },
+    })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Second' })
+    for (const own of ['one.ts', 'two.ts']) {
+      await coordinator.turnStarted('a')
+      if (own === 'one.ts') await edit(coordinator, 'a', 'shared', '/repo/shared.ts')
+      await edit(coordinator, 'a', own, `/repo/${own}`)
+      dirty.splice(1, 1, own)
+      expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+        kind: 'committed',
+        paths: [own],
+      })
+    }
+    expect(commits.map((commit) => commit.paths)).toEqual([['one.ts'], ['two.ts']])
+  })
+
+  test('a file whose starting text could not be compared stays uncommitted', async () => {
+    const repo = tempDir()
+    const many = Array.from({ length: 257 }, (_, index) => `many-${index}.txt`)
+    const dirty = ['large.csv', 'logo.bin', 'grown.txt', 'gone.txt', ...many]
+    const { cli, commits } = fakeCli(() => dirty)
+    const write = (name: string, text: string) => writeFileSync(join(repo, name), text)
+    // The person's own uncommitted changes: one file past the snapshot count, one past its size,
+    // one that is not text, one the turn makes too large, and one deleted.
+    for (const name of many) write(name, 'mine\n')
+    write('large.csv', 'mine\n'.repeat(300_000))
+    write('logo.bin', 'mine\0\n')
+    write('grown.txt', 'mine\n')
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: repo, title: 'Big files' })
+    await coordinator.turnStarted('a')
+    write(many[256]!, 'agent\nmine\n')
+    write('large.csv', `agent\n${'mine\n'.repeat(300_000)}`)
+    write('logo.bin', 'agent\0mine\0\n')
+    write('grown.txt', `mine\n${'agent\n'.repeat(300_000)}`)
+    write('gone.txt', 'agent\n')
+    for (const name of [many[256]!, 'large.csv', 'logo.bin', 'grown.txt', 'gone.txt'])
+      await edit(coordinator, 'a', name, join(repo, name))
+    await coordinator.observe('a', { sessionUpdate: 'prompt_response' })
+    // Only the file with no text of the person's to keep apart goes to the session's branch.
+    expect(commits).toEqual([{ branch: 'adea/big-files', paths: ['gone.txt'] }])
+  })
+
   test('overlapping turns leave hookless writes uncommitted, whichever finishes last', async () => {
     let dirty: string[] = []
     const { cli, commits } = fakeCli(() => dirty)
@@ -430,6 +599,76 @@ describe('session branch coordinator', () => {
     coordinator.end('a')
     expect(await finishing).toMatchObject({ kind: 'committed', paths: ['mine.ts'] })
     expect(commits).toEqual([{ branch: 'adea/fix-login', paths: ['mine.ts'] }])
+  })
+
+  test('a session resumed after a restart keeps its branch while GitButler has it', async () => {
+    const { cli } = fakeCli(() => [])
+    const applied: string[] = []
+    const made: string[] = []
+    const withBranches: ButCli = {
+      ...cli,
+      status: async (repo) => {
+        const status = await cli.status(repo)
+        const [stack] = twoBranches.stacks
+        const [branch] = stack!.branches
+        return {
+          ...status,
+          stacks: [{ ...stack!, branches: applied.map((name) => ({ ...branch!, name })) }],
+        }
+      },
+      branchNew: async (_repo, name) => {
+        applied.push(name)
+        made.push(name)
+        return { branch: name }
+      },
+    }
+    const path = join(tempDir(), 'gitbutler', 'sessions.json')
+    const start = () =>
+      createSessionBranchCoordinator({ cli: () => withBranches, saved: createSavedBranches(path) })
+    const session = { sessionId: 'a', repoRoot: '/repo', title: 'Fix login' }
+    await start().begin(session)
+    expect(await start().begin(session)).toMatchObject({ branch: 'adea/fix-login' })
+    // Another session of that title gets its own.
+    expect(await start().begin({ ...session, sessionId: 'b' })).toMatchObject({
+      branch: 'adea/fix-login-2',
+    })
+    // A branch that was merged or removed since is made anew.
+    applied.length = 0
+    expect(await start().begin(session)).toMatchObject({ branch: 'adea/fix-login' })
+    expect(made).toEqual(['adea/fix-login', 'adea/fix-login-2', 'adea/fix-login'])
+    // A file that cannot be read is no reason to refuse the session a branch.
+    writeFileSync(path, '{')
+    expect(await start().begin(session)).toMatchObject({ branch: 'adea/fix-login-2' })
+  })
+
+  test('a title whose branch exists but is not applied gets the next free name', async () => {
+    const { cli } = fakeCli(() => [])
+    const asked: string[] = []
+    const coordinator = createSessionBranchCoordinator({
+      cli: () => ({
+        ...cli,
+        branchNew: async (_repo, name) => {
+          asked.push(name)
+          // What 0.23.2 answers; `but status` lists applied branches only.
+          if (name === 'adea/fix-tests')
+            throw new ButCliError(
+              'but_failed',
+              'but branch failed (exit 1)',
+              `Error: A branch named '${name}' exists but is not applied`
+            )
+          if (name === 'adea/broken') throw new ButCliError('but_failed', 'no', 'Error: no target')
+          return { branch: name }
+        },
+      }),
+    })
+    expect(
+      await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Fix tests' })
+    ).toMatchObject({ branch: 'adea/fix-tests-2' })
+    // Any other refusal is not a taken name.
+    await expect(
+      coordinator.begin({ sessionId: 'b', repoRoot: '/repo', title: 'Broken' })
+    ).rejects.toThrow('no')
+    expect(asked).toEqual(['adea/fix-tests', 'adea/fix-tests-2', 'adea/broken'])
   })
 
   test('claims on files that are no longer changed are dropped at turn end', async () => {
@@ -561,6 +800,21 @@ describe('the turn’s own hunks in a real checkout', () => {
       after: `${committed.replace('a / b', '(b === 0 ? NaN : a / b)')}// mine\n`,
       agentOnly: committed.replace('a / b', '(b === 0 ? NaN : a / b)'),
     })
+    // The same in a Latin-1 file: what is written for the commit and put back keeps its bytes.
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    writeFileSync(join(repo, 'été.txt'), latin1('thé\ncafé\n'))
+    run('add', '.')
+    run('commit', '-q', '-m', 'latin1')
+    writeFileSync(join(repo, 'été.txt'), latin1('thé\ncafé\nà moi\n'))
+    const text = await nodeSessionFiles.read(repo, 'été.txt')
+    const edited = latin1('thé glacé\ncafé\nà moi\n')
+    writeFileSync(join(repo, 'été.txt'), edited)
+    const turn = await turnShare(nodeSessionFiles, repo, 'été.txt', text)
+    if (turn.kind !== 'split') throw new Error(turn.kind)
+    await nodeSessionFiles.write(repo, 'été.txt', turn.agentOnly)
+    expect(readFileSync(join(repo, 'été.txt')).equals(latin1('thé glacé\ncafé\n'))).toBe(true)
+    await nodeSessionFiles.write(repo, 'été.txt', turn.after)
+    expect(readFileSync(join(repo, 'été.txt')).equals(edited)).toBe(true)
     // A file HEAD does not have is never split: it waits for the person.
     writeFileSync(join(repo, 'new.js'), 'x\n')
     expect(await turnShare(nodeSessionFiles, repo, 'new.js', 'y\n')).toEqual({ kind: 'none' })
@@ -625,6 +879,38 @@ describe('the files a turn’s hunks are read from and written to', () => {
 })
 
 describe('replaying a turn’s change on the committed file', () => {
+  test('a file checked out with Windows line endings still gives the agent its change', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'adea-gitbutler-crlf-'))
+    try {
+      const run = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+          cwd: repo,
+        })
+      run('init', '-q')
+      // What `core.autocrlf=true` does to every text file on Windows.
+      writeFileSync(join(repo, '.gitattributes'), '*.js text eol=crlf\n')
+      writeFileSync(join(repo, 'math.js'), 'one\r\ntwo\r\nthree\r\n')
+      run('add', '-A')
+      run('commit', '-qm', 'base')
+      const mine = 'one\r\ntwo\r\nthree\r\nmine\r\n'
+      writeFileSync(join(repo, 'math.js'), mine.replace('one', 'ONE'))
+      expect(await turnShare(nodeSessionFiles, repo, 'math.js', mine)).toEqual({
+        kind: 'split',
+        after: 'ONE\r\ntwo\r\nthree\r\nmine\r\n',
+        agentOnly: 'ONE\r\ntwo\r\nthree\r\n',
+      })
+      // An agent that rewrote the file with plain line feeds gets its change as well.
+      const plain = mine.replaceAll('\r', '')
+      writeFileSync(join(repo, 'math.js'), plain.replace('one', 'ONE'))
+      expect(await turnShare(nodeSessionFiles, repo, 'math.js', plain)).toMatchObject({
+        kind: 'split',
+        agentOnly: 'ONE\ntwo\nthree\n',
+      })
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
   test('hunks land beside the person’s lines; one over them refuses', () => {
     const committed = 'a\nb\nc\nd\n'
     const before = 'a\nb\nc\nd\nmine\n'

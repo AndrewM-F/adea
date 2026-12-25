@@ -87,24 +87,6 @@ function accessibleChannelIds(
     .where(accessibleChannelCondition(workspaceId, principal, scope, inForceGroupIds))
 }
 
-/**
- * The accessible-channel predicate, so a query over `channels` can apply it directly instead of
- * first listing the ids and passing them back.
- */
-export async function accessibleChannelPredicate(
-  database: Database,
-  workspaceId: string,
-  principal: UserPrincipalRef,
-  unavailable: string
-) {
-  // The two reads are independent, so they go out together.
-  const [scope, inForce] = await Promise.all([
-    requireProjectAccessScope(database, workspaceId, principal, unavailable),
-    groupChannelIdsInForce(database, principal.userId, new Date().toISOString(), workspaceId),
-  ])
-  return accessibleChannelCondition(workspaceId, principal, scope, [...inForce])
-}
-
 export function listAccessibleChannelIds(
   database: Database,
   workspaceId: string,

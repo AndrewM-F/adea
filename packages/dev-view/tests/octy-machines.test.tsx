@@ -197,6 +197,104 @@ test('sets Octy here and on an SSH machine; other machines show what they hold',
   container.remove()
 })
 
+/** A runtime that answers each operation from `answers`; one it does not name is refused. */
+const answering = (answers: Record<string, (command: DevCommand) => unknown>) =>
+  ({
+    ready: Promise.resolve(),
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => SCOPE,
+    execute: async (command: DevCommand): Promise<DevReply> => {
+      const answer = answers[command.operation]
+      if (answer) return reply(command, await answer(command))
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: false,
+        error: { code: 'corrupt_state', message: 'refused', retryable: false },
+      } as unknown as DevReply
+    },
+  }) as unknown as DevRuntimeService
+
+function show(runtime: DevRuntimeService) {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <Loading fallback={<p>Loading</p>}>
+        <OctyMachinesSettings runtime={runtime} workspaceId="ws-1" />
+      </Loading>
+    ),
+    container
+  )
+  return {
+    container,
+    done: () => {
+      dispose()
+      container.remove()
+    },
+  }
+}
+
+const DEVBOX = { name: 'devbox', hostname: '10.0.0.4', state: 'connected', temporary: false }
+
+test('access that could not be read is never shown as Off', async () => {
+  const { container, done } = show(
+    answering({
+      'dev.machine.list': () => ({ items: [DEVBOX] }),
+      'dev.peer.list': () => ({ items: [] }),
+    })
+  )
+  await settle()
+  expect(container.textContent).toContain('devbox')
+  expect(container.querySelector('select')).toBeNull()
+  expect(container.textContent?.match(/Can’t check/g)?.length).toBe(2)
+  done()
+})
+
+test('a machine that does not answer holds up only its own row', async () => {
+  let access = 'off'
+  const never = Promise.withResolvers<unknown>()
+  const { container, done } = show(
+    answering({
+      'dev.machine.octyGet': (command) =>
+        command.scope.runtimeNodeId === PEER_SCOPE.runtimeNodeId
+          ? never.promise
+          : { access, ...(access === 'off' ? {} : { grantId: 'octy' }) },
+      'dev.machine.octySet': (command) => {
+        access = (command.body as { access: string }).access
+        return { access, grantId: 'octy' }
+      },
+      'dev.machine.list': () => ({ items: [] }),
+      'dev.peer.list': () => ({
+        items: [
+          {
+            machineId: 'account:rnr_1',
+            name: 'Studio',
+            via: 'account',
+            state: 'unreachable',
+            grant: 'live',
+            scope: PEER_SCOPE,
+          },
+        ],
+      }),
+    })
+  )
+  await settle()
+  const select = () => container.querySelector('select')!
+  expect(select().disabled).toBe(false)
+  expect(container.textContent).toContain('Checking')
+  select().value = 'full'
+  select().dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  // The new access shows at once, not when the other machine gives up.
+  expect(select().value).toBe('full')
+  never.resolve({ access: 'view' })
+  await settle()
+  expect(container.textContent).not.toContain('Checking')
+  done()
+})
+
 test('without the local runtime it says where to set it', async () => {
   const container = document.createElement('div')
   document.body.append(container)

@@ -481,10 +481,11 @@ function RuntimeNodesContent(props: {
     try {
       const text = deviceChangeNotice(await work())
       if (text) setChangeNotice({ nodeId, text })
-      void nodes.refetch().then(restoreFocus)
     } catch {
       setChangeNotice({ nodeId, text: 'That did not work. Try again.' })
     } finally {
+      // Read after a failure too: Forget over several paths may have done some of them.
+      void nodes.refetch()
       setChanging(undefined)
       restoreFocus()
     }

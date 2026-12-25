@@ -2,12 +2,25 @@
 // its mode with Off, and Sync now; folders another machine syncs here can be turned off here; and
 // adding a pair offers only machines this computer fully controls. The DOM is registered before
 // Solid loads because its browser build decides what it is when imported.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, FolderSyncPair, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    error: (title: string) => toasts.push(title),
+    dismiss: () => undefined,
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
@@ -17,6 +30,7 @@ const { createFolderSyncClient } = await import('../src/machines/folder-sync')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 
 afterAll(async () => {
+  mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
@@ -250,6 +264,30 @@ test('adding a pair offers only machines this computer fully controls', async ()
     remoteProjectId: REMOTE_PROJECT,
     mode: 'git',
   })
+  dispose()
+  host.remove()
+})
+
+test('a machine whose projects could not be read says so', async () => {
+  const { service } = runtime()
+  const failing: DevRuntimeService = {
+    ...service,
+    execute: async (command) =>
+      command.operation === 'dev.peer.projects'
+        ? ({
+            schemaVersion: 1,
+            operation: command.operation,
+            requestId: command.requestId,
+            ok: false,
+            error: { code: 'unavailable', retryable: true, message: 'Desktop is offline.' },
+          } as DevReply)
+        : service.execute(command),
+  }
+  const { host, dispose } = mount(failing)
+  await settle()
+  ;[...host.querySelectorAll('button')].find((button) => button.textContent === 'Add')!.click()
+  await settle()
+  expect(toasts).toContain('Desktop is offline.')
   dispose()
   host.remove()
 })

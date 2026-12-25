@@ -4,8 +4,8 @@
  *
  *   1. Drafts            — draft
  *   2. Needs your review — viewer requested and has not reviewed the head
- *   3. Ready to merge    — approvals met, checks passing, not behind, no conflicts
- *   4. Blocked           — failing checks, changes requested, behind, or conflicts
+ *   3. Ready to merge    — approvals met, checks passing, not behind, no conflicts, not held
+ *   4. Blocked           — failing checks, changes requested, behind, conflicts, or held by GitLab
  *   5. Waiting on others — anything else that is open
  *
  * Blocked rows pick their action by first match: failing checks on an agent's
@@ -19,6 +19,7 @@ import {
   checksFailing,
   checksPassing,
   hasConflicts,
+  heldByHost,
   isBehind,
   viewerIsRequested,
   viewerReviewedHead,
@@ -39,7 +40,9 @@ export function classifyPullRequest(
   const conflicts = hasConflicts(pr)
   const behind = isBehind(pr)
   if (approvalsMet(pr) && checksPassing(pr.checks) && !behind && !conflicts)
-    return { group: 'ready', action: 'merge' }
+    return heldByHost(pr)
+      ? { group: 'blocked', action: 'open' }
+      : { group: 'ready', action: 'merge' }
   if (failing || requested || behind || conflicts) {
     if (failing)
       return { group: 'blocked', action: pr.authorIsAgent && pr.session ? 'open_session' : 'open' }
@@ -122,12 +125,23 @@ export type InboxFilter = Readonly<{
 
 export const emptyInboxFilter: InboxFilter = { text: '', agentsOnly: false }
 
+/** What a search box looks for: `#12` and GitLab's `!12` name a number. */
+export function searchNeedle(text: string): string {
+  return text.trim().toLowerCase().replace(/^[#!]/, '')
+}
+
+/** Whether the search over every repository looks yet: one letter matches nearly everything, but
+ *  `#7` is a whole number. */
+export function searchable(text: string): boolean {
+  return searchNeedle(text).length > 1 || /^[#!]\d$/.test(text.trim())
+}
+
 /** Filter by title, branch, number, author, reviewer, label, or agent authorship. */
 export function filterPullRequests(
   prs: readonly PullRequestView[],
   filter: InboxFilter
 ): readonly PullRequestView[] {
-  const needle = filter.text.trim().toLowerCase().replace(/^#/, '')
+  const needle = searchNeedle(filter.text)
   return prs.filter((pr) => {
     if (filter.agentsOnly && !pr.authorIsAgent) return false
     if (filter.author && pr.author?.login !== filter.author) return false

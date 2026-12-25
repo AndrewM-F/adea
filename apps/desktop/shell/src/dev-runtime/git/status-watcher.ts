@@ -21,8 +21,8 @@
 // Detection is `fs.watch` on the worktree root through an injectable handle
 // factory with deprecation-safe recursive handling: a platform that cannot
 // watch (or that errors mid-stream) degrades, it never crashes.
-import { statSync, watch } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, statSync, watch } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 /** Named watcher/status limits (spec: "Consolidated limits registry").
  *  Tightening is allowed; relaxing one requires a spec change. */
@@ -164,20 +164,50 @@ function topLevelDirectory(segments: readonly string[]): string | undefined {
   return first
 }
 
+/** Where a linked worktree or a submodule keeps its index and HEAD: the folder its `.git` file
+ *  names, outside the root. Undefined when `.git` is the folder itself. */
+function separateGitDir(canonicalRoot: string): string | undefined {
+  try {
+    const pointer = /^gitdir: (.+?)\r?\n?$/.exec(readFileSync(join(canonicalRoot, '.git'), 'utf8'))
+    return pointer ? resolve(canonicalRoot, pointer[1]!) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Production handle factory: recursive watch with deprecation-safe
- *  handling — unsupported platforms and mid-stream failures both degrade. */
+ *  handling — unsupported platforms and mid-stream failures both degrade.
+ *  A separate git folder is watched too, its entries reported as `.git/…`:
+ *  a stage, commit or checkout there touches nothing under the root. */
 function openRecursiveFsWatcher(
   canonicalRoot: string,
   handlers: WatcherHandlers
 ): WatcherHandle | undefined {
-  try {
-    const watcher = watch(canonicalRoot, { recursive: true }, (_kind, filename) => {
-      handlers.onEvent(filename)
-    })
-    watcher.on('error', handlers.onFailed)
-    return { close: () => watcher.close() }
-  } catch {
-    return undefined
+  const open = (root: string, onEvent: WatcherHandlers['onEvent']) => {
+    try {
+      const watcher = watch(root, { recursive: true }, (_kind, filename) => onEvent(filename))
+      watcher.on('error', handlers.onFailed)
+      return watcher
+    } catch {
+      return undefined
+    }
+  }
+  const tree = open(canonicalRoot, handlers.onEvent)
+  if (!tree) return undefined
+  const gitDir = separateGitDir(canonicalRoot)
+  const git =
+    gitDir === undefined
+      ? undefined
+      : open(gitDir, (filename) => {
+          const entry = filename ? watchSegments(filename).join('/') : ''
+          // The branch's own ref is in the shared repository; HEAD's log moves with it here.
+          if (entry) handlers.onEvent(`.git/${entry === 'logs/HEAD' ? 'HEAD' : entry}`)
+        })
+  return {
+    close: () => {
+      tree.close()
+      git?.close()
+    },
   }
 }
 
@@ -185,9 +215,10 @@ function openRecursiveFsWatcher(
  *  worktree's status could have moved. No subprocess, no traversal. */
 export function worktreeStatusFingerprint(canonicalRoot: string): string {
   const facts: string[] = []
-  for (const relative of ['.', '.git/HEAD', '.git/index']) {
+  const gitDir = separateGitDir(canonicalRoot) ?? join(canonicalRoot, '.git')
+  for (const path of [canonicalRoot, join(gitDir, 'HEAD'), join(gitDir, 'index')]) {
     try {
-      const stats = statSync(join(canonicalRoot, relative))
+      const stats = statSync(path)
       facts.push(`${stats.size}:${stats.mtimeMs}`)
     } catch {
       facts.push('absent')

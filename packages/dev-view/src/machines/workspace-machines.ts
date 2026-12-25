@@ -42,6 +42,15 @@ function read(storage: Storage | undefined): OffByWorkspace {
 export function createWorkspaceMachines(storage: Storage | undefined = browserStorage()) {
   let saved = read(storage)
   const [off, setOff] = createSignal<OffByWorkspace>(saved)
+  // Another window saves the whole record too: follow it, so neither writes over the other's.
+  if (typeof window !== 'undefined' && storage !== undefined && storage === browserStorage()) {
+    window.addEventListener('storage', (event) => {
+      if (event.key !== null && event.key !== workspaceMachinesStorageKey) return
+      saved = read(storage)
+      setOff(saved)
+      flush()
+    })
+  }
   const persist = (next: OffByWorkspace) => {
     if (storage) storage.setItem(workspaceMachinesStorageKey, JSON.stringify(next))
     saved = next

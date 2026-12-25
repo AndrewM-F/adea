@@ -15,7 +15,8 @@ const { Loading } = await import('solid-js')
 const { ChecksView } = await import('../src/source-control-app/components/checks')
 const { NewPullRequestDialog } = await import('../src/source-control-app/components/dialogs')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
-const { until } = await import('./until')
+const { Picker } = await import('../src/source-control-app/components/picker')
+const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -119,7 +120,7 @@ const check = (id: string) => ({
 test("choosing another check's log never suspends the view", async () => {
   const logReads: string[] = []
   const client = {
-    checks: () => later({ items: [check('a'), check('b')] }),
+    checks: () => later([check('a'), check('b')]),
     checkLog: (_pr: string, id: string) => {
       logReads.push(id)
       return later({ text: `log of ${id}\nerror: failed in ${id}`, truncated: false })
@@ -149,6 +150,73 @@ test("choosing another check's log never suspends the view", async () => {
   expect(document.body.textContent).not.toContain('error: failed in a')
   expect(view.counter.fallbacks).toBe(0)
   expect(view.kept()).toBe(true)
+})
+
+test('a re-run refused after another run started reads the checks again', async () => {
+  // Regression: the run that did start went on showing its old failure until a manual refresh.
+  let reads = 0
+  const reruns: string[] = []
+  const client = {
+    checks: () => {
+      reads += 1
+      return later(
+        ['11', '12'].map((run) => ({
+          ...check(run),
+          detailsUrl: `https://github.com/acme/widgets/actions/runs/${run}/job/1`,
+        }))
+      )
+    },
+    checkLog: () => later({ text: 'error: failed', truncated: false }),
+    rerunFailedJobs: async (_pr: string, id: string) => {
+      reruns.push(id)
+      if (id === '12') throw new Error('refused')
+    },
+  }
+  await mount(
+    () => (
+      <ChecksView
+        pr={{ ...pull(7), id: 'gh:acme/widgets#7' } as never}
+        commits={[]}
+        client={client as never}
+        capabilities={{ checkLogs: true, rerunFailedJobs: true } as never}
+        now={Date.parse(NOW)}
+        actions={{ notify: () => 0 } as never}
+      />
+    ),
+    '2 failing'
+  )
+  const before = reads
+  const rerun = [...document.querySelectorAll('button')].find((candidate) =>
+    candidate.textContent?.includes('Re-run failed jobs')
+  )!
+  rerun.click()
+  await until(() => reads === before + 1, 'the checks read again')
+  expect(reruns).toEqual(['11', '12'])
+})
+
+test('a check waiting for an action and a stale one count as failing, as the rollup counts them', async () => {
+  // Regression: the header said "3 passing" on a pull request its own chip showed as failing.
+  const client = {
+    checks: () =>
+      later([
+        { ...check('a'), conclusion: 'success' },
+        { ...check('b'), conclusion: 'action_required' },
+        { ...check('c'), conclusion: 'stale' },
+      ]),
+  }
+  await mount(
+    () => (
+      <ChecksView
+        pr={pull(7) as never}
+        commits={[]}
+        client={client as never}
+        capabilities={{} as never}
+        now={Date.parse(NOW)}
+        actions={{ notify: () => 0 } as never}
+      />
+    ),
+    '2 failing, 1 passing'
+  )
 })
 
 test('opening New pull request and comparing branches never suspends the view', async () => {
@@ -228,4 +296,79 @@ test('the Merged and Closed inbox never suspend the view', async () => {
   expect(document.body.textContent).toContain('Change 3')
   expect(view.counter.fallbacks).toBe(0)
   expect(view.kept()).toBe(true)
+})
+
+const menu = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (candidate) => candidate.textContent?.trim() === 'Label'
+  )!
+
+test('closed drafts look closed, and the filter menus follow the list they filter', async () => {
+  // Regressions: a draft closed unmerged had the open draft's icon among the closed ones, and the
+  // menus on Merged and Closed offered only what the open list has: nothing when none is open.
+  const closed = { ...pull(3, 'closed'), draft: true, labels: ['stale'] }
+  const state = {
+    pulls: () => new Map([['repo-1', { items: [] }]]),
+    repoMeta: () => new Map(),
+    openPulls: () => [],
+    viewerFor: () => 'sam',
+    tick: () => Date.parse(NOW),
+    link: (value: unknown) => value,
+    client: { summaries: () => later({ items: [closed] }) },
+    loadRepo: async () => {},
+  }
+  await mount(
+    () => (
+      <ProjectInbox
+        project={{ key: 'repo-1', repoId: 'repo-1', owner: 'acme', name: 'widgets' } as never}
+        state={state as never}
+        actions={{} as never}
+      />
+    ),
+    'No open pull requests'
+  )
+  expect(menu().disabled).toBe(true)
+  const tab = button('Closed')!
+  tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  tab.click()
+  await until(() => shows('Change 3'), 'the closed pull request')
+  expect(document.querySelector('[data-pr="3"] svg')!.getAttribute('aria-label')).toBe('Closed')
+  expect(menu().disabled).toBe(false)
+})
+
+const peopleField = () =>
+  document.querySelector<HTMLInputElement>('input[aria-label="Search people"]')
+
+test('searching people reads once for a word typed, not once a key', async () => {
+  // Regression: each key started the provider's command line tool.
+  const searches: string[] = []
+  await mount(
+    () => (
+      <Picker
+        noun="reviewers"
+        searchLabel="Search people"
+        trigger="field"
+        selected={[]}
+        load={(query: string) => {
+          searches.push(query)
+          return later([{ value: `found ${query}` }])
+        }}
+        onToggle={() => {}}
+      />
+    ),
+    'Add reviewers'
+  )
+  const trigger = [...document.querySelectorAll('button')].find((candidate) =>
+    candidate.textContent?.includes('Add reviewers')
+  )!
+  trigger.click()
+  await until(() => peopleField() !== null && searches.length === 1, 'the open picker')
+  for (const typed of ['r', 'rh', 'rhe', 'rhea']) {
+    peopleField()!.value = typed
+    peopleField()!.dispatchEvent(new Event('input', { bubbles: true }))
+    await promisesSettled()
+  }
+  await until(() => shows('found rhea'), 'the match')
+  expect(searches).toEqual(['', 'rhea'])
 })

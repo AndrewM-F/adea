@@ -2030,7 +2030,7 @@ function latestLeadTurnsInStates(
   const live = database
     .select({
       channelId: leadTurnIntents.channelId,
-      channelUpdatedAt: sql<Date>`${channels.updatedAt}`.as('channel_updated_at'),
+      latestMessage: sql<number>`${channels.latestMessageSequence}`.as('latest_message'),
       dispatchId: leadTurnRuntime.dispatchId,
       intentId: sql<string>`${leadTurnIntents.id}`.as('intent_id'),
       messageId: leadTurnIntents.messageId,
@@ -2092,7 +2092,7 @@ function latestLeadTurnsInStates(
           )
       )
     )
-  return { query, order: [desc(live.channelUpdatedAt), asc(live.channelId)] }
+  return { query, order: [desc(live.latestMessage), asc(live.channelId)] }
 }
 
 /**

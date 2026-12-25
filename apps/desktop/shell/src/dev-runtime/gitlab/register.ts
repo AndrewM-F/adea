@@ -41,6 +41,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import { glabTokenEnv, hostnameArg } from '../connections/transport-env'
+import { isBranchName } from '../git/branch-name'
 import { runGit } from '../worktrees/git-run'
 import { BODY_MAX, cleanText, graphqlData } from '../github/graphql'
 import {
@@ -73,7 +74,6 @@ import {
   MR_QUERY,
   PLAN_TTL_MS,
   READ_BUDGET,
-  REF_PATTERN,
   REF_PIPELINE_QUERY,
   SHA_JOBS_QUERY,
   TITLE_MAX,
@@ -86,6 +86,7 @@ import {
   encodeCursor,
   idsOf,
   iso,
+  lineInPatch,
   mapDiff,
   mapDiscussions,
   mapJob,
@@ -148,8 +149,16 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
   const inFlight = new Map<string, Promise<unknown>>()
   const rateLimitedUntil = new Map<string, number>()
   const hostLanes = new Map<string, { active: number; queue: Array<() => void> }>()
-  const STALEABLE: ReadonlySet<DevError['code']> = new Set(['rate_limited', 'remote_unavailable'])
+  const STALEABLE: ReadonlySet<DevError['code']> = new Set([
+    'rate_limited',
+    'remote_unavailable',
+    'timeout',
+  ])
   const versions = new Map<string, { updatedAt: string; version: number }>()
+  /** The parts of a review that reached GitLab before it stopped halfway, per merge request: the
+   *  app keeps the draft after a failure, and the retry posts only what is missing. Kept as long
+   *  as a plan: a review written later that says the same is a new one. */
+  const postedReviews = new Map<string, { at: number; parts: Map<string, number> }>()
   /** Host per project path, learned from the registered remotes. */
   const hosts = new Map<string, string>()
 
@@ -182,12 +191,24 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     })
   }
 
+  /** When each key prefix was last forgotten: a read of one of its keys that started before then
+   *  must neither cache what it saw nor be handed to a reader that asks after it. Reads of
+   *  anything else are untouched, so a write costs no other project a second read. */
+  const forgotten = new Map<string, number>()
+  let epoch = 0
   function deleteCachePrefix(prefix: string): void {
-    for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key)
+    epoch += 1
+    forgotten.set(prefix, epoch)
+    for (const reads of [cache, inFlight])
+      for (const key of reads.keys()) if (key.startsWith(prefix)) reads.delete(key)
+  }
+  function forgottenSince(key: string, startedIn: number): boolean {
+    for (const [prefix, at] of forgotten) if (at > startedIn && key.startsWith(prefix)) return true
+    return false
   }
 
   function forgetProjectReads(fullPath: string): void {
-    cache.delete(`project:${fullPath}`)
+    deleteCachePrefix(`project:${fullPath}`)
     deleteCachePrefix(`branch:${fullPath}:`)
     deleteCachePrefix(`refPipeline:${fullPath}:`)
   }
@@ -223,23 +244,28 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
 
   function classify(result: GlabRunResult, operation: string): DevError {
     const stderr = redact(result.stderr.trim().slice(0, 512))
+    // Matched without the URLs glab quotes: a request for merge request 401 is not a refusal.
+    const words = stderr.replace(/https?:\/\/\S+/gi, '')
     if (result.spawnCode === 'capability_unavailable')
       return devError(
         'capability_unavailable',
         'the glab CLI is not available; install and authenticate it to use GitLab operations',
         true
       )
-    if (/401|unauthorized|not authenticated|glab auth login/i.test(stderr))
+    // The bounded runner ends a glab that never answers with a signal, so it exits without a word.
+    if (result.exitCode === 143 || result.exitCode === 137)
+      return devError('timeout', `${operation} took too long; GitLab did not answer`, true)
+    if (/\b401\b|unauthorized|not authenticated|glab auth login/i.test(words))
       return devError('unauthenticated', `glab is not authenticated for this operation: ${stderr}`)
-    if (/429|rate limit/i.test(stderr))
+    if (/\b429\b|rate limit/i.test(words))
       return devError('rate_limited', `GitLab rate limit was hit: ${stderr}`, true)
-    if (/404|not found/i.test(stderr))
+    if (/\b404\b|not found/i.test(words))
       return devError('not_found', `${operation} target was not found: ${stderr}`)
-    if (/403|forbidden/i.test(stderr))
+    if (/\b403\b|forbidden/i.test(words))
       return devError('unauthorized', `GitLab refused the operation: ${stderr}`)
-    if (/405|406|409|422|400|conflict|unprocessable/i.test(stderr))
+    if (/\b(?:400|405|406|409|422)\b|conflict|unprocessable/i.test(words))
       return devError('invalid_state', `GitLab rejected the request: ${stderr}`)
-    if (/could not resolve|dial tcp|connection refused|timeout|network/i.test(stderr))
+    if (/\bHTTP 5\d\d\b|could not resolve|dial tcp|connection refused|timeout|network/i.test(words))
       return devError('remote_unavailable', `GitLab was unreachable: ${stderr}`, true)
     return devError(
       'invalid_state',
@@ -318,6 +344,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         if (options.method) args.push('--method', options.method)
         if (options.body !== undefined)
           args.push('--input', '-', '--header', 'Content-Type: application/json')
+        const startedIn = epoch
         const result = await runGlab(args, {
           ...(options.body !== undefined ? { stdin: JSON.stringify(options.body) } : {}),
           maxOutputBytes: options.maxOutputBytes ?? READ_BUDGET,
@@ -341,7 +368,8 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         } catch {
           throw devError('corrupt_state', 'glab returned output that is not valid JSON')
         }
-        if (cacheKey) cache.set(cacheKey, { value: parsed, at: now() })
+        if (cacheKey && !forgottenSince(cacheKey, startedIn))
+          cache.set(cacheKey, { value: parsed, at: now() })
         return parsed
       })
     const promise = execute()
@@ -649,6 +677,36 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     return ids
   }
 
+  /** The merge request's own diff of each path, following pages until every one is found. A path
+   *  it does not hold is absent, and GitLab then judges the comment as it was asked for. */
+  async function diffsOf(
+    parts: Parts,
+    paths: ReadonlySet<string>
+  ): Promise<ReadonlyMap<string, { oldPath: string; patch: string }>> {
+    const found = new Map<string, { oldPath: string; patch: string }>()
+    for (let page = 1; page <= 30 && found.size < paths.size; page += 1) {
+      const rows = arr(
+        await rest(
+          hostOf(parts.fullPath),
+          `${projectId(parts.fullPath)}/merge_requests/${parts.iid}/diffs?per_page=100&page=${page}`,
+          { operation: 'diff listing', maxOutputBytes: LOG_READ_BUDGET }
+        ),
+        'diffs'
+      )
+      for (const [index, entry] of rows.entries()) {
+        const item = obj(entry, `diffs[${index}]`)
+        const path = str(item.new_path, `diffs[${index}].new_path`, 1024)
+        if (!paths.has(path)) continue
+        found.set(path, {
+          oldPath: str(item.old_path, `diffs[${index}].old_path`, 1024),
+          patch: optStr(item.diff, `diffs[${index}].diff`, 16 * 1024 * 1024) ?? '',
+        })
+      }
+      if (rows.length < 100) break
+    }
+    return found
+  }
+
   async function threadOf(
     parts: Parts,
     discussionId: string
@@ -685,6 +743,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
               oldPath: position.old_path,
               newLine: position.new_line,
               oldLine: position.old_line,
+              diffRefs: { headSha: position.head_sha },
             }
           : null,
       }
@@ -695,9 +754,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         const note = obj(entry, 'note')
         return note.resolvable !== true || note.resolved === true
       })
-    const mapped = mapDiscussions([
-      { id: String(payload.id), resolved, resolvable: true, notes: { nodes: notes } },
-    ])
+    const current = await readRest(parts).catch(() => undefined)
+    const mapped = mapDiscussions(
+      [{ id: String(payload.id), resolved, resolvable: true, notes: { nodes: notes } }],
+      typeof current?.sha === 'string' ? current.sha : undefined
+    )
     const thread = mapped.find((item) => item.kind === 'thread')
     if (!thread || thread.kind !== 'thread')
       throw devError('not_found', 'the discussion is not a diff thread')
@@ -709,16 +770,27 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
   const handlers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {
     'dev.gitlab.account': async (command) => {
       requireScope(command)
-      devOperationDecoders['dev.gitlab.account'].request(command.body)
+      const body = devOperationDecoders['dev.gitlab.account'].request(command.body)
       const host = input.listRepos().length > 0 ? DEFAULT_HOST : DEFAULT_HOST
-      const user = obj(
-        await rest(host, 'user', {
+      const cacheKey = `account:${host}`
+      const before = cache.get(cacheKey)?.value
+      let payload: unknown
+      try {
+        payload = await rest(host, 'user', {
           operation: 'account read',
-          cacheKey: `account:${host}`,
+          cacheKey,
           ttlMs: ttlFor('metadata'),
-        }),
-        'user'
-      )
+          // The person's own check: glab may have signed in, out or over since the last read.
+          allowCached: body.refresh !== true,
+        })
+      } catch (error) {
+        if ((error as DevError).code === 'unauthenticated') cache.clear()
+        throw error
+      }
+      const user = obj(payload, 'user')
+      // Another account: nothing read for the previous one may answer for it.
+      if (before !== undefined && obj(before, 'user').username !== user.username)
+        for (const key of cache.keys()) if (key !== cacheKey) cache.delete(key)
       const name = optStr(user.name, 'user.name', 256)
       const profileUrl = optStr(user.web_url, 'user.web_url', 512)
       const avatar = avatarUrl(user.avatar_url, host)
@@ -900,9 +972,9 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     },
 
     'dev.gitlab.pullRequestSummary': async (command) => {
-      devOperationDecoders['dev.gitlab.pullRequestSummary'].request(command.body)
+      const body = devOperationDecoders['dev.gitlab.pullRequestSummary'].request(command.body)
       const { parts } = prOf(command)
-      return (await readSummary(parts, true, true)).summary
+      return (await readSummary(parts, true, body.refresh !== true)).summary
     },
 
     'dev.gitlab.pullRequest': async (command) => {
@@ -912,33 +984,48 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     },
 
     'dev.gitlab.timeline': async (command) => {
-      devOperationDecoders['dev.gitlab.timeline'].request(command.body)
+      const body = devOperationDecoders['dev.gitlab.timeline'].request(command.body)
       const { parts } = prOf(command)
+      const limit = Number(body.limit ?? 100)
+      const start =
+        body.cursor === undefined
+          ? 0
+          : Number(Buffer.from(String(body.cursor), 'base64url').toString('utf8'))
+      if (!Number.isSafeInteger(start) || start < 0)
+        throw devError('not_found', 'unknown listing cursor')
+      // The items are merged and sorted here, so every page is a slice of the whole. The first
+      // page reads GitLab afresh; the pages after it slice what that read left.
+      const cached = (key: string) => ({
+        cacheKey: `mr:${parts.fullPath}!${parts.iid}:timeline:${key}`,
+        allowCached: start > 0,
+      })
       const host = hostOf(parts.fullPath)
       const discussions: unknown[] = []
+      let discussionHead: string | undefined
       let after: string | null = null
       for (let page = 0; page < 10; page += 1) {
         const data = await graphql(
           host,
           DISCUSSIONS_QUERY,
           { path: parts.fullPath, iid: String(parts.iid), after },
-          'discussion listing'
+          'discussion listing',
+          cached(after ?? '')
         )
-        const connection = obj(
-          obj(obj(data.project, 'project').mergeRequest, 'mergeRequest').discussions,
-          'discussions'
-        )
+        const discussed = obj(obj(data.project, 'project').mergeRequest, 'mergeRequest')
+        discussionHead = optStr(discussed.diffHeadSha, 'diffHeadSha', 64)
+        const connection = obj(discussed.discussions, 'discussions')
         discussions.push(...nodes(connection, 'discussions'))
         const pageInfo = obj(connection.pageInfo, 'pageInfo')
         if (pageInfo.hasNextPage !== true) break
         after = str(pageInfo.endCursor, 'endCursor', 512)
       }
-      const items = mapDiscussions(discussions)
+      const items = mapDiscussions(discussions, discussionHead)
       const commits = await graphql(
         host,
         COMMITS_QUERY,
         { path: parts.fullPath, iid: String(parts.iid), first: 100, after: null },
-        'commit listing'
+        'commit listing',
+        cached('commits')
       )
       const mr = obj(obj(commits.project, 'project').mergeRequest, 'mergeRequest')
       const head = optStr(mr.diffHeadSha, 'diffHeadSha', 64)
@@ -964,8 +1051,12 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         })
       }
       items.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      const page = items.slice(start, start + limit)
       return {
-        items: items.slice(0, 100),
+        items: page,
+        ...(start + page.length < items.length
+          ? { nextCursor: encodeCursor(String(start + page.length)) }
+          : {}),
         observedAt: iso(now()),
       } satisfies DevRuntimePage<GitHubTimelineItem>
     },
@@ -1043,15 +1134,20 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const body = devOperationDecoders['dev.gitlab.checks'].request(command.body)
       const { parts } = prOf(command)
       const host = hostOf(parts.fullPath)
+      const first = Number(body.limit ?? 100)
+      const after =
+        body.cursor === undefined
+          ? null
+          : Buffer.from(String(body.cursor), 'base64url').toString('utf8')
       // The merge request's head pipeline is the one GitLab gates merging
       // on; other pipelines for the same commit (branch pipelines, child
       // pipelines) are only the answer for an older commit.
       const head = await graphql(
         host,
         HEAD_JOBS_QUERY,
-        { path: parts.fullPath, iid: String(parts.iid) },
+        { path: parts.fullPath, iid: String(parts.iid), first, after },
         'pipeline read',
-        { cacheKey: `checks:${parts.fullPath}!${parts.iid}:head` }
+        { cacheKey: `checks:${parts.fullPath}!${parts.iid}:head:${first}:${after ?? ''}` }
       )
       const mr = obj(obj(head.project, 'project').mergeRequest, 'mergeRequest')
       let jobsOwner: unknown = mr.headPipeline
@@ -1059,19 +1155,20 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         const data = await graphql(
           host,
           SHA_JOBS_QUERY,
-          { path: parts.fullPath, sha: String(body.sha) },
+          { path: parts.fullPath, sha: String(body.sha), first, after },
           'pipeline read',
-          { cacheKey: `checks:${parts.fullPath}!${parts.iid}:sha:${String(body.sha)}` }
+          {
+            cacheKey: `checks:${parts.fullPath}!${parts.iid}:sha:${String(body.sha)}:${first}:${after ?? ''}`,
+          }
         )
         jobsOwner = nodes(obj(data.project, 'project').pipelines, 'pipelines')[0]
       }
-      const items = jobsOwner
-        ? nodes(obj(jobsOwner, 'pipeline').jobs, 'jobs').map((job, index) =>
-            mapJob(job, `jobs[${index}]`)
-          )
-        : []
+      const jobs = jobsOwner ? obj(jobsOwner, 'pipeline').jobs : undefined
+      const pageInfo = jobs ? obj(obj(jobs, 'jobs').pageInfo ?? {}, 'pageInfo') : {}
+      const end = optStr(pageInfo.endCursor, 'endCursor', 512)
       return {
-        items: items.slice(0, Number(body.limit ?? 100)),
+        items: nodes(jobs, 'jobs').map((job, index) => mapJob(job, `jobs[${index}]`)),
+        ...(pageInfo.hasNextPage === true && end ? { nextCursor: encodeCursor(end) } : {}),
         observedAt: iso(now()),
       } satisfies DevRuntimePage<GitHubCheck>
     },
@@ -1103,30 +1200,36 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
     },
 
     'dev.gitlab.labels': async (command) => {
-      devOperationDecoders['dev.gitlab.labels'].request(command.body)
+      const body = devOperationDecoders['dev.gitlab.labels'].request(command.body)
       const { fullPath, host } = await repoOf(command)
-      const data = await graphql(
-        host,
-        LABELS_QUERY,
-        { path: fullPath, after: null },
-        'label listing',
-        { cacheKey: `labels:${fullPath}`, ttlMs: ttlFor('list') }
-      )
-      const items = nodes(obj(data.project, 'project').labels, 'labels').map(
-        (entry, index): GitHubLabel => {
-          const label = obj(entry, `labels[${index}]`)
-          const color = optStr(label.color, `labels[${index}].color`, 32)
-            ?.replace(/^#/, '')
-            .toLowerCase()
-          const description = optStr(label.description, `labels[${index}].description`, 4096)
-          return {
-            name: str(label.title, `labels[${index}].title`, 256),
-            ...(color && /^[0-9a-f]{6}$/.test(color) ? { color } : {}),
-            ...(description ? { description: cleanText(description, 1024).text } : {}),
-          }
+      const after =
+        body.cursor === undefined
+          ? null
+          : Buffer.from(String(body.cursor), 'base64url').toString('utf8')
+      const data = await graphql(host, LABELS_QUERY, { path: fullPath, after }, 'label listing', {
+        cacheKey: `labels:${fullPath}:${after ?? ''}`,
+        ttlMs: ttlFor('list'),
+      })
+      const connection = obj(obj(data.project, 'project').labels, 'labels')
+      const items = nodes(connection, 'labels').map((entry, index): GitHubLabel => {
+        const label = obj(entry, `labels[${index}]`)
+        const color = optStr(label.color, `labels[${index}].color`, 32)
+          ?.replace(/^#/, '')
+          .toLowerCase()
+        const description = optStr(label.description, `labels[${index}].description`, 4096)
+        return {
+          name: str(label.title, `labels[${index}].title`, 256),
+          ...(color && /^[0-9a-f]{6}$/.test(color) ? { color } : {}),
+          ...(description ? { description: cleanText(description, 1024).text } : {}),
         }
-      )
-      return { items, observedAt: iso(now()) } satisfies DevRuntimePage<GitHubLabel>
+      })
+      const pageInfo = obj(connection.pageInfo ?? {}, 'pageInfo')
+      const end = optStr(pageInfo.endCursor, 'endCursor', 512)
+      return {
+        items,
+        ...(pageInfo.hasNextPage === true && end ? { nextCursor: encodeCursor(end) } : {}),
+        observedAt: iso(now()),
+      } satisfies DevRuntimePage<GitHubLabel>
     },
 
     'dev.gitlab.assignableUsers': async (command) => {
@@ -1195,12 +1298,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const { fullPath, host } = await repoOf(command)
       const baseRef = String(body.baseRef)
       const headRef = String(body.headRef)
-      if (
-        !REF_PATTERN.test(baseRef) ||
-        !REF_PATTERN.test(headRef) ||
-        baseRef.includes('..') ||
-        headRef.includes('..')
-      )
+      if (!isBranchName(baseRef) || !isBranchName(headRef))
         throw devError('identity_mismatch', 'base and head must be simple branch names')
       const forward = obj(
         await rest(
@@ -1393,7 +1491,36 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         throw devError('stale_version', 'the merge request head moved on since you read the diff')
       const refs = obj(current.diff_refs, 'diff_refs')
       const base = `${projectId(parts.fullPath)}/merge_requests/${parts.iid}`
+      const diffs = await diffsOf(parts, new Set(comments.map((comment) => comment.path))).catch(
+        () => new Map<string, never>()
+      )
+      // Read before anything is posted: failing after it would invite a second, doubled submit.
+      const user = obj(
+        await rest(host, 'user', {
+          operation: 'account read',
+          cacheKey: `account:${host}`,
+          ttlMs: ttlFor('metadata'),
+        }),
+        'user'
+      )
+      const reviewKey = `${parts.fullPath}!${parts.iid}`
+      const stopped = postedReviews.get(reviewKey)
+      const posted = new Map(
+        stopped && now() - stopped.at < PLAN_TTL_MS ? stopped.parts : undefined
+      )
+      postedReviews.set(reviewKey, { at: now(), parts: posted })
+      /** Whether an earlier attempt already posted this part; each one covers a single repeat. */
+      const earlier = new Map(posted)
+      const landed = (part: string): boolean => {
+        const count = earlier.get(part) ?? 0
+        if (count > 0) earlier.set(part, count - 1)
+        return count > 0
+      }
+      const record = (part: string) => posted.set(part, (posted.get(part) ?? 0) + 1)
       for (const comment of comments) {
+        const part = digestOf({ ...comment })
+        if (landed(part)) continue
+        const diff = diffs.get(comment.path)
         await rest(host, `${base}/discussions`, {
           method: 'POST',
           body: {
@@ -1403,37 +1530,35 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
               base_sha: refs.base_sha,
               start_sha: refs.start_sha,
               head_sha: refs.head_sha,
-              old_path: comment.path,
+              old_path: diff?.oldPath ?? comment.path,
               new_path: comment.path,
-              ...(comment.side === 'left'
-                ? { old_line: comment.line }
-                : { new_line: comment.line }),
+              ...(lineInPatch(diff?.patch ?? '', comment.side, comment.line) ??
+                (comment.side === 'left'
+                  ? { old_line: comment.line }
+                  : { new_line: comment.line })),
             },
           },
           operation: 'review comment',
         })
+        record(part)
       }
-      if (text.trim().length > 0)
+      const summaryPart = digestOf({ summary: text })
+      if (text.trim().length > 0 && !landed(summaryPart)) {
         await rest(host, `${base}/notes`, {
           method: 'POST',
           body: { body: text },
           operation: 'review summary',
         })
+        record(summaryPart)
+      }
       if (verdict === 'approve')
         await rest(host, `${base}/approve`, {
           method: 'POST',
           body: { sha: String(body.expectedHeadSha) },
           operation: 'approve',
         })
+      postedReviews.delete(reviewKey)
       forgetMergeRequest(parts)
-      const user = obj(
-        await rest(host, 'user', {
-          operation: 'account read',
-          cacheKey: `account:${host}`,
-          ttlMs: ttlFor('metadata'),
-        }),
-        'user'
-      )
       return {
         kind: 'review',
         id: `review:${parts.iid}:${randomUUID()}`.slice(0, 128),
@@ -1456,7 +1581,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         'job'
       )
       const current = await readRest(parts)
-      if (optStr(job.ref, 'job.ref', 512) !== str(current.source_branch, 'source_branch', 512))
+      // A branch pipeline's jobs carry the branch; a merge request pipeline's carry the merge
+      // request's own ref (`refs/merge-requests/7/head`, `…/merge` or `…/train`).
+      const ref = optStr(job.ref, 'job.ref', 512)
+      const own = /^refs\/merge-requests\/(\d+)\/(?:head|merge|train)$/.exec(ref ?? '')?.[1]
+      if (ref !== str(current.source_branch, 'source_branch', 512) && own !== String(parts.iid))
         throw devError('identity_mismatch', 'the job did not run for this merge request branch')
       const pipelineId = String(num(obj(job.pipeline, 'job.pipeline').id, 'job.pipeline.id'))
       await rest(host, `${projectId(parts.fullPath)}/pipelines/${pipelineId}/retry`, {
@@ -1475,11 +1604,12 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       const title = String(body.title)
       if (title.length === 0 || title.length > TITLE_MAX)
         throw devError('invalid_state', `title must be 1..${TITLE_MAX} characters`)
-      if (!REF_PATTERN.test(headRef) || !REF_PATTERN.test(baseRef) || headRef === baseRef)
+      if (!isBranchName(headRef) || !isBranchName(baseRef) || headRef === baseRef)
         throw devError('identity_mismatch', 'head/base refs must be distinct simple branch names')
       const parts = (iid: number): Parts => ({ fullPath, iid })
       // GitLab allows one open merge request per source/target pair, so a
-      // retry reconciles onto the existing one instead of duplicating.
+      // retry reconciles onto the existing one instead of duplicating. A fork's branch of the
+      // same name is another source.
       const existing = async () =>
         arr(
           await rest(
@@ -1488,9 +1618,13 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
             { operation: 'merge request search' }
           ),
           'mergeRequests'
-        )[0]
+        ).find((entry) => {
+          const item = obj(entry, 'mergeRequest')
+          return String(item.source_project_id) === String(item.target_project_id)
+        })
       const found = await existing()
       if (found) {
+        forgetSummaries(fullPath)
         const item = obj(found, 'mergeRequest')
         return restPullRequest(parts(num(item.iid, 'iid')), item, { reconciled: true })
       }
@@ -1512,6 +1646,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       } catch (error) {
         const again = await existing().catch(() => undefined)
         if (again) {
+          forgetSummaries(fullPath)
           const item = obj(again, 'mergeRequest')
           return restPullRequest(parts(num(item.iid, 'iid')), item, { reconciled: true })
         }
@@ -1582,7 +1717,7 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         update.title = draft ? `Draft: ${baseTitle}` : baseTitle
       if (typeof patch.body === 'string') update.description = String(patch.body).slice(0, BODY_MAX)
       if (typeof patch.baseRef === 'string') {
-        if (!REF_PATTERN.test(String(patch.baseRef)))
+        if (!isBranchName(String(patch.baseRef)))
           throw devError('identity_mismatch', 'baseRef is not a simple branch name')
         update.target_branch = patch.baseRef
       }
@@ -1687,7 +1822,11 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       plans.delete(String(body.planId))
       forgetMergeRequest(parts)
       forgetProjectReads(parts.fullPath)
-      const merged = await readRest(parts)
+      // The merge landed: a read that fails after it must not report it as failed.
+      const merged = await readRest(parts).catch((): Record<string, unknown> => ({
+        ...current,
+        state: 'merged',
+      }))
       let headBranchDeleted: boolean | undefined
       if (entry.deleteBranch) {
         const branch = await runGlab([
@@ -1696,7 +1835,10 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
           '--hostname',
           host,
         ])
-        headBranchDeleted = !cross && branch.exitCode !== 0 && /404|not found/i.test(branch.stderr)
+        headBranchDeleted =
+          !cross &&
+          branch.exitCode !== 0 &&
+          classify(branch, 'source branch read').code === 'not_found'
       }
       return restPullRequest(
         parts,

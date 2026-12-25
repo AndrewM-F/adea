@@ -1,10 +1,11 @@
 // The Dev companion's reads (adea#407): sessions as the page shows them, what needs the person
 // first, and terminal output that can neither act on the page nor hide text.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 
-import type { LocalRuntimeSession, TerminalRecord } from '@adea-ai/types/dev-runtime'
+import type { LocalRuntimeSession, TerminalRecord, Worktree } from '@adea-ai/types/dev-runtime'
 import {
   isStale,
+  readRemoteCheckouts,
   RemoteDevError,
   remoteDevApprovals,
   remoteDevCheckouts,
@@ -171,4 +172,42 @@ describe('remote control of a session', () => {
     expect(new RemoteDevError('moved', { code: 'stale_generation' }).code).toBe('stale_generation')
     expect(new RemoteDevError('no detail').code).toBeUndefined()
   })
+})
+
+test('a machine with more worktrees than one page holds shows them all, without the archived ones', async () => {
+  const trees = Array.from(
+    { length: 230 },
+    (_, index) =>
+      ({
+        id: `wt-${index}`,
+        projectId: 'p',
+        repoId: 'r',
+        title: `Tree ${index}`,
+        canonicalRoot: `/w/${index}`,
+        headRef: 'main',
+        archived: index < 110,
+        lifecycle: index < 110 ? 'archived' : 'ready',
+      }) as unknown as Worktree
+  )
+  await mock.module('@adea-ai/workspace-ui/machine-relay', () => ({
+    createAccountPeerLink: async () => ({
+      machines: async () => [],
+      // The page the machine's own `dev.worktree.list` answers with.
+      send: async (
+        _machineId: string,
+        request: { body: { archived?: boolean; cursor?: string; limit: number } }
+      ) => {
+        const { archived, cursor, limit } = request.body
+        const listed = trees.filter((one) => archived === undefined || one.archived === archived)
+        const start = Number(cursor ?? 0)
+        const items = listed.slice(start, start + limit)
+        const more = start + limit < listed.length
+        const value = { items, ...(more ? { nextCursor: String(start + limit) } : {}) }
+        return { kind: 'answered', status: 200, body: { ok: true, value } }
+      },
+    }),
+  }))
+  const checkouts = await readRemoteCheckouts('w', { machineId: 'account:n', name: 'Studio' })
+  expect(checkouts).toHaveLength(120)
+  expect(checkouts.some((checkout) => checkout.worktreeId === 'wt-229')).toBe(true)
 })

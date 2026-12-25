@@ -2,6 +2,7 @@ import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary, type UserPrincipalRef } fro
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { AgentPersonaPolicyError, decideAgentPersonaChange } from './agent-persona-policy'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
+import { isEntityId } from './entity-id'
 import {
   type ExternalAgentProjection,
   externalAgentProjectionFromJoin,
@@ -358,6 +359,7 @@ export async function getAgentForUser(
   principal: UserPrincipalRef,
   options: Readonly<{ includeArchived?: boolean }> = {}
 ): Promise<AgentSummary | null> {
+  if (!isEntityId(agentId)) return null
   const scope = await resolveProjectAccessScope(database, workspaceId, principal.userId)
   if (!scope) return null
   const [row] = await database

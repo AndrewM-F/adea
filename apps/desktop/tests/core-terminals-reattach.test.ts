@@ -5,6 +5,10 @@
 import { describe, expect, test } from 'bun:test'
 import type { Scope } from '../../../packages/types/src/dev-runtime'
 import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
+import {
+  resetTerminalAppearance,
+  setTerminalAppearance,
+} from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import type { CoreHost, CoreTerminal } from '../shell/src/herdr-core'
 
 const scope: Scope = {
@@ -45,14 +49,16 @@ const detached: CoreTerminal = {
 type Wire = Array<
   | { kind: 'attach'; params: Record<string, unknown> }
   | { kind: 'resize'; cols: number; rows: number }
+  | { kind: 'display'; display: unknown }
 >
 
-function fakeCore(wire: Wire): CoreHost {
+function fakeCore(wire: Wire, answered: Promise<void> = Promise.resolve()): CoreHost {
   const mirror = new Map([[detached.address, detached]])
   const connection = {
     request: async () => ({}),
     attach: async (params: Record<string, unknown>) => {
       wire.push({ kind: 'attach', params })
+      await answered
       return {
         terminal: detached,
         stream: {
@@ -60,6 +66,7 @@ function fakeCore(wire: Wire): CoreHost {
           write: () => undefined,
           resize: (cols: number, rows: number) => wire.push({ kind: 'resize', cols, rows }),
           credit: () => undefined,
+          display: (display: unknown) => wire.push({ kind: 'display', display }),
           detach: () => undefined,
         },
       }
@@ -99,5 +106,60 @@ describe('a relaunched pane attaching to a kept shell', () => {
     const backend = createTerminalBackend({ core: fakeCore(wire), scope })
     await backend.attach(terminalId, handlers)
     expect(wire).toEqual([{ kind: 'attach', params: { terminal: 't7', cols: 200, rows: 120 } }])
+  })
+})
+
+// Over SSH Core takes seconds to answer an attach; what changed meanwhile was never sent.
+test('a resize and a theme report that arrive while Core still attaches reach the viewer', async () => {
+  try {
+    const wire: Wire = []
+    const core = Promise.withResolvers<void>()
+    const backend = createTerminalBackend({ core: fakeCore(wire, core.promise), scope })
+    backend.resize(terminalId, 100, 30)
+    const opening = backend.attach(terminalId, handlers)
+    backend.resize(terminalId, 80, 24)
+    // At launch the restored panes attach before the window has reported its colours.
+    setTerminalAppearance('light', { background: '#ffffff' })
+    core.resolve()
+    await opening
+    expect(wire.slice(1)).toEqual([
+      { kind: 'resize', cols: 80, rows: 24 },
+      { kind: 'display', display: { bg: '#ffffff' } },
+    ])
+    backend.dispose()
+  } finally {
+    resetTerminalAppearance()
+  }
+})
+
+// Core answers a program's colour questions itself, as a dark terminal unless the viewer said
+// otherwise: Vim in a light theme drew a dark theme's pale text on white.
+describe('the colours Core answers programs with', () => {
+  test('go with every viewer, and to the open ones when the theme changes', async () => {
+    const light = { background: '#ffffff', foreground: '#1f2328', cursor: '#0969da' }
+    try {
+      setTerminalAppearance('light', light)
+      const wire: Wire = []
+      const backend = createTerminalBackend({ core: fakeCore(wire), scope })
+      await backend.attach(terminalId, handlers)
+      expect(wire).toEqual([
+        {
+          kind: 'attach',
+          params: {
+            terminal: 't7',
+            cols: 200,
+            rows: 120,
+            display: { bg: '#ffffff', fg: '#1f2328', cursor: '#0969da' },
+          },
+        },
+      ])
+      setTerminalAppearance('dark', { background: '#0d1117', foreground: 'not a colour' })
+      expect(wire.at(-1)).toEqual({ kind: 'display', display: { bg: '#0d1117' } })
+      backend.dispose()
+      setTerminalAppearance('light', light)
+      expect(wire).toHaveLength(2)
+    } finally {
+      resetTerminalAppearance()
+    }
   })
 })

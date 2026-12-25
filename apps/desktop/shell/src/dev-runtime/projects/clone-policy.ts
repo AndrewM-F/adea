@@ -93,9 +93,17 @@ export function admitCloneRemote(
   throw refuse(`unsupported transport ${parsed.protocol.replace(/:$/, '')}`)
 }
 
-/** Transport-scoped git config: every other protocol is refused by git. */
+/**
+ * Transport-scoped git config: every other protocol is refused by git. HTTPS and SSH go together,
+ * because the person's own Git config may send one over the other (`url.<base>.insteadOf`).
+ */
 export function transportArgs(protocol: CloneProtocol): string[] {
-  return ['-c', 'protocol.allow=never', '-c', `protocol.${protocol}.allow=always`]
+  const allowed = protocol === 'file' ? ['file'] : ['https', 'ssh']
+  return [
+    '-c',
+    'protocol.allow=never',
+    ...allowed.flatMap((name) => ['-c', `protocol.${name}.allow=always`]),
+  ]
 }
 
 export function classifyTransport(stderr: string): WorktreeErrorCode {

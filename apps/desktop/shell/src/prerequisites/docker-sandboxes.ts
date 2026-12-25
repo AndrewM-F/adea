@@ -19,6 +19,7 @@ import {
   KEYRING_LOCKED_MESSAGE,
   SBX_KEYRING_LOCKED,
   sbxChildEnv,
+  sbxExtraDirs,
 } from '../dev-runtime/execution/sandbox/sbx'
 import type { RunProcess } from '../gitbutler/install'
 import compat from './compat.json'
@@ -159,13 +160,6 @@ export function createDockerSandboxesProvider(
   const sbxEnv = () => sbxChildEnv(facts)
   const brew = () => findExecutable(facts, ['brew'], files)
 
-  /** Where `sbx` lands right after an install, before the app's PATH knows about it. */
-  function extraDirs(): string[] {
-    if (facts.platform === 'win32' && facts.env.LOCALAPPDATA)
-      return [`${facts.env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links`]
-    return []
-  }
-
   function installPlan(): PrerequisiteInstall {
     if (facts.platform === 'darwin')
       return brew()
@@ -201,7 +195,7 @@ export function createDockerSandboxesProvider(
         message: support.message,
         install: { available: false, docsUrl },
       }
-    const sbx = findExecutable(facts, ['sbx'], files, extraDirs())
+    const sbx = findExecutable(facts, ['sbx'], files, sbxExtraDirs(facts))
     if (!sbx) return { state: 'missing', reason: 'not_installed', install: installPlan() }
     const answer = await runProbe(run, sbx, ['version'], sbxEnv(), compat.probeTimeoutMs)
     const version = answer?.exitCode === 0 ? versionIn(answer.output) : undefined

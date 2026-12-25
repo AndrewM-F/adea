@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import {
   connectMachine,
+  createAccountPeerLink,
   readMachineSessions,
   type MachineRelaySession,
 } from '../../src/machine-relay'
@@ -674,6 +675,141 @@ test('the keyring a person’s answer needs is read at once; one a background re
     lead!.leadTurnEvents({ dispatchId, messageId: 'm', afterSeq: 0, waitMs: 0 })
   ).rejects.toThrow()
   expect(asked).toEqual([true, undefined])
+})
+
+const offline = async () => {
+  throw new TypeError('Failed to fetch')
+}
+
+test('a list of machines that cannot be read never reads as a revoked machine', async () => {
+  const host = client([paired], [{ deviceId: primaryDeviceId, online: true, lastSeenAt: null }])
+  const failing = host.client as unknown as { listRuntimeNodes: () => Promise<unknown> }
+  const { listRuntimeNodes } = failing
+  const hello = { v: 1, operation: 'peer.hello', body: {} } as const
+  const unreachable = { kind: 'refused', reason: 'unreachable' }
+  const realNow = Date.now
+  try {
+    failing.listRuntimeNodes = offline
+    const link = await createAccountPeerLink({
+      client: host.client,
+      workspaceId: 'workspace',
+      session: session('approved'),
+    })
+    // Never listed yet: nothing is known about the machine's grant.
+    expect(await link.send('account:node-1', hello)).toMatchObject(unreachable)
+
+    failing.listRuntimeNodes = listRuntimeNodes
+    const online = [{ machineId: 'account:node-1', name: 'Desk', state: 'online' }]
+    expect(await link.machines()).toEqual(online)
+
+    // The network drops, and the kept list has aged out.
+    failing.listRuntimeNodes = offline
+    Date.now = () => realNow() + 60_000
+    expect(await link.machines()).toEqual(online)
+    expect(await link.send('account:node-1', hello)).toMatchObject(unreachable)
+
+    // A list that was read and does not name the machine still says it is gone.
+    failing.listRuntimeNodes = async () => ({ nodes: [] })
+    expect(await link.send('account:node-1', hello)).toMatchObject({ reason: 'revoked' })
+  } finally {
+    Date.now = realNow
+  }
+})
+
+/**
+ * A machine as its app answers Dev requests over the relay (apps/desktop direct-dev.ts): at most
+ * six open at once from one window, and an envelope it has seen is never taken again, one it
+ * refused for that limit included.
+ */
+function busyMachine(host: ReturnType<typeof client>) {
+  const seen = new Set<string>()
+  const ran: string[] = []
+  const held: (() => void)[] = []
+  let open = 0
+  let most = 0
+  const relayed = host.client as unknown as Record<string, unknown>
+  relayed.relayEnvelope = async (_path: string, envelope: { id: string; plaintext: string }) => {
+    if (seen.has(envelope.id))
+      return Response.json({ code: 'RELAY_ENVELOPE_REPLAYED' }, { status: 409 })
+    seen.add(envelope.id)
+    if (open >= 6) return Response.json({ code: 'RATE_LIMITED' }, { status: 429 })
+    open += 1
+    most = Math.max(most, open)
+    const { operation } = (JSON.parse(envelope.plaintext) as { body: { operation: string } }).body
+    ran.push(operation)
+    if (operation === 'peer.terminal.read') await new Promise<void>((done) => held.push(done))
+    open -= 1
+    return Response.json({ status: 200, body: operation })
+  }
+  const sealing = {
+    ...session('approved'),
+    sealCommand: async (input: { commandId: string; plaintext: Uint8Array }) => ({
+      envelope: { id: input.commandId, plaintext: new TextDecoder().decode(input.plaintext) },
+      open: async (result: unknown) => new TextEncoder().encode(JSON.stringify(result)),
+    }),
+  } as unknown as MachineRelaySession
+  return { session: sealing, ran, held, most: () => most }
+}
+
+const online = [{ deviceId: primaryDeviceId, online: true, lastSeenAt: null }]
+const readTerminal = (terminalId: string) =>
+  ({
+    v: 1,
+    operation: 'peer.terminal.read',
+    body: { terminalId, generation: 1, fromSequence: '0', waitMs: 1_500 },
+  }) as const
+
+test('many open terminals on an account machine still leave room to type', async () => {
+  const host = client([paired], online)
+  const desk = busyMachine(host)
+  const link = await createAccountPeerLink({
+    client: host.client,
+    workspaceId: 'workspace',
+    session: desk.session,
+  })
+  const reads = Array.from({ length: 8 }, (_, index) =>
+    link.send('account:node-1', readTerminal(`t${index}`))
+  )
+  const typed = await link.send('account:node-1', {
+    v: 1,
+    operation: 'peer.terminal.write',
+    body: { terminalId: 't0', generation: 1, data: 'bHM=' },
+  })
+  expect(typed).toMatchObject({ kind: 'answered', status: 200 })
+  while (desk.ran.length < 9) {
+    desk.held.splice(0).forEach((release) => release())
+    await Bun.sleep(1)
+  }
+  desk.held.splice(0).forEach((release) => release())
+  expect((await Promise.all(reads)).map((answer) => answer.kind)).toEqual(Array(8).fill('answered'))
+  expect(desk.most()).toBeLessThanOrEqual(6)
+})
+
+test('a request the machine was too busy for is sealed again, never posted twice', async () => {
+  const host = client([paired], online)
+  const desk = busyMachine(host)
+  const connect = () =>
+    createAccountPeerLink({
+      client: host.client,
+      workspaceId: 'workspace',
+      session: desk.session,
+    })
+  // Two windows share this browser's key, and so the machine's limit.
+  const [first, second] = await Promise.all([connect(), connect()])
+  const reads = Array.from({ length: 5 }, (_, index) =>
+    first.send('account:node-1', readTerminal(`t${index}`))
+  )
+  const more = Array.from({ length: 2 }, (_, index) =>
+    second.send('account:node-1', readTerminal(`s${index}`))
+  )
+  while (desk.held.length < 6) await Bun.sleep(1)
+  await Bun.sleep(1)
+  desk.held.splice(0).forEach((release) => release())
+  while (desk.held.length < 1) await Bun.sleep(5)
+  desk.held.splice(0).forEach((release) => release())
+  expect((await Promise.all([...reads, ...more])).map((answer) => answer.kind)).toEqual(
+    Array(7).fill('answered')
+  )
 })
 
 const refuse = async () => {

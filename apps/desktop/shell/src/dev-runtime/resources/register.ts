@@ -239,6 +239,9 @@ async function settledWithin(job: Promise<unknown>, ms: number): Promise<void> {
   clearTimeout(timer)
 }
 
+/** What a person reads in Junk & leftovers where it does not run. */
+const JANITOR_UNAVAILABLE = 'Junk & leftovers works on Mac computers only.'
+
 export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): {
   commands: readonly DevOperation[]
   registeredCommands: number
@@ -253,7 +256,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
   const restartPlans = new ExpiringMap<RestartPlanEntry>(now)
   /** Read-only defaults when no durable store is bound (updates refuse). */
   const defaultPreferences = createMemoryResourcePreferenceStore({ now })
-  /** Stop attempts per component: the second plan for the same component
+  /** Unconfirmed stops per launch: the next plan for the same launch
    * escalates to SIGKILL inside the engine's bounded window (explicit
    * escalation after a graceful window was already tried). */
   const stopAttempts = new Map<string, number>()
@@ -569,7 +572,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
         processRecordId,
         reason,
       })
-      const attempts = stopAttempts.get(launch.componentId) ?? 0
+      const attempts = stopAttempts.get(processRecordId) ?? 0
       const plan: MutationPlan = {
         id: randomId(),
         operation: 'dev.resources.stopCommit',
@@ -602,7 +605,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
         confirmationId: confirmation.value.confirmationId,
         reason,
         // A previous unconfirmed stop means the graceful window already
-        // failed once for this component: the retry escalates explicitly.
+        // failed once for this launch: the retry escalates explicitly.
         escalate: attempts >= 1,
         expiresAt: now() + PLAN_TTL_MS,
       })
@@ -649,14 +652,18 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
       })
       if (!outcome.ok) {
         // A grace window that expired without observed exit counts as an
-        // attempt: the next plan for this component escalates explicitly.
+        // attempt: the next plan for this launch escalates explicitly.
         if (outcome.code === 'stop_unconfirmed') {
-          stopAttempts.set(entry.componentId, (stopAttempts.get(entry.componentId) ?? 0) + 1)
+          stopAttempts.set(
+            entry.processRecordId,
+            (stopAttempts.get(entry.processRecordId) ?? 0) + 1
+          )
         }
         throw mapSupervisionError(outcome)
       }
       stopPlans.delete(entry.plan.id)
-      stopAttempts.set(entry.componentId, (stopAttempts.get(entry.componentId) ?? 0) + 1)
+      // The launch is over: a relaunched server gets its own graceful first stop.
+      stopAttempts.delete(entry.processRecordId)
       const live = new Map(input.supervision.snapshot().components.map((c) => [c.id, c]))
       return toProcessRecord(
         {
@@ -823,10 +830,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     'dev.resources.janitorScan': (command) => {
       const body = devOperationDecoders['dev.resources.janitorScan'].request(command.body)
       if (!input.janitor) {
-        throw devError(
-          'capability_unavailable',
-          'the machine-wide janitor is not available on this runtime node'
-        )
+        throw devError('capability_unavailable', JANITOR_UNAVAILABLE)
       }
       return input.janitor.scan(body.phase as 'all' | 'junk' | 'repositories' | 'stop' | undefined)
     },
@@ -834,10 +838,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     'dev.resources.janitorMeasure': (command) => {
       const body = devOperationDecoders['dev.resources.janitorMeasure'].request(command.body)
       if (!input.janitor) {
-        throw devError(
-          'capability_unavailable',
-          'the machine-wide janitor is not available on this runtime node'
-        )
+        throw devError('capability_unavailable', JANITOR_UNAVAILABLE)
       }
       return input.janitor.measure(body.ids as readonly string[])
     },
@@ -845,10 +846,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     'dev.resources.janitorPlan': (command) => {
       const body = devOperationDecoders['dev.resources.janitorPlan'].request(command.body)
       if (!input.janitor) {
-        throw devError(
-          'capability_unavailable',
-          'the machine-wide janitor is not available on this runtime node'
-        )
+        throw devError('capability_unavailable', JANITOR_UNAVAILABLE)
       }
       return input.janitor.plan({
         itemIds: body.itemIds as readonly string[],
@@ -860,10 +858,7 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     'dev.resources.janitorCommit': (command) => {
       const body = devOperationDecoders['dev.resources.janitorCommit'].request(command.body)
       if (!input.janitor) {
-        throw devError(
-          'capability_unavailable',
-          'the machine-wide janitor is not available on this runtime node'
-        )
+        throw devError('capability_unavailable', JANITOR_UNAVAILABLE)
       }
       if (command.resource === undefined) {
         throw devError('identity_mismatch', 'operation requires a janitor plan resource binding')

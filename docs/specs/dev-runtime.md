@@ -257,13 +257,17 @@ Remote is a location, not a mode. The shared contract is
   exact commit. The observation contains no paths, URLs or credential references.
   It reports OS and architecture, execution provider and native harness
   readiness, active and preparing session counts, and CPU, memory and
-  checkout-volume usage. Unavailable measurements are omitted.
+  checkout-volume usage. An active session has a live terminal or agent run,
+  and a preparing one an agent that is still starting.
+  Unavailable measurements are omitted.
 - The desktop can request a read-only Direct placement plan for up to eight
   explicitly selected machine checkouts. Adea checks the reference fingerprint,
   observation freshness, requested OS, architecture, execution mode, harness
   readiness and capacity before projecting eligible candidates into the
   Control Plane Runtime SDK. It returns ranked choices, score reasons and
-  machine exclusions. Unknown metrics and saturated candidates are excluded.
+  machine exclusions. An observation is as old as the request for it on this
+  computer's clock, since the machines' own clocks may differ. Unknown metrics
+  and saturated candidates are excluded.
   Placement reports when a host is busy, access is missing, or a checkout is
   ineligible or changed. A stale confirmation asks the operator to compare again.
   Manual-only machines enter the candidate list only when explicitly chosen.
@@ -355,7 +359,9 @@ Remote is a location, not a mode. The shared contract is
   `preparing` after 15 s carries `waitingOn: 'docker_sandboxes'` while
   `sbx ls --json` does not answer within 5 s (its daemon down or restarting);
   only then does Dev view say "Waiting for Docker Sandboxes", otherwise it
-  keeps "Preparing sandbox". Dev view reads the session's context from it.
+  keeps "Preparing sandbox". A guest that answers without the session's folder is
+  `failed`; one that does not answer is `unknown`. Dev view reads the session's
+  context from it, again after 5 s while it is `unknown`.
   Until a Sandbox session's own context is read, its Files and Source control
   show loading and its Files bar names nothing: its worktree id names the host
   checkout it was cloned from, which is never listed for it.
@@ -376,10 +382,13 @@ Remote is a location, not a mode. The shared contract is
   listeners remain advisory. Paired inventory reads require full access and the selected session and
   checkout. The inventory response itself carries no forwarding URL.
 - For a Local or Worktree session on a supported host, port inventory observes
-  IPv4 TCP listeners on loopback or wildcard binds and associates a listener
+  TCP listeners that IPv4 loopback reaches (an IPv4 loopback or wildcard bind, or
+  an IPv6 wildcard bind, which also takes IPv4) and associates a listener
   with a terminal whose Herdr Core holder belongs to that session and checkout.
   The process ancestry, user and start identity must agree across the observations.
-  A port reported by multiple processes is left out of this scoped list. These
+  A process that shares the socket of a process above it is a worker of that server,
+  not a second listener.
+  A port that several other processes report is left out of this scoped list. These
   records are advisory. A forwarding provider must recheck ownership at attach,
   and the Ports menu can open a discovered service only with an explicit preview
   lane supplied by its provider.
@@ -396,7 +405,8 @@ Remote is a location, not a mode. The shared contract is
   the guest is running before calling `sbx exec`. If an external stop races
   that call, Docker can start the guest, but a changed socket identity prevents the old selection from
   forwarding. Each connection is peer-owned, uses ordered bounded byte
-  exchanges, and expires after 30 seconds idle. Grant revocation, session
+  exchanges, and expires after 30 seconds idle. An exchange waits a moment for
+  output, except while an upload is under way. Grant revocation, session
   archive or replacement, host detachment and explicit close release the
   connection. If an exchange detects that its lease or session is no longer
   current, the host closes the connection before replying. An uncertain
@@ -406,7 +416,12 @@ Remote is a location, not a mode. The shared contract is
   loopback HTTP endpoint with a unique, unguessable `.localhost` host name.
   The endpoint checks the host and browser origin, forwards HTTP and WebSocket
   traffic through its authenticated byte connections, and closes its browser
-  sockets when the preview closes. An upstream loopback redirect to the same
+  sockets when the preview closes. All previews of one machine share the eight
+  connections it holds open; a request past them waits its turn. A connection
+  carries one HTTP request after another and closes after a second unused, or at
+  once when another request waits. The app keeps
+  four previews; at the limit, the one no page has been connected to for
+  longest (a minute at least) closes. An upstream loopback redirect to the same
   service is translated to the preview origin. Redirects to another local
   service are refused.
 - In a directly paired session, Find dev servers queries the selected checkout.
@@ -420,6 +435,9 @@ Remote is a location, not a mode. The shared contract is
 - Archiving a Sandbox session stops its sandbox and keeps it, whatever the
   session's `hasActivity`: closing one never deletes it, and the archive list
   never clears it. Only Delete on the archive shelf removes the sandbox.
+  A session archived while its sandbox is being made, or while another step runs
+  on it, is stopped and archived once that ends; one restored while its sandbox
+  is still stopping comes back stopped, never archived.
   Archive keeps `refs/sandboxes/<name>/*` in the project too. The
   `sandbox-<name>` remote and its `refs/remotes/sandbox-<name>/*` go while the
   sandbox is stopped: that is `sbx stop`'s own behaviour (device run, sbx
@@ -429,16 +447,22 @@ Remote is a location, not a mode. The shared contract is
 - Delete exports every part of the work the guest's `git status
   --untracked-files=all` names into `<data>/dev-runtime/sandboxes/handoff/<name>/`:
   `commits.patch` (`git format-patch` after the session's start),
-  `changes.diff` (changes to tracked files, binary), `untracked.tar`
+  `branches.bundle` (a git bundle of every guest branch and stash, when another
+  branch, a stash or a merge holds commits the patches leave out),
+  `submodules.tar` (each submodule with work no remote has, and its git folder),
+  `changes.diff` (changes to tracked files, binary), `staged.diff` (the staged
+  version, when a staged file was changed again), `untracked.tar`
   with `untracked.txt` (untracked files that are not ignored, byte for byte;
   read first, and no export step changes the guest's index),
   and the branch under `refs/adea/sandboxes/<name>/*` when the sandbox remote
   answers. A part that cannot be written refuses the delete and keeps the
   sandbox; a fetched branch never stands in for uncommitted or untracked work
-  (#336 Q18). A sandbox already gone has nothing to export. Before the person
+  (#336 Q18). A sandbox already gone has nothing to export. A delete, and the
+  read before it, wait for a stop or another read still running. Before the person
   confirms, Settings › Archived sessions reads `dev.session.get
   { includeWork: true }`: `RuntimeSession.work` counts the guest's uncommitted
-  and untracked files and commits (`unknown` when the guest does not answer),
+  and untracked files and commits (`unknown` when the guest does not answer; none
+  for a folder or worktree source, whose files stay on this computer),
   read with the sandbox started for the read and stopped again, and the
   confirmation names them.
 - A closed Worktree session is always archived, never deleted, whatever its
@@ -448,7 +472,8 @@ Remote is a location, not a mode. The shared contract is
 - A Worktree session's own worktree (an ADEA worktree no other session uses)
   goes through the archive with it: archiving the session archives the
   worktree, unless another live session works there; restoring restores it;
-  Delete saves the worktree's uncommitted tracked changes (`changes.diff`) and
+  Delete saves the worktree's uncommitted tracked changes (`changes.diff`, and
+  `staged.diff` when a file was staged and then changed or deleted again) and
   untracked files (`untracked/` with `untracked.txt`) into
   `<data>/dev-runtime/worktrees/handoff/<worktree id>/`, then removes the
   worktree folder through the cleanup plan with `workSaved` (dirty and
@@ -471,8 +496,9 @@ Remote is a location, not a mode. The shared contract is
   that session's guest. It requires the guest generation, checkout and full file
   identity from a complete read. The guest verifies the original and replacement
   digests, writes into a temporary file in the same directory and renames it after
-  rechecking the destination. File content travels through standard input. The
-  provider holds the session lifecycle guard during the save.
+  rechecking the destination. File content travels through standard input. No
+  lifecycle operation starts during a save, an index change or a port read; the
+  session's state, reads, previews and other saves go on beside them.
 - `dev.sandbox.gitIndex` stages and unstages whole files or commits the staged
   index in the selected Sandbox checkout. The host requires the guest generation,
   checkout, index fingerprint and branch observed by Source Control. The guest
@@ -1639,6 +1665,7 @@ type ForeignProcessRecord = {
     | { kind: 'automation'; label: string } // automation flags or app name
     | { kind: 'adea_terminal' } // below a shell inside an Adea terminal
     | { kind: 'unknown' }
+  adeaTerminal?: true // below a shell inside an Adea terminal, whatever attribution names
   listeningPorts: number[] // loopback/wildcard listeners only, at most 64
   childCount: number
   residentBytes?: string // process tree, decimal string; absent when unknown
@@ -1785,20 +1812,30 @@ ask for confirmation when the second editor is already loaded. Closing
 or switching workspace tabs also preserves dirty editor contents: while an
 editor in the current tab has unsaved changes, opening or switching workspace
 tabs is refused until those changes are saved or discarded. Closing a workspace
-tab checks the editor panes in that tab before removing them. Closing a pane
+tab checks the editor panes in that tab before removing them. Selecting another
+session, or leaving the Dev view, keeps that session's open files and unsaved
+text in the window's memory and puts them back when it is shown again; a save
+then still pins the disk identity the edits were made on. The text comes back
+even when its file was deleted or can no longer be read, and in every pane that
+shows the file. A reload does not keep them. Closing a pane
 records its leaf in a window-local reopen stack; reopening restores that
-pane's layout and binding while the stack exists. This stack is not persisted,
-and reopening after a reload or session change is not promised. Closing or
-reopening a terminal pane only disposes or recreates its local renderer and
-stream attachment. It does not stop, archive, or recreate the native terminal
-or runtime session; a reopened pane may attach to the same selected live
-terminal and replay whatever history the runtime retains. The one exception is
-the last center leaf: when the closed terminal leaf carried the session's
-projected primary terminal — explicitly or as the first unbound leaf — and the
-runtime grants `dev.terminal.manage`, the close revalidates the record and
-issues `dev.terminal.terminate` so the instance is freed instead of left
-running headless. Closing one of several leaves never terminates anything, and
-without the manage grant the close stays renderer-only. The closed last leaf
+pane's place, name and open files while the stack exists. This stack is not
+persisted, and reopening after a reload or session change is not promised.
+Closing a terminal pane ends its own (split) terminal with
+`dev.terminal.manage`, so its reopened pane starts a new default shell; a pane
+of the session's primary terminal, or any pane without that grant, attaches to
+the terminal it had. A pane that takes a new terminal keeps its name and its
+focus. A terminal takes the keyboard as it opens only while its pane is the
+focused one, and a terminal that opens after the person moved to another pane
+splits the pane it was asked from. When the pane with the keyboard
+closes or moves, or another session is shown, the keys go to the focused pane.
+Float and zoom belong to the session on screen, and a zoom ends when another
+pane takes the focus. Closing the last center leaf has its own rule: when the
+closed terminal leaf carried the session's projected primary terminal
+(explicitly or as the first unbound leaf) and the runtime grants
+`dev.terminal.manage`, the close revalidates the record and issues
+`dev.terminal.terminate` so the instance is freed instead of left running
+headless. Without the manage grant the close stays renderer-only. The closed last leaf
 substitutes one terminal placeholder, and the center renders a single
 standardized empty state for every terminal leaf that cannot mount a live pane
 (no scope, no selected project, no worktree binding, or a closed pane); its
@@ -2191,8 +2228,8 @@ shown disabled ("Agent is busy"), and a turn that starts between the plan and th
 commit is refused as busy. The setting "Sleep idle
 agents" (Settings › Agents › Sessions: Off, 15 minutes, 30 minutes, 1 hour,
 4 hours; default Off, stored on the device) bounds it, and Sleep in a session's
-tab or row menu asks for a `manual` sleep. At most four sessions are proposed
-per run poll. `dev.session.sleep` (`dev.session.manage`, `runtime_session`
+tab or row menu asks for a `manual` sleep. At most four sessions are put to
+sleep per pass; one the host refuses does not count. `dev.session.sleep` (`dev.session.manage`, `runtime_session`
 resource) names the exact `expectedGeneration`, `harnessRunId` and
 `expectedRunVersion` it planned on, `reason` (`idle` | `manual`) and, for
 `idle`, `idleAfterMs` (60 000..86 400 000). The host rechecks on its own
@@ -2485,8 +2522,11 @@ Only the mounted desktop Chat host may report its canonical conversation
 session, and the Dev surface may report its currently selected canonical
 session. Conventional workspace/team Chat does not imply a RuntimeSession. The
 shell validates either presentation hint against the current scoped,
-non-archived session projection. Window focus comes from the native window's
-focus/blur events. These signals suppress presentation only: selection and
+non-archived session projection, and keeps one hint per window: the window used
+last answers. Window focus comes from the native window's focus/blur events.
+With the window in front, only the presented session's own notifications are
+left out; every other session still notifies. These signals suppress
+presentation only: selection and
 focus never grant command or input authority, and the notification path leaves
 `authoritySessionId` unset until a separately typed input-owner projection
 exists.
@@ -2507,7 +2547,8 @@ the status is the permissions page's `notifications` row. Windows reports
 `denied` only when the global `ToastEnabled` switch is 0 and `unknown`
 otherwise; Linux is always `unknown`, and the row shows no status. A test on a
 denied app answers `denied` without posting; a missing or throwing API answers
-`unavailable`.
+`unavailable`. Each answer the row reads also mutes or unmutes background
+updates at once.
 
 Chat attaches an existing session by walking the legal paged
 `dev.session.list` body and its opaque cursors; the list body has no
@@ -2865,9 +2906,10 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   and never a checkout row; a `none` binding asks for a repository first.
 - **Leaves** come from `dev.worktree.list`: the `primary` record is the
   checkout leaf (house row, labelled with the `headRef` it actually has checked
-  out, never archived or deleted from here); `managed` and `external` records
+  out: the list re-reads a checkout whose HEAD file moved; never archived or
+  deleted from here); `managed` and `external` records
   are worktree leaves, labelled with their branch and local title. Archived
-  records are omitted. A live session bound to a worktree the list did not
+  and deleted records are omitted. A live session bound to a worktree the list did not
   report keeps a session-derived leaf, so a refused or failed list never hides
   a session. Worktree records carry no timestamps, so list order stands in for
   recency within a project; the checkout leads.
@@ -4334,8 +4376,8 @@ A structured harness on the ACP lane asks the client before it runs a tool
 - Fail closed: a held request is refused to the harness and recorded
   `approval.expired` when its run ends or is stopped, its session moves to
   another generation or is archived, the connection closes (the driver answers
-  cancelled), or nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS` (ten
-  minutes). Held requests live in memory only, so the next start records one an
+  cancelled), the harness takes it back (Claude's `control_cancel_request`), or
+  nobody answers within `HARNESS_APPROVAL_TIMEOUT_MS` (ten minutes). Held requests live in memory only, so the next start records one an
   earlier app process still held as expired when it ends that run. A request the
   event log cannot admit is refused at once.
 
@@ -4885,6 +4927,14 @@ Adea keeps no terminal history of its own, so there are no checkpoint or
 history-delete operations (`dev.terminal.checkpoint` and
 `dev.terminal.historyDelete` were removed from the contract).
 
+Core answers a program's colour questions (OSC 10/11, `CSI ? 996 n`) itself. The
+window reports the terminals' background, foreground and cursor with
+`terminal_appearance_set`; the app gives them to Core as the `display` of every attach
+and in a FACTS frame to open viewers when the theme changes. A new terminal gets an
+unseen viewer until its first pane attaches, so a program that asks as it starts is told
+too. Without them Core answers as a dark terminal. Core has no field for the 16 ANSI
+colours, so OSC 4 gets its built-in palette.
+
 The host emits a canonical heartbeat on each read stream every 15 seconds,
 carrying the latest chunk sequence (the empty-stream anchor is `0`) and only
 while the terminal's generation is current. A read-grant client sends only ACK
@@ -5019,6 +5069,8 @@ trust are Adea's, and anything ssh has to ask while dialing is asked in Adea:
   prompt or a silent accept. Core splits that command on whitespace, so the
   file's path must not contain any; it lives under the data directory, or
   under `~/.adea/ssh` when the data directory path has a space (macOS).
+  The command also sets `RemoteCommand=none` and `RequestTTY=no`, so a host
+  whose config opens tmux on login still runs Core.
 - `dev.machine.add` with `install: true` copies the pinned Core to a machine
   that has none. That changes the other machine, so it is its own flag that
   the person agrees to, never implied; without it a machine with no Core is
@@ -5273,11 +5325,12 @@ own scope, `channel_unauthorized` otherwise).
   operation (`peerOperation`, its `body` and an optional resource `binding`); an operation off the
   list is `unsupported_capability` and is never sent. The reply is the machine's own reply value,
   or its own `DevError`.
-- Direct harness launch and resume, and an inventory refresh that runs probes, wait up to 60
-  seconds for a response. The host extends the response window only after authenticating the
-  operation and checking its grant. Detection-only refreshes and other Direct Dev requests
-  keep the ordinary 10-second deadline. A lost reply remains ambiguous and does not trigger a
-  second launch.
+- Direct harness launch, resume and wake, a new worktree, a commit, a confirmed placement, listing,
+  bundling or fast-forwarding a synced folder, and an inventory refresh that runs probes wait up to
+  60 seconds for a response, also between `adea serve` and the app that answers for it. The host
+  extends the response window only after authenticating the operation and checking its grant.
+  Detection-only refreshes and other Direct Dev requests keep the ordinary 10-second deadline. A
+  lost reply remains ambiguous and does not trigger a second launch.
 - A controller with `full` access can archive, restore or delete a Dev session on its owning
   runtime. The binding names that session and its generation. The owning runtime applies the same
   archive rules as its desktop, checks the current generation before restore or delete, and
@@ -5358,7 +5411,10 @@ own scope, `channel_unauthorized` otherwise).
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
   closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
-  open to one machine; the machine's listener holds eight per address.
+  open to one machine, over a direct pairing or the account relay alike, and leaves one of them for
+  input and other requests while terminal reads wait (`packages/types/src/peer-dev-slots.ts`); the
+  machine's listener holds eight per address. A request the machine refused as one too many ran
+  nothing and is sealed again; its envelope is never posted twice.
 - When a reachable Direct host has no Dev endpoint, the controller reports
   `capability_unavailable` with guidance to enable Dev Runtime or update Adea.
   The pairing remains reachable and the Dev list clears the cached capabilities
@@ -5382,9 +5438,11 @@ own scope, `channel_unauthorized` otherwise).
   The machine keeps one viewer and a 1 MiB window of output per asking machine and terminal
   (`dev-runtime/peer/terminal-pump.ts`); a sequence outside the window, or a new generation, starts
   a new viewer, which repaints the current screen first. A waiting read whose cursor is evicted
-  also gets a fresh repaint, or an empty lost marker if that cursor is evicted again. Reads copy at
+  also gets a fresh repaint, or an empty lost marker if that cursor is evicted again. A device that
+  shows one terminal in two windows keeps the viewer each of them reads. Reads copy at
   most the requested response window. Each machine holds at most eight viewers (32 in all); a
-  viewer nobody read for a minute is detached, and the terminal keeps running. Input goes through
+  viewer nobody read for a minute is detached, and the terminal keeps running. At the limit, the
+  longest unread viewer makes room once nobody has read it for four seconds. Input goes through
   the terminal's input authority and the session's checkpoint check, as local input does. Input
   waiting for a viewer to open is refused if that viewer is detached before it opens.
   While a machine holds viewers, the app checks every second that its grant in serve's store is
@@ -5438,7 +5496,8 @@ own scope, `channel_unauthorized` otherwise).
   (`packages/types/src/peer-dev-answer.ts`, shared by both routes).
 - The Dev sidebar lists each such machine's projects as rows named "{project} on {machine}" with the
   machine's host mark, and their live sessions as leaves; a machine with no project keeps a bare
-  row. An account machine still waiting for its person keeps a bare row named
+  row. While a machine does not answer, its rows stay as it last listed them, and nothing else in the
+  sidebar waits for it. An account machine still waiting for its person keeps a bare row named
   "{machine} · Approve on {machine}". Opening a session shows its terminals in a pane titled "{session} on {machine}". New session
   on such a row starts the session on the machine in the project's main checkout and opens its
   first terminal there. A `view` grant shows the terminals read-only.
@@ -5845,14 +5904,24 @@ it. Kinds: `S` (shell and prompt mode), `A` (prompt), `C` (command line), `D`
 (exit code), `P` (cwd), `G` (git branch), `N` (the Node.js version on PATH,
 sent only when PATH changes). A bare repository reports its branch name only:
 the status, diff and pull request lookups never run with its settings.
+`C` carries at most the first 2000 characters of a command. The hooks run without the person's
+shell options and aliases. bash 4.4 and later tells a command's start from `PS0`, older ones from a
+`DEBUG` trap. Before `D` the wrapper leaves the alternate screen and turns off the mouse, focus,
+theme and synchronized-output modes: a killed program leaves them on, and Core keeps them.
 
 Core repaints only the screen when a viewer attaches, so the host keeps each
 terminal's last `S`, `P`, `G`, `N` (and prompt context) and sends them first on
-every read stream. A wrapped shell reports them at its first prompt, usually
+every read stream, held until Core's repaint and sent right ahead of it, so a pane
+never draws the command input over a full-screen program. A wrapped shell reports them at its first prompt, usually
 before any viewer has attached, so `dev.terminal.create` seeds them: `S` from the
 shell kind and prompt mode it launched, `P` from the worktree root, and `G` from
 the branch the root's `HEAD` names (read from the file; no git process runs). The
 shell's own reports replace the seed.
+
+The host also replays a command still running (`C`). Its end can pass while no pane reads the
+terminal, so on attach the command counts as over when Core reports the shell itself in the
+foreground (more than a second after the start; never for a sandbox pane, whose foreground
+is always `sbx`). A fresh process in a kept terminal starts from the seed again.
 
 In a Jujutsu repository the prompt runs `jj` for the bookmark and change id only
 where the repository stores no settings of its own: jj loads
@@ -6196,7 +6265,8 @@ through one module (`projects/clone-policy.ts`):
 - **Argv.** `git -c protocol.allow=never -c protocol.<scheme>.allow=always
   clone … -- <url> <target>` through the bounded argv-only runner, so git
   itself refuses any other transport and the URL can never be read as an
-  option.
+  option. HTTPS and SSH are allowed together, since the person's own Git
+  config may send one over the other (`url.<base>.insteadOf`).
 - **Nothing prompts.** Every network git child of either mode (and, for a
   managed clone, its later fetches and the `dev.repo.refresh` probe) runs
   with `GIT_TERMINAL_PROMPT=0`, askpass disabled (`GIT_ASKPASS`/`SSH_ASKPASS`
@@ -6271,8 +6341,9 @@ on through worktrees, with no primary checkout.
   record's id, a canonical real directory (never a symlink, `symlink_rejected`)
   owned by the current user with mode `0700`; it carries a regular `HEAD`
   and `config`, real `objects/` and `refs/` directories, no `.git` entry, and
-  `core.bare=true`; and its device/inode equals the record's root identity
-  (`identity_mismatch`). A path outside the managed root, a non-managed name,
+  `core.bare=true`; and it is the directory of the record's root identity: its
+  inode on the same device or, on a disk that came back under another device
+  number, with the same creation time (`identity_mismatch`). A path outside the managed root, a non-managed name,
   or a `..` spelling refuses with `unauthorized_root`/`path_escape`; a
   widened or symlinked root with `dangerous_path`. Every other git record
   must still be a checkout with a `.git` directory (`not_git_repo`).
@@ -6288,7 +6359,10 @@ on through worktrees, with no primary checkout.
 - **Unbind.** `dev.project.unbind` of a remote-only project runs the usual
   refusals (version, live sessions), then refuses with `cleanup_blocked`
   while any of the clone's worktree records is not `cleaned` or git still
-  lists a registered worktree, re-runs the managed proof, and quarantines the
+  lists a registered worktree, re-runs the managed proof, saves the clone as
+  `<data>/dev-runtime/worktrees/handoff/<repoId>.bundle` when it has commits no
+  remote has (a deleted session keeps its branch here; a failed save refuses
+  with `cleanup_blocked`), and quarantines the
   bare clone into the managed root's owner-only trash
   (`managed-repos/.adea-worktree-trash`, identity-proven on both sides of the
   rename). Only after the binding removal is durable is the proven trash
@@ -6419,8 +6493,9 @@ them), so a repository adopted here is immediately a source for
 `dev.worktree.create` and for the GitHub/GitLab providers. The former
 worktree-private `dev-runtime/worktrees/repos.json` is left unread — no
 migration. Records also carry `fetchRemote`, the remote name new worktrees
-fetch their base from (`origin` for adopted repositories); it never appears
-in a DTO. After every proof that persists or re-proves a record (`adopt`,
+fetch their base from (`origin` for adopted repositories, else the first
+configured remote); a proof that no longer finds the recorded remote (it was
+renamed) records the one it read instead. It never appears in a DTO. After every proof that persists or re-proves a record (`adopt`,
 `authorize`, `refresh`, `inspect` with `refresh: true`) the composition
 reconciles the repository's primary checkout worktree record (see "The
 primary checkout record").
@@ -6683,12 +6758,16 @@ share). Any other family refuses `capability_unavailable`.
   (`capability_unavailable` otherwise: the structured lane would run on the
   system sign-in). The home reaches that terminal child, the native-config
   probe and folder trust only; the run and `run.created` record the profile
-  id, never the path. `dev.session.resumeHarness` keeps the prior run's
+  id, never the path. The tool's variables that name another credential
+  (API keys, tokens, a cloud provider; `provider-credential-env.ts`) are left
+  out of that child and probe, also when a shell start-up file sets them; a
+  launch on the system sign-in keeps the person's environment. `dev.session.resumeHarness` keeps the prior run's
   profile. A workspace-bound API key and a profile together refuse
   `invalid_state` (one payer per launch).
 - **Usage limits.** Gemini CLI reports no usage windows ADEA reads, so a
   Gemini profile has no usage row. Each other signed-in profile is read like the system sign-in
-  (its own token, its own session logs; never refreshed by ADEA) and listed as
+  (its own token, its own session logs; never refreshed by ADEA; a log line from before another
+  account replaced the one signed in is not read) and listed as
   its own row with `profileId`, `profileLabel`, `identity`, `accountKey`,
   `basis` (`provider` | `session_log`) and `fetchedAt`. A row whose verified
   key another row already shows carries `sameAccountAs`; Home counts it
@@ -6785,7 +6864,10 @@ and the fingerprint-gated `refreshRepo` pass (whose fingerprint stamps the
 main HEAD) re-inspect the checkout and persist moved facts at `version + 1`;
 the `generation` (the lease/plan fence) does not move. A folder repository
 has no primary record, and neither does a managed bare clone (a remote-only
-project has worktrees only). The record's `projectId` is the repository's first
+project has worktrees only). New session in a folder repository first looks at
+it again (`dev.repo.inspect` with `refresh`): one that became a Git repository
+since it was added gets its record and the session starts, and one that is
+still a plain folder says so. The record's `projectId` is the repository's first
 bound project; `provenance` is `external` (Adea did not create it), so every
 ownership-gated path already fails closed for it.
 
@@ -6859,6 +6941,12 @@ repository with `not_found`.
 7. apply approved `.worktreeinclude` regular files without overwrite;
 8. run approved bootstrap argv steps after fresh identity proof;
 9. mark ready, acquire terminal lease, then permit harness launch.
+
+A post-checkout hook that fails does not fail the create: git runs it after the
+checkout is finished. A checkout that fails takes its new branch with it.
+About a second after a create the host runs one `git status` that may write the
+index: files written in the same second as the index are read again by every
+status until it is refreshed, and the host's own reads take no lock to do so.
 
 `.worktreeinclude` defaults: maximum 1,000 files, 100 MiB total, 16 MiB/file.
 Reject symlinks, devices, sockets, FIFOs, destination collisions, tracked-file
@@ -6953,7 +7041,8 @@ configuration; there is no second configuration owner. Version 1:
   `TMPDIR`, `LANG`, `SHELL`, `USER` plus the approved names). Stop
   (`dev.action.cancel { worktreeId, runId }`) sends the group `SIGTERM`, then
   `SIGKILL` after 5 seconds; when the program exits, anything it left in its
-  group is killed. Non-dev runs stop after their timeout (default 15 minutes)
+  group is killed. Quitting Adea stops them all the same way. Non-dev runs stop
+  after their timeout (default 15 minutes)
   or past 10 MiB of output; dev runs have no default timeout and keep only the
   newest output. `dev.action.runs { worktreeId }` returns the newest 20 runs
   with their state, exit code, failure and the last 64 KiB of output. Runs are
@@ -7040,7 +7129,8 @@ the set are not part of this feature.
   Empty folders the create made are removed; anything else stays. When all of
   that succeeds the record is dropped and the error ends "Nothing was left
   behind."; otherwise the record stays `failed` with what is left, and the
-  error is `rollback_failed`.
+  error is `rollback_failed`. A record still `creating` when the host starts
+  becomes `failed`, so it can be removed.
 - `dev.taskFolder.list` (`dev.worktree.read`, optional `projectId`) returns the
   task folders newest first, each member with its worktree id and generation
   and a live `lifecycle` (`creating`, `ready`, `archived`, `failed`, `removed`,
@@ -7122,22 +7212,36 @@ Default merge-back is squash in a temporary detached worktree. The plan records
 base/head/target expected SHAs and refuses moved refs. Conflict preserves the
 temporary worktree/reference and exact continue/abort instructions. Branch
 deletion uses expected-SHA compare-and-delete and only follows successful
-integration policy.
+integration policy; a branch another worktree is on is kept.
 
 `Archive only` changes navigation metadata and nothing else.
 
 `Complete and clean…` preflight blocks destructive steps for dirty/untracked,
-unpushed, ahead/behind ambiguity, conflicts, active/suspect leases, unknown or
+unpushed, ahead/behind ambiguity, commits on no branch, submodules (or repositories
+committed as a plain folder) with changes or commits no remote has, conflicts, changed files
+marked skip-worktree or assume-unchanged, a worktree locked in git, active/suspect leases, unknown or
 external active processes/ports, nested worktrees, dangerous/root/home/repo
 paths, symlink/non-directory trash root, unproven gitdir/provenance, protected
 or default branch, commits a detached HEAD holds and no branch, remote or tag
 does (saving the worktree's files first never waives these), external ownership,
-or changed plan facts. Untracked files and
-submodule changes count whatever the git settings hide from `git status`, and a
-status git cannot read blocks as uncommitted work does. A plan may list
+or changed plan facts. Without an upstream, commits count as unpushed when no
+remote ref and no other branch has them, so a worktree nobody committed in can
+go. The lease a new worktree starts with lasts one minute; what runs in it after
+that is asked for by itself. Untracked files and submodule changes count whatever
+the git settings hide from `git status`, and a status git cannot read blocks as
+uncommitted work does. A plan may list
 Adea-owned resources for explicit stop before deletion. Each selected resource
 must pass launch/start/generation proof, stop, and post-exit reconciliation;
 cleanup remains blocked if any selected resource cannot be proven stopped.
+`dev.worktree.cleanupPlan` and `cleanupCommit`, and a task folder's removal, also
+refuse while a terminal, an agent or a project action still runs in the worktree.
+Closing a Worktree session stops the project actions left in the worktree archived
+with it, and removing a project stops those left in its checkouts.
+
+A worktree whose folder was already deleted by hand has nothing to quarantine:
+its registration is dropped and the record is cleaned. While the folder that
+held it is missing too (a drive that is not mounted), outside the home folder,
+the plan is refused and the worktree is kept.
 
 Managed deletion:
 
@@ -7145,7 +7249,8 @@ Managed deletion:
    generation immediately before rename;
 2. rename atomically to a sibling owner-only Adea trash root;
 3. revalidate moved identity/provenance immediately after rename;
-4. update git registration; on failure restore or quarantine, never delete;
+4. unregister this worktree only (never `git worktree prune`, which forgets every
+   worktree whose folder is away); on failure restore or quarantine, never delete;
 5. revalidate before deferred deletion;
 6. delete only the proven trash identity;
 7. persist continuation if a sweep page is capped, until all proven entries are
@@ -7454,14 +7559,25 @@ permissions, atomic rename where supported, and directory fsync. Revalidate
 before replacement. On mismatch return current identity/digest and no write;
 the UI offers Reload or an explicit Overwrite.
 
+An editor runs one save of a file at a time, across every pane that shows it. A pane that opens on
+another pane's unsaved edits also takes the identity those edits were made on. Overwrite of a file
+that was deleted creates it again, with its folder when that is gone too. Reload reads the file before it drops anything, so a file that
+cannot be read keeps its edits, and undo brings discarded edits back. An open file with no unsaved
+edits follows `git.statusInvalidated` for its folder and shows the new text in place; one with
+unsaved edits is left alone, and its next save reports the conflict. The change marks follow a stage
+or a commit too, in the app or in a terminal.
+
 Preserve BOM, supported encoding, per-line mixed EOL, final newline, and
 permissions. Invalid UTF-8, unsupported UTF-16/other encodings, binary, and
 special files are read-only/refused with explanation; never silently normalize.
 
 Search uses supervised `rg` with fixed argv flags and authorized cwd. Query is a
 single argv value, not shell text. Defaults: 10,000 matches, 50 MiB scanned
-result budget, 1 MiB emitted result bytes, 30 seconds, 1,000 files with matches;
-return partial/budget reason. Cancellation terminates only the owned `rg`
+result budget, 1 MiB emitted result bytes (paths and previews as the reply carries
+them, not ripgrep's raw lines), 30 seconds, 1,000 files with matches;
+return partial/budget reason. Dotfiles are searched, `.git` is not. A pattern ripgrep
+cannot read, or a search that timed out with nothing found, is an error rather than an
+empty page. Match columns and ranges count characters, not bytes. Cancellation terminates only the owned `rg`
 process; it is not exposed to callers, and that is deliberate. A search read is
 a bounded page — the caps above, plus the caller's own `limit` and cursor — so
 the run a client would want to cancel is already bounded by the budget that
@@ -7502,7 +7618,7 @@ facts, no content) through an owner-only same-directory temp file, fsync,
 atomic rename, reviewed-permission preservation, and directory fsync; explicit
 `lf`/`crlf` policies never move a BOM. The worktree root itself is spelled `.`
 in `WorkspacePath.relativePath` (the only permitted `.` segment); renames and
-copies use hardlink-based fail-if-exists so a lost race is `path_collision`
+copies of files use hardlink-based fail-if-exists so a lost race is `path_collision`
 that names the destination, never an overwrite. Search probes `rg` per call and
 reports `capability_unavailable` with install guidance when absent; matches,
 files with matches, emitted bytes, and the 30-second budget each terminate only
@@ -7581,7 +7697,8 @@ Quick-open (#399 residue) is a keyboard-first files-pane affordance:
 Ctrl/Cmd+P (or the toolbar action) opens a pane-local picker over the file
 paths already loaded into the tree, ranked by a pure fuzzy model — in-order
 subsequence matches score consecutive runs, path/word boundaries, and
-filename-part hits highest; ties break by shorter path; results are bounded
+filename-part hits highest, and text typed as it stands in the path counts as one
+run, so a full file name comes first; ties break by shorter path; results are bounded
 (20). Selecting a result opens the file through the same identity-pinned
 `onOpenFile` path as tree selection; nothing in the picker grants authority.
 V1 ranks only loaded paths by design — a prebuilt index over the whole
@@ -7622,7 +7739,9 @@ reported as `.`; untracked entries carry `?`); the compare-and-swap commit
 fingerprint is the sha256 of `git ls-files --stage -z`, and a mismatch is
 `stale_version` with no side effect. History and diffs use NUL-delimited
 machine formats with cursor paging; `diff-tree --root` serves commit diffs;
-diff lines carry a renderer budget and truncate explicitly. Checkpoints are
+diff lines carry a renderer budget and truncate explicitly. A `worktree` diff of
+one untracked file is all added lines (`diff --no-index /dev/null`); its only
+hunk is the file, so the pane's Stage hunk stages the file. Checkpoints are
 commits built through a temporary index (`read-tree`/`add -A`/`write-tree`
 under `GIT_INDEX_FILE`), published as
 `refs/adea/checkpoints/<worktreeId>/<checkpointId>` — the branch and the real
@@ -7631,8 +7750,10 @@ kept every snapshot it ever took; `dev.git.checkpointPrune` is the explicit
 bound — it keeps the newest `keep` refs for one worktree, deletes the rest,
 and reports both lists by checkpoint id, touching nothing but those refs. Restore and discard are plan/commit pairs whose
 envelope resource is validated against the plan's bound worktree and
-generation before digest evaluation; discard refuses untracked paths as plan
-blockers (explicit deletion stays out of the plan), and restore sources only
+generation before digest evaluation; discard restores the worktree from the
+index, so staged changes stay staged, and refuses untracked and intent-to-add
+paths, and a path whose place an untracked file or folder took, as plan
+blockers (explicit deletion stays out of the plan); restore sources only
 the checkpoint ref, never moving HEAD. Fetch reports `for-each-ref` before and
 after maps for the named remote and fails `remote_unavailable` with
 credential-redacted errors.
@@ -7663,8 +7784,10 @@ Concurrent `dev.git.status` reads of one worktree share the git run already in
 flight; nothing is kept once a run completes, and a movement the watcher reports,
 or a tree-moving mutation, stops later reads from joining a run that began before
 it. One bounded watcher per ready
-worktree root watches the worktree recursively through a deprecation-safe
-handle factory: a platform that cannot watch, or a handle that errors
+worktree root watches the worktree recursively (and, for a linked worktree or a
+submodule, the git folder its `.git` file names, since a stage or commit there
+touches nothing under the root; its entries count as `.git/` ones) through a
+deprecation-safe handle factory: a platform that cannot watch, or a handle that errors
 mid-stream, degrades exactly once to a stat-fingerprint lane
 (root/`.git/HEAD`/`.git/index` facts, no subprocess, no traversal) checked no
 faster than the watcher/status floor (60 seconds) and only demand-driven from
@@ -7758,8 +7881,10 @@ re-resolving. When a session's worktree is named, the context resolves to that
 worktree only: a worktree that is missing, archived or not `ready` yet leaves
 the pane in its not-ready state and re-checks on a capped backoff — it never
 falls back to another ready worktree, because every later stage, commit,
-create or delete would land there. Only a pane with no selected worktree takes
-the first ready one. The desktop's `dev.worktree.list` reports a record that is
+create or delete would land there. A selected project with no session and no
+checkout known (a folder that is no Git repository) shows none for the same
+reason. Only a pane with no session, project or worktree selected takes the
+first ready one. The desktop's `dev.worktree.list` reports a record that is
 still `ready` but whose root folder no longer exists on disk as
 `recovery_required` (the stored record is unchanged), so no pane binds to a
 deleted root. Resolution pages `dev.worktree.list` (bounded) and checks
@@ -7956,7 +8081,12 @@ producer) and `packages/dev-view/tests/source-control-attribution.test.tsx`
 The command-proof canonical JSON encodes a `Uint8Array` body field (the
 registry DSL `Uint8Array<=N`) deterministically as the tagged lowercase-hex
 string `u8:<hex>`, so byte-carrying commands (`dev.files.write`,
-`dev.files.create`) proof byte-identically on both sides of the channel.
+`dev.files.create`) proof byte-identically on both sides of the channel. On the
+JSON wire the page's bridge sends that field as
+`{ "type": "Uint8Array", "base64url": "…" }`; the channel authority turns it back
+into bytes before it decodes the frame. The encoded bytes count against the
+256 KiB control body, so the editor saves files over 180 KiB through
+`dev.files.writeStream`.
 
 ## Harness registry and launch
 
@@ -8461,6 +8591,10 @@ names no workspace and another workspace's entries are never read:
   blind retry. With no initial prompt the preamble is delivered alone. With
   injection switched off for the workspace, or no active entries, nothing
   extra is sent and a launch without an initial prompt delivers nothing.
+- **New conversations only.** A launch that reopens a conversation
+  (`resumeFromHarnessRunId`: wake, Resume, Start again, Continue in CLI) sends no
+  preamble: the conversation got the notes when it began, and sending them again
+  would start a turn nobody asked for.
 - **Provenance.** The delivery's `turn.user_input` (or `capability.degraded`)
   payload adds `memoryEntries` and `memoryBytes` — counts only. Neither entry
   text enters an event, a log, or the run record. Only the separately supplied original user prompt can become the bounded transcript projection below.
@@ -9019,6 +9153,12 @@ screencast stream sends `{kind: "opening"}` and then `{kind: "opened"}` control
 messages, and the pane keeps showing "Opening the page…" rather than a blank
 page. Nothing in this changes the lane's generation.
 
+A Chrome process that exits on its own, or a page whose renderer crashes, puts
+the lane to rest the same way at once: the view closes, a `browser-gone` crash
+diagnostic is written, the lane's streams close `incompatible` (the pane offers
+Reconnect), and the next attach or engine call starts Chrome again on the page
+it showed.
+
 Navigation permits `http`/`https` only. Resolve and revalidate DNS/IP before
 connection and after redirects; block cloud metadata, loopback privileged
 routes, Unix sockets, private/LAN ranges unless the selected target is a proven
@@ -9038,11 +9178,28 @@ when it lands. An engine-reported final URL is
 never trusted: the provider verifies it against its own admitted-hop ledger
 and reports the last admitted URL; an engine that lands elsewhere or bypasses
 the gate fails closed (lane crashed, typed `ssrf_blocked`).
+
+A new navigation of a lane takes over from one still running: the older one stops
+loading and ends `navigation_blocked`, and the newer one starts once it has
+settled. Only the page a resting lane opens again never takes over. An address
+that opens no page (a download, an empty answer) ends `navigation_blocked` and
+leaves the lane on the page it shows.
 Downloads/uploads, clipboard, camera, microphone, geolocation, notifications,
 popups, and certificate exceptions are lane-specific and default denied. A
 lane's Chrome refuses every download, and a toast says so when the lane's page
 started it. A window a page opens is never shown, so a sign-in in one works only
 if it finishes without the person's input.
+
+A page's own dialogs are answered at once, because a headless Chrome shows none
+and an open one stops the page: an `alert` and a `beforeunload` are accepted, a
+`confirm` or `prompt` is answered Cancel. Each but `beforeunload` adds a console
+row with its text.
+
+A lane shows one page, so a page never gets a second window. A window opened by a
+person's click or key (a `target=_blank` link, `window.open`) opens its http or
+https address in the lane instead, through the page's navigation gate. Any other
+is refused with a policy diagnostic. The window itself, and a tab a middle or Ctrl
+click opens, is held before its first request and closed.
 
 The browser pane sends URL entry, port-preview selection, and reload through
 `dev.browser.navigate`, binding the request to the selected lane and its current
@@ -9101,12 +9258,15 @@ for `element`, the element's description.
   a scrubbed clone: script, noscript and template contents emptied, event handler
   attributes dropped, secret-named attributes and form field values replaced by
   `[redacted]`. No cookie, storage value or request header is read.
-- The reply's address is the last one the navigation gate admitted when there is one.
+- The reply's address, and the one a screenshot is filed under, is the page the browser
+  shows, which a link may have changed since the last navigation asked for. A page that is
+  not http or https keeps the last one the navigation gate admitted.
 
 The browser pane offers it as Send to chat: a screenshot of the visible area or the full
 page, the picked element (its cropped image plus a Markdown context file), and submitted
 annotations (one image per view with numbered marks drawn in, plus a notes file with each
-mark's place in CSS px and its note; several annotations go as one message). The pane
+mark's place in CSS px and its note; several annotations go as one message, and marks on
+more than three views stay in the batch for the next one). The pane
 again redacts the address (user info, credential-named query values, a fragment with
 parameters) and the element HTML (the same scrubbing, plus credential query values in URL
 attributes and long inline data) before anything leaves it. Delivery uses the
@@ -9129,7 +9289,9 @@ search and checkboxes, takes a typed domain too, and plans exactly the checked
 domains (at most 128); a plan reads only the source rows under those families,
 so a large profile is not refused for cookies the plan would skip. Maximum
 10,000 cookies and 16 MiB serialized input. Preserve partition/SameSite
-semantics. Cookie values never enter events/logs. Reset cannot affect the
+semantics. A lane whose browser runs takes the cookies through that browser
+(CDP), so the page has them at its next request; one whose browser does not run
+gets them in its profile's cookie file. Cookie values never enter events/logs. Reset cannot affect the
 user's normal browser profile.
 
 Sources per platform:
@@ -9333,8 +9495,14 @@ from the agent's own worlds are taken. A page's file input is
 intercepted (`Page.setInterceptFileChooserDialog`): within 10 s of a press or
 key in the pane, the shell's open dialog is shown and the chosen paths are set
 with `DOM.setFileInputFiles`; a chooser the page opens on its own gets nothing.
+A drag the page starts is intercepted too (`Input.setInterceptDrags`): it follows
+the pointer with `Input.dispatchDragEvent`, drops where the button is let go, and
+Escape gives it up.
 Copy and cut read the page selection in the agent world and send it to the
-pane's clipboard; paste sends the text as `Input.insertText`. Keys reach the
+pane's clipboard, a long one in several control messages (`more: true` on all but
+the last, 1 MiB of text at most); paste sends the text as `Input.insertText`, a long one in
+parts of at most 3,000 bytes and 480,000 bytes in all, past which the pane says only
+the start was pasted. Keys reach the
 page only while its canvas is focused; app shortcuts stay with ADEA, and on
 macOS editing shortcuts carry their editing commands, which headless Chrome
 does not map itself.
@@ -9673,7 +9841,8 @@ auth is the user's `gh` CLI context, and Adea stores no GitHub token.
   `defaultBranchHead` (the default branch's head SHA and check rollup), read
   best effort so a failed decoration never fails the repository read. `checks` takes
   an optional `sha` so each commit's runs can be read, and a check run carries
-  its own output `title`. `checkLog` returns the sanitized last 512 KiB of a
+  its own output `title`. A commit's statuses (the older API some CI services
+  report through) are listed with its check runs, as the rollup counts them. `checkLog` returns the sanitized last 512 KiB of a
   GitHub Actions job log (terminal escapes and control characters stripped,
   `truncated` set); any other check is `not_found`.
 - **Transport.** GraphQL documents and every request body that carries user
@@ -9737,16 +9906,19 @@ provider's rules, with these differences:
   and the diff's start sha is `baseSha`. The head pipeline's jobs are the checks
   (`stage / name`); an `allow_failure` job that failed is `neutral`, manual
   and skipped jobs are `skipped`. Discussions anchored to a diff position
-  are threads (their id is the discussion id); other notes are comments;
+  are threads (their id is the discussion id), `outdated` when GitLab left the
+  position on an earlier head; other notes are comments;
   system notes for approval, merge, close, reopen, draft and ready, review
   requests, target changes and force pushes become review or lifecycle
   events, and other system notes are dropped. Job logs drop GitLab's
   section markers with the terminal escapes.
 - **Checks.** `checks` without a `sha`, or with the merge request's own
   head, reads the head pipeline; an older `sha` reads that commit's latest
-  pipeline.
+  pipeline. Only a job's latest attempt counts, here and in the rollup.
 - **Writes.** Reviews post inline comments as positioned discussions
-  against the head's diff refs, then the summary note, then the approval
+  against the head's diff refs (an unchanged line carries its old and new
+  number, a renamed file both paths, read from the merge request's diffs, and a retry
+  after a failure halfway posts only the missing parts), then the summary note, then the approval
   bound to `expectedHeadSha`. Merge binds the planned head through GitLab's
   `sha` guard and removes the source branch on request (never a fork's).
   Auto-merge is merge-when-pipeline-succeeds, also bound to the head.
@@ -9809,22 +9981,26 @@ holds no provider state of its own beyond these rules:
 - **Inbox grouping.** Every open pull request lands in exactly one group, in
   order: draft; the viewer is a requested reviewer without a review on the
   head; ready (approvals met, checks passing or absent, not behind, no
-  conflicts); blocked (failing checks, requested changes, behind, or
-  conflicts); waiting. The rules are pure functions with unit tests.
+  conflicts, not held by GitLab for a requirement no row shows, such as open
+  threads); blocked (failing checks, requested changes, behind, conflicts, or
+  so held); waiting. The rules are pure functions with unit tests.
 - **Merge dock.** Merge is offered only when every row is green and is
   confirmed first; otherwise merge-when-ready is offered when the repository
   allows auto-merge; conflicts, requested changes, failing checks, and
-  drafts disable it with the reason shown.
+  drafts disable it with the reason shown. A merge request GitLab still
+  holds is never offered as ready to merge now.
 - **No agent hand-off.** The app never sends pull request, review, or check
   text to an agent session; it offers Open session, which selects the
   session in the Dev view.
 - **Local state.** Browser storage, scoped to the runtime scope, holds the
   selected project, the details panel per tab, the merge method, the diff
-  layout, the delete-branch choice, viewed files per head, and pending review
-  comments until Submit review. Every read decodes strictly and falls back to
-  defaults.
+  layout, the delete-branch choice, viewed files per head, pending review
+  comments until Submit review, and a comment or reply being typed until it is
+  sent. Every read decodes strictly and falls back to defaults.
 - **Sync.** Every 60 seconds and on window focus; a mutation re-reads the
-  pull request and folds it back into the inbox.
+  pull request and folds it back into the inbox. The sync reads lists only: an
+  open pull request is re-read when its list row tells something newer
+  or leaves the list.
 
 ## Process, port, metrics, and usage
 
@@ -9993,15 +10169,20 @@ Inventory (one bounded pull per snapshot read):
   `ps -axww -o pid=,args=` listing supplies command lines for attribution and
   the redacted preview.
 - `lsof -nP -iTCP -sTCP:LISTEN -F pcn` lists listeners, filtered to loopback or
-  wildcard binds inside `portRange`. On Linux, when `lsof` is unavailable,
-  listener discovery falls back to `/proc/net/tcp`, `/proc/net/tcp6`, and
-  `/proc/<pid>/fd` with the same loopback/wildcard filter. It runs at most once
+  wildcard binds inside `portRange`. On Linux, `/proc/net/tcp`, `/proc/net/tcp6`,
+  `/proc/<pid>/fd` and `/proc/<pid>/cwd` answer with the same loopback/wildcard
+  filter for every process when `lsof` is unavailable, and otherwise for the
+  processes it leaves out: `lsof` 4.95 (Ubuntu 24.04, Debian 12) skips a process
+  whose kernel name holds an unpaired parenthesis, which every Next.js server's
+  does (`next-server (v1`). The listener scan runs at most once
   per visible sample interval and never faster than every 2 seconds. `lsof`
   exiting 1 with no output is an empty answer; any other failure leaves
   `listeningPorts` absent for that pull. One `lsof -a -d cwd -nP -F pn -p <pids>`
   call reads the working directory of rows not seen before; it is cached per row.
 - The Adea tree is the shell, its descendants, and every proven launch with
-  its descendants. Inside it, a process below an interactive shell (`zsh`,
+  its descendants. The Herdr Core processes above a live Adea terminal and
+  everything below them belong to it too, wherever they hang: Core outlives the
+  app, so after a restart its parent is PID 1. Inside it, a process below an interactive shell (`zsh`,
   `bash`, `fish`, …) was started by the user in an Adea terminal and is
   listed with `adea_terminal` attribution, because no launch record proves
   it. Everything else in the Adea tree (helpers, sidecars, the shells
@@ -10023,6 +10204,9 @@ Inventory (one bounded pull per snapshot read):
     matchers are fixed executables shipped with Adea; the preference only
     selects which are on.
   - `adea_terminal` as above, otherwise `unknown`.
+- `adeaTerminal` marks every row below a shell in an Adea terminal, also one
+  attributed to a harness or automation. Adea's memory already holds it, so the
+  sheet counts it as Adea's, not as a dev tool elsewhere.
 - `worktreeId` is the registered worktree whose root contains the working
   directory (longest root wins).
 - Metrics follow the existing rules: CPU is a monotonic delta over the tree,
@@ -10042,8 +10226,9 @@ Inventory (one bounded pull per snapshot read):
   `adeaResidentBytes`, never its launcher ancestors.
 - Each process is measured by its physical footprint on macOS
   (`proc_pid_rusage`, `ri_phys_footprint`: what Activity Monitor's Memory
-  column shows) and by its resident bytes where the footprint cannot be read
-  (another user's process, another platform). RSS counts every shared page
+  column shows), by its anonymous and shared-memory pages on Linux (`RssAnon` and
+  `RssShmem` in `/proc/<pid>/status`), and by its resident bytes where neither can
+  be read (another user's process, another platform). RSS counts every shared page
   once per process, and every Chromium helper and every Bun process maps the
   same framework, so a sum of RSS over the tree read well above what it holds.
   `adeaMemoryMeasure` says which measure the total used. Foreign rows use the
@@ -10201,7 +10386,9 @@ and `~/Library/Logs` entries, stale entries in the shared temp root, and the
 Trash itself. The janitor is an additional section of the resources sheet (the
 "Junk & leftovers" tab) beside the adea-created resource tracking, which stays
 as-is; the janitor never touches a registered worktree, a proven launch, or any
-retained data.
+retained data. A checkout or project folder registered in any workspace on this
+device, and every folder that holds one, is never an item of any section, and
+each commit checks that again (a session may have started there since the scan).
 
 Safety contract (non-negotiable, enforced by the provider design):
 
@@ -10219,9 +10406,11 @@ Safety contract (non-negotiable, enforced by the provider design):
   overwriting, and a cross-volume rename fails the item instead of deleting).
   Only entries discovered inside the Trash offer `trash_empty` (the OS already
   classified them deleted). Git worktrees dispose two ways: a provably stale
-  admin entry (`git worktree list` `prunable` reason, directory still gone at
-  commit time) offers `prune` (fixed-argv `git worktree prune` scoped to the
-  reporting repository), and a healthy unregistered worktree — any worktree the
+  admin entry (`git worktree list` `prunable` reason, directory proven gone at
+  commit time by listing the nearest folder above it, since Git calls a folder it
+  may not open gone too) offers `prune` (fixed-argv `git worktree remove -- <path>` in the
+  reporting repository, which drops that one registration and never its stale
+  siblings), and a healthy unregistered worktree — any worktree the
   user created outside Adea included — offers `trash` like the junk roots. A
   linked worktree is locked in Git before the rename; if protection fails,
   nothing moves. Its index, HEAD and reflog live in the main repository's
@@ -10251,7 +10440,13 @@ Safety contract (non-negotiable, enforced by the provider design):
   (each offered as one item), plus the worktrees of every repository the
   search reaches; only these discovered paths can ever be disposed, and paths
   never leave the host (home-abbreviated labels only). Adea's own quarantine
-  trash (`.adea-worktree-trash`) is excluded. Each section list is bounded;
+  trash (`.adea-worktree-trash`) is excluded. A folder that is another disk's
+  mount point is never an item. A shared temp entry is an item only when a
+  bounded walk proves it left over: nothing inside changed or arrived (was
+  unpacked, copied or moved in) within the last day,
+  and it holds no socket or pipe, no mounted disk and no Git checkout. An entry
+  the walk cannot finish is left out and reported as truncated, and the commit
+  repeats the proof (`used since the scan`). Each section list is bounded;
   a full list reports `discovery.truncated` rather than dropping items
   silently.
 - Sizes and modified times are computed asynchronously with bounded budgets
@@ -10681,7 +10876,8 @@ claims that lost seed metadata retain all their workspaces and gain a new person
 Home at next bootstrap. First sign-in preserves the guest root. A guest claim
 into an account with its own root retains the account's personal identity and
 keeps the incoming guest workspace as an additional workspace, without dropping
-content. Owner locking, a partial unique index and an active-root check enforce
+content: the guest's private conversations, group and project membership,
+mentions and read marks move to the account. Owner locking, a partial unique index and an active-root check enforce
 a single persistent personal identity. Personal-root deletion/archive is refused
 in database helpers and API routes, including retries; the UI hides destruction
 even if a stale capability says it is allowed, and fresh native deletion proof is
@@ -11403,7 +11599,7 @@ never truncates silently or allocates an unbounded fallback.
 | files                  | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL                             |
 | editor/diff            | reduced tokenization after 10,000 lines or 5 MiB; 10,000 hunks/20 MiB rendered diff before metadata fallback                                                                                                                                                                                               |
 | search                 | 10,000 matches; 1,000 matched files; 50 MiB scan-result budget; 1 MiB emitted; 30 seconds                                                                                                                                                                                                                  |
-| git child              | 60 seconds and 10 MiB output unless an operation-specific lower limit applies; a timed-out, cancelled, or over-budget child gets `SIGTERM`, then `SIGKILL` after 1 s, and is reaped (5 s grace) before the run rejects                                                                                     |
+| git child              | 60 seconds and 10 MiB output unless an operation-specific lower limit applies (a whole status or index listing: 128 MiB); a timed-out, cancelled, or over-budget child gets `SIGTERM`, then `SIGKILL` after 1 s, and is reaped (5 s grace) before the run rejects                                          |
 | harness discovery      | 1 MiB input; 1,000 models/commands; 64 KiB/record; 10 seconds                                                                                                                                                                                                                                              |
 | workspace memory       | entry 2,000 characters; 200 entries and 20 pending proposals per workspace; launch preamble 16 KiB of whole entries, overflow reported as `memory_truncated`                                                                                                                                               |
 | cookie import          | 10,000 cookies; 16 MiB serialized; atomic transaction                                                                                                                                                                                                                                                      |
@@ -13118,7 +13314,8 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   checkout. On a session's first prompt the host creates a GitButler branch (`but branch new`,
   `adea/<slug of the session title or first prompt>`) and prefixes the prompt once with a rule:
   stay on that branch; never run `git commit`, `checkout`, `switch`, `merge`, `rebase`, `stash` or
-  `worktree`. GitButler 0.23.2 no longer ships the `but claude pre-tool`/`post-tool`/`stop` hooks,
+  `worktree`. The branch is kept in `<data>/gitbutler/sessions.json`, so a session resumed after a
+  restart stays on it while GitButler still has it. GitButler 0.23.2 no longer ships the `but claude pre-tool`/`post-tool`/`stop` hooks,
   so Adea does their job from the structured updates it already reads for every harness (Claude's
   stream driver and ACP drivers alike): tool-call file locations are claimed by the session that
   made them, and on `prompt_response` the session's claimed files that are still uncommitted are
@@ -13126,7 +13323,9 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   had changes when the turn started commits only the turn's own hunks (its text at turn start against
   its text at turn end, replayed on `HEAD`; `gitbutler/agent-hunks.ts`): the file is written that way
   for the commit and put back, so the person's lines stay uncommitted. A hunk over lines the person
-  also changed, a file `HEAD` lacks, or a link leaves the file uncommitted. Files a turn changed
+  also changed, a file `HEAD` lacks, a link, or a text that cannot be compared (over 1 MiB, binary, past the
+  first 256 changed files) leaves the file uncommitted, as does a file `but` refuses because it
+  builds on another branch's lines; the rest of the turn is committed. Files a turn changed
   without a tool location are assigned only when no other session in that checkout was mid-turn
   and no other session claimed them. `but` mutations are serialized per checkout. In this mode
   `dev.git.commit`, `dev.worktree.create` and `dev.worktree.mergeCommit` refuse `invalid_state`:

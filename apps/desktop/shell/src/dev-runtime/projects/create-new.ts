@@ -16,7 +16,7 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 
 import { DevAuthorityError } from '../authority'
-import { runGit } from '../worktrees/git-run'
+import { GitChildKilledError, runGit } from '../worktrees/git-run'
 
 /** Where "New project" folders live unless the composition says otherwise. */
 function defaultNewProjectsRoot(homeDirectory = homedir()): string {
@@ -162,8 +162,15 @@ async function scaffoldRepository(cwd: string, name: string, git: GitRunner) {
     { cwd, timeoutMs: 10_000 }
   )
   if (add.exitCode !== 0) throw new Error(add.stderr.trim() || 'git add failed')
-  const commit = await git(['commit', '--message', 'Initial commit'], { cwd, timeoutMs: 30_000 })
-  return commit.exitCode === 0 ? undefined : describeCommitFailure(commit.stderr)
+  try {
+    const commit = await git(['commit', '--message', 'Initial commit'], { cwd, timeoutMs: 30_000 })
+    return commit.exitCode === 0 ? undefined : describeCommitFailure(commit.stderr)
+  } catch (cause) {
+    // Signing may wait for a passphrase longer than this does. The repository is there all the same.
+    if (cause instanceof GitChildKilledError)
+      return 'Git took too long, for example to sign it. Commit the files yourself.'
+    throw cause
+  }
 }
 
 export type NewProjectFolder = Readonly<{

@@ -1,11 +1,20 @@
 // Durable cleanup journal: every cleanup transition is journaled before its
 // side effect, and a restart replays the journal to resume idempotently or
 // quarantine. Each append is fsynced before the caller proceeds, so a crash
-// can only land between entries — never inside one.
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
+// lands between entries or tears the one being written, which then never happened.
+import {
+  closeSync,
+  fstatSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 
+import { writeFullySync } from '../../durable-file'
 import { nowIso } from '../authority'
 
 type JournalStepState = 'started' | 'completed' | 'rolled_back'
@@ -33,14 +42,22 @@ export function createCleanupJournal(options: { file: string }) {
 
   function append(entry: Omit<JournalEntry, 'at'>): JournalEntry {
     const full: JournalEntry = { ...entry, at: nowIso() }
-    const handle = openSync(file, 'a', 0o600)
+    const handle = openSync(file, 'a+', 0o600)
     try {
-      writeSync(handle, `${JSON.stringify(full)}\n`)
+      // A torn entry has no line end: this one starts its own line, or both would be unreadable.
+      const start = endsMidLine(handle) ? '\n' : ''
+      writeFullySync(handle, Buffer.from(`${start}${JSON.stringify(full)}\n`))
       fsyncSync(handle)
     } finally {
       closeSync(handle)
     }
     return full
+  }
+
+  function endsMidLine(handle: number): boolean {
+    const { size } = fstatSync(handle)
+    const last = Buffer.alloc(1)
+    return size > 0 && readSync(handle, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a
   }
 
   function replay(): JournalEntry[] {

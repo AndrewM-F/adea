@@ -1,6 +1,6 @@
 import { isWorkspaceAccent, type WorkspaceSummary, type WorkspaceUpdate } from '@adea-ai/types'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/composites/icon-picker'
@@ -8,11 +8,11 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 /** The color the picker starts on before a custom accent is chosen. */
 const EXAMPLE_ACCENT_DIGITS = '7c3aed'
 
-type SaveState = 'idle' | 'saving' | 'saved' | 'conflict' | 'error'
+type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
 
 /**
  * The workspace's own identity: name, mark, accent and Virtual world. Each
@@ -20,11 +20,24 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'conflict' | 'error'
  * reported rather than overwritten, and the host's refetch brings the latest.
  */
 export function WorkspaceIdentitySettings(props: {
-  onUpdate?: (update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>) => Promise<void>
+  /** Saves a change to `workspaceId`, which may no longer be the workspace the app shows. */
+  onUpdate?: (
+    update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>,
+    workspaceId: string
+  ) => Promise<void>
   workspace: WorkspaceSummary
 }) {
-  // Follows the stored name; typing edits it until the host's refetch brings the next one.
-  const [name, setName] = createSignal(() => props.workspace.name)
+  // What was typed and is not the stored name yet; a refresh of the workspace never replaces it.
+  const [draft, setDraft] = createSignal<string>()
+  let typing = false
+  // The newest name on its way to the store: what a later edit is compared with and Escape restores.
+  let savingName: string | undefined
+  createEffect(
+    () => props.workspace.name,
+    () => {
+      if (!typing && savingName === undefined) setDraft(undefined)
+    }
+  )
   const [state, setState] = createSignal<SaveState>('idle')
 
   const defaultIcon = () => (props.workspace.isPersonal ? ('home' as const) : ('box' as const))
@@ -40,25 +53,49 @@ export function WorkspaceIdentitySettings(props: {
     return undefined
   }
   const editable = () => Boolean(props.onUpdate)
-  const save = async (update: WorkspaceUpdate) => {
-    if (!props.onUpdate) return
+  // Saves run one at a time, each on the version the one before it left: two quick changes used to
+  // carry the same version, and the second was refused.
+  let version = 0
+  let queue = Promise.resolve()
+  let queued = 0
+  const save = (update: WorkspaceUpdate) => {
+    const { onUpdate } = props
+    if (!onUpdate) return
+    const workspaceId = props.workspace.id
+    const readVersion = () => {
+      const { id, version: stored } = props.workspace
+      if (id === workspaceId) version = Math.max(version, stored)
+      return version
+    }
+    readVersion()
+    const order = ++queued
     setState('saving')
-    try {
-      await props.onUpdate({ ...update, expectedVersion: props.workspace.version })
-      setState('saved')
-    } catch (error) {
-      setState(
-        error instanceof Error && /version conflict/i.test(error.message) ? 'conflict' : 'error'
-      )
-    }
+    queue = queue.then(async () => {
+      let outcome: SaveState = 'saved'
+      try {
+        await onUpdate({ ...update, expectedVersion: readVersion() }, workspaceId)
+        version += 1
+      } catch (error) {
+        outcome = 'failed'
+        // A toast, so it is still said when Settings moved on while this was saving.
+        notifyError(
+          error instanceof Error && /version conflict/i.test(error.message)
+            ? 'This workspace changed elsewhere. Try again.'
+            : 'Could not save the workspace.',
+          { key: 'workspace-identity' }
+        )
+      }
+      if (savingName === update.name) savingName = undefined
+      if (order === queued) setState(outcome)
+    })
   }
-  const commitName = () => {
-    const next = name().trim()
-    if (!next) {
-      setName(props.workspace.name)
-      return
-    }
-    if (next !== props.workspace.name) void save({ name: next })
+  const commitName = (typed: string) => {
+    typing = false
+    const next = typed.trim()
+    if (next && next !== (savingName ?? props.workspace.name)) {
+      savingName = next
+      save({ name: next })
+    } else setDraft(savingName)
   }
 
   const status = () =>
@@ -66,17 +103,8 @@ export function WorkspaceIdentitySettings(props: {
       idle: editable() ? 'Changes save as you make them.' : '',
       saving: '',
       saved: 'Saved.',
-      conflict: '',
-      error: '',
+      failed: '',
     })[state()]
-  // A refused save is a toast; a sentence here took a line of its own and pushed the rows down.
-  createNoticeToast(
-    () =>
-      state() === 'conflict'
-        ? 'This workspace changed elsewhere. The latest settings are shown; try again.'
-        : state() === 'error' && 'Could not save.',
-    { key: 'workspace-identity' }
-  )
 
   return (
     <SettingsSection
@@ -98,15 +126,19 @@ export function WorkspaceIdentitySettings(props: {
       <SettingsRow label="Name" help="Shown in the sidebar and the top bar.">
         <Input
           aria-label="Workspace name"
-          value={name()}
+          value={draft() ?? props.workspace.name}
           maxlength={80}
           disabled={!editable()}
-          onInput={(event) => setName(event.currentTarget.value)}
-          onBlur={commitName}
+          onInput={(event) => {
+            typing = true
+            setDraft(event.currentTarget.value)
+          }}
+          onBlur={(event) => commitName(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur()
+            if (event.key === 'Enter' && !event.isComposing) event.currentTarget.blur()
             if (event.key === 'Escape') {
-              setName(props.workspace.name)
+              // The field itself: blur commits what it holds, before the signal's write lands.
+              event.currentTarget.value = savingName ?? props.workspace.name
               event.currentTarget.blur()
             }
           }}
@@ -127,13 +159,13 @@ export function WorkspaceIdentitySettings(props: {
             />
           }
           onValueChange={(key) =>
-            void save({
+            save({
               logo: key === defaultIcon() ? { kind: defaultIcon() } : { kind: 'icon', value: key },
             })
           }
           image={logoImage()}
           onImageChange={(image) =>
-            void save({
+            save({
               logo: image ? { kind: 'image', value: image } : { kind: defaultIcon() },
             })
           }
@@ -150,7 +182,7 @@ export function WorkspaceIdentitySettings(props: {
           customSeed={`#${EXAMPLE_ACCENT_DIGITS}`}
           disabled={!editable()}
           onValueChange={(value) =>
-            void save({ accent: value && isWorkspaceAccent(value) ? value : null })
+            save({ accent: value && isWorkspaceAccent(value) ? value : null })
           }
         />
       </SettingsRow>
@@ -160,7 +192,7 @@ export function WorkspaceIdentitySettings(props: {
           value={props.workspace.scene}
           disabled={!editable()}
           onChange={(value: string | null) => {
-            if (value === 'home' || value === 'work') void save({ scene: value })
+            if (value === 'home' || value === 'work') save({ scene: value })
           }}
         >
           <ToggleGroupItem value="home">Home</ToggleGroupItem>

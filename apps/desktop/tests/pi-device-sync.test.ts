@@ -758,6 +758,110 @@ describe('desktop synced folder', () => {
     expect(w.b.read('retained.txt')).toBe('readable again')
   })
 
+  test('another synced folder is filled from the log and deletes nothing on the other machines', async () => {
+    const w = await world()
+    w.a.write('notes.md', 'kept everywhere')
+    w.a.write('docs/plan.txt', 'plan v1')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.engine.stop()
+    const root = join(w.directory, 'a', 'Elsewhere')
+    mkdirSync(root, { recursive: true })
+    // One file was already copied there by hand.
+    writeFileSync(join(root, 'notes.md'), 'kept everywhere')
+    const moved = createPiSyncEngine({
+      root,
+      statePath: w.a.statePath,
+      keyId: w.a.key.keyId,
+      now: w.now,
+      watch: false,
+      log: () => undefined,
+      client: () => w.rawA(),
+    })
+    expect((await moved.syncOnce()).status).toBe('synced')
+    expect(readFileSync(join(root, 'docs/plan.txt'), 'utf8')).toBe('plan v1')
+    expect(readdirSync(root).toSorted()).toEqual(['docs', 'notes.md'])
+    expect(w.server.log).toHaveLength(2)
+    await w.b.sync()
+    expect(w.b.list()).toEqual(['docs/plan.txt', 'notes.md'])
+    // The folder left behind keeps its files, and the new one syncs as usual from here.
+    expect(w.a.list()).toEqual(['docs/plan.txt', 'notes.md'])
+    rmSync(join(root, 'notes.md'))
+    await moved.syncOnce()
+    await w.b.sync()
+    expect(w.b.list()).toEqual(['docs/plan.txt'])
+  })
+
+  test('a synced folder gone while Adea was closed comes back instead of being deleted everywhere', async () => {
+    const w = await world()
+    w.a.write('retained.txt', 'must remain')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.engine.stop()
+    rmSync(w.a.root, { recursive: true })
+    const reopened = createPiSyncEngine({
+      root: w.a.root,
+      statePath: w.a.statePath,
+      keyId: w.a.key.keyId,
+      now: w.now,
+      watch: false,
+      log: () => undefined,
+      client: () => w.rawA(),
+    })
+    expect((await reopened.syncOnce()).status).toBe('synced')
+    expect(w.a.read('retained.txt')).toBe('must remain')
+    await w.b.sync()
+    expect(w.b.read('retained.txt')).toBe('must remain')
+  })
+
+  test('turning sync off in the middle of a round sends nothing more', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let puts = 0
+    const w = await world()
+    const engine = createPiSyncEngine({
+      root: w.a.root,
+      statePath: w.a.statePath,
+      keyId: w.a.key.keyId,
+      now: w.now,
+      watch: false,
+      log: () => undefined,
+      client: () => {
+        const real = w.rawA()
+        return {
+          ...real,
+          putObject: async (...args: Parameters<typeof real.putObject>) => {
+            puts += 1
+            if (puts === 1) await held
+            return real.putObject(...args)
+          },
+        }
+      },
+    })
+    for (const name of ['1.txt', '2.txt', '3.txt']) w.a.write(name, name)
+    const round = engine.syncOnce()
+    await until(() => puts === 1, 'the first upload')
+    engine.stop()
+    // On again before that upload answered: each file is still one item, sent once.
+    const again = createPiSyncEngine({
+      root: w.a.root,
+      statePath: w.a.statePath,
+      keyId: w.a.key.keyId,
+      now: w.now,
+      watch: false,
+      log: () => undefined,
+      client: () => w.rawA(),
+    })
+    const next = again.syncOnce()
+    release()
+    await round
+    expect(puts).toBe(1)
+    await next
+    await w.b.sync()
+    expect(w.b.list()).toEqual(['1.txt', '2.txt', '3.txt'])
+    expect(w.server.log).toHaveLength(3)
+  })
+
   test('a nested directory read failure preserves remote versions and recovers without false deletes', async () => {
     if (process.env.ADEA_SYNC_NESTED_READ_FAILURE !== '1') {
       const child = Bun.spawn(

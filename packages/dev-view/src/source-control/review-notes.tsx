@@ -55,15 +55,16 @@ export function ReviewNoteComposer(props: {
   /** The side line numbers the range may take, for keyboard narrowing. */
   bounds?: Readonly<{ min: number; max: number }>
   onRange?(start: number, end: number): void
+  /** The text so far. The pane holds it: the composer is mounted again when its last line moves or
+   *  the diff is drawn again. */
+  text: string
+  onText(text: string): void
   onAdd(body: string): void
   onCancel(): void
 }): JSX.Element {
-  const [text, setText] = createSignal('')
   const add = () => {
-    const body = text().trim()
-    if (!body) return
-    props.onAdd(body)
-    setText('')
+    const body = props.text.trim()
+    if (body) props.onAdd(body)
   }
   const target = () => `${props.path} ${rangeLabel(props.range).toLowerCase()}`
   return (
@@ -106,8 +107,8 @@ export function ReviewNoteComposer(props: {
         maxlength={REVIEW_NOTE_BODY_MAX}
         placeholder="What should the agent change?"
         aria-label={`Review note on ${target()}`}
-        value={text()}
-        onInput={(event) => setText(event.currentTarget.value)}
+        value={props.text}
+        onInput={(event) => props.onText(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
@@ -126,7 +127,7 @@ export function ReviewNoteComposer(props: {
           type="button"
           variant="secondary"
           size="sm"
-          disabled={text().trim().length === 0}
+          disabled={props.text.trim().length === 0}
           onClick={add}
         >
           Add note
@@ -392,6 +393,8 @@ export function ReviewDiffLine(props: {
   composer: Readonly<{ from: number; to: number }> | undefined
   path: string
   numbered: readonly NumberedDiffLine[]
+  draft: string
+  onDraft(text: string): void
   onRange(start: number, end: number): void
   onAdd(body: string): void
   onCancel(): void
@@ -453,6 +456,8 @@ export function ReviewDiffLine(props: {
               range={range()}
               bounds={bounds()}
               onRange={props.onRange}
+              text={props.draft}
+              onText={props.onDraft}
               onAdd={props.onAdd}
               onCancel={props.onCancel}
             />

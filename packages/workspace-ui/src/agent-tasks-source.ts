@@ -20,6 +20,7 @@ import type { AgentTasksSource } from './agent-tasks'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { shortTitle } from './new-conversation-model'
 import { createClientRequestId } from './request-id'
+import { cancelTaskAndTurn } from './stop-cancelled-task'
 import { taskReopenTarget } from './task-reopen'
 import { taskRunNote } from './task-run-notes'
 
@@ -112,7 +113,9 @@ export function useAgentTasksSource(
     complete: (task) =>
       completeTask.mutateAsync({ command: command('complete', task.version), taskId: task.id }),
     cancel: (task) =>
-      cancelTask.mutateAsync({ command: command('cancel', task.version), taskId: task.id }),
+      cancelTaskAndTurn(client, task, () =>
+        cancelTask.mutateAsync({ command: command('cancel', task.version), taskId: task.id })
+      ),
     reopen: (task) => {
       const target = taskReopenTarget(task)
       if (!target) return Promise.reject(new Error('This task can’t be reopened.'))

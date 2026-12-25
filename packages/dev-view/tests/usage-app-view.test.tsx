@@ -141,6 +141,11 @@ function fakeRuntime(options: {
   return { runtime, reports, release: () => held.splice(0).forEach((resolve) => resolve()) }
 }
 
+const turnOffButton = () =>
+  [...document.querySelectorAll('button')].find((candidate) =>
+    candidate.textContent?.includes('Turn off Usage')
+  )
+
 const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
@@ -193,12 +198,73 @@ function pressToastButton(title: string, label: string) {
   host.remove()
 }
 
+/** A host whose reply to each request `answer` writes over the usual report. */
+function answering(
+  answer: (body: Body & { refresh?: boolean }) => Record<string, unknown> | Error
+) {
+  const reports: (Body & { refresh?: boolean })[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => scope,
+    execute: async (command: { operation: string; body: Body & { refresh?: boolean } }) => {
+      if (command.operation !== 'dev.usage.report') return { ok: true, value: enabled }
+      reports.push(command.body)
+      const answered = answer(command.body)
+      if (answered instanceof Error)
+        return { ok: false, error: { code: 'unavailable', message: answered.message } }
+      return { ok: true, value: { ...reportFor(command.body), ...answered } }
+    },
+  } as unknown as DevRuntimeService
+  return { runtime, reports }
+}
+function mountAt(runtime: DevRuntimeService, now: () => Date) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  disposers.push(
+    render(() => <UsageApp runtime={runtime} storage={storage} now={now} />, container)
+  )
+  const press = (label: string) =>
+    [...container.querySelectorAll('button')]
+      .find((candidate) => candidate.textContent?.includes(label))!
+      .click()
+  return { container, press, text: () => container.textContent ?? '' }
+}
+const row = (period: string, agents: Record<string, { tokens: number; cost: number }>) => {
+  const parts = Object.entries(agents).map(([agent, { tokens, cost }]) => {
+    const use = {
+      ...priced,
+      inputTokens: String(tokens),
+      totalTokens: String(tokens),
+      costMicros: String(cost),
+    }
+    return { agent, ...use, models: [{ model: `${agent}-model`, ...use }] }
+  })
+  const add = (key: 'totalTokens' | 'costMicros') =>
+    String(parts.reduce((sum, part) => sum + Number(part[key]), 0))
+  const total = { ...priced, totalTokens: add('totalTokens'), costMicros: add('costMicros') }
+  return { period, ...total, inputTokens: total.totalTokens, agents: parts }
+}
+
 describe('Usage app view (#251)', () => {
   test('a failed daily report shows the error state with a retry', async () => {
     const view = mount(fakeRuntime({ failDaily: true }).runtime)
     await waitFor(() => view.text().includes("Usage couldn't run"), 'the error state')
     expect(view.text()).toContain('ccusage exited with 1')
     expect(view.button('Try again')).toBeDefined()
+  })
+
+  test('a refresh that fails keeps the report and says so', async () => {
+    const options = { failDaily: false }
+    const view = mount(fakeRuntime(options).runtime)
+    await waitFor(() => view.text().includes('By agent'), 'the report')
+    options.failDaily = true
+    view.button('Refresh')?.click()
+    await waitFor(() => toastText().includes("Usage couldn't be updated"), 'why')
+    expect(view.text()).toContain('By agent')
+    expect(view.text()).not.toContain("Usage couldn't run")
+    // A range nothing was read for has no report to keep.
+    view.pickRange(30)
+    await waitFor(() => view.text().includes("Usage couldn't run"), 'the error state')
   })
 
   test('a new period shows the scanning state, not the previous report', async () => {
@@ -306,6 +372,33 @@ describe('Usage app view (#251)', () => {
     expect(container.firstElementChild).toBe(app)
   })
 
+  test('a 5-hour window that ended after the scan is not shown as active', async () => {
+    const block = {
+      id: 'b',
+      startTime: '2026-11-10T08:00:00.000Z',
+      endTime: '2026-11-10T13:00:00.000Z',
+      active: true,
+      gap: false,
+      totalTokens: '10',
+      costMicros: '1000',
+      models: ['opus'],
+      projection: { costMicros: '2000', totalTokens: '20', remainingMinutes: 240 },
+    }
+    const { runtime } = answering((body) =>
+      body.granularity === 'blocks' ? { rows: [], blocks: [block] } : {}
+    )
+    let clock = new Date('2026-11-10T12:30:00.000Z')
+    const { press, text } = mountAt(runtime, () => clock)
+    await waitFor(() => text().includes('By agent'), 'the report')
+    press('5-hour blocks')
+    await waitFor(() => text().includes('Claude 5-hour window'), 'the active window')
+    expect(text()).toContain('30 min left')
+    clock = new Date('2026-11-10T13:05:00.000Z')
+    jest.advanceTimersByTime(60_000)
+    await waitFor(() => !text().includes('Claude 5-hour window'), 'the window to end')
+    expect(text()).toContain('Claude Code 5-hour blocks')
+  })
+
   test('the loading bar alone holds the page until Usage knows its state', async () => {
     const { runtime, release } = fakeRuntime({ holdStatus: true })
     const container = document.createElement('div')
@@ -336,6 +429,10 @@ describe('Usage app view (#251)', () => {
     )
     await waitFor(() => (container.textContent ?? '').includes('By agent'), 'the report')
     const legend = () => container.querySelector('.dev-usage__legend')!.textContent
+    // The list holds the range's agents: one last used earlier has transcripts but is not listed.
+    expect(container.querySelector('.dev-usage__side')!.textContent).toContain(
+      "Agents with no use in this range aren't listed."
+    )
     expect(legend()).toContain('Claude Code')
     const toggle = container.querySelector<HTMLInputElement>(
       'input[aria-label="Show Claude Code on the chart"]'
@@ -349,6 +446,7 @@ describe('Usage app view (#251)', () => {
   test('unpriced models offer online prices, and the warning clears once they price them', async () => {
     const view = mount(fakeRuntime({ unpriced: ['mimo-v2-flash'] }).runtime)
     await waitFor(() => toastText().includes('1 model has no bundled price'), 'the warning')
+    expect(toastText()).toContain("Its tokens count; its cost doesn't.")
     expect(view.text()).not.toContain('no bundled price')
     pressToastButton('no bundled price', 'Look up prices')
     await waitFor(() => !toastText().includes('no bundled price'), 'the warning to clear')
@@ -409,11 +507,11 @@ describe('Usage app view (#251)', () => {
   test('the chart has its numbers as a table, and a refresh keeps the focus', async () => {
     const { button } = mount(fakeRuntime({}).runtime)
     await waitFor(() => document.querySelector('figure table') !== null, 'the chart table')
-    const cells = [...document.querySelectorAll('figure table tr')].map((row) =>
-      [...row.children].map((cell) => cell.textContent)
+    const cells = [...document.querySelectorAll('figure table tr')].map((line) =>
+      [...line.children].map((cell) => cell.textContent)
     )
     expect(cells[0]).toEqual(['Period', 'Claude Code', 'Total'])
-    const [, value, total] = cells.find((row) => row[2] !== '$0.00' && row[0] !== 'Period') ?? []
+    const [, value, total] = cells.find((line) => line[2] !== '$0.00' && line[0] !== 'Period') ?? []
     expect(value).toBe(total)
     const refresh = button('Refresh usage')!
     refresh.focus()
@@ -421,6 +519,229 @@ describe('Usage app view (#251)', () => {
     await pause(0)
     expect(refresh.disabled).toBe(false)
     expect(document.activeElement === refresh).toBe(true)
+  })
+
+  // Each value was rounded to whole millions: a day of 300,000 tokens was drawn as "0M".
+  test('the token chart labels a day under a million tokens with its count', async () => {
+    const { runtime } = answering(() => ({
+      rows: [row('2026-11-10', { claude: { tokens: 300_000, cost: 1_000_000 } })],
+    }))
+    const { container, press, text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes('By agent'), 'the report')
+    press('Tokens')
+    await waitFor(() => text().includes('Tokens by agent'), 'the token chart')
+    expect(container.querySelector('.dev-usage__bars title')!.textContent).toEndWith(': 300K')
+    const ticks = [...container.querySelectorAll('.dev-usage__bars text')].map(
+      (tick) => tick.textContent
+    )
+    expect(ticks.slice(0, 4)).toEqual(['0', '100K', '200K', '300K'])
+  })
+
+  test('an agent has one colour on the chart, in Sources and in the table', async () => {
+    const agents = {
+      claude: { tokens: 1_000_000, cost: 9_000_000 },
+      codex: { tokens: 5_000_000, cost: 1_000_000 },
+    }
+    const { runtime } = answering(() => ({
+      agents: Object.keys(agents),
+      rows: [row('2026-11-10', agents)],
+    }))
+    const { container, press, text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes('By agent'), 'the report')
+    const colours = (selector: string) =>
+      Object.fromEntries(
+        [...container.querySelectorAll(selector)].map((entry) => [
+          entry.textContent!.trim(),
+          entry.querySelector('.dev-usage__dot rect')!.getAttribute('fill'),
+        ])
+      )
+    for (const measure of ['Cost', 'Tokens']) {
+      press(measure)
+      await pause(20)
+      const chart = colours('.dev-usage__legend-item')
+      expect(Object.keys(chart).toSorted()).toEqual(['Claude Code', 'Codex'])
+      expect(colours('.dev-usage__source-name')).toEqual(chart)
+      expect(colours('.dev-usage__agent')).toEqual(chart)
+    }
+  })
+
+  // Someone whose last session is older than the range was told they had no transcripts at all.
+  test('a range with no use says so, and not that there are no transcripts', async () => {
+    const { runtime } = answering(() => ({ agents: [], rows: [] }))
+    const { text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes('No usage in the last 14 days'), 'the empty state')
+    expect(text()).not.toContain('transcripts on this Mac')
+  })
+
+  // The host keeps 5-hour blocks in a scan of their own: a fresh daily report said nothing about it.
+  test('old 5-hour blocks are read again behind the ones shown', async () => {
+    const at = new Date(2026, 10, 10, 12)
+    let scanned = new Date(at.getTime() - 26 * 3_600_000)
+    const { runtime, reports } = answering((body) => {
+      if (body.granularity !== 'blocks') return { generatedAt: at.toISOString() }
+      if (body.refresh) scanned = at
+      return { generatedAt: scanned.toISOString(), rows: [], blocks: [] }
+    })
+    const { press, text } = mountAt(runtime, () => at)
+    await waitFor(() => text().includes('By agent'), 'the daily report')
+    press('5-hour blocks')
+    await waitFor(() => text().includes('Claude Code 5-hour blocks'), 'the blocks')
+    await waitFor(() => text().includes('Updated just now'), 'fresh blocks')
+    await pause(100)
+    const blocks = reports.filter((body) => body.granularity === 'blocks')
+    expect(blocks.map((body) => body.refresh)).toEqual([false, true])
+  })
+
+  test('left open, "Updated" ages and midnight starts the new day', async () => {
+    let clock = new Date(2026, 10, 10, 23, 50)
+    const { runtime, reports } = answering((body) => ({
+      generatedAt: clock.toISOString(),
+      rows: [row(body.until!, { claude: { tokens: 10, cost: 1_000_000 } })],
+    }))
+    const { text } = mountAt(runtime, () => clock)
+    await waitFor(() => text().includes('Updated just now'), 'the report')
+    clock = new Date(2026, 10, 10, 23, 54)
+    await pause(60_000)
+    expect(text()).toContain('Updated 4 min ago')
+    clock = new Date(2026, 10, 11, 0, 1)
+    await pause(60_000)
+    await waitFor(() => text().includes('Updated just now'), "the new day's report")
+    expect(reports.at(-1)!.until).toBe('2026-11-11')
+  })
+
+  test('a model without a price says so instead of costing $0.00', async () => {
+    const { runtime } = answering((body) => ({
+      agents: ['claude'],
+      rows: [
+        {
+          ...row('2026-11-10', { claude: { tokens: 10, cost: 0 } }),
+          ...(body.granularity === 'session' ? { lastActivity: '2026-11-10T10:00:00.000Z' } : {}),
+        },
+      ],
+      unpricedModels: ['claude-model'],
+    }))
+    const { container, press, text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes('By agent'), 'the report')
+    container.querySelector<HTMLButtonElement>('[aria-label="Show Claude Code models"]')!.click()
+    await waitFor(() => text().includes('claude-model'), 'the model')
+    // The chart carries its own numbers for screen readers.
+    const cells = () =>
+      [...container.querySelectorAll('table')].find((table) => !table.closest('figure'))!
+        .textContent!
+    expect(cells().match(/No price/g)).toHaveLength(2)
+    expect(cells()).not.toContain('$0.00')
+    press('Session')
+    await waitFor(() => text().includes('Last active'), 'the sessions')
+    expect(cells()).toContain('No price')
+    expect(cells()).not.toContain('$0.00')
+  })
+
+  // The rescan behind an old report failed, and the report on screen gave way to an error page.
+  test('a rescan that fails keeps the report and says so once', async () => {
+    const at = new Date(2026, 10, 10, 12)
+    const { runtime, reports } = answering((body) =>
+      body.refresh
+        ? new Error('ccusage exited with 1')
+        : { generatedAt: new Date(at.getTime() - 3 * 3_600_000).toISOString() }
+    )
+    liveToasts.clear()
+    const before = toastId
+    const { press, text } = mountAt(runtime, () => at)
+    const told = "Usage couldn't be updated"
+    await waitFor(() => toastText().includes(told), 'the failure')
+    await pause(200)
+    expect(text()).toContain('By agent')
+    expect(text()).toContain('Updated 3 h ago')
+    expect(text()).not.toContain("Usage couldn't run")
+    expect(toastText()).toContain('ccusage exited with 1')
+    // Another period still answers from the saved scan, with no second rescan or toast.
+    press('Week')
+    await waitFor(() => reports.at(-1)!.granularity === 'weekly', 'the week')
+    await waitFor(() => text().includes('By agent'), 'the weekly report')
+    await pause(200)
+    expect(text()).not.toContain("Usage couldn't run")
+    expect(toastId - before).toBe(1)
+    // Refresh keeps the report on screen too, and says so when it fails again.
+    press('Refresh usage')
+    await pause(200)
+    expect(text()).toContain('By agent')
+    expect(toastId - before).toBe(2)
+  })
+
+  // The app left the sidebar as if it had worked, while the host kept Usage on.
+  test('a turn-off that fails keeps the app and says so', async () => {
+    const { runtime } = fakeRuntime({})
+    const execute = runtime.execute.bind(runtime)
+    let failing = true
+    const flaky = {
+      ...runtime,
+      execute: async (command: Parameters<typeof execute>[0]) =>
+        command.operation !== 'dev.usage.setEnabled'
+          ? execute(command)
+          : failing
+            ? { ok: false, error: { code: 'unavailable', message: 'The runtime is busy.' } }
+            : { ok: true, value: { ...enabled, enabled: false } },
+    } as unknown as DevRuntimeService
+    let left = 0
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => <UsageApp runtime={flaky} storage={storage} onTurnedOff={() => (left += 1)} />,
+        container
+      )
+    )
+    await waitFor(() => (container.textContent ?? '').includes('By agent'), 'the report')
+    const turnOff = async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Usage settings"]')!.click()
+      await waitFor(() => turnOffButton() !== undefined, 'the settings')
+      turnOffButton()!.click()
+      await pause(100)
+    }
+    await turnOff()
+    expect(toastText()).toContain("Usage couldn't be turned off The runtime is busy.")
+    expect(left).toBe(0)
+    expect(container.textContent).toContain('By agent')
+    failing = false
+    await turnOff()
+    expect(left).toBe(1)
+  })
+
+  // Values were in mouse-only bar titles: no key or screen reader reached them.
+  test('the chart shows its values as a table, newest first', async () => {
+    const { runtime } = answering(() => ({
+      agents: ['claude', 'codex'],
+      rows: [
+        row('2026-11-08', {
+          claude: { tokens: 10, cost: 2_000_000 },
+          codex: { tokens: 10, cost: 1_000_000 },
+        }),
+        row('2026-11-10', { claude: { tokens: 10, cost: 4_000_000 } }),
+      ],
+    }))
+    const { container, text } = mountAt(runtime, () => new Date(2026, 10, 10, 12))
+    await waitFor(() => text().includes('By agent'), 'the report')
+    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Show values"]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    toggle.click()
+    const table = () =>
+      [...container.querySelectorAll('.dev-usage__chart table')].find(
+        (entry) => !entry.closest('figure')
+      ) ?? null
+    await waitFor(() => table() !== null, 'the values')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    const cells = [...table()!.querySelectorAll('tr')].map((line) =>
+      [...line.querySelectorAll('th, td')].map((cell) => cell.textContent)
+    )
+    expect(cells).toEqual([
+      ['Period', 'Claude Code', 'Codex', 'Total'],
+      ['Nov 10', '$4.00', '$0.00', '$4.00'],
+      ['Nov 9', '$0.00', '$0.00', '$0.00'],
+      ['Nov 8', '$2.00', '$1.00', '$3.00'],
+    ])
+    toggle.click()
+    await waitFor(() => table() === null, 'the bars')
+    expect(container.querySelector('.dev-usage__bars')).not.toBeNull()
   })
 })
 

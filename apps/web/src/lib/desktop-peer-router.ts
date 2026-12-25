@@ -47,6 +47,7 @@ import {
   parsePeerTerminalChunk,
 } from '@adea-ai/types/peer-dev'
 
+import { isTypedText, joinTypedText } from './desktop-stream-transport'
 import { createPeerOutputFilter } from './peer-terminal-filter'
 
 type Execute = (command: DevCommand) => Promise<DevReply>
@@ -578,7 +579,8 @@ export function createPeerRouter(input: {
   ): DevStreamTransportSocket => {
     let open = true
     let pending = 0
-    let writes: Promise<void> = Promise.resolve()
+    let writing = false
+    const queued: Extract<DevStreamFrame, { type: 'input' }>[] = []
     const terminalId = grant.resource.id
     const generation = grant.resource.generation
     const close = (code: number, reason: string) => {
@@ -597,6 +599,50 @@ export function createPeerRouter(input: {
         requestId: crypto.randomUUID(),
         body: { terminalId, generation, ...body },
       })
+
+    // One write at a time, in order. What is typed while one is on its way goes out together as the
+    // next, as the local transport does, so fast typing never falls behind one trip per key.
+    const writeQueued = async () => {
+      writing = true
+      while (queued.length > 0) {
+        const batch = queued.splice(0, 1)
+        let size = batch[0]!.bytes.byteLength
+        while (
+          queued[0] &&
+          isTypedText(batch.at(-1)!) &&
+          isTypedText(queued[0]) &&
+          size + queued[0].bytes.byteLength <= grant.maxFrameBytes
+        ) {
+          size += queued[0].bytes.byteLength
+          batch.push(queued.shift()!)
+        }
+        if (open) await write(joinTypedText(batch.map((frame) => ({ frame }))).bytes)
+        pending -= size
+      }
+      writing = false
+    }
+    const write = async (bytes: Uint8Array) => {
+      try {
+        const reply = await call('peer.terminal.write', { data: toBase64(bytes) })
+        if (!reply.ok) {
+          fail(reply.error)
+          return
+        }
+        const receipt = reply.value as { written?: unknown } | null
+        if (receipt?.written !== bytes.byteLength)
+          fail({
+            code: 'remote_unavailable',
+            retryable: false,
+            message: 'The machine did not confirm all terminal input.',
+          })
+      } catch {
+        fail({
+          code: 'remote_unavailable',
+          retryable: false,
+          message: 'ADEA could not confirm whether the keystrokes reached the terminal.',
+        })
+      }
+    }
 
     queueMicrotask(() => {
       if (!open) return
@@ -692,33 +738,9 @@ export function createPeerRouter(input: {
         if (!open) throw new Error('terminal stream is closed')
         // Acks steer a local relay's credit; the machine's reads are paced by the long wait.
         if (frame.type !== 'input' || grant.direction !== 'write') return
-        const bytes = frame.bytes.slice()
-        pending += bytes.byteLength
-        writes = writes.then(async () => {
-          try {
-            if (!open) return
-            const reply = await call('peer.terminal.write', { data: toBase64(bytes) })
-            if (!reply.ok) {
-              fail(reply.error)
-              return
-            }
-            const receipt = reply.value as { written?: unknown } | null
-            if (receipt?.written !== bytes.byteLength)
-              fail({
-                code: 'remote_unavailable',
-                retryable: false,
-                message: 'The machine did not confirm all terminal input.',
-              })
-          } catch {
-            fail({
-              code: 'remote_unavailable',
-              retryable: false,
-              message: 'ADEA could not confirm whether the keystrokes reached the terminal.',
-            })
-          } finally {
-            pending -= bytes.byteLength
-          }
-        })
+        queued.push({ ...frame, bytes: frame.bytes.slice() })
+        pending += frame.bytes.byteLength
+        if (!writing) void writeQueued()
       },
       close(code: number, reason: string) {
         close(code, reason)

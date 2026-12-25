@@ -71,14 +71,35 @@ export function useUnsentMessages(conversation: Conversation, ready: () => boole
     await remove(message)
   }
 
+  async function queue(typed: Submission): Promise<boolean> {
+    const kept = await offlineStore()
+      .queue({
+        ...typed,
+        workspaceId,
+        channelId,
+        machineId: machineOf(workspaceId),
+        queuedAt: Date.now(),
+      })
+      .catch(() => false)
+    if (kept) await reload()
+    return kept
+  }
+
   createEffect(held, (holding) => {
     if (!holding) return
     const timer = setTimeout(() => setHeld(false), RETRY_MS)
     return () => clearTimeout(timer)
   })
 
+  /** Which machine Octy runs on was read: until then nobody can say that it moved. */
+  const machineKnown = (message: UnsentMessage) =>
+    message.machineId === null || machineSelection(workspaceId) !== undefined
+
   createEffect(
-    () => (ready() && !isOffline() && !held() && !sending() ? waiting()[0] : undefined),
+    () => {
+      const next = ready() && !isOffline() && !held() && !sending() ? waiting()[0] : undefined
+      return next && machineKnown(next) ? next : undefined
+    },
     (next) => {
       if (!next) return
       const verdict = unsentVerdict(
@@ -133,21 +154,12 @@ export function useUnsentMessages(conversation: Conversation, ready: () => boole
       setSending(undefined)
       return true
     },
+    /** Keeps a message typed while others wait, so it never arrives before them. */
+    hold: async (typed: Submission): Promise<boolean> =>
+      untrack(waiting).length > 0 && (await queue(typed)),
     /** Keeps a typed message that could not be sent. */
-    keep: async (typed: Submission, error: unknown): Promise<boolean> => {
-      if (!isUnsent(error)) return false
-      const kept = await offlineStore()
-        .queue({
-          ...typed,
-          workspaceId,
-          channelId,
-          machineId: machineOf(workspaceId),
-          queuedAt: Date.now(),
-        })
-        .catch(() => false)
-      if (kept) await reload()
-      return kept
-    },
+    keep: async (typed: Submission, error: unknown): Promise<boolean> =>
+      isUnsent(error) && (await queue(typed)),
   }
 }
 

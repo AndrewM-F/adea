@@ -39,6 +39,7 @@ import { prepareCredentialLaunch } from './launch-credential'
 import {
   createHarnessShellWatcher,
   harnessCommandLine,
+  harnessProgram,
   sandboxHarnessLine,
   typedGuestHarnessLine,
   typedHarnessLine,
@@ -54,6 +55,7 @@ import {
   encodeWindowTitle,
   encodeVerifiedEvent,
   FOREGROUND_STATE_KEY,
+  RUNNING_COMMAND_KEY,
   initialShellState,
   integratedShell,
   isAbsoluteCwd,
@@ -243,6 +245,8 @@ export type TerminalRuntimeRegistration = {
     args?: readonly string[]
     /** Non-secret environment the host built for the harness (its config isolation, A37). */
     env?: Readonly<Record<string, string>>
+    /** Variables the harness must not see: credentials other than the account it was given. */
+    unsetEnv?: readonly string[]
     cols?: number
     rows?: number
     /** A workspace harness account (ADR 0012), delivered only to this one child. */
@@ -309,6 +313,8 @@ export type TerminalRuntimeRegistration = {
    * stay up across a workspace switch; Resources shows the count so they are not invisible.
    */
   otherScopeTerminals(): number
+  /** The program PIDs of every live Adea terminal on this device, whatever its scope. */
+  livePids(): readonly number[]
   /**
    * A viewer for a paired machine's request (adea#315, dev-runtime/peer/): this machine's own
    * terminal, attached the way a read stream attaches (Core repaints the screen first, and the
@@ -525,6 +531,9 @@ export function isTerminalReply(bytes: Uint8Array): boolean {
   return TERMINAL_REPLY.test(new TextDecoder().decode(bytes))
 }
 
+/** How long Core may take to report the program a command put in front of its shell. */
+const FOREGROUND_SETTLE_MS = 1_000
+
 export function registerTerminalRuntime(
   input: RegisterTerminalRuntimeInput
 ): TerminalRuntimeRegistration {
@@ -550,12 +559,33 @@ export function registerTerminalRuntime(
   const terminalCwds = new Map<string, string>()
   /** Each terminal's last verified shell state events (S, P, G, N), replayed to a new viewer. */
   const terminalShellState = new Map<string, Map<string, string>>()
+  const terminalForegrounds = new Map<string, string>()
+  /** When each terminal's running command was reported. */
+  const commandStarts = new Map<string, number>()
   /** Keeps a terminal's verified state events (and the command running now) for later viewers. */
   function rememberTerminalShellEvent(terminalId: string, event: VerifiedShellEvent): void {
     if (!isShellStateEvent(event.kind)) return
     const latest = terminalShellState.get(terminalId) ?? new Map<string, string>()
     rememberShellState(latest, event)
     terminalShellState.set(terminalId, latest)
+    if (event.kind === 'C') commandStarts.set(terminalId, now())
+  }
+  /**
+   * A command that ended while no pane read the terminal (a reload, another session in front) told
+   * its end to nobody, so the next pane was sent it as still running and kept its command input
+   * out of the way for good. Core still sees which process is in front: the shell itself means the
+   * command is over. Core needs a moment to notice a command that just started, and a sandbox
+   * pane's process in front is always `sbx`, so those are left as they are.
+   */
+  function endUnseenCommand(entry: AdeaTerminal, known: Map<string, string>): void {
+    const { terminalId, core: record } = entry
+    if (!known.has(RUNNING_COMMAND_KEY)) return
+    if (record.pid == null || record.foreground?.pid !== record.pid) return
+    if (now() - (commandStarts.get(terminalId) ?? 0) < FOREGROUND_SETTLE_MS) return
+    if (sandboxPaneShell(record.argv)) return
+    for (const state of readSessions.values())
+      if (state.terminalId === terminalId && state.viewer) return
+    rememberShellState(known, { kind: 'A', payload: '' })
   }
   /**
    * The state a new viewer is sent first. A wrapped shell reports its shell and prompt mode once,
@@ -567,7 +597,10 @@ export function registerTerminalRuntime(
    */
   function shellStateFor(entry: AdeaTerminal): Map<string, string> | undefined {
     const known = terminalShellState.get(entry.terminalId)
-    if (known && known.size > 0) return known
+    if (known && known.size > 0) {
+      endUnseenCommand(entry, known)
+      return known
+    }
     if (integration()?.launched?.(entry.terminalId) !== true) return known
     const program = entry.core.argv[0]
     if (!program) return known
@@ -579,7 +612,7 @@ export function registerTerminalRuntime(
       shell: guest ? 'bash' : shellKindOf(program),
       promptMode: 'adea',
       cwd,
-      branch: guest ? undefined : readGitBranch(cwd),
+      branch: guest ? undefined : (readGitBranch(cwd) ?? ''),
       command: foreground,
       foreground,
       promptReady: foreground === undefined,
@@ -691,12 +724,28 @@ export function registerTerminalRuntime(
       devError('stale_generation', 'terminal generation changed')
     )
     inputAuthorities.delete(terminalId)
+    // The fresh shell is at its start: the old one's command, folder and program are gone.
+    const shell = terminalShellState.get(terminalId)?.get('S')
+    terminalShellState.delete(terminalId)
+    terminalCwds.delete(terminalId)
+    terminalForegrounds.delete(terminalId)
+    commandStarts.delete(terminalId)
+    const entry = backend.get(terminalId)
+    if (shell === undefined || !entry) return
+    const guest = sandboxPaneShell(entry.core.argv)
+    const cwd = guest?.cwd ?? entry.core.cwd
+    const seeded = initialShellState({
+      shell: '',
+      promptMode: 'adea',
+      cwd,
+      branch: guest ? undefined : (readGitBranch(cwd) ?? ''),
+    })
+    terminalShellState.set(terminalId, seeded.set('S', shell))
   })
 
   // The process in front of a terminal's shell (lazygit behind an `lg` alias, the editor `git
   // commit` opens): Core sees it, the shell's command line cannot. Its name goes to each pane
   // showing the terminal as a verified F event, and into the state a pane attaching later is sent.
-  const terminalForegrounds = new Map<string, string>()
   backend.onForeground((notice) => {
     if (terminalForegrounds.get(notice.terminalId) === notice.program) return
     // What a pane's header and its session's tab go by when no harness names the session.
@@ -826,6 +875,7 @@ export function registerTerminalRuntime(
     inputAuthorities.delete(terminalId)
     terminalCwds.delete(terminalId)
     terminalShellState.delete(terminalId)
+    commandStarts.delete(terminalId)
     terminalForegrounds.delete(terminalId)
     try {
       integration()?.forget(terminalId)
@@ -1242,7 +1292,9 @@ export function registerTerminalRuntime(
       }
       // A terminal on an added machine lists nothing here: its files are not on this computer.
       const remote = entry.core.address.includes('/')
-      const cwd = terminalCwds.get(entry.terminalId) ?? entry.core.cwd
+      // A shell that has not reported since the app restarted is in the folder Core sees it in.
+      const cwd =
+        terminalCwds.get(entry.terminalId) ?? (entry.core.foreground?.cwd || entry.core.cwd)
       const items = remote
         ? []
         : completePath(
@@ -1379,22 +1431,23 @@ export function registerTerminalRuntime(
     )
     // Core repaints the scrollback and the screen on attach, not the shell's state: that goes
     // first, so a reattached pane shows its folder, branch and prompt mode before the shell next
-    // reports them.
+    // reports them. Both wait for Core's repaint and go out right ahead of it: a pane that knew the
+    // shell, but not yet the full-screen program on its screen, showed the command input for a
+    // moment, and the smaller grid that left cut off the top of the program's repaint.
     const knownState = shellStateFor(entry)
-    if (knownState && knownState.size > 0) {
+    let opening: Uint8Array[] = [
+      knownState && knownState.size > 0
+        ? encodeShellState(knownState, entry.core.cwd)
+        : new Uint8Array(),
+      // The program's window title, after the command it belongs to (the pane clears it at a start).
+      encodeWindowTitle(entry.core.title),
+    ].filter((bytes) => bytes.byteLength > 0)
+    const sendOutput = (bytes: Uint8Array, sourceBytes: number) => {
       const sequence = state.nextSequence.toString()
       state.nextSequence += 1n
-      const bytes = encodeShellState(knownState, entry.core.cwd)
-      state.outputCredit.append(bytes.byteLength, 0)
+      // Record only the input that survived filtering; what the host adds itself earns no credit.
+      state.outputCredit.append(bytes.byteLength, sourceBytes)
       session.send({ type: 'data', sequence, bytes })
-    }
-    // The program's window title, after the command it belongs to (the pane clears it at a start).
-    const title = encodeWindowTitle(entry.core.title)
-    if (title.byteLength > 0) {
-      const sequence = state.nextSequence.toString()
-      state.nextSequence += 1n
-      state.outputCredit.append(title.byteLength, 0)
-      session.send({ type: 'data', sequence, bytes: title })
     }
     session.onClose = () => {
       if (readSessions.get(grant.grantId) !== state) return
@@ -1438,15 +1491,14 @@ export function registerTerminalRuntime(
             const buffered = shellEvents.pending()
             const { bytes: taken, sourceBytes } = shellEvents.filterWithSource(bytes)
             const dropped = buffered + bytes.byteLength - shellEvents.pending() - sourceBytes
-            // One source event can become several renderer events. Record only the input that
-            // survived filtering, and return dropped bytes without waiting for a parser callback.
-            if (taken.byteLength > 0) state.outputCredit.append(taken.byteLength, sourceBytes)
+            // Dropped bytes return their credit without waiting for a parser callback.
             returnCredit(state, dropped)
             if (taken.byteLength === 0) return
-            const sequence = state.nextSequence.toString()
-            state.nextSequence += 1n
+            const first = opening
+            opening = []
             try {
-              state.session.send({ type: 'data', sequence, bytes: taken })
+              for (const known of first) sendOutput(known, 0)
+              sendOutput(taken, sourceBytes)
             } catch {
               stopReadSession(state)
             }
@@ -2029,6 +2081,7 @@ export function registerTerminalRuntime(
     family?: string
     args?: readonly string[]
     env?: Readonly<Record<string, string>>
+    unsetEnv?: readonly string[]
     cols?: number
     rows?: number
     launchCredential?: Readonly<{ envKey: string; secret: VaultSecret }>
@@ -2076,6 +2129,9 @@ export function registerTerminalRuntime(
       : undefined
     if (credential instanceof Error)
       return { ok: false, code: 'spawn_failed', message: credential.message }
+    const program = credential
+      ? { argv: credential.argv, ...(request.env ? { env: request.env } : {}) }
+      : harnessProgram(request)
     try {
       const created = await backend.create({
         terminalId,
@@ -2085,8 +2141,7 @@ export function registerTerminalRuntime(
           processRecordId: randomUUID(),
         },
         cwd,
-        argv: credential ? credential.argv : [request.shell, ...(request.args ?? [])],
-        ...(request.env ? { env: request.env } : {}),
+        ...program,
         cols: request.cols ?? 80,
         rows: request.rows ?? 24,
         // A harness run is not restarted as a shell: its exit ends the run.
@@ -2344,6 +2399,7 @@ export function registerTerminalRuntime(
             executable: request.shell,
             ...(request.args ? { args: request.args } : {}),
             ...(request.env ? { env: request.env } : {}),
+            ...(request.unsetEnv ? { unsetEnv: request.unsetEnv } : {}),
           }),
           {
             path: harnessLaunchScript(terminalId),
@@ -2504,6 +2560,7 @@ export function registerTerminalRuntime(
     endTerminals,
     stopHarnessTerminal,
     otherScopeTerminals: () => backend.otherScopeLiveCount(),
+    livePids: () => backend.livePids(),
     spawnHarnessTerminal,
     rewatchHarness,
     onTerminalExited,

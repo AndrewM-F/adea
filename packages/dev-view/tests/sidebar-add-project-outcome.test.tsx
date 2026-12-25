@@ -85,7 +85,13 @@ function mount(options: { refuseImport?: boolean } = {}) {
             } as DevReply)
           : ok({ id: PROJECT })
       case 'dev.worktree.create':
-        return ok({ worktree: { id: 'wt-new' } })
+        return proven
+          ? ok({ worktree: { id: 'wt-new' } })
+          : ({
+              ...base,
+              ok: false,
+              error: { code: 'invalid_state', retryable: false, message: 'no' },
+            } as DevReply)
       case 'dev.session.create':
         return ok({ id: 'ses-new', generation: 1 })
       default:
@@ -162,7 +168,7 @@ describe('a project folder without Git', () => {
     newSession()
     await settle()
     expect(view.pendingStarts.failures().get(PROJECT)).toBe(
-      'Notes is not a Git repository. Run git init in its folder, then start a session.'
+      'Notes is not a Git repository. Run git init in its folder, then try again.'
     )
     expect(view.operations).not.toContain('dev.session.create')
     view.gitInit()

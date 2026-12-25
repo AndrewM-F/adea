@@ -26,7 +26,7 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 
-import { runGit } from '../worktrees/git-run'
+import { runGit, runGitChecked } from '../worktrees/git-run'
 import { createSlicedYield } from '../sliced-yield'
 import {
   basenameOf,
@@ -42,10 +42,15 @@ import {
   measureBytes,
   modifiedAtOf,
   parseWorktreePorcelain,
+  proveLeftoverTemp,
+  provenGone,
+  registeredCheckoutGuard,
+  TEMP_MIN_AGE_MS,
   staleArtifactCandidates,
   trashDestinationName,
   worktreePathAllowed,
   type JanitorFs,
+  type JanitorFsEntry,
   type JanitorScanEntry,
   type JanitorSectionKind,
 } from './janitor-model'
@@ -63,6 +68,10 @@ const MEASURE_ITEM_BUDGET_MS = 2_000
 const MEASURE_GLOBAL_BUDGET_MS = 6_000
 const MEASURE_MAX_ENTRIES = 200_000
 const MEASURE_MAX_DEPTH = 12
+/** Time to prove shared-temp entries left over: all of them in one scan, and one
+ * again right before it is removed. */
+const TEMP_SCAN_BUDGET_MS = 1_500
+const TEMP_COMMIT_BUDGET_MS = 2_000
 const PLAN_TTL_MS = 10 * 60_000
 /** The most items one plan names (the reply decoder's bound). */
 const JANITOR_MAX_PLAN_ITEMS = 100
@@ -142,6 +151,25 @@ export async function readJanitorWorktreeFacts(path: string): Promise<JanitorWor
   }
 }
 
+/** Fixed-argv: drops the one stale registration at `path` (its folder is gone).
+ * `git worktree prune` would drop every stale registration of the repository,
+ * including the ones the person did not pick and a checkout on a drive that is
+ * not mounted right now. Git itself refuses a locked entry. */
+export async function pruneJanitorWorktree(root: string, path: string): Promise<void> {
+  await runGitChecked(['worktree', 'remove', '--', path], { cwd: root, timeoutMs: 10_000 })
+}
+
+/** The reply decoder's text bounds: one longer text would refuse the whole list. */
+const LABEL_MAX_CHARS = 256
+const PATH_LABEL_MAX_CHARS = 512
+
+/** Keeps both ends of a text that is too long for the reply. */
+function shortened(text: string, max: number): string {
+  if (text.length <= max) return text
+  const head = Math.ceil((max - 1) / 2)
+  return `${text.slice(0, head)}…${text.slice(text.length - (max - 1 - head))}`
+}
+
 type JanitorError = Readonly<{ code: string; message: string; retryable?: boolean }>
 
 function janitorError(code: string, message: string): JanitorError {
@@ -154,13 +182,14 @@ export type CreateJanitorAuthorityInput = Readonly<{
   /** Fixed-argv `git worktree list --porcelain` for one root; a failing or
    * missing git contributes no worktree items (truthful absence). */
   gitWorktreeList?(root: string): Promise<string> | string
-  /** Fixed-argv `git worktree prune` for one repository root. */
-  gitWorktreePrune?(root: string): Promise<void> | void
+  /** Drops one stale worktree registration of a repository, and no other. */
+  gitWorktreePrune?(root: string, path: string): Promise<void> | void
   /** Lock the linked worktree's admin directory before a recoverable move. */
   gitWorktreeLock?(root: string, path: string, reason: string): Promise<void> | void
   /** Repair the moved checkout's Git pointers without removing its lock. */
   gitWorktreeRepair?(root: string, path: string): Promise<void> | void
-  /** Canonical roots Adea registers; those keep their own lifecycle. */
+  /** Canonical roots Adea registers, in any workspace; those keep their own
+   * lifecycle, and no item may be one or hold one. */
   registeredRoots(): readonly string[]
   /** The configured scan roots; the composition defaults these to the
    * register's authorized repository roots. */
@@ -212,7 +241,12 @@ type PlanEntry = Readonly<{
 /** The node filesystem narrowed to the janitor's read/move surface. */
 const nodeJanitorFs: JanitorFs = {
   lstat(path) {
-    const presented = lstatSync(path, { throwIfNoEntry: false })
+    let presented: ReturnType<typeof lstatSync>
+    try {
+      presented = lstatSync(path, { throwIfNoEntry: false })
+    } catch {
+      return undefined // Inside a folder this user may not enter.
+    }
     if (!presented) return undefined
     return {
       isDirectory: presented.isDirectory(),
@@ -225,6 +259,7 @@ const nodeJanitorFs: JanitorFs = {
           ? presented.blocks * 512
           : presented.size,
       mtimeMs: presented.mtimeMs,
+      ctimeMs: presented.ctimeMs,
     }
   },
   readdir(path) {
@@ -298,11 +333,21 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
 
   function toItem(cached: CachedItem): JanitorItem {
     const { entry } = cached
+    const facts = entry.worktree
     const worktree =
-      entry.worktree === undefined
+      facts === undefined
         ? undefined
         : {
-            ...entry.worktree,
+            registered: facts.registered,
+            ...(facts.branchLabel !== undefined
+              ? { branchLabel: shortened(facts.branchLabel, LABEL_MAX_CHARS) }
+              : {}),
+            ...(facts.prunableReason !== undefined
+              ? { prunableReason: shortened(facts.prunableReason, LABEL_MAX_CHARS) }
+              : {}),
+            ...(facts.repoLabel !== undefined
+              ? { repoLabel: shortened(facts.repoLabel, LABEL_MAX_CHARS) }
+              : {}),
             ...(cached.facts !== undefined
               ? {
                   changes: cached.facts.changes,
@@ -315,8 +360,8 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     return {
       id: entry.id,
       section: entry.section,
-      label: entry.label,
-      pathLabel: entry.pathLabel,
+      label: shortened(entry.label, LABEL_MAX_CHARS),
+      pathLabel: shortened(entry.pathLabel, PATH_LABEL_MAX_CHARS),
       ...(cached.bytes !== undefined ? { bytes: String(cached.bytes) } : {}),
       state: cached.itemState,
       ...(entry.modifiedAt !== undefined ? { modifiedAt: entry.modifiedAt } : {}),
@@ -330,7 +375,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     section: JanitorSectionKind,
     path: string,
     label: string,
-    presented: NonNullable<ReturnType<JanitorFs['lstat']>>
+    presented: JanitorFsEntry
   ): JanitorScanEntry {
     const modifiedAt = modifiedAtOf(presented.mtimeMs, now)
     return {
@@ -345,6 +390,12 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       isDirectory: presented.isDirectory,
       worktree: undefined,
     }
+  }
+
+  /** Refuses a checkout Adea uses and any folder that holds one. Read again
+   * at every commit: a session may have started there since the scan. */
+  function checkoutGuard() {
+    return registeredCheckoutGuard(fs, [...input.registeredRoots(), ...input.scanRoots()])
   }
 
   /** A bounded per-section collector for one scan phase. */
@@ -403,7 +454,16 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     repoRun = undefined
     const yieldNow = createSlicedYield(now)
     const collected = collector()
-    const admit = (entry: JanitorScanEntry): void => collected.admit(entry)
+    const holdsCheckout = checkoutGuard()
+    const admit = (
+      section: JanitorSectionKind,
+      path: string,
+      label: string,
+      presented: JanitorFsEntry
+    ): void => {
+      if (!holdsCheckout(path, presented))
+        collected.admit(junkEntry(section, path, label, presented))
+    }
 
     // The four primary junk roots: first-level entries only, symlinks and
     // non-directories skipped except in the Trash, where files are junk too.
@@ -426,16 +486,19 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         const presented = fs.lstat(path)
         if (!presented || presented.isSymbolicLink) continue
         if (!presented.isDirectory && section !== 'trash') continue
-        admit(junkEntry(section, path, name, presented))
+        // Another disk mounted here: its contents are nobody's junk.
+        if (presented.identity.device !== rootEntry.identity.device) continue
+        admit(section, path, name, presented)
       }
     }
 
     // The fixed developer-tool, Xcode, and shared-temp locations.
+    const tempDeadline = now() + TEMP_SCAN_BUDGET_MS
     for (const extra of janitorExtraRoots(home, input.tmpRoot)) {
       const rootEntry = fs.lstat(extra.root)
       if (!rootEntry || rootEntry.isSymbolicLink || !rootEntry.isDirectory) continue
       if (extra.mode === 'self') {
-        admit(junkEntry(extra.section, extra.root, extra.label, rootEntry))
+        admit(extra.section, extra.root, extra.label, rootEntry)
         continue
       }
       let names: readonly string[]
@@ -452,14 +515,20 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         const presented = fs.lstat(path)
         if (!presented || presented.isSymbolicLink) continue
         if (!presented.isDirectory && extra.section !== 'temp') continue
-        if (extra.minAgeMs !== undefined && now() - presented.mtimeMs < extra.minAgeMs) continue
+        // Another disk mounted here: its contents are nobody's cache.
+        if (presented.identity.device !== rootEntry.identity.device) continue
+        if (extra.minAgeMs !== undefined) {
+          const since = now() - extra.minAgeMs
+          if (presented.mtimeMs > since) continue
+          const proof = await proveLeftoverTemp(fs, path, since, tempDeadline, now, { yieldNow })
+          if (proof === 'unproven') collected.markTruncated()
+          if (proof !== 'leftover') continue
+        }
         admit(
-          junkEntry(
-            extra.section,
-            path,
-            extra.section === 'temp' ? name : `${extra.label} · ${name}`,
-            presented
-          )
+          extra.section,
+          path,
+          extra.section === 'temp' ? name : `${extra.label} · ${name}`,
+          presented
         )
       }
     }
@@ -546,6 +615,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         )
         repositoriesChecked = listings.size
         const registered = input.registeredRoots()
+        const holdsCheckout = checkoutGuard()
         for (const root of roots) {
           await yieldNow()
           const stdout = listings.get(root)
@@ -561,6 +631,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
             await yieldNow()
             if (!worktreePathAllowed(home, candidate.canonicalPath)) continue
             const presented = fs.lstat(candidate.canonicalPath)
+            if (holdsCheckout(candidate.canonicalPath, presented)) continue
             if (candidate.disposal === 'trash') {
               // A healthy unregistered worktree is a move-to-Trash candidate:
               // a real directory carrying a `.git` pointer file. Anything else
@@ -569,6 +640,9 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
               const pointer = fs.lstat(`${candidate.canonicalPath}/.git`)
               if (!pointer || pointer.isSymbolicLink || !pointer.isFile) continue
               projects.add(candidate.canonicalPath)
+            } else if (!presented && !provenGone(fs, candidate.canonicalPath)) {
+              // Git calls a worktree it may not look at gone, too.
+              continue
             }
             const modifiedAt = presented ? modifiedAtOf(presented.mtimeMs, now) : undefined
             admit(
@@ -608,6 +682,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         const queue = [...projects].toSorted().slice(0, ARTIFACT_PROJECT_LIMIT)
         if (projects.size > ARTIFACT_PROJECT_LIMIT) truncated = true
         const artifactDeadline = now() + ARTIFACT_BUDGET_MS
+        const holdsCheckout = checkoutGuard()
         let artifactCursor = 0
         await Promise.all(
           Array.from({ length: Math.min(LIST_CONCURRENCY, queue.length) }, async () => {
@@ -635,6 +710,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
               const project = parts.slice(-2).join('/')
               for (const candidate of candidates) {
                 if (!provenSet.has(candidate.relativePath)) continue
+                if (holdsCheckout(candidate.path, undefined)) continue
                 const lastUsed = modifiedAtOf(candidate.lastUsedMs, now)
                 admit({
                   id: janitorItemId(candidate.path),
@@ -683,6 +759,14 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     return scanRepositories()
   }
 
+  /** Adds measured facts to a listed item. A scan may have finished while they
+   * were read: an item it dropped or listed anew keeps what that scan said. */
+  function record(measured: CachedItem, facts: Partial<CachedItem>): void {
+    const current = items.get(measured.entry.id)
+    if (current?.entry !== measured.entry) return
+    items = new Map(items).set(measured.entry.id, { ...current, ...facts })
+  }
+
   async function measure(ids: readonly string[]): Promise<JanitorMeasurePage> {
     const deadline = now() + MEASURE_GLOBAL_BUDGET_MS
     const measureYield = createSlicedYield(now)
@@ -710,20 +794,15 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         now,
         { yieldNow: measureYield }
       )
-      let updated: CachedItem
-      if (outcome.state === 'measured') {
-        updated = { ...cached, bytes: outcome.bytes, itemState: 'measured', measuredAt: now() }
-      } else if (outcome.state === 'stale') {
-        updated = {
-          ...cached,
-          ...(outcome.bytes !== undefined ? { bytes: outcome.bytes } : {}),
-          itemState: 'stale',
-          measuredAt: now(),
-        }
-      } else {
-        updated = { ...cached, bytes: undefined, itemState: 'unreadable', measuredAt: now() }
-      }
-      items = new Map(items).set(id, updated)
+      record(cached, {
+        ...(outcome.state === 'unreadable'
+          ? { bytes: undefined }
+          : outcome.bytes !== undefined
+            ? { bytes: outcome.bytes }
+            : {}),
+        itemState: outcome.state,
+        measuredAt: now(),
+      })
       touched.add(id)
     }
 
@@ -757,7 +836,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
             } catch {
               facts = { changes: 'unknown' }
             }
-            items = new Map(items).set(id, { ...cached, facts, factsAt: now() })
+            record(cached, { facts, factsAt: now() })
             touched.add(id)
           }
         })
@@ -765,7 +844,9 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     }
     const measured = [...new Set(ids)]
       .filter((id) => touched.has(id))
-      .map((id) => toItem(items.get(id) as CachedItem))
+      .map((id) => items.get(id))
+      .filter((cached): cached is CachedItem => cached !== undefined)
+      .map(toItem)
     return { items: measured, observedAt: new Date(now()).toISOString() }
   }
 
@@ -863,7 +944,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     if (resource.kind !== 'janitor_plan' || resource.id !== body.planId) {
       throw janitorError('identity_mismatch', 'resource binding does not name the staged plan')
     }
-    if (resource.generation !== entry.generation) {
+    if (resource.generation !== entry.generation || entry.generation !== observationGeneration) {
       throw janitorError('stale_generation', 'the plan is bound to another scan generation')
     }
     if (entry.digest !== body.planDigest) {
@@ -872,7 +953,12 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     plans.delete(body.planId) // Single use.
     const outcomes: Array<JanitorCommitResult['outcomes'][number]> = []
     for (const cached of entry.items) {
-      outcomes.push(await commitItem(cached, entry.quickClean))
+      const outcome = await commitItem(cached, entry.quickClean)
+      outcomes.push(
+        outcome.detail === undefined
+          ? outcome
+          : { ...outcome, detail: shortened(outcome.detail, PATH_LABEL_MAX_CHARS) }
+      )
     }
     return { outcomes, observedAt: new Date(now()).toISOString() }
   }
@@ -882,19 +968,24 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     quickClean = false
   ): Promise<JanitorCommitResult['outcomes'][number]> {
     const { entry } = cached
+    if (checkoutGuard()(entry.canonicalPath, fs.lstat(entry.canonicalPath))) {
+      return { itemId: entry.id, outcome: 'skipped', detail: 'ADEA uses this checkout' }
+    }
     if (entry.disposal === 'prune') {
       // Git's own prunable reason said the directory is gone at scan time;
       // re-prove that immediately before the prune so a reappeared checkout
       // is never pruned.
-      const presented = fs.lstat(entry.canonicalPath)
-      if (presented && !presented.isSymbolicLink) {
+      if (fs.lstat(entry.canonicalPath)) {
         return { itemId: entry.id, outcome: 'skipped', detail: 'the worktree directory exists' }
+      }
+      if (!provenGone(fs, entry.canonicalPath)) {
+        return { itemId: entry.id, outcome: 'skipped', detail: 'the folder could not be read' }
       }
       if (!input.gitWorktreePrune || !cached.repoRoot) {
         return { itemId: entry.id, outcome: 'failed', detail: 'prune is unavailable' }
       }
       try {
-        await input.gitWorktreePrune(cached.repoRoot)
+        await input.gitWorktreePrune(cached.repoRoot, entry.canonicalPath)
         return { itemId: entry.id, outcome: 'pruned' }
       } catch (error) {
         return {
@@ -916,6 +1007,22 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     // it for weeks; something touching it since the scan means it is in use.
     if (entry.scanMtimeMs !== undefined && presented.mtimeMs > entry.scanMtimeMs) {
       return { itemId: entry.id, outcome: 'skipped', detail: 'used since the scan' }
+    }
+    if (entry.section === 'temp') {
+      const proof = await proveLeftoverTemp(
+        fs,
+        entry.canonicalPath,
+        now() - TEMP_MIN_AGE_MS,
+        now() + TEMP_COMMIT_BUDGET_MS,
+        now,
+        { yieldNow: createSlicedYield(now) }
+      )
+      if (proof !== 'leftover') {
+        return { itemId: entry.id, outcome: 'skipped', detail: 'used since the scan' }
+      }
+      if (!identityMatches(fs.lstat(entry.canonicalPath), entry.identity, entry.isDirectory)) {
+        return { itemId: entry.id, outcome: 'skipped', detail: 'changed on disk since the scan' }
+      }
     }
     if (entry.disposal === 'trash_empty' || quickClean) {
       // Reached for entries discovered inside the Trash (the OS already
@@ -968,7 +1075,15 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       }
       // Acquiring the lock is asynchronous. Re-prove the selected directory
       // again with no await between this check and the rename.
-      if (!identityMatches(fs.lstat(entry.canonicalPath), entry.identity, entry.isDirectory)) {
+      const locked = fs.lstat(entry.canonicalPath)
+      if (checkoutGuard()(entry.canonicalPath, locked)) {
+        return {
+          itemId: entry.id,
+          outcome: 'skipped',
+          detail: 'ADEA uses this checkout; Git recovery lock may remain; verify manually',
+        }
+      }
+      if (!identityMatches(locked, entry.identity, entry.isDirectory)) {
         return {
           itemId: entry.id,
           outcome: 'skipped',

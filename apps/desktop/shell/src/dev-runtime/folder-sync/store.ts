@@ -43,6 +43,8 @@ export type StoredPair = Readonly<{
   projectId: string
   machineId: string
   remoteProjectId: string
+  /** The folder here that the base describes; a project can move to another one. */
+  path?: string
   /** The folder there, as the other machine named it when it accepted the pair. */
   remotePath?: string
   createdAt: string
@@ -58,6 +60,8 @@ type AcceptedPair = Readonly<{
   /** The controller's grant id here (`key:<senderKeyId>`) and its name. */
   peerId: string
   peerLabel: string
+  /** The folder the pair was accepted for; a project can move to another one. */
+  path?: string
   acceptedAt: string
   lastSeenAt?: string
 }>
@@ -93,6 +97,7 @@ function validPair(value: unknown): value is StoredPair {
     isFolderSyncId(value.projectId) &&
     text(value.machineId, 64) &&
     isFolderSyncId(value.remoteProjectId) &&
+    (value.path === undefined || text(value.path, 4096)) &&
     (value.remotePath === undefined || text(value.remotePath, 4096)) &&
     text(value.createdAt, 64) &&
     (value.lastSyncedAt === undefined || text(value.lastSyncedAt, 64)) &&
@@ -109,6 +114,7 @@ function validAccepted(value: unknown): value is AcceptedPair {
     isFolderSyncId(value.projectId) &&
     text(value.peerId, 300) &&
     text(value.peerLabel, 128) &&
+    (value.path === undefined || text(value.path, 4096)) &&
     text(value.acceptedAt, 64) &&
     (value.lastSeenAt === undefined || text(value.lastSeenAt, 64))
   )
@@ -116,6 +122,12 @@ function validAccepted(value: unknown): value is AcceptedPair {
 
 function validBase(value: unknown): value is PairBase {
   if (!isRecord(value) || !isRecord(value.files)) return false
+  const { copied } = value
+  if (
+    copied !== undefined &&
+    !(Array.isArray(copied) && copied.every((path) => folderSyncPath(path)))
+  )
+    return false
   return Object.entries(value.files).every(
     ([path, facts]) =>
       !!folderSyncPath(path) &&

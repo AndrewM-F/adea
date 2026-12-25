@@ -16,6 +16,8 @@ const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
 const { setDevSessionLayout } = await import('../src/layout/session-layout')
 const { forgetGitButlerStates, knownWorktreeMode, rememberGitButlerState } =
   await import('../src/gitbutler/worktree-mode')
+const { markNeedsYouSeen, needsYouSeen, reportNeedsYou, resetNeedsYou } =
+  await import('../src/layout/needs-you')
 const { pause, sidebarChunksLoaded } = await import('./until')
 await sidebarChunksLoaded()
 
@@ -145,6 +147,48 @@ const newWorktreeRow = () => document.querySelector('[data-slot="dev-new-worktre
 const groupBy = () => document.querySelector('[data-slot="workspace-nav-group-by"]')
 
 describe('the Dev sidebar before its reads answer', () => {
+  // Opening Dev view again reported "nobody waits" until the runs were read, which forgot every
+  // wait the person had seen: its dot and its Needs you item came back.
+  test('keeps the waits the person has seen', async () => {
+    resetNeedsYou()
+    reportNeedsYou(['ses-1', 'ses-2'])
+    markNeedsYouSeen('ses-1')
+    markNeedsYouSeen('ses-2')
+    const { runtime } = fakeRuntime()
+    const execute = async (command: DevCommand): Promise<DevReply> =>
+      command.operation === 'dev.harness.runs'
+        ? ({
+            schemaVersion: 1,
+            operation: command.operation,
+            requestId: '',
+            ok: true,
+            value: {
+              items: [
+                { id: 'run-1', runtimeSessionId: 'ses-1', state: 'awaiting_input', version: 1 },
+                { id: 'run-2', runtimeSessionId: 'ses-2', state: 'working', version: 1 },
+              ],
+            },
+          } as unknown as DevReply)
+        : runtime.execute(command)
+    renderSidebar(
+      { execute },
+      {
+        sessions: ['ses-1', 'ses-2'].map((id) => ({
+          id,
+          title: id,
+          state: 'active',
+          generation: 1,
+          hasActivity: true,
+          worktreeId: 'wt-main',
+        })),
+      }
+    )
+    expect(needsYouSeen('ses-1')).toBe(true)
+    await settle()
+    expect(needsYouSeen('ses-1')).toBe(true)
+    resetNeedsYou()
+  })
+
   test('draws no New worktree controls while the worktree mode is unknown', async () => {
     setDevSessionLayout('vertical')
     const { runtime, answer } = fakeRuntime()

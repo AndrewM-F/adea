@@ -320,7 +320,8 @@ export function createPrerequisiteService(input: PrerequisiteServiceInput): Prer
           )
         // Installing answers an earlier Not now.
         setDeferred(id, false)
-        start(id)
+        // Another install may have started while this one looked: one job, never two installers.
+        if (!entry.job) start(id)
       }
       return report(false)
     },

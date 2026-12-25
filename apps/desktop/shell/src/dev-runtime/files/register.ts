@@ -21,6 +21,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
+  fchmodSync,
   fstatSync,
   linkSync,
   lstatSync,
@@ -282,7 +283,7 @@ function workspaceRelativePath(
 function resolveTargetPath(
   canonicalRoot: string,
   relativePath: string,
-  options: { allowFinalSymlink?: boolean } = {}
+  options: { allowFinalSymlink?: boolean; missingFolders?: boolean } = {}
 ): string {
   const segments = safeSegments(relativePath)
   let current = canonicalRoot
@@ -292,6 +293,8 @@ function resolveTargetPath(
     if (!stats) {
       // A missing component may only be the final one (creation paths).
       if (index === segments.length - 1) break
+      // A write may name a file whose folder is gone; it makes the folder again.
+      if (options.missingFolders) return join(current, ...segments.slice(index + 1))
       throw devError('not_found', 'parent directory does not exist inside the worktree')
     }
     if (stats.isSymbolicLink()) {
@@ -346,8 +349,8 @@ function assertExpectedIdentity(absolute: string, expected: FileIdentity): void 
   }
 }
 
-/** Identity-only check for a read that hands a path to another app (`openExternal`). A
- *  directory's mtime and size move whenever anything inside it changes, so pinning them made
+/** Identity-only check, for a read that hands a path to another app (`openExternal`) and for
+ *  folders. A directory's mtime and size move whenever anything inside it changes, so pinning them made
  *  Reveal in Finder fail on any busy worktree root. Nothing is written, so the object being the
  *  same (device, inode, birth time) is the whole check. */
 function assertSameObject(absolute: string, expected: FileIdentity): void {
@@ -357,9 +360,16 @@ function assertSameObject(absolute: string, expected: FileIdentity): void {
   for (const key of ['device', 'inode', 'birthtimeNs'] as const) {
     const pinned = expected[key]
     if (pinned !== undefined && pinned !== current[key]) {
-      throw devError('file_changed', `file identity changed on disk (${key}); nothing was opened`)
+      throw devError('file_changed', `file identity changed on disk (${key}); nothing was done`)
     }
   }
+}
+
+/** The check for moving or copying what the person picked: a file as it was listed, or the same
+ *  folder, whatever changed inside it since. */
+function assertExpectedEntry(absolute: string, expected: FileIdentity): void {
+  if (bigintLstat(absolute)?.isDirectory()) assertSameObject(absolute, expected)
+  else assertExpectedIdentity(absolute, expected)
 }
 
 function classifyKind(stats: Stats | BigStats): FileEntry['kind'] {
@@ -404,13 +414,20 @@ function fsyncDirectory(directory: string): void {
 }
 
 /** Owner-only same-directory temporary file, write, fsync, atomic rename —
- *  the reviewed permissions of the replaced file are preserved. */
-function atomicWrite(absolute: string, content: Uint8Array, mode: number): void {
+ *  the reviewed permissions of the replaced file are preserved.
+ *  @public Its test loads it in a child process with a file size limit. */
+export function atomicWrite(absolute: string, content: Uint8Array, mode: number): void {
   const directory = dirname(absolute)
   const temp = join(directory, `.adea-tmp-${randomUUID()}`)
   let fd: number | undefined
   try {
     fd = openSync(temp, 'wx', mode)
+    // The mode given to `open` is cut down by the umask, which would drop a group-writable bit.
+    try {
+      fchmodSync(fd, mode)
+    } catch {
+      // A disk without permission bits (a FAT stick, some network shares) has none to keep.
+    }
     writeFullySync(fd, content)
     fsyncSync(fd)
   } catch (error) {
@@ -459,15 +476,21 @@ function atomicCreateNew(absolute: string, content: Uint8Array, mode: number): v
   try {
     linkSync(temp, absolute)
     unlinkSync(temp)
-  } catch {
+  } catch (error) {
     try {
       unlinkSync(temp)
     } catch {
       // Temp cleanup; the typed error surfaces below.
     }
+    if (!alreadyExists(error)) throw error
     throw devError('path_collision', 'creation lost a create race or destination exists')
   }
   fsyncDirectory(directory)
+}
+
+/** Only this error means the name is taken; any other failure keeps its own reason. */
+function alreadyExists(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 'EEXIST'
 }
 
 function requireRegularFileTarget(absolute: string, allowMissing: boolean): Stats | undefined {
@@ -518,6 +541,20 @@ type RgEvent = {
   }
 }
 
+/** Ripgrep counts bytes; a preview and an editor column count characters. Each offset asked for is
+ *  at or after the one before, so a long line is read once. */
+function characterOffsets(line: string): (byteOffset: number) => number {
+  const bytes = Buffer.from(line, 'utf8')
+  if (bytes.byteLength === line.length) return (byteOffset) => byteOffset
+  let atByte = 0
+  let atCharacter = 0
+  return (byteOffset) => {
+    atCharacter += bytes.toString('utf8', atByte, byteOffset).length
+    atByte = byteOffset
+    return atCharacter
+  }
+}
+
 async function runRipgrep(input: {
   rgPath: string
   canonicalRoot: string
@@ -532,8 +569,13 @@ async function runRipgrep(input: {
   const args = [
     '--json',
     '--no-config',
+    // Dotfiles count, as they do in the tree and in quick open; Git's own folder does not.
+    '--hidden',
     ...(input.globs.length > 0 ? input.globs.flatMap((glob) => ['-g', glob]) : []),
     ...(input.managedSource ? MANAGED_SEARCH_EXCLUSIONS.flatMap((glob) => ['--iglob', glob]) : []),
+    // Last, since the last filter that fits a path decides.
+    '--glob',
+    '!.git',
     '-e',
     input.query,
     '.',
@@ -547,15 +589,24 @@ async function runRipgrep(input: {
     },
     stdin: 'ignore',
     stdout: 'pipe',
-    stderr: 'ignore',
+    stderr: 'pipe',
   })
+  // Read as it comes, so a full pipe never stops ripgrep; only the start says what went wrong.
+  let complaint = ''
+  const complaints = (async () => {
+    const text = new TextDecoder()
+    for await (const chunk of proc.stderr)
+      if (complaint.length < 4_096) complaint += text.decode(chunk, { stream: true })
+  })().catch(() => undefined)
   const decoder = new TextDecoder()
   let buffered = ''
   let emittedBytes = 0
   const matches: SearchMatch[] = []
   const matchedFiles = new Set<string>()
 
+  let timedOut = false
   const timer = setTimeout(() => {
+    timedOut = true
     try {
       proc.kill()
     } catch {
@@ -576,15 +627,6 @@ async function runRipgrep(input: {
         buffered = buffered.slice(newlineIndex + 1)
         newlineIndex = buffered.indexOf('\n')
         if (line.length === 0) continue
-        emittedBytes += line.length + 1
-        if (emittedBytes > SEARCH_RESULT_BYTES_CAP) {
-          try {
-            proc.kill()
-          } catch {
-            // Already exiting.
-          }
-          return matches
-        }
         let event: RgEvent
         try {
           event = JSON.parse(line) as RgEvent
@@ -612,8 +654,30 @@ async function runRipgrep(input: {
           }
           return matches
         }
-        const previewText = (event.data.lines?.text ?? '').replace(/\n$/, '')
-        const submatches = event.data.submatches ?? []
+        const lineText = event.data.lines?.text ?? ''
+        const preview = lineText.replace(/\r?\n$/, '').slice(0, SEARCH_PREVIEW_MAX)
+        // Only what the reply carries counts against its budget: one match in a minified file is a
+        // line of megabytes here and a short preview there, and must not end the search.
+        emittedBytes += relativeFile.length + preview.length
+        if (emittedBytes > SEARCH_RESULT_BYTES_CAP) {
+          try {
+            proc.kill()
+          } catch {
+            // Already exiting.
+          }
+          return matches
+        }
+        const toCharacter = characterOffsets(lineText)
+        // Only ranges the preview shows: a minified line can hold a hundred thousand.
+        const ranges: { start: number; end: number }[] = []
+        let column = 1
+        for (const [index, { start, end }] of (event.data.submatches ?? []).entries()) {
+          if (typeof start !== 'number' || typeof end !== 'number') continue
+          const from = toCharacter(start)
+          if (index === 0) column = from + 1
+          if (from >= preview.length) break
+          ranges.push({ start: from, end: toCharacter(end) })
+        }
         matches.push({
           path: {
             worktreeId: input.worktreeId,
@@ -622,17 +686,22 @@ async function runRipgrep(input: {
           },
           identity: { ...ABSENT_IDENTITY },
           line: event.data.line_number ?? 1,
-          column: (submatches[0]?.start ?? 0) + 1,
-          preview: previewText.slice(0, SEARCH_PREVIEW_MAX),
-          ranges: submatches
-            .filter((range) => typeof range.start === 'number' && typeof range.end === 'number')
-            .map((range) => ({ start: range.start as number, end: range.end as number })),
+          column,
+          preview,
+          ranges,
         })
       }
     }
   } finally {
     clearTimeout(timer)
   }
+  if (matches.length > 0) return matches
+  // Nothing found is only an answer when ripgrep finished looking.
+  if (timedOut)
+    throw devError('timeout', 'the search took too long; narrow it to fewer files or text', true)
+  await complaints
+  if (/regex parse error|error parsing regex|compiled regex exceeds/i.test(complaint))
+    throw devError('invalid_state', 'not a valid search pattern; put \\ before ( [ { . * + ? | \\')
   return matches
 }
 
@@ -1166,7 +1235,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const body = devOperationDecoders['dev.files.write'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
-      const absolute = resolveTargetPath(canonicalRoot, relativePath)
+      const absolute = resolveTargetPath(canonicalRoot, relativePath, { missingFolders: true })
       guardPath(absolute)
       requireRegularFileTarget(absolute, true)
       // CAS first: a mismatch throws file_changed and performs no write.
@@ -1185,6 +1254,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const existing = bigintLstat(absolute)
       const previousIdentity = existing ? fileIdentityOf(existing) : { ...ABSENT_IDENTITY }
       const mode = existing ? Number(existing.mode & 0o777n) || 0o644 : 0o644
+      mkdirSync(dirname(absolute), { recursive: true, mode: 0o755 })
       atomicWrite(absolute, normalized, mode)
       const entry = toFileEntry(worktreeId, rootIdentity, relativePath, absolute, nowIso(now))
       const result: FileWriteResult = {
@@ -1272,7 +1342,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         )
       const { worktreeId, canonicalRoot, rootIdentity, guardPath } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
-      const absolute = resolveTargetPath(canonicalRoot, relativePath)
+      const absolute = resolveTargetPath(canonicalRoot, relativePath, { missingFolders: true })
       guardPath(absolute)
       requireRegularFileTarget(absolute, true)
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
@@ -1319,7 +1389,8 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       if (body.kind === 'directory') {
         try {
           mkdirSync(absolute, { recursive: false, mode: 0o755 })
-        } catch {
+        } catch (error) {
+          if (!alreadyExists(error)) throw error
           throw devError('path_collision', 'directory exists or creation lost a create race')
         }
         fsyncDirectory(dirname(absolute))
@@ -1338,28 +1409,43 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const fromRelative = workspaceRelativePath(worktreeId, body.from, rootIdentity)
       const fromAbsolute = resolveTargetPath(canonicalRoot, fromRelative)
       guardPath(fromAbsolute)
-      assertExpectedIdentity(fromAbsolute, body.expectedIdentity as FileIdentity)
+      assertExpectedEntry(fromAbsolute, body.expectedIdentity as FileIdentity)
       const toRelative = workspaceRelativePath(worktreeId, body.to, rootIdentity)
       const toAbsolute = resolveTargetPath(canonicalRoot, toRelative)
       guardPath(toAbsolute)
-      if (lstatSync(toAbsolute, { throwIfNoEntry: false }))
+      const source = bigintLstat(fromAbsolute)
+      const taken = bigintLstat(toAbsolute)
+      // macOS and Windows find the picked entry itself under a name that differs in capitals only.
+      const recased =
+        taken !== undefined &&
+        taken.dev === source?.dev &&
+        taken.ino === source.ino &&
+        fromRelative.normalize().toLowerCase() === toRelative.normalize().toLowerCase()
+      if (taken && !recased)
         throw devError('path_collision', `destination already exists: ${toRelative}`)
-      // link + unlink gives failIfExists semantics atomically (rename would
-      // silently overwrite an existing destination).
-      try {
-        linkSync(fromAbsolute, toAbsolute)
-      } catch {
-        throw devError('path_collision', `destination already exists: ${toRelative}`)
-      }
-      try {
-        unlinkSync(fromAbsolute)
-      } catch (error) {
+      if (recased || source?.isDirectory()) {
+        // A folder cannot be hard-linked. Renaming one onto a file or a folder with anything in it
+        // fails, so nothing is lost to a destination that appeared since the check above.
+        renameSync(fromAbsolute, toAbsolute)
+      } else {
+        // link + unlink gives failIfExists semantics atomically (rename would
+        // silently overwrite an existing destination).
         try {
-          unlinkSync(toAbsolute)
-        } catch {
-          // Rollback best-effort; the original failure surfaces.
+          linkSync(fromAbsolute, toAbsolute)
+        } catch (error) {
+          if (!alreadyExists(error)) throw error
+          throw devError('path_collision', `destination already exists: ${toRelative}`)
         }
-        throw error
+        try {
+          unlinkSync(fromAbsolute)
+        } catch (error) {
+          try {
+            unlinkSync(toAbsolute)
+          } catch {
+            // Rollback best-effort; the original failure surfaces.
+          }
+          throw error
+        }
       }
       fsyncDirectory(dirname(toAbsolute))
       return toFileEntry(worktreeId, rootIdentity, toRelative, toAbsolute, nowIso(now))
@@ -1641,7 +1727,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       guardPath(fromAbsolute)
       if (!bigintLstat(fromAbsolute))
         throw devError('not_found', 'source does not exist inside the worktree')
-      assertExpectedIdentity(fromAbsolute, body.expectedIdentity as FileIdentity)
+      assertExpectedEntry(fromAbsolute, body.expectedIdentity as FileIdentity)
       const toRelative = workspaceRelativePath(worktreeId, body.to, rootIdentity)
       if (fromRelative === toRelative)
         throw devError('invalid_state', 'copy source and destination are identical')
@@ -2090,7 +2176,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       }
       try {
         requireAttachableWorktree(record, grant.resource.generation)
-        if (fd === undefined) fd = openSync(temp, 'wx', 0o600)
+        if (fd === undefined) {
+          mkdirSync(dirname(record.absolute), { recursive: true, mode: 0o755 })
+          fd = openSync(temp, 'wx', 0o600)
+        }
         writeFullySync(fd, frame.bytes)
         digest.update(frame.bytes)
         received += BigInt(frame.bytes.byteLength)
@@ -2335,6 +2424,29 @@ async function ignoredChildren(directory: string): Promise<Set<string> | undefin
   }
 }
 
+const GIT_ESCAPES: Readonly<Record<string, string>> = {
+  a: '\u0007',
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+}
+
+/** A path as Git prints it: in quotes, with C escapes, when it holds a quote, a backslash or a
+ *  control character (`core.quotepath=false` leaves other characters alone). */
+function unquoteGitPath(line: string): string {
+  if (!line.startsWith('"')) return line
+  return line
+    .slice(1, -1)
+    .replace(/\\([0-7]{3}|.)/g, (_match, code: string) =>
+      code.length === 3
+        ? String.fromCharCode(Number.parseInt(code, 8))
+        : (GIT_ESCAPES[code] ?? code)
+    )
+}
+
 /** The fallback: Git's verdict name by name, in bounded batches. */
 async function checkIgnoredNames(
   directory: string,
@@ -2351,13 +2463,15 @@ async function checkIgnoredNames(
           'core.quotepath=false',
           'check-ignore',
           '--',
-          ...names.slice(start, start + IGNORE_CHECK_BATCH),
+          // A bare name that starts with ':' is pathspec magic, and one bad name fails the batch.
+          ...names.slice(start, start + IGNORE_CHECK_BATCH).map((name) => `./${name}`),
         ],
         { cwd: directory, timeoutMs: 3_000 }
       )
       // Exit 0: some are ignored; 1: none are; anything else is a failure and says nothing.
       if (result.exitCode === 0)
-        for (const name of result.stdout.split('\n')) if (name.length > 0) ignored.add(name)
+        for (const line of result.stdout.split('\n'))
+          if (line.length > 0) ignored.add(unquoteGitPath(line).slice('./'.length))
     } catch {
       // Not read as ignored.
     }
@@ -2366,9 +2480,16 @@ async function checkIgnoredNames(
 }
 
 function mapFilesError(error: unknown): unknown {
-  const candidate = error as { code?: unknown; message?: unknown; retryable?: unknown }
+  const candidate = error as {
+    code?: unknown
+    errno?: unknown
+    message?: unknown
+    retryable?: unknown
+  }
   if (
     candidate &&
+    // A system error's own code (ENOSPC, EACCES) is not a runtime error code; its message has it.
+    candidate.errno === undefined &&
     typeof candidate.code === 'string' &&
     typeof candidate.message === 'string' &&
     (candidate.retryable === undefined || typeof candidate.retryable === 'boolean')

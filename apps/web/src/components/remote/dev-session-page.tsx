@@ -197,6 +197,7 @@ function SessionView(props: {
   onChanged: () => void
 }) {
   const [panel, setPanel] = createSignal<Panel>(props.session.terminal ? 'terminal' : 'chat')
+  const [draft, setDraft] = createSignal('')
   const [stopping, setStopping] = createSignal(false)
   const online = () => props.machine.state === 'online' && !props.machine.unavailable
   const canControl = createMemo(() => online() && !props.gone && props.machine.access === 'full')
@@ -361,6 +362,8 @@ function SessionView(props: {
               machine={props.machine}
               session={props.session}
               canControl={canControl()}
+              draft={draft()}
+              onDraft={setDraft}
               onOpenTerminal={() => setPanel('terminal')}
             />
           )}

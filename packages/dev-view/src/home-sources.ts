@@ -16,10 +16,12 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { buildDevCommand } from './browser/command'
 import type { DevRuntimeService } from './platform'
+import { endNeedsYou } from './layout/needs-you'
 import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
-import { createScmClient } from './source-control-app/client'
+import { createScmClient, readOpenPullRequests, refused } from './source-control-app/client'
 import { cliAgentNamed, detectCliAgent, type CliAgent } from './terminal/agents'
 import { rememberedTerminalAgent } from './terminal/running-agents'
+import { approvalCount, changesRequested, sameLogin } from './source-control-app/model/status'
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
 
 /** For Needs you and the notifications: a wait the person already saw in Dev view. */
@@ -162,17 +164,32 @@ function sessionLabel(context: { title?: string }, run: HarnessRun): string {
   return name ? `${name} session` : 'Session'
 }
 
-/** Latest run per session, newest first. */
+/**
+ * Latest run per agent, newest first: a session's own, and each one running `alongside` it in
+ * another terminal, which never stands in for the session's own.
+ */
 function latestRuns(runs: readonly HarnessRun[]): HarnessRun[] {
   const latest = new Map<string, HarnessRun>()
   for (const run of runs) {
-    const seen = latest.get(run.runtimeSessionId)
-    if (!seen || (run.startedAt ?? '') > (seen.startedAt ?? ''))
-      latest.set(run.runtimeSessionId, run)
+    const agent = run.alongside
+      ? `${run.runtimeSessionId}\n${run.terminalId ?? run.id}`
+      : run.runtimeSessionId
+    const seen = latest.get(agent)
+    if (!seen || (run.startedAt ?? '') > (seen.startedAt ?? '')) latest.set(agent, run)
   }
   return [...latest.values()].toSorted((a, b) =>
     (b.startedAt ?? '').localeCompare(a.startedAt ?? '')
   )
+}
+
+/** The first of each session's runs: a session is one row however many agents it has. */
+function onePerSession(runs: readonly HarnessRun[]): HarnessRun[] {
+  const listed = new Set<string>()
+  return runs.filter((run) => {
+    if (listed.has(run.runtimeSessionId)) return false
+    listed.add(run.runtimeSessionId)
+    return true
+  })
 }
 
 /** Elapsed time in one unit, short enough for a row's end: `45s`, `12m`, `3h`, `2d`. */
@@ -235,28 +252,28 @@ export function homeRunningRows(
   now: number,
   terminals: readonly HomeDevTerminal[] = []
 ): HomeDevRow[] {
-  const latest = latestRuns(runs)
-  const rows: HomeDevRow[] = latest
-    .filter((run) => RUNNING.has(run.state) || terminalWorking(boundTerminal(run, terminals)))
-    .map((run) => {
-      const context = sessionContext(run.runtimeSessionId, catalog)
-      const started = run.startedAt ? Date.parse(run.startedAt) : Number.NaN
-      const working = run.state === 'working' || !RUNNING.has(run.state)
-      return {
-        id: run.runtimeSessionId,
-        title: sessionLabel(context, run),
-        detail: context.place || undefined,
-        status: ACTIVITY_STATE_LABELS[working ? 'working' : run.state],
-        tone: working ? 'accent' : 'info',
-        ...(working ? { live: true } : {}),
-        meta: Number.isFinite(started) ? homeShortElapsed(Math.max(0, now - started)) : undefined,
-      }
-    })
+  const rows: HomeDevRow[] = onePerSession(
+    latestRuns(runs).filter(
+      (run) => RUNNING.has(run.state) || terminalWorking(boundTerminal(run, terminals))
+    )
+  ).map((run) => {
+    const context = sessionContext(run.runtimeSessionId, catalog)
+    const started = run.startedAt ? Date.parse(run.startedAt) : Number.NaN
+    const working = run.state === 'working' || !RUNNING.has(run.state)
+    return {
+      id: run.runtimeSessionId,
+      title: sessionLabel(context, run),
+      detail: context.place || undefined,
+      status: ACTIVITY_STATE_LABELS[working ? 'working' : run.state],
+      tone: working ? 'accent' : 'info',
+      ...(working ? { live: true } : {}),
+      meta: Number.isFinite(started) ? homeShortElapsed(Math.max(0, now - started)) : undefined,
+    }
+  })
   const listed = new Set(rows.map((row) => row.id))
-  const withRun = new Set(latest.map((run) => run.runtimeSessionId))
   for (const terminal of terminals) {
     if (terminal.state !== 'running' || !terminalWorking(terminal)) continue
-    if (listed.has(terminal.runtimeSessionId) || withRun.has(terminal.runtimeSessionId)) continue
+    if (listed.has(terminal.runtimeSessionId)) continue
     const context = sessionContext(terminal.runtimeSessionId, catalog)
     if (!context.session) continue
     listed.add(terminal.runtimeSessionId)
@@ -407,6 +424,13 @@ export function homeAttentionItems(
     // A terminal agent that says it is working is not waiting on anyone, whatever its run says.
     if (run.state === 'awaiting_input' && terminalWorking(boundTerminal(run, terminals))) continue
     seen.add(run.runtimeSessionId)
+    // Two of the session's agents wait: the session is one item, and an approval names it.
+    const id = `session:${run.runtimeSessionId}`
+    const other = items.findIndex((item) => item.id === id)
+    if (other !== -1) {
+      if (run.state !== 'awaiting_approval' || items[other]!.need === 'Approval') continue
+      items.splice(other, 1)
+    }
     const who = runName(run) ?? 'Agent'
     // A terminal agent's own words about what it waits for, when it reported them.
     const bound = run.terminalId
@@ -417,7 +441,7 @@ export function homeAttentionItems(
         ? bound.agentStatus.message
         : undefined
     items.push({
-      id: `session:${run.runtimeSessionId}`,
+      id,
       who,
       title: homeNeedHeadline(who, RUN_NEEDS[run.state], words),
       detail: [sessionLabel(context, run), context.place].filter(Boolean).join(' · ') || undefined,
@@ -461,29 +485,41 @@ const FINISHED_TONES: Partial<Record<HarnessRun['state'], HomeDevTone>> = {
 export function homeRecentRows(
   runs: readonly HarnessRun[],
   catalog: Catalog,
-  now?: number
+  now?: number,
+  terminals: readonly HomeDevTerminal[] = []
 ): HomeDevRow[] {
-  return latestRuns(runs)
-    .filter((run) => FINISHED.has(run.state))
-    .toSorted((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
-    .map((run) => {
-      const context = sessionContext(run.runtimeSessionId, catalog)
-      const finished = run.finishedAt ? Date.parse(run.finishedAt) : Number.NaN
-      return {
-        id: run.runtimeSessionId,
-        title: sessionLabel(context, run),
-        detail: context.place || undefined,
-        status: ACTIVITY_STATE_LABELS[run.state],
-        tone: FINISHED_TONES[run.state] ?? 'neutral',
-        meta:
-          now !== undefined && Number.isFinite(finished)
-            ? homeShortElapsed(Math.max(0, now - finished))
-            : undefined,
-      }
-    })
+  const latest = latestRuns(runs)
+  // A session another agent still works or waits in has not finished.
+  const live = new Set(
+    [
+      ...latest.filter((run) => RUNNING.has(run.state) || ATTENTION.has(run.state)),
+      ...terminals.filter((terminal) => terminal.state === 'running' && terminalWorking(terminal)),
+    ].map((entry) => entry.runtimeSessionId)
+  )
+  return onePerSession(
+    latest
+      .filter((run) => FINISHED.has(run.state) && !live.has(run.runtimeSessionId))
+      .toSorted((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
+  ).map((run) => {
+    const context = sessionContext(run.runtimeSessionId, catalog)
+    const finished = run.finishedAt ? Date.parse(run.finishedAt) : Number.NaN
+    return {
+      id: run.runtimeSessionId,
+      title: sessionLabel(context, run),
+      detail: context.place || undefined,
+      status: ACTIVITY_STATE_LABELS[run.state],
+      tone: FINISHED_TONES[run.state] ?? 'neutral',
+      meta:
+        now !== undefined && Number.isFinite(finished)
+          ? homeShortElapsed(Math.max(0, now - finished))
+          : undefined,
+    }
+  })
 }
 
-const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
+/** Approved as Source control's review chip reads it: decided, or approved where none is required. */
+const approved = (pr: GitHubPullRequestSummary) =>
+  pr.reviewDecision === 'approved' || (pr.reviewDecision === undefined && approvalCount(pr) > 0)
 
 function checksLabel(pr: GitHubPullRequestSummary): string {
   const { checks } = pr
@@ -491,8 +527,8 @@ function checksLabel(pr: GitHubPullRequestSummary): string {
   if (checks.state === 'failure' || checks.failing > 0) return 'Checks failing'
   if (checks.state === 'pending' || checks.running > 0)
     return `${checks.running || 'Checks'} running`
-  if (pr.reviewDecision === 'changes_requested') return 'Changes requested'
-  if (pr.reviewDecision === 'approved') return 'Approved'
+  if (changesRequested(pr)) return 'Changes requested'
+  if (approved(pr)) return 'Approved'
   return checks.state === 'success' ? 'Checks passed' : 'Open'
 }
 
@@ -501,8 +537,8 @@ function checksTone(pr: GitHubPullRequestSummary): HomeDevTone {
   if (pr.draft) return 'neutral'
   if (checks.state === 'failure' || checks.failing > 0) return 'danger'
   if (checks.state === 'pending' || checks.running > 0) return 'warning'
-  if (pr.reviewDecision === 'changes_requested') return 'warning'
-  return pr.reviewDecision === 'approved' || checks.state === 'success' ? 'success' : 'neutral'
+  if (changesRequested(pr)) return 'warning'
+  return approved(pr) || checks.state === 'success' ? 'success' : 'neutral'
 }
 
 /**
@@ -513,6 +549,7 @@ export function homePullRequestRows(
   prs: readonly GitHubPullRequestSummary[],
   viewers: ReadonlyMap<ScmProvider, string>
 ): HomeDevRow[] {
+  const listed = new Set<string>()
   const relevant = prs.flatMap((pr) => {
     const viewer = viewers.get(providerOf(pr.id))
     if (!viewer || pr.state !== 'open') return []
@@ -520,7 +557,11 @@ export function homePullRequestRows(
       (reviewer) => reviewer.kind !== 'team' && sameLogin(reviewer.login, viewer)
     )
     const authored = Boolean(pr.author && sameLogin(pr.author.login, viewer))
-    return requested || authored ? [{ pr, requested }] : []
+    if (!requested && !authored) return []
+    // A repository checked out twice is read twice, and both reads name the same pull requests.
+    if (listed.has(pr.id.toLowerCase())) return []
+    listed.add(pr.id.toLowerCase())
+    return [{ pr, requested }]
   })
   return relevant
     .toSorted(
@@ -669,7 +710,7 @@ export async function readHomeDevSources(
   const now = options.now ?? Date.now()
   const scm = createScmClient(runtime, scope)
 
-  const [runs, sessions, worktrees, projects, repos, terminals, families] = await Promise.all([
+  const [allRuns, sessions, worktrees, projects, repos, terminals, families] = await Promise.all([
     settle(harnessRuns(runtime, scope)),
     settle(scm.sessions()),
     settle(scm.worktrees()),
@@ -678,6 +719,9 @@ export async function readHomeDevSources(
     settle(liveTerminals(runtime, scope)),
     settle(harnessFamilies(runtime, scope)),
   ])
+  // An archived session keeps its runs on the host, but it is not listed and cannot be opened.
+  const listed = sessions && new Set(sessions.map((session) => session.id))
+  const runs = listed ? allRuns?.filter((run) => listed.has(run.runtimeSessionId)) : allRuns
   const folderNames = homeProjectNames(projects ?? [], repos ?? [])
   const catalog: Catalog = {
     sessions: sessions ?? [],
@@ -695,15 +739,35 @@ export async function readHomeDevSources(
   const sessionsSnapshot: HomeDevSnapshot = {
     targets,
     running: runs ? homeRunningRows(runs, catalog, now, terminals ?? []) : undefined,
-    recent: runs ? homeRecentRows(runs, catalog, now) : undefined,
+    recent: runs ? homeRecentRows(runs, catalog, now, terminals ?? []) : undefined,
     attention: runs ? homeAttentionItems(runs, catalog, terminals ?? []) : undefined,
+  }
+  if (sessions && terminals && sessionsSnapshot.attention) {
+    const waiting = new Set(sessionsSnapshot.attention.map((item) => item.runtimeSessionId))
+    endNeedsYou(sessions.map((session) => session.id).filter((id) => !waiting.has(id)))
   }
   if (!repos || options.attentionOnly) return sessionsSnapshot
   options.onSessions?.({ ...sessionsSnapshot, targets: new Map(targets) })
-  return { ...sessionsSnapshot, pullRequests: await readPullRequests(scm, repos, targets) }
+  return { ...sessionsSnapshot, pullRequests: await readPullRequests(runtime, scm, repos, targets) }
+}
+
+/** What the forges last answered, so one that stops answering (offline, rate limited) keeps it. */
+type LastForgeReads = Readonly<{
+  logins: Map<ScmProvider, string>
+  open: Map<string, readonly GitHubPullRequestSummary[]>
+}>
+const lastForgeReads = new WeakMap<DevRuntimeService, LastForgeReads>()
+
+function lastReadsOf(runtime: DevRuntimeService): LastForgeReads {
+  const known = lastForgeReads.get(runtime)
+  if (known) return known
+  const fresh: LastForgeReads = { logins: new Map(), open: new Map() }
+  lastForgeReads.set(runtime, fresh)
+  return fresh
 }
 
 async function readPullRequests(
+  runtime: DevRuntimeService,
   scm: ReturnType<typeof createScmClient>,
   repos: readonly Repo[],
   targets: Map<string, HomeDevTarget>
@@ -717,18 +781,31 @@ async function readPullRequests(
   // GitHub is the default forge when no repository names one, as in Source control.
   const providers = new Set<ScmProvider>(forged.map(([, provider]) => provider))
   if (providers.size === 0) providers.add('github')
+  const last = lastReadsOf(runtime)
   const viewers = new Map<ScmProvider, string>()
   for (const provider of providers) {
-    const account = await settle(scm.account(provider))
-    if (account?.login) viewers.set(provider, account.login)
+    try {
+      last.logins.set(provider, (await scm.account(provider)).login)
+    } catch (error) {
+      if (refused(error)) last.logins.delete(provider)
+    }
+    const login = last.logins.get(provider)
+    if (login) viewers.set(provider, login)
   }
   if (viewers.size === 0) return { state: 'disconnected', provider: [...providers][0]! }
   const pages = await Promise.all(
     forged
       .filter(([, provider]) => viewers.has(provider))
-      .map(([repoId]) => settle(scm.summaries(repoId, 'open')))
+      .map(async ([repoId]) => {
+        try {
+          last.open.set(repoId, (await readOpenPullRequests(scm, repoId)).items)
+        } catch (error) {
+          if (refused(error)) last.open.delete(repoId)
+        }
+        return last.open.get(repoId) ?? []
+      })
   )
-  const prs = pages.flatMap((page) => page?.items ?? [])
+  const prs = pages.flat()
   for (const pr of prs) targets.set(pr.id, { kind: 'url', url: pr.url })
   return { state: 'connected', rows: homePullRequestRows(prs, viewers) }
 }

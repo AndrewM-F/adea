@@ -26,6 +26,9 @@ export type JanitorFsEntry = Readonly<{
   /** Preferred byte estimate: allocated blocks when reported, else size. */
   bytes: number
   mtimeMs: number
+  /** When the entry was last written, renamed or put here; unpacking or moving a file keeps its old
+   * `mtimeMs`. */
+  ctimeMs?: number
 }>
 
 export type JanitorFs = Readonly<{
@@ -84,6 +87,8 @@ export type JanitorExtraRoot = Readonly<{
 }>
 
 const DAY_MS = 86_400_000
+/** Shared temp entries younger than this are never offered. */
+export const TEMP_MIN_AGE_MS = DAY_MS
 
 /** The rest of the closed junk universe: rebuildable developer-tool caches,
  * Xcode archives and device-support leftovers, and stale shared temp entries.
@@ -158,7 +163,7 @@ export function janitorExtraRoots(
       root: tmpRoot,
       mode: 'children',
       label: 'tmp',
-      minAgeMs: DAY_MS,
+      minAgeMs: TEMP_MIN_AGE_MS,
       skipPrefixes: ['.', 'com.apple.', 'launchd', 'powerlog', 'CoreSimulator', 'TemporaryItems'],
     },
   ]
@@ -330,7 +335,8 @@ export function parseWorktreePorcelain(stdout: string): readonly JanitorWorktree
     if (line.startsWith('branch ')) current.branchRef = line.slice('branch '.length)
     else if (line === 'detached') current.detached = true
     else if (line === 'bare') current.bare = true
-    else if (line === 'locked') current.locked = true
+    // `git worktree lock --reason` adds the reason after the attribute.
+    else if (line === 'locked' || line.startsWith('locked ')) current.locked = true
     else if (line.startsWith('prunable ')) current.prunable = line.slice('prunable '.length)
   }
   if (current) entries.push(current)
@@ -396,6 +402,55 @@ export async function measureBytes(
   return { state: 'measured', bytes: total }
 }
 
+/** Bounds of one shared-temp proof; past them the entry is not offered. */
+const TEMP_PROOF_MAX_ENTRIES = 20_000
+const TEMP_CHECKOUT_DEPTH = 2
+
+/** Whether a shared-temp entry is provably left over: nothing in it changed or
+ * was put there since `since`, and it holds no socket or pipe (a running program's, such as a
+ * terminal multiplexer's), no other disk mounted inside, and no Git checkout.
+ * A folder's own change time says nothing about files being written inside it.
+ * `unproven` when the bounds end the walk or a folder cannot be read. */
+export async function proveLeftoverTemp(
+  fs: JanitorFs,
+  root: string,
+  since: number,
+  deadlineMs: number,
+  now: () => number,
+  cooperation: JanitorCooperation = {}
+): Promise<'leftover' | 'in_use' | 'unproven'> {
+  const presented = fs.lstat(root)
+  if (!presented) return 'unproven'
+  const settled = (entry: JanitorFsEntry): boolean =>
+    (entry.isDirectory || entry.isFile || entry.isSymbolicLink) &&
+    entry.identity.device === presented.identity.device &&
+    !(Math.max(entry.mtimeMs, entry.ctimeMs ?? 0) > since)
+  if (!settled(presented)) return 'in_use'
+  if (!presented.isDirectory) return 'leftover'
+  let entries = 0
+  const queue: Readonly<{ path: string; depth: number }>[] = [{ path: root, depth: 0 }]
+  for (const current of queue) {
+    let names: readonly string[]
+    try {
+      names = fs.readdir(current.path)
+    } catch {
+      return 'unproven'
+    }
+    if (current.depth <= TEMP_CHECKOUT_DEPTH && names.includes('.git')) return 'in_use'
+    for (const name of names) {
+      entries += 1
+      if (entries % 64 === 0) await cooperation.yieldNow?.()
+      if (entries > TEMP_PROOF_MAX_ENTRIES || now() > deadlineMs) return 'unproven'
+      const path = `${current.path}/${name}`
+      const child = fs.lstat(path)
+      if (!child) continue
+      if (!settled(child)) return 'in_use'
+      if (child.isDirectory && !child.isSymbolicLink) queue.push({ path, depth: current.depth + 1 })
+    }
+  }
+  return 'leftover'
+}
+
 /** Canonical plan digest (registry `sha256`): key order sorted so the same
  * facts always produce the same digest across plan and commit. */
 export function janitorPlanDigest(
@@ -422,12 +477,15 @@ export function janitorPlanDigest(
 }
 
 /** The Trash destination name: recognizable, and unique inside the Trash
- * without overwriting anything (`name`, `name-2`, `name-3`, …). */
+ * without overwriting anything (`name`, `name-2`, `name-3`, …). A Mac disk
+ * treats two letter cases, and two spellings of an accent, as one name. */
 export function trashDestinationName(existing: readonly string[], base: string): string {
-  if (!existing.includes(base)) return base
+  const same = (name: string): string => name.normalize('NFC').toLowerCase()
+  const taken = new Set(existing.map(same))
+  if (!taken.has(same(base))) return base
   for (let index = 2; ; index += 1) {
     const candidate = `${base}-${index}`
-    if (!existing.includes(candidate)) return candidate
+    if (!taken.has(same(candidate))) return candidate
   }
 }
 
@@ -443,6 +501,25 @@ export function identityMatches(
   return (
     presented.identity.device === expected.device && presented.identity.inode === expected.inode
   )
+}
+
+/** Whether nothing is at `path`, proven by listing the nearest folder above it
+ * that exists. A path inside a folder this user may not open is not proven. */
+export function provenGone(fs: JanitorFs, path: string): boolean {
+  let child = path
+  while (fs.lstat(child) === undefined) {
+    const parent = child.slice(0, child.lastIndexOf('/')) || '/'
+    if (parent === child) return false
+    if (fs.lstat(parent)) {
+      try {
+        return !fs.readdir(parent).includes(basenameOf(child))
+      } catch {
+        return false
+      }
+    }
+    child = parent
+  }
+  return false
 }
 
 /** ISO modified time from an entry stat; unprovable stays absent. */
@@ -466,6 +543,30 @@ export function worktreePathAllowed(home: string, path: string): boolean {
     if (trimmed === protectedRoot || trimmed.startsWith(`${protectedRoot}/`)) return false
   }
   return true
+}
+
+/** Tells whether a path is a checkout someone registered, or a folder that holds
+ * one. Compared by path and by on-disk identity: Git may list a checkout in
+ * another letter case than the one Adea registered it under. */
+export function registeredCheckoutGuard(
+  fs: JanitorFs,
+  roots: readonly string[]
+): (path: string, presented: JanitorFsEntry | undefined) => boolean {
+  const paths = new Set<string>()
+  const identities = new Set<string>()
+  for (const root of roots) {
+    let path = root.replace(/\/+$/, '')
+    while (path !== '' && !paths.has(path)) {
+      paths.add(path)
+      const entry = fs.lstat(path)
+      if (entry) identities.add(`${entry.identity.device}:${entry.identity.inode}`)
+      path = path.slice(0, Math.max(0, path.lastIndexOf('/')))
+    }
+  }
+  return (path, presented) =>
+    paths.has(path) ||
+    (presented !== undefined &&
+      identities.has(`${presented.identity.device}:${presented.identity.inode}`))
 }
 
 /** The bounds of the home-wide repository search. */

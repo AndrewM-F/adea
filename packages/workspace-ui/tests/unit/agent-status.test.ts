@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentSummary } from '@adea-ai/types'
 
-import { agentStatusModel } from '../../src/agent-status'
+import { agentLifecycleLabel, agentStatusModel } from '../../src/agent-status'
 
 const agent: AgentSummary = {
   createdAt: '2026-08-30T00:00:00.000Z',
@@ -13,6 +13,12 @@ const agent: AgentSummary = {
   updatedAt: '2026-08-30T00:00:00.000Z',
   workspaceId: 'workspace-1',
 }
+
+test('a lifecycle state reads as words, not as its stored value', () => {
+  expect(
+    (['active', 'archived', 'configuration_error', 'draft'] as const).map(agentLifecycleLabel)
+  ).toEqual(['Active', 'Archived', 'Needs setup', 'Draft'])
+})
 
 describe('truthful Agent status model', () => {
   test('never infers runtime or working state from persisted existence', () => {

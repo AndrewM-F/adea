@@ -2,7 +2,7 @@
 // guidance. Kept component-free so decoder/reducer tests can import it in
 // any condition (Orca availability strings, MIT, revision
 // 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7).
-import type { DeviceInventoryItem } from '@adea-ai/types/dev-runtime'
+import type { DeviceInventoryItem, DeviceSession } from '@adea-ai/types/dev-runtime'
 
 export type DeviceInventoryGroup = Readonly<{
   platform: 'responsive' | 'ios' | 'android'
@@ -23,6 +23,13 @@ export function findResponsiveInventoryItem(
   return items.find((item) => item.kind === 'responsive')
 }
 
+/** The responsive session that runs; the host also lists the ones that were stopped. */
+export function runningResponsiveSession(
+  sessions: readonly DeviceSession[]
+): DeviceSession | undefined {
+  return sessions.find((session) => session.kind === 'responsive' && session.state === 'attached')
+}
+
 /**
  * Groups the verified inventory for display. Responsive ships first and
  * always works; iOS/Android render unavailable guidance truthfully when
@@ -32,8 +39,8 @@ export function groupDeviceInventory(
   items: readonly DeviceInventoryItem[],
   availability: Readonly<{ ios: boolean; android: boolean }>
 ): readonly DeviceInventoryGroup[] {
-  const ios = items.filter((item) => item.kind === 'ios_simulator' || item.kind === 'physical')
-  const android = items.filter((item) => item.kind === 'android_emulator')
+  const ios = items.filter((item) => item.platform === 'ios')
+  const android = items.filter((item) => item.platform === 'android')
   return [
     {
       platform: 'responsive',

@@ -183,6 +183,8 @@ export function registerConnectionsRuntime(input: {
   // pair, so the button does not stay up promising a version its manager will not install. A newer
   // release, or a different install, offers again.
   const heldBack = new Map<string, string>()
+  /** Updates running now. A second request for the same harness joins the first. */
+  const updating = new Map<string, Promise<void>>()
   const offerKey = (installed: string | undefined, latest: string | undefined) =>
     `${installed ?? ''}\n${latest ?? ''}`
 
@@ -259,6 +261,45 @@ export function registerConnectionsRuntime(input: {
       harnessAccounts: document.harnessAccounts.map((binding) => ({ ...binding })),
       version: document.version,
       availableHarnesses: availableHarnesses(),
+    }
+  }
+
+  async function runUpdate(harnessId: string): Promise<void> {
+    const entry = (input.discoveredHarnesses?.() ?? []).find(
+      (candidate) => candidate.harnessId === harnessId
+    )
+    if (!entry) throw devError('not_found', `${harnessId} is not installed on this machine`)
+    const update = input.updater?.resolve(entry)
+    if (!input.updater || !update)
+      throw devError('capability_unavailable', `no update command is known for ${harnessId}`)
+    const installedBefore = entry.version
+    const latestBefore = update.latestSource ? input.updater.latest(update.latestSource) : undefined
+    try {
+      const updater = input.updater
+      await (input.lanes ?? machineInstallerLanes).run(updateLane(update.plan, harnessId), () =>
+        updater.run(update)
+      )
+      // A manager that exits 0 without installing anything (an exact pin, a lagging Homebrew
+      // build, a vendor updater that no-ops) must not read as a successful update.
+      const installed = (input.discoveredHarnesses?.() ?? []).find(
+        (candidate) => candidate.harnessId === harnessId
+      )?.version
+      if (installedBefore && installed !== undefined && installed === installedBefore) {
+        heldBack.set(harnessId, offerKey(installedBefore, latestBefore))
+        throw devError(
+          'no_new_version',
+          unchangedUpdateNotice(
+            update.plan,
+            entry.displayName.slice(0, 128) || harnessId,
+            installedBefore
+          )
+        )
+      }
+      heldBack.delete(harnessId)
+      record('harness.update', harnessId, 'granted', { manager: update.plan.manager })
+    } catch (error) {
+      record('harness.update', harnessId, 'failed', { manager: update.plan.manager })
+      throw error
     }
   }
 
@@ -479,44 +520,12 @@ export function registerConnectionsRuntime(input: {
       requireScope(command)
       const body = devOperationDecoders['dev.harness.update'].request(command.body)
       const harnessId = body.harnessId as string
-      const entry = (input.discoveredHarnesses?.() ?? []).find(
-        (candidate) => candidate.harnessId === harnessId
-      )
-      if (!entry) throw devError('not_found', `${harnessId} is not installed on this machine`)
-      const update = input.updater?.resolve(entry)
-      if (!input.updater || !update)
-        throw devError('capability_unavailable', `no update command is known for ${harnessId}`)
-      const installedBefore = entry.version
-      const latestBefore = update.latestSource
-        ? input.updater.latest(update.latestSource)
-        : undefined
-      try {
-        const updater = input.updater
-        await (input.lanes ?? machineInstallerLanes).run(updateLane(update.plan, harnessId), () =>
-          updater.run(update)
-        )
-        // A manager that exits 0 without installing anything (an exact pin, a lagging Homebrew
-        // build, a vendor updater that no-ops) must not read as a successful update.
-        const installed = (input.discoveredHarnesses?.() ?? []).find(
-          (candidate) => candidate.harnessId === harnessId
-        )?.version
-        if (installedBefore && installed !== undefined && installed === installedBefore) {
-          heldBack.set(harnessId, offerKey(installedBefore, latestBefore))
-          throw devError(
-            'no_new_version',
-            unchangedUpdateNotice(
-              update.plan,
-              entry.displayName.slice(0, 128) || harnessId,
-              installedBefore
-            )
-          )
-        }
-        heldBack.delete(harnessId)
-        record('harness.update', harnessId, 'granted', { manager: update.plan.manager })
-      } catch (error) {
-        record('harness.update', harnessId, 'failed', { manager: update.plan.manager })
-        throw error
+      let run = updating.get(harnessId)
+      if (!run) {
+        run = runUpdate(harnessId).finally(() => updating.delete(harnessId))
+        updating.set(harnessId, run)
       }
+      await run
       return view(documents.read())
     },
 

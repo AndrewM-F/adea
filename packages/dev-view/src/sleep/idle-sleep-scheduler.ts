@@ -11,8 +11,16 @@ import { devOperationMetadataFor_dev_harness_runs } from '@adea-ai/types/dev-run
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
-import { planIdleSleep, type SleepPlanRun, type SleepPlanSession } from './sleep-planner'
+import { sessionsShownInWindows } from './shown-sessions'
+import {
+  planIdleSleep,
+  SLEEP_PLAN_BATCH,
+  type SleepPlanRun,
+  type SleepPlanSession,
+} from './sleep-planner'
 import { noteIdleSessionsSlept, sessionSleepMinutes } from './sleep-preference'
+
+export { showSessionHere } from './shown-sessions'
 
 /** How often the plan runs. The shortest timeout Settings offers is 15 minutes. */
 export const IDLE_SLEEP_TICK_MS = 60_000
@@ -96,7 +104,7 @@ function planSessions(
  */
 export async function sleepIdleSessions(input: {
   runtime: IdleSleepRuntime
-  /** Sessions on screen in this window, which never sleep from here. */
+  /** Sessions on screen in this window; those of the app's other windows are added here. */
   shownSessionIds: ReadonlySet<string>
   inFlight: Set<string>
   minutes?: number
@@ -105,21 +113,26 @@ export async function sleepIdleSessions(input: {
   if (minutes === 0) return 0
   const scope: Scope | undefined = input.runtime.preferenceScope?.()
   if (!scope || !input.runtime.projection) return 0
-  const [projection, runs] = await Promise.all([
+  const [projection, runs, elsewhere] = await Promise.all([
     input.runtime.projection(scope).catch(() => undefined),
     readRuns(input.runtime, scope),
+    sessionsShownInWindows().catch(() => []),
   ])
   if (!projection || !runs) return 0
   const planned = planIdleSleep({
     sessions: planSessions(projection),
     runs,
-    shownSessionIds: input.shownSessionIds,
+    shownSessionIds: new Set([...input.shownSessionIds, ...elsewhere]),
     inFlight: input.inFlight,
+    // Every one that may: the host alone knows how long each was idle, so the ones it refuses must
+    // not take the places of those after them, pass after pass.
+    limit: Number.POSITIVE_INFINITY,
   })
   if (planned.length === 0) return 0
   const actions = await import('./sleep-actions')
   let slept = 0
   for (const candidate of planned) {
+    if (slept >= SLEEP_PLAN_BATCH) break
     input.inFlight.add(candidate.runtimeSessionId)
     const result = await actions
       .sleepSession(input.runtime, scope, candidate, {

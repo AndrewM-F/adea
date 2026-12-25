@@ -24,6 +24,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import type { WorkspacePreferences, WorkspaceSettingsProvider } from './platform'
+import { createPreferenceSaver } from './preference-saver'
 
 type Option = Readonly<{ value: string; label: string }>
 
@@ -87,50 +88,46 @@ export function AgentNotificationsSection(props: {
   settings: WorkspaceSettingsProvider
 }) {
   const [preferences, setPreferences] = createSignal<WorkspacePreferences>()
-  const [unread, setUnread] = createSignal(false)
   let alive = true
   onCleanup(() => (alive = false))
-  // The newest answer from this computer, and which change it answered.
-  let kept: Readonly<{ value: WorkspacePreferences; change: number }> | undefined
-  let change = 0
-  let saving = 0
+  const [loadFailed, setLoadFailed] = createSignal(false)
   const load = () => {
-    setUnread(false)
+    setLoadFailed(false)
     void props.settings
       .load()
       .then((loaded) => {
-        kept = { value: loaded, change }
         if (alive) setPreferences(loaded)
       })
       .catch(() => {
         if (!alive) return
-        setUnread(true)
+        setLoadFailed(true)
         notifyError(LOAD_FAILED, { key: 'agent-notifications' })
       })
   }
   onSettled(load)
 
-  // Saves one change on top of what is shown. What is shown stays until every save has answered,
-  // because an earlier answer does not hold a later change; then it is what was kept, which puts a
-  // failed change back.
-  const save = (patch: Partial<WorkspacePreferences>) => {
-    const previous = preferences()
-    if (!previous) return
-    const next = { ...previous, ...patch }
-    const mine = ++change
-    saving++
-    setPreferences(next)
-    const request = props.settings.update ? props.settings.update(patch) : props.settings.save(next)
-    void request
+  let latestChange: Partial<WorkspacePreferences> = {}
+  let unsure = false
+  const saver = createPreferenceSaver<WorkspacePreferences>({
+    read: () => preferences()!,
+    write: (next) => {
+      if (alive) setPreferences(next)
+    },
+    persist: (next) =>
+      props.settings.update ? props.settings.update(latestChange) : props.settings.save(next),
+    state: (next) => (unsure = next === 'unknown'),
+  })
+  // Saves one change on top of what is shown; a failed save puts the stored value back.
+  const save = (change: Partial<WorkspacePreferences>) => {
+    if (!preferences()) return
+    latestChange = change
+    void saver
+      .saveOrRevert((current) => ({ ...current, ...change }))
       .then((saved) => {
-        if (!kept || mine > kept.change) kept = { value: saved, change: mine }
-      })
-      .catch(() => {
-        if (alive) notifyError(SAVE_FAILED, { key: 'agent-notifications' })
-      })
-      .finally(() => {
-        saving--
-        if (alive && !saving && kept) setPreferences(kept.value)
+        if (saved || !alive) return
+        notifyError(SAVE_FAILED, { key: 'agent-notifications' })
+        // It may have been stored after all: show what is.
+        if (unsure) void saver.reconcile(() => props.settings.load())
       })
   }
 
@@ -184,14 +181,12 @@ export function AgentNotificationsSection(props: {
         when={preferences()}
         fallback={
           <Show
-            when={unread()}
+            when={loadFailed()}
             fallback={<LoadingSkeleton label="Loading notifications" shape="lines" count={2} />}
           >
-            <div>
-              <Button type="button" variant="outline" size="sm" onClick={load}>
-                Try again
-              </Button>
-            </div>
+            <Button size="sm" variant="outline" class="self-center" onClick={load}>
+              Try again
+            </Button>
           </Show>
         }
       >

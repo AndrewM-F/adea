@@ -85,6 +85,17 @@ describe('extra flags', () => {
     expect(parseHarnessExtraFlags(`--settings '{"a":1}'`)).toEqual(['--settings', '{"a":1}'])
   })
 
+  test('keep the backslashes of a Windows path on Windows', () => {
+    const windows = (text: string) => parseHarnessExtraFlags(text, 'win32')
+    expect(windows('--add-dir C:\\Users\\me\\code')).toEqual(['--add-dir', 'C:\\Users\\me\\code'])
+    expect(windows('--add-dir "\\\\server\\my share"')).toEqual([
+      '--add-dir',
+      '\\\\server\\my share',
+    ])
+    expect(windows('--x "say \\"hi\\""')).toEqual(['--x', 'say "hi"'])
+    expect(parseHarnessExtraFlags('--name a\\ b', 'darwin')).toEqual(['--name', 'a b'])
+  })
+
   test('refuse anything a shell would read as more than flags', () => {
     for (const text of [
       '--x; rm -rf ~',

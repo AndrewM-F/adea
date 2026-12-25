@@ -558,17 +558,23 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     await startAdd(drafts[0]!)
   }
 
-  /** Sets the person's nickname or kind for a listed machine. */
-  const describe = (ref: MachineRef, patch: Pick<MachineDescription, 'nickname' | 'kind'>) =>
-    perform(
-      (fence) =>
-        send<MachineDescription>(fence, 'dev.machine.describe', {
+  /**
+   * Sets the person's nickname or kind for a listed machine, on each way into it: an SSH machine
+   * and its direct pairing each keep a description, and the directory shows one of them.
+   */
+  const describe = (
+    refs: readonly MachineRef[],
+    patch: Pick<MachineDescription, 'nickname' | 'kind'>
+  ) =>
+    perform(async (fence) => {
+      for (const ref of refs)
+        await send<MachineDescription>(fence, 'dev.machine.describe', {
           ...ref,
           ...(patch.nickname !== undefined ? { nickname: patch.nickname } : {}),
           ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
-        }),
-      "Couldn't save that."
-    )
+        })
+      return true
+    }, "Couldn't save that.")
 
   const reconnect = (name: string) =>
     perform((fence) => send(fence, 'dev.machine.reconnect', { name }), "Couldn't reconnect.")

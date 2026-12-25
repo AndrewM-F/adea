@@ -316,15 +316,25 @@ export function ProjectPicker(props: ProjectPickerProps) {
       .catch(() => unavailable(operation))
 
   const loadFolders = async () => {
-    const reply = await run('dev.project.bookmarks', {})
-    if (!reply.ok) {
-      setFolders({ status: 'failed', message: reply.error.message })
-      return
-    }
-    const page = reply.value as { items: readonly Record<string, unknown>[] }
+    // Folders of removed projects stay in the listing, so the ones in use can be past a page.
+    const items: Record<string, unknown>[] = []
+    let cursor: string | undefined
+    do {
+      const reply = await run('dev.project.bookmarks', cursor === undefined ? {} : { cursor })
+      if (!reply.ok) {
+        setFolders({ status: 'failed', message: reply.error.message })
+        return
+      }
+      const page = reply.value as {
+        items: readonly Record<string, unknown>[]
+        nextCursor?: string
+      }
+      items.push(...page.items)
+      cursor = page.nextCursor
+    } while (cursor !== undefined)
     setFolders({
       status: 'ready',
-      rows: bookmarkRows(page.items).filter((row) => row.state === 'active'),
+      rows: bookmarkRows(items).filter((row) => row.state === 'active'),
     })
   }
 

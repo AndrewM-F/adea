@@ -90,6 +90,12 @@ export function grantGroupDescription(group: GrantGroup): string {
   return ['Machine', ...ways, ...(both ? ['Both ways'] : [])].join(' · ')
 }
 
+/** Why grants could not be read: undefined for a runtime that keeps none, so it lists none. */
+function grantsFailure(error: unknown): string | undefined {
+  const code = (error as { error?: { code?: unknown } } | null)?.error?.code
+  return code === 'capability_unavailable' ? undefined : "Couldn't read who has access."
+}
+
 /** The reads and the one action, apart from rendering so they test without a DOM. */
 export function createControlLinksController(readContext: DevUtilityContextReader) {
   const fences = createDevUtilityFenceSource(() => readContext())
@@ -113,13 +119,16 @@ export function createControlLinksController(readContext: DevUtilityContextReade
       key,
       async ({ key: wanted }) => {
         const fence = fenceFor(wanted)
-        if (!fence) return { contextKey: undefined, items: [] as readonly T[] }
+        if (!fence) return { contextKey: undefined, items: [] as readonly T[], failure: undefined }
         try {
           const result = await readDevUtilityCommand<{ items: readonly T[] }>(fence, operation, {})
-          return { contextKey: wanted, items: result?.items ?? [] }
-        } catch {
-          // A host without grants lists none.
-          return { contextKey: wanted, items: [] as readonly T[] }
+          return { contextKey: wanted, items: result?.items ?? [], failure: undefined }
+        } catch (refusal) {
+          return {
+            contextKey: wanted,
+            items: [] as readonly T[],
+            failure: grantsFailure(refusal),
+          }
         }
       },
       sameKey
@@ -131,25 +140,29 @@ export function createControlLinksController(readContext: DevUtilityContextReade
   ): readonly T[] =>
     value?.contextKey !== undefined && value.contextKey === key()?.key ? value.items : []
 
-  /** Revokes one grant, or every grant of one machine. */
+  /** Revokes one grant, or every grant of one machine: one that is refused never stops the rest. */
   const revoke = async (ids: string | readonly string[]) => {
     const fence = fences.capture('scope')
     if (!fence || busy()) return
     setBusy(true)
     setError(undefined)
-    try {
-      for (const id of typeof ids === 'string' ? [ids] : ids)
+    for (const id of typeof ids === 'string' ? [ids] : ids)
+      try {
         await executeDevUtilityCommand(fence, 'dev.machine.grantRevoke', { id })
-      setTick((value) => value + 1)
-    } catch (failure) {
-      if (!isDevUtilityContextChanged(failure)) setError("Couldn't revoke that access.")
-    } finally {
-      setBusy(false)
-    }
+      } catch (failure) {
+        if (!isDevUtilityContextChanged(failure)) setError("Couldn't revoke that access.")
+      }
+    setTick((value) => value + 1)
+    setBusy(false)
   }
 
   return {
     grants: () => current(grants()),
+    /** Why the grants could not be read, when they could not. */
+    readError: () => {
+      const value = grants()
+      return value?.contextKey === key()?.key ? value?.failure : undefined
+    },
     links: () => current(links()),
     busy,
     error,
@@ -180,6 +193,7 @@ export function ControlLinksPane(props: {
   links: readonly MachineControlLink[]
   busy: boolean
   error?: string | undefined
+  readError?: string | undefined
   /** Revokes one grant, or every grant of one machine. */
   onRevoke: (ids: string | readonly string[]) => void
 }) {
@@ -209,7 +223,7 @@ export function ControlLinksPane(props: {
           when={live().length > 0}
           fallback={
             <EmptyDescription role="status">
-              No other machine can control this one.
+              {props.readError ?? 'No other machine can control this one.'}
             </EmptyDescription>
           }
         >
@@ -323,7 +337,7 @@ export function createSshMachineGrantsController(
     async ({ key: wanted }) => {
       const fence = fences.capture('scope')
       if (!fence || `${devUtilityContextKey(fence.context)}\0${target()}` !== wanted)
-        return { contextKey: undefined, controllers: [], there: [] }
+        return { contextKey: undefined, controllers: [], there: [], failure: undefined }
       try {
         const [here, there] = await Promise.all([
           readDevUtilityCommand<{ items: readonly MachineControlGrant[] }>(
@@ -341,10 +355,10 @@ export function createSshMachineGrantsController(
           contextKey: wanted,
           controllers: (here?.items ?? []).filter((grant) => grant.revokedAt === undefined),
           there: (there?.items ?? []).filter((grant) => grant.revokedAt === undefined),
+          failure: undefined,
         }
-      } catch {
-        // A host without grants on SSH machines lists none.
-        return { contextKey: wanted, controllers: [], there: [] }
+      } catch (refusal) {
+        return { contextKey: wanted, controllers: [], there: [], failure: grantsFailure(refusal) }
       }
     },
     sameKey
@@ -383,6 +397,7 @@ export function createSshMachineGrantsController(
 
   return {
     controllers: () => current()?.controllers ?? [],
+    readError: () => current()?.failure,
     accessOf,
     busy,
     error,
@@ -401,6 +416,7 @@ export function SshMachineGrantsPane(props: {
   accessOf: (controller: MachineControlGrant) => SshMachineAccess
   busy: boolean
   error?: string | undefined
+  readError?: string | undefined
   onSetAccess: (controller: MachineControlGrant, access: SshMachineAccess) => void
 }) {
   createNoticeToast(() => props.error, { key: `ssh-machine-grants-error-${props.machine}` })
@@ -408,7 +424,11 @@ export function SshMachineGrantsPane(props: {
     <SettingsSection title="Who can use it" help={SSH_GRANTS_HELP} aria-label="Who can use it">
       <Show
         when={props.controllers.length > 0}
-        fallback={<EmptyDescription role="status">Only you can use this machine.</EmptyDescription>}
+        fallback={
+          <EmptyDescription role="status">
+            {props.readError ?? 'Only you can use this machine.'}
+          </EmptyDescription>
+        }
       >
         <ul
           aria-label={`Who can use ${props.machine}`}
@@ -464,6 +484,7 @@ export function SshMachineGrantsSection(props: {
       accessOf={grants.accessOf}
       busy={grants.busy()}
       error={grants.error()}
+      readError={grants.readError()}
       onSetAccess={(controller, access) => void grants.setAccess(controller, access)}
     />
   )
@@ -477,6 +498,7 @@ export function ControlLinksSection(props: { context: DevUtilityContextReader })
       links={control.links()}
       busy={control.busy()}
       error={control.error()}
+      readError={control.readError()}
       onRevoke={(ids) => void control.revoke(ids)}
     />
   )

@@ -17,6 +17,9 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { harnessInstallChecked } from '@adea-ai/types/machine-harness'
 
+/** How often an open pane reads the runs again: nothing tells it when an agent ends by itself. */
+export const HARNESS_RUNS_POLL_MS = 5_000
+
 export type HarnessStatusTone = 'neutral' | 'progress' | 'success' | 'failure' | 'unknown'
 
 export type HarnessStatusView = Readonly<{

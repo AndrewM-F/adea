@@ -17,7 +17,11 @@ import { For, Show, createSignal, onCleanup } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import { createShownResource } from '../shown-resource'
-import { findResponsiveInventoryItem, groupDeviceInventory } from './device-model'
+import {
+  findResponsiveInventoryItem,
+  groupDeviceInventory,
+  runningResponsiveSession,
+} from './device-model'
 import '../browser/browser-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
@@ -196,11 +200,12 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
   }
 
   const responsiveSession = () =>
-    sessionItems().find(
-      (entry) =>
-        entry.kind === 'responsive' &&
-        entry.runtimeSessionId === context().runtimeSessionId &&
-        sameScope(entry.scope, context().scope)
+    runningResponsiveSession(
+      sessionItems().filter(
+        (entry) =>
+          entry.runtimeSessionId === context().runtimeSessionId &&
+          sameScope(entry.scope, context().scope)
+      )
     )
 
   return (

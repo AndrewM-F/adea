@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -371,6 +372,43 @@ describe('prepared worktree pool', () => {
     }
   })
 
+  test('a failing post-checkout hook never fails the create, prepared or not', async () => {
+    const w = world()
+    try {
+      const repo = await w.register()
+      const hooks = join(w.root, 'hooks')
+      mkdirSync(hooks)
+      writeFileSync(join(hooks, 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+      git(w.repoPath, ['config', 'core.hooksPath', hooks])
+      const create = (branchName: string) =>
+        w.service.createWorktree({
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          branchName,
+          worktreeBaseDir: w.baseDir,
+          prepareNext: false,
+        })
+      const plain = await create('plain')
+      await w.service.prepareWorktrees({ scope, repoId: repo.id, worktreeBaseDir: w.baseDir })
+      await w.service.preparedIdle()
+      expect(w.prepared()).toHaveLength(1)
+      const claimed = await create('claimed')
+      expect(w.prepared()).toEqual([])
+      for (const [branch, { worktree }] of [
+        ['plain', plain],
+        ['claimed', claimed],
+      ] as const) {
+        expect(worktree.lifecycle).toBe('ready')
+        expect(git(worktree.canonicalRoot, ['branch', '--show-current']).stdout.trim()).toBe(branch)
+        expect(git(worktree.canonicalRoot, ['status', '--porcelain']).stdout).toBe('')
+      }
+    } finally {
+      await w.done()
+    }
+  })
+
   test.skipIf(process.platform === 'win32')(
     'a prepared folder that is a link is never filled or cleared through',
     async () => {
@@ -425,6 +463,10 @@ describe('prepared worktree pool', () => {
       await failing.idle()
       expect(w.prepared()).toHaveLength(1)
       const target = join(w.baseDir, 'target')
+      // The person's own worktree, moved or on a drive that is not mounted.
+      const away = join(w.root, 'away')
+      git(w.repoPath, ['worktree', 'add', '-q', '--detach', away])
+      renameSync(away, join(w.root, 'elsewhere'))
       expect(
         await failing.claim({
           repo: poolRepo,
@@ -436,7 +478,7 @@ describe('prepared worktree pool', () => {
       ).toBe(false)
       expect(existsSync(target)).toBe(false)
       expect(w.prepared()).toEqual([])
-      expect(w.listed().map((item) => item.path)).toEqual([w.repoPath])
+      expect(w.listed().map((item) => item.path)).toEqual([w.repoPath, away])
       expect(git(w.repoPath, ['rev-parse', '--verify', '--quiet', 'adea/never']).code).not.toBe(0)
 
       // The service then makes the same worktree the plain way.

@@ -128,6 +128,23 @@ describe('usage cards', () => {
     expect(card?.sourceLabel).toBe('Local estimate (not billing truth)')
   })
 
+  // These rows read "ccusage:claude 702912441 tokens" and "device:harness 2 active_sessions".
+  test('host rows read as names and amounts, not ids and raw counts', () => {
+    const cards = usageCards(
+      [
+        { ...base, provider: 'ccusage:claude', quantity: '702912441', unit: 'tokens' },
+        { ...base, provider: 'device:harness', quantity: '2', unit: 'active_sessions' },
+        { ...base, provider: 'ccusage', quantity: 'unknown', unit: 'unknown' },
+      ],
+      0
+    )
+    expect(cards.map((card) => [card.providerLabel, card.amount])).toEqual([
+      ['Usage', 'unknown'],
+      ['Claude Code', '702.9M tokens'],
+      ['Agent runs', '2 active sessions'],
+    ])
+  })
+
   test('transcript estimates are named by their agent, never by the raw provider id', () => {
     const labels = usageCards(
       ['ccusage:claude', 'ccusage:gemini', 'device:harness'].map((provider, index) => ({

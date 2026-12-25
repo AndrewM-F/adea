@@ -384,6 +384,29 @@ describe('file-bytes-v1 bulk stream', () => {
     expect(readFileSync(join(fixtureRoot(), 'created-bulk.txt'), 'utf8')).toBe('fresh bulk bytes\n')
   })
 
+  test('writeStream makes the folder of a new file when it is gone', async () => {
+    const h = harness()
+    const payload = new TextEncoder().encode('fresh bulk bytes\n')
+    const reply = await h.execute(
+      h.makeCommand('dev.files.writeStream', {
+        worktreeId: WORKTREE_ID,
+        path: wsPath('gone/deep/bulk.txt'),
+        expectedIdentity: { mtimeNs: '0', size: '0' },
+        byteLength: String(payload.byteLength),
+        contentSha256: createHash('sha256').update(payload).digest('hex'),
+        eolPolicy: 'preserve',
+        direction: 'write',
+      })
+    )
+    const grant = expectGrantReply(reply, 'write')
+    const session = h.attach(grant)
+    session.onFrame?.({ type: 'input', sequence: '0', generation, bytes: payload })
+    expect(session.closed?.code).toBe('normal')
+    expect(readFileSync(join(fixtureRoot(), 'gone/deep/bulk.txt'), 'utf8')).toBe(
+      'fresh bulk bytes\n'
+    )
+  })
+
   test('writeStream discards mismatched digests, overruns, and post-mint drift', async () => {
     const h = harness()
     const target = join(fixtureRoot(), 'guarded.bin')

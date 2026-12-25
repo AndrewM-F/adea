@@ -233,6 +233,10 @@ export function createMachineHarnessesController(input: {
   const [selected, setSelected] = createCurrentSignal<FolderHostId>(LOCAL_FOLDER_HOST_ID)
   const sequence = new Map<string, number>()
   const installers = new Map<string, HarnessInstallController>()
+  /** The installers already asked for installs that were running before this page opened. */
+  const resumed = new Set<HarnessInstallController>()
+  /** What each machine last said about newest versions, shown while it checks again. */
+  const lastUpdates = new Map<string, WorkspaceConnections['availableHarnesses']>()
   let signIns = 0
 
   const viewOf = (machineId: FolderHostId) => views()[machineId] ?? emptyView(machineId)
@@ -286,32 +290,47 @@ export function createMachineHarnessesController(input: {
       const usable = snapshot && Array.isArray(snapshot.items) ? snapshot : undefined
       if (usable && !sameNode(usable.scope, target.scope))
         throw { message: 'Another machine answered. Try again.' }
-      let updates: WorkspaceConnections | undefined
+      if (!current()) return
+      const show = () => {
+        const updates = lastUpdates.get(installerKey(machineId, target.scope))
+        clear(machineId, 'readError')
+        patch(machineId, {
+          loading: false,
+          inventory: {
+            machineId,
+            host: buildHostHarnessInventory({
+              machineId,
+              runtimeNodeId: target.scope.runtimeNodeId,
+              ...(usable ? { snapshot: usable } : {}),
+              ...(updates ? { updates } : {}),
+            }),
+            guest: guestHarnessInventoryUnavailable(machineId),
+          },
+        })
+      }
+      // The list never waits for the network the newest versions are read from.
+      show()
+      const installer = installers.get(installerKey(machineId, target.scope))
+      if (installer && usable && !resumed.has(installer)) {
+        resumed.add(installer)
+        for (const entry of viewOf(machineId).inventory?.host.entries ?? [])
+          if (entry.install === 'one_click') void installer.resume(entry.harnessId)
+      }
       if (options.checkUpdates !== false && target.access === 'full' && usable) {
         // The newest versions come from that machine's network; offline or refused, none show.
-        updates = await run<WorkspaceConnections>(
+        const updates = await run<WorkspaceConnections>(
           execute,
           devOperationMetadataFor_dev_harness_updateCheck,
           target.scope,
           {}
         ).catch(() => undefined)
-        if (updates && !sameNode(updates.scope, target.scope)) updates = undefined
+        if (!current()) return
+        const key = installerKey(machineId, target.scope)
+        if (updates && sameNode(updates.scope, target.scope))
+          lastUpdates.set(key, updates.availableHarnesses)
+        else lastUpdates.delete(key)
+        show()
       }
-      if (!current()) return
-      clear(machineId, 'readError')
-      patch(machineId, {
-        loading: false,
-        inventory: {
-          machineId,
-          host: buildHostHarnessInventory({
-            machineId,
-            runtimeNodeId: target.scope.runtimeNodeId,
-            ...(usable ? { snapshot: usable } : {}),
-            ...(updates ? { updates: updates.availableHarnesses } : {}),
-          }),
-          guest: guestHarnessInventoryUnavailable(machineId),
-        },
-      })
     } catch (error) {
       if (!current()) return
       patch(machineId, {

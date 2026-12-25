@@ -312,6 +312,29 @@ export function createMachineConnection(options: {
       if (!workspaceId || !userId) return
       if (options.client.hasLocalAgent(workspaceId)) return
       let lastReadAt = Date.now()
+      // The desktop window starts Octy's tasks and follow-ups, also while hidden or left alone.
+      // One request lost while it connected would leave it without its machine until somebody
+      // looks, so while it has none it looks again anyway: at the next tick, then less often, down
+      // to the unattended pace.
+      const cutOff = () =>
+        Boolean(options.selfRelaySession) &&
+        options.client.hasMachineLeadTurns?.(workspaceId) === false
+      let ticksToLook = 0
+      let ticksBetween = 1
+      const cutOffLookDue = () => {
+        if (!cutOff()) {
+          ticksToLook = 0
+          ticksBetween = 1
+          return false
+        }
+        if (ticksToLook > 0) {
+          ticksToLook -= 1
+          return false
+        }
+        ticksToLook = ticksBetween
+        ticksBetween = Math.min(ticksBetween * 2, Math.ceil(unattendedPresenceMs / presenceMs))
+        return true
+      }
       const readPresence = () => {
         lastReadAt = Date.now()
         void readSelection({
@@ -326,7 +349,7 @@ export function createMachineConnection(options: {
             const shown = machineSelection(workspaceId)?.choice?.machine
             const before = shown?.deviceId ?? null
             const after = read.choice?.machine?.deviceId ?? null
-            if (before !== after) {
+            if (before !== after || (after && cutOff())) {
               fenceRouting(workspaceId)
               setRoute((count) => count + 1)
               return
@@ -340,14 +363,16 @@ export function createMachineConnection(options: {
           .catch(() => undefined)
       }
       const timer = setInterval(() => {
+        const lookAgain = cutOffLookDue()
         // A hidden window shows no picker; the next read after it is shown again catches up.
         const hidden = globalThis.document?.visibilityState === 'hidden'
-        if (hidden) return
+        if (hidden && !lookAgain) return
         if (options.selfRelaySession && awaitingApproval?.workspaceId === workspaceId) {
           if (!awaitingApproval.inFlight) setRoute((count) => count + 1)
           return
         }
         if (
+          !lookAgain &&
           !presenceReadDue({
             hidden,
             focused: focused(),

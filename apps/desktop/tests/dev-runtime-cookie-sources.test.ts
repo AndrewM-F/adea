@@ -132,6 +132,68 @@ function firefoxStore(
   database.close()
 }
 
+describe('a current Firefox store', () => {
+  // The columns this lane reads, as Firefox 142 and later write them.
+  const store = (path: string, rows: readonly (readonly [string, string, number, string?])[]) => {
+    const database = new Database(path)
+    database.exec(`PRAGMA user_version = 16; CREATE TABLE moz_cookies (
+      host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER, isSecure INTEGER,
+      isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT NOT NULL DEFAULT '')`)
+    const insert = database.query(
+      "INSERT INTO moz_cookies VALUES ('.example.com', ?, ?, '/', ?, 1, 0, 1, ?)"
+    )
+    for (const [name, value, expiry, attributes] of rows)
+      insert.run(name, value, expiry, attributes ?? '')
+    database.close()
+    return {
+      id: 'firefox:test',
+      kind: 'firefox' as const,
+      label: 'Firefox',
+      storePath: path,
+      availability: 'available' as const,
+    }
+  }
+
+  test('expiry is read in milliseconds', async () => {
+    const { home: root, cleanup } = scratch()
+    try {
+      const source = store(join(root, 'cookies.sqlite'), [
+        ['old', 'v', Date.parse('2026-01-02T03:04:05.000Z')],
+        ['never', 'v', Date.parse('9999-12-31T00:00:00.000Z')],
+      ])
+      expect(await readCookieSource(source)).toMatchObject({
+        ok: true,
+        cookies: [
+          { name: 'old', expiresAt: '2026-01-02T03:04:05.000Z' },
+          { name: 'never', expiresAt: '9999-12-31T00:00:00.000Z' },
+        ],
+      })
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('the cookie of the site itself is read, not the one it has inside other sites', async () => {
+    const { home: root, cleanup } = scratch()
+    try {
+      const source = store(join(root, 'cookies.sqlite'), [
+        ['sid', 'work-container', 0, '^userContextId=2'],
+        ['sid', 'signed-in', 0],
+        ['sid', 'embedded', 0, '^partitionKey=%28https%2Cnews.example%29'],
+        ['only', 'in-a-container', 0, '^userContextId=2'],
+      ])
+      const result = await readCookieSource(source, {}, ['example.com'])
+      expect(result.ok && result.cookies.map((cookie) => [cookie.name, cookie.value])).toEqual([
+        ['sid', 'signed-in'],
+        ['only', 'in-a-container'],
+      ])
+      expect(countCookieDomains(source)).toMatchObject({ ok: true, domains: [{ cookies: 3 }] })
+    } finally {
+      cleanup()
+    }
+  })
+})
+
 describe('cookie source detection (#610)', () => {
   test('reports every installed profile as a typed source, including the ones it cannot read', async () => {
     const { home, cleanup } = scratch()

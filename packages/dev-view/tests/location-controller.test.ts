@@ -2,7 +2,7 @@
 // has no project session, the terminal list is the root's, a harness is named by family, and what a
 // terminal shows is only what its program reported.
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 
 import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
@@ -416,6 +416,39 @@ describe('the terminal in front stays where the person put it', () => {
       await controller.refresh()
       await controller.refresh()
       expect(controller.selectedId()).toBe('t2')
+    })
+  })
+
+  test('a start on a slow machine holds up no terminal in the folder opened next', async () => {
+    const state = world()
+    const [ref, setRef] = createSignal(REF)
+    const { runtime } = fakeRuntime(state)
+    const slow: DevRuntimeService = {
+      ...runtime,
+      execute: async (command) =>
+        (command.body as { rootId?: string }).rootId === 'root-1'
+          ? new Promise<never>(() => undefined)
+          : runtime.execute(command),
+    }
+    await createRoot(async (dispose) => {
+      try {
+        const controller = createLocationController({
+          runtime: slow,
+          scope: () => SCOPE,
+          location: ref,
+        })
+        await settle()
+        void controller.newTerminal()
+        await settle()
+        expect(controller.busy()).toBe(true)
+        setRef({ ...REF, rootId: 'root-2' })
+        await settle()
+        expect(controller.busy()).toBe(false)
+        await controller.newTerminal()
+        expect(controller.terminals().map((terminal) => terminal.id)).toEqual(['t1'])
+      } finally {
+        dispose()
+      }
     })
   })
 })

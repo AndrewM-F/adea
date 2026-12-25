@@ -282,6 +282,8 @@ export function createSessionContextResolver(
   let resolved: SessionExecutionContext | undefined
   let token = 0
   let disposed = false
+  /** The last refresh could not tell the state; a second one in a row is shown. */
+  let missed = false
 
   function publish(context: SessionExecutionContext | undefined) {
     resolved = context
@@ -309,6 +311,13 @@ export function createSessionContextResolver(
         // A reply for another session is not this one's context.
         const fitting: SessionExecutionContext =
           context.sessionId === next.sessionId ? context : { ...context, state: 'unknown' }
+        // One read again that cannot tell says nothing: what is on screen stays until the next.
+        const before = resolved
+        missed = !missed && fitting === context && context.state === 'unknown'
+        if (missed && next.refresh && before && before.state !== 'unknown') {
+          publish({ ...before })
+          return before
+        }
         publish(fitting)
         return fitting
       },

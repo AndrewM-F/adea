@@ -70,6 +70,8 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
       await saveAccountProfileName(draft)
     } catch {
       setNameFailed(true)
+      // What was typed stays in the field to try again, unless newer text is there.
+      setNameDraft((current) => current ?? draft)
     }
   }
 

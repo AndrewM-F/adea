@@ -649,6 +649,42 @@ describe('hardened transport and cleanup', () => {
     }
   })
 
+  test("an https remote the person's Git config sends over SSH is cloned", async () => {
+    const f = fixture({ production: true })
+    const home = join(f.root, 'home')
+    const bin = join(f.root, 'bin')
+    mkdirSync(home)
+    mkdirSync(bin)
+    // `git config --global url."git@github.com:".insteadOf https://github.com/`, with an `ssh` that
+    // runs what it is asked for here.
+    writeFileSync(
+      join(home, '.gitconfig'),
+      `[url "git@github.com:${f.root}/"]\n\tinsteadOf = https://github.com/\n`
+    )
+    writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n')
+    chmodSync(join(bin, 'ssh'), 0o755)
+    const { HOME, PATH } = process.env
+    process.env.HOME = home
+    process.env.PATH = `${bin}:${PATH}`
+    try {
+      const project = (await f.run('dev.project.clone', {
+        projectId,
+        remote: {
+          provider: 'github',
+          host: 'github.com',
+          ownerPath: 'owner',
+          repository: 'origin',
+        },
+        mode: 'managed',
+      })) as Project
+      expect(project.id).toBe(projectId)
+    } finally {
+      process.env.HOME = HOME
+      process.env.PATH = PATH
+      f.cleanup()
+    }
+  })
+
   test('an unconfirmed child exit quarantines without deleting and reports cleanup_partial', async () => {
     let exited = false
     const stub = (async (args: readonly string[]) => {

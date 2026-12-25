@@ -331,6 +331,14 @@ describe('workspace identity mutations', () => {
     expect(data?.activeWorkspace).toEqual(renamed)
     expect(data?.workspaces).toEqual([renamed])
   })
+
+  test('a refused stale update reads the list again, so the next try has the new version', async () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(workspaceQueryKeys.list, [workspace])
+    const options = workspaceMutationOptions.update(client({}), queryClient)
+    await options.onError?.(Object.assign(new Error('Workspace version conflict'), { status: 409 }))
+    expect(queryClient.getQueryState(workspaceQueryKeys.list)?.isInvalidated).toBe(true)
+  })
 })
 
 test('workspace reorder updates both list caches without changing the explicit active workspace', async () => {

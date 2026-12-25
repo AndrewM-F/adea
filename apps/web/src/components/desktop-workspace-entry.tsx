@@ -1074,6 +1074,21 @@ function DesktopWorkspace(props: {
       stopped = true
       stopIdleSleep?.()
     })
+  } else if (typeof window !== 'undefined') {
+    // A pop-out (adea#404) tells the main window which session it shows, so that one stays awake.
+    const shown = useWorkspaceState((state) => state.selectedRuntimeSessionId)
+    createEffect(shown, (sessionId) => {
+      if (!sessionId) return
+      let hide: (() => void) | undefined
+      let gone = false
+      void import('@adea-ai/dev-view/idle-sleep').then(({ showSessionHere }) => {
+        if (!gone) hide = showSessionHere(sessionId)
+      })
+      return () => {
+        gone = true
+        hide?.()
+      }
+    })
   }
   const connections = createDesktopWorkspaceConnectionsService(devRuntime)
   // This machine's usage limits and, while Settings shows them, the other machines' (adea#403).

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, mock, spyOn, test } from 'bun:test'
 import type { JSX } from '@solidjs/web'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { createSignal } from 'solid-js'
 
 GlobalRegistrator.register({ url: 'http://localhost/approvals' })
 
@@ -49,7 +50,11 @@ const machine = () => ({
     },
   ],
 })
-const snapshot = () => ({ version: 1, delivery: 'busy', items: queue.map((item) => ({ ...item })) })
+const snapshot = () => ({
+  version: 1,
+  delivery: 'busy',
+  items: queue.map((item) => ({ ...item })),
+})
 const dev = await import('../src/lib/remote-dev')
 void mock.module('../src/lib/remote-dev', () => ({
   ...dev,
@@ -164,6 +169,7 @@ test('each approval names what it is for, and deciding one leads to the next', a
 })
 
 test('a queued message names itself, keeps the keyboard, and a long one says why', async () => {
+  const [draft, setDraft] = createSignal('')
   dispose = render(
     () => (
       <DevChat
@@ -171,6 +177,8 @@ test('a queued message names itself, keeps the keyboard, and a long one says why
         machine={{ machineId: 'm', name: 'Studio' }}
         session={{ id: 's', generation: 1, working: true } as never}
         canControl
+        draft={draft()}
+        onDraft={setDraft}
         onOpenTerminal={() => {}}
       />
     ),

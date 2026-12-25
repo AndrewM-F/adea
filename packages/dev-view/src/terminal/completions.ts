@@ -184,15 +184,54 @@ export function pathSuggestion(
 ): string {
   if (word === '') return ''
   for (const path of paths) {
-    const value = path.directory && !path.value.endsWith('/') ? `${path.value}/` : path.value
+    const value = path.directory && !/[\\/]'?$/.test(path.value) ? `${path.value}/` : path.value
     if (value.length > word.length && value.startsWith(word)) return value.slice(word.length)
   }
   return ''
 }
 
+/** A path as the shell reads it back as one word: `my file` is `my\ file`, or quoted in PowerShell. */
+export function pathWord(path: string, powershell: boolean): string {
+  if (powershell)
+    return /[\s'"`$&;,@(){}|<>#]/.test(path) ? `'${path.replaceAll("'", "''")}'` : path
+  return path.replace(/[\s"'`\\$&|;<>(){}[\]*?!#]|^~(?!\/)/g, '\\$&')
+}
+
+/** The path a typed word stands for: `my\ fi` and `"my fi` are both `my fi`. */
+export function typedPath(word: string, powershell: boolean): string {
+  if (powershell) return word.replace(/['"]/g, '')
+  let path = ''
+  let quote = ''
+  for (let index = 0; index < word.length; index++) {
+    const char = word[index]!
+    if (char === '\\' && quote !== "'") path += word[++index] ?? ''
+    else if (char === quote) quote = ''
+    else if (quote === '' && (char === '"' || char === "'")) quote = char
+    else path += char
+  }
+  return path
+}
+
+/** Where the last word of `segment` starts: a quoted or escaped space is part of a word. */
+function lastWordStart(segment: string, powershell: boolean): number {
+  let start = 0
+  let quote = ''
+  for (let index = 0; index < segment.length; index++) {
+    const char = segment[index]!
+    if (char === '\\' && !powershell && quote !== "'") index++
+    else if (char === quote) quote = ''
+    else if (quote !== '') continue
+    else if (char === '"' || char === "'") quote = char
+    else if (/\s/.test(char)) start = index + 1
+  }
+  return start
+}
+
 export type CompletionContext = Readonly<{
   /** Newest first. */
   history: readonly string[]
+  /** PowerShell's backslash is a separator; elsewhere it escapes the next character. */
+  powershell?: boolean
 }>
 
 export type Completion = Readonly<{
@@ -231,10 +270,10 @@ export function completionsAt(
       before.lastIndexOf('&')
     ) + 1
   const segment = before.slice(lineStart)
-  const match = /\S*$/.exec(segment)!
-  const word = match[0]
-  const start = lineStart + match.index
-  const previous = words(segment.slice(0, match.index))
+  const wordStart = lastWordStart(segment, context.powershell === true)
+  const word = segment.slice(wordStart)
+  const start = lineStart + wordStart
+  const previous = words(segment.slice(0, wordStart))
   const scores = new Map<string, { score: number; detail: Completion['detail'] }>()
   const add = (value: string, score: number, detail: Completion['detail']) => {
     if (value === word || !value.startsWith(word)) return
@@ -320,6 +359,9 @@ export function commonPrefix(items: readonly Completion[]): string {
     while (length < prefix.length && prefix[length] === item.value[length]) length++
     prefix = prefix.slice(0, length)
   }
+  // Items that part right after a backslash leave it with nothing to escape.
+  if (items.some((item) => /\\[^\w]/.test(item.value)))
+    prefix = prefix.replace(/(^|[^\\])((?:\\\\)*)\\$/, '$1$2')
   return prefix
 }
 

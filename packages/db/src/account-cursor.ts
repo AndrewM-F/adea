@@ -64,13 +64,19 @@ function hasStringFields(value: Record<string, unknown>, fields: readonly string
     value.v === 1 &&
     fields.every((field) => {
       const entry = value[field]
-      return typeof entry === 'string' && entry.length > 0 && entry.length <= 1024
+      return (
+        typeof entry === 'string' &&
+        entry.length > 0 &&
+        entry.length <= 1024 &&
+        // PostgreSQL text cannot hold a NUL, so no row the server listed ever carried one.
+        !entry.includes('\u0000')
+      )
     })
   )
 }
 
 /**
- * The directory cursor is the `(workspace_id, name, id)` sort key of the last
+ * The directory cursor is the `(workspace_id, start of name, id)` sort key of the last
  * listed Agent, so pages survive same-name Agents in one or many workspaces.
  */
 export function encodeAccountDirectoryCursor(cursor: AccountDirectoryCursor): string {
@@ -106,18 +112,29 @@ export function encodeAccountInboxCursor(cursor: AccountInboxCursor): string {
 // Dates hold only milliseconds, so a cursor value that round-trips through
 // `Date` compares `.123000` against stored `.123456` rows and silently skips
 // them after the tie. The cursor therefore carries the timestamp TEXT
-// verbatim — microseconds and offset included — and validation only checks
-// the shape the SQL `::timestamptz` cast will accept. Calendars are checked
-// down to month/day/hour bounds; day-of-month vs month length is left to the
-// cast, whose failure the request boundary reports like any server fault.
+// verbatim — microseconds and offset included — and validation accepts only
+// what the SQL `::timestamptz` cast will: the shape here, and a day that exists
+// in its month and year below.
 const TIMESTAMP_PATTERN =
   /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[T ]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?(Z|[+-](0\d|1[0-4])(:?[0-5]\d)?)$/
+
+/** Whether a string `TIMESTAMP_PATTERN` accepted names a real day; SQL has no year zero. */
+function namesRealDay(timestamp: string): boolean {
+  const [year, month, day] = timestamp.slice(0, 10).split('-').map(Number) as [
+    number,
+    number,
+    number,
+  ]
+  // Day 0 of the next month is the last of this one; 2000 + (year % 400) keeps the leap rule while
+  // avoiding the two-digit years `Date.UTC` reads as 19xx.
+  return year > 0 && day <= new Date(Date.UTC(2000 + (year % 400), month, 0)).getUTCDate()
+}
 
 export function decodeAccountInboxCursor(cursor: string): AccountInboxCursor {
   return decodeCursor(cursor, 'Inbox cursor invalid', (value) => {
     if (!hasStringFields(value, ['id', 'updatedAt']) || !isAccountResourceId(value.id)) return null
     const updatedAt = value.updatedAt as string
-    if (!TIMESTAMP_PATTERN.test(updatedAt)) return null
+    if (!TIMESTAMP_PATTERN.test(updatedAt) || !namesRealDay(updatedAt)) return null
     return { id: value.id as string, updatedAt }
   })
 }

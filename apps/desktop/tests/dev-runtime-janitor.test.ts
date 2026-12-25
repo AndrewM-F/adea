@@ -53,7 +53,7 @@ const HOME = '/Users/dev'
 const NOW = 1_700_000_000_000
 
 type FsNode = {
-  kind: 'dir' | 'file'
+  kind: 'dir' | 'file' | 'socket'
   identity: { device: string; inode: string }
   bytes: number
   mtimeMs: number
@@ -121,7 +121,7 @@ function dir(children: Record<string, FsNode> = {}, mtimeMs = NOW - 5_000): FsNo
   return {
     kind: 'dir',
     identity: {
-      device: `dev-${Object.keys(children).length}-x`,
+      device: 'd',
       inode: `ino-${JSON.stringify(Object.keys(children))}-x`,
     },
     bytes: 4096,
@@ -239,6 +239,33 @@ describe('janitor scan: the closed universe', () => {
     expect(replyDecodes('dev.resources.janitorScan', report)).toBe(true)
   })
 
+  test('very long names are shortened, so the list still decodes', async () => {
+    const machine = junkMachine()
+    const home = machine.get('Users')!.children!.get('dev')!.children!
+    const deep = Array.from({ length: 5 }, (_, index) => String(index).repeat(120))
+    let nested = dir({ '.git': file(44) })
+    for (const name of deep.toReversed()) nested = dir({ [name]: nested })
+    home.set('code', nested)
+    home.set('.cache', dir({ ['c'.repeat(255)]: dir({ blob: file(8) }) }))
+    const { janitor, report } = await scanned(machine, {
+      scanRoots: () => ['/Users/dev/main'],
+      gitWorktreeList: () =>
+        `worktree /Users/dev/main\n\nworktree /Users/dev/code/${deep.join('/')}\n`,
+      gitWorktreeLock: () => undefined,
+      gitWorktreeRepair: () => undefined,
+    })
+    expect(replyDecodes('dev.resources.janitorScan', report)).toBe(true)
+    const cache = report.items.find((item) => item.label.startsWith('~/.cache'))!
+    expect(cache.label).toHaveLength(256)
+    const worktree = report.items.find((item) => item.section === 'worktree')!
+    expect(worktree.pathLabel).toHaveLength(512)
+    const plan = await janitor.plan({
+      itemIds: [cache.id, worktree.id],
+      expectedGeneration: report.observationGeneration,
+    })
+    expect(replyDecodes('dev.resources.janitorPlan', plan)).toBe(true)
+  })
+
   test('worktree facts, the new sections, and the discovery note decode; bad ones fail closed', async () => {
     const { report } = await scanned(junkMachine())
     const base = report.items[0]!
@@ -349,6 +376,21 @@ describe('janitor worktree discovery', () => {
     expect(healthy?.prunableReason).toBeUndefined()
   })
 
+  test('a worktree locked with a reason is pinned too, like the checkouts Adea prepares', () => {
+    const [, prepared] = parseWorktreePorcelain(
+      [
+        'worktree /Users/dev/projects/primary',
+        'branch refs/heads/main',
+        '',
+        'worktree /Users/dev/worktrees/.adea-prepared/a1',
+        'detached',
+        'locked adea-prepared',
+        '',
+      ].join('\n')
+    )
+    expect(prepared?.locked).toBe(true)
+  })
+
   test('porcelain parsing never mistakes path text for attributes', () => {
     const hostile = parseWorktreePorcelain(
       [
@@ -442,6 +484,34 @@ describe('janitor measure: bounded, honest sizes', () => {
     // Unknown ids read as absent.
     const unknown = await janitor.measure(['jn-does-not-exist'])
     expect(unknown.items).toHaveLength(0)
+  })
+
+  test('a scan that finishes during a measure keeps its own list', async () => {
+    const machine = junkMachine()
+    const home = machine.get('Users')!.children!.get('dev')!.children!
+    home.set('code', dir({ wt: dir({ '.git': file(44) }) }))
+    let listing = 'worktree /Users/dev/code/main\n\nworktree /Users/dev/code/wt\n'
+    const asked = Promise.withResolvers<void>()
+    const facts = Promise.withResolvers<{ changes: 'clean' }>()
+    const { janitor, report } = await scanned(machine, {
+      scanRoots: () => ['/Users/dev/code/main'],
+      gitWorktreeList: () => listing,
+      gitWorktreeFacts: () => {
+        asked.resolve()
+        return facts.promise
+      },
+    })
+    const item = report.items.find((candidate) => candidate.section === 'worktree')!
+    const measuring = janitor.measure([item.id])
+    await asked.promise
+    listing = 'worktree /Users/dev/code/main\n'
+    const rescan = await janitor.scan()
+    expect(rescan.items.some((candidate) => candidate.id === item.id)).toBe(false)
+    facts.resolve({ changes: 'clean' })
+    expect((await measuring).items).toEqual([])
+    await expect(
+      janitor.plan({ itemIds: [item.id], expectedGeneration: rescan.observationGeneration })
+    ).rejects.toMatchObject({ code: 'not_found' })
   })
 })
 
@@ -555,6 +625,14 @@ describe('janitor plan/commit: explicit, proven, recoverable', () => {
     await expect(
       janitor.commit({ planId: plan.plan.id, planDigest: plan.plan.digest }, plan.plan.resource)
     ).rejects.toMatchObject({ code: 'plan_stale' })
+  })
+
+  test('a rescan makes an earlier plan stale', async () => {
+    const { janitor, plan } = await planned()
+    await janitor.scan()
+    await expect(
+      janitor.commit({ planId: plan.plan.id, planDigest: plan.plan.digest }, plan.plan.resource)
+    ).rejects.toMatchObject({ code: 'stale_generation' })
   })
 
   test('emptying the Trash is permanent and only reaches Trash entries', async () => {
@@ -703,6 +781,52 @@ describe('janitor plan/commit: explicit, proven, recoverable', () => {
     expect(pruned).toEqual(['/Users/dev/projects/primary'])
   })
 
+  test('a worktree in a folder that may not be opened is not taken for a deleted one', async () => {
+    const machine = junkMachine()
+    const dev = machine.get('Users')!.children!.get('dev')!
+    dev.children!.set('closed', dir())
+    const porcelain = [
+      'worktree /Users/dev/projects/primary',
+      'branch refs/heads/main',
+      '',
+      'worktree /Users/dev/closed/work',
+      'branch refs/heads/work',
+      'prunable gitdir file points to non-existent location',
+      '',
+    ].join('\n')
+    const files = fixtureFs(machine)
+    let open = true
+    const pruned: string[] = []
+    const { janitor, report } = await scanned(machine, {
+      fs: {
+        ...files,
+        readdir: (path) => {
+          if (path === '/Users/dev/closed' && !open) throw new Error('EACCES')
+          return files.readdir(path)
+        },
+      },
+      scanRoots: () => ['/Users/dev/projects/primary'],
+      gitWorktreeList: () => porcelain,
+      gitWorktreePrune: (root: string) => {
+        pruned.push(root)
+      },
+    })
+    const item = report.items.find((entry) => entry.section === 'worktree')!
+    const plan = await janitor.plan({
+      itemIds: [item.id],
+      expectedGeneration: report.observationGeneration,
+    })
+    open = false
+    const refused = await janitor.commit(
+      { planId: plan.plan.id, planDigest: plan.plan.digest },
+      plan.plan.resource
+    )
+    expect(refused.outcomes[0]).toMatchObject({ outcome: 'skipped' })
+    expect(pruned).toEqual([])
+    const rescan = await janitor.scan()
+    expect(rescan.items.some((entry) => entry.section === 'worktree')).toBe(false)
+  })
+
   test('a failed Trash move leaves the item in place and reports the failure', async () => {
     const machine = junkMachine()
     // A cross-device rename cannot move: the item fails and stays in place.
@@ -740,6 +864,9 @@ describe('janitor plan/commit: explicit, proven, recoverable', () => {
     expect(trashDestinationName(['a', 'b'], 'a')).toBe('a-2')
     expect(trashDestinationName(['a', 'a-2'], 'a')).toBe('a-3')
     expect(trashDestinationName([], 'a')).toBe('a')
+    // One name on a Mac disk: a rename onto it would replace the other file.
+    expect(trashDestinationName(['report.txt'], 'Report.txt')).toBe('Report.txt-2')
+    expect(trashDestinationName(['cafe\u0301'], 'caf\u00e9')).toBe('caf\u00e9-2')
   })
 
   test('the plan digest binds identities and disposal', () => {
@@ -885,6 +1012,142 @@ describe('janitor home-wide discovery', () => {
     })
     // No `.git` pointer: whatever Git lists there is not a worktree checkout.
     expect(report.items.filter((item) => item.section === 'worktree')).toHaveLength(0)
+  })
+
+  test('a checkout Adea registered is never junk, nor is a folder that holds one', async () => {
+    const old = NOW - 10 * 86_400_000
+    const machine = junkMachine()
+    machine.set(
+      'tmp-root',
+      dir({
+        'agent-checkout': dir({ 'a.txt': file(1) }, old),
+        holder: dir({ nested: dir({ 'b.txt': file(2) }, old) }, old),
+        leftovers: dir({ 'c.txt': file(3, old) }, old),
+      })
+    )
+    const { report } = await scanned(machine, {
+      tmpRoot: '/tmp-root',
+      registeredRoots: () => ['/tmp-root/agent-checkout', '/tmp-root/holder/nested'],
+    })
+    const temp = report.items.filter((item) => item.section === 'temp')
+    expect(temp.map((item) => item.label)).toEqual(['leftovers'])
+  })
+
+  test('temp entries a program still uses, mounted disks and checkouts are not offered', async () => {
+    const old = NOW - 10 * 86_400_000
+    const mounted = dir({ 'photo.jpg': file(4, old) }, old)
+    mounted.identity.device = 'usb'
+    const machine = junkMachine()
+    machine.set(
+      'tmp-root',
+      dir({
+        leftovers: dir({ 'c.txt': file(3, old) }, old),
+        // The folder is old; the log inside is written right now.
+        server: dir({ logs: dir({ 'out.log': file(5) }, old) }, old),
+        'tmux-501': dir({ default: { ...file(6, old), kind: 'socket' } }, old),
+        'mysql.sock': { ...file(7, old), kind: 'socket' },
+        usb: mounted,
+        holder: dir({ usb: mounted }, old),
+        clone: dir({ app: dir({ '.git': dir({}, old) }, old) }, old),
+      })
+    )
+    const { report } = await scanned(machine, { tmpRoot: '/tmp-root' })
+    const temp = report.items.filter((item) => item.section === 'temp')
+    expect(temp.map((item) => item.label)).toEqual(['leftovers'])
+  })
+
+  test('a disk mounted inside a cache folder is not offered', async () => {
+    const machine = junkMachine()
+    const home = machine.get('Users')!.children!.get('dev')!.children!
+    const mounted = () => {
+      const disk = dir({ 'photo.jpg': file(4) })
+      disk.identity.device = 'usb'
+      return disk
+    }
+    home.set('.cache', dir({ remote: mounted(), tool: dir({ blob: file(8) }) }))
+    home.get('Library')!.children!.get('Caches')!.children!.set('remote', mounted())
+    const { report } = await scanned(machine)
+    const paths = report.items.map((item) => item.pathLabel)
+    expect(paths).toContain('~/.cache/tool')
+    expect(paths.filter((path) => path.endsWith('/remote'))).toEqual([])
+  })
+
+  test('a temp folder written to after the scan is skipped, not deleted', async () => {
+    const old = NOW - 10 * 86_400_000
+    const machine = junkMachine()
+    const inner = dir({ 'c.txt': file(3, old) }, old)
+    machine.set('tmp-root', dir({ leftovers: dir({ inner }, old) }))
+    const { janitor, report } = await scanned(machine, { tmpRoot: '/tmp-root' })
+    const item = report.items.find((candidate) => candidate.section === 'temp')!
+    const plan = await janitor.plan({
+      itemIds: [item.id],
+      expectedGeneration: report.observationGeneration,
+      quickClean: true,
+    })
+    inner.children!.set('c.txt', file(3))
+    const result = await janitor.commit(
+      { planId: plan.plan.id, planDigest: plan.plan.digest },
+      plan.plan.resource
+    )
+    expect(result.outcomes).toEqual([
+      { itemId: item.id, outcome: 'skipped', detail: 'used since the scan' },
+    ])
+    expect(machine.get('tmp-root')!.children!.has('leftovers')).toBe(true)
+  })
+
+  test('a worktree is not offered while it holds a registered one or is one in other letter case', async () => {
+    const machine = junkMachine()
+    const home = machine.get('Users')!.children!.get('dev')!.children!
+    const same = dir({ '.git': file(41), same: file(1) })
+    home.set(
+      'code',
+      dir({
+        outer: dir({ '.git': file(42), '.worktrees': dir({ inner: dir({ '.git': file(43) }) }) }),
+        // One folder under two spellings, as on a case-insensitive disk.
+        Feature: same,
+        feature: same,
+        free: dir({ '.git': file(44), 'x.txt': file(5) }),
+      })
+    )
+    const { report } = await scanned(machine, {
+      scanRoots: () => ['/Users/dev/code/main'],
+      registeredRoots: () => ['/Users/dev/code/outer/.worktrees/inner', '/Users/dev/code/Feature'],
+      gitWorktreeList: () =>
+        ['main', 'outer', 'feature', 'free']
+          .map((name) => `worktree /Users/dev/code/${name}\nbranch refs/heads/${name}\n`)
+          .join('\n'),
+    })
+    const worktrees = report.items.filter((item) => item.section === 'worktree')
+    expect(worktrees.map((item) => item.label)).toEqual(['free'])
+  })
+
+  test('a worktree Adea started using after the scan is skipped', async () => {
+    const machine = junkMachine()
+    const home = machine.get('Users')!.children!.get('dev')!.children!
+    home.set('code', dir({ wt: dir({ '.git': file(44) }) }))
+    const registered: string[] = []
+    const { janitor, report } = await scanned(machine, {
+      scanRoots: () => ['/Users/dev/code/main'],
+      registeredRoots: () => registered,
+      gitWorktreeList: () =>
+        'worktree /Users/dev/code/main\n\nworktree /Users/dev/code/wt\nbranch refs/heads/wt\n',
+      gitWorktreeLock: () => undefined,
+      gitWorktreeRepair: () => undefined,
+    })
+    const item = report.items.find((candidate) => candidate.section === 'worktree')!
+    const plan = await janitor.plan({
+      itemIds: [item.id],
+      expectedGeneration: report.observationGeneration,
+    })
+    registered.push('/Users/dev/code/wt')
+    const result = await janitor.commit(
+      { planId: plan.plan.id, planDigest: plan.plan.digest },
+      plan.plan.resource
+    )
+    expect(result.outcomes).toEqual([
+      { itemId: item.id, outcome: 'skipped', detail: 'ADEA uses this checkout' },
+    ])
+    expect(home.get('code')!.children!.has('wt')).toBe(true)
   })
 
   test('extra roots are fixed paths and shared temp skips system and recent entries', () => {

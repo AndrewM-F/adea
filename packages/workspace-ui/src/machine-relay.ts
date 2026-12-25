@@ -8,6 +8,7 @@ import type {
   createRelaySession,
   RelaySessionApprovalState,
 } from '@adea-ai/api-client/relay-session'
+import type { PeerDevRequest } from '@adea-ai/types/peer-dev'
 
 /** This session is not approved, or was removed: carries its code, so a refused send can say so. */
 const sessionNotApproved = () =>
@@ -610,13 +611,15 @@ export async function createAccountPeerLink(input: {
   session?: MachineRelaySession
 }): Promise<AccountPeerLink> {
   const [
-    { createRelayDeviceCall, RelayDeviceError },
+    { createRelayDeviceCall, RelayDeviceError, RELAY_RATE_LIMIT_MAX_WAIT_MS },
     { PEER_DEV_COMMAND_LIFETIME_MS, PEER_DEV_RELAY_SCHEMA_VERSION, PEER_DEV_REQUEST_PATH },
     { peerRefusalFromRelay },
+    { createPeerDevSlots },
   ] = await Promise.all([
     import('@adea-ai/api-client/relay-device-fetch'),
     import('@adea-ai/types/peer-dev'),
     import('@adea-ai/types/peer-dev-answer'),
+    import('@adea-ai/types/peer-dev-slots'),
   ])
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   const approved = async () => {
@@ -641,6 +644,8 @@ export async function createAccountPeerLink(input: {
     listed = { at: Date.now(), machines }
     return machines
   }
+  /** The machines, or the last list while the relay cannot be asked; undefined before the first. */
+  const knownMachines = () => relayMachines().catch(() => listed?.machines)
   const calls = new Map<string, ReturnType<typeof createRelayDeviceCall>>()
   const callFor = (machine: RelayMachine) => {
     let call = calls.get(machine.runtimeNodeId)
@@ -658,14 +663,29 @@ export async function createAccountPeerLink(input: {
         deviceId: machine.deviceId,
         lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
         payloadSchemaVersion: PEER_DEV_RELAY_SCHEMA_VERSION,
+        // The machine takes an envelope once, one it answered "too many requests" too, so a
+        // limited request is sealed again below and never posted again.
+        singleAttempt: true,
       })
       calls.set(machine.runtimeNodeId, call)
     }
     return call
   }
+  const slot = createPeerDevSlots()
+  /** One request, sealed anew after a rate limit (which ran nothing) that is short enough to wait. */
+  const sealAndSend = async (machine: RelayMachine, body: PeerDevRequest, attempt = 0) => {
+    try {
+      return await callFor(machine)({ method: 'POST', path: PEER_DEV_REQUEST_PATH, body })
+    } catch (error) {
+      const waitMs = error instanceof RelayDeviceError ? error.retryAfterMs : undefined
+      if (waitMs === undefined || waitMs > RELAY_RATE_LIMIT_MAX_WAIT_MS || attempt >= 2) throw error
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs))
+      return sealAndSend(machine, body, attempt + 1)
+    }
+  }
   return {
     async machines() {
-      return (await relayMachines().catch(() => []))
+      return ((await knownMachines()) ?? [])
         .filter((machine) => machine.state === 'online' || machine.state === 'offline')
         .map((machine) => ({
           machineId: `${ACCOUNT_PEER_PREFIX}${machine.runtimeNodeId}`,
@@ -675,27 +695,28 @@ export async function createAccountPeerLink(input: {
         }))
     },
     async send(machineId, request) {
-      const machine = (await relayMachines().catch(() => [])).find(
+      const known = await knownMachines()
+      // A list that could not be read says nothing about the machine's grant.
+      if (!known) return { kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' }
+      const machine = known.find(
         (candidate) => `${ACCOUNT_PEER_PREFIX}${candidate.runtimeNodeId}` === machineId
       )
       if (!machine) return { kind: 'refused', reason: 'revoked', code: 'RELAY_MACHINE_UNKNOWN' }
       if (machine.state === 'offline')
         return { kind: 'refused', reason: 'host_offline', code: 'RELAY_DEVICE_OFFLINE' }
-      try {
-        const answer = await callFor(machine)({
-          method: 'POST',
-          path: PEER_DEV_REQUEST_PATH,
-          body: request,
-        })
-        return { kind: 'answered', status: answer.status, body: answer.body }
-      } catch (error) {
-        if (error instanceof RelayDeviceError) {
-          // The machine may have dropped off since the list: read it again next time.
-          if (error.code === 'RELAY_DEVICE_OFFLINE') listed = undefined
-          return peerRefusalFromRelay(error.code, error.status)
+      return slot(machineId, request, async (admitted) => {
+        try {
+          const answer = await sealAndSend(machine, admitted)
+          return { kind: 'answered', status: answer.status, body: answer.body }
+        } catch (error) {
+          if (error instanceof RelayDeviceError) {
+            // The machine may have dropped off since the list: read it again next time.
+            if (error.code === 'RELAY_DEVICE_OFFLINE' && listed) listed = { ...listed, at: 0 }
+            return peerRefusalFromRelay(error.code, error.status)
+          }
+          return { kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' }
         }
-        return { kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' }
-      }
+      })
     },
   }
 }

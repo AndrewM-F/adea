@@ -16,7 +16,12 @@ import {
 } from '@adea-ai/dev-view/chat/notifications'
 import type { NotificationPreferenceValues } from '@adea-ai/types/notification-preferences'
 
-import type { ActivityLedger } from './activity-ledger'
+import {
+  withMemoryFallback,
+  type ActivityDeliveryRecord,
+  type ActivityLedger,
+} from './activity-ledger'
+import { RUN_NOTIFICATION_BODIES } from './harness-run-notifications'
 
 /** `muted`: the OS or the person turned this destination off. `revoked`: it is no longer approved. */
 export type ActivityDestinationState = 'ready' | 'muted' | 'revoked'
@@ -46,7 +51,7 @@ export type ActivityDelivery = Readonly<{
 const TITLE = 'ADEA'
 
 /** The computer's own zone; quiet hours that name none follow it. */
-function systemTimeZone(): string {
+export function systemTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
@@ -62,6 +67,14 @@ function send(destination: ActivityDestination, notification: ActivityNotificati
   }
 }
 
+/** A single waiting update keeps its own text; a conversation's run says so (it names its session). */
+function waitingBody(record: ActivityDeliveryRecord): string {
+  const run = record.link.runtimeSessionId
+    ? (RUN_NOTIFICATION_BODIES as Readonly<Partial<Record<string, string>>>)[record.kind]
+    : undefined
+  return run ?? ACTIVITY_NOTIFICATION_BODIES[record.kind]
+}
+
 export function createActivityDelivery(options: {
   ledger: ActivityLedger
   destinations: () => readonly ActivityDestination[]
@@ -70,29 +83,69 @@ export function createActivityDelivery(options: {
   scopes: () => readonly string[]
   /** ADEA is in front and already showing this event's work. */
   foreground: (event: ActivityEvent) => boolean
+  /** The person is using ADEA now: updates that waited show there and need no summary. */
+  attended?: () => boolean
   now?: () => number
   timeZone?: () => string
 }): ActivityDelivery {
   const now = options.now ?? (() => Date.now())
   const zone = options.timeZone ?? systemTimeZone
+  // A record that cannot be written (a full disk) must not cost the person the update itself.
+  const ledger = withMemoryFallback(options.ledger, now)
+
+  /** Whether the person turned this kind off, for everything or for its agent, while it waited. */
+  function optedOut(
+    record: ActivityDeliveryRecord,
+    preferences: NotificationPreferenceValues
+  ): boolean {
+    const decision = decideActivityDelivery(
+      {
+        id: record.eventId,
+        kind: record.kind,
+        source: 'agent',
+        scopeKey: record.scopeKey,
+        ...(record.agentId === null ? {} : { agentId: record.agentId }),
+        // Only an update that could interrupt was left waiting.
+        startedByPerson: true,
+        link: record.link,
+      },
+      {
+        preferences,
+        now: new Date(now()),
+        foreground: false,
+        systemTimeZone: zone(),
+        recentSends: 0,
+      }
+    )
+    return decision.reason === 'opted_out'
+  }
 
   function flushDestination(destination: ActivityDestination, scopeKey: string): number {
     if (destination.state() !== 'ready') return 0
     const preferences = options.preferences()
     if (quietHoursActive(preferences.quietHours, new Date(now()), zone())) return 0
-    if (options.ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS) >= COALESCE_LIMIT)
-      return 0
-    const waiting = options.ledger.deferred(destination.id, scopeKey)
+    if (ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS) >= COALESCE_LIMIT) return 0
+    const waiting = ledger.deferred(destination.id, scopeKey).filter((record) => {
+      if (!optedOut(record, preferences)) return true
+      ledger.settle(record.eventId, destination.id, 'quiet', 'opted_out')
+      return false
+    })
     if (!waiting.length) return 0
-    const body =
-      waiting.length === 1 ? ACTIVITY_NOTIFICATION_BODIES[waiting[0]!.kind] : ACTIVITY_SUMMARY_BODY
+    if (options.attended?.()) {
+      for (const record of waiting)
+        ledger.settle(record.eventId, destination.id, 'quiet', 'foreground')
+      return 0
+    }
+    const body = waiting.length === 1 ? waitingBody(waiting[0]!) : ACTIVITY_SUMMARY_BODY
     const sent = send(destination, { title: TITLE, body })
+    const at = now()
     for (const record of waiting)
-      options.ledger.settle(
+      ledger.settle(
         record.eventId,
         destination.id,
         sent ? 'sent' : 'failed',
-        sent ? 'summary' : 'transport_failed'
+        sent ? 'summary' : 'transport_failed',
+        at
       )
     return sent ? 1 : 0
   }
@@ -113,7 +166,7 @@ export function createActivityDelivery(options: {
     const foreground = options.foreground(event)
     const outcomes: ActivityOutcome[] = []
     for (const destination of options.destinations()) {
-      const existing = options.ledger.get(event.id, destination.id)
+      const existing = ledger.get(event.id, destination.id)
       if (existing) {
         outcomes.push({ destination: destination.id, status: existing.status, reason: 'replay' })
         continue
@@ -123,7 +176,7 @@ export function createActivityDelivery(options: {
         now: new Date(now()),
         foreground,
         systemTimeZone: zone(),
-        recentSends: options.ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS),
+        recentSends: ledger.sentSince(destination.id, now() - COALESCE_WINDOW_MS),
       })
       const state = destination.state()
       // A muted or revoked destination keeps the history row and is never sent to.
@@ -137,7 +190,7 @@ export function createActivityDelivery(options: {
                   : ('revoked_destination' as const),
             }
           : decision
-      const claimed = options.ledger.claim({
+      const claimed = ledger.claim({
         eventId: event.id,
         destination: destination.id,
         scopeKey,
@@ -161,7 +214,7 @@ export function createActivityDelivery(options: {
         body: ACTIVITY_NOTIFICATION_BODIES[event.kind],
         event,
       })
-      options.ledger.settle(
+      ledger.settle(
         event.id,
         destination.id,
         sent ? 'sent' : 'failed',

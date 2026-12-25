@@ -155,7 +155,7 @@ export type KeyScanner = (target: Pick<SshTarget, 'host' | 'port'>) => Promise<s
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/
-const HOSTNAME = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/
+const HOSTNAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$/
 const IPV6 = /^[0-9A-Fa-f:]{2,45}$/
 export const HARNESS_FAMILIES = [
   'claude',
@@ -778,6 +778,12 @@ export function createMachines(input: {
       ...(launcher.length > 0 ? (input.askpass?.sshOptions() ?? []) : ['-o', 'BatchMode=yes']),
       '-o',
       'ConnectTimeout=10',
+      // The person's config may open tmux or a login shell on this host. ssh then refuses Core's own
+      // command, and a terminal would garble what Core sends over it.
+      '-o',
+      'RemoteCommand=none',
+      '-o',
+      'RequestTTY=no',
       // A link that stops answering is given up after 15 s (5 s x 3), not 45 s, so Core redials
       // sooner. A slow link still answers keepalives; Adea's own liveness probe
       // (machine-liveness.ts) is what tells the person within seconds (adea#341).

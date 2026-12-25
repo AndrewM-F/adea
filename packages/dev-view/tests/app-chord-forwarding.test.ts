@@ -1,11 +1,20 @@
-// The framework handles Search, Settings and the sidebar at their default keys. A person's own keys
+// The framework handles Search and the sidebar at their default keys. A person's own keys
 // for one are passed on to it as the default chord, and the default keys stop reaching it.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { forwardMovedAppChords, resetShortcuts, setShortcutChord } = await import('../src/shortcuts')
+const {
+  forwardMovedAppChords,
+  isShortcutOff,
+  matchShortcut,
+  resetShortcuts,
+  setShortcutChord,
+  shortcutBindings,
+  shortcutTaken,
+  subscribeShortcuts,
+} = await import('../src/shortcuts')
 
 let stop: (() => void) | undefined
 const seen: Array<{ key: string; mod: boolean; prevented: boolean }> = []
@@ -59,11 +68,68 @@ describe('moved app chords', () => {
     expect(seen).toEqual([{ key: 'k', mod: true, prevented: true }])
   })
 
+  test('Help and the rail views keep their moved keys: Adea handles those itself', () => {
+    const run: string[] = []
+    const own = (event: KeyboardEvent) => {
+      if (shortcutTaken(event)) return
+      for (const id of ['app.help', 'app.rail-2']) if (matchShortcut(event, id)) run.push(id)
+    }
+    window.addEventListener('keydown', own)
+    setShortcutChord('app.help', { ctrl: true, alt: true, key: 'h' })
+    setShortcutChord('app.rail-go', { ctrl: true, alt: true, key: '1' })
+    press({ key: 'h', ctrlKey: true, altKey: true })
+    press({ key: '2', ctrlKey: true, altKey: true })
+    // Search's old keys are free for Help once Search moved.
+    setShortcutChord('app.search', { ctrl: true, alt: true, key: 'q' })
+    expect(setShortcutChord('app.help', { mod: true, key: 'k' })).toEqual({ ok: true })
+    press({ key: 'k', ctrlKey: true })
+    window.removeEventListener('keydown', own)
+    expect(run).toEqual(['app.help', 'app.rail-2', 'app.help'])
+  })
+
+  test('a chord moved to the old keys of another reaches the framework', () => {
+    setShortcutChord('app.search', { ctrl: true, alt: true, key: 'q' })
+    expect(setShortcutChord('app.sidebar', { mod: true, key: 'k' })).toEqual({ ok: true })
+    press({ key: 'k', ctrlKey: true })
+    expect(seen).toEqual([
+      { key: 'b', mod: true, prevented: false },
+      { key: 'k', mod: true, prevented: true },
+    ])
+  })
+
+  test('a layout that is not Latin reaches Search by the position of K', () => {
+    press({ key: 'л', code: 'KeyK', ctrlKey: true })
+    expect(seen).toEqual([
+      { key: 'k', mod: true, prevented: false },
+      { key: 'л', mod: true, prevented: true },
+    ])
+  })
+
   test('stopping removes the listener', () => {
-    setShortcutChord('app.settings', { mod: true, alt: true, key: 'p' })
+    setShortcutChord('app.sidebar', { mod: true, alt: true, key: 'p' })
     stop?.()
     stop = undefined
-    press({ key: ',', metaKey: true })
-    expect(seen).toEqual([{ key: ',', mod: true, prevented: false }])
+    press({ key: 'b', metaKey: true })
+    expect(seen).toEqual([{ key: 'b', mod: true, prevented: false }])
+  })
+})
+
+test('a change made in another window applies here, and a later change here keeps it', () => {
+  setShortcutChord('app.help', { ctrl: true, alt: true, key: 'h' })
+  const key = 'adea:shortcut-overrides:v2'
+  const saved = JSON.parse(localStorage.getItem(key)!)
+  saved.bindings['dev.close-pane'] = null
+  let heard = 0
+  const stopListening = subscribeShortcuts(() => void (heard += 1))
+  localStorage.setItem(key, JSON.stringify(saved))
+  window.dispatchEvent(new StorageEvent('storage', { key }))
+  stopListening()
+  expect(heard).toBe(1)
+  expect(isShortcutOff('dev.close-pane')).toBe(true)
+  setShortcutChord('dev.focus-mode', { ctrl: true, alt: true, key: 'y' })
+  expect(shortcutBindings()).toEqual({
+    'app.help': 'ctrl+alt+h',
+    'dev.close-pane': null,
+    'dev.focus-mode': 'ctrl+alt+y',
   })
 })

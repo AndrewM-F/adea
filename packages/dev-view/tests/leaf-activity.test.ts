@@ -53,6 +53,27 @@ describe('leafActivity', () => {
     ).toBe('needs_you')
   })
 
+  // An agent launched alongside runs beside the session's own; ending it ends nothing else.
+  test('a newer agent launched alongside that ended does not hide the session’s own agent', () => {
+    const beside = {
+      ...run('session-a', 'completed'),
+      id: 'run-beside',
+      terminalId: 'terminal-2',
+      alongside: true,
+      startedAt: '2026-11-28T00:05:00.000Z',
+    }
+    const own = (state: HarnessRun['state']) => ({
+      ...run('session-a', state),
+      id: 'run-own',
+      startedAt: '2026-11-28T00:00:00.000Z',
+    })
+    expect(leafActivity([beside, own('working')], sessions)).toBe('running')
+    expect(leafActivity([beside, own('awaiting_input')], sessions)).toBe('needs_you')
+    // The same terminal's older run is still superseded by its newer one.
+    const older = { ...beside, id: 'run-older', startedAt: '2026-11-28T00:01:00.000Z' }
+    expect(leafActivity([beside, { ...older, state: 'awaiting_input' }], sessions)).toBe('idle')
+  })
+
   test('a completed, failed, cancelled or archived session never needs you', () => {
     for (const state of ['completed', 'failed', 'cancelled', 'archived'])
       expect(leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a', state }])).toBe(

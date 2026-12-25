@@ -72,6 +72,44 @@ describe('PATH on Windows (adea#336)', () => {
     })
   })
 
+  test('git, gh and glab children learn where the person signed in, and nothing else', () => {
+    const signIns = {
+      SSH_AUTH_SOCK: '/run/user/1000/keyring/ssh',
+      XDG_CONFIG_HOME: '/home/a/.settings',
+      GH_CONFIG_DIR: '/home/a/gh',
+      GLAB_CONFIG_DIR: '/home/a/glab',
+    }
+    const env = { PATH: '/usr/bin', HOME: '/home/a' }
+    expect(gitChildEnv({ ...env, ...signIns, GH_TOKEN: 'not-this' }, 'linux')).toEqual({
+      ...gitChildEnv(env, 'linux'),
+      ...signIns,
+    })
+  })
+
+  test('git reaches the SSH agent that holds the key a push or a signed commit needs', () => {
+    const env = { PATH: '/usr/bin', HOME: '/home/a', SSH_AUTH_SOCK: '/run/agent.sock' }
+    expect(gitChildEnv(env, 'darwin').SSH_AUTH_SOCK).toBe('/run/agent.sock')
+  })
+
+  test('git reads the identity and the signing keys of a person who moved those folders', () => {
+    const env = {
+      PATH: '/usr/bin',
+      HOME: '/home/a',
+      XDG_CONFIG_HOME: '/home/a/dotfiles',
+      GNUPGHOME: '/home/a/keys',
+      SECRET_TOKEN: 'never passed on',
+    }
+    expect(gitChildEnv(env, 'linux')).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/home/a',
+      XDG_CONFIG_HOME: '/home/a/dotfiles',
+      GNUPGHOME: '/home/a/keys',
+      LC_ALL: 'C',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_OPTIONAL_LOCKS: '0',
+    })
+  })
+
   test('a CLI on the Windows PATH is found as name.exe', () => {
     const present = new Set(['C:\\Program Files\\GitHub CLI\\gh.exe'])
     const env = { ...windowsEnv, Path: `${WINDOWS_PATH};C:\\Program Files\\GitHub CLI` }

@@ -92,6 +92,29 @@ describe('revoking a removed project root', () => {
     }
   })
 
+  // Only the first page of approved folders was looked through, so the folder stayed approved.
+  test('revokes a root approved after a hundred others', () => {
+    const f = fixture()
+    try {
+      for (let index = 0; index < 100; index += 1) f.authorize(`folder-${index}`)
+      const { bookmark } = f.authorize('app')
+      expect(
+        revokeReleasedRoots({
+          roots: f.roots,
+          scope,
+          removed: { projectId: randomUUID(), repoIds: [], rootBookmarkIds: [bookmark.id] },
+          remaining: [],
+          repoRecords: [],
+        })
+      ).toEqual([bookmark.id])
+      expect(() => f.roots.validate({ scope, bookmarkId: bookmark.id })).toThrow(
+        'root bookmark has been revoked'
+      )
+    } finally {
+      f.cleanup()
+    }
+  })
+
   test('keeps a root shared by a remaining project, then revokes it with the last one', () => {
     const f = fixture()
     try {
@@ -138,6 +161,26 @@ describe('revoking a removed project root', () => {
         repoRecords: [f.repoRecord(randomUUID(), bookmark.id, folder, [owner.projectId])],
       })
       expect(f.stateOf(bookmark.id)).toBe('active')
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('revokes a root added after more than a page of others', () => {
+    const f = fixture()
+    try {
+      for (let index = 0; index < 100; index++) f.authorize(`old-${index}`)
+      const { bookmark } = f.authorize('app')
+      expect(
+        revokeReleasedRoots({
+          roots: f.roots,
+          scope,
+          removed: { projectId: randomUUID(), repoIds: [], rootBookmarkIds: [bookmark.id] },
+          remaining: [],
+          repoRecords: [],
+        })
+      ).toEqual([bookmark.id])
+      expect(() => f.roots.validate({ scope, bookmarkId: bookmark.id })).toThrow('revoked')
     } finally {
       f.cleanup()
     }

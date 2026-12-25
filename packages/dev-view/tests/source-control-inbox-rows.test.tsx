@@ -94,3 +94,97 @@ test('a sync of another repository keeps the inbox rows', async () => {
   dispose()
   host.remove()
 })
+
+/** The menu item for one person in the open filter menu. */
+const person = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+    (item) => item.textContent?.trim() === 'kim'
+  )
+
+test('the merged and closed lists filter by their own people and show their own state', async () => {
+  const closed = { ...pr(3), state: 'closed', draft: true, author: { login: 'kim', kind: 'user' } }
+  const state = {
+    pulls: () => new Map([['repo-1', { items: [] }]]),
+    repoMeta: () => new Map(),
+    openPulls: () => [],
+    viewerFor: () => 'sam',
+    tick: () => Date.parse(NOW),
+    link: (value: unknown) => value,
+    client: { summaries: async () => ({ items: [closed] }) },
+    loadRepo: async () => {},
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ProjectInbox
+        project={{ key: 'repo-1', repoId: 'repo-1', owner: 'acme', name: 'widgets' } as never}
+        state={state as never}
+        actions={{} as never}
+      />
+    ),
+    host
+  )
+  const control = (name: string) =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)
+  // Nothing is open, so there is nobody to filter by.
+  expect(control('Author')?.disabled).toBe(true)
+  control('Closed')!.click()
+  await until(() => host.querySelectorAll('[data-pr]').length === 1, 'the closed row')
+  expect(control('Author')?.disabled).toBe(false)
+  // A filter whose list no longer holds anybody can still be taken off.
+  control('Author')!.click()
+  await until(() => person() !== undefined, 'the author menu')
+  person()!.click()
+  await until(() => control('Author: kim') !== undefined, 'the author filter')
+  control('Inbox')!.click()
+  await until(() => host.querySelectorAll('[data-pr]').length === 0, 'the empty inbox')
+  expect(control('Author: kim')?.disabled).toBe(false)
+  control('Closed')!.click()
+  await until(() => host.querySelectorAll('[data-pr]').length === 1, 'the closed row again')
+  // A draft closed without merging is closed, not still being worked on.
+  expect(host.querySelector('[data-pr] svg')?.getAttribute('aria-label')).toBe('Closed')
+
+  dispose()
+  host.remove()
+})
+
+const menuRows = () => document.querySelectorAll('[role="menuitemradio"]')
+
+test('a long label filter has a search field', async () => {
+  const open = [{ ...pr(1), labels: Array.from({ length: 12 }, (_, i) => `label ${i}`) }]
+  const state = {
+    pulls: () => new Map([['repo-1', { items: open }]]),
+    repoMeta: () => new Map(),
+    openPulls: () => open,
+    viewerFor: () => 'sam',
+    tick: () => Date.parse(NOW),
+    link: (value: unknown) => value,
+    client: {},
+    loadRepo: async () => {},
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ProjectInbox
+        project={{ key: 'repo-1', repoId: 'repo-1', owner: 'acme', name: 'widgets' } as never}
+        state={state as never}
+        actions={{} as never}
+      />
+    ),
+    host
+  )
+  const label = () =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Label')
+  await until(() => label() !== undefined, 'the Label filter')
+  label()!.click()
+  await until(() => menuRows().length === 13, 'every label and Any label')
+  const field = document.querySelector<HTMLInputElement>('[data-slot="menu-search"] input')!
+  field.value = 'LABEL 11'
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await until(() => menuRows().length === 1, 'the match')
+  expect(menuRows()[0]!.textContent).toContain('label 11')
+  dispose()
+  host.remove()
+})

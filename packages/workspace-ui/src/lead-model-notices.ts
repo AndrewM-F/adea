@@ -17,7 +17,14 @@ import { connectedKeys } from './providers-model'
  *   it yet. Refreshing reads the inventory again.
  */
 export type ProviderModelNotice =
-  | Readonly<{ kind: 'key_found'; provider: string; credentialId: string; text: string }>
+  | Readonly<{
+      kind: 'key_found'
+      provider: string
+      credentialId: string
+      /** Copied from this computer's keys, so it is set up under Machines › Providers. */
+      inherited?: boolean
+      text: string
+    }>
   | Readonly<{ kind: 'awaiting_models'; provider: string; text: string }>
 
 export function providerModelNotice(input: {
@@ -36,6 +43,7 @@ export function providerModelNotice(input: {
       kind: 'key_found',
       provider: found.provider,
       credentialId: found.credentialId,
+      ...(found.source === 'machine' ? { inherited: true } : {}),
       text: `${name} key found. Review it to use its models.`,
     }
   }

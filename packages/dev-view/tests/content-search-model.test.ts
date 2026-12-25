@@ -62,7 +62,7 @@ describe('content search results', () => {
   })
 
   test('summarizes matches by file, and says when the page is capped', () => {
-    expect(matchSummary([], false)).toBe('No matches in this worktree.')
+    expect(matchSummary([], false)).toBe('No matches inside files.')
     expect(matchSummary([row()], false)).toBe('1 match in 1 file')
     expect(
       matchSummary([row(), row({ path: { ...scope, relativePath: 'src/other.ts' } })], false)

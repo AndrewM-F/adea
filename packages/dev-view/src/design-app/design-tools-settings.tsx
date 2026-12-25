@@ -63,25 +63,43 @@ function DesignToolsReady(props: { client: DesignClient }) {
   const state = (): DesignState => saved() ?? emptyDesignState
   const [error, setError] = createSignal<string>()
   const [serverOpen, setServerOpen] = createSignal(false)
-  // The add dialog shows its own failure beside its URL field.
-  createNoticeToast(() => (serverOpen() ? undefined : error()), { key: 'design-tools-save-error' })
+  createNoticeToast(error, { key: 'design-tools-save-error' })
+  createNoticeToast(() => saved.error !== undefined && 'Design tools could not load.', {
+    key: 'design-tools-load-error',
+  })
 
-  async function save(next: DesignState): Promise<boolean> {
-    const previous = state()
-    mutate(next)
+  // The state is saved whole, so each change waits its turn and starts from what is saved now: the
+  // list shown can be a read that failed, or older than another window's change.
+  let turn: Promise<unknown> = Promise.resolve()
+  let waiting = 0
+  /** Resolves to why the change was not saved. */
+  async function change(
+    update: (current: DesignState) => DesignState
+  ): Promise<string | undefined> {
+    const before = saved.latest
+    waiting += 1
     try {
-      mutate(await props.client.save(next))
-      setError(undefined)
-      return true
+      if (before) mutate(update(before))
+      const run = turn.then(async () => props.client.save(update(await props.client.state())))
+      turn = run.catch(() => undefined)
+      const stored = await run
+      // A later change is already shown, and answers next.
+      if (waiting === 1) mutate(stored)
+      return undefined
     } catch (failure) {
-      mutate(previous)
-      setError(failure instanceof Error ? failure.message : 'Design tools could not save.')
-      return false
+      if (before) mutate(before)
+      return failure instanceof Error ? failure.message : 'Design tools could not save.'
+    } finally {
+      waiting -= 1
     }
+  }
+  const apply = (update: (current: DesignState) => DesignState) => {
+    setError(undefined)
+    void change(update).then(setError)
   }
 
   const toggle = (connection: DesignConnection, agents: boolean) =>
-    void save(setConnectionAgents(state(), connection, agents))
+    apply((current) => setConnectionAgents(current, connection, agents))
 
   return (
     <SettingsSection
@@ -102,21 +120,21 @@ function DesignToolsReady(props: { client: DesignClient }) {
           )
         }}
       </For>
-      <For each={customConnections(state())}>
+      <For each={customConnections(state())} keyed={(connection) => connection.name}>
         {(connection) => (
-          <SettingsRow label={connection.name} description={connection.mcpUrl}>
+          <SettingsRow label={connection().name} description={connection().mcpUrl}>
             <span class="flex items-center gap-1">
               <Switch
-                checked={connection.agents}
-                onChange={(checked: boolean) => toggle(connection, checked)}
-                aria-label={`${connection.name} for agents`}
+                checked={connection().agents}
+                onChange={(checked: boolean) => toggle(connection(), checked)}
+                aria-label={`${connection().name} for agents`}
               />
               <ActionButton
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`Remove ${connection.name}`}
+                aria-label={`Remove ${connection().name}`}
                 tooltip="Remove"
-                onClick={() => void save(removeServer(state(), connection.name))}
+                onClick={() => apply((current) => removeServer(current, connection().name))}
               >
                 <X aria-hidden="true" />
               </ActionButton>
@@ -133,11 +151,13 @@ function DesignToolsReady(props: { client: DesignClient }) {
       <AddServerDialog
         open={serverOpen()}
         onOpenChange={setServerOpen}
-        onAdd={async (name, url) => {
-          const result = addServer(state(), { name, url })
-          if (!result.ok) return result.error
-          return (await save(result.state)) ? undefined : error()
-        }}
+        onAdd={(name, url) =>
+          change((current) => {
+            const result = addServer(current, { name, url })
+            if (!result.ok) throw new Error(result.error)
+            return result.state
+          })
+        }
       />
     </SettingsSection>
   )

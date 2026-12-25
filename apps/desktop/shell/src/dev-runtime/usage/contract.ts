@@ -31,6 +31,8 @@ export type UsageObservation = Readonly<{
   period?: Readonly<{ from: string; to: string }>
   remaining?: string
   expiresInSeconds?: number
+  /** When the figures were read, for a source that answers from a saved result; else the poll. */
+  capturedAtMs?: number
 }>
 
 type UsageAdapterSuccess = Readonly<{ ok: true; observations: readonly UsageObservation[] }>
@@ -60,13 +62,14 @@ export type UsageAdapter = Readonly<{
   fetchUsage(context: UsageAdapterContext): Promise<UsageAdapterResult>
 }>
 
-/** Turn one observation into the wire DTO. `capturedAt` is now;
- * `expiresAt` is now + expiresInSeconds (absent stays absent: no invented
+/** Turn one observation into the wire DTO. `capturedAt` is the poll
+ * unless the source says when it read; `expiresAt` is that + expiresInSeconds (absent stays absent: no invented
  * freshness). */
 export function usageRecordFromObservation(
   observation: UsageObservation,
   meta: Readonly<{ id: string; capturedAtMs: number; source: UsageSource }>
 ): UsageRecord {
+  const capturedAtMs = observation.capturedAtMs ?? meta.capturedAtMs
   return {
     id: meta.id,
     ownerId: observation.ownerId,
@@ -79,15 +82,13 @@ export function usageRecordFromObservation(
     ...(observation.accountLabel !== undefined ? { accountLabel: observation.accountLabel } : {}),
     ...(observation.period !== undefined ? { period: observation.period } : {}),
     ...(observation.remaining !== undefined ? { remaining: observation.remaining } : {}),
-    capturedAt: new Date(meta.capturedAtMs).toISOString(),
+    capturedAt: new Date(capturedAtMs).toISOString(),
     ...(observation.expiresInSeconds !== undefined
       ? {
-          expiresAt: new Date(
-            meta.capturedAtMs + observation.expiresInSeconds * 1000
-          ).toISOString(),
+          expiresAt: new Date(capturedAtMs + observation.expiresInSeconds * 1000).toISOString(),
         }
       : {}),
-    observedAt: new Date(meta.capturedAtMs).toISOString(),
+    observedAt: new Date(capturedAtMs).toISOString(),
   }
 }
 

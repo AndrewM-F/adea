@@ -50,14 +50,16 @@ let storage: HistoryStorage | undefined
 let loaded = false
 /** The stored text `histories` stands for. */
 let known: string | null | undefined
-const [histories, setHistories] = createCurrentSignal<Histories>(new Map())
+/** What storage held at the first read: a terminal reads it while it draws, where no signal is set. */
+let stored: Histories = new Map()
+const [histories, setHistories] = createCurrentSignal<Histories>()
 
 function ensureLoaded(): void {
   if (loaded) return
   loaded = true
   storage = browserStorage()
   known = storedText()
-  setHistories(parseCommandHistories(known))
+  stored = parseCommandHistories(known)
 }
 
 function storedText(): string | null | undefined {
@@ -74,7 +76,7 @@ function storedText(): string | null | undefined {
  * while this one stays open: what this window remembered must not show, or be saved, over that.
  */
 function currentHistories(): Histories {
-  const remembered = histories()
+  const remembered = histories() ?? stored
   const text = storedText()
   return text === known ? remembered : parseCommandHistories(text)
 }
@@ -106,5 +108,6 @@ export function resetCommandHistoryForTests(source?: HistoryStorage): void {
   loaded = source !== undefined
   storage = source
   known = source?.getItem(STORAGE_KEY)
-  setHistories(parseCommandHistories(known))
+  stored = parseCommandHistories(known)
+  setHistories(undefined)
 }

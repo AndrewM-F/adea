@@ -48,7 +48,7 @@ export function createGitButlerTerminalTurns(
       if (!input.host.gitButlerMode()) return
       const title = input.sessionTitle?.(sessionId)?.trim() || firstWords(item.text)
       await sessions.begin({ sessionId, repoRoot, title })
-      await sessions.turnStarted(sessionId)
+      await sessions.turnStarted(sessionId, { late: true })
       return
     }
     // Reasoning and model/effort readings change no files, so GitButler has nothing to observe.

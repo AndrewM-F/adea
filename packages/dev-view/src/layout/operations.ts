@@ -20,9 +20,13 @@ import {
   MAX_LAYOUT_LEAVES,
   splitPane as splitSharedPane,
   splitPaneBalanced as splitSharedPaneBalanced,
+  listLeaves as listSharedLeaves,
+  undoClosePane,
+  focusPane,
   type BalancedSplitPaneInput as SharedBalancedSplitPaneInput,
   type SplitLayoutState,
 } from '@adea-ai/ui/components/layout/split-layout/model'
+import { replaceLeaf } from '../terminal/terminal-close'
 
 export {
   MAX_LAYOUT_LEAVES,
@@ -108,6 +112,31 @@ export function splitPaneFitting(
     : splitSharedPane(state, targetLeafId, { ...input, direction: 'column' })
 }
 
+/**
+ * Splits the pane a terminal was asked for from (`askedFrom`), once the terminal has opened. When
+ * the person has moved to another pane by then, that pane is not split and keeps the focus. The
+ * focused pane is split when the asking one is gone.
+ */
+export function splitPaneFrom(
+  state: DevLayoutState,
+  input: Readonly<{
+    askedFrom: string
+    leaf: PaneLeaf
+    splitId: string
+    /** A side asked for by name; otherwise the split picks what fits `centerWidth`. */
+    direction?: 'row' | 'column' | undefined
+    centerWidth: number
+  }>
+): DevLayoutState {
+  const { leaf, splitId, direction } = input
+  const asked = listSharedLeaves(state.center).some((item) => item.id === input.askedFrom)
+  const target = asked ? input.askedFrom : state.focusedLeafId
+  const split = direction
+    ? splitSharedPane(state, target, { direction, placement: 'after', leaf, splitId })
+    : splitPaneFitting(state, target, { placement: 'after', leaf, splitId }, input.centerWidth)
+  return target === state.focusedLeafId ? split : focusPane(split, state.focusedLeafId)
+}
+
 /** The final pane remains an app-owned terminal placeholder, never a runtime command. */
 export function closePane(
   state: DevLayoutState,
@@ -119,6 +148,73 @@ export function closePane(
     id: createPlaceholderId(),
     pane: 'terminal',
   }))
+}
+
+/**
+ * Puts `next` in a pane's place (a new terminal for an ended one, a new name). The pane keeps the
+ * keyboard's focus and the name the person gave it. The layouts kept for Reopen change with it:
+ * they held the pane as it was, so reopening another pane brought back an ended terminal or an old
+ * name in this one, and ended the terminal it shows now.
+ */
+export function replacePane(state: DevLayoutState, leafId: string, next: PaneLeaf): DevLayoutState {
+  const current = listSharedLeaves(state.center).find((leaf) => leaf.id === leafId)
+  if (!current) return state
+  const named =
+    next.id !== leafId && next.title === undefined && current.title !== undefined
+      ? { ...next, title: current.title }
+      : next
+  return {
+    center: replaceLeaf(state.center, leafId, named),
+    focusedLeafId: state.focusedLeafId === leafId ? named.id : state.focusedLeafId,
+    closed: state.closed.map((entry) => ({
+      center: replaceLeaf(entry.center, leafId, named),
+      leafId: entry.leafId === leafId ? named.id : entry.leafId,
+    })),
+  }
+}
+
+/**
+ * Brings the last closed pane back. Closing a terminal's pane ended its terminal, so where
+ * `terminalGone` says so the pane comes back as the empty placeholder, for a new shell to fill:
+ * bound to the ended terminal it would close again at once.
+ */
+export function reopenPane(
+  state: DevLayoutState,
+  input: Readonly<{
+    terminalGone: (leaf: PaneLeaf) => boolean
+    createPlaceholderId: () => string
+  }>
+): DevLayoutState {
+  const reopened = undoClosePane(state)
+  const leaf = listSharedLeaves(reopened.center).find((item) => item.id === reopened.focusedLeafId)
+  if (reopened === state || leaf?.pane !== 'terminal' || !input.terminalGone(leaf)) return reopened
+  return replacePane(reopened, leaf.id, {
+    kind: 'leaf',
+    id: input.createPlaceholderId(),
+    pane: 'terminal',
+  })
+}
+
+/** The panes zoomed over, or floating above, the others: a view of the layout, never saved. */
+export type PaneView = Readonly<{ zoomedLeafId?: string; floatingLeafId?: string }>
+
+export const EMPTY_PANE_VIEW: PaneView = {}
+
+/**
+ * The view after the layout changed. A pane zoomed or floating needs another pane to be over, and
+ * a zoomed pane covers the rest: when the keyboard moves to another pane (a split, a reopened
+ * pane, an opened file) that pane has to show, so the zoom ends.
+ */
+export function paneViewAfterEdit(view: PaneView, state: DevLayoutState): PaneView {
+  const ids = new Set(listSharedLeaves(state.center).map((leaf) => leaf.id))
+  const kept = (leafId: string | undefined) =>
+    ids.size > 1 && leafId !== undefined && ids.has(leafId) ? leafId : undefined
+  const zoomedLeafId =
+    view.zoomedLeafId === state.focusedLeafId ? kept(view.zoomedLeafId) : undefined
+  const floatingLeafId = kept(view.floatingLeafId)
+  return zoomedLeafId === view.zoomedLeafId && floatingLeafId === view.floatingLeafId
+    ? view
+    : { zoomedLeafId, floatingLeafId }
 }
 
 /**

@@ -43,12 +43,13 @@ export type WindowOpacitySnapshot = Readonly<{
 
 /**
  * Persists a pick as the `windowOpacity` preference, and the Transparent slider as
- * `windowTransparency` (null: Omarchy's own); the shell applies each once saved.
+ * `windowTransparency` (null: Omarchy's own); the shell applies each once saved. A returned promise
+ * settles when the save has landed or failed, and until then the pick outranks the shell's reports.
  */
 export type WindowOpacityService = Readonly<{
-  save(choice: WindowOpacityChoice): void
-  saveTransparency?(value: number | null): void
-  saveGlass?(value: number | null): void
+  save(choice: WindowOpacityChoice): Promise<void> | void
+  saveTransparency?(value: number | null): Promise<void> | void
+  saveGlass?(value: number | null): Promise<void> | void
 }>
 
 /** A stored Transparent strength, or null (Omarchy's own) when absent or out of range. */
@@ -131,6 +132,22 @@ export function windowLayerValues(
 const [snapshot, setSnapshot] = createSignal<WindowOpacitySnapshot | undefined>()
 let service: WindowOpacityService | undefined
 
+type Held = Partial<WindowOpacitySnapshot>
+/** Picks still being saved, by control. A report meanwhile is about an earlier pick. */
+const unsaved = new Map<string, Held>()
+
+/** Shows a pick at once and holds it over the shell's reports until its save settles. */
+function show(control: string, pick: Held, save: () => Promise<void> | void): void {
+  const current = snapshot()
+  if (!current) return
+  unsaved.set(control, pick)
+  setSnapshot(Object.freeze({ ...current, ...pick }))
+  const release = () => {
+    if (unsaved.get(control) === pick) unsaved.delete(control)
+  }
+  void Promise.resolve(save()).then(release, release)
+}
+
 /** The latest report; undefined until the shell answers, and on the web lane. */
 export function windowOpacitySnapshot(): WindowOpacitySnapshot | undefined {
   return snapshot()
@@ -139,12 +156,13 @@ export function windowOpacitySnapshot(): WindowOpacitySnapshot | undefined {
 /** Takes the shell's snapshot or change event; anything malformed is ignored. */
 export function reportWindowOpacity(value: unknown): void {
   const next = normalizeWindowOpacitySnapshot(value)
-  if (next) setSnapshot(next)
+  if (next) setSnapshot(Object.freeze(Object.assign({ ...next }, ...unsaved.values())))
 }
 
 /** The desktop registers how a pick is saved; elsewhere the row is never offered. */
 export function registerWindowOpacityService(next: WindowOpacityService | undefined): void {
   service = next
+  unsaved.clear()
 }
 
 /** What storing `level` means: the desktop's own level goes back to following it. */
@@ -160,8 +178,8 @@ export function chooseWindowOpacity(level: WindowOpacity): void {
   const current = snapshot()
   if (!current || !service) return
   const choice = windowOpacityChoiceFor(level, current)
-  setSnapshot(Object.freeze({ ...current, choice, effective: level }))
-  service.save(choice)
+  const { save } = service
+  show('level', { choice, effective: level }, () => save(choice))
 }
 
 /**
@@ -172,8 +190,10 @@ export function chooseWindowTransparency(value: number): void {
   const current = snapshot()
   const normalized = normalizeWindowTransparency(value)
   if (!current || !service?.saveTransparency || normalized === null) return
-  setSnapshot(Object.freeze({ ...current, transparency: normalized }))
-  service.saveTransparency(normalized === OMARCHY_TRANSPARENCY ? null : normalized)
+  const { saveTransparency } = service
+  show('transparency', { transparency: normalized }, () =>
+    saveTransparency(normalized === OMARCHY_TRANSPARENCY ? null : normalized)
+  )
 }
 
 /** The Glass slider: like Transparent's, stored as `windowGlass` (null: Omarchy's 0.75). */
@@ -181,6 +201,8 @@ export function chooseWindowGlass(value: number): void {
   const current = snapshot()
   const normalized = normalizeWindowGlass(value)
   if (!current || !service?.saveGlass || normalized === null) return
-  setSnapshot(Object.freeze({ ...current, glass: normalized }))
-  service.saveGlass(normalized === OMARCHY_GLASS ? null : normalized)
+  const { saveGlass } = service
+  show('glass', { glass: normalized }, () =>
+    saveGlass(normalized === OMARCHY_GLASS ? null : normalized)
+  )
 }

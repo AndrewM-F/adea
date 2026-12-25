@@ -194,4 +194,17 @@ describe('Notifications › Permission', () => {
     await waitFor(() => container.textContent!.includes('Allowed'), 'the new status')
     expect(container.textContent).not.toContain('Not allowed')
   })
+
+  test('turning notifications off after a test that worked shows Not allowed', async () => {
+    let state: NotificationPermissionStatus['state'] = 'granted'
+    const { value } = service({ current: () => ({ state, canOpenSettings: true }) })
+    const { container, button } = mount(value)
+    await waitFor(() => container.textContent!.includes('Allowed'), 'the first status')
+    button('Send test')!.click()
+    await waitFor(() => recordedTitles().includes('Sent.'), 'the outcome')
+    state = 'denied'
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => button('Open System Settings') !== undefined, 'the new status')
+    expect(container.textContent).toContain('Not allowed')
+  })
 })

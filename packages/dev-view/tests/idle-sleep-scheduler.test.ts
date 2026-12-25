@@ -3,7 +3,11 @@
 // its own, for the whole workspace, from the projection and the host's run list.
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import { sleepIdleSessions, startIdleSessionSleep } from '../src/sleep/idle-sleep-scheduler'
+import {
+  showSessionHere,
+  sleepIdleSessions,
+  startIdleSessionSleep,
+} from '../src/sleep/idle-sleep-scheduler'
 import { onIdleSessionsSlept } from '../src/sleep/sleep-preference'
 
 // The Settings choice lives in this device's storage; the test keeps one in memory.
@@ -36,19 +40,19 @@ const finished = (sessionId: string) => ({
   reopensInTerminal: true,
 })
 
-function fakeRuntime() {
+function fakeRuntime(ids: readonly string[] = ['shown', 'idle'], refused = new Set<unknown>()) {
   const slept: Array<Record<string, unknown>> = []
   const runtime = {
     preferenceScope: () => scope,
     projection: async () => ({
-      projects: [
-        { id: 'project-a', repoIds: [], branch: '', sessions: [session('shown'), session('idle')] },
-      ],
+      projects: [{ id: 'project-a', repoIds: [], branch: '', sessions: ids.map(session) }],
     }),
     execute: async (command: { operation: string; body: Record<string, unknown> }) => {
       if (command.operation === 'dev.harness.runs')
-        return { ok: true, value: { items: [finished('shown'), finished('idle')] } }
+        return { ok: true, value: { items: ids.map(finished) } }
       if (command.operation === 'dev.session.sleep') {
+        if (refused.has(command.body.runtimeSessionId))
+          return { ok: false, error: { code: 'invalid_state', message: 'used recently' } }
         slept.push(command.body)
         return { ok: true, value: {} }
       }
@@ -87,6 +91,51 @@ describe('idle sleep for the whole workspace (adea#394)', () => {
       },
     ])
     expect(heard).toBe(1)
+  })
+
+  test('a session shown in a window of its own stays awake until that window goes', async () => {
+    const held = new Set<string>()
+    const original = Object.getOwnPropertyDescriptor(navigator, 'locks')
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: async (name: string, _options: unknown, run: () => Promise<void>) => {
+          held.add(name)
+          await run()
+          held.delete(name)
+        },
+        query: async () => ({ held: [...held].map((name) => ({ name })) }),
+      },
+    })
+    try {
+      const { runtime, slept } = fakeRuntime()
+      const pass = () =>
+        sleepIdleSessions({
+          runtime,
+          shownSessionIds: new Set(['shown']),
+          inFlight: new Set(),
+          minutes: 30,
+        })
+      const closed = showSessionHere('idle')
+      expect(await pass()).toBe(0)
+      closed()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(await pass()).toBe(1)
+      expect(slept.map((body) => body.runtimeSessionId)).toEqual(['idle'])
+    } finally {
+      if (original) Object.defineProperty(navigator, 'locks', original)
+      else delete (navigator as { locks?: unknown }).locks
+    }
+  })
+
+  test('sessions the host refuses do not keep the ones after them awake', async () => {
+    const busy = ['a', 'b', 'c', 'd']
+    const idle = ['e', 'f', 'g', 'h', 'i']
+    const { runtime, slept } = fakeRuntime([...busy, ...idle], new Set(busy))
+    const pass = () =>
+      sleepIdleSessions({ runtime, shownSessionIds: new Set(), inFlight: new Set(), minutes: 30 })
+    expect(await pass()).toBe(4)
+    expect(slept.map((body) => body.runtimeSessionId)).toEqual(['e', 'f', 'g', 'h'])
   })
 
   test('off in Settings, nothing is read or slept', async () => {

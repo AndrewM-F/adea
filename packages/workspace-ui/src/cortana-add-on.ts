@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onSettled, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, onSettled, type Accessor } from 'solid-js'
 
 import type { WorkspacePlugin } from './platform'
 import { visibleInterval } from './visible-interval'
@@ -544,20 +544,30 @@ export function useCortanaMemoryProposals(
   decide(view: CortanaProposalView, decision: 'approved' | 'rejected'): Promise<void>
   reconcile(view: CortanaProposalView): Promise<void>
 }> {
-  const current = typeof service === 'function' ? service : () => service
+  // A memo: the host hands its services out anew at any change, and an effect runs for an equal
+  // value too, which would empty the list until the next read answers.
+  const current = createMemo(() => (typeof service === 'function' ? service() : service))
   const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([], {
     equals: sameProposalViews,
   })
+  // Reads can overlap: one that began before the newest applied read, before a decision or for an
+  // earlier service is dropped, so it cannot bring back a proposal that is already decided.
+  let started = 0
+  let applied = 0
   // The effect below hands over the service it tracks; a poll or an action reads it as it is.
   async function refresh(offered: CortanaMemoryProposalService | undefined) {
     if (!offered) {
       setProposals([])
       return
     }
+    const read = ++started
     try {
-      setProposals(await offered.list())
+      const listed = await offered.list()
+      if (read <= applied) return
+      applied = read
+      setProposals(listed)
     } catch {
-      setProposals([])
+      // A read that fails says nothing about what waits: the last list stays until one answers.
     }
   }
   // A failed action rejects so the card says nothing changed; the list is read again either way.
@@ -567,11 +577,14 @@ export function useCortanaMemoryProposals(
     try {
       await action(offered)
     } finally {
+      applied = started
       await refresh(current())
     }
   }
   // Read at once, and again whenever the host offers or withdraws the service.
   createEffect(current, (offered) => {
+    applied = started
+    setProposals([])
     void refresh(offered)
   })
   onSettled(() => {

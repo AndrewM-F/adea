@@ -582,7 +582,7 @@
 }
 
 /* The page draws the control itself: the trigger only anchors the list and takes no pixels. */
-.dev-browser__popup-anchor > [data-slot='select-trigger'] {
+.dev-browser__popup-anchor [data-slot='select-trigger'] {
   width: 100%;
   height: 100%;
   opacity: 0;

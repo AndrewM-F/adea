@@ -2,16 +2,23 @@
 // in and the words they might use for it; the command palette ranks it and a pick opens the
 // section and flashes the row (see `settings-highlight.ts`). A test reads the panels' sources and
 // fails when an entry names a label no panel renders, so a renamed row cannot leave a dead link.
+import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
 import { defaultShortcuts, shortcutRows } from '@adea-ai/dev-view/shortcuts'
-import { settingsPageLabel, type SettingsSection } from './settings-section'
+import {
+  settingsDeviceWorkspace,
+  settingsPageLabel,
+  settingsSections,
+  type SettingsSection,
+} from './settings-section'
 
-/** A section id the palette can open: Adea's own, or the framework's Appearance. */
+/** A section id the table names: Adea's own, or the framework's Appearance. */
 type SettingsSearchSection = SettingsSection | 'appearance'
 
 export type SettingsSearchEntry = Readonly<{
   /** Stable id, `<section>.<kebab-label>`. */
   id: string
-  section: SettingsSearchSection
+  /** The page's `#settings/<id>`: one the table names, or an app's own. */
+  section: string
   /** The text the panel renders for the row or section heading; the flash looks for it. */
   label: string
   /** What the result shows when the rendered label alone is ambiguous ("Name"). */
@@ -20,10 +27,12 @@ export type SettingsSearchEntry = Readonly<{
   keywords: readonly string[]
   /** False when the panel is not Adea's to match (framework or lazy pane): open it, no flash. */
   flash: boolean
+  /** Only on the page of a workspace that lives on this device, or only on that of an account's. */
+  on?: 'device' | 'account'
 }>
 
 /** A section's name as Settings lists it: its page's label (the framework's own Appearance). */
-export const settingsSectionName = (section: SettingsSearchSection): string =>
+export const settingsSectionName = (section: string): string =>
   section === 'appearance' ? 'Appearance' : (settingsPageLabel(section) ?? section)
 
 const kebab = (text: string) =>
@@ -35,7 +44,7 @@ const kebab = (text: string) =>
 type Row = readonly [
   label: string,
   keywords?: readonly string[],
-  options?: Readonly<{ title?: string; flash?: boolean }>,
+  options?: Readonly<{ title?: string; flash?: boolean; on?: 'device' | 'account' }>,
 ]
 
 const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = {
@@ -54,6 +63,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['App icon', ['dock', 'logo', 'icon']],
     ['File openers', ['open files', 'extension', 'external app', 'open with', 'file type']],
     ['Add a file type', ['extension', 'open with', 'file opener']],
+    ['Photo', ['avatar', 'picture'], { title: 'Profile photo', on: 'account' }],
+    ['Username', ['display name', 'profile'], { on: 'account' }],
+    ['Delete this account', ['delete account', 'close account'], { on: 'account' }],
   ],
   appearance: [
     [
@@ -80,13 +92,26 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Icon', ['workspace icon', 'emoji'], { title: 'Workspace icon' }],
     ['Accent', ['workspace accent', 'color', 'colour'], { title: 'Workspace accent' }],
     ['Virtual world', ['3d', 'virtual view']],
-    ['Export workspace', ['backup', 'download', 'portable']],
-    ['Restore from export', ['import', 'backup', 'restore']],
-    ['Allow guest links', ['guest', 'share', 'outside', 'external', 'sharing', 'turn off links']],
-    ['Guest link activity', ['guest', 'audit', 'log', 'history', 'opened', 'revoked']],
-    ['Archive workspace', ['hide', 'retire']],
+    ['Export workspace', ['backup', 'download', 'portable'], { on: 'account' }],
+    ['Restore from export', ['import', 'backup', 'restore'], { on: 'account' }],
+    [
+      'Allow guest links',
+      ['guest', 'share', 'outside', 'external', 'sharing', 'turn off links'],
+      { on: 'account' },
+    ],
+    [
+      'Guest link activity',
+      ['guest', 'audit', 'log', 'history', 'opened', 'revoked'],
+      { on: 'account' },
+    ],
+    ['Backup passphrase', ['home backup', 'password'], { on: 'device' }],
+    ['Export Home', ['home backup', 'download'], { on: 'device' }],
+    ['Backup file', ['home backup', 'restore'], { on: 'device' }],
+    ['Restore Home', ['home backup', 'import'], { on: 'device' }],
+    ['Archive workspace', ['hide', 'retire'], { on: 'account' }],
     ['Archived workspaces', ['unarchive', 'restore workspace']],
-    ['Delete workspace', ['remove workspace', 'erase']],
+    ['Archived projects', ['unarchive', 'restore project'], { on: 'account' }],
+    ['Delete workspace', ['remove workspace', 'erase'], { on: 'account' }],
   ],
   'workspace-memory': [
     ['Use memory in new agent sessions', ['remember', 'notes', 'context']],
@@ -119,7 +144,12 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'revoke',
       ],
     ],
-    ['This app', ['relay', 'approve', 'remote access', 'browser']],
+    ['Client-only mode', ['remote only', 'turn off local', 'this computer']],
+    ['Native session inventory', ['session metadata', 'capture']],
+    ['Who can control this computer?', ['access', 'remote control', 'approval']],
+    ['This app', ['approve', 'remote access', 'browser']],
+    ['Relay approval', ['relay', 'approve', 'browser']],
+    ["This browser's code", ['approval code', 'relay']],
   ],
   'machine-execution': [
     [
@@ -139,6 +169,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Projects', ['project override', 'project mode', 'per project']],
     ['Worktree location', ['worktree folder', 'worktree path', 'directory', '.adea/worktrees']],
     ['Default shell', ['shell', 'zsh', 'bash', 'fish', 'powershell', 'login shell']],
+    ['Sandbox code', ['clone', 'mount', 'isolation']],
+    ['Sandbox agents', ['sandbox harnesses', 'isolation']],
+    ['GitButler', ['branch manager', 'install gitbutler'], { title: 'Install GitButler' }],
   ],
   'machine-agents': [
     [
@@ -156,6 +189,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       ],
       { title: 'Harnesses on this computer' },
     ],
+    ['Skip permission prompts', ['launch defaults', 'yolo', 'bypass', 'approvals']],
+    ['Full screen', ['launch defaults', 'alternate screen']],
+    ['Claude Code flags', ['launch defaults', 'arguments', 'options']],
   ],
   'machine-providers': [
     [
@@ -175,10 +211,20 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'provider keys',
       ],
     ],
+    ['Usage limits', ['quota', 'rate limit', 'remaining']],
+    [
+      'Accounts',
+      ['add account', 'second account', 'switch account'],
+      { title: 'Provider accounts' },
+    ],
+    ['Continue when the limit resets', ['after a usage limit', 'resume', 'quota']],
   ],
   'machine-octy': [
     ['Runs on', ['octy machine', 'host machine', 'always on', 'which machine', 'durable agents']],
     ['Machines', ['octy access', 'grant', 'permissions', 'who can control', 'ssh', 'view', 'full']],
+    ['Run Octy on this computer', ['pi host', 'turn off octy']],
+    ['Default payer', ['who pays', 'billing']],
+    ['Spend cap', ['budget', 'limit', 'maximum', 'cost']],
     ['Agent models', ['lead model', 'default model', 'model', 'llm', 'threads model']],
     ['Who pays', ['payer', 'billing', 'credits', 'subscription', 'api key', 'funding']],
     ['Pi host', ['pi durable', 'turn off octy', 'disable', 'stop', 'background', 'agent host']],
@@ -186,6 +232,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'machine-connections': [
     ['Messaging', ['telegram', 'slack', 'discord', 'chat', 'bot', 'botfather', 'messaging']],
     ['Command-line tools', ['gh', 'glab', 'wrangler', 'cli', 'tools']],
+    ['Figma', ['design tools', 'mcp']],
+    ['Canva', ['design tools', 'mcp']],
+    ['Other servers', ['mcp servers', 'design tools', 'tools']],
   ],
   'machine-permissions': [
     [
@@ -193,6 +242,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       ['accessibility', 'screen recording', 'microphone', 'camera', 'full disk access', 'macos'],
       { flash: false },
     ],
+    ['Accessibility', ['system control', 'macos']],
+    ['Screen Recording', ['system control', 'macos', 'screenshot']],
+    ['Automation (Apple Events)', ['system interactions', 'macos', 'applescript']],
+    ['Notifications', ['system interactions'], { title: 'Notification permission' }],
+    ['Microphone', ['system interactions', 'dictation'], { title: 'Microphone permission' }],
     ['Capabilities', ['tools', 'device capabilities', 'local capabilities']],
     ['Sandboxes', ['isolation', 'sandbox', 'capabilities']],
     ['Approved folders', ['roots', 'allowed folders', 'access', 'permissions']],
@@ -204,9 +258,12 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'workspace-overrides': [
     [
       'Provider keys',
-      ['api key', 'override', 'workspace key', 'own key', 'openai', 'anthropic', 'provider'],
+      ['api key', 'overrides', 'workspace key', 'own key', 'openai', 'anthropic', 'provider'],
     ],
-    ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git', 'account']],
+    [
+      'Git hosting',
+      ['github', 'gitlab', 'pull request', 'repository', 'git', 'account', 'overrides'],
+    ],
   ],
   agents: [
     [
@@ -226,13 +283,15 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       'Remember harness and model',
       ['last model', 'default model', 'composer model', 'customize', 'remember'],
     ],
+    ['Sleep idle agents', ['idle', 'suspend', 'memory', 'pause']],
     ['Harnesses and accounts', ['claude code', 'codex', 'gemini', 'default harness']],
     ['Your agents', ['agent list', 'roster']],
   ],
   'source-control': [
     [
-      'GitButler',
-      ['branch manager', 'branches', 'git', 'but', 'install gitbutler', 'source control', 'vcs'],
+      'Branch manager',
+      ['gitbutler', 'branches', 'git', 'but', 'source control', 'vcs'],
+      { title: 'GitButler' },
     ],
     ['Execution mode', ['worktrees', 'worktree', 'git worktree', 'checkout', 'local', 'branches']],
     ['New worktree', ['create worktree', 'add worktree', 'shortcut']],
@@ -254,8 +313,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       'Show hidden and ignored files',
       ['dotfiles', 'hidden', 'gitignore', 'ignored', 'node_modules', 'tree', 'explorer'],
     ],
-    ['Word wrap', ['wrap', 'long lines', 'soft wrap', 'editor']],
     ['Autosave', ['auto save', 'save automatically', 'editor', 'files']],
+    ['Notifications', ['notify', 'alerts']],
+    ['Permission', ['notify', 'system settings'], { title: 'Allow notifications' }],
     [
       'Approval needed',
       ['notify', 'alert', 'permission request'],
@@ -265,29 +325,37 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Turn finished', ['notify', 'alert', 'done', 'complete'], { title: 'Notify: turn finished' }],
     ['Errors', ['notify', 'alert', 'failure'], { title: 'Notify: errors' }],
     ['Play a sound', ['notification sound', 'chime', 'mute', 'silent', 'audio']],
+    ['Completion sound', ['notification sound', 'finished', 'chime', 'audio']],
     ['Workspace soundtrack', ['music', 'ambient', 'sound']],
   ],
-  // The framework's Voice panel: opened, not flashed (its labels are not Adea's sources).
+  // The framework's Voice panel.
   voice: [
     [
       'Dictation',
-      ['microphone', 'voice', 'speech', 'dictate', 'speech to text', 'composer dictation'],
-      { flash: false },
+      [
+        'microphone',
+        'voice',
+        'speech',
+        'dictate',
+        'speech to text',
+        'composer dictation',
+        'engine',
+      ],
     ],
-    [
-      'Send after dictating',
-      ['auto send', 'voice send', 'dictation submit', 'speak to send'],
-      { flash: false },
-    ],
+    ['Send after dictating', ['auto send', 'voice send', 'dictation submit', 'speak to send']],
     [
       'Language',
       ['dictation language', 'voice language', 'speech language', 'locale'],
-      { title: 'Dictation language', flash: false },
+      { title: 'Dictation language' },
     ],
-    ['Read aloud', ['text to speech', 'tts', 'speak', 'voice', 'narrate'], { flash: false }],
-    ['Speaking rate', ['speech speed', 'voice speed', 'rate'], { flash: false }],
-    ['Offline only', ['on device', 'network', 'private speech'], { flash: false }],
-    ['Microphone', ['microphone access', 'check microphone', 'permission'], { flash: false }],
+    ['Read aloud', ['text to speech', 'tts', 'speak', 'voice', 'narrate', 'engine']],
+    ['Voice', ['read aloud voice', 'speaker'], { title: 'Read aloud voice' }],
+    ['Speaking rate', ['speech speed', 'voice speed', 'rate']],
+    ['Test voice', ['read aloud', 'preview']],
+    ['Your models', ['speech models', 'voice models', 'whisper']],
+    ['Offline only', ['on device', 'network', 'private speech']],
+    ['Allow downloads', ['speech models', 'voice models']],
+    ['Microphone', ['microphone access', 'check microphone', 'permission']],
   ],
   prompts: [
     [
@@ -338,7 +406,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   code: [
     ['Code theme', ['syntax colors', 'editor theme', 'diff colors'], { flash: false }],
     ['Code font', ['editor font', 'font family', 'font size', 'monospace'], { flash: false }],
-    ['Word wrap', ['wrap lines', 'line wrapping', 'soft wrap'], { flash: false }],
+    ['Word wrap', ['wrap lines', 'long lines', 'line wrapping', 'soft wrap'], { flash: false }],
     ['Line numbers', ['gutter', 'line number'], { flash: false }],
     ['Highlight current line', ['active line', 'caret line'], { flash: false }],
   ],
@@ -351,7 +419,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Sync this computer', ['sync', 'cloud', 'backup']],
     ['Synced folder', ['sync folder', 'location', 'directory']],
     ['What syncs', ['sync', 'include']],
+    ['Files in the synced folder', ['what syncs']],
+    ['Session history', ['what syncs', 'conversations', 'threads']],
+    ['Artifacts', ['what syncs', 'documents', 'images', 'outputs']],
     ['Storage', ['space', 'disk', 'used']],
+    ['Sync a folder', ['folder sync', 'add folder']],
     ['Folders', ['folder sync', 'git', 'files', 'machines', 'project', 'branch']],
   ],
   'archived-sessions': [
@@ -372,6 +444,7 @@ const staticEntries: readonly SettingsSearchEntry[] = Object.entries(table).flat
       title: options?.title ?? label,
       keywords,
       flash: options?.flash ?? true,
+      on: options?.on,
     }))
 )
 
@@ -388,11 +461,41 @@ const shortcutEntries: readonly SettingsSearchEntry[] = shortcutRows(
   flash: true,
 }))
 
-/** Every searchable setting, in table order. */
+/** Every setting of Adea's own, in table order. */
 export const settingsSearchEntries: readonly SettingsSearchEntry[] = [
   ...staticEntries,
   ...shortcutEntries,
 ]
+
+/** The pages other apps add: each page, and the fields of one drawn from an app's settings. */
+const appEntries = (): readonly SettingsSearchEntry[] =>
+  settingsPageContributions()
+    .filter((page) => !(settingsSections as readonly string[]).includes(page.key))
+    .flatMap((page) => {
+      const entry = (id: string, label: string, keywords: readonly string[]) => ({
+        id: `${page.key}.${id}`,
+        section: page.key,
+        label,
+        title: label,
+        keywords,
+        flash: page.fields !== undefined,
+      })
+      return [
+        entry('page', page.label, [page.app.name]),
+        ...(page.fields ?? []).map((field) =>
+          entry(`field-${field.key}`, field.label, [page.app.name])
+        ),
+      ]
+    })
+
+/** Everything there is to find now: no row that the open workspace's page leaves out. */
+const searchable = (): readonly SettingsSearchEntry[] => {
+  const onDevice = settingsDeviceWorkspace()
+  const here = settingsSearchEntries.filter(
+    ({ on }) => on === undefined || onDevice === undefined || (on === 'device') === onDevice
+  )
+  return [...here, ...appEntries()]
+}
 
 const words = (text: string) =>
   text
@@ -441,7 +544,7 @@ export function scoreSetting(query: string, entry: SettingsSearchEntry): number 
 
 /** The best matches for a query, best first. Entries tie-break on their title. */
 export function searchSettings(query: string, limit = 6): readonly SettingsSearchEntry[] {
-  return settingsSearchEntries
+  return searchable()
     .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
     .filter(({ score }) => score > 0)
     .toSorted((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
@@ -461,7 +564,7 @@ const tier = (score: number) => (score >= TEXT_MATCH ? 0 : score === 20 ? 1 : 2)
  * of a section whose name contains it; failing those, labels with the query's letters in order.
  */
 export function searchSettingsStrict(query: string, limit = 12): readonly SettingsSearchEntry[] {
-  const scored = settingsSearchEntries
+  const scored = searchable()
     .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
     .filter(({ score }) => score > 0)
   const best = Math.min(...scored.map(({ score }) => tier(score)))
@@ -475,6 +578,4 @@ export function searchSettingsStrict(query: string, limit = 12): readonly Settin
 /** The palette result id for an entry, and the entry an id names. */
 export const settingResultId = (entry: SettingsSearchEntry) => `setting:${entry.id}`
 export const settingForResultId = (id: string): SettingsSearchEntry | undefined =>
-  id.startsWith('setting:')
-    ? settingsSearchEntries.find((entry) => `setting:${entry.id}` === id)
-    : undefined
+  id.startsWith('setting:') ? searchable().find((entry) => `setting:${entry.id}` === id) : undefined

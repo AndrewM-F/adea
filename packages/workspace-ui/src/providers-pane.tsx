@@ -73,6 +73,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  flush,
   onSettled,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -97,6 +98,7 @@ import {
   type ModelSetupResult,
 } from './provider-model-setup'
 import { focusWithAttentionOnMount } from './focus-attention'
+import { inheritMachineKeys } from './inherited-key-setup'
 import { pickedProviderKey, pickProviderKey } from './provider-key-choice'
 import { markProviderSetupPending, providerSetupPending } from './provider-setup-pending'
 import { addProviderRequested, takeAddProviderRequest } from './provider-setup-intent'
@@ -247,15 +249,21 @@ export default function ProvidersPane(props: {
       }
     >
       {(client) => (
-        <ProvidersContent
-          client={client}
-          workspaceId={props.workspaceId}
-          scope={props.scope ?? 'workspace'}
-          overrides={props.overrides === true}
-          besideRoam={props.besideRoam === true}
-          {...(props.connections ? { connections: props.connections } : {})}
-          {...(props.usageLimits ? { usageLimits: props.usageLimits } : {})}
-        />
+        // One workspace for its whole life: adding a key takes several steps, and a workspace
+        // switched to in between must not get the rest of them.
+        <Show when={props.workspaceId} keyed>
+          {(workspaceId) => (
+            <ProvidersContent
+              client={client}
+              workspaceId={workspaceId}
+              scope={props.scope ?? 'workspace'}
+              overrides={props.overrides === true}
+              besideRoam={props.besideRoam === true}
+              {...(props.connections ? { connections: props.connections } : {})}
+              {...(props.usageLimits ? { usageLimits: props.usageLimits } : {})}
+            />
+          )}
+        </Show>
       )}
     </Show>
   )
@@ -299,11 +307,19 @@ function ProvidersContent(props: {
   /** The workspace's copy of a machine key; a workspace key is its own copy. */
   const copyOf = (key: ApiProviderKey): ApiProviderKey | undefined =>
     machine ? copies().find((entry) => entry.connectorRef === key.connectorRef) : key
-  onSettled(() => {
-    if (machine) void syncCopies()
-  })
   const models = useModelConnectionsQuery(props.client, workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, workspaceId)
+  /** The workspace's own list answers only while its Pi host serves; it is asked until then. */
+  const served = machine ? useProviderKeysQuery(props.client, workspaceId) : undefined
+  createEffect(
+    () => served?.isSuccess === true,
+    (serving) => {
+      if (!serving) return
+      void inheritMachineKeys(props.client, queryClient, props.workspaceId).then(syncCopies)
+      if (models.isError) void models.refetch()
+      if (defaults.isError) void defaults.refetch()
+    }
+  )
   const register = useCreateModelConnectionMutation(props.client, workspaceId)
   const disconnect = useRevokeModelConnectionMutation(props.client, workspaceId)
   const saveDefaults = useSetWorkspaceModelDefaultsMutation(props.client, workspaceId)
@@ -317,6 +333,13 @@ function ProvidersContent(props: {
     key: 'providers-notice',
     tone: 'success',
   })
+  /** Refuses what was typed. The toast shows again when the same thing is refused twice. */
+  const refuse = (text: string) => {
+    setNotice(undefined)
+    flush()
+    setNotice({ tone: 'alert', text })
+    return false
+  }
   const [step, setStep] = createSignal<Step>()
   const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
   const [signingIn, setSigningIn] = createSignal<string>()
@@ -468,16 +491,15 @@ function ProvidersContent(props: {
     return setUpModels(target, done)
   }
 
-  const addKey = async (provider: string, secret: string, keyLabel?: string): Promise<boolean> => {
+  const addKey = async (provider: string, pasted: string, keyLabel?: string): Promise<boolean> => {
+    // A copied key often brings the spaces around it; no provider's key has any.
+    const secret = pasted.trim()
     const problem =
       secretProblem(secret) ??
       (keyLabel === undefined
         ? undefined
         : keyNameProblem(page()?.connections ?? [], provider, keyLabel))
-    if (problem) {
-      setNotice({ tone: 'alert', text: problem })
-      return false
-    }
+    if (problem) return refuse(problem)
     const name = providerName(provider)
     setBusy(true)
     setNotice(undefined)
@@ -506,6 +528,8 @@ function ProvidersContent(props: {
       return true
     } catch (error) {
       setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Connecting ${name}`, error) })
+      // Often the list is behind: a key changed in another window. The next try needs it as it is.
+      void keys.refetch()
       return false
     } finally {
       create.reset()
@@ -513,12 +537,10 @@ function ProvidersContent(props: {
     }
   }
 
-  const replaceKey = async (key: ApiProviderKey, secret: string): Promise<boolean> => {
+  const replaceKey = async (key: ApiProviderKey, pasted: string): Promise<boolean> => {
+    const secret = pasted.trim()
     const problem = secretProblem(secret)
-    if (problem) {
-      setNotice({ tone: 'alert', text: problem })
-      return false
-    }
+    if (problem) return refuse(problem)
     const name = providerName(key.provider)
     setBusy(true)
     setNotice(undefined)
@@ -536,6 +558,7 @@ function ProvidersContent(props: {
         tone: 'alert',
         text: controlPlaneActionNotice(`Replacing the ${name} key`, error),
       })
+      void keys.refetch()
       return false
     } finally {
       rotate.reset()
@@ -567,13 +590,14 @@ function ProvidersContent(props: {
     setBusy(true)
     setNotice(undefined)
     const target = copyOf(key)
-    if (!target) {
-      setBusy(false)
-      return
-    }
-    pickProviderKey(props.workspaceId, key.provider, target.credentialId)
+    const done = () => `${name} now uses the ${keyName(key)} key.`
     try {
-      await setUpModels(target, () => `${name} now uses the ${keyName(key)} key.`)
+      // A machine key the workspace has no copy of is copied first, or the notice says why not.
+      if (!target) await setUpMachineKey(key, done, true)
+      else {
+        pickProviderKey(props.workspaceId, key.provider, target.credentialId)
+        await setUpModels(target, done)
+      }
     } finally {
       setBusy(false)
     }
@@ -646,6 +670,7 @@ function ProvidersContent(props: {
       })
     } catch (error) {
       setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Removing ${name}`, error) })
+      void keys.refetch()
       setBusy(false)
       return
     }
@@ -668,7 +693,8 @@ function ProvidersContent(props: {
       if (attempt !== signIns) return
       setHarnesses(next.availableHarnesses)
       setNotice({ tone: 'status', text: `Signed in to ${row.provider.name}.` })
-      setStep(undefined)
+      // Signing in takes a while in the browser: only its own step closes, never a key being added.
+      if (step() === 'sign-in') setStep(undefined)
     } catch {
       if (attempt !== signIns) return
       setNotice({
@@ -763,14 +789,15 @@ function ProvidersContent(props: {
             </Show>
           }
         >
-          <For each={groups()}>
+          {/* By provider: a key changed elsewhere must not redraw the row a new key is typed in. */}
+          <For each={groups()} keyed={(group) => group.provider}>
             {(group) => (
               <KeyRow
                 busy={busy()}
                 canManage={canManage()}
-                connection={inUse(group)}
-                keys={group.keys}
-                needsSetup={needsSetup(inUse(group))}
+                connection={inUse(group())}
+                keys={group().keys}
+                needsSetup={needsSetup(inUse(group()))}
                 onPick={(target) => void useKey(target)}
                 onAddKey={(provider) => {
                   setNotice(undefined)
@@ -974,9 +1001,12 @@ function AddProviderDialog(props: {
             onSubmit={(event) => {
               event.preventDefault()
               const value = secret()
+              const form = event.currentTarget
               void props
                 .onAddKey(provider(), value, connected() ? keyLabel().trim() : undefined)
                 .then((added) => {
+                  // The dialog was closed, or moved on, meanwhile: what it shows now is not this key.
+                  if (!form.isConnected) return
                   setSecret('')
                   if (added) props.onStep(undefined)
                 })
@@ -1114,8 +1144,9 @@ function KeyRow(props: {
   onReplace: (connection: ApiProviderKey, secret: string) => Promise<boolean>
   onSetUp: (connection: ApiProviderKey) => void
 }) {
-  const [replacing, setReplacing] = createSignal(false)
-  const [removing, setRemoving] = createSignal(false)
+  // The key each was opened on: when another key takes its place, neither acts on that one.
+  const [replacing, setReplacing] = createSignal<string>()
+  const [removing, setRemoving] = createSignal<string>()
   const [secret, setSecret] = createSignal('')
   const name = () => providerName(props.connection.provider)
   const removeTitle = () =>
@@ -1125,7 +1156,7 @@ function KeyRow(props: {
   const canChange = () => props.canManage && canChangeConnection(props.connection)
   const finish = () => {
     setSecret('')
-    setReplacing(false)
+    setReplacing(undefined)
     focusWhenDrawn(() =>
       document.querySelector<HTMLElement>(
         `[data-provider-key-actions="${props.connection.credentialId}"]`
@@ -1160,6 +1191,8 @@ function KeyRow(props: {
                 const picked = props.keys.find(
                   (key) => key.credentialId === event.currentTarget.value
                 )
+                // The list shows the key in use, which only a pick that went through changes.
+                event.currentTarget.value = props.connection.credentialId
                 if (picked && picked.credentialId !== props.connection.credentialId)
                   props.onPick(picked)
               }}
@@ -1196,7 +1229,12 @@ function KeyRow(props: {
               </DropdownMenuTrigger>
               <DropdownMenuContent hideArrow class="min-w-48">
                 <Show when={canChange()}>
-                  <DropdownMenuItem onSelectAfterClose={() => setReplacing(true)}>
+                  <DropdownMenuItem
+                    onSelectAfterClose={() => {
+                      setSecret('')
+                      setReplacing(props.connection.credentialId)
+                    }}
+                  >
                     <KeyRound aria-hidden="true" />
                     Replace key
                   </DropdownMenuItem>
@@ -1211,7 +1249,7 @@ function KeyRow(props: {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
-                    onSelectAfterClose={() => setRemoving(true)}
+                    onSelectAfterClose={() => setRemoving(props.connection.credentialId)}
                   >
                     <Trash2 aria-hidden="true" />
                     {props.keys.length > 1 ? 'Remove key' : 'Remove'}
@@ -1219,7 +1257,10 @@ function KeyRow(props: {
                 </Show>
               </DropdownMenuContent>
             </DropdownMenu>
-            <AlertDialog open={removing()} onOpenChange={setRemoving}>
+            <AlertDialog
+              open={removing() === props.connection.credentialId}
+              onOpenChange={(open) => !open && setRemoving(undefined)}
+            >
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>
@@ -1249,7 +1290,7 @@ function KeyRow(props: {
           </Show>
         </div>
       </ProviderRow>
-      <Show when={replacing()}>
+      <Show when={replacing() === props.connection.credentialId}>
         <form
           aria-label={`Replace the ${name()} key`}
           autocomplete="off"

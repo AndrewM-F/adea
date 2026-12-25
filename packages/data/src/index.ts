@@ -1303,6 +1303,11 @@ export const workspaceMutationOptions = {
         queryKey: workspaceQueryKeys.detail(result.workspace.id),
       })
     },
+    // A stale version stays refused until the list brings the current one.
+    onError: async (error: unknown) => {
+      if ((error as { status?: unknown } | null)?.status === 409)
+        await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list })
+    },
   }),
   archive: (client: AgentHqApiClient, queryClient: QueryClient) => ({
     mutationFn: (input: Readonly<{ confirmed: true; workspaceId: string }>) =>

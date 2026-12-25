@@ -129,9 +129,9 @@ test('settings hide cost and turn Usage off', async ({ page }) => {
   expect(last).toEqual({ operation: 'dev.usage.setEnabled', body: { enabled: false } })
 })
 
-test('no transcripts shows the empty state', async ({ page }) => {
+test('a range with no use shows the empty state', async ({ page }) => {
   await openHarness(page, 'empty')
-  await expect(page.getByText('No agent transcripts on this computer yet')).toBeVisible()
+  await expect(page.getByText('No usage in the last 14 days')).toBeVisible()
 })
 
 test('the main view has no serious accessibility violations', async ({ page }) => {

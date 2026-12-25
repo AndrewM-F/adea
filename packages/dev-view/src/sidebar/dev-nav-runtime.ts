@@ -465,12 +465,14 @@ function peerSession(value: unknown): DevNavPeerSession | undefined {
 /**
  * Machines this computer controls through a direct pairing or the person's account that let it in
  * now (adea#315), then the account machines still waiting for their person to answer. Each live
- * one comes with its projects and live sessions as the machine reports them. Undefined when the list cannot be
- * read; a machine whose projects cannot be read is listed with none.
+ * one comes with its projects and live sessions as the machine reports them. Undefined when the list
+ * cannot be read; a machine whose projects or sessions cannot be read keeps the ones `last` has for
+ * it (a moment without network must not close the session open on it), or is listed with none.
  */
 export async function listDevPeers(
   runtime: Execute,
-  scope: Scope
+  scope: Scope,
+  last: () => readonly DevNavPeer[] = () => []
 ): Promise<DevNavPeer[] | undefined> {
   const listed = await readValue(runtime, devOperationMetadataFor_dev_peer_list, scope, {})
   if (!isRecord(listed) || !Array.isArray(listed.items)) return undefined
@@ -514,18 +516,12 @@ export async function listDevPeers(
     live.map(async (machine): Promise<DevNavPeer> => {
       const machineId = machine.machineId as string
       const [projects, sessions] = await Promise.all([
-        readValue(runtime, devOperationMetadataFor_dev_peer_projects, scope, {
-          machineId,
-          limit: PAGE_LIMIT,
-        }),
-        readValue(runtime, devOperationMetadataFor_dev_peer_sessions, scope, {
-          machineId,
-          limit: PAGE_LIMIT,
-        }),
+        readPages(runtime, devOperationMetadataFor_dev_peer_projects, scope, { machineId }),
+        // Every page: the machine lists its archived sessions too, in no useful order.
+        readPages(runtime, devOperationMetadataFor_dev_peer_sessions, scope, { machineId }),
       ])
-      const sessionItems = isRecord(sessions) && Array.isArray(sessions.items) ? sessions.items : []
-      const projectItems = isRecord(projects) && Array.isArray(projects.items) ? projects.items : []
-      const peerProjects: DevNavPeerProject[] = projectItems.flatMap((project) => {
+      const sessionItems = sessions ?? []
+      const read: DevNavPeerProject[] = (projects ?? []).flatMap((project) => {
         if (!isRecord(project) || typeof project.id !== 'string') return []
         if (project.lifecycle === 'archived') return []
         const id = project.id
@@ -541,6 +537,8 @@ export async function listDevPeers(
           },
         ]
       })
+      const known =
+        projects && sessions ? undefined : last().find((peer) => peer.machineId === machineId)
       const nickname = sanitizeMachineLabel(machine.nickname)
       return {
         machineId,
@@ -556,7 +554,7 @@ export async function listDevPeers(
         scope: machine.scope as Scope,
         ...(machine.worktreeSessions === true ? { worktreeSessions: true } : {}),
         ...(machine.sandboxSessions === true ? { sandboxSessions: true } : {}),
-        projects: peerProjects,
+        projects: known && !known.waiting ? known.projects : read,
       }
     })
   )

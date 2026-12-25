@@ -12,7 +12,12 @@ import {
   recordedTitles,
 } from '../../../packages/workspace-ui/tests/unit/toast-recorder'
 import type { ChannelSummary } from '@adea-ai/types'
-import { leadApprovalItems, readHomeLeadApprovals } from '../src/lib/home-lead'
+import {
+  leadApprovalItems,
+  leadWaitsIn,
+  readHomeLeadApprovals,
+  type HomeLeadHeld,
+} from '../src/lib/home-lead'
 import { homeAnswer, homeApprovalOpen, homeData } from '../src/lib/home-data'
 
 const digest = `sha256:${'a'.repeat(64)}`
@@ -205,6 +210,32 @@ describe('lead approvals across the workspace', () => {
     }
   )
 
+  test('a question asked after a long stream of events is still found', async () => {
+    const client = {
+      ...(fakeClient(['c1'], {}) as object),
+      leadTurnEvents: () => ({
+        // Text streams as deltas, 256 events to a page; the question is on the thirteenth.
+        events: async (after: number) => {
+          const asked = after === 12 * 256
+          return {
+            events: asked
+              ? [askedQuestion('q1', 'Which branch?')]
+              : after > 12 * 256
+                ? []
+                : Array.from({ length: 256 }, () => ({
+                    kind: 'turn.assistant_delta',
+                    payload: {},
+                  })),
+            nextSeq: asked ? after + 1 : Math.min(after + 256, 12 * 256 + 1),
+            complete: false,
+          }
+        },
+      }),
+    } as never
+    const found = await readHomeLeadApprovals(client, 'w1', [channel('c1')])
+    expect(found.map((wait) => wait.prompt)).toEqual(['Which branch?'])
+  })
+
   test('a waiting turn that cannot be read is logged and toasted once, however often it is read', async () => {
     const log = spyOn(console, 'error').mockImplementation(() => undefined)
     clearRecordedToasts()
@@ -260,6 +291,63 @@ describe('lead approvals across the workspace', () => {
       kind: 'channel',
       channelId: 'c1',
     })
+  })
+
+  test('a turn that still waits is read on from where the last read ended', async () => {
+    const after: number[] = []
+    // Each turn's events from the start; a read answers with those after the seq it names.
+    let events: unknown[] = Array.from({ length: 300 }, () => ({ kind: 'x', payload: {} }))
+    events.push(requested('a1'), askedQuestion('q1', 'Which branch?'))
+    let state = 'awaiting_input'
+    const client = {
+      ...(fakeClient(['c1'], {}) as object),
+      getLeadTurnStatus: async () => ({ leadTurn: { state } }),
+      leadTurnEvents: () => ({
+        events: async (seq: number) => {
+          after.push(seq)
+          const page = events.slice(seq, seq + 256)
+          return { events: page, nextSeq: seq + page.length, complete: false }
+        },
+      }),
+    } as never
+    const held: HomeLeadHeld = new Map()
+    const read = async () => {
+      after.length = 0
+      const found = await readHomeLeadApprovals(client, 'w1', [channel('c1')], held)
+      return found.map((wait) => wait.approvalId)
+    }
+    expect(await read()).toEqual(['a1', 'q1'])
+    expect(after).toEqual([0, 256, 302])
+    // Nothing new: what was open stays, for one read of the page after it.
+    expect(await read()).toEqual(['a1', 'q1'])
+    expect(after).toEqual([302])
+    events = [...events, resolved('a1'), requested('a2')]
+    expect(await read()).toEqual(['a2', 'q1'])
+    expect(after).toEqual([302, 304])
+    // Only what is still open is kept, never the turn's text.
+    expect(held.get('d-c1')?.open).toHaveLength(2)
+    // The turn moved on: nothing is kept for it.
+    state = 'running'
+    expect(await read()).toEqual([])
+    expect(held.size).toBe(0)
+  })
+
+  test("a failed read keeps the turn's place; another workspace's turns are forgotten", async () => {
+    const held: HomeLeadHeld = new Map([['d-c1', { after: 7, open: [requested('a1') as never] }]])
+    await readHomeLeadApprovals(fakeClient(['c1'], { c1: 'offline' }), 'w1', [channel('c1')], held)
+    expect(held.get('d-c1')?.after).toBe(7)
+    await readHomeLeadApprovals(fakeClient([], {}), 'w2', [], held)
+    expect(held.size).toBe(0)
+  })
+
+  test("another workspace's waits are not listed after a switch", async () => {
+    const waits = await readHomeLeadApprovals(fakeClient(['c1'], { c1: [requested('a1')] }), 'w1', [
+      channel('c1'),
+    ])
+    const read = { workspaceId: 'w1', waits }
+    expect(leadWaitsIn(read, 'w1')).toBe(waits)
+    expect(leadWaitsIn(read, 'w2')).toEqual([])
+    expect(leadWaitsIn(undefined, undefined)).toEqual([])
   })
 
   test('answers inline with the turn, the approval and its digest; clicking opens the chat', () => {

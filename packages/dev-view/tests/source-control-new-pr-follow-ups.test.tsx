@@ -79,3 +79,55 @@ test('a failed head read is reported as the merge-when-ready step', async () => 
   expect(notices[0]![1]).toBe('error')
   dispose()
 })
+
+test('merge when ready uses a method the repository allows', async () => {
+  // Regression: the method last chosen anywhere was sent as it was, so after "Rebase and merge" in
+  // one repository a new pull request in a squash-only one reported a setting that did not apply.
+  const asked: unknown[] = []
+  const notices: string[] = []
+  const client = {
+    branches: async () => [{ name: 'main' }, { name: 'dana/widgets' }],
+    compare: async () => ({
+      aheadBy: 1,
+      behindBy: 0,
+      commitCount: 1,
+      changedFiles: 1,
+      additions: 1,
+      deletions: 0,
+    }),
+    createPullRequest: async () => ({ id: 'gh:acme/widgets#7', reconciled: false }),
+    update: async () => ({}),
+    summary: async () => ({ headSha: 'sha-1', mergeMethods: ['squash'] }),
+    autoMerge: async (...args: unknown[]) => {
+      asked.push(args)
+    },
+  }
+  const dispose = render(
+    () => (
+      <NewPullRequestDialog
+        open
+        repoId="repo-1"
+        repoLabel="acme / widgets"
+        providerName="GitHub"
+        mergeMethod="rebase"
+        mergeMethods={['squash']}
+        client={client as never}
+        onClose={() => {}}
+        onCreated={() => {}}
+        notify={(message) => notices.push(message)}
+      />
+    ),
+    document.body
+  )
+  await until(() => createButton()?.disabled === false, 'the dialog ready to create')
+  byLabel('Open as draft')!.click()
+  await until(() => !byLabel('Merge when ready')!.disabled, 'Merge when ready offered')
+  expect(document.body.textContent).toContain('Squash and merge once approvals and checks are in.')
+  byLabel('Merge when ready')!.click()
+  await until(() => byLabel('Merge when ready')!.checked, 'Merge when ready switched on')
+  createButton()!.click()
+  await until(() => notices.length > 0, 'the notice')
+  expect(asked).toEqual([['gh:acme/widgets#7', 'sha-1', true, 'squash']])
+  expect(notices).toEqual(['Pull request created.'])
+  dispose()
+})

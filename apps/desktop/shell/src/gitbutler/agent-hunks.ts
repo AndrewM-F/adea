@@ -25,14 +25,20 @@ const SNAPSHOT_MAX_BYTES = 1024 * 1024
 /** At most this many already-changed files are snapshotted when a turn starts. */
 export const SNAPSHOT_MAX_FILES = 256
 
+/**
+ * Text here is one character per byte (latin1), so a file in any encoding is compared and written
+ * back as it was: decoding a Latin-1 file as UTF-8 would replace its accented letters for good.
+ */
 export type SessionFiles = Readonly<{
-  /**
-   * The file's text now; undefined when it is missing, too large or not text, null when the path
-   * is there but is not a regular file of the repository (a link, or below a linked folder).
-   */
+  /** The file's text now; undefined when it is missing, null when it cannot be compared (too
+   *  large, not text, not readable, or not a regular file of the repository: a link, or below a
+   *  linked folder). */
   read(repoRoot: string, path: string): Promise<string | null | undefined>
-  /** The file's committed text (`HEAD:<path>`); undefined when HEAD has no such file. */
-  committed(repoRoot: string, path: string): Promise<string | undefined>
+  /** The file's committed text (`HEAD:<path>`), as a checkout writes it or as stored; undefined
+   *  when HEAD has no such file. */
+  committed(repoRoot: string, path: string, stored?: boolean): Promise<string | undefined>
+  /** The path is a link, or below a linked folder. */
+  linked?(repoRoot: string, path: string): boolean
   write(repoRoot: string, path: string, content: string): Promise<void>
 }>
 
@@ -151,15 +157,19 @@ export function replayChange(before: string, after: string, committed: string): 
 
 const isText = (text: string) => !text.includes('\0')
 
-function gitShow(repoRoot: string, path: string): Promise<string | undefined> {
+function committedText(
+  repoRoot: string,
+  path: string,
+  stored = false
+): Promise<string | undefined> {
   return new Promise((resolve) => {
     execFile(
       gitExecutable(),
-      ['show', `HEAD:${path}`],
+      ['cat-file', stored ? 'blob' : '--filters', `HEAD:${path}`],
       {
         cwd: repoRoot,
         env: withTelemetryOptOut({ ...process.env }),
-        encoding: 'utf8',
+        encoding: 'latin1',
         maxBuffer: SNAPSHOT_MAX_BYTES * 4,
         timeout: 30_000,
       },
@@ -188,19 +198,27 @@ export const nodeSessionFiles: SessionFiles = {
   async read(repoRoot, path) {
     try {
       const full = ownFile(repoRoot, path)
-      if (lstatSync(full).size > SNAPSHOT_MAX_BYTES) return undefined
-      const text = readFileSync(full, 'utf8')
-      return isText(text) ? text : undefined
+      if (lstatSync(full).size > SNAPSHOT_MAX_BYTES) return null
+      const text = readFileSync(full, 'latin1')
+      return isText(text) ? text : null
     } catch (error) {
-      return error instanceof NotOwnFileError ? null : undefined
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : null
     }
   },
-  committed: gitShow,
+  committed: committedText,
+  linked(repoRoot, path) {
+    try {
+      ownFile(repoRoot, path)
+      return false
+    } catch (error) {
+      return error instanceof NotOwnFileError
+    }
+  },
   async write(repoRoot, path, content) {
     const flags = constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
     const file = openSync(ownFile(repoRoot, path), flags)
     try {
-      writeFileSync(file, content)
+      writeFileSync(file, content, 'latin1')
     } finally {
       closeSync(file)
     }
@@ -215,24 +233,36 @@ export type TurnShare =
 /**
  * What the session's branch gets of a file that had changes before the turn: `split`, the
  * committed text with the turn's change replayed on it; `none` when the turn's change cannot be
- * told from the person's (a file HEAD lacks, a hunk over the person's lines, a path that is or was
- * not a regular file of the repository); `whole` when the
- * starting text shows nothing to tell apart: it was not read, the file is gone, or the turn's
- * write came before the starting state was read (a harness log that arrives in one flush, as
- * Pi's does), as before.
+ * told from the person's (a text that cannot be compared, a file HEAD lacks, a hunk over the
+ * person's lines, a path that is or was not a regular file of the repository) or the turn changed
+ * nothing; `whole` when there is nothing to tell apart: the file was or is gone, or the turn's
+ * write came before the starting state was read (`late`: a harness log that arrives in one flush,
+ * as Pi's does).
  */
 export async function turnShare(
   files: SessionFiles,
   repoRoot: string,
   path: string,
-  before: string | null | undefined
+  before: string | null | undefined,
+  /** The starting text may be from after the turn's write. */
+  late = true
 ): Promise<TurnShare> {
+  if (before === null || files.linked?.(repoRoot, path)) return { kind: 'none' }
+  if (before === undefined) return { kind: 'whole' }
   const after = await files.read(repoRoot, path)
-  if (before === null || after === null) return { kind: 'none' }
-  if (before === undefined || after === undefined || after === before) return { kind: 'whole' }
+  if (after === null) return { kind: 'none' }
+  if (after === undefined) return { kind: 'whole' }
+  if (after === before) return { kind: late ? 'whole' : 'none' }
   const committed = await files.committed(repoRoot, path)
   if (committed === undefined) return { kind: 'none' }
-  const agentOnly = replayChange(before, after, committed)
+  let agentOnly = replayChange(before, after, committed)
+  if (agentOnly === undefined) {
+    // With `autocrlf` a checkout writes CRLF, but an agent or an editor can have written the file
+    // with the line endings git stores.
+    const stored = await files.committed(repoRoot, path, true)
+    if (stored !== undefined && stored !== committed)
+      agentOnly = replayChange(before, after, stored)
+  }
   if (agentOnly === undefined || agentOnly === committed) return { kind: 'none' }
   return agentOnly === after ? { kind: 'whole' } : { kind: 'split', after, agentOnly }
 }

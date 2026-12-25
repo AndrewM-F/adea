@@ -23,6 +23,7 @@ const { createSignal, flush } = await import('solid-js')
 const model = await import('../../src/dev-onboarding/model')
 const { noteDevProjects } = await import('../../src/dev-onboarding/progress')
 const { DevOnboarding } = await import('../../src/dev-onboarding/dev-onboarding')
+const { MachinesStage } = await import('../../src/dev-onboarding/machines-stage')
 const { ExecutionStage, executionReadiness, modeChoices } =
   await import('../../src/dev-onboarding/execution-stage')
 const { agentStatus, bulkInstallable, needsCheck } =
@@ -105,6 +106,9 @@ const localPrefs = () => {
   }
 }
 
+const devbox = (reach: MachineTarget['reach']) =>
+  [{ id: 'ssh:devbox', title: 'devbox', kind: 'server', off: false, reach }] as never
+
 describe('setup progress (model)', () => {
   test('anything unreadable is a fresh setup', () => {
     expect(model.parseDevOnboarding('{nope')).toEqual(model.initialDevOnboarding)
@@ -141,6 +145,22 @@ describe('setup progress (model)', () => {
     state = model.advanceDevOnboarding(state, 'skipped')
     expect(model.discoveryTips(state).map((tip) => tip.stage)).toEqual(['execution', 'agents'])
     expect(model.discoveryText(state)).toContain('Settings › Machines › Agents')
+  })
+
+  test('a machine being picked keeps the focus when the machines are read again', () => {
+    const [targets, setTargets] = createSignal<readonly MachineTarget[]>(devbox('connecting'))
+    const host = document.body.appendChild(document.createElement('div'))
+    disposers.push(
+      render(() => <MachinesStage targets={targets()} selected={[]} onChange={() => {}} />, host)
+    )
+    flush()
+    const box = host.querySelector<HTMLElement>('[data-machine-id] input')!
+    box.focus()
+    setTargets(devbox('reachable'))
+    flush()
+    expect(host.querySelector('[data-machine-reach="reachable"]')).not.toBeNull()
+    expect(host.querySelector('[data-machine-id] input') === box).toBe(true)
+    expect(document.activeElement === box).toBe(true)
   })
 
   test('a machine reached two ways resolves to one entry, This computer first', () => {
@@ -489,6 +509,35 @@ describe('How do you want to work? (per-machine failures)', () => {
       expect(without.some((choice) => choice.pairs.includes('GitButler'))).toBe(false)
       expect(without.find((choice) => choice.recommended)?.mode).toBe('local')
     }
+  })
+
+  // ADEA does not run on a machine added over SSH, so it cannot answer for its prerequisites.
+  test('an SSH machine is not asked for its prerequisites', async () => {
+    const asked: string[] = []
+    const fleet = createPrerequisiteFleet({
+      port: (machineId) => {
+        asked.push(machineId)
+        return undefined
+      },
+    })
+    const { local } = localPrefs()
+    const container = mount(() => (
+      <ExecutionStage
+        targets={[target('local'), target('ssh:devbox')]}
+        local={local}
+        fleet={fleet}
+        mode="local"
+        overrides={{}}
+        onChange={() => undefined}
+        onDone={() => undefined}
+        onSkip={() => undefined}
+        onBack={() => undefined}
+      />
+    ))
+    const row = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-execution-machine="${id}"]`)
+    await waitFor(() => row('ssh:devbox')?.dataset.readiness === 'ready', 'the SSH machine is read')
+    expect(asked).toEqual(['local'])
   })
 
   // A setup resumed at this stage mounts it before the machine list is in.

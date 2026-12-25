@@ -67,3 +67,35 @@ test('rejects ambiguous listeners and changed process identities', async () => {
     )
   ).toEqual([])
 })
+
+test('finds a server whose workers share its socket', async () => {
+  // What `uvicorn --reload` or a worker pool opens: lsof lists the parent and every worker.
+  const listing = [shell, child, ps(210, 200, '/usr/bin/node'), ps(220, 210, '/usr/bin/node')]
+  const observed = await scan(
+    listing.join('\n'),
+    'p200\nn127.0.0.1:8000\np210\nn127.0.0.1:8000\np220\nn127.0.0.1:8000\n'
+  )
+  expect(observed.map((record) => record.port)).toEqual([8000])
+})
+
+test('finds a server that listens on every address through one IPv6 socket', async () => {
+  // What `next dev` or Node's `listen(3000)` opens. lsof lists it only when IPv6 is asked for.
+  const listing = [shell, child].join('\n')
+  const observed = await observeSessionPorts(
+    async (argv) => ({
+      exitCode: 0,
+      stdout:
+        argv[0] === 'ps'
+          ? listing
+          : argv.includes('-i4TCP')
+            ? ''
+            : 'p200\ncnode\nn*:3000\nn[::1]:4000\n',
+      timedOut: false,
+      truncated: false,
+      spawnFailed: false,
+    }),
+    async () => [terminal]
+  )
+  // A server on `::1` alone is not reachable at 127.0.0.1, which a preview connects to.
+  expect(observed.map((record) => record.port)).toEqual([3000])
+})

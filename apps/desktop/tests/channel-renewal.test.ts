@@ -16,6 +16,11 @@ import {
   LEGACY_INVOKE_PROOF_CONTEXT,
   RENEW_PROOF_CONTEXT,
 } from '../shell/src/dev-runtime/channel/authority'
+import type { DesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
+import {
+  createIdentityCommandSurface,
+  invokeIdentityCommand,
+} from '../shell/src/dev-runtime/channel/identity-commands'
 import { createChannelGateway, type SocketData } from '../shell/src/dev-runtime/channel/server'
 import { createFileStreamRelay } from '../shell/src/dev-runtime/stream-relay'
 
@@ -68,12 +73,43 @@ function shell() {
   const host = `127.0.0.1:${server.port}`
   const origin = `http://${host}`
   const authority = createChannelAuthority({ now, shellHost: host, shellOrigin: origin })
+  // The shell ends every channel when the workspace changes, as the Dev Runtime host does.
+  let scopeChanged = () => {}
+  let mainReloads = 0
+  const identityCommands = createIdentityCommandSurface({
+    identity: {
+      onBindingChanged: (listener: () => void) => {
+        scopeChanged = listener
+        return () => {}
+      },
+      selectWorkspace: async () => {
+        authority.revokeAllChannels()
+        scopeChanged()
+      },
+    } as unknown as DesktopIdentityAuthority,
+    issueRehandshake: () => gateway!.bootstrapToken(),
+  })
   const runs: unknown[] = []
   let hold: Promise<void> | undefined
   gateway = createChannelGateway({
     authority,
     shellOrigin: origin,
-    invoke: async (cmd, args) => {
+    invoke: async (cmd, args, caller) => {
+      if (identityCommands.handles(cmd)) {
+        const reply = await invokeIdentityCommand(
+          {
+            commands: identityCommands,
+            windowOf: authority.channelWindowId,
+            popOutBootstrap: gateway!.windowBootstrapToken,
+            reloadMainWindow: () => (mainReloads += 1),
+          },
+          cmd,
+          args,
+          caller
+        )
+        await hold
+        return reply
+      }
       const identity = {
         channelId: String(args?.channelId),
         clientCredentialId: String(args?.clientCredentialId),
@@ -169,6 +205,11 @@ function shell() {
       /** The page's renewal timer goes off. */
       wake: () => longTimers.splice(0).forEach((run) => run()),
       run: (n: unknown) => bridge.invoke('adea_test', { n }),
+      selectWorkspace: () =>
+        bridge.invoke('desktop_identity_select_workspace', {
+          workspaceId: SCOPE.workspaceId,
+          credential: { kind: 'temporary', credential: 'x' },
+        }),
     }
   }
   type Page = ReturnType<typeof load>
@@ -214,6 +255,7 @@ function shell() {
     gateway: channelGateway,
     origin,
     runs,
+    mainReloads: () => mainReloads,
     now,
     load,
     openTerminal,
@@ -433,6 +475,31 @@ test('two windows renew apart, and a closed or reloaded one stays out', async ()
   expect(await reloaded.run('reloaded 39')).toBe('reloaded 39')
   expect(app.runs).not.toContain('closed')
   expect(app.runs).not.toContain('old page')
+})
+
+test('a workspace change made in a pop-out loads the main window again, and both go on', async () => {
+  const app = shell()
+  const main = app.load()
+  const popOut = app.load('pop-1')
+  await main.run('main')
+  await popOut.run('pop')
+  const release = app.holdCommands()
+  const changing = popOut.selectWorkspace()
+  // The shell loads the main window again, which was not told, while the pop-out still waits.
+  await until(() => app.mainReloads() === 1, 'the main window to be loaded again')
+  expect(app.authority.activeChannelIds()).toEqual([])
+  const reloaded = app.load()
+  release()
+  await changing
+  // The pop-out is first; it must not use up what the main window's page was given.
+  expect(await popOut.run('pop after')).toBe('pop after')
+  expect(await reloaded.run('main reloaded')).toBe('main reloaded')
+  expect(app.authority.channelWindowId(popOut.identity().channelId)).toBe('pop-1')
+  expect(app.authority.channelWindowId(reloaded.identity().channelId)).toBeUndefined()
+  // A change the main window makes itself needs no reload: its own reply lets it go on.
+  await reloaded.selectWorkspace()
+  expect(await reloaded.run('main again')).toBe('main again')
+  expect(app.mainReloads()).toBe(1)
 })
 
 test('revoking every channel ends a page at once and for good', async () => {

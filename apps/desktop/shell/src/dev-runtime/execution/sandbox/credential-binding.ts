@@ -88,8 +88,11 @@ export function ensureBinding(file: string, service: SignInService): BindingResu
     const at = lines.findIndex((line) => /^bindings:\s*(#.*)?$/.test(line))
     if (at < 0) {
       // No bindings yet. A top-level `bindings:` with a flow value ({}, [..]) is not ours to read.
-      if (lines.some((line) => /^bindings\s*:/.test(line))) return 'skipped'
-      const head = text === '' || text.endsWith('\n') ? text : `${text}\n`
+      if (lines.some((line) => /^(["']?)bindings\1\s*:/.test(line))) return 'skipped'
+      // `{}` is how an empty file is written; a key after any other flow document breaks it.
+      const empty = /^\{\s*\}$/.test(text.trim())
+      if (!empty && lines.some((line) => /^[{[]/.test(line))) return 'skipped'
+      const head = empty || text === '' ? '' : text.endsWith('\n') ? text : `${text}\n`
       writeFileSync(file, `${head}bindings:\n${entry(service, '  ').join('\n')}\n`)
       return 'added'
     }
@@ -101,7 +104,12 @@ export function ensureBinding(file: string, service: SignInService): BindingResu
     const indent = keyed[0]?.match(/^(\s+)/)?.[1] ?? '  '
     if (
       keyed.some(
-        (line) => line.startsWith(indent) && line.slice(indent.length).startsWith(`${service}:`)
+        (line) =>
+          line.startsWith(indent) &&
+          line
+            .slice(indent.length)
+            .replace(/^(["'])(.*?)\1/, '$2')
+            .startsWith(`${service}:`)
       )
     )
       return 'present'

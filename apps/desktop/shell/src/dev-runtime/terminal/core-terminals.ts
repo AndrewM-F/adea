@@ -20,7 +20,8 @@ import {
   type TerminalProcessObservation,
 } from '../resources/terminal-processes'
 import { foregroundProgramLabel } from './foreground-program-label'
-import { terminalAppearanceEnv } from './terminal-appearance'
+import { terminalLocaleEnv } from './locale-env'
+import { onTerminalDisplay, terminalAppearanceEnv, terminalDisplay } from './terminal-appearance'
 
 const LABEL = {
   account: 'adea.account',
@@ -189,6 +190,8 @@ export type TerminalBackend = {
    * shells) and come back when that workspace is opened again; this only counts them.
    */
   otherScopeLiveCount(): number
+  /** The program PIDs of every live Adea terminal Core holds, whatever its scope. */
+  livePids(): readonly number[]
   /** The Adea terminal ids Core holds for any scope, live or finished. */
   heldTerminalIds(): ReadonlySet<string>
   dispose(): void
@@ -235,6 +238,8 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   const generationObservers = new Set<(terminalId: string, generation: number) => void>()
   const viewers = new Map<string, Set<{ stream: CoreAttachStream; cols: number; rows: number }>>()
   const silent = new Map<string, Promise<CoreAttachStream>>()
+  /** What tells Core the colours for a new terminal until its first pane attaches. */
+  const starting = new Map<string, Promise<CoreAttachStream>>()
   /** Viewer attaches still waiting for Core's reply, per terminal. */
   const attaching = new Map<string, Set<Promise<unknown>>>()
   /** The last write queued per terminal: keystrokes reach Core one after another, in order. */
@@ -421,6 +426,18 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     }
   })
 
+  // Without the viewer's colours Core answers every program as a dark terminal, so Vim and agent
+  // TUIs draw a dark theme's text on a light pane.
+  const viewerDisplay = () => {
+    const display = terminalDisplay()
+    return display ? { display } : {}
+  }
+  const stopDisplay = onTerminalDisplay((display) => {
+    for (const set of viewers.values()) for (const viewer of set) viewer.stream.display(display)
+    for (const pending of [...silent.values(), ...starting.values()])
+      void pending.then((stream) => stream.display(display)).catch(() => undefined)
+  })
+
   function requireTerminal(terminalId: string): AdeaTerminal {
     const terminal = backend.get(terminalId)
     if (!terminal)
@@ -437,8 +454,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     return set
   }
 
-  async function silentWriter(terminal: AdeaTerminal): Promise<CoreAttachStream> {
-    let opening = silent.get(terminal.terminalId)
+  /** A viewer that shows nothing, one per terminal in `held` until it closes. */
+  function unseenViewer(
+    terminal: AdeaTerminal,
+    held: Map<string, Promise<CoreAttachStream>>
+  ): Promise<CoreAttachStream> {
+    let opening = held.get(terminal.terminalId)
     if (!opening) {
       opening = core
         .connection()
@@ -449,18 +470,21 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
               cols: terminal.core.cols,
               rows: terminal.core.rows,
             }),
+            ...viewerDisplay(),
           },
           {
             onData: () => undefined,
-            onClose: () => silent.delete(terminal.terminalId),
+            onClose: () => held.delete(terminal.terminalId),
           }
         )
         .then((attached) => attached.stream)
-      silent.set(terminal.terminalId, opening)
-      opening.catch(() => silent.delete(terminal.terminalId))
+      held.set(terminal.terminalId, opening)
+      opening.catch(() => held.delete(terminal.terminalId))
     }
     return opening
   }
+
+  const silentWriter = (terminal: AdeaTerminal) => unseenViewer(terminal, silent)
 
   /**
    * The stream a keystroke goes out on: the newest viewer; else a viewer still attaching (a pane
@@ -602,6 +626,8 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         labels,
         ...(spec.machine ? { on: spec.machine } : {}),
         env: {
+          // A machine's shell has its own locale.
+          ...(spec.machine ? {} : terminalLocaleEnv()),
           ...terminalAppearanceEnv(),
           ...(process.env.ADEA_DEV_CONTROL_SOCKET
             ? { ADEA_DEV_CONTROL_SOCKET: process.env.ADEA_DEV_CONTROL_SOCKET }
@@ -624,6 +650,9 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         pids.set(spec.terminalId, record.pid)
         labelRequest(terminal, { [LABEL.pid]: String(record.pid) })
       }
+      // Core learns the colours from a viewer only. A program that asks as it starts, before its
+      // pane attaches, was answered as in a dark terminal.
+      if (terminalDisplay()) void unseenViewer(terminal, starting).catch(() => undefined)
       // The new terminal's size is the viewer's, applied when the first viewer attaches.
       return terminal
     },
@@ -658,12 +687,14 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         cols: number
         rows: number
       }
+      const shown = viewerDisplay()
       const opening = core.connection().attach(
         {
           terminal: terminal.core.address,
           cols: view.cols,
           rows: view.rows,
           ...(options?.history ? { history: options.history } : {}),
+          ...shown,
         },
         {
           onData: handlers.onData,
@@ -686,6 +717,19 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         attached = await opening
         viewer.stream = attached.stream
         viewerSet(terminalId).add(viewer)
+        // A resize or a theme change while Core was still answering found no viewer to tell.
+        const size = sizes.get(terminalId)
+        if (size && (size.cols !== view.cols || size.rows !== view.rows)) {
+          viewer.cols = size.cols
+          viewer.rows = size.rows
+          viewer.stream.resize(size.cols, size.rows)
+        }
+        const { display } = viewerDisplay()
+        if (display && display !== shown.display) viewer.stream.display(display)
+        // This viewer has told Core the colours; the one the terminal started with is done.
+        const first = starting.get(terminalId)
+        starting.delete(terminalId)
+        void first?.then((stream) => stream.detach()).catch(() => undefined)
       } finally {
         pending.delete(opening)
         if (pending.size === 0 && attaching.get(terminalId) === pending)
@@ -796,6 +840,10 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         if (record.state === 'live' && isAdeaTerminal(record) && !inScope(record.labels)) count += 1
       return count
     },
+    livePids: () =>
+      [...core.terminals().values()].flatMap((record) =>
+        record.state === 'live' && record.pid != null && isAdeaTerminal(record) ? [record.pid] : []
+      ),
     heldTerminalIds: () => {
       const ids = new Set<string>()
       for (const record of core.terminals().values())
@@ -805,11 +853,13 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     dispose() {
       stopMirror()
       stopEvents()
+      stopDisplay()
       for (const set of viewers.values()) for (const viewer of set) viewer.stream.detach()
       viewers.clear()
-      for (const pending of silent.values())
+      for (const pending of [...silent.values(), ...starting.values()])
         void pending.then((stream) => stream.detach()).catch(() => undefined)
       silent.clear()
+      starting.clear()
     },
   }
   return backend

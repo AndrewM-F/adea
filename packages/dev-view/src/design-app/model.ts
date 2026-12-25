@@ -36,19 +36,23 @@ export function officialConnection(state: DesignState, provider: DesignProvider)
   )
 }
 
-/** The servers a person added by hand. */
+/** The servers a person added by hand, one they named after an official server included. */
 export function customConnections(state: DesignState): readonly DesignConnection[] {
   return state.connections.filter(
-    (connection) => !officialServerProviders.some((provider) => connection.name === provider)
+    ({ provider, name }) => name !== provider || !officialServerProviders.includes(provider)
   )
 }
+
+const NAME_TAKEN = 'That name is taken.'
 
 export function setConnectionAgents(
   state: DesignState,
   connection: DesignConnection,
   agents: boolean
 ): DesignState {
-  const known = state.connections.some((item) => item.name === connection.name)
+  const known = state.connections.find((item) => item.name === connection.name)
+  // A server added by hand holds the official one's name: switching one must not switch the other.
+  if (known && known.provider !== connection.provider) throw new Error(NAME_TAKEN)
   return {
     ...state,
     connections: known
@@ -71,7 +75,7 @@ export function addServer(
   if (!isDesignMcpUrl(url)) return { ok: false, error: 'Use https, or http on this machine.' }
   const name = designServerName(input.name || new URL(url).hostname)
   if (state.connections.some((connection) => connection.name === name))
-    return { ok: false, error: 'That name is taken.' }
+    return { ok: false, error: NAME_TAKEN }
   if (state.connections.length >= DESIGN_MAX_CONNECTIONS)
     return { ok: false, error: `Up to ${DESIGN_MAX_CONNECTIONS} servers.` }
   return {

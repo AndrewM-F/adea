@@ -267,6 +267,11 @@ export type MergedAndroidDevice = Readonly<{
   isEmulator: boolean
 }>
 
+/** The AVD's name from `adb emu avd name`, whose next line is the console's "OK". */
+export function avdNameFrom(stdout: string): string {
+  return (stdout.split(/\r?\n/)[0] ?? '').trim()
+}
+
 /** Merges running adb devices with shutdown AVDs (Orca mergeAndroidDevices). */
 export function mergeAndroidDevices(
   running: readonly AdbDevice[],

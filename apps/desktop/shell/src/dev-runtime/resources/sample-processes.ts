@@ -40,6 +40,8 @@ async function defaultRunPs(args: readonly string[]): Promise<PsRunResult> {
     stderr: 'ignore',
     timeout: SAMPLE_COMMAND_TIMEOUT_MS,
     killSignal: 'SIGKILL',
+    // macOS `ps` writes the CPU time with the locale's decimal sign (`0:02,50`).
+    env: { ...process.env, LC_ALL: 'C' },
   })
   const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
   return { exitCode: proc.signalCode === null ? exitCode : 1, stdout, stderr: '' }

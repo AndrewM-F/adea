@@ -34,7 +34,11 @@ import {
   upgradeLegacyFlatpakLauncher,
   type GitButlerInstaller,
 } from './install'
-import { createSessionBranchCoordinator, type SessionBranchCoordinator } from './session-branches'
+import {
+  createSavedBranches,
+  createSessionBranchCoordinator,
+  type SessionBranchCoordinator,
+} from './session-branches'
 import {
   parseWorktreeLocation,
   type WorktreeLocationPreference,
@@ -228,6 +232,8 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
   let detecting: Promise<GitButlerDetection> | undefined
   let progress: GitButlerInstallProgress = { state: 'idle' }
   let abort: AbortController | undefined
+  /** Settles once the running install has ended and `progress` says how. */
+  let running: Promise<void> | undefined
   let cli: ButCli | undefined
 
   function readPersisted(): Persisted {
@@ -262,6 +268,9 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
       .then((found) => {
         detection = found
         detectedAt = now()
+        // An earlier failure says nothing once GitButler is here, however it got here.
+        if (found.state === 'installed' && found.supported && progress.state === 'failed')
+          progress = { state: 'idle' }
         cli =
           found.state === 'installed' && found.supported
             ? createButCli({ binary: found.path })
@@ -274,7 +283,10 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
     return detecting
   }
 
-  const sessions = createSessionBranchCoordinator({ cli: () => cli })
+  const sessions = createSessionBranchCoordinator({
+    cli: () => cli,
+    saved: createSavedBranches(join(input.dataDir, 'gitbutler', 'sessions.json')),
+  })
   // Detect once up front so GitButler mode is known before the first session starts.
   if (platform !== 'win32') void refreshDetection(false).catch(() => undefined)
 
@@ -317,15 +329,17 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
           'capability_unavailable',
           'GitButler is not available on Windows'
         )
-      if (progress.state === 'installing') return snapshot()
       const found = await refreshDetection(true)
       if (found.state === 'installed' && found.supported) return snapshot()
-      abort = new AbortController()
+      // Checked after the wait: a second ask during it must not replace the running install's Cancel.
+      if (progress.state === 'installing') return snapshot()
+      const controller = new AbortController()
+      abort = controller
       progress = { state: 'installing', phase: 'resolving', percent: 0 }
       writePersisted({ consent: 'accepted' })
-      void installer
+      running = installer
         .install({
-          signal: abort.signal,
+          signal: controller.signal,
           onProgress: (p) => {
             progress = {
               state: 'installing',
@@ -340,9 +354,10 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
           progress = { state: 'idle' }
         })
         .catch((error: unknown) => {
-          const code = (error as { code?: string }).code
+          // A cancelled download fails with fetch's own error, not the installer's code.
           progress =
-            code === 'gitbutler_install_cancelled'
+            controller.signal.aborted ||
+            (error as { code?: unknown }).code === 'gitbutler_install_cancelled'
               ? { state: 'idle' }
               : {
                   state: 'failed',
@@ -358,6 +373,8 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
     },
     async cancelInstall() {
       abort?.abort()
+      // The caller stops following the install here, so the reply must be how it ended.
+      await running
       return snapshot()
     },
     async setConsent(consent) {

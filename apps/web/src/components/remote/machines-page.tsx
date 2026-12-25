@@ -212,13 +212,17 @@ function Sessions(props: {
             }
           >
             <LinkList label="Sessions">
-              <For each={shown()}>
+              {/* By session: a list read again keeps the row a finger or the keyboard is on. */}
+              <For
+                each={shown()}
+                keyed={(row) => `${row.workspaceId} ${row.machineId} ${row.session.id}`}
+              >
                 {(row) => (
                   <SessionRow
-                    workspaceId={row.workspaceId}
-                    machineId={row.machineId}
-                    machineName={row.machineName}
-                    session={row.session}
+                    workspaceId={row().workspaceId}
+                    machineId={row().machineId}
+                    machineName={row().machineName}
+                    session={row().session}
                   />
                 )}
               </For>

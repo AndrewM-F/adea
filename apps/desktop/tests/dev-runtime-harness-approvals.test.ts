@@ -302,6 +302,39 @@ describe('harness approval authority', () => {
     )
   })
 
+  test('a request the harness took back stops waiting and can no longer be answered', () => {
+    const s = setup({ laneOk: false })
+    s.open()
+    const [pending] = s.approvals.pendingFor('run-1')
+    s.approvals.withdraw({ harnessRunId: 'run-1', connection, requestId: 'permission:n:8' })
+    expect(s.approvals.pendingFor('run-1')).toHaveLength(1)
+    s.approvals.withdraw({ harnessRunId: 'run-1', connection, requestId: 'permission:n:7' })
+    expect(s.approvals.pendingFor('run-1')).toEqual([])
+    expect(s.kinds()).toEqual(['approval.requested', 'approval.expired'])
+    expect(s.changes).toEqual(['run-1', 'run-1'])
+    expect(() => s.approvals.answer(answerOf(pending!))).toThrow()
+  })
+
+  test('with more requests than a run lists, the one that expires first stays listed', () => {
+    const { approvals } = setup()
+    for (let index = 1; index <= 9; index += 1)
+      approvals.open({
+        session: baseSession,
+        harnessRunId: 'run-1',
+        connection,
+        update: {
+          sessionUpdate: 'permission_request',
+          requestId: `permission:n:${index}`,
+          toolCall,
+        },
+      })
+    const listed = () =>
+      approvals.pendingFor('run-1').map((entry) => Number(entry.requestId.split(':').at(-1)))
+    expect(listed()).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    approvals.answer(answerOf(approvals.pendingFor('run-1')[0]!))
+    expect(listed()).toEqual([2, 3, 4, 5, 6, 7, 8, 9])
+  })
+
   test('a run that ended expires its requests, whether expired directly or found at answer time', () => {
     const first = setup()
     first.open()

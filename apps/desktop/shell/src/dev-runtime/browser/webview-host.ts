@@ -65,6 +65,7 @@ process.on('disconnect', () => {
 
 const CALLS = [
   'navigate',
+  'reload',
   'evaluate',
   'screenshot',
   'cdp',
@@ -101,6 +102,7 @@ export function createSubprocessWebView(
   let title = ''
   let nextId = 1
   let closed = false
+  const goneListeners = new Set<(reason: string) => void>()
 
   const fail = (reason: string) => {
     closed = true
@@ -139,7 +141,9 @@ export function createSubprocessWebView(
         hostLogWriter(logPath)(
           `browser host exited (code ${exitCode ?? 'none'}, signal ${signal ?? 'none'})`
         )
+      const closing = closed
       fail('the browser process exited')
+      if (!closing) for (const listener of goneListeners) listener('the browser process exited')
     },
   })
   if (logPath && child.stderr instanceof ReadableStream)
@@ -180,6 +184,9 @@ export function createSubprocessWebView(
       }
       listeners.set(type, [listener])
       created.then(() => send({ op: 'listen', type })).catch(() => undefined)
+    },
+    onGone(listener: (reason: string) => void) {
+      goneListeners.add(listener)
     },
     close() {
       if (closed) return

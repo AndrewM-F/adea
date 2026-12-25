@@ -446,6 +446,16 @@ describe('createExclusiveRunner', () => {
     expect(await pick()).toBe(2)
   })
 
+  test('says it is free only once the next task can start', async () => {
+    const seen: [running: boolean, free: boolean][] = []
+    const runner = createExclusiveRunner((running) => seen.push([running, !runner.running()]))
+    await runner.run(async () => undefined)
+    expect(seen).toEqual([
+      [true, false],
+      [false, true],
+    ])
+  })
+
   test('releases after a task throws', async () => {
     const runner = createExclusiveRunner()
     await runner

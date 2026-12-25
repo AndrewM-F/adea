@@ -9,6 +9,7 @@ import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import { HarnessMark } from '../harness-mark'
+import { followShortcuts } from '../shortcut-tooltip'
 import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import type { LaunchableHarness } from './harness-launch'
 
@@ -52,10 +53,12 @@ function hideSessionTips(): void {
 const modLabel = () =>
   typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform) ? '⌘' : 'Ctrl'
 
-const tipRows = () =>
-  shortcutRows(effectiveShortcuts(), modLabel())
+const tipRows = () => {
+  followShortcuts()
+  return shortcutRows(effectiveShortcuts(), modLabel())
     .filter((row) => TIP_SHORTCUTS.includes(row.id) && row.keys.length > 0)
     .toSorted((a, b) => TIP_SHORTCUTS.indexOf(a.id) - TIP_SHORTCUTS.indexOf(b.id))
+}
 
 export function TerminalSessionTips(props: {
   listHarnesses?: () => Promise<readonly LaunchableHarness[]>

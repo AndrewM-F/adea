@@ -31,6 +31,12 @@ function readOf(bytes: Uint8Array, eof = true) {
 
 const encoder = new TextEncoder()
 
+/** The bytes a save writes for `source` once its text is `edited`, as a string. */
+const saved = (source: string, edited: string) =>
+  new TextDecoder().decode(
+    documentToBytes(documentFromRead(readOf(encoder.encode(source))), edited, 'preserve')
+  )
+
 describe('editor document', () => {
   test('round-trips pure LF files byte for byte', () => {
     const bytes = encoder.encode('a\nb\nc\n')
@@ -100,5 +106,32 @@ describe('editor document', () => {
     const document: EditorDocument = documentFromRead(readOf(encoder.encode('x\r\n')))
     expect(document.eols).toEqual(['crlf'])
     expect(document.text).toBe('x')
+  })
+
+  test('lines added to a CRLF file end in CRLF', () => {
+    expect(saved('a\r\nb\r\n', 'a\nb\nc')).toBe('a\r\nb\r\nc\r\n')
+    expect(saved('a\r\nb', 'a\nb\nc')).toBe('a\r\nb\r\nc')
+    expect(saved('a\r\nb\r\n', 'a\nb\n')).toBe('a\r\nb\r\n\r\n')
+  })
+
+  test('a second byte-order mark is content and survives a save', () => {
+    const source = encoder.encode('\uFEFF\uFEFFa\n')
+    const document = documentFromRead(readOf(source))
+    expect(documentToBytes(document, document.text, 'preserve')).toEqual(source)
+  })
+
+  test('removing lines from a file with no final newline does not add one', () => {
+    expect(saved('a\nb', 'a')).toBe('a')
+    expect(saved('a\r\nb\r\nc', 'a\nb')).toBe('a\r\nb')
+    expect(saved('a\nb', '')).toBe('')
+  })
+
+  test('in a mixed file every untouched line keeps its own ending when lines move', () => {
+    const source = 'one\ntwo\r\nthree\nfour\r\n'
+    expect(saved(source, 'zero\none\ntwo\nthree\nfour')).toBe(`zero\n${source}`)
+    expect(saved(source, 'two\nthree\nfour')).toBe('two\r\nthree\nfour\r\n')
+    expect(saved(source, 'one\nTWO\nthree\nfour')).toBe('one\nTWO\r\nthree\nfour\r\n')
+    expect(saved(source, 'one\ntw\no\nthree\nfour')).toBe('one\ntw\r\no\r\nthree\nfour\r\n')
+    expect(saved(source, 'one\nthree\nfive\nfour')).toBe('one\nthree\nfive\nfour\r\n')
   })
 })

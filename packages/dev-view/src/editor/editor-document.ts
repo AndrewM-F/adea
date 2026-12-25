@@ -7,6 +7,8 @@
  */
 import type { FileReadResult } from '@adea-ai/types/dev-runtime'
 
+import { changedMiddle } from './git-gutter'
+
 type LineEnding = 'lf' | 'crlf'
 
 export type EditorDocument = Readonly<{
@@ -25,7 +27,8 @@ export function documentFromRead(read: FileReadResult): EditorDocument {
   const bytes = read.bytes
   const hadBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
   const body = hadBom ? bytes.slice(3) : bytes
-  let text = new TextDecoder('utf-8', { fatal: false }).decode(body)
+  // A second byte-order mark is content; without `ignoreBOM` the decoder would drop it.
+  let text = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(body)
   const eols: LineEnding[] = []
   let endsWithNewline = false
   // Split on LF; a CR right before it makes that break a CRLF. A CR anywhere
@@ -68,7 +71,7 @@ export function documentToBytes(
   const lines = editedText.length === 0 ? [''] : editedText.split('\n')
   const body =
     eolPolicy === 'preserve'
-      ? joinWithLedger(lines, document.eols, document.endsWithNewline)
+      ? joinWithLedger(lines, document)
       : eolPolicy === 'lf'
         ? `${lines.join('\n')}${document.endsWithNewline ? '\n' : ''}`
         : `${lines.join('\r\n')}${document.endsWithNewline ? '\r\n' : ''}`
@@ -76,18 +79,47 @@ export function documentToBytes(
   return new TextEncoder().encode(`${prefix}${body}`)
 }
 
-function joinWithLedger(
-  lines: readonly string[],
-  eols: readonly LineEnding[],
-  endsWithNewline: boolean
-): string {
-  // A line added past the ledger ends as the file's last break does.
-  const added = eols.at(-1) ?? 'lf'
+/** The ending each line of `lines` gets. A line that was in the file keeps the ending it had there,
+ *  wherever it moved; an edited line keeps its own, and a new one takes the ending of the line above
+ *  it. A file with one kind of ending keeps that kind. */
+function endingsFor(document: EditorDocument, lines: readonly string[]): readonly LineEnding[] {
+  const { eols } = document
+  const first = eols[0] ?? 'lf'
+  if (eols.every((eol) => eol === first)) return lines.map(() => first)
+  const { start, script } = changedMiddle(document.text.split('\n'), lines)
+  const endings: LineEnding[] = []
+  const add = (ending: LineEnding | undefined) =>
+    endings.push(ending ?? endings[endings.length - 1] ?? first)
+  let from = 0
+  while (from < start) add(eols[from++])
+  // The endings of the lines one change removed, handed to the lines that replace them.
+  let removed: (LineEnding | undefined)[] = []
+  let added = 0
+  const settle = () => {
+    for (let at = 0; at < added; at++) add(removed[at] ?? removed[removed.length - 1])
+    removed = []
+    added = 0
+  }
+  for (const step of script) {
+    if (step === '-') removed.push(eols[from++])
+    else if (step === '+') added += 1
+    else {
+      settle()
+      add(eols[from++])
+    }
+  }
+  settle()
+  while (endings.length < lines.length) add(eols[from++])
+  return endings
+}
+
+function joinWithLedger(lines: readonly string[], document: EditorDocument): string {
+  const endings = endingsFor(document, lines)
   let out = ''
   for (const [index, line] of lines.entries()) {
     out += line
-    if (index === lines.length - 1 && !endsWithNewline) break
-    out += (eols[index] ?? added) === 'crlf' ? '\r\n' : '\n'
+    if (index < lines.length - 1 || document.endsWithNewline)
+      out += endings[index] === 'crlf' ? '\r\n' : '\n'
   }
   return out
 }

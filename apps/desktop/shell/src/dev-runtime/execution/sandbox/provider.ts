@@ -89,7 +89,12 @@ import type { DevScope } from '../../authority'
 import type { WorktreeService } from '../../worktrees/service'
 import { assertOwnHost, ownHostId, ProviderExecutionError, repoForBase } from '../common'
 import { terminalAppearanceEnv } from '../../terminal/terminal-appearance'
-import { porcelainPaths } from '../worktree-session-environment'
+import {
+  EXPORT_DIFF_FLAGS,
+  porcelainPaths,
+  stagedAndChanged,
+  unquoteGitPath,
+} from '../worktree-session-environment'
 import { ensureBinding, signInServices } from './credential-binding'
 import { KEYRING_LOCKED_MESSAGE, SBX_KEYRING_LOCKED, type SbxResult, type SbxRun } from './sbx'
 import { changeGuestGitIndex, type SandboxGitIndexRequest } from './guest-git-index'
@@ -339,19 +344,29 @@ export function parseSbxNetworkPolicy(stdout: string): readonly RunnerNetworkRul
 
 /** `sbx ls --json`: an array of sandboxes, or an object holding one. */
 export function parseSbxList(stdout: string): readonly SbxListEntry[] {
+  return readSbxList(stdout) ?? []
+}
+
+/**
+ * The same, undefined for an answer that cannot be read: that proves no sandbox gone, and one
+ * read as missing is deleted without saving its work.
+ */
+function readSbxList(stdout: string): readonly SbxListEntry[] | undefined {
   let parsed: unknown
   try {
     parsed = JSON.parse(stdout.trim() || '[]')
   } catch {
-    return []
+    return undefined
   }
-  const items = Array.isArray(parsed)
-    ? parsed
-    : typeof parsed === 'object' && parsed !== null
-      ? ((['sandboxes', 'items', 'Sandboxes'] as const)
-          .map((key) => (parsed as Record<string, unknown>)[key])
-          .find(Array.isArray) ?? [])
-      : []
+  // An empty list may be written `null`, alone or under its key; any other shape is no list.
+  const listing =
+    typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? Object.entries(parsed).find(([key]) =>
+          ['sandboxes', 'items', 'Sandboxes'].includes(key)
+        )?.[1]
+      : parsed
+  const items = listing === null ? [] : listing
+  if (!Array.isArray(items)) return undefined
   const entries: SbxListEntry[] = []
   for (const item of items as unknown[]) {
     if (typeof item !== 'object' || item === null) continue
@@ -522,7 +537,8 @@ function safePane(value: string): string {
 /** An https URL the guest can clone without host credentials. */
 export function forgeCloneUrl(remote: string): string | undefined {
   const trimmed = remote.trim()
-  const scp = /^[^@\s]+@([^@\s:]+):(.+)$/.exec(trimmed)
+  // `user@host:path`; an address with a scheme has its port there, not a path.
+  const scp = trimmed.includes('://') ? null : /^[^@\s]+@([^@\s:]+):(.+)$/.exec(trimmed)
   // The project's own forge, whatever it is: no fixed origin is named here.
   const https = (host: string, path: string) => `https:${'//'}${host}/${path.replace(/^\//, '')}`
   if (scp) return https(scp[1]!, scp[2]!)
@@ -712,6 +728,10 @@ export type SandboxExecutionProvider = ExecutionProvider &
       context: SessionExecutionContext,
       expectedGeneration?: number
     ): Promise<SessionExecutionContext>
+    /** Whether the session's sandbox is recorded as archived; undefined without one. */
+    storedArchived(sessionId: string): boolean | undefined
+    /** Resolves once no create, lifecycle step, save or check of the session's sandbox runs. */
+    idle(sessionId: string): Promise<void>
     /** A restored session's sandbox: no longer archived, still stopped until it is restarted. */
     unarchive(context: SessionExecutionContext): Promise<SessionExecutionContext>
     /** The `sbx exec -it … <login shell>` a pane runs, without ADEA's wrapper. */
@@ -844,21 +864,84 @@ function isMainCheckout(root: string): boolean {
 const REMOTE_READY_ATTEMPTS = 20
 const REMOTE_READY_INTERVAL_MS = 500
 
+// A new branch has no commit yet (`git checkout --orphan`): HEAD names none until its first one.
 const WORK_STATUS_SCRIPT =
-  'cd "$1" && git status --porcelain --untracked-files=all && echo "@@" && if [ -n "$2" ]; then git rev-list --count "$2..HEAD"; else echo 1; fi'
+  'cd "$1" && git status --porcelain --untracked-files=all && echo "@@" && if ! git rev-parse -q --verify HEAD >/dev/null; then echo 0; elif [ -n "$2" ]; then git rev-list --count "$2..HEAD"; else echo 1; fi'
 
 /** How much a delete's export may carry from the guest in one answer (patches, diff, tar). */
 const EXPORT_MAX_OUTPUT = 256 * 1024 * 1024
+/** The most one guest read may answer: every file name of a very large checkout. */
+const READ_MAX_OUTPUT = 64 * 1024 * 1024
+
+/** HEAD's commit, or git's empty tree on a branch with none, for a diff. */
+const DIFF_BASE = '"$(git rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)"'
 
 /**
  * Tracked changes (staged and unstaged) against HEAD, as a binary diff. Read only: the index is
  * never changed, so untracked files stay untracked for their own tar.
  */
-const CHANGES_DIFF_SCRIPT = 'cd "$1" && git diff --binary HEAD'
+const CHANGES_DIFF_SCRIPT = `cd "$1" && git diff ${EXPORT_DIFF_FLAGS.join(' ')} ${DIFF_BASE}`
+/** What is staged alone, for a change staged and then undone in the file: no diff against HEAD. */
+const STAGED_DIFF_SCRIPT = `cd "$1" && git diff --cached ${EXPORT_DIFF_FLAGS.join(' ')} ${DIFF_BASE}`
+
+/**
+ * What `git format-patch <start>..HEAD` leaves out: commits only the guest's other branches hold
+ * and stashes (first number), and merges, whose resolutions a patch drops (second number).
+ */
+const OTHER_COMMITS_SCRIPT = [
+  'cd "$1" || exit 1',
+  'head=$(git rev-parse -q --verify HEAD)',
+  'others=$(git rev-list --count --branches --not $head $2 --remotes) || exit 1',
+  'stashes=$(git rev-list -g refs/stash -- 2>/dev/null | wc -l)',
+  'merges=0',
+  '[ -z "$head" ] || merges=$(git rev-list --count --merges HEAD --not $2 --remotes) || exit 1',
+  'echo "$((others + stashes)) $merges"',
+].join('\n')
+
+/** Every guest branch and stash after the session's start, as a git bundle in base64. */
+const BRANCHES_BUNDLE_SCRIPT = [
+  'cd "$1" || exit 1',
+  't=$(mktemp) || exit 1',
+  'n=0',
+  // A bundle carries refs only, and older stashes have none.
+  'for s in $(git rev-list -g refs/stash -- 2>/dev/null); do',
+  ' git update-ref "refs/adea/stash/$n" "$s" || exit 1; n=$((n + 1))',
+  'done',
+  'head=$(git rev-parse -q --verify HEAD) && head=HEAD',
+  'git bundle create -q "$t" $head --branches --glob=refs/adea/stash --not $2 --remotes && base64 "$t"',
+  's=$?',
+  'rm -f "$t"',
+  'while [ "$n" -gt 0 ]; do n=$((n - 1)); git update-ref -d "refs/adea/stash/$n"; done',
+  'exit $s',
+].join('\n')
 
 /** Untracked files that are not ignored, as a tar, base64 so it survives the text pipe. */
 const UNTRACKED_TAR_SCRIPT =
   'cd "$1" && t=$(mktemp) && git ls-files --others --exclude-standard -z | tar --null -T - -cf "$t" && base64 "$t"; s=$?; rm -f "$t"; exit $s'
+
+/**
+ * The submodules that hold work no remote has, each with its git folder, as a tar in base64;
+ * nothing without one. The project's own diff names a submodule's commit, never its files.
+ */
+const SUBMODULES_TAR_SCRIPT = [
+  'cd "$1" || exit 1',
+  'root=$(pwd -P)',
+  'l=$(mktemp) && t=$(mktemp) || exit 1',
+  "git -c core.quotepath=off ls-files -s | sed -n 's/^160000 [^\t]*\t//p' | while IFS= read -r p; do",
+  ' [ -e "$p/.git" ] || continue',
+  ' work=$(git -C "$p" status --porcelain && git -C "$p" rev-list --all HEAD --not --remotes) || exit 1',
+  ' [ -n "$work" ] || continue',
+  ' dir=$(git -C "$p" rev-parse --absolute-git-dir) || exit 1',
+  ' printf \'%s\\0%s\\0\' "./$p" "./${dir#"$root"/}" >> "$l"',
+  'done',
+  's=$?',
+  'if [ "$s" = 0 ] && [ -s "$l" ]; then tar --null -T "$l" -cf "$t" && base64 "$t"; s=$?; fi',
+  'rm -f "$l" "$t"',
+  'exit $s',
+].join('\n')
+
+/** The bytes of a guest export read as `latin1`. */
+const exportBytes = (stdout: string) => Buffer.from(stdout, 'latin1')
 
 /** The work the status script found, or undefined for an answer it cannot read. */
 export function parseWorkStatus(stdout: string):
@@ -878,7 +961,9 @@ export function parseWorkStatus(stdout: string):
     .slice(0, at)
     .split(/\r?\n/)
     .filter((line) => line.trim() !== '')
-  const untrackedPaths = lines.filter((line) => line.startsWith('?? ')).map((line) => line.slice(3))
+  const untrackedPaths = lines
+    .filter((line) => line.startsWith('?? '))
+    .map((line) => unquoteGitPath(line.slice(3)))
   const uncommitted = lines.length - untrackedPaths.length
   const files = porcelainPaths(lines)
   return {
@@ -905,8 +990,39 @@ export function createSandboxExecutionProvider(
   const previewChecks = new Map<string, number>()
   const previewCheckLimit = 8
 
+  // Saves, index changes and port reads only use the running guest: a lifecycle operation waits
+  // or refuses while one runs, but the session's reads, previews and state do not.
+  const guestSteps = new Map<string, number>()
+
+  const busy = (sessionId: string) =>
+    inFlight.has(sessionId) || previewChecks.has(sessionId) || guestSteps.has(sessionId)
+  const idleWaiters = new Map<string, (() => void)[]>()
+  /** Wakes who waits for the session once nothing holds it. */
+  function released(sessionId: string): void {
+    if (busy(sessionId)) return
+    const waiting = idleWaiters.get(sessionId)
+    idleWaiters.delete(sessionId)
+    for (const wake of waiting ?? []) wake()
+  }
+  async function idle(sessionId: string): Promise<void> {
+    while (busy(sessionId))
+      await new Promise<void>((wake) => {
+        idleWaiters.set(sessionId, [...(idleWaiters.get(sessionId) ?? []), wake])
+      })
+  }
+
+  /**
+   * A delete, and the read before it, after what runs now: a session closed a moment ago is on the
+   * archive shelf while its sandbox still stops. One still being made is refused as ever.
+   */
+  async function afterCurrent<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+    while (busy(sessionId) && input.store.get(sessionId)?.state !== 'creating')
+      await idle(sessionId)
+    return withLifecycle(sessionId, run)
+  }
+
   async function withLifecycle<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
-    if (inFlight.has(sessionId) || previewChecks.has(sessionId))
+    if (busy(sessionId))
       throw new ExecutionError(
         'context_unavailable',
         'Another sandbox operation is in progress.',
@@ -917,24 +1033,37 @@ export function createSandboxExecutionProvider(
       return await run()
     } finally {
       inFlight.delete(sessionId)
+      released(sessionId)
     }
   }
 
-  async function withPreviewCheck<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
-    const pending = previewChecks.get(sessionId) ?? 0
-    if (inFlight.has(sessionId) || pending >= previewCheckLimit)
+  const withPreviewCheck = <T>(sessionId: string, run: () => Promise<T>) =>
+    besideOthers(previewChecks, previewCheckLimit, sessionId, run)
+  const withGuestStep = <T>(sessionId: string, run: () => Promise<T>) =>
+    besideOthers(guestSteps, Number.POSITIVE_INFINITY, sessionId, run)
+
+  /** Runs beside other uses of the guest, never beside a lifecycle operation. */
+  async function besideOthers<T>(
+    held: Map<string, number>,
+    limit: number,
+    sessionId: string,
+    run: () => Promise<T>
+  ): Promise<T> {
+    const pending = held.get(sessionId) ?? 0
+    if (inFlight.has(sessionId) || pending >= limit)
       throw new ExecutionError(
         'context_unavailable',
         'Another sandbox operation is in progress.',
         true
       )
-    previewChecks.set(sessionId, pending + 1)
+    held.set(sessionId, pending + 1)
     try {
       return await run()
     } finally {
-      const remaining = previewChecks.get(sessionId)! - 1
-      if (remaining) previewChecks.set(sessionId, remaining)
-      else previewChecks.delete(sessionId)
+      const remaining = held.get(sessionId)! - 1
+      if (remaining) held.set(sessionId, remaining)
+      else held.delete(sessionId)
+      released(sessionId)
     }
   }
 
@@ -1321,9 +1450,16 @@ export function createSandboxExecutionProvider(
     return { name: record.name, guestPath: record.guestPath }
   }
 
-  async function sbx(args: readonly string[], timeoutMs?: number): Promise<SbxResult> {
+  async function sbx(
+    args: readonly string[],
+    timeoutMs?: number,
+    maxOutput?: number
+  ): Promise<SbxResult> {
     try {
-      return await input.sbx(args, timeoutMs ? { timeoutMs } : {})
+      return await input.sbx(args, {
+        ...(timeoutMs ? { timeoutMs } : {}),
+        ...(maxOutput ? { maxOutput } : {}),
+      })
     } catch (error) {
       throw new ProviderExecutionError(
         'prerequisite_missing',
@@ -1334,16 +1470,36 @@ export function createSandboxExecutionProvider(
   }
 
   /** `sbx exec <name> sh -c <script> sh <args…>`: arguments never become shell text. */
-  function guest(name: string, script: string, args: readonly string[] = [], timeoutMs?: number) {
-    return sbx(['exec', name, 'sh', '-c', script, 'sh', ...args], timeoutMs)
+  function guest(
+    name: string,
+    script: string,
+    args: readonly string[] = [],
+    timeoutMs?: number,
+    maxOutput?: number
+  ) {
+    return sbx(['exec', name, 'sh', '-c', script, 'sh', ...args], timeoutMs, maxOutput)
   }
 
-  /** A guest script whose whole answer is a delete's export: a larger cap, never cut silently. */
+  /** What the session changed, one line per file: many, when nothing ignores `node_modules`. */
+  const readWork = (record: SandboxRecord, timeoutMs?: number) =>
+    guest(
+      record.name,
+      WORK_STATUS_SCRIPT,
+      [record.guestPath!, record.baseSha ?? ''],
+      timeoutMs,
+      READ_MAX_OUTPUT
+    )
+
+  /**
+   * A guest script whose whole answer is a delete's export: a larger cap, never cut silently, and
+   * kept byte for byte (`exportBytes`), since a patch of a file that is not UTF-8 is not either.
+   */
   async function guestExport(name: string, script: string, args: readonly string[]) {
     try {
       return await input.sbx(['exec', name, 'sh', '-c', script, 'sh', ...args], {
         timeoutMs: 300_000,
         maxOutput: EXPORT_MAX_OUTPUT,
+        stdoutEncoding: 'latin1',
       })
     } catch (error) {
       throw new ProviderExecutionError(
@@ -1362,7 +1518,24 @@ export function createSandboxExecutionProvider(
       return 'unknown'
     }
     if (result.exitCode !== 0) return 'unknown'
-    return parseSbxList(result.stdout).find((entry) => entry.name === name) ?? 'missing'
+    const entries = readSbxList(result.stdout)
+    if (!entries) return 'unknown'
+    return entries.find((entry) => entry.name === name) ?? 'missing'
+  }
+
+  /** The counts of `OTHER_COMMITS_SCRIPT`; undefined when the guest does not answer them. */
+  async function otherCommits(
+    record: SandboxRecord
+  ): Promise<Readonly<{ others: number; merges: number }> | undefined> {
+    const result = await guest(
+      record.name,
+      OTHER_COMMITS_SCRIPT,
+      [record.guestPath!, record.baseSha ?? ''],
+      300_000
+    )
+    const counts = /^(\d+) (\d+)$/.exec(result.stdout.trim())
+    if (result.exitCode !== 0 || !counts) return undefined
+    return { others: Number(counts[1]), merges: Number(counts[2]) }
   }
 
   /** `sbx rm --force`, then proof: true only when the sandbox is gone. */
@@ -1370,6 +1543,26 @@ export function createSandboxExecutionProvider(
     const removed = await input.sbx(['rm', '--force', name]).catch(() => undefined)
     if (removed?.exitCode === 0) return true
     return (await listed(name)) === 'missing'
+  }
+
+  /** What a create that never finished left in the project, once its sandbox is gone. */
+  async function cleanHalfMade(record: SandboxRecord, justMade = false): Promise<void> {
+    await cleanBaseRefs(record).catch(() => undefined)
+    const worktree = record.worktreePath
+    if (!worktree) return
+    const git = (...args: string[]) => input.git(args, record.basePath).catch(() => undefined)
+    if (justMade) {
+      // A worktree made for the create holds nothing yet: it goes with the sandbox.
+      await git('worktree', 'remove', '--force', '--', worktree)
+    } else {
+      // Left for a while, it may have been worked in: its files and commits are the person's.
+      const removed = await git('worktree', 'remove', '--', worktree)
+      if (removed?.exitCode !== 0) return
+      const branch = `refs/heads/${record.branch}`
+      const own = await git('rev-list', '-n1', branch, '--not', `--exclude=${branch}`, '--all')
+      if (own?.exitCode !== 0 || own.stdout.trim()) return
+    }
+    await git('branch', '-D', record.branch)
   }
 
   async function reconcile(): Promise<readonly string[]> {
@@ -1389,14 +1582,16 @@ export function createSandboxExecutionProvider(
       return []
     }
     if (result.exitCode !== 0) return []
-    const present = new Set(parseSbxList(result.stdout).map((entry) => entry.name))
+    const entries = readSbxList(result.stdout)
+    if (!entries) return []
+    const present = new Set(entries.map((entry) => entry.name))
     const gone: string[] = []
     for (const record of pending) {
       if (inFlight.has(record.sessionId)) continue
       if (present.has(record.name) && !(await removeHalfMade(record.name))) continue
       // Checked again: a create may have started for this session while `sbx` answered.
       if (inFlight.has(record.sessionId)) continue
-      await cleanBaseRefs(record).catch(() => undefined)
+      await cleanHalfMade(record)
       input.store.delete(record.sessionId)
       gone.push(record.name)
     }
@@ -1423,9 +1618,12 @@ export function createSandboxExecutionProvider(
     }
   }
 
+  /** The guest's repository at `path`, empty when it has none; undefined when it did not answer. */
   async function guestTopLevel(name: string, path: string): Promise<string | undefined> {
-    const result = await guest(name, 'cd "$1" && git rev-parse --show-toplevel', [path])
-    return result.exitCode === 0 ? lastLine(result.stdout) : undefined
+    const result = await guest(name, 'cd "$1" && git rev-parse --show-toplevel || echo', [
+      path,
+    ]).catch(() => undefined)
+    return result?.exitCode === 0 ? lastLine(result.stdout) : undefined
   }
 
   async function forgeUrl(basePath: string, remote: string | undefined): Promise<string> {
@@ -1535,8 +1733,14 @@ export function createSandboxExecutionProvider(
           : ['create', '--name', name, ...kitArgs, 'shell', ...mounts, ...shared],
         600_000
       )
-      if (created.exitCode !== 0)
-        throw failure(classifySbxFailure(outputOf(created)), outputOf(created))
+      if (created.exitCode !== 0) {
+        // The mounted folders' own names (ADEA's are under `worktrees`) say nothing of the cause.
+        const said = [...mounts, record.basePath].reduce(
+          (text, path) => text.replaceAll(path, ' '),
+          outputOf(created)
+        )
+        throw failure(classifySbxFailure(said), outputOf(created))
+      }
     }
 
     let selected: SbxResult
@@ -1657,8 +1861,9 @@ export function createSandboxExecutionProvider(
     if (record.state === 'stopped')
       record = save(running(record), { generation: record.generation + 1 })
     // The exact working folder or nothing.
-    const top = record.guestPath ? await guestTopLevel(record.name, record.guestPath) : undefined
-    if (!top || top !== record.guestPath) return contextOf(record, 'failed')
+    const top = record.guestPath ? await guestTopLevel(record.name, record.guestPath) : ''
+    if (top === undefined) return contextOf(record, 'unknown')
+    if (top !== record.guestPath) return contextOf(record, 'failed')
     return contextOf(record, 'ready')
   }
 
@@ -1719,12 +1924,7 @@ export function createSandboxExecutionProvider(
     const hostBacked = record.source === 'folder' || record.source === 'worktree'
     if (!hostBacked && record.guestPath && (await listed(record.name)) !== 'missing') {
       // Exec starts a stopped sandbox first.
-      const status = await guest(
-        record.name,
-        WORK_STATUS_SCRIPT,
-        [record.guestPath, record.baseSha ?? ''],
-        300_000
-      )
+      const status = await readWork(record, 300_000)
       const work = status.exitCode === 0 ? parseWorkStatus(status.stdout) : undefined
       if (!work) throw exportFailed('work')
       const files: Array<[name: string, content: string | Buffer]> = []
@@ -1735,7 +1935,24 @@ export function createSandboxExecutionProvider(
           [record.guestPath, record.baseSha ?? '']
         )
         if (commits.exitCode !== 0) throw exportFailed('commits')
-        if (commits.stdout.trim()) files.push(['commits.patch', commits.stdout])
+        if (commits.stdout.trim()) files.push(['commits.patch', exportBytes(commits.stdout)])
+      }
+      if (sessionAccessOf(record) !== 'locked_read_only') {
+        const more = await otherCommits(record)
+        if (!more) throw exportFailed('branches')
+        if (more.others + more.merges > 0) {
+          const bundle = await guestExport(record.name, BRANCHES_BUNDLE_SCRIPT, [
+            record.guestPath,
+            record.baseSha ?? '',
+          ])
+          const bytes = Buffer.from(bundle.stdout.replace(/\s+/g, ''), 'base64')
+          if (bundle.exitCode !== 0 || bytes.byteLength === 0) throw exportFailed('branches')
+          files.push(['branches.bundle', bytes])
+        }
+        const submodules = await guestExport(record.name, SUBMODULES_TAR_SCRIPT, [record.guestPath])
+        if (submodules.exitCode !== 0) throw exportFailed('submodules')
+        const tar = Buffer.from(submodules.stdout.replace(/\s+/g, ''), 'base64')
+        if (tar.byteLength > 0) files.push(['submodules.tar', tar])
       }
       // Untracked files first, then the tracked changes, and neither touches the guest's index:
       // staging everything for the diff (`git add -A`) left no untracked file for the tar, so
@@ -1751,9 +1968,20 @@ export function createSandboxExecutionProvider(
         )
       }
       if (work.uncommitted > 0) {
-        const changes = await guestExport(record.name, CHANGES_DIFF_SCRIPT, [record.guestPath])
-        if (changes.exitCode !== 0 || !changes.stdout.trim()) throw exportFailed('changes')
-        files.push(['changes.diff', changes.stdout])
+        let changes = await guestExport(record.name, CHANGES_DIFF_SCRIPT, [record.guestPath])
+        if (changes.exitCode === 0 && !changes.stdout.trim())
+          changes = await guestExport(record.name, STAGED_DIFF_SCRIPT, [record.guestPath])
+        // Untracked files inside a submodule are a change to the status and none to a diff.
+        const inSubmodules = files.some(([name]) => name === 'submodules.tar')
+        if (changes.exitCode !== 0 || (!changes.stdout.trim() && !inSubmodules))
+          throw exportFailed('changes')
+        if (changes.stdout.trim()) files.push(['changes.diff', exportBytes(changes.stdout)])
+        // A file staged and then changed again has two versions: the diff above holds the last.
+        if (sessionAccessOf(record) !== 'locked_read_only' && stagedAndChanged(status.stdout)) {
+          const staged = await guestExport(record.name, STAGED_DIFF_SCRIPT, [record.guestPath])
+          if (staged.exitCode !== 0) throw exportFailed('staged changes')
+          files.push(['staged.diff', exportBytes(staged.stdout)])
+        }
       }
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       for (const [name, content] of files) writeFileSync(join(dir, name), content, { mode: 0o600 })
@@ -1770,11 +1998,10 @@ export function createSandboxExecutionProvider(
       // branch besides the patches: never instead of them.
       const remote = `sandbox-${record.name}`
       const target = `refs/adea/sandboxes/${record.name}/${record.branch}`
-      const fetched = await input.git(
-        ['fetch', '-q', remote, `+refs/heads/${record.branch}:${target}`],
-        record.basePath
-      )
-      if (fetched.exitCode === 0) ref = target
+      const fetched = await input
+        .git(['fetch', '-q', remote, `+refs/heads/${record.branch}:${target}`], record.basePath)
+        .catch(() => undefined)
+      if (fetched?.exitCode === 0) ref = target
     }
     return {
       ...(commitsPath ? { commitsPath } : {}),
@@ -2030,8 +2257,12 @@ export function createSandboxExecutionProvider(
       await reconcile()
       // A create a crash or a failed cleanup interrupted left a half-made sandbox under this
       // name: start over only once it is proven gone, else keep its record and refuse.
-      if (input.store.get(request.sessionId)?.state === 'creating' && !(await removeHalfMade(name)))
-        throw failure('sbx_failed', 'an earlier sandbox for this session could not be removed')
+      const earlier = input.store.get(request.sessionId)
+      if (earlier?.state === 'creating') {
+        if (!(await removeHalfMade(earlier.name)))
+          throw failure('sbx_failed', 'an earlier sandbox for this session could not be removed')
+        await cleanHalfMade(earlier)
+      }
       // Recorded before anything runs, so a crash leaves a sandbox ADEA can name.
       input.store.put(record)
       inFlight.add(request.sessionId)
@@ -2065,20 +2296,13 @@ export function createSandboxExecutionProvider(
         // A claimed warm sandbox goes by its own name.
         const made = input.store.get(request.sessionId) ?? record
         if (await removeHalfMade(made.name)) {
-          await cleanBaseRefs(made).catch(() => undefined)
-          // A worktree made for this create holds nothing yet: it goes with the sandbox.
-          const worktree = made.worktreePath
-          if (worktree) {
-            await input
-              .git(['worktree', 'remove', '--force', '--', worktree], record.basePath)
-              .catch(() => undefined)
-            await input.git(['branch', '-D', record.branch], record.basePath).catch(() => undefined)
-          }
+          await cleanHalfMade(made, true)
           input.store.delete(request.sessionId)
         }
         throw error
       } finally {
         inFlight.delete(request.sessionId)
+        released(request.sessionId)
       }
     },
 
@@ -2091,6 +2315,13 @@ export function createSandboxExecutionProvider(
     },
 
     resume,
+
+    idle,
+
+    storedArchived(sessionId) {
+      const record = input.store.get(sessionId)
+      return record && record.state !== 'removed' ? record.archived : undefined
+    },
 
     harnessView(sessionId) {
       const record = input.store.get(sessionId)
@@ -2211,7 +2442,7 @@ export function createSandboxExecutionProvider(
     },
 
     remove(context) {
-      return withLifecycle(context.sessionId, async () => {
+      return afterCurrent(context.sessionId, async () => {
         let record = await removeSessionPorts(requireRecord(context))
         // `sbx stop` drops the `sandbox-<name>` remote and `sbx run -d` restores it (device run,
         // sbx 0.55.0): start a stopped sandbox so its branch can be fetched before it goes.
@@ -2222,12 +2453,20 @@ export function createSandboxExecutionProvider(
             record = save(record, {})
           }
         }
-        await exportWork(record)
-        const removed = await sbx(['rm', '--force', record.name], 300_000)
-        if (removed.exitCode !== 0 && (await listed(record.name)) !== 'missing')
-          throw failure(classifySbxFailure(outputOf(removed)), outputOf(removed))
+        try {
+          await exportWork(record)
+          const removed = await sbx(['rm', '--force', record.name], 300_000)
+          if (removed.exitCode !== 0 && (await listed(record.name)) !== 'missing')
+            throw failure(classifySbxFailure(outputOf(removed)), outputOf(removed))
+        } catch (error) {
+          // Kept, and stopped as it was before its work was read.
+          if (record.state === 'stopped')
+            await sbx(['stop', record.name], 300_000).catch(() => undefined)
+          throw error
+        }
         save(record, { state: 'removed', panes: [], ports: [] })
-        await cleanBaseRefs(record)
+        // The project's folder may be gone from this computer: its refs went with it.
+        await cleanBaseRefs(record).catch(() => undefined)
         input.store.delete(record.sessionId)
       })
     },
@@ -2335,11 +2574,11 @@ export function createSandboxExecutionProvider(
 
     async guestRun(context, script, args = [], timeoutMs): Promise<SbxResult> {
       const record = await runningGuest(context, false)
-      return guest(record.name, script, [record.guestPath, ...args], timeoutMs)
+      return guest(record.name, script, [record.guestPath, ...args], timeoutMs, READ_MAX_OUTPUT)
     },
 
     saveGuestFile(context, request) {
-      return withLifecycle(context.sessionId, async () => {
+      return withGuestStep(context.sessionId, async () => {
         refuseLocked(context, 'edit_file')
         if (request.expectedGeneration !== context.generation)
           throw new ExecutionError('stale_context', 'Refresh the sandbox before saving.')
@@ -2371,7 +2610,7 @@ export function createSandboxExecutionProvider(
     },
 
     changeGuestIndex(context, request) {
-      return withLifecycle(context.sessionId, async () => {
+      return withGuestStep(context.sessionId, async () => {
         refuseLocked(context, 'stage')
         if (request.expectedGeneration !== context.generation)
           throw new ExecutionError(
@@ -2417,7 +2656,7 @@ export function createSandboxExecutionProvider(
     },
 
     listeningPorts(context) {
-      return withLifecycle(context.sessionId, async () => {
+      return withGuestStep(context.sessionId, async () => {
         const { name } = await runningGuest(routableExecutionContext(context), true)
         const listing = await guest(name, GUEST_PORT_LISTING, [], 5_000)
         if (listing.exitCode !== 0)
@@ -2488,10 +2727,7 @@ export function createSandboxExecutionProvider(
     async workState(context): Promise<SessionWorkState | undefined> {
       const record = requireRecord(context)
       if (!record.guestPath) return undefined
-      const result = await guest(record.name, WORK_STATUS_SCRIPT, [
-        record.guestPath,
-        record.baseSha ?? '',
-      ])
+      const result = await readWork(record)
       if (result.exitCode !== 0) return undefined
       const work = parseWorkStatus(result.stdout)
       if (!work) return undefined
@@ -2500,9 +2736,12 @@ export function createSandboxExecutionProvider(
     },
 
     workBeforeDelete(context) {
-      return withLifecycle(context.sessionId, async () => {
+      return afterCurrent(context.sessionId, async () => {
         let record = requireRecord(context)
         if (!record.guestPath) return undefined
+        // A folder or worktree on this computer keeps its files when the sandbox goes.
+        if (record.source === 'folder' || record.source === 'worktree')
+          return { dirty: false, unpushed: false, uncommitted: 0, untracked: 0, commits: 0 }
         const entry = await listed(record.name)
         // Gone already: nothing in it to lose.
         if (entry === 'missing')
@@ -2510,21 +2749,21 @@ export function createSandboxExecutionProvider(
         if (entry === 'unknown') return undefined
         const wasRunning = entry.state === 'running'
         // Exec starts a stopped sandbox; it is stopped again after the read.
-        const result = await guest(
-          record.name,
-          WORK_STATUS_SCRIPT,
-          [record.guestPath, record.baseSha ?? ''],
-          300_000
-        )
+        const result = await readWork(record, 300_000)
+        const more =
+          sessionAccessOf(record) === 'locked_read_only'
+            ? { others: 0 }
+            : await otherCommits(record).catch(() => undefined)
         if (!wasRunning) {
           record = requireRecord(context)
           await stopSandbox(record).catch(() => undefined)
         }
         if (result.exitCode !== 0) return undefined
         const work = parseWorkStatus(result.stdout)
-        if (!work) return undefined
+        if (!work || !more) return undefined
         const { untrackedPaths: _paths, ...state } = work
-        return state
+        const commits = work.commits + more.others
+        return { ...state, commits, unpushed: commits > 0 }
       })
     },
 

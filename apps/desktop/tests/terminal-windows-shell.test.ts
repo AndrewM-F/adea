@@ -377,12 +377,18 @@ describe.skipIf(!powershell)('PowerShell wrapper in a real PowerShell', () => {
     const quote = (value: string) => `'${value.replaceAll("'", "''")}'`
     // The host calls prompt and PSReadLine calls the history handler; here the script does both.
     const script = [
+      // $LASTEXITCODE is unset until a program has run, which strict mode makes an error to read.
+      'Set-StrictMode -Version Latest',
       loader,
       '$null = prompt',
       "__adea_preexec 'child exits 3'",
       `& ${quote(powershell!)} -NoLogo -NoProfile -NonInteractive -Command 'exit 3'`,
       '$null = prompt',
       "[Console]::Write('lec=' + $LASTEXITCODE + ';')",
+      // A failed cmdlet leaves that 3 in $LASTEXITCODE; it is not this command's exit code.
+      "__adea_preexec 'Get-Item nosuch'",
+      'Get-Item nosuch -ErrorAction SilentlyContinue',
+      '$null = prompt',
       `__adea_preexec ${quote(`cd ${target}`)}`,
       `Set-Location -LiteralPath ${quote(target)}`,
       '$null = prompt',
@@ -412,17 +418,19 @@ describe.skipIf(!powershell)('PowerShell wrapper in a real PowerShell', () => {
     expect(events[0]!.kind).toBe('S')
     // `insert` needs PSReadLine on Windows, which a shell without a console may not load.
     expect(events[0]!.payload).toMatch(/^(pwsh|powershell);adea(;insert)?$/)
-    expect(events.filter((event) => event.kind === 'A')).toHaveLength(3)
+    expect(events.filter((event) => event.kind === 'A')).toHaveLength(4)
     expect(events.filter((event) => event.kind === 'C').map((event) => event.payload)).toEqual([
       'child exits 3',
+      'Get-Item nosuch',
       `cd ${target}`,
     ])
     expect(events.filter((event) => event.kind === 'D').map((event) => event.payload)).toEqual([
       '3',
+      '1',
       '0',
     ])
     const cwds = events.filter((event) => event.kind === 'P').map((event) => event.payload)
-    expect(cwds).toHaveLength(3)
+    expect(cwds).toHaveLength(4)
     expect(cwds.every(isAbsoluteCwd)).toBe(true)
     // PowerShell can expand 8.3 names in TEMP. Verify the directory, not its spelling.
     expect(realpathSync.native(cwds.at(-1)!).toLowerCase()).toBe(

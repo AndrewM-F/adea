@@ -1,6 +1,6 @@
 // Activity's Stop (adea#488): a Resume moved the session to a new generation, and Stop sent the one
 // the window had read before it, so the runtime refused it until a reload.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, HarnessRun, Scope } from '@adea-ai/types/dev-runtime'
@@ -11,7 +11,7 @@ const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
 const { ActivityPane } = await import('../src/resources/activity-pane')
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
-const { until } = await import('./until')
+const { pause, until } = await import('./until')
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -84,4 +84,56 @@ test('Stop names the generation the session is at now, not the one the window re
   expect(sent()!.resource).toEqual({ kind: 'runtime_session', id: 'session-1', generation: 5 })
   dispose()
   container.remove()
+})
+
+test('an agent that ends by itself loses its Stop, and a failed re-read keeps the list', async () => {
+  jest.useFakeTimers()
+  let state = 'working'
+  let failing = false
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    execute: async (command: DevCommand): Promise<DevReply> =>
+      (failing
+        ? { ok: false, error: { code: 'unavailable', message: 'busy', retryable: true } }
+        : {
+            ok: true,
+            operation: command.operation,
+            value: { items: [{ ...run, state }] },
+          }) as unknown as DevReply,
+  }
+  const context = () =>
+    ({
+      view: 'dev',
+      runtime,
+      scope: SCOPE,
+      projectId: 'project-1',
+      runtimeSessionId: 'session-1',
+      sessionGeneration: 4,
+      revision: 1,
+    }) as unknown as DevUtilityContext
+  const container = document.createElement('div')
+  document.body.append(container)
+  const dispose = render(
+    () => (
+      <Loading fallback={<p>Loading</p>}>
+        <ActivityPane context={context} />
+      </Loading>
+    ),
+    container
+  )
+  const stop = () => container.querySelector('button[title="Cancel this run"]')
+  try {
+    await until(() => stop() !== null, 'Stop')
+    failing = true
+    await pause(6_000)
+    expect(stop()).not.toBeNull()
+    failing = false
+    state = 'completed'
+    await pause(6_000)
+    expect(stop()).toBeNull()
+  } finally {
+    dispose()
+    container.remove()
+    jest.useRealTimers()
+  }
 })

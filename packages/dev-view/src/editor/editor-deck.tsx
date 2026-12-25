@@ -17,6 +17,7 @@ import { For, Show, createMemo, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { focusReturn } from '../focus-return'
+import { SANDBOX_FILE_SAVE_MAX_BYTES } from '@adea-ai/types/sandbox-guest-operations'
 import type { DevRuntimeService } from '../platform'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import { CodeEditor } from './code-editor'
@@ -31,7 +32,11 @@ export { CodeEditor }
 
 export type EditorDeckProps = Readonly<{
   runtime: DevRuntimeService
+  /** Reads and saves the files of a Sandbox session in its guest. */
+  guestRuntime(sessionId: string): DevRuntimeService
   state: EditorTabsState
+  /** The session the open files belong to. */
+  sessionId?: string | undefined
   onActivate(key: string): void
   onPin(key: string): void
   /** Removes the tab; the deck has already confirmed discarding unsaved edits. */
@@ -76,7 +81,19 @@ function keepHoverFocusOnShownFile(root: HTMLElement): void {
   root.addEventListener('pointermove', onPointerMove, { capture: true })
 }
 
+/**
+ * One deck per session: two sessions can hold the same file in a pane with the same id, and the
+ * editor of one, with its unsaved text, must not stay on screen as the other's.
+ */
 export function EditorDeck(props: EditorDeckProps): JSX.Element {
+  return (
+    <Show when={props.sessionId ?? 'none'} keyed>
+      {(_sessionId) => <SessionEditorDeck {...props} />}
+    </Show>
+  )
+}
+
+function SessionEditorDeck(props: EditorDeckProps): JSX.Element {
   // Keys are strings, so <For> keeps each editor mounted while its tab's flags change.
   const keys = createMemo(() => props.state.tabs.map((tab) => tab.key), {
     equals: (left, right) =>
@@ -87,11 +104,15 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
   // The tab whose close is waiting for "Discard" because it holds unsaved edits.
   const [confirmingClose, setConfirmingClose] = createSignal<string | undefined>()
 
-  const requestClose = (key: string) => {
+  const requestClose = (key: string, event: MouseEvent) => {
     const tab = tabOf(key)
-    if (requiresEditorDiscard(tab) && confirmingClose() !== key) {
-      setConfirmingClose(key)
-      return
+    if (requiresEditorDiscard(tab)) {
+      if (confirmingClose() !== key) {
+        setConfirmingClose(key)
+        return
+      }
+      // "Close anyway" sits where the close button was: the rest of a double click is no answer.
+      if (event.detail > 1) return
     }
     // The tab takes its Close button along: the file shown next has the keys, by its tab.
     const returnFocus = focusReturn(() =>
@@ -147,7 +168,7 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
                 onAuxClick={(event) => {
                   if (event.button !== 1) return
                   event.preventDefault()
-                  requestClose(key)
+                  requestClose(key, event)
                 }}
               >
                 <TabsTrigger
@@ -171,7 +192,7 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
                       data-tab-close=""
                       tooltip={tab()?.dirty ? 'Unsaved changes. Close' : 'Close'}
                       aria-label={`Close ${relativePath()}`}
-                      onClick={() => requestClose(key)}
+                      onClick={(event) => requestClose(key, event)}
                     >
                       <X aria-hidden="true" />
                     </ActionButton>
@@ -182,7 +203,9 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
                     variant="destructive"
                     size="2xs"
                     aria-label={`Close ${relativePath()} with unsaved changes`}
-                    onClick={() => requestClose(key)}
+                    onClick={(event) => requestClose(key, event)}
+                    // Nor is the key still held from the close button.
+                    onKeyDown={(event) => event.repeat && event.preventDefault()}
                     onBlur={() => setConfirmingClose(undefined)}
                     ref={(element) => queueMicrotask(() => element.focus())}
                   >
@@ -200,11 +223,20 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
           // The file a tab shows never changes after it opens: the editor keeps its own copy.
           const file = tab()?.file
           if (!file) return null
+          const guest = file.guestSessionId
+            ? {
+                runtime: props.guestRuntime(file.guestSessionId),
+                guestSessionId: file.guestSessionId,
+                maxInlineWriteBytes: SANDBOX_FILE_SAVE_MAX_BYTES,
+                requireContentIdentity: true,
+              }
+            : undefined
           return (
             // Every open file stays mounted, so switching tabs keeps its edits and scroll.
             <TabsContent value={tabValue(key)} forceMount class="hidden data-[selected]:block">
               <CodeEditor
                 runtime={props.runtime}
+                {...guest}
                 worktree={{
                   worktreeId: file.worktreeId,
                   generation: file.generation,
@@ -212,6 +244,8 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
                 }}
                 relativePath={file.relativePath}
                 identity={file.identity}
+                sessionId={props.sessionId}
+                restoreUnsaved={tab()?.dirty === true}
                 onDirtyChange={(dirty) => props.onDirtyChange(key, dirty)}
                 reveal={tab()?.reveal}
               />

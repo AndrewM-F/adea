@@ -3,11 +3,20 @@
 // idempotency ledger prevents duplicate work across timeout/retry — including
 // across processes.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createRepoMutationOwner } from '../shell/src/dev-runtime/worktrees/mutation-owner'
+import { until } from '../../../packages/dev-view/tests/until'
 
 const runtimeNodeId = '00000000-0000-4000-8000-000000000003'
 const scratchRoots: string[] = []
@@ -157,6 +166,57 @@ describe('cross-process repository mutation lock', () => {
       }
     )
     expect(acquired).toBe(true)
+  })
+
+  test('a lock file left empty by a crash or a full disk is taken over', async () => {
+    const dir = scratch()
+    const commonDir = join(dir, 'repo')
+    const owner = createRepoMutationOwner({ dataDir: dir, runtimeNodeId, pollIntervalMs: 20 })
+    const release = await owner.holdLock(commonDir, 'worktree-create')
+    const [name] = readdirSync(join(dir, 'dev-runtime', 'worktrees', 'locks'))
+    const file = join(dir, 'dev-runtime', 'worktrees', 'locks', name!)
+    release()
+    // Just made: its owner may be about to write it. The wait gives way and ends.
+    writeFileSync(file, '')
+    const input = { repoCommonDir: commonDir, operation: 'worktree-create', timeoutMs: 200 }
+    await expect(owner.withMutation(input, async () => 'x')).rejects.toMatchObject({
+      code: 'lock_timeout',
+    })
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(file, old, old)
+    expect(await owner.withMutation(input, async () => 'made')).toBe('made')
+  })
+
+  test('a lock this process holds is never taken from it, however old it looks', async () => {
+    const dir = scratch()
+    const commonDir = join(dir, 'repo')
+    // The computer sleeps: the clock jumps before the heartbeat gets a turn.
+    let slept = 0
+    const owner = createRepoMutationOwner({
+      dataDir: dir,
+      runtimeNodeId,
+      pollIntervalMs: 20,
+      clock: () => new Date(Date.now() + slept),
+    })
+    const order: string[] = []
+    const finish = Promise.withResolvers<void>()
+    const mutate = (name: string, work?: Promise<void>) =>
+      owner.withMutation(
+        { repoCommonDir: commonDir, operation: 'worktree-create', timeoutMs: 120_000 },
+        async () => {
+          order.push(`${name} starts`)
+          await work
+          order.push(`${name} ends`)
+        }
+      )
+    const first = mutate('first', finish.promise)
+    await until(() => order.length === 1)
+    slept = 60_000
+    const second = mutate('second')
+    await Bun.sleep(100)
+    finish.resolve()
+    await Promise.all([first, second])
+    expect(order).toEqual(['first starts', 'first ends', 'second starts', 'second ends'])
   })
 })
 

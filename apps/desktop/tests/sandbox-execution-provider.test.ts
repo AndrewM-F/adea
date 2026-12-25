@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -38,16 +39,23 @@ import {
   sandboxHasHarness,
   sandboxName,
   type DockerSandboxesStatus,
+  type HostGit,
 } from '../shell/src/dev-runtime/execution/sandbox/provider'
 import {
   resetTerminalAppearance,
   setTerminalAppearance,
 } from '../shell/src/dev-runtime/terminal/terminal-appearance'
 import { harnessCommandLine, shellWord } from '../shell/src/dev-runtime/terminal/harness-in-shell'
-import { createSbxRunner, sbxChildEnv } from '../shell/src/dev-runtime/execution/sandbox/sbx'
+import {
+  createSbxRunner,
+  sbxChildEnv,
+  type SbxResult,
+  type SbxRun,
+} from '../shell/src/dev-runtime/execution/sandbox/sbx'
 import {
   fileSandboxStore,
   memorySandboxStore,
+  type SandboxRecord,
 } from '../shell/src/dev-runtime/execution/sandbox/store'
 import type { HostFacts } from '../shell/src/prerequisites/host'
 import {
@@ -61,12 +69,37 @@ import {
   type FakeOptions,
   ustarEntries,
 } from './sbx-fake'
-import { scope } from './worktree-fixtures'
+import { git, scope } from './worktree-fixtures'
 
 afterAll(cleanSbxScratch)
 
 const hostId = deviceFolderHostId(scope.runtimeNodeId)
 const ready: DockerSandboxesStatus = { state: 'ready', version: '0.55.0' }
+
+/**
+ * `sbx` whose `exec` runs the guest's work and export scripts on this computer, with `start` for
+ * the start commit the fake names.
+ */
+function realGuest(run: SbxRun, start: string): SbxRun {
+  return async (args, options) => {
+    const at = args.indexOf('-c')
+    const script = args[at + 1] ?? ''
+    if (
+      args[0] !== 'exec' ||
+      !/git (?:status|diff|format-patch|ls-files|rev-list|-c core)/.test(script)
+    )
+      return run(args, options)
+    const child = Bun.spawnSync(
+      ['sh', '-c', ...args.slice(at + 1).map((arg) => (arg === 'a'.repeat(40) ? start : arg))],
+      { env: { ...process.env } }
+    )
+    return {
+      exitCode: child.exitCode,
+      stdout: child.stdout.toString(options?.stdoutEncoding ?? 'utf8'),
+      stderr: child.stderr.toString(),
+    }
+  }
+}
 
 function provider(
   options: FakeOptions & {
@@ -76,6 +109,11 @@ function provider(
     claudeHome?: string
     credentialsFile?: string
     warm?: boolean
+    /** Runs the guest's git scripts for real, over the checkout as the guest's own clone. */
+    realGuest?: boolean
+    wrap?: (run: SbxRun) => SbxRun
+    git?: HostGit
+    worktreeBase?: string
   } = {}
 ) {
   const { base, linked } = repo()
@@ -89,11 +127,14 @@ function provider(
     warm: options.warm ?? false,
     scope,
     worktrees: worktrees(options.root === 'linked' ? linked : base, options.layout),
-    sbx: sbx.run,
+    sbx: options.realGuest
+      ? realGuest(sbx.run, git(base, ['rev-parse', 'HEAD']).stdout.trim())
+      : (options.wrap?.(sbx.run) ?? sbx.run),
     docker: async () => ('status' in options ? options.status : ready),
     store,
     handoffDir,
-    git: gitHost.run,
+    git: options.git ?? gitHost.run,
+    ...(options.worktreeBase ? { worktreeBaseDir: () => options.worktreeBase! } : {}),
     freePort: async () => nextPort++,
     ...(options.claudeHome ? { claudeHome: options.claudeHome } : {}),
     ...(options.credentialsFile ? { credentialsFile: options.credentialsFile } : {}),
@@ -605,6 +646,96 @@ describe('every way the code gets in', () => {
     expect(gitHost.calls).toContainEqual([base, 'branch', '-D', `adea/${name}`])
   })
 
+  test('a failed worktree start says what failed, not that its folder is a worktree', async () => {
+    const worktreeBase = scratchDir('adea-sbx-worktrees-')
+    const { made, base } = provider({
+      worktreeBase,
+      wrap: (run) => async (args, options) =>
+        args[0] === 'create'
+          ? {
+              exitCode: 1,
+              stdout: '',
+              stderr: `ERROR: mount ${args.at(-2)}: no space left on device`,
+            }
+          : run(args, options),
+    })
+    await expect(made.prepare(request(base, { source: 'worktree' }))).rejects.toMatchObject({
+      providerCode: 'sbx_failed',
+      message: expect.stringContaining('no space left on device'),
+    })
+  })
+
+  test('a failed start whose cleanup waited leaves no worktree or branch behind', async () => {
+    for (const recovery of ['reconcile', 'start again'] as const) {
+      let down = true
+      const worktreeBase = scratchDir('adea-sbx-worktrees-')
+      const { made, sbx, base, store } = provider({
+        worktreeBase,
+        git: async (args, cwd) => {
+          const child = Bun.spawnSync(['git', ...args], { cwd })
+          return {
+            exitCode: child.exitCode,
+            stdout: child.stdout.toString(),
+            stderr: child.stderr.toString(),
+          }
+        },
+        wrap: (run) => async (args, options) => {
+          if (down) throw new Error('connect: Docker Sandboxes daemon')
+          return run(args, options)
+        },
+      })
+      const name = sandboxName('session-1')
+      const start = () => made.prepare(request(base, { source: 'worktree' }))
+      await expect(start()).rejects.toMatchObject({ providerCode: 'sbx_unavailable' })
+      // Docker Sandboxes is gone too: the record stays, naming the worktree made for it.
+      expect(store.get('session-1')?.worktreePath).toBe(join(worktreeBase, name))
+      down = false
+      if (recovery === 'reconcile') {
+        expect(await made.reconcile()).toEqual([name])
+        expect(existsSync(join(worktreeBase, name))).toBe(false)
+        expect(git(base, ['branch', '--list', `adea/${name}`]).stdout).toBe('')
+      } else {
+        await start()
+        expect(sbx.sandboxes.has(name)).toBe(true)
+        expect(existsSync(join(worktreeBase, name, 'README'))).toBe(true)
+      }
+    }
+  })
+
+  test('a cleanup that waited keeps a worktree the person has worked in since', async () => {
+    for (const work of ['file', 'commit'] as const) {
+      let down = true
+      const worktreeBase = scratchDir('adea-sbx-worktrees-')
+      const { made, base } = provider({
+        worktreeBase,
+        git: async (args, cwd) => {
+          const child = Bun.spawnSync(['git', ...args], { cwd })
+          return {
+            exitCode: child.exitCode,
+            stdout: child.stdout.toString(),
+            stderr: child.stderr.toString(),
+          }
+        },
+        wrap: (run) => async (args, options) => {
+          if (down) throw new Error('connect: Docker Sandboxes daemon')
+          return run(args, options)
+        },
+      })
+      const name = sandboxName('session-1')
+      await expect(made.prepare(request(base, { source: 'worktree' }))).rejects.toThrow()
+      const root = join(worktreeBase, name)
+      writeFileSync(join(root, 'mine.txt'), 'mine\n')
+      if (work === 'commit') {
+        git(root, ['add', 'mine.txt'])
+        git(root, ['commit', '-qm', 'mine'])
+      }
+      down = false
+      await made.reconcile()
+      if (work === 'file') expect(readFileSync(join(root, 'mine.txt'), 'utf8')).toBe('mine\n')
+      else expect(git(base, ['show', `adea/${name}:mine.txt`]).stdout).toBe('mine\n')
+    }
+  })
+
   test('a host worktree with no folder to go in says why the sandbox did not start', async () => {
     const { base } = repo()
     const made = createSandboxExecutionProvider({
@@ -748,6 +879,36 @@ describe('panes, survival and a Docker Sandboxes restart', () => {
     expect(restarted.state).toBe('ready')
     expect(lsRemote).toEqual(Array(3).fill(`sandbox-${sandboxName('session-1')}`))
     expect(slept).toHaveLength(2)
+  })
+
+  test('a guest that does not answer once is asked again; one without its folder failed', async () => {
+    let answer: (() => SbxResult) | undefined
+    const asked: string[] = []
+    const { made, base } = provider({
+      wrap: (run) => async (args, options) => {
+        const script = args.find((arg) =>
+          arg.startsWith('cd "$1" && git rev-parse --show-toplevel')
+        )
+        if (!script || !answer) return run(args, options)
+        asked.push(script)
+        return answer()
+      },
+    })
+    const context = await made.prepare(request(base))
+    answer = () => ({ exitCode: 125, stdout: '', stderr: 'the sandbox did not answer' })
+    expect((await made.resume(context)).state).toBe('unknown')
+    answer = () => {
+      throw new Error('sbx timed out')
+    }
+    expect((await made.resume(context)).state).toBe('unknown')
+    const run = (path: string) => () => {
+      const done = Bun.spawnSync(['sh', '-c', asked[0]!, 'sh', path])
+      return { exitCode: done.exitCode, stdout: done.stdout.toString(), stderr: '' }
+    }
+    answer = run(join(base, 'gone'))
+    expect((await made.resume(context)).state).toBe('failed')
+    answer = run(base)
+    expect((await made.resume(context)).state).toBe('ready')
   })
 
   test('a sandbox removed outside ADEA resumes as failed', async () => {
@@ -918,12 +1079,271 @@ describe('delete keeps every part of the work', () => {
     }
   })
 
+  test('work that is not UTF-8 is saved byte for byte, whatever way git shows diffs', async () => {
+    const { made, base, handoffDir } = provider({ realGuest: true })
+    const context = await made.prepare(request(base))
+    const latin1 = (text: string) => Buffer.from(text, 'latin1')
+    git(base, ['config', 'color.ui', 'always'])
+    writeFileSync(join(base, 'README'), latin1('caf\xe9 committed\n'))
+    git(base, ['commit', '-qam', 'latin1'])
+    writeFileSync(join(base, 'README'), latin1('caf\xe9 changed\n'))
+    await made.remove(context)
+    const saved = (file: string) => readFileSync(join(handoffDir, sandboxName('session-1'), file))
+    expect(saved('commits.patch').includes(latin1('\n+caf\xe9 committed\n'))).toBe(true)
+    // The saved diff applies to the commit it was taken from.
+    git(base, ['checkout', '-q', '--', 'README'])
+    const patch = join(handoffDir, sandboxName('session-1'), 'changes.diff')
+    expect(git(base, ['apply', patch]).code).toBe(0)
+    expect(readFileSync(join(base, 'README'))).toEqual(latin1('caf\xe9 changed\n'))
+  })
+
+  test('a change staged and then undone in the file does not hold the delete', async () => {
+    const { made, sbx, base, handoffDir } = provider({ realGuest: true })
+    const context = await made.prepare(request(base))
+    writeFileSync(join(base, 'README'), 'staged\n')
+    git(base, ['add', 'README'])
+    writeFileSync(join(base, 'README'), 'base\n')
+    await made.remove(context)
+    expect(sbx.sandboxes.size).toBe(0)
+    expect(
+      readFileSync(join(handoffDir, sandboxName('session-1'), 'changes.diff'), 'utf8')
+    ).toContain('+staged')
+  })
+
+  test('a version staged under a later change is saved beside it', async () => {
+    const { made, base, handoffDir } = provider({ realGuest: true })
+    const context = await made.prepare(request(base))
+    writeFileSync(join(base, 'README'), 'staged\n')
+    git(base, ['add', 'README'])
+    writeFileSync(join(base, 'README'), 'later\n')
+    await made.remove(context)
+    const saved = (file: string) =>
+      readFileSync(join(handoffDir, sandboxName('session-1'), file), 'utf8')
+    expect(saved('changes.diff')).toContain('+later')
+    expect(saved('staged.diff')).toContain('+staged')
+  })
+
+  test('a session on a new branch with no commit yet can be deleted, its files saved', async () => {
+    const { made, sbx, base, handoffDir } = provider({ realGuest: true })
+    const context = await made.prepare(request(base))
+    writeFileSync(join(base, 'README'), 'before\n')
+    git(base, ['commit', '-qam', 'before'])
+    git(base, ['checkout', '-q', '--orphan', 'pages'])
+    writeFileSync(join(base, 'index.html'), 'page\n')
+    git(base, ['add', 'index.html'])
+    // The commit on the branch it left is still counted, and saved.
+    expect(await made.workBeforeDelete(context)).toMatchObject({ uncommitted: 2, commits: 1 })
+    await made.remove(context)
+    const saved = join(handoffDir, sandboxName('session-1'))
+    expect(readFileSync(join(saved, 'changes.diff'), 'utf8')).toContain('+page')
+    expect(git(base, ['bundle', 'verify', '-q', join(saved, 'branches.bundle')]).code).toBe(0)
+    expect(sbx.sandboxes.size).toBe(0)
+  })
+
+  test('commits on other branches, stashes and merges are counted and saved', async () => {
+    const { made, base, handoffDir } = provider({ realGuest: true })
+    const context = await made.prepare(request(base))
+    const readme = (text: string) => writeFileSync(join(base, 'README'), text)
+    git(base, ['checkout', '-q', '-b', 'side'])
+    readme('side\n')
+    git(base, ['commit', '-qam', 'on side'])
+    git(base, ['checkout', '-q', 'main'])
+    for (const text of ['first stash\n', 'second stash\n']) {
+      readme(text)
+      git(base, ['stash', '-q'])
+    }
+    expect(await made.workBeforeDelete(context)).toMatchObject({ commits: 3, unpushed: true })
+    readme('main\n')
+    git(base, ['commit', '-qam', 'on main'])
+    git(base, ['merge', '-q', 'side'])
+    readme('resolved by hand\n')
+    git(base, ['commit', '-qam', 'merge side'])
+    const tip = git(base, ['rev-parse', 'HEAD']).stdout.trim()
+    await made.remove(context)
+    const bundle = join(handoffDir, sandboxName('session-1'), 'branches.bundle')
+    // Read back into a clone that has only what the session started from.
+    const clone = join(scratchDir('adea-sbx-bundle-'), 'clone')
+    git(base, ['clone', '-q', '--single-branch', '--branch', 'linked', base, clone])
+    expect(git(clone, ['fetch', '-q', bundle, 'refs/*:refs/saved/*']).code).toBe(0)
+    const show = (ref: string) => git(clone, ['show', `refs/saved/${ref}:README`]).stdout
+    expect(show('heads/side')).toBe('side\n')
+    expect(show('adea/stash/0')).toBe('second stash\n')
+    expect(show('adea/stash/1')).toBe('first stash\n')
+    expect(show('heads/main')).toBe('resolved by hand\n')
+    expect(git(clone, ['rev-parse', 'refs/saved/heads/main']).stdout.trim()).toBe(tip)
+    // The refs made for the bundle are gone again.
+    expect(git(base, ['for-each-ref', 'refs/adea']).stdout).toBe('')
+  })
+
+  test('work inside a submodule is saved with it', async () => {
+    const { made, base, handoffDir } = provider({ realGuest: true })
+    for (const name of ['lib', 'clean']) {
+      const source = join(base, '..', name)
+      git(base, ['init', '-q', source])
+      writeFileSync(join(source, 'a.txt'), 'a\n')
+      git(source, ['add', '.'])
+      git(source, ['commit', '-qm', 'a'])
+      git(base, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source, name])
+    }
+    git(base, ['commit', '-qm', 'submodules'])
+    const context = await made.prepare(request(base))
+    const lib = join(base, 'lib')
+    writeFileSync(join(lib, 'a.txt'), 'committed\n')
+    git(lib, ['commit', '-qam', 'in the submodule'])
+    // The project's own commit names it: nothing in the project reads as changed.
+    git(base, ['commit', '-qam', 'move lib'])
+    writeFileSync(join(lib, 'new.txt'), 'untracked\n')
+    await made.remove(context)
+    const out = scratchDir('adea-sbx-submodules-')
+    const archive = join(handoffDir, sandboxName('session-1'), 'submodules.tar')
+    expect(Bun.spawnSync(['tar', '-xf', archive, '-C', out]).exitCode).toBe(0)
+    expect(readFileSync(join(out, 'lib', 'new.txt'), 'utf8')).toBe('untracked\n')
+    expect(git(join(out, 'lib'), ['log', '-1', '--format=%s']).stdout.trim()).toBe(
+      'in the submodule'
+    )
+    expect(existsSync(join(out, 'clean'))).toBe(false)
+  })
+
+  test('a session with very many new files can be read and deleted', async () => {
+    // The real runner fails an answer longer than its cap (`createSbxRunner`).
+    const capped: (run: SbxRun) => SbxRun = (run) => async (args, options) => {
+      const result = await run(args, options)
+      return result.stdout.length > (options?.maxOutput ?? 4 * 1024 * 1024)
+        ? { exitCode: 125, stdout: '', stderr: 'sbx output was cut short' }
+        : result
+    }
+    const { made, sbx, base, handoffDir } = provider({ wrap: capped })
+    const context = await made.prepare(request(base))
+    const many = Array.from(
+      { length: 50_000 },
+      (_, at) => `node_modules/${'x'.repeat(80)}/${at}.js`
+    )
+    sbx.sandboxes.get(sandboxName('session-1'))!.untracked = many
+    expect((await made.workState(context))?.dirty).toBe(true)
+    await made.remove(context)
+    expect(existsSync(join(handoffDir, sandboxName('session-1'), 'untracked.tar'))).toBe(true)
+    expect(sbx.sandboxes.size).toBe(0)
+  })
+
+  test('a delete waits for the sandbox to stop, and for the read before it', async () => {
+    const stopping = Promise.withResolvers<void>()
+    const { made, sbx, base } = provider({
+      wrap: (run) => async (args, options) => {
+        if (args[0] === 'stop') await stopping.promise
+        return run(args, options)
+      },
+    })
+    const context = await made.prepare(request(base))
+    const archived = made.archive(context)
+    const work = made.workBeforeDelete(context)
+    const removed = made.remove(context)
+    stopping.resolve()
+    expect((await archived).state).toBe('archived')
+    expect((await work)?.dirty).toBe(false)
+    await removed
+    expect(sbx.sandboxes.size).toBe(0)
+    expect(made.storedContext('session-1')).toBeUndefined()
+  })
+
   test('a sandbox already gone has nothing left to export and is let go', async () => {
     const { made, sbx, base } = provider()
     const context = await made.prepare(request(base))
     sbx.sandboxes.clear()
     await made.remove(context)
     expect(made.storedContext('session-1')).toBeUndefined()
+  })
+
+  test('a list that cannot be read is not proof the sandbox is gone', async () => {
+    let notice = ''
+    const { made, sbx, base, store } = provider({
+      wrap: (run) => async (args, options) => {
+        const result = await run(args, options)
+        return args[0] === 'ls' ? { ...result, stdout: `${notice}${result.stdout}` } : result
+      },
+    })
+    const context = await made.prepare(request(base))
+    const box = sbx.sandboxes.get(sandboxName('session-1'))!
+    box.untracked = ['notes.md']
+    box.failing.add('status')
+    notice = 'A new version of sbx is available.\n'
+    expect((await made.resume(context)).state).toBe('unknown')
+    await expect(made.remove(context)).rejects.toMatchObject({ providerCode: 'export_failed' })
+    expect(sbx.sandboxes.size).toBe(1)
+    store.put({ ...store.get('session-1')!, state: 'creating' })
+    expect(await made.reconcile()).toEqual([])
+    expect(store.get('session-1')).toBeDefined()
+  })
+
+  test('an answer in another shape than a list is not proof either', async () => {
+    let answer: string | undefined
+    const { made, sbx, base } = provider({
+      wrap: (run) => async (args, options) =>
+        args[0] === 'ls' && answer !== undefined
+          ? { exitCode: 0, stdout: answer, stderr: '' }
+          : run(args, options),
+    })
+    const context = await made.prepare(request(base))
+    const box = sbx.sandboxes.get(sandboxName('session-1'))!
+    box.failing.add('status')
+    for (answer of ['{"error":"the daemon is starting"}', '{"sandboxes":"none"}', '"busy"']) {
+      expect((await made.resume(context)).state).toBe('unknown')
+      await expect(made.remove(context)).rejects.toMatchObject({ providerCode: 'export_failed' })
+    }
+    expect(sbx.sandboxes.size).toBe(1)
+    // An empty list, however it is written, is one.
+    for (answer of ['null', '{"sandboxes":null}', '[]', ''])
+      expect((await made.status(context)).state).toBe('missing')
+  })
+
+  test('a session whose project folder is gone from the computer can still be deleted', async () => {
+    let moved = false
+    const { made, sbx, base, handoffDir } = provider({
+      git: async () => {
+        if (moved) throw new Error('ENOENT: no such file or directory, posix_spawn')
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    })
+    const context = await made.prepare(request(base))
+    sbx.sandboxes.get(sandboxName('session-1'))!.dirty = true
+    moved = true
+    await made.remove(context)
+    expect(sbx.sandboxes.size).toBe(0)
+    expect(made.storedContext('session-1')).toBeUndefined()
+    expect(existsSync(join(handoffDir, sandboxName('session-1'), 'changes.diff'))).toBe(true)
+  })
+
+  test('a refused delete leaves an archived sandbox stopped, as it was', async () => {
+    const { made, sbx, base } = provider()
+    const archived = await made.archive(await made.prepare(request(base)))
+    const box = sbx.sandboxes.get(sandboxName('session-1'))!
+    box.dirty = true
+    box.failing.add('changes')
+    await expect(made.remove(archived)).rejects.toMatchObject({ providerCode: 'export_failed' })
+    expect(box.state).toBe('stopped')
+  })
+
+  test('an archived sandbox that could not be removed is stopped again', async () => {
+    const { made, sbx, base } = provider({
+      wrap: (run) => async (args, options) =>
+        args[0] === 'rm' ? { exitCode: 1, stdout: '', stderr: 'busy' } : run(args, options),
+    })
+    const archived = await made.archive(await made.prepare(request(base)))
+    await expect(made.remove(archived)).rejects.toMatchObject({ providerCode: 'sbx_failed' })
+    expect(sbx.sandboxes.get(sandboxName('session-1'))!.state).toBe('stopped')
+  })
+
+  test('a sandbox on a folder of this computer has no work a delete would take', async () => {
+    const { made, sbx, base } = provider()
+    const archived = await made.archive(await made.prepare(request(base, { source: 'folder' })))
+    const box = sbx.sandboxes.get(sandboxName('session-1'))!
+    box.dirty = true
+    box.untracked = ['notes.md']
+    expect(await made.workBeforeDelete(archived)).toMatchObject({
+      uncommitted: 0,
+      untracked: 0,
+      commits: 0,
+    })
+    expect(box.state).toBe('stopped')
   })
 
   test('the work before a delete is counted, and a stopped sandbox is stopped again', async () => {
@@ -961,6 +1381,10 @@ describe('delete keeps every part of the work', () => {
       commits: 2,
       untrackedPaths: ['b c'],
       files: ['a', 'b c', 'e'],
+    })
+    expect(parseWorkStatus('?? "caf\\303\\251 x.txt"\n@@\n0\n')).toMatchObject({
+      untrackedPaths: ['café x.txt'],
+      files: ['café x.txt'],
     })
     expect(parseWorkStatus('@@\n0\n')).toMatchObject({ dirty: false, unpushed: false })
     expect(parseWorkStatus('garbage')).toBeUndefined()
@@ -1079,6 +1503,12 @@ describe('sbx output and names', () => {
       'https://gitlab.com/adea/app.git'
     )
     expect(forgeCloneUrl('/srv/repo.git')).toBeUndefined()
+    expect(forgeCloneUrl('https://me@git.example:8443/team/app.git')).toBe(
+      'https://git.example:8443/team/app.git'
+    )
+    expect(forgeCloneUrl('ssh://git@git.example:7999/team/app.git')).toBe(
+      'https://git.example/team/app.git'
+    )
     expect(sandboxName('session-1')).toMatch(/^adea-[0-9a-f]{12}$/)
     expect(sandboxName('session-1')).toBe(sandboxName('session-1'))
   })
@@ -1104,6 +1534,48 @@ describe('sbx output and names', () => {
     const stored = make().storedContext('session-1')
     expect(stored).toMatchObject({ state: 'unknown', resource: context.resource })
     expect((await make().resume(stored as SessionExecutionContext)).state).toBe('ready')
+  })
+
+  test('a record this version cannot read is kept, and an unreadable file is set aside', () => {
+    const path = join(scratchDir('adea-sbx-store-'), 'sessions.json')
+    const record = (sessionId: string, source = 'clone') =>
+      ({
+        sessionId,
+        projectId,
+        name: `adea-${sessionId}`,
+        source,
+        basePath: '/base',
+        branch: 'b',
+        state: 'running',
+        archived: false,
+        panes: [],
+        ports: [],
+        generation: 1,
+        updatedAt: '',
+      }) as SandboxRecord
+    const saved = () => JSON.parse(readFileSync(path, 'utf8')).records as SandboxRecord[]
+    const newer = record('s-newer', 'a-source-of-a-newer-version')
+    writeFileSync(path, JSON.stringify({ version: 1, records: [newer, record('s-old')] }))
+    const store = fileSandboxStore(path)
+    expect(store.list().map((entry) => entry.sessionId)).toEqual(['s-old'])
+    store.put(record('s-new'))
+    store.delete('s-old')
+    expect(saved()).toEqual([record('s-new'), newer])
+
+    const broken = '{"version":1,"records":[{"sessionId":"s-1"'
+    writeFileSync(path, broken)
+    const after = fileSandboxStore(path)
+    expect(after.get('s-1')).toBeUndefined()
+    after.put(record('s-2'))
+    expect(saved()).toEqual([record('s-2')])
+    expect(readFileSync(`${path}.unreadable`, 'utf8')).toBe(broken)
+
+    // A file that cannot be opened (here a folder stands in its place) is never replaced.
+    rmSync(path)
+    mkdirSync(path)
+    const closed = fileSandboxStore(path)
+    expect(closed.list()).toEqual([])
+    expect(() => closed.put(record('s-3'))).toThrow()
   })
 })
 
@@ -1152,6 +1624,36 @@ describe('the sbx child environment', () => {
       expect(result.stdout).not.toContain('glpat-secret')
     }
   )
+})
+
+describe.skipIf(process.platform === 'win32')('the output of a real child', () => {
+  const facts: HostFacts = {
+    platform: 'linux',
+    arch: 'x64',
+    env: { PATH: process.env.PATH },
+    home: '/home/me',
+  }
+  function runner(script: string) {
+    const dir = scratchDir('adea-sbx-bin-')
+    writeFileSync(join(dir, 'sbx'), `#!/bin/sh\n${script}\n`)
+    chmodSync(join(dir, 'sbx'), 0o755)
+    return createSbxRunner({ ...facts, env: { PATH: `${dir}:${process.env.PATH}` } })
+  }
+
+  test('a character split over two reads stays whole, and latin1 keeps every byte', async () => {
+    // "é" is the bytes 303 251: its halves arrive in two chunks.
+    const run = runner("printf 'caf\\303'; sleep 0.2; printf '\\251\\351'")
+    expect((await run(['ls'])).stdout).toBe('café\ufffd')
+    expect(Buffer.from((await run(['ls'], { stdoutEncoding: 'latin1' })).stdout, 'latin1')).toEqual(
+      Buffer.from([0x63, 0x61, 0x66, 0xc3, 0xa9, 0xe9])
+    )
+  })
+
+  test('a child that ends without reading its input is a failed result, not a crash', async () => {
+    const run = runner('exec 0<&-\nexit 3')
+    for (let turn = 0; turn < 5; turn += 1)
+      expect((await run(['exec'], { stdin: 'x'.repeat(4_000_000) })).exitCode).toBe(3)
+  })
 })
 
 describe('device answers (sbx 0.55.0) and the Dev view seams', () => {
@@ -1323,7 +1825,6 @@ test("Codex's update check is turned off in the guest, above the kit's tables, o
   ).toContain(CODEX_NO_UPDATE_CHECK_LINE)
   const home = join(base, '..', 'codex-home')
   const bin = join(home, 'bin')
-  const { mkdirSync } = await import('node:fs')
   mkdirSync(join(home, '.codex'), { recursive: true })
   mkdirSync(bin)
   for (const tool of ['bash', 'cat', 'grep', 'mkdir', 'mv', 'touch']) {
@@ -1357,7 +1858,7 @@ test('the guest trusts its working folder for Claude Code and Codex, keeping oth
   expect(
     sbx.guestScripts.find((entry) => entry.script.includes('git fetch -q "$3"'))!.script
   ).toContain(GUEST_TRUST_LINES)
-  const { mkdirSync, realpathSync } = await import('node:fs')
+  const { realpathSync } = await import('node:fs')
   for (const interpreter of ['node', 'python3']) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-guest-trust-')))
     const home = join(root, 'home')

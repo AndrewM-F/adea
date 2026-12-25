@@ -269,7 +269,7 @@ export function executionCapabilities(
     mode,
     state: 'unsupported',
     reason: 'host_offline',
-    hint: 'This computer is offline.',
+    hint: 'That machine is offline.',
   })
   // With no provider registered, This computer has none yet; any other machine has none at all,
   // since the Sandbox provider only runs sandboxes on the computer it runs on (adea#347).
@@ -461,7 +461,7 @@ export const EXECUTION_MODE_LABELS: Readonly<Record<ExecutionMode, string>> = {
 }
 
 export const EXECUTION_MODE_DESCRIPTIONS: Readonly<Record<ExecutionMode, string>> = {
-  local: 'Works in the project folder. Best with GitButler.',
+  local: 'Works in the project folder.',
   worktree: 'Each session gets its own git worktree.',
   sandbox: 'Each session runs in an isolated sandbox.',
 }

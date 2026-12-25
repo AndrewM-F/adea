@@ -143,6 +143,7 @@ export function loadRemoteBriefing(): Promise<RemoteBriefingRead> {
   return whileSignedIn(async () => {
     const client = remoteClient()
     const workspaces = await openWorkspaces()
+    const failures: unknown[] = []
     const read = await Promise.all(
       workspaces.map(async (workspace): Promise<RemoteBriefing | 'locked' | undefined> => {
         const access = await connectRemoteWorkspace(workspace).catch(() => 'no_machine' as const)
@@ -170,6 +171,7 @@ export function loadRemoteBriefing(): Promise<RemoteBriefingRead> {
             : undefined
         } catch (error) {
           if (signedOut(error)) throw error
+          failures.push(error)
           return undefined
         }
       })
@@ -179,7 +181,10 @@ export function loadRemoteBriefing(): Promise<RemoteBriefingRead> {
       (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt)
     )[0]
     if (brief) return { state: 'brief', brief }
-    return { state: read.includes('locked') ? 'locked' : 'none' }
+    if (read.includes('locked')) return { state: 'locked' }
+    // "None yet" is only true when every conversation was read.
+    if (failures.length > 0) throw failures[0]
+    return { state: 'none' }
   })
 }
 
@@ -272,14 +277,20 @@ export function loadRemoteUsage(): Promise<RemoteUsage> {
   return whileSignedIn(async () => {
     const workspaces = await openWorkspaces()
     let locked = false
+    const failures: unknown[] = []
     const read = await Promise.all(
       workspaces.map(async (workspace): Promise<readonly MachineUsage[]> => {
         const access = await connectRemoteWorkspace(workspace).catch(() => 'no_machine' as const)
         if (access === 'needs_approval') locked = true
         if (access !== 'connected') return []
-        return usageReader(workspace.id)().catch(() => [])
+        return usageReader(workspace.id)().catch((error: unknown) => {
+          failures.push(error)
+          return []
+        })
       })
     )
-    return { machines: remoteUsageRows(read.flat(), Date.now()), locked }
+    const machines = remoteUsageRows(read.flat(), Date.now())
+    if (machines.length === 0 && !locked && failures.length > 0) throw failures[0]
+    return { machines, locked }
   })
 }

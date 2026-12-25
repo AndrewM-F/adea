@@ -44,4 +44,13 @@ describe('Design tools model', () => {
     expect(addServer(empty, { name: 'figma', url: 'https://x.test/mcp' }).ok).toBe(true)
     expect(removeServer(added.state, 'penpot').connections).toEqual([])
   })
+
+  test('a server added under an official name is listed, and the official switch leaves it alone', () => {
+    const added = addServer(empty, { name: 'Figma', url: 'http://127.0.0.1:3845/mcp' })
+    if (!added.ok) throw new Error('expected ok')
+    expect(customConnections(added.state)).toEqual(added.state.connections)
+    const official = officialConnection(added.state, 'figma')
+    expect(official.agents).toBe(false)
+    expect(() => setConnectionAgents(added.state, official, true)).toThrow('That name is taken.')
+  })
 })

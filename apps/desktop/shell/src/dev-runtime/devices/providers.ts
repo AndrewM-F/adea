@@ -210,7 +210,9 @@ export function createDeviceProviders(input: DeviceProvidersInput) {
         expected,
         typeof req.confirmationId === 'string' ? req.confirmationId : undefined
       )
-      if (shutdown === 'device') await engine.shutdown(updated)
+      // One that was closed since is no longer the device started here, even if it runs again.
+      if (shutdown === 'device' && updated.process && (await engine.probe(updated.process)))
+        await engine.shutdown(updated)
       return input.sessions.markStopped(updated.id)
     },
     'dev.device.attach': (command, identity) => {

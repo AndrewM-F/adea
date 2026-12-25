@@ -13,6 +13,7 @@ const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query
 const { ModelSetupLine, useModelSetup } = await import('../../src/model-setup')
 const { PI_HOST_START_FAILED, piHostStartFailureText } = await import('../../src/pi-host-status')
 const { until } = await import('./until')
+const { onSystem } = await import('./on-system')
 
 const disposers: (() => void)[] = []
 // The recorder is process-wide, including toasts from fixtures that only inspect the UI.
@@ -106,8 +107,10 @@ describe('Start Pi host', () => {
   })
 
   test('the toast names each refusal in words', () => {
-    expect(piHostStartFailureText(hostDown('credential_store_unavailable'))).toBe(
-      "Pi host can't open the Keychain. Unlock it, then start the host."
+    onSystem('MacIntel', () =>
+      expect(piHostStartFailureText(hostDown('credential_store_unavailable'))).toBe(
+        "Pi host can't open the Keychain. Unlock it, then start the host."
+      )
     )
     expect(piHostStartFailureText(hostDown())).toBe('It stopped before it was ready. Try again.')
     expect(piHostStartFailureText(new ApiClientError('Forbidden', 403, 'forbidden'))).toBe(

@@ -27,6 +27,7 @@ import { type JSX } from '@solidjs/web'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { projectRoleModel, projectSelectableModels } from './lead-model-state'
 import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
+import { errorFields } from './pi-host-status'
 import { chooseMachine, machineSelection } from './machine-selection'
 import type { RelayApprovalService } from './platform'
 import LeadModelPane from './lead-model-pane'
@@ -56,6 +57,17 @@ function hostChip(status: string | undefined): Readonly<{ label: string; tone: S
 }
 
 /**
+ * Why the switch can't be used here, or undefined for a read that only failed for now (offline, a
+ * restart): a browser and an app without a host have no switch, and only managers may see it.
+ */
+function hostSwitchBlock(error: unknown): string | undefined {
+  const { code, status } = errorFields(error)
+  if (status === 404 || code === 'pi_device_unavailable')
+    return 'Needs ADEA Desktop on this computer.'
+  return status === 403 ? 'Only a workspace manager can change this.' : undefined
+}
+
+/**
  * Settings › Machines › Octy, "Pi host": whether Octy's Pi host runs on this machine. Only the
  * desktop app hosts one, so a browser shows the row read-only.
  */
@@ -63,43 +75,67 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   const queryClient = useQueryClient()
   const keys = useProviderKeysQuery(props.client, () => props.workspaceId)
   const [state, setState] = createSignal<Readonly<{ status: string; enabled: boolean }>>()
-  const [unavailable, setUnavailable] = createSignal(false)
+  /** Why this row can't be used here, in words. */
+  const [blocked, setBlocked] = createSignal<string>()
+  const [misses, setMisses] = createSignal(0)
   const [busy, markBusy] = createSignal(false)
   const setBusy = keepFocusWhile(markBusy)
+  // Only the newest answer counts: a read that was under way when the switch moved says the old state.
+  let asked = 0
   const read = async (workspaceId: string) => {
+    const own = ++asked
+    const current = () => own === asked && workspaceId === props.workspaceId
     try {
       const next = await props.client.piHostSwitch(workspaceId)
-      if (workspaceId !== props.workspaceId) return
+      if (!current()) return
       setState(next)
-      setUnavailable(false)
-    } catch {
-      if (workspaceId === props.workspaceId) setUnavailable(true)
+      setBlocked(undefined)
+      setMisses(0)
+    } catch (error) {
+      if (!current()) return
+      const why = hostSwitchBlock(error)
+      if (why) setBlocked(why)
+      else setMisses((count) => count + 1)
     }
   }
   createEffect(
     () => props.workspaceId,
     (workspaceId) => {
       setState(undefined)
+      setBlocked(undefined)
+      setMisses(0)
       void read(workspaceId)
     }
   )
-  // A host on its way up is asked again shortly, so the chip settles on its own.
+  // The keys answer (or refuse) anew each time the host starts or stops, wherever that was asked:
+  // Start Pi host under Agent models, or another window. The chip follows it.
   createEffect(
-    () => state()?.status,
-    (status) => {
-      if (status !== 'host_starting' && status !== 'idle') return
-      const timer = setTimeout(() => void read(props.workspaceId), 1_500)
+    () => `${keys.dataUpdatedAt}:${keys.errorUpdatedAt}`,
+    (_, before) => {
+      if (before !== undefined && !busy()) void read(props.workspaceId)
+    }
+  )
+  // A host on its way up, or one that did not answer, is asked again shortly, so the chip settles
+  // on its own.
+  createEffect(
+    () => ({ status: state()?.status, missed: misses() > 0 }),
+    ({ status, missed }) => {
+      if (!missed && status !== 'host_starting' && status !== 'idle') return
+      const timer = setTimeout(() => void read(props.workspaceId), missed ? 5_000 : 1_500)
       return () => clearTimeout(timer)
     }
   )
   const toggle = async (enabled: boolean) => {
+    const workspaceId = props.workspaceId
+    asked += 1
     setBusy(true)
     try {
-      setState(await props.client.setPiHostEnabled(props.workspaceId, enabled))
+      const next = await props.client.setPiHostEnabled(workspaceId, enabled)
+      if (workspaceId === props.workspaceId) setState(next)
       // The keys and models live behind the host: read them again for its new state.
       await keys.refetch()
       void queryClient.invalidateQueries({
-        queryKey: modelConnectionsQueryKeys.all(props.workspaceId),
+        queryKey: modelConnectionsQueryKeys.all(workspaceId),
       })
     } catch {
       notify('error', 'Couldn’t change it. Try again.', { key: 'octy-pi-host' })
@@ -113,10 +149,10 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       <SettingsRow
         label="Run Octy on this computer"
         help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this computer while it is off."
-        description={unavailable() ? 'Needs ADEA Desktop on this computer.' : undefined}
+        description={blocked()}
       >
         <div class="flex items-center gap-2">
-          <Show when={!unavailable()}>
+          <Show when={!blocked()}>
             <StatusChip tone={chip().tone} label={chip().label} data-pi-host-status="" />
             <Switch
               checked={state()?.enabled ?? true}
@@ -195,23 +231,27 @@ export function OctyRunsOnSection(props: {
   const [thisDeviceId, setThisDeviceId] = createSignal<string>()
   const [busy, markBusy] = createSignal(false)
   const setBusy = keepFocusWhile(markBusy)
+  /** The choice or the machines could not be read, so nothing is named as Octy's machine. */
+  const [unread, setUnread] = createSignal(false)
   const request = <T,>(path: string, init: RequestInit) => props.client.relayJson<T>(path, init)
   createEffect(
     () => props.workspaceId,
     (workspaceId) => {
       setHost(undefined)
+      setUnread(false)
       void (async () => {
         const { readOctyHost } = await import('@adea-ai/api-client/relay-machines')
         const [read, nodes, device] = await Promise.all([
           readOctyHost(request, workspaceId).catch(() => undefined),
-          props.client.listRuntimeNodes(workspaceId).catch(() => ({ nodes: [] })),
+          props.client.listRuntimeNodes(workspaceId).catch(() => undefined),
           props.thisDevice?.(workspaceId).catch(() => null) ?? null,
         ])
         if (workspaceId !== props.workspaceId) return
+        setUnread(!read || !nodes)
         setHost(read?.host ?? null)
         setThisDeviceId(device?.deviceId)
         setMachines(
-          nodes.nodes.flatMap((node) =>
+          (nodes?.nodes ?? []).flatMap((node) =>
             node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId
               ? [{ deviceId: node.controlPlaneRuntimeNodeRefId, name: node.displayName }]
               : []
@@ -229,7 +269,7 @@ export function OctyRunsOnSection(props: {
     )
   const selected = () => {
     const current = host()
-    if (current === undefined) return undefined
+    if (current === undefined || unread()) return undefined
     const value = current ?? fallback()
     if (value === undefined) return undefined
     return (
@@ -245,17 +285,26 @@ export function OctyRunsOnSection(props: {
       return
     }
     // The machine that already answers by default stays the default: nothing to keep.
-    if (host() === null && option.value === fallback()) return
+    if (!unread() && host() === null && option.value === fallback()) return
     const next = option.value
-    if (next === host()) return
+    if (!unread() && next === host()) return
+    const workspaceId = props.workspaceId
     setBusy(true)
     try {
       const { writeOctyHost } = await import('@adea-ai/api-client/relay-machines')
-      const saved = await writeOctyHost(request, props.workspaceId, next)
+      const saved = await writeOctyHost(request, workspaceId, next)
+      chooseMachine(workspaceId, saved.host)
+      if (workspaceId !== props.workspaceId) return
       setHost(saved.host)
-      chooseMachine(props.workspaceId, saved.host)
-    } catch {
-      notify('error', 'Couldn’t change it. Only workspace admins can.', { key: 'octy-runs-on' })
+      setUnread(false)
+    } catch (error) {
+      notify(
+        'error',
+        errorFields(error).status === 403
+          ? 'Couldn’t change it. Only workspace admins can.'
+          : 'Couldn’t change it. Try again.',
+        { key: 'octy-runs-on' }
+      )
     } finally {
       setBusy(false)
     }
@@ -266,9 +315,10 @@ export function OctyRunsOnSection(props: {
         <div class="flex max-w-full min-w-0 items-center gap-2">
           <Select<HostChoice>
             options={options()}
-            value={selected()}
+            // Never undefined: the shared Select would then keep showing its last pick.
+            value={selected() ?? null}
             disabled={busy() || host() === undefined}
-            placeholder="Choose a machine"
+            placeholder={unread() ? 'Couldn’t load' : 'Choose a machine'}
             onChange={(option) => {
               if (option) void choose(option)
             }}
@@ -336,13 +386,18 @@ export function OctySpendCapRow(props: { client: AgentHqApiClient; workspaceId: 
   const change = async (next: string) => {
     if (!isOctySpendCap(next) || next === capUsd()) return
     const before = capUsd()
+    const workspaceId = props.workspaceId
+    // The answer belongs to the workspace it was asked for, not one opened meanwhile.
+    const show = (cap: string | undefined) => {
+      if (workspaceId === props.workspaceId) setCapUsd(cap)
+    }
     setCapUsd(next)
     setBusy(true)
     try {
-      const state = await props.client.setPiHostSpendCap(props.workspaceId, next)
-      setCapUsd(state.spendCapUsd ?? next)
+      const state = await props.client.setPiHostSpendCap(workspaceId, next)
+      show(state.spendCapUsd ?? next)
     } catch {
-      setCapUsd(before)
+      show(before)
       notify('error', 'Couldn’t change the spend cap. Try again.', { key: 'octy-spend-cap' })
     } finally {
       setBusy(false)

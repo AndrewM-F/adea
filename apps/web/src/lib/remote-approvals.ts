@@ -54,9 +54,10 @@ const LIVE_TURN_STATES: ReadonlySet<ApiLeadTurnStatus['state']> = new Set([
   'awaiting_input',
 ])
 
-/** How many recent turns per conversation, and event pages per turn, one read looks at. */
+/** How many recent turns per conversation one read looks at. */
 const TURNS_PER_CHANNEL = 5
-const MAX_EVENT_PAGES = 20
+/** A turn waits on its newest events, so all of them are read; this only bounds a broken answer. */
+const MAX_EVENT_PAGES = 200
 
 type TurnEvents = Readonly<{
   workspace: Readonly<{ id: string; name: string }>
@@ -122,11 +123,21 @@ async function readTurnEvents(
   return events
 }
 
+const refused = (error: unknown, ...statuses: readonly number[]) =>
+  error instanceof ApiClientError && statuses.includes(error.status)
+
+type WorkspaceTurns = Readonly<{
+  turns: readonly TurnEvents[]
+  /** Why a list of what runs could not be read: something may wait that is not in `turns`. */
+  failure?: unknown
+}>
+
 /** A workspace's live turns with their events, read from its machine. */
 export async function workspaceTurns(
   workspace: Readonly<{ id: string; name: string }>,
   client = remoteClient()
-): Promise<TurnEvents[]> {
+): Promise<WorkspaceTurns> {
+  let failure: unknown
   const channels = (await client.listChannels(workspace.id)).filter(
     (channel) => channel.lifecycleState === 'active'
   )
@@ -134,7 +145,11 @@ export async function workspaceTurns(
     channels.map(async (channel) => {
       const { leadTurns } = await client
         .getChannelLeadTurns(workspace.id, channel.id, { limit: TURNS_PER_CHANNEL })
-        .catch(() => ({ leadTurns: [] as readonly ApiLeadTurnStatus[] }))
+        .catch((error: unknown) => {
+          // A conversation deleted meanwhile has nothing waiting.
+          if (!refused(error, 403, 404)) failure = error
+          return { leadTurns: [] as readonly ApiLeadTurnStatus[] }
+        })
       const live = leadTurns.filter(
         (turn): turn is ApiLeadTurnStatus & { dispatchId: string } =>
           LIVE_TURN_STATES.has(turn.state) && typeof turn.dispatchId === 'string'
@@ -169,9 +184,10 @@ export async function workspaceTurns(
     })
   )
   const turns = perChannel.flat()
-  if (!turns.some((turn) => pendingLeadApprovals(turn.events).some(approvalMachineId))) return turns
+  if (!turns.some((turn) => pendingLeadApprovals(turn.events).some(approvalMachineId)))
+    return { turns, failure }
   const machineNames = await readMachineNames(client, workspace.id)
-  return turns.map((turn) => ({ ...turn, machineNames }))
+  return { turns: turns.map((turn) => ({ ...turn, machineNames })), failure }
 }
 
 /** Approvals are only ever shown as they are now, so without the server there are none to show. */
@@ -190,25 +206,35 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
         const access = await connectRemoteWorkspace(workspace).catch(
           (): RemoteWorkspaceAccess => 'no_machine'
         )
-        const turns = access === 'connected' ? await workspaceTurns(workspace) : []
+        const { turns, failure }: WorkspaceTurns =
+          access === 'connected'
+            ? await workspaceTurns(workspace).catch((error: unknown) => ({
+                turns: [],
+                ...(refused(error, 403, 404) ? {} : { failure: error }),
+              }))
+            : { turns: [] }
         const status: RemoteWorkspaceStatus = {
           workspaceId: workspace.id,
           workspaceName: workspace.name,
           isPersonal: workspace.isPersonal === true,
           access,
         }
-        return { status, turns }
+        return { status, turns, failure }
       })
     )
     // The lists above may have come from what is kept here; an approval must not.
     if (offlineNow()) throw new RemoteOfflineError('Offline')
+    const approvals = remoteApprovals(read.flatMap((entry) => entry.turns))
+    // What was found still shows; finding nothing says "nothing waits" only when all of it was read.
+    const failures = read.flatMap((entry) => entry.failure ?? [])
+    const failure = failures.find((error) => refused(error, 401)) ?? failures[0]
+    if (failure && (approvals.length === 0 || refused(failure, 401))) throw failure
     return {
-      approvals: remoteApprovals(read.flatMap((entry) => entry.turns)),
+      approvals,
       workspaces: sortWorkspaceStatuses(read.map((entry) => entry.status)),
     }
   } catch (error) {
-    if (error instanceof ApiClientError && error.status === 401)
-      throw new RemoteSignedOutError('Signed out')
+    if (refused(error, 401)) throw new RemoteSignedOutError('Signed out')
     throw error
   }
 }

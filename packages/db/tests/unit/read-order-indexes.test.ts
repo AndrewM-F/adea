@@ -24,7 +24,8 @@ test('the artifact page asks for exactly the order of its index', async () => {
   const statements: string[] = []
   const database = drizzle(async (text) => {
     statements.push(text)
-    return { rows: statements.length === 1 ? [['membership']] : [[null, null, 'owner']] }
+    // The reader's projects and role first, then the group conversations they were admitted to.
+    return { rows: statements.length === 1 ? [[null, null, 'owner']] : [] }
   })
   const before = encodeArtifactCursor({
     createdAt: '2026-12-22T16:00:00.000001Z',

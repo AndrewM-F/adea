@@ -81,7 +81,9 @@ export type PromptLinkReviewProps = Readonly<{
 
 export function PromptLinkReview(props: PromptLinkReviewProps) {
   return (
+    // Keyed: a second link opened over this one starts its own review, with its own project.
     <Show
+      keyed
       when={props.result.ok ? props.result.link : undefined}
       fallback={
         <ModalDialog open title="This link can’t be opened" onClose={() => props.onClose()}>
@@ -98,7 +100,7 @@ export function PromptLinkReview(props: PromptLinkReviewProps) {
         </ModalDialog>
       }
     >
-      {(link) => <Review {...props} link={link()} />}
+      {(link) => <Review {...props} link={link} />}
     </Show>
   )
 }

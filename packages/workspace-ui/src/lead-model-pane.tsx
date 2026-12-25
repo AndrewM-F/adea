@@ -36,7 +36,7 @@ import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
 import { focusWithAttention } from './focus-attention'
 import { ProviderMark } from './provider-mark'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
-import { useModelSetup } from './model-setup'
+import { openSettingsSection, useModelSetup } from './model-setup'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
 
 const roles: readonly { role: ApiModelRole; label: string; verb: string }[] = [
@@ -383,7 +383,8 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return {
         tone: 'warn',
         text: blocked.text,
-        ...(blocked.action
+        // This page holds the switch already, so an "Open Octy" here would do nothing.
+        ...(blocked.action && blocked.action.kind !== 'open_octy'
           ? {
               action: {
                 label: blocked.action.label,
@@ -420,7 +421,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return {
         tone: 'info',
         text: pending.text,
-        action: { label: 'Review', onClick: () => reviewProviderKey(pending.credentialId) },
+        action: { label: 'Review', onClick: () => reviewProviderKey(pending) },
       }
     if (pending)
       return { tone: 'info', text: pending.text, action: { label: 'Refresh', onClick: refresh } }
@@ -499,14 +500,18 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
 }
 
 /**
- * Brings the key's row in the Providers pane (above this one in Connections) into view and focuses
- * its Set up models, where the person reviews and finishes the setup.
+ * Leads to the key's Set up models: its row when it is on screen, else the Settings page that lists
+ * the key (a key of this computer under Machines › Providers, a workspace's own under Overrides).
  */
-function reviewProviderKey(credentialId: string) {
+function reviewProviderKey(key: Readonly<{ credentialId: string; inherited?: boolean }>) {
   const target = [...document.querySelectorAll<HTMLElement>('[data-provider-setup]')].find(
-    (element) => element.dataset.providerSetup === credentialId
+    (element) => element.dataset.providerSetup === key.credentialId
   )
-  target?.scrollIntoView({ block: 'center' })
+  if (!target) {
+    openSettingsSection(key.inherited ? 'machine-providers' : 'workspace-overrides')
+    return
+  }
+  target.scrollIntoView({ block: 'center' })
   focusWithAttention(target)
 }
 
@@ -557,7 +562,8 @@ function ModelDefaultRow(props: {
       </Show>
       <Select<ModelOption>
         options={[...props.options]}
-        value={props.selected}
+        // Never undefined: the shared Select would then keep showing a pick that did not save.
+        value={props.selected ?? null}
         // A refreshed option list re-reports the current selection; only a real
         // change to an offered model is a save.
         onChange={(option) => {

@@ -207,6 +207,10 @@ export function leadTurnHostUnanswered(error: unknown): boolean {
   return code !== undefined && HOST_UNANSWERED.has(code)
 }
 
+/** The machine gave no answer: as above, or a payer read, which says so as its readiness. */
+const machineUnanswered = (error: unknown) =>
+  leadTurnHostUnanswered(error) || leadRefusalCode(error) === 'READINESS_UNAVAILABLE'
+
 /** A turn nothing has prepared or started yet. */
 const unprepared = (turn: ApiLeadTurnStatus) => turn.state === 'blocked' && !turn.dispatchId
 
@@ -509,6 +513,9 @@ const queueCode = (machineQueue: ApiLeadTurnMachineQueue) =>
 /** What a turn whose status could not be read says. */
 export const LEAD_TURN_READ_FAILED_COPY = 'Status unavailable. Draft kept.'
 
+/** The waits before a start asks for its payer again, after a read that failed at once. */
+export const LEAD_TURN_START_WAITS_MS: readonly number[] = [1_000, 2_000]
+
 /** Failed re-reads in a row before a turn already on show says its status is unavailable. */
 const READ_FAILURES_SHOWN = 2
 
@@ -520,6 +527,8 @@ export function createLeadTurnViewController(options: {
   now?: () => number
   /** Overrides {@link LEAD_TURN_READ_TIMEOUT_MS} and {@link LEAD_TURN_PREPARE_TIMEOUT_MS}, for tests. */
   deadlines?: Readonly<{ readMs?: number; prepareMs?: number }>
+  /** Overrides {@link LEAD_TURN_START_WAITS_MS}, for tests. */
+  startWaitsMs?: readonly number[]
   /** Where this window would send a prepare (route, machine), logged beside each prepare. */
   describe?: () => Readonly<Record<string, unknown>>
 }) {
@@ -885,6 +894,26 @@ export function createLeadTurnViewController(options: {
     return true
   }
 
+  /**
+   * The payer read a start begins with. It changes nothing, so while the machine reconnects it is
+   * asked again instead of dropping the start the person asked for.
+   */
+  async function startFunding(
+    scope: ReturnType<typeof capture>,
+    binding: NonNullable<ReturnType<typeof leadFundingBinding>>
+  ) {
+    for (const waitMs of options.startWaitsMs ?? LEAD_TURN_START_WAITS_MS) {
+      try {
+        return await read(() => options.port.funding(scope, binding))
+      } catch (error) {
+        if (!current(scope) || !machineUnanswered(error)) throw error
+        await new Promise<void>((resolve) => setTimeout(resolve, waitMs))
+        if (!current(scope)) throw error
+      }
+    }
+    return read(() => options.port.funding(scope, binding))
+  }
+
   async function start(confirmedFunding: ApiModelFundingView) {
     const turn = view.turn
     const binding = leadFundingBinding(turn)
@@ -918,7 +947,7 @@ export function createLeadTurnViewController(options: {
     try {
       // Re-read the exact recorded payer before explicit start. Changed payer,
       // authorization, model, revision or expiry requires a new disclosure.
-      const result = await read(() => options.port.funding(scope, binding))
+      const result = await startFunding(scope, binding)
       if (!current(scope)) return ended('START_SUPERSEDED')
       if (!leadPreparationCurrent(turn, now())) {
         ended('START_PREPARATION_EXPIRED')

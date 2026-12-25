@@ -299,8 +299,11 @@ export function MachinesPane(props: {
   onOpenAdd?: () => void
   /** Adds several hosts in turn (Add all). */
   onAddAll?: (drafts: readonly MachineDraft[]) => void
-  /** Sets a machine's nickname or kind. */
-  onDescribe?: (ref: MachineRef, patch: { nickname?: string; kind?: MachineKind }) => void
+  /** Sets a machine's nickname or kind, on every way into it that keeps its own. */
+  onDescribe?: (
+    refs: readonly MachineRef[],
+    patch: { nickname?: string; kind?: MachineKind }
+  ) => void
   gitStatus: (rootId: string) => MachineGitStatus | string | undefined
   onStartAdd: (draft: MachineDraft) => void
   onApproveHostKey: (draft: MachineDraft, offer: HostKeyOffer) => void
@@ -413,11 +416,13 @@ export function MachinesPane(props: {
   const progress = () => (
     <>
       <Show when={props.onAnswerPrompt}>
-        <For each={props.prompts ?? []}>
+        {/* Keyed: the questions are read every second, and a form drawn again each time emptied the
+            password as it was typed. */}
+        <For each={props.prompts ?? []} keyed={(prompt) => prompt.id}>
           {(prompt) => (
             <AskpassForm
-              prompt={prompt}
-              onAnswer={(secret) => props.onAnswerPrompt?.(prompt.id, secret)}
+              prompt={prompt()}
+              onAnswer={(secret) => props.onAnswerPrompt?.(prompt().id, secret)}
             />
           )}
         </For>
@@ -500,17 +505,17 @@ export function MachinesPane(props: {
   )
 
   /** Edit beside a machine's other actions, and the form it opens in place of them. */
-  const editButton = (key: string, label: string) => (
+  const editButton = (key: () => string, label: () => string) => (
     <Show when={props.onDescribe}>
       <Button
         type="button"
         variant="outline"
         size="sm"
         disabled={props.busy}
-        aria-label={`Edit ${label}`}
-        aria-expanded={editing() === key ? 'true' : 'false'}
-        data-machine-edit={key}
-        onClick={() => setEditing(editing() === key ? undefined : key)}
+        aria-label={`Edit ${label()}`}
+        aria-expanded={editing() === key() ? 'true' : 'false'}
+        data-machine-edit={key()}
+        onClick={() => setEditing(editing() === key() ? undefined : key())}
       >
         Edit
       </Button>
@@ -523,22 +528,23 @@ export function MachinesPane(props: {
       document.querySelector<HTMLElement>(`[data-machine-edit="${CSS.escape(key)}"]`)
     )
   }
+  // Accessors: a value read while the form is drawn would draw it again, empty, on the next read.
   const describeForm = (
-    key: string,
-    label: string,
-    ref: MachineRef,
-    current: MachineDescription
+    key: () => string,
+    label: () => string,
+    refs: () => readonly MachineRef[],
+    current: () => MachineDescription
   ) => (
-    <Show when={editing() === key}>
+    <Show when={editing() === key()}>
       <DescribeForm
-        label={label}
-        description={current}
+        label={label()}
+        description={current()}
         busy={props.busy}
         onSave={(patch) => {
-          props.onDescribe?.(ref, patch)
-          stopEditing(key)
+          props.onDescribe?.(refs(), patch)
+          stopEditing(key())
         }}
-        onCancel={() => stopEditing(key)}
+        onCancel={() => stopEditing(key())}
       />
     </Show>
   )
@@ -551,10 +557,10 @@ export function MachinesPane(props: {
     )
   }
   /** The folders a person allowed on an SSH machine, and Allow a folder. */
-  const folders = (machine: Machine) => (
+  const folders = (machine: () => Machine) => (
     <>
-      <ul aria-label={`Approved folders on ${machine.name}`}>
-        <For each={rootsOf(machine.name)}>
+      <ul aria-label={`Approved folders on ${machine().name}`}>
+        <For each={rootsOf(machine().name)}>
           {(root) => (
             <li class="text-xs">
               <ListRowControl
@@ -591,30 +597,30 @@ export function MachinesPane(props: {
         </For>
       </ul>
       <Show
-        when={rootFor() === machine.name}
+        when={rootFor() === machine().name}
         fallback={
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={props.busy || machine.state !== 'connected'}
-            aria-label={`Allow a folder on ${machine.name}`}
-            data-allow-folder={machine.name}
-            onClick={() => setRootFor(machine.name)}
+            disabled={props.busy || machine().state !== 'connected'}
+            aria-label={`Allow a folder on ${machine().name}`}
+            data-allow-folder={machine().name}
+            onClick={() => setRootFor(machine().name)}
           >
             Allow a folder
           </Button>
         }
       >
         <form
-          aria-label={`Allow a folder on ${machine.name}`}
+          aria-label={`Allow a folder on ${machine().name}`}
           class="flex flex-wrap gap-2 text-xs"
           onSubmit={(event) => {
             event.preventDefault()
             const path = String(new FormData(event.currentTarget).get('path') ?? '').trim()
             if (path) {
-              props.onAddRoot(machine.name, path)
-              stopAllowing(machine.name)
+              props.onAddRoot(machine().name, path)
+              stopAllowing(machine().name)
             }
           }}
         >
@@ -623,7 +629,7 @@ export function MachinesPane(props: {
               ref={(element) => focusWhenDrawn(() => element)}
               name="path"
               required
-              aria-label={`Folder on ${machine.name}`}
+              aria-label={`Folder on ${machine().name}`}
               placeholder="/home/you/project"
             />
           </span>
@@ -634,7 +640,7 @@ export function MachinesPane(props: {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => stopAllowing(machine.name)}
+            onClick={() => stopAllowing(machine().name)}
           >
             Cancel
           </Button>
@@ -666,32 +672,30 @@ export function MachinesPane(props: {
       onRemove={removeRoute}
       {...(props.onPairNearby ? { onPairNearby: () => openAdd('nearby') } : {})}
       actions={(entry) => {
-        const ssh = sshOf(entry)
-        const direct = directOf(entry)
+        const ssh = () => sshOf(entry())
+        const direct = () => directOf(entry())
         return (
           <>
-            <Show when={ssh && props.adeaSetup && props.adeaService ? ssh : undefined}>
+            <Show when={props.adeaSetup && props.adeaService ? ssh() : undefined}>
               {(machine) => (
                 <SshAdeaMenu
                   machine={machine().name}
-                  title={entry.title}
-                  connected={hasAdea(entry)}
+                  title={entry().title}
+                  connected={hasAdea(entry())}
                   disabled={props.busy}
-                  onSetUp={() => setSetUpFor({ machine: machine().name, title: entry.title })}
+                  onSetUp={() => setSetUpFor({ machine: machine().name, title: entry().title })}
                   service={props.adeaService!}
                 />
               )}
             </Show>
-            <Show
-              when={direct && props.onUseDirect && direct.state !== 'revoked' ? direct : undefined}
-            >
+            <Show when={props.onUseDirect && direct()?.state !== 'revoked' ? direct() : undefined}>
               {(machine) => (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={props.busy}
-                  aria-label={`${machine().runsAgents ? 'Run locally' : 'Run agents here'}: ${entry.title}`}
+                  aria-label={`${machine().runsAgents ? 'Run locally' : 'Run agents here'}: ${entry().title}`}
                   onClick={() =>
                     props.onUseDirect?.(machine().runsAgents ? undefined : machine().id)
                   }
@@ -700,38 +704,57 @@ export function MachinesPane(props: {
                 </Button>
               )}
             </Show>
-            <Show when={ssh}>{(machine) => editButton(`ssh:${machine().name}`, entry.title)}</Show>
-            <Show when={!ssh && direct}>
-              {(machine) => editButton(`direct:${machine().id}`, entry.title)}
+            <Show when={ssh()}>
+              {(machine) =>
+                editButton(
+                  () => `ssh:${machine().name}`,
+                  () => entry().title
+                )
+              }
+            </Show>
+            <Show when={!ssh() && direct()}>
+              {(machine) =>
+                editButton(
+                  () => `direct:${machine().id}`,
+                  () => entry().title
+                )
+              }
             </Show>
           </>
         )
       }}
       details={(entry) => {
-        const ssh = sshOf(entry)
-        const direct = directOf(entry)
+        const ssh = () => sshOf(entry())
+        const direct = () => directOf(entry())
         return (
           <>
-            <Show when={ssh}>
+            <Show when={ssh()}>
               {(machine) => (
                 <>
                   {describeForm(
-                    `ssh:${machine().name}`,
-                    entry.title,
-                    { name: machine().name },
-                    machine()
+                    () => `ssh:${machine().name}`,
+                    () => entry().title,
+                    () => {
+                      // Set up over SSH, it is also paired: the row shows the pairing's name.
+                      const paired = direct()
+                      return [
+                        { name: machine().name },
+                        ...(paired ? [{ directId: paired.id }] : []),
+                      ]
+                    },
+                    () => ({ nickname: entry().title, kind: entry().kind })
                   )}
-                  <div class="dev-machines-folders">{folders(machine())}</div>
+                  <div class="dev-machines-folders">{folders(machine)}</div>
                 </>
               )}
             </Show>
-            <Show when={!ssh && direct}>
+            <Show when={!ssh() && direct()}>
               {(machine) =>
                 describeForm(
-                  `direct:${machine().id}`,
-                  entry.title,
-                  { directId: machine().id },
-                  machine()
+                  () => `direct:${machine().id}`,
+                  () => entry().title,
+                  () => [{ directId: machine().id }],
+                  machine
                 )
               }
             </Show>
@@ -805,38 +828,41 @@ export function MachinesPane(props: {
         </Show>
         <Show when={props.machines.length > 0}>
           <ul>
-            <For each={props.machines}>
+            <For each={props.machines} keyed={(machine) => machine.name}>
               {(machine) => (
                 <li>
                   <ListRowControl
                     as="div"
-                    leading={<KindIcon kind={machine.kind} />}
-                    description={machine.why ?? machine.hostname}
+                    leading={<KindIcon kind={machine().kind} />}
+                    description={machine().why ?? machine().hostname}
                     trailing={
                       <span class="flex flex-wrap items-center justify-end gap-1">
-                        <Show when={machine.temporary}>
+                        <Show when={machine().temporary}>
                           <Badge variant="outline">temporary</Badge>
                         </Show>
-                        <Show when={machine.state !== 'connected'}>
+                        <Show when={machine().state !== 'connected'}>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             disabled={props.busy}
-                            aria-label={`Reconnect ${machine.nickname ?? machine.name}`}
-                            onClick={() => props.onReconnect(machine.name)}
+                            aria-label={`Reconnect ${machine().nickname ?? machine().name}`}
+                            onClick={() => props.onReconnect(machine().name)}
                           >
                             Reconnect
                           </Button>
                         </Show>
-                        {editButton(`ssh:${machine.name}`, machine.nickname ?? machine.name)}
+                        {editButton(
+                          () => `ssh:${machine().name}`,
+                          () => machine().nickname ?? machine().name
+                        )}
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
-                          aria-label={`Remove ${machine.nickname ?? machine.name}`}
-                          onClick={() => props.onRemove(machine.name)}
+                          aria-label={`Remove ${machine().nickname ?? machine().name}`}
+                          onClick={() => props.onRemove(machine().name)}
                         >
                           Remove
                         </Button>
@@ -844,19 +870,22 @@ export function MachinesPane(props: {
                     }
                   >
                     <span class="flex min-w-0 flex-wrap items-center gap-x-2">
-                      <span class="max-w-full truncate" title={machine.nickname ?? machine.name}>
-                        {machine.nickname ?? machine.name}
+                      <span
+                        class="max-w-full truncate"
+                        title={machine().nickname ?? machine().name}
+                      >
+                        {machine().nickname ?? machine().name}
                       </span>
                       <StatusChip
-                        label={STATE_LABEL[machine.state]}
-                        tone={STATE_TONE[machine.state]}
+                        label={STATE_LABEL[machine().state]}
+                        tone={STATE_TONE[machine().state]}
                       />
                     </span>
                   </ListRowControl>
                   {describeForm(
-                    `ssh:${machine.name}`,
-                    machine.nickname ?? machine.name,
-                    { name: machine.name },
+                    () => `ssh:${machine().name}`,
+                    () => machine().nickname ?? machine().name,
+                    () => [{ name: machine().name }],
                     machine
                   )}
                   {folders(machine)}
@@ -867,49 +896,52 @@ export function MachinesPane(props: {
         </Show>
         <Show when={(props.direct ?? []).length > 0}>
           <ul aria-label="Paired directly">
-            <For each={props.direct}>
+            <For each={props.direct ?? []} keyed={(machine) => machine.id}>
               {(machine) => (
                 <li>
                   <ListRowControl
                     as="div"
                     leading={<Link aria-label="Paired directly" />}
-                    description={machine.addresses[0]}
+                    description={machine().addresses[0]}
                     trailing={
                       <span class="flex flex-wrap items-center justify-end gap-1">
-                        <Show when={props.onUseDirect && machine.state !== 'revoked'}>
+                        <Show when={props.onUseDirect && machine().state !== 'revoked'}>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             disabled={props.busy}
-                            aria-label={`${machine.runsAgents ? 'Run locally' : 'Run agents here'}: ${machine.nickname ?? machine.name}`}
+                            aria-label={`${machine().runsAgents ? 'Run locally' : 'Run agents here'}: ${machine().nickname ?? machine().name}`}
                             onClick={() =>
-                              props.onUseDirect?.(machine.runsAgents ? undefined : machine.id)
+                              props.onUseDirect?.(machine().runsAgents ? undefined : machine().id)
                             }
                           >
-                            {machine.runsAgents ? 'Run locally' : 'Run agents here'}
+                            {machine().runsAgents ? 'Run locally' : 'Run agents here'}
                           </Button>
                         </Show>
-                        <Show when={machine.state !== 'revoked'}>
+                        <Show when={machine().state !== 'revoked'}>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             disabled={props.busy}
-                            aria-label={`Check ${machine.nickname ?? machine.name}`}
-                            onClick={() => props.onCheckDirect?.(machine.id)}
+                            aria-label={`Check ${machine().nickname ?? machine().name}`}
+                            onClick={() => props.onCheckDirect?.(machine().id)}
                           >
                             Check
                           </Button>
                         </Show>
-                        {editButton(`direct:${machine.id}`, machine.nickname ?? machine.name)}
+                        {editButton(
+                          () => `direct:${machine().id}`,
+                          () => machine().nickname ?? machine().name
+                        )}
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           disabled={props.busy}
-                          aria-label={`Remove ${machine.nickname ?? machine.name}`}
-                          onClick={() => props.onRemoveDirect?.(machine.id)}
+                          aria-label={`Remove ${machine().nickname ?? machine().name}`}
+                          onClick={() => props.onRemoveDirect?.(machine().id)}
                         >
                           Remove
                         </Button>
@@ -917,22 +949,25 @@ export function MachinesPane(props: {
                     }
                   >
                     <span class="flex min-w-0 flex-wrap items-center gap-x-2">
-                      <span class="max-w-full truncate" title={machine.nickname ?? machine.name}>
-                        {machine.nickname ?? machine.name}
+                      <span
+                        class="max-w-full truncate"
+                        title={machine().nickname ?? machine().name}
+                      >
+                        {machine().nickname ?? machine().name}
                       </span>
                       <StatusChip
-                        label={DIRECT_LABEL[machine.state]}
-                        tone={DIRECT_TONE[machine.state]}
+                        label={DIRECT_LABEL[machine().state]}
+                        tone={DIRECT_TONE[machine().state]}
                       />
-                      <Show when={machine.runsAgents && machine.state !== 'revoked'}>
+                      <Show when={machine().runsAgents && machine().state !== 'revoked'}>
                         <StatusChip label="Runs agents" tone="info" />
                       </Show>
                     </span>
                   </ListRowControl>
                   {describeForm(
-                    `direct:${machine.id}`,
-                    machine.nickname ?? machine.name,
-                    { directId: machine.id },
+                    () => `direct:${machine().id}`,
+                    () => machine().nickname ?? machine().name,
+                    () => [{ directId: machine().id }],
                     machine
                   )}
                 </li>

@@ -52,6 +52,33 @@ function placeField(root: HTMLElement, field: HTMLElement, searching: boolean) {
   panels.style.setProperty('grid-row', rail ? '1 / span 2' : '3')
 }
 
+/**
+ * Keeps the section list on the open page. The framework scrolls to the selected section before the
+ * field takes its height off the list, so the first placement scrolls again. Later, a page opened by
+ * a link or a button leaves focus on the old section (or on nothing, when the button went with its
+ * page): it moves to the open one, and stays put anywhere else.
+ */
+function followSelected(nav: HTMLElement, previous: HTMLElement | undefined) {
+  const selected = nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+  if (!selected || selected === previous) return previous
+  if (!previous) {
+    const list = nav.getBoundingClientRect()
+    const row = selected.getBoundingClientRect()
+    if (row.bottom > list.bottom) nav.scrollTop += row.bottom - list.bottom
+    else if (row.top < list.top) nav.scrollTop -= list.top - row.top
+    return selected
+  }
+  const focused = document.activeElement
+  if (
+    !focused ||
+    focused === document.body ||
+    focused === nav.closest('[role="dialog"]') ||
+    (focused !== selected && nav.contains(focused))
+  )
+    selected.focus()
+  return selected
+}
+
 export function SettingsSearchField(props: {
   /** Opens the entry's section; the row is flashed here once it is on the page. */
   onPick(entry: SettingsSearchEntry): void
@@ -76,7 +103,7 @@ export function SettingsSearchField(props: {
     // list (shown again) and, for a row, on to the row's control once the section is on the page.
     focusAfterChange(() => {
       focusSettingsSection(entry.section)
-      if (entry.flash) highlightSetting(entry.label, { focus: true })
+      if (entry.flash) highlightSetting(entry.label, entry.section, { focus: true })
       return undefined
     })
   }
@@ -159,6 +186,7 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
   const [searching, setSearching] = createSignal(false)
   let root: HTMLElement | undefined
   let field: HTMLDivElement | undefined
+  let selected: HTMLElement | undefined
   const place = () => {
     if (root && field) placeField(root, field, searching())
   }
@@ -166,16 +194,18 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
     const nav = document.querySelector<HTMLElement>(
       '[role="dialog"] [data-slot="settings-navigation"]'
     )
-    const parent = nav?.parentElement ?? undefined
-    if (!parent) return
+    const parent = nav?.parentElement
+    if (!nav || !parent) return
     if (parent !== root || field?.parentElement !== parent) {
       root = parent
       field ??= document.createElement('div')
       field.dataset.slot = 'settings-search'
       parent.prepend(field)
       setHost(field)
+      selected = undefined
     }
     place()
+    selected = followSelected(nav, selected)
   }
   onSettled(() => {
     // The dialog's content loads on demand and its layout follows the window width. The page makes

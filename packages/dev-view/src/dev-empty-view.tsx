@@ -33,6 +33,7 @@ import {
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
 
+import { followShortcuts } from './shortcut-tooltip'
 import { effectiveShortcuts, shortcutRows } from './shortcuts'
 
 /** Why a center pane has no live terminal. */
@@ -149,10 +150,12 @@ const HOME_SHORTCUTS = [
 const modLabel = () =>
   typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform) ? '⌘' : 'Ctrl'
 
-const homeShortcutRows = () =>
-  shortcutRows(effectiveShortcuts(), modLabel())
-    .filter((row) => HOME_SHORTCUTS.includes(row.id))
+const homeShortcutRows = () => {
+  followShortcuts()
+  return shortcutRows(effectiveShortcuts(), modLabel())
+    .filter((row) => HOME_SHORTCUTS.includes(row.id) && row.keys.length > 0)
     .toSorted((a, b) => HOME_SHORTCUTS.indexOf(a.id) - HOME_SHORTCUTS.indexOf(b.id))
+}
 
 function TerminalHome(props: {
   detail: string

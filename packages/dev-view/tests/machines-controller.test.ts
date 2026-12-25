@@ -416,8 +416,8 @@ describe('Add all, nicknames and directions', () => {
   test('a nickname or kind is set through dev.machine.describe', async () => {
     const state = world()
     await withController(state, async (controller) => {
-      await controller.describe({ name: 'lab' }, { nickname: 'Lab', kind: 'server' })
-      await controller.describe({ directId: 'direct-1' }, { kind: 'laptop' })
+      await controller.describe([{ name: 'lab' }], { nickname: 'Lab', kind: 'server' })
+      await controller.describe([{ directId: 'direct-1' }], { kind: 'laptop' })
       expect(state.described).toEqual([
         { name: 'lab', nickname: 'Lab', kind: 'server' },
         { directId: 'direct-1', kind: 'laptop' },

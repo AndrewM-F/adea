@@ -640,3 +640,51 @@ describe('Remove project, then add the same folder again', () => {
     }
   })
 })
+
+describe('Delete worktree', () => {
+  test('waits for the Chat agent of a session that was closed and opened again', async () => {
+    const shell = await boot()
+    try {
+      const project = await addProject(shell, gitFolder(shell.dataDir, 'app'))
+      const { worktree } = (await shell.run(
+        commandFor('dev.worktree.create', SCOPE, {
+          projectId: project.projectId,
+          repoId: project.primary.repoId,
+          baseRef: 'main',
+          branchName: 'feature',
+        })
+      )) as unknown as { worktree: Listed }
+      const session = okValue(await createSession(shell, worktree)) as {
+        id: string
+        generation: number
+      }
+      const named = { runtimeSessionId: session.id, expectedGeneration: session.generation }
+      const bound = { kind: 'runtime_session', id: session.id, generation: session.generation }
+      for (const operation of ['dev.session.archive', 'dev.session.unarchive'] as const)
+        await shell.run(commandFor(operation, SCOPE, named, { resource: bound }))
+      expect((await acpConnect(shell, session)).ok).toBe(true)
+
+      const { generation } = shell.host.worktreeService!.getWorktree(SCOPE, worktree.id)
+      const plan = await shell.run(
+        commandFor(
+          'dev.worktree.cleanupPlan',
+          SCOPE,
+          {
+            worktreeId: worktree.id,
+            expectedGeneration: generation,
+            selectedOwnedResourceIds: [],
+            allowedSteps: ['quarantine_worktree', 'unregister_worktree', 'delete_quarantine'],
+          },
+          { resource: { kind: 'worktree', id: worktree.id, generation } }
+        )
+      )
+      expect(plan.blockers).toContainEqual({
+        code: 'cleanup_blocked',
+        message: '1 agent is still running in it; close the session first',
+      })
+    } finally {
+      shell.host.dispose()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
+})

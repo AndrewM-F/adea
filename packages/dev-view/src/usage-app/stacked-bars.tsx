@@ -27,12 +27,15 @@ const MAX_BAR = 44
 /** Width used before the first measurement (and in tests without layout). */
 const FALLBACK_WIDTH = 640
 
-/** A round axis maximum at or above the tallest stack (1, 2, 2.5 or 5 × 10ⁿ). */
-export function niceMax(value: number): number {
-  if (!(value > 0)) return 1
-  const magnitude = 10 ** Math.floor(Math.log10(value))
-  for (const step of [1, 2, 2.5, 5, 10]) if (step * magnitude >= value) return step * magnitude
-  return 10 * magnitude
+/** Rounded so that decimal steps add up exactly (three of 0.1 are 0.3). */
+const exact = (n: number) => Number(n.toPrecision(6))
+
+/** The value axis: up to four round steps (1, 2, 2.5 or 5 × 10ⁿ), the last at or above `value`. */
+export function valueTicks(value: number): number[] {
+  const tallest = value > 0 ? value : 1
+  const magnitude = 10 ** Math.floor(Math.log10(tallest / 4))
+  const step = [1, 2, 2.5, 5, 10].map((n) => n * magnitude).find((n) => n * 4 >= tallest)!
+  return Array.from({ length: Math.ceil(exact(tallest / step)) + 1 }, (_, i) => exact(i * step))
 }
 
 /** The longest of `texts` by character count: the probe's stand-in for the widest label. */
@@ -49,11 +52,16 @@ export function barLayout(count: number, width: number, axis = AXIS, label = 36)
   const band = Math.max(width - axis, 1) / slots
   const bar = Math.max(2, Math.min(MAX_BAR, band * 0.7))
   // Every label when they fit, else every n-th, always keeping the newest.
-  const every = Math.max(1, Math.ceil((label + LABEL_GAP) / band))
+  // The newest label moves in when its bar is narrower than it is, so it stays inside the plot.
+  const inset = Math.max(0, (label - band) / 2)
+  const every = Math.max(1, Math.ceil((label + LABEL_GAP + inset) / band))
   return {
     band,
     bar,
     x: (index: number) => axis + index * band + (band - bar) / 2,
+    /** Where a period's label is centred. */
+    labelX: (index: number) =>
+      Math.min(axis + (index + 0.5) * band, axis + slots * band - label / 2),
     labelShown: (index: number) => (count - 1 - index) % every === 0,
   }
 }
@@ -95,8 +103,8 @@ export function StackedBars(props: {
       props.series.reduce((sum, entry) => sum + (entry.data[index] ?? 0), 0)
     )
   )
-  const max = createMemo(() => niceMax(Math.max(0, ...totals())))
-  const ticks = () => [0, 1 / 3, 2 / 3, 1].map((fraction) => fraction * max())
+  const ticks = createMemo(() => valueTicks(Math.max(0, ...totals())))
+  const max = () => ticks().at(-1)!
   const axis = () => Math.max(AXIS, Math.ceil(valueText().width) + AXIS_GAP)
   const labelBand = () => Math.max(LABEL_BAND, Math.ceil(labelText().height) + 6)
   const plot = () => CHART_HEIGHT - labelBand()
@@ -177,7 +185,7 @@ export function StackedBars(props: {
                   {layout().labelShown(index()) && (
                     <text
                       class="dev-usage__tick"
-                      x={x() + layout().bar / 2}
+                      x={layout().labelX(index())}
                       y={plot() + 4}
                       dominant-baseline="hanging"
                       text-anchor="middle"

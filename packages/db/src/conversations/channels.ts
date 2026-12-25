@@ -25,10 +25,11 @@ import {
   canReadProject,
   canWriteProject,
   requireProjectAccessScope,
+  requireTaskAccessScope,
+  visibleTaskRowCondition,
   requireProjectWrite,
   visibleProjectCondition,
 } from '../project-access'
-import { requireVisibleLeadJob } from '../task-visibility'
 import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
@@ -357,32 +358,22 @@ async function requireChannelProjectWrite(
   requireProjectWrite(scope, channel.projectId, 'Channel unavailable')
 }
 
-/** A task the principal can see; a task of a hidden project is unavailable. */
+/** A task the principal can see; any other is unavailable. */
 export async function requireVisibleTask(
   database: Database,
   workspaceId: string,
   taskId: string,
   principal: UserPrincipalRef
 ) {
+  const scope = await requireTaskAccessScope(database, workspaceId, principal, 'Task unavailable')
   const [task] = await database
-    .select({
-      id: tasks.id,
-      leadIntentId: tasks.leadIntentId,
-      projectId: tasks.projectId,
-      workspaceId: tasks.workspaceId,
-    })
+    .select({ id: tasks.id })
     .from(tasks)
-    .where(and(eq(tasks.id, taskId), eq(tasks.workspaceId, workspaceId)))
+    .where(
+      and(eq(tasks.id, taskId), eq(tasks.workspaceId, workspaceId), visibleTaskRowCondition(scope))
+    )
     .limit(1)
   if (!task) throw new Error('Task unavailable')
-  const scope = await requireProjectAccessScope(
-    database,
-    workspaceId,
-    principal,
-    'Task unavailable'
-  )
-  if (!canReadProject(scope, task.projectId)) throw new Error('Task unavailable')
-  await requireVisibleLeadJob(database, task, scope, 'Task unavailable')
 }
 
 async function nextChannelSortOrder(database: Database, workspaceId: string) {

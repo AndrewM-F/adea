@@ -126,3 +126,22 @@ export async function executeOperation<T>(
   if (!reply.ok) throw reply
   return reply.value as T
 }
+
+/** What a refused file operation says to the person: a sentence, never the reply's error code. */
+export function fileErrorText(reply: unknown): string {
+  const { code, message } =
+    (reply as { error?: { code?: string; message?: string } } | undefined)?.error ?? {}
+  if (code === 'not_found' && message?.endsWith('does not exist inside the worktree'))
+    return message.startsWith('parent directory')
+      ? 'The folder this file was in is gone. It was moved or deleted.'
+      : 'It is no longer there. It was moved or deleted.'
+  if (code === 'symlink_rejected') {
+    const inside = message?.match(/through symlink (.+)$/)?.[1]
+    return inside
+      ? `It holds a link, ${inside}. Links cannot be opened or changed here.`
+      : 'This is a link. Links cannot be opened or changed here.'
+  }
+  if (code === 'file_changed') return 'It changed on disk, so nothing was done.'
+  if (!message) return 'Something went wrong. Try again.'
+  return message.charAt(0).toUpperCase() + message.slice(1)
+}

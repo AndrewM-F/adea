@@ -4,7 +4,7 @@
 // with its restart action, `dev.sandbox.*`, and the guest bridge's Files, search and Source
 // control reads answered from the guest as valid replies of the reads they stand for.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { realpathSync, symlinkSync } from 'node:fs'
+import { mkdirSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
@@ -20,6 +20,7 @@ import {
   parseFindEntries,
   secondsToNs,
 } from '../shell/src/dev-runtime/execution/sandbox/guest-bridge'
+import { changeGuestGitIndex } from '../shell/src/dev-runtime/execution/sandbox/guest-git-index'
 import {
   createSandboxExecutionProvider,
   sandboxName,
@@ -38,7 +39,8 @@ import {
   worktrees,
   type FakeOptions,
 } from './sbx-fake'
-import { scope } from './worktree-fixtures'
+import { until } from '../../../packages/dev-view/tests/until'
+import { git, scope } from './worktree-fixtures'
 
 afterAll(cleanSbxScratch)
 
@@ -60,9 +62,9 @@ function guestReads(script: string): SbxResult | undefined {
   if (script.includes('ls-files -z -co')) return ok('README\0src/app.ts\0src/readme-notes.md\0')
   if (script.includes('--porcelain=v1'))
     return ok(
-      `## adea/x...origin/main\0 M README\0?? new.txt\0${SEP}${'c'.repeat(40)}\n${SEP}100644 ${'d'.repeat(40)} 0\tREADME\0`
+      `## adea/x...origin/main\0 M README\0?? new.txt\0${SEP}${'c'.repeat(40)}\n${SEP}${'d'.repeat(64)}  -\n`
     )
-  if (script.includes('git -c core.quotepath=off diff'))
+  if (script.includes('-c core.quotepath=off diff'))
     return ok(
       'diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1,2 @@\n base\n+guest line\n'
     )
@@ -98,7 +100,9 @@ function setup(
     git: hostGit().run,
     freePort: async () => 43_000,
   })
-  const session = {
+  const session: Parameters<ReturnType<typeof createSandboxSessions>['start']>[0] & {
+    archived?: boolean
+  } = {
     id: 'session-1',
     projectId,
     worktreeId: WORKTREE,
@@ -310,6 +314,86 @@ describe('a slow sandbox start names Docker Sandboxes only when it does not answ
   })
 })
 
+test('a session deleted while its start still waits leaves no sandbox behind', async () => {
+  const { base } = repo()
+  const sbx = fakeSbx({ guestTop: base })
+  let answer: (status: DockerSandboxesStatus) => void = () => undefined
+  const docker = new Promise<DockerSandboxesStatus>((resolve) => {
+    answer = resolve
+  })
+  const provider = createSandboxExecutionProvider({
+    warm: false,
+    scope,
+    worktrees: worktrees(base),
+    sbx: sbx.run,
+    docker: () => docker,
+    store: memorySandboxStore(),
+    handoffDir: `${base}/../handoff`,
+    git: hostGit().run,
+  })
+  const session = { id: 'session-1', projectId, worktreeId: WORKTREE, executionMode: 'sandbox' }
+  let listed = true
+  const sessions = createSandboxSessions({
+    provider,
+    hostId,
+    session: () => (listed ? session : undefined),
+    basePath: () => base,
+    sbxExecutable: () => '/opt/sbx/bin/sbx',
+  })
+  sessions.start(session)
+  // Nothing is recorded yet, so the delete found no sandbox to remove.
+  expect(provider.storedContext('session-1')).toBeUndefined()
+  listed = false
+  answer({ state: 'ready', version: '0.55.0' })
+  await sessions.settled('session-1')
+  expect(sbx.calls.some((call) => call[0] === 'create')).toBe(true)
+  expect(sbx.sandboxes.size).toBe(0)
+  expect(provider.storedContext('session-1')).toBeUndefined()
+})
+
+test('a save in progress leaves the session ready, and its reads and other saves working', async () => {
+  const held: (() => void)[] = []
+  const { sessions } = await started({
+    writeGuest: () =>
+      new Promise((resolve) => {
+        held.push(() => resolve(ok('2049\t5678\t7\t1700000002.000000000\n')))
+      }),
+  })
+  const { generation } = await sessions.status('session-1')
+  const save = () =>
+    sessions.saveFile('session-1', {
+      expectedGeneration: generation,
+      path: 'README',
+      worktreeId: WORKTREE,
+      expectedIdentity: {
+        device: '2049',
+        inode: '1234',
+        size: '16',
+        mtimeNs: '1700000000250000000',
+        contentSha256: 'a'.repeat(64),
+      },
+      contentBase64: Buffer.from('edited!').toString('base64'),
+      eolPolicy: 'preserve',
+    })
+  const first = save()
+  await until(() => held.length === 1, 'save 1 to reach the guest')
+  expect((await sessions.status('session-1')).state).toBe('ready')
+  expect(
+    await sessions.guest('session-1', { operation: 'dev.git.status', worktreeId: WORKTREE })
+  ).toMatchObject({ operation: 'dev.git.status' })
+  expect((await sessions.listeningPorts('session-1', WORKTREE)).ports).toEqual([3000, 3001])
+  const second = save()
+  await until(() => held.length === 2, 'save 2 to reach the guest')
+  // A step that stops the guest still waits for both.
+  await expect(sessions.restart('session-1', generation)).rejects.toMatchObject({
+    code: 'invalid_state',
+    retryable: true,
+  })
+  for (const release of held) release()
+  expect((await first).atomic).toBe(true)
+  expect((await second).atomic).toBe(true)
+})
+
 describe('terminals', () => {
   test("a terminal is a host PTY running sbx exec -it of the guest's shell, without the SSH agent", async () => {
     const { sessions, base } = await started()
@@ -398,6 +482,61 @@ describe('terminals', () => {
     expect(sbx.calls.slice(before)[0]).toEqual(['run', '-d', '--name', sandboxName('session-1')])
     const fresh = await sessions.terminalLaunch('session-1', 'terminal-3', [])
     expect(fresh.argv.at(-1)).toBe('exec "${SHELL:-/bin/bash}" -l')
+  })
+})
+
+describe('the sandbox follows its session onto the archive shelf and back', () => {
+  test('a session closed while its sandbox is being made does not leave it running', async () => {
+    const { sessions, session, sbx, provider } = setup()
+    sessions.start(session)
+    session.archived = true
+    // The close does not wait for the sandbox to be made.
+    await sessions.followArchive(session.id)
+    expect(provider.storedArchived(session.id)).not.toBe(true)
+    await sessions.settled(session.id)
+    expect(sbx.sandboxes.get(sandboxName(session.id))!.state).toBe('stopped')
+    expect(provider.storedArchived(session.id)).toBe(true)
+  })
+
+  test('a session closed during another step on its sandbox is archived after it', async () => {
+    const { sessions, session, sbx, provider } = await started()
+    const listing = provider.listeningPorts(
+      await provider.resume(provider.storedContext(session.id)!)
+    )
+    await Promise.resolve()
+    session.archived = true
+    await sessions.followArchive(session.id)
+    expect(await listing).toEqual([3000, 3001])
+    expect(sbx.sandboxes.get(sandboxName(session.id))!.state).toBe('stopped')
+  })
+
+  test('a session restored while its sandbox is still stopping can be restarted', async () => {
+    const { sessions, session } = await started()
+    session.archived = true
+    const closing = sessions.followArchive(session.id)
+    await Promise.resolve()
+    session.archived = false
+    await Promise.all([closing, sessions.followArchive(session.id)])
+    expect((await sessions.status(session.id)).state).toBe('stopped')
+    expect((await sessions.restart(session.id)).state).toBe('ready')
+  })
+
+  test('a sandbox whose session was closed while it could not be stopped is stopped at the next start', async () => {
+    const { sessions, session, sbx, provider } = await started()
+    const name = sandboxName(session.id)
+    // Docker Sandboxes does not answer while the session is closed.
+    const { run } = sbx
+    Object.assign(sbx, { run: async () => ({ exitCode: 1, stdout: '', stderr: 'no daemon' }) })
+    session.archived = true
+    await expect(sessions.followArchive(session.id)).rejects.toThrow()
+    Object.assign(sbx, { run })
+    expect(sbx.sandboxes.get(name)!.state).toBe('running')
+    await sessions.followArchives(['gone-session', session.id])
+    expect(sbx.sandboxes.get(name)!.state).toBe('stopped')
+    expect(provider.storedArchived(session.id)).toBe(true)
+    const calls = sbx.calls.length
+    await sessions.followArchives([session.id])
+    expect(sbx.calls).toHaveLength(calls)
   })
 })
 
@@ -520,6 +659,229 @@ describe('the guest bridge', () => {
     await expect(
       answerGuestRead(async () => ok(`${metadata}\nYQpimA==\n${metadata}\n`), request)
     ).rejects.toThrow()
+  })
+
+  /** Runs a read's script for real, over a checkout of this computer as the guest's. */
+  const realGuest =
+    (checkout: string) =>
+    async (script: string, args: readonly string[] = []) => {
+      const result = Bun.spawnSync(['/bin/sh', '-c', script, 'guest-read', checkout, ...args])
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout.toString(),
+        stderr: result.stderr.toString(),
+      }
+    }
+
+  test("Source control reads never take the index lock from the guest's agent", async () => {
+    const checkout = repo().base
+    const index = join(checkout, '.git', 'index')
+    // The same file, touched: git wants to refresh its index for it.
+    const later = new Date(Date.now() + 5_000)
+    utimesSync(join(checkout, 'README'), later, later)
+    const before = statSync(index).ino
+    for (const operation of ['dev.git.status', 'dev.git.diff'] as const) {
+      await answerGuestRead(realGuest(checkout), { operation, worktreeId: WORKTREE })
+      expect(statSync(index).ino).toBe(before)
+    }
+  })
+
+  test('the diff of a file whose name looks like a pattern is that file alone', async () => {
+    const checkout = repo().base
+    for (const dir of ['[slug]', 's']) {
+      mkdirSync(join(checkout, dir))
+      writeFileSync(join(checkout, dir, 'page.ts'), 'one\n')
+    }
+    git(checkout, ['add', '-A'])
+    git(checkout, ['commit', '-qm', 'pages'])
+    const paths = async (extra: { mode: 'worktree' | 'commit'; ref?: string }) =>
+      (
+        (await answerGuestRead(realGuest(checkout), {
+          operation: 'dev.git.diff',
+          worktreeId: WORKTREE,
+          path: '[slug]/page.ts',
+          ...extra,
+        })) as { items: { path: { relativePath: string } }[] }
+      ).items.map((hunk) => hunk.path.relativePath)
+    const ref = git(checkout, ['rev-parse', 'HEAD']).stdout.trim()
+    expect(await paths({ mode: 'commit', ref })).toEqual(['[slug]/page.ts'])
+    for (const dir of ['[slug]', 's']) writeFileSync(join(checkout, dir, 'page.ts'), 'two\n')
+    expect(await paths({ mode: 'worktree' })).toEqual(['[slug]/page.ts'])
+  })
+
+  test('a search hit after letters outside ASCII is marked where it is', async () => {
+    const checkout = repo().base
+    writeFileSync(join(checkout, 'notes.md'), 'déjà vu 日本 needle\n')
+    const found = (await answerGuestRead(realGuest(checkout), {
+      operation: 'dev.files.search',
+      worktreeId: WORKTREE,
+      query: 'needle',
+    })) as {
+      items: { column: number; preview: string; ranges: { start: number; end: number }[] }[]
+    }
+    const [hit] = found.items
+    expect(hit!.preview.slice(hit!.ranges[0]!.start, hit!.ranges[0]!.end)).toBe('needle')
+    expect(hit!.column).toBe(12)
+  })
+
+  test('one hit in a minified file does not bring the whole file, nor colours', async () => {
+    const checkout = repo().base
+    git(checkout, ['config', 'color.ui', 'always'])
+    writeFileSync(join(checkout, 'app.min.js'), `needle${'x'.repeat(5_000_000)}needle\n`)
+    writeFileSync(join(checkout, 'late.js'), `${'x'.repeat(9_000)}needle\n`)
+    let answered = 0
+    const run = realGuest(checkout)
+    const found = (await answerGuestRead(
+      async (script, args) => {
+        const result = await run(script, args)
+        answered = result.stdout.length
+        return result
+      },
+      { operation: 'dev.files.search', worktreeId: WORKTREE, query: 'needle' }
+    )) as { items: { path: { relativePath: string }; column: number }[] }
+    expect(found.items.map((hit) => [hit.path.relativePath, hit.column])).toEqual([
+      ['app.min.js', 1],
+      ['late.js', 9_001],
+    ])
+    expect(answered).toBeLessThan(20_000)
+  })
+
+  test('a search git could not run is an error, not an empty result', async () => {
+    const checkout = repo().base
+    const search = (query: string) =>
+      answerGuestRead(realGuest(checkout), {
+        operation: 'dev.files.search',
+        worktreeId: WORKTREE,
+        query,
+      })
+    expect(await search('nowhere')).toMatchObject({ items: [] })
+    writeFileSync(join(checkout, '.git', 'HEAD'), 'broken')
+    await expect(search('base')).rejects.toMatchObject({ code: 'unavailable' })
+  })
+
+  test('a file name that is not UTF-8 does not stop Source control from staging', async () => {
+    const checkout = realpathSync(repo().base)
+    const named = Bun.spawnSync(['sh', '-c', 'printf x > "$(printf \'caf\\351\')" && git add -A'], {
+      cwd: checkout,
+    })
+    expect(named.exitCode).toBe(0)
+    writeFileSync(join(checkout, 'README'), 'changed\n')
+    const run = realGuest(checkout)
+    const status = (await answerGuestRead(run, {
+      operation: 'dev.git.status',
+      worktreeId: WORKTREE,
+    })) as { indexSha: string; headSha: string; headRef: string }
+    await changeGuestGitIndex(
+      run,
+      {
+        action: 'stage',
+        paths: ['README'],
+        expectedIndexSha: status.indexSha,
+        expectedHeadSha: status.headSha,
+        expectedHeadRef: status.headRef,
+      } as Parameters<typeof changeGuestGitIndex>[1],
+      ''
+    )
+    expect(git(checkout, ['diff', '--cached', '--name-only', 'README']).stdout.trim()).toBe(
+      'README'
+    )
+  })
+
+  test('a conflicted file shows its diff, conflict markers included', async () => {
+    const checkout = repo().base
+    git(checkout, ['checkout', '-q', '-b', 'theirs'])
+    writeFileSync(join(checkout, 'README'), 'theirs\n')
+    git(checkout, ['commit', '-qam', 'theirs'])
+    git(checkout, ['checkout', '-q', 'main'])
+    writeFileSync(join(checkout, 'README'), 'ours\n')
+    git(checkout, ['commit', '-qam', 'ours'])
+    git(checkout, ['merge', '-q', 'theirs'])
+    const diff = (await answerGuestRead(realGuest(checkout), {
+      operation: 'dev.git.diff',
+      worktreeId: WORKTREE,
+      path: 'README',
+    })) as { items: { lines: { kind: string; text: string }[] }[] }
+    expect(diff.items.flatMap((hunk) => hunk.lines)).toContainEqual({
+      kind: 'add',
+      text: 'theirs',
+    })
+  })
+
+  test('unstaging a renamed file unstages its old name too', async () => {
+    const checkout = realpathSync(repo().base)
+    git(checkout, ['mv', 'README', 'GUIDE'])
+    const status = (await answerGuestRead(realGuest(checkout), {
+      operation: 'dev.git.status',
+      worktreeId: WORKTREE,
+    })) as {
+      indexSha: string
+      headSha: string
+      headRef: string
+      entries: { path: { relativePath: string } }[]
+    }
+    expect(status.entries.map((entry) => entry.path.relativePath)).toEqual(['GUIDE'])
+    await changeGuestGitIndex(
+      async (script, args) => realGuest(checkout)(script, args),
+      {
+        action: 'unstage',
+        paths: ['GUIDE'],
+        worktreeId: WORKTREE,
+        expectedIndexSha: status.indexSha,
+        expectedHeadSha: status.headSha,
+        expectedHeadRef: status.headRef,
+      } as Parameters<typeof changeGuestGitIndex>[1],
+      ''
+    )
+    expect(git(checkout, ['diff', '--cached', '--name-only']).stdout).toBe('')
+  })
+
+  test('a commit the guest refuses says what Git or the hook said', async () => {
+    const checkout = realpathSync(repo().base)
+    writeFileSync(join(checkout, 'README'), 'changed\n')
+    git(checkout, ['add', 'README'])
+    writeFileSync(
+      join(checkout, '.git', 'hooks', 'pre-commit'),
+      '#!/bin/sh\necho "checking" >&2\necho "lint failed: README" >&2\nexit 1\n',
+      { mode: 0o755 }
+    )
+    const run = async (script: string, args: readonly string[], stdin?: string) => {
+      const result = Bun.spawnSync(['/bin/sh', '-c', script, 'guest-index', checkout, ...args], {
+        stdin: Buffer.from(stdin ?? ''),
+      })
+      return {
+        exitCode: result.exitCode,
+        stdout: result.stdout.toString(),
+        stderr: result.stderr.toString(),
+      }
+    }
+    const status = (await answerGuestRead(realGuest(checkout), {
+      operation: 'dev.git.status',
+      worktreeId: WORKTREE,
+    })) as { indexSha: string; headSha: string; headRef: string }
+    await expect(
+      changeGuestGitIndex(
+        run,
+        {
+          action: 'commit',
+          message: 'try',
+          worktreeId: WORKTREE,
+          expectedIndexSha: status.indexSha,
+          expectedHeadSha: status.headSha,
+          expectedHeadRef: status.headRef,
+        } as Parameters<typeof changeGuestGitIndex>[1],
+        ''
+      )
+    ).rejects.toThrow('Git refused the change in the sandbox: lint failed: README')
+  })
+
+  test('a guest branch with no commits yet has an empty history', async () => {
+    const checkout = repo().base
+    git(checkout, ['checkout', '-q', '--orphan', 'fresh'])
+    const history = await answerGuestRead(realGuest(checkout), {
+      operation: 'dev.git.history',
+      worktreeId: WORKTREE,
+    })
+    expect(history).toMatchObject({ items: [] })
   })
 
   test('directory links cannot take a file query outside its guest checkout', async () => {

@@ -42,7 +42,9 @@ export function activityRows(runs: readonly HarnessRun[], now: number): readonly
   return runs
     .map((run) => {
       const startedMs = run.startedAt !== undefined ? Date.parse(run.startedAt) : Number.NaN
-      const elapsedMs = Number.isFinite(startedMs) && now >= startedMs ? now - startedMs : undefined
+      // A run that ended keeps the time it took.
+      const endMs = run.finishedAt !== undefined ? Date.parse(run.finishedAt) : now
+      const elapsedMs = endMs >= startedMs ? endMs - startedMs : undefined
       return {
         id: run.id,
         runtimeSessionId: run.runtimeSessionId,

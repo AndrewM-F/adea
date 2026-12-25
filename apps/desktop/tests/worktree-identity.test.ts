@@ -151,6 +151,12 @@ describe('gitdir backlink proof', () => {
       mkdirSync(inner)
       const first = directoryIdentity(inner)
       expect(sameIdentity(first.identity, first.identity)).toBe(true)
+      // Its disk can come back under another device number; the creation time says it is the same.
+      const { birthtimeNs: _none, ...unborn } = first.identity
+      const remounted = { ...first.identity, device: '1' }
+      expect(sameIdentity(first.identity, remounted)).toBe(Number(first.identity.birthtimeNs) > 0)
+      expect(sameIdentity(first.identity, { ...remounted, birthtimeNs: '7' })).toBe(false)
+      expect(sameIdentity(unborn, { ...unborn, device: '1' })).toBe(false)
 
       // Replace the directory atomically while the replacement already
       // exists: guaranteed-distinct inode (delete+recreate can reuse the

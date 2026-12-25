@@ -49,7 +49,12 @@ import { isPathInside } from '../../path-contains'
 import type { ChannelAuthority } from '../channel/authority'
 import { newRecordId, nowIso, sameScope, type DevScope } from '../authority'
 import { createDurableJsonStore } from '../host-store'
-import type { CleanupPlan, CleanupStepKind } from '../worktrees/cleanup-plan'
+import {
+  runningBlocker,
+  type CleanupPlan,
+  type CleanupStepKind,
+  type WorktreeRunning,
+} from '../worktrees/cleanup-plan'
 import { parseWorktreeList } from '../worktrees/discovery'
 import { isPreparedPath } from '../worktrees/prepared-pool'
 import { runGit } from '../worktrees/git-run'
@@ -134,8 +139,9 @@ function spellings(folder: string): string[] {
 /**
  * Removes every git worktree registered under a task folder's root that is not a live member:
  * a prepared checkout a member's create left in `.adea-prepared` (locked), or a member whose
- * folder went but whose registration stayed. Each is unlocked, removed, and the repository
- * pruned, so no locked registration outlives its folder (adea#401). Returns what stayed.
+ * folder went but whose registration stayed. Each is unlocked and removed, so no locked
+ * registration outlives its folder (adea#401); never a prune, which would forget the person's other
+ * worktrees whose folder is away. Returns what stayed.
  */
 async function removeLeftoverWorktrees(
   root: string,
@@ -182,8 +188,6 @@ async function removeLeftoverWorktrees(
       }
     }
     if (leftovers.length === 0) continue
-    await runGit(['worktree', 'prune'], options)
-    // A registration that is still listed after the prune is one git kept.
     const after = await runGit(['worktree', 'list', '--porcelain'], options)
     if (after.exitCode !== 0) continue
     for (const entry of parseWorktreeList(after.stdout))
@@ -220,6 +224,8 @@ export function registerTaskFolderRuntime(input: {
   scope: DevScope
   dataDir: string
   worktrees: WorktreeService
+  /** What still runs in a member: a task folder is not removed under it. */
+  running?: (worktreeId: string) => WorktreeRunning
   /** The home folder the task folders live under; the user's own unless a test names one. */
   home?: string
   clock?: () => Date
@@ -418,6 +424,19 @@ export function registerTaskFolderRuntime(input: {
         })
   }
 
+  /** A member's worktree the record does not name: its setup failed, or Adea closed during it. */
+  function unnamedWorktree(root: string, member: StoredMember): string | undefined {
+    const roots = spellings(root)
+    return input.worktrees
+      .listWorktrees({ scope: input.scope, repoId: member.repoId })
+      .find(
+        (record) =>
+          !['quarantined', 'cleaned'].includes(record.lifecycle) &&
+          record.branchRef === `refs/heads/${member.branchName}` &&
+          roots.some((candidate) => isPathInside(candidate, record.canonicalRoot))
+      )?.id
+  }
+
   /** Undo one member: its worktree through the cleanup executor, then its untouched branch. */
   async function rollbackMember(member: StoredMember): Promise<string | undefined> {
     const record = worktreeOf(member)
@@ -540,8 +559,11 @@ export function registerTaskFolderRuntime(input: {
       const leftovers: string[] = []
       const members = [...stored.members]
       for (const [index, member] of [...members.entries()].toReversed()) {
-        // A member whose create failed was undone by the worktree service; its branch may stay.
-        const problem = await rollbackMember(member)
+        const worktreeId = member.worktreeId ?? unnamedWorktree(planned.root, member)
+        const problem = await rollbackMember({
+          ...member,
+          ...(worktreeId ? { worktreeId } : {}),
+        })
         if (problem) leftovers.push(problem)
         else {
           const { worktreeId: _id, generation: _generation, ...rest } = member
@@ -675,6 +697,8 @@ export function registerTaskFolderRuntime(input: {
           code: 'dirty',
           detail: 'untracked files would be lost',
         })
+      const running = runningBlocker(input.running?.(record.id))
+      if (running) blockers.push({ code: 'cleanup_blocked', detail: running })
       plans.push(cleanup)
       members.push({
         repoId: member.repoId,
@@ -723,6 +747,14 @@ export function registerTaskFolderRuntime(input: {
       )
     if (busyRoots.has(stored.root))
       throw devError('invalid_state', 'this task folder is busy; try again')
+    // Again: a session may have started in one while the preview was open.
+    for (const cleanup of pending.plans) {
+      const running = runningBlocker(input.running?.(cleanup.worktreeId))
+      if (running) {
+        const member = stored.members.find((entry) => entry.worktreeId === cleanup.worktreeId)
+        throw devError('cleanup_blocked', `${member?.relativePath}: ${running}`)
+      }
+    }
     removePlans.delete(id)
     busyRoots.add(stored.root)
     try {
@@ -779,6 +811,29 @@ export function registerTaskFolderRuntime(input: {
     } finally {
       busyRoots.delete(stored.root)
     }
+  }
+
+  /** A create does not outlive its process: one still `creating` when the host starts has failed. */
+  function failInterruptedCreates(): void {
+    for (const stored of load()) {
+      if (stored.state !== 'creating') continue
+      put({
+        ...stored,
+        state: 'failed',
+        failure: 'Adea closed while this task folder was being made.',
+        members: stored.members.map((member) => {
+          const worktreeId = member.worktreeId ?? unnamedWorktree(stored.root, member)
+          return worktreeId ? { ...member, worktreeId } : member
+        }),
+        version: stored.version + 1,
+        updatedAt: nowIso(clock),
+      })
+    }
+  }
+  try {
+    failInterruptedCreates()
+  } catch {
+    // An unreadable store is reported by the operations that read it.
   }
 
   function decode<T>(operation: DevOperation, command: DevCommand): T {

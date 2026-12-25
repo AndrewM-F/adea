@@ -19,7 +19,13 @@
  * and friends; unpinned, those are absent and every canvas role falls back to
  * the interface's, so the editor stays on the UI theme by default.
  */
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  isolateHistory,
+} from '@codemirror/commands'
 import {
   HighlightStyle,
   LanguageDescription,
@@ -105,6 +111,9 @@ export type MirrorHandle = Readonly<{
   applyRemoteChanges(changes: ChangeSet): void
   /** Shows where others are in this text; each call replaces the last. */
   setPeerCursors(cursors: readonly PeerCursor[]): void
+  /** Shows the file's new text in place: the cursor, scroll and focus stay, and undo brings back
+   *  what was there. Not sent to other panes. */
+  setText(text: string): void
   destroy(): void
 }>
 
@@ -624,7 +633,20 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
         annotations: [fromPeer.of(true), Transaction.addToHistory.of(false)],
       })
     },
-
+    setText: (text: string) => {
+      const current = view.state.doc.toString()
+      if (current === text) return
+      let from = 0
+      while (from < current.length && current[from] === text[from]) from += 1
+      let end = 0
+      const most = Math.min(current.length, text.length) - from
+      while (end < most && current[current.length - 1 - end] === text[text.length - 1 - end])
+        end += 1
+      view.dispatch({
+        changes: { from, to: current.length - end, insert: text.slice(from, text.length - end) },
+        annotations: [fromPeer.of(true), isolateHistory.of('full')],
+      })
+    },
     setPeerCursors: (cursors: readonly PeerCursor[]) => {
       view.dispatch({ effects: setPeerCursorsEffect.of(cursors) })
     },

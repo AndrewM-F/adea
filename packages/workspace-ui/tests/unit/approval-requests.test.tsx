@@ -63,6 +63,10 @@ async function withToastActions(
 const button = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
 
+/** One click as the browser counts it: 2 is the second of a double click, 0 a key press. */
+const press = (name: string, detail: number) =>
+  button(name)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+
 const requests = [
   { id: 'r1', kind: 'session', name: 'Pixel 9', code: 'ABCD-EFGH' },
   {
@@ -430,6 +434,36 @@ test('a new request leaves the rows already shown in place; a changed one redraw
   expect(button('Approve Dana')!.closest('li')).toBe(dana)
   expect(dana?.textContent).toContain('NEW1-CODE')
   expect(button('Approve Laptop')).not.toBeNull()
+})
+
+test('a double click on Approve does not approve the next request', async () => {
+  const { createSignal } = await import('solid-js')
+  const [list, setList] = createSignal<Parameters<typeof ApprovalRequests>[0]['requests']>(requests)
+  const decided: string[] = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <ApprovalRequests
+        requests={list()}
+        onApprove={async (id) => {
+          decided.push(id)
+          setList((current) => current.filter((entry) => entry.id !== id))
+        }}
+        onDeny={async () => undefined}
+      />
+    ),
+    root
+  )
+  press('Approve Pixel 9', 1)
+  await settle()
+  // Dana's row has moved up under the pointer by the second click.
+  press('Approve Dana', 2)
+  await settle()
+  expect(decided).toEqual(['r1'])
+  press('Approve Dana', 0)
+  await settle()
+  expect(decided).toEqual(['r1', 'r2'])
 })
 
 test('a machine that asks again after its request was answered opens the prompt again', async () => {

@@ -11,6 +11,7 @@ import type {
 import { and, asc, desc, eq, exists, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
+import { isEntityId } from './entity-id'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { appendWorkspaceEvent } from './transactions'
 import { users, workspaceInvitations, workspaceMemberships, workspaces } from './schema'
@@ -164,6 +165,7 @@ export async function readWorkspaceRosterForMember(
   workspaceId: string,
   principal: UserPrincipalRef
 ): Promise<WorkspaceRosterRead> {
+  if (!isEntityId(workspaceId)) return rosterFromRows([], workspaceId, principal)
   const own = alias(workspaceMemberships, 'own_membership')
   const typed = statementParameters(database)
   const rows = await database

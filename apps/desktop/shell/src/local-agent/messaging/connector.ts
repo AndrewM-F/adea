@@ -22,7 +22,13 @@ const MAX_BINDINGS = 8
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
 export class MessagingRefusal extends Error {
-  constructor(readonly code: 'binding_conflict' | 'agent_unavailable' | 'binding_not_found') {
+  constructor(
+    readonly code:
+      | 'binding_conflict'
+      | 'agent_unavailable'
+      | 'binding_not_found'
+      | 'credential_store_unavailable'
+  ) {
     super(code)
     this.name = 'MessagingRefusal'
   }
@@ -59,6 +65,8 @@ type ConnectorOptions = Readonly<{
     get: (id: string) => string | undefined
     set: (id: string, token: string) => void
     delete: (id: string) => void
+    /** Where the store answers later (Linux): resolves once it holds every change. */
+    flushed?: () => Promise<void>
   }
   fetchImpl?: typeof fetch
   /** Slack Socket Mode and the Discord Gateway; a test stands in for the network here. */
@@ -240,6 +248,42 @@ export function createMessagingConnector(options: ConnectorOptions) {
     }
     if (!signal.aborted) advance(latest, message.messageId, 'ready')
     return true
+  }
+
+  /**
+   * Links a bot once this computer's credential store holds its token; a store that refuses it
+   * leaves no link behind. The row is written first, so a second link of the same bot or agent
+   * meanwhile is a conflict.
+   */
+  async function link(row: MessagingBinding, token: string, insert: () => void) {
+    const refuse = () => {
+      store.removeMessagingBinding(row.id)
+      stop(row.id)
+      try {
+        secrets.delete(row.id)
+      } catch {
+        // The store that refused the token has none to remove.
+      }
+      return new MessagingRefusal('credential_store_unavailable')
+    }
+    try {
+      secrets.set(row.id, token)
+    } catch {
+      throw refuse()
+    }
+    try {
+      insert()
+    } catch (error) {
+      secrets.delete(row.id)
+      throw error
+    }
+    try {
+      await secrets.flushed?.()
+    } catch {
+      throw refuse()
+    }
+    // Signed out, or disconnected again, while the store answered: `start` runs what is left.
+    if (binding(row.id) ?? channelBinding(row.id)) launch(row)
   }
 
   function launch(row: MessagingBinding) {
@@ -460,14 +504,7 @@ export function createMessagingConnector(options: ConnectorOptions) {
         lastMessageId: 0,
         provedAt: null,
       }
-      secrets.set(row.id, token)
-      try {
-        store.insertMessagingBinding(row)
-      } catch (error) {
-        secrets.delete(row.id)
-        throw error
-      }
-      launch(row)
+      await link(row, token, () => store.insertMessagingBinding(row))
       return { id: row.id, link: `https://t.me/${row.username}?start=${code}` }
     },
     /**
@@ -520,21 +557,15 @@ export function createMessagingConnector(options: ConnectorOptions) {
         cursor: null,
         provedAt: null,
       }
-      secrets.set(
-        row.id,
+      await link(
+        row,
         JSON.stringify(
           provider === 'slack'
             ? { token: credentials.token, appToken: credentials.appToken }
             : { token: credentials.token }
-        )
+        ),
+        () => store.insertMessagingChannelBinding(row)
       )
-      try {
-        store.insertMessagingChannelBinding(row)
-      } catch (error) {
-        secrets.delete(row.id)
-        throw error
-      }
-      launch(row)
       return {
         id: row.id,
         code,

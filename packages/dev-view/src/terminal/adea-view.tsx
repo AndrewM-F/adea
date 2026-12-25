@@ -17,7 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
-import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
@@ -66,7 +65,10 @@ import {
   completionsAt,
   inlineSuggestion,
   pathSuggestion,
+  pathWord,
+  typedPath,
   wantsPathCompletion,
+  type Completion,
   type CompletionRequest,
 } from './completions'
 import type { CliAgent } from './agents'
@@ -204,6 +206,10 @@ export function StickyBlockHeader(props: {
 
 // ── Input editor ─────────────────────────────────────────────────────────────
 
+/** What a screen reader hears as completions open and the arrows move through them. */
+const completionStatus = (items: readonly { value: string }[], active: number): string =>
+  `${items[active]?.value ?? ''}, ${active + 1} of ${items.length} completions`
+
 export function CommandInput(props: {
   draft: string
   onDraft: (draft: string) => void
@@ -213,9 +219,10 @@ export function CommandInput(props: {
   onHistory: (direction: 'up' | 'down') => void
   /** Ctrl+C on an empty input interrupts the terminal. */
   onInterrupt: () => void
-  onPaste: (event: ClipboardEvent) => void
   /** Files and folders that complete a path word, from the shell's working directory. */
   completePath?: (prefix: string) => Promise<readonly { value: string; directory: boolean }[]>
+  /** The shell is PowerShell, whose words are quoted and never escaped. */
+  powershell?: boolean
   /**
    * A command is running: the input keeps its place (so the screen above never resizes) but
    * takes no typing; focusing it hands focus to the terminal, where the program reads keys.
@@ -249,6 +256,12 @@ export function CommandInput(props: {
   )
   const completionsId = createUniqueId()
   const [menu, setMenu] = createSignal<CompletionRequest | undefined>()
+  /** Paths for a typed word, each as the shell must read it. */
+  async function pathsFor(word: string) {
+    const powershell = props.powershell === true
+    const paths = (await props.completePath?.(typedPath(word, powershell))) ?? []
+    return paths.map((path) => ({ ...path, value: pathWord(path.value, powershell) }))
+  }
   const [active, setActive] = createSignal(0)
   // A path word asks the host for its files and folders, a beat after the last keystroke.
   const [pathGhost, setPathGhost] = createSignal<{ draft: string; rest: string }>()
@@ -267,15 +280,16 @@ export function CommandInput(props: {
     (draft) => {
       clearTimeout(pathTimer)
       // Completion follows the draft only (main's `on`); its helpers are read as they are now.
-      const { completePath, history } = untrack(() => ({
+      const { completePath, history, powershell } = untrack(() => ({
         completePath: props.completePath,
         history: props.history,
+        powershell: props.powershell === true,
       }))
       if (!completePath || draft.includes('\n') || inlineSuggestion(draft, history)) return
-      const request = completionsAt(draft, draft.length, { history })
+      const request = completionsAt(draft, draft.length, { history, powershell })
       if (request.word === '' || !wantsPathCompletion(request, draft)) return
       pathTimer = setTimeout(() => {
-        void completePath(request.word).then(
+        void pathsFor(request.word).then(
           (paths) => {
             // The person kept typing: this answer is for a word that is gone.
             if (props.draft !== draft) return
@@ -316,9 +330,9 @@ export function CommandInput(props: {
     })
   }
 
-  function accept(value: string, request: CompletionRequest): void {
+  function accept(item: Completion, request: CompletionRequest): void {
     // A folder keeps completing inside it, so it gets no trailing space.
-    const next = applyCompletion(props.draft, request, value, !value.endsWith('/'))
+    const next = applyCompletion(props.draft, request, item.value, item.detail !== 'folder')
     setMenu(undefined)
     setDraft(next.draft, next.cursor)
   }
@@ -326,7 +340,7 @@ export function CommandInput(props: {
   function present(request: CompletionRequest): void {
     if (request.items.length === 0) return
     if (request.items.length === 1) {
-      accept(request.items[0]!.value, request)
+      accept(request.items[0]!, request)
       return
     }
     const prefix = commonPrefix(request.items)
@@ -341,14 +355,16 @@ export function CommandInput(props: {
 
   function complete(): void {
     const cursor = textarea?.selectionStart ?? props.draft.length
-    const request = completionsAt(props.draft, cursor, { history: props.history })
-    const completePath = props.completePath
-    if (!completePath || !wantsPathCompletion(request, props.draft)) {
+    const request = completionsAt(props.draft, cursor, {
+      history: props.history,
+      powershell: props.powershell === true,
+    })
+    if (!props.completePath || !wantsPathCompletion(request, props.draft)) {
       present(request)
       return
     }
     const draft = props.draft
-    void completePath(request.word).then(
+    void pathsFor(request.word).then(
       (paths) => {
         // The person kept typing: this answer is for a word that is gone.
         if (props.draft !== draft) return
@@ -382,7 +398,7 @@ export function CommandInput(props: {
       }
       if (event.key === 'Enter') {
         event.preventDefault()
-        accept(open.items[active()]!.value, open)
+        accept(open.items[active()]!, open)
         return
       }
       if (event.key === 'Escape') {
@@ -496,7 +512,6 @@ export function CommandInput(props: {
                 aria-describedby={props.describedBy}
                 aria-autocomplete="list"
                 aria-controls={menu() ? completionsId : undefined}
-                aria-activedescendant={menu() ? `${completionsId}-${active()}` : undefined}
                 placeholder={props.busy?.placeholder ?? 'Run a command'}
                 readonly={props.busy !== undefined}
                 data-busy={props.busy ? 'true' : undefined}
@@ -505,46 +520,44 @@ export function CommandInput(props: {
                 onFocus={() => props.busy?.onFocus()}
                 value={props.draft}
                 onInput={(event) => props.onDraft(event.currentTarget.value)}
-                onPaste={(event) => props.onPaste(event)}
                 onKeyDown={onKeyDown}
               />
             </div>
-            {/* Outside the list, which only exists once open: a live region must be there first. */}
+            {/*
+              Outside the list, which only exists once open: a live region must be there first. It
+              names the lit row, since the input keeps the focus.
+            */}
             <span class="dev-terminal-sr" aria-live="polite">
-              {menu()
-                ? `${menu()!.items.length} completions. Up and Down choose, Enter takes one.`
-                : ''}
+              {menu() ? completionStatus(menu()!.items, active()) : ''}
             </span>
             <Show when={menu()}>
               {(open) => (
-                <div ref={fitCompletions} class="dev-terminal-completions">
-                  <Listbox
-                    id={completionsId}
-                    aria-label="Completions"
-                    // The input keeps the focus and the keys, and names the lit row.
-                    virtualFocus
-                    activation="manual"
-                    tabindex={-1}
-                    value={String(active())}
-                  >
-                    <For each={open().items}>
-                      {(item, index) => (
-                        <ListboxItem
-                          id={`${completionsId}-${index()}`}
-                          value={String(index())}
-                          index={index()}
-                          data-active={index() === active() ? 'true' : undefined}
-                          onMouseDown={(event: MouseEvent) => {
-                            event.preventDefault()
-                            accept(item.value, open())
-                          }}
-                        >
-                          <code>{item.value}</code>
-                          <span>{item.detail}</span>
-                        </ListboxItem>
-                      )}
-                    </For>
-                  </Listbox>
+                <div
+                  ref={fitCompletions}
+                  class="dev-terminal-completions"
+                  id={completionsId}
+                  role="group"
+                  aria-label="Completions"
+                >
+                  <For each={open().items}>
+                    {(item, index) => (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        tabindex={-1}
+                        aria-pressed={index() === active() ? 'true' : 'false'}
+                        data-active={index() === active() ? 'true' : undefined}
+                        onMouseDown={(event: MouseEvent) => {
+                          event.preventDefault()
+                          accept(item, open())
+                        }}
+                      >
+                        <code>{item.value}</code>
+                        <span>{item.detail}</span>
+                      </Button>
+                    )}
+                  </For>
                 </div>
               )}
             </Show>
@@ -630,7 +643,10 @@ export function attachStartingFolder(cwd: string | undefined): { startingFolder?
 }
 
 /** A path as one shell word: plain paths as they are, anything else single-quoted. */
-export function shellQuote(path: string): string {
+export function shellQuote(path: string, shell?: string): string {
+  // PowerShell doubles a quote inside quotes, and reads `,`, `@` and `%` bare as its own syntax.
+  if (/^(?:pwsh|powershell)/i.test(shell ?? ''))
+    return /^[\w:./\\-]+$/.test(path) ? path : `'${path.replaceAll("'", "''")}'`
   return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`
 }
 
@@ -770,7 +786,10 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
       pickingInFlight = false
       setPicking(false)
     }
-    if (paths.length > 0) props.onInsert(`${paths.map(shellQuote).join(' ')} `)
+    if (paths.length > 0)
+      props.onInsert(
+        `${paths.map((path) => shellQuote(path, props.agent ? undefined : props.shell)).join(' ')} `
+      )
   }
   const [text, setText] = createSignal('')
 

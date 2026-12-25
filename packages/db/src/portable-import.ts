@@ -68,6 +68,7 @@ import {
   workspaces,
 } from './schema'
 import { appendWorkspaceEvent } from './transactions'
+import { isUniqueViolation } from './unique-violation'
 
 /** An external domain the bundle withholds. This destination restores none of them, so each is unavailable. */
 type PortableExternalDomain = Readonly<{
@@ -188,6 +189,23 @@ function normalizeUserSnapshots(
  * code; the destination is left unchanged on every failure.
  */
 export async function importPortableWorkspace(
+  database: AgentHqDatabase,
+  input: Readonly<{ bundle: unknown; importedAt?: Date; importer: UserPrincipalRef }>
+): Promise<PortableImportResult> {
+  try {
+    return await restoreWorkspace(database, input)
+  } catch (error) {
+    // The workspace id is new here, yet a record in the file has an id another workspace's holds.
+    if (isUniqueViolation(error))
+      throw new PortableImportError(
+        'target_exists',
+        'the destination already holds a record from this bundle'
+      )
+    throw error
+  }
+}
+
+async function restoreWorkspace(
   database: AgentHqDatabase,
   input: Readonly<{ bundle: unknown; importedAt?: Date; importer: UserPrincipalRef }>
 ): Promise<PortableImportResult> {

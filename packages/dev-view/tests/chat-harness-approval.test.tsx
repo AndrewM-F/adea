@@ -196,3 +196,23 @@ test('the host outcome settles the request with no buttons left', async () => {
     view.dispose()
   }
 })
+
+test('an accepted answer leaves no second one to give while the outcome is on its way', async () => {
+  const view = mount([answerable])
+  try {
+    await flush()
+    await flush()
+    view.button('Approve')!.click()
+    await flush()
+    view.release()
+    await flush()
+    await flush()
+    expect(view.inactive('Deny')).toBe(true)
+    expect(view.host.textContent).toContain('Answer sent. Waiting for the agent.')
+    view.button('Deny')?.click()
+    await flush()
+    expect(view.answers).toEqual([{ eventId: 'event-1', decision: 'approved' }])
+  } finally {
+    view.dispose()
+  }
+})

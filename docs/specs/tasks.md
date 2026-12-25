@@ -25,6 +25,19 @@ their first message, so it is about sessions, not Tasks.
 words a Task's state itself, and none shows a status another system reported. `TaskOverviewRow` draws a
 row and `TaskOverviewDetail` the open Task.
 
+## Who a Task is listed to
+
+A Task in a project follows the project (ADR 0012). A Task the lead recorded is also listed only to
+the people who can see the conversation that asked for it, from the point they joined it when it is a
+group; a workspace role does not open someone's chat, so it does not list the chat's Tasks. Naming
+another conversation on the Task does not change who reads it, and an archived conversation keeps its
+people. A Task a person made is listed to the workspace, whatever conversation it names.
+
+`visibleTaskRowCondition` in `packages/db/src/project-access.ts` is that rule as one SQL condition. The
+list, one Task, search, live events, artifacts, the portable export and every write by id use it, and
+someone it leaves out is answered "Task unavailable", as for a missing Task. A dependency the reader
+cannot see keeps its id, so the Task still waits for it; its title and state are not said.
+
 ## Compatibility with the old name
 
 Database ids, access rules and history never changed: the rename kept the `tasks` table and its ids.

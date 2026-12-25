@@ -21,7 +21,16 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ChevronLeft, PanelRightClose, PanelRightOpen } from '@lucide/solid'
-import { Match, Show, Switch, createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import {
+  Match,
+  Show,
+  Switch,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  untrack,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
@@ -30,7 +39,7 @@ import { errorText } from '../client'
 import { prRef, repoPathOf } from '../model/format'
 import { mergeDock, preferredMethod } from '../model/merge-dock'
 import type { PrTab } from '../model/persistence'
-import { checksFailing } from '../model/status'
+import { heldByHost, checksFailing } from '../model/status'
 import { capabilitiesOf, providerOf, termsOf, type PullRequestView } from '../model/types'
 import type { SourceControlState } from '../state'
 import type { AppActions } from './actions'
@@ -58,13 +67,22 @@ function tabCount(count: number): JSX.Element {
 }
 
 // A re-read of the same pull request (a revision bump, a mutation, a new head) keeps the detail
-// shown; opening another one loads it as a first read does.
+// shown.
 const samePullRequest = { identity: (source: { readonly id: string }) => source.id }
 
 /** The details panel docks beside the pull request from this width, in the view's text size. */
 const DETAILS_DOCK_EM = 50
 
-export function PullRequestDetail(props: {
+/** What a list row and the detail both tell about a pull request, to compare them by. */
+const newsOf = (pr: GitHubPullRequestSummary): string =>
+  JSON.stringify([
+    pr.updatedAt,
+    pr.headSha,
+    pr.reviewDecision,
+    Object.entries(pr.checks).toSorted(),
+  ])
+
+type PullRequestDetailProps = {
   pullRequestId: string
   repoId: string
   tab: PrTab
@@ -72,7 +90,19 @@ export function PullRequestDetail(props: {
   state: SourceControlState
   actions: AppActions
   onTab(tab: PrTab): void
-}): JSX.Element {
+}
+
+/** Each pull request gets its own detail: one kept for the next would carry over the comment
+ *  being typed, and an answer still on its way (a posted comment, a merge) would land on it. */
+export function PullRequestDetail(props: PullRequestDetailProps): JSX.Element {
+  return (
+    <Show when={props.pullRequestId} keyed>
+      {(id) => <OnePullRequest {...props} pullRequestId={id} />}
+    </Show>
+  )
+}
+
+function OnePullRequest(props: PullRequestDetailProps): JSX.Element {
   const client = props.state.client
   const cached = () =>
     props.state.openPulls(props.repoId).find((pr) => pr.id === props.pullRequestId)
@@ -89,6 +119,26 @@ export function PullRequestDetail(props: {
   createEffect(summary, (fresh) => {
     if (fresh) untrack(() => props.state).absorb(fresh)
   })
+  // The sync reads only the lists. A row that tells something newer than what is shown (a comment, a
+  // push, checks that finished), or that left a complete list (merged elsewhere), re-reads the
+  // detail; an unchanged one costs nothing.
+  createEffect(
+    () => {
+      const row = cached()
+      if (row) return { updatedAt: row.updatedAt, news: newsOf(row) }
+      const list = props.state.pulls().get(props.repoId)
+      return list && !list.more && !list.error ? 'gone' : undefined
+    },
+    (row, before) => {
+      const shown = untrack(summary)
+      if (!row || !shown) return
+      const moved =
+        row === 'gone'
+          ? typeof before === 'object' && shown.state === 'open'
+          : row.updatedAt >= shown.updatedAt && row.news !== newsOf(shown)
+      if (moved) setLocalRevision((value) => value + 1)
+    }
+  )
   const pr = createMemo((): PullRequestView | undefined => {
     const fresh = summary()
     return fresh ? props.state.link(fresh) : cached()
@@ -113,7 +163,7 @@ export function PullRequestDetail(props: {
   )
   const [commits] = createReadResource(
     () => (props.tab === 'commits' || props.tab === 'checks' ? atHead() : undefined),
-    async (source) => (await client.commits(source.id)).items,
+    async (source) => client.commits(source.id),
     samePullRequest
   )
   const [files] = createReadResource(
@@ -187,30 +237,36 @@ export function PullRequestDetail(props: {
     () => focusKeeper.settle(),
     { defer: true }
   )
-
-  createEffect(
-    () => props.pullRequestId,
-    () => {
-      setBusy(undefined)
-      setConfirmClose(false)
-      setOverlayOpen(false)
-    },
-    { defer: true }
-  )
-
+  // The pull request on screen, for what an action returns: by then none can be
+  // open here, when `props` can no longer be read.
+  let shown: string | undefined = untrack(() => props.pullRequestId)
+  onCleanup(() => {
+    shown = undefined
+  })
   const absorb = (next: GitHubPullRequestSummary) => {
-    setSummary(next)
+    if (next.id === shown) setSummary(next)
     props.state.absorb(next)
   }
 
-  const replaceItem = (item: GitHubTimelineItem) =>
+  const replaceItem = (pullRequestId: string, item: GitHubTimelineItem) => {
+    if (pullRequestId !== shown) return
     setTimeline((current) => {
       const list = current ?? []
       const exists = list.some((entry) => entry.id === item.id)
       return exists ? list.map((entry) => (entry.id === item.id ? item : entry)) : [...list, item]
     })
+  }
+
+  /** Resolving the last open thread can be what GitLab was waiting for. */
+  const replaceThread = (item: GitHubTimelineItem) => {
+    if (shown) replaceItem(shown, item)
+    const current = pr()
+    if (item.kind === 'thread' && item.resolved && current && heldByHost(current))
+      setLocalRevision((value) => value + 1)
+  }
 
   async function run(label: string, task: () => Promise<unknown>, success?: string) {
+    const id = shown
     setBusy(label)
     try {
       await task()
@@ -218,8 +274,10 @@ export function PullRequestDetail(props: {
     } catch (error) {
       props.actions.notify(errorText(error), 'error')
     } finally {
-      setBusy(undefined)
-      setLocalRevision((value) => value + 1)
+      if (id === shown) {
+        setBusy(undefined)
+        setLocalRevision((value) => value + 1)
+      }
     }
   }
 
@@ -364,7 +422,7 @@ export function PullRequestDetail(props: {
                         fallback={tabCount(current().checks.total)}
                       >
                         <Badge size="sm" variant="destructive">
-                          {current().checks.failing} failing
+                          {current().checks.failing || ''} failing
                         </Badge>
                       </Show>
                     </TabsTrigger>
@@ -390,11 +448,12 @@ export function PullRequestDetail(props: {
                     loading={timeline.loading}
                     {...(timeline.error ? { error: errorText(timeline.error) } : {})}
                     client={client}
+                    storage={props.state.storage}
                     {...(viewer() ? { viewer: viewer()! } : {})}
                     {...(viewerAvatar() ? { viewerAvatarUrl: viewerAvatar()! } : {})}
                     now={props.state.tick()}
                     actions={props.actions}
-                    onItem={replaceItem}
+                    onItem={replaceThread}
                   />
                 </div>
                 <Show when={dock()}>
@@ -486,7 +545,7 @@ export function PullRequestDetail(props: {
                   onLayout={(diffLayout) =>
                     props.state.setPreferences((prefs) => ({ ...prefs, diffLayout }))
                   }
-                  onThread={replaceItem}
+                  onThread={replaceThread}
                   onSubmitted={() => {
                     void refetchTimeline()
                     setLocalRevision((value) => value + 1)

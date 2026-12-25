@@ -91,3 +91,58 @@ test('a change that holds the whole list still disables every row', () => {
   expect(held('codex')).toBe(true)
   expect(held('gemini')).toBe(true)
 })
+
+const names = () =>
+  [...document.querySelectorAll('[data-harness-id]')].map((item) =>
+    item.getAttribute('data-harness-id')
+  )
+const drag = (type: string) => new Event(type, { bubbles: true, cancelable: true })
+/** Drags `from`'s handle onto `to`'s row and lets go there. */
+const dragOnto = (from: string, to: string) => {
+  document.querySelector(`[data-harness-handle="${from}"]`)!.dispatchEvent(drag('dragstart'))
+  flush()
+  const target = document.querySelector(`[data-harness-id="${to}"]`)!
+  target.dispatchEvent(drag('dragover'))
+  target.dispatchEvent(drag('drop'))
+  flush()
+}
+
+test('a row dropped on a row below it takes that place, the last one included', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const order = createHarnessOrder(undefined)
+  dispose = render(
+    () => (
+      <HarnessAccountsList
+        rows={[row('codex', 'Codex'), row('gemini', 'Gemini CLI'), row('qwen', 'Qwen Code')]}
+        busy={false}
+        order={order}
+      />
+    ),
+    root
+  )
+  expect(names()).toEqual(['codex', 'gemini', 'qwen'])
+  dragOnto('codex', 'gemini')
+  expect(names()).toEqual(['gemini', 'codex', 'qwen'])
+  expect(root.querySelector('[role="status"]')?.textContent).toBe('Codex moved to position 2 of 3.')
+  dragOnto('gemini', 'qwen')
+  expect(names()).toEqual(['codex', 'qwen', 'gemini'])
+  dragOnto('gemini', 'codex')
+  expect(names()).toEqual(['gemini', 'codex', 'qwen'])
+})
+
+test('a list read again keeps its rows, so a focused handle keeps focus', () => {
+  const [rows, setRows] = createSignal([row('codex', 'Codex'), row('gemini', 'Gemini CLI')])
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => <HarnessAccountsList rows={rows()} busy={false} order={createHarnessOrder(undefined)} />,
+    root
+  )
+  const handle = document.querySelector<HTMLElement>('[data-harness-handle="gemini"]')!
+  handle.focus()
+  setRows([row('codex', 'Codex'), { ...row('gemini', 'Gemini CLI'), version: '1.1.0' }])
+  flush()
+  expect(document.activeElement).toBe(handle)
+  expect(document.querySelector('[data-harness-version="gemini"]')?.textContent).toBe('1.1.0')
+})

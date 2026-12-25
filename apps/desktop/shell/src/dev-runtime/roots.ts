@@ -148,17 +148,18 @@ function trustedBirthtimeNs(stats: {
 }
 
 /** Stable identity comparison: only the replacement-proof fields, never the
- * mutable directory metadata (mtime/size change with content). Device + inode must match;
- * the creation time must match too once the bookmark has one, because an inode-reusing file
- * system (ext4) gives a folder recreated at the same path the old device + inode. */
+ * mutable directory metadata (mtime/size change with content). The inode and the creation time
+ * must match, because an inode-reusing file system (ext4) gives a folder recreated at the same
+ * path the old inode. The device number is only asked of a bookmark with no creation time yet: a
+ * disk can get another one each time it is mounted (a second NVMe or USB disk, a btrfs subvolume,
+ * an APFS volume), and the folder on it was not replaced. */
 function sameRootIdentity(record: RootBookmarkRecord, fresh: RootIdentity): boolean {
-  if (record.rootIdentity.device !== fresh.identity.device) return false
   if (record.rootIdentity.inode !== fresh.identity.inode) return false
   // Compared against the raw value: the trust test only decides whether to record one, and a
   // recorded creation time never changes while the folder lives (even if its mtime is reset).
-  return (
-    record.rootBirthtimeNs === undefined || record.rootBirthtimeNs === fresh.identity.birthtimeNs
-  )
+  if (record.rootBirthtimeNs !== undefined)
+    return record.rootBirthtimeNs === fresh.identity.birthtimeNs
+  return record.rootIdentity.device === fresh.identity.device
 }
 
 /** The creation-time field a record carries for this identity (omitted when unknown). */
@@ -312,14 +313,15 @@ export function createRootBookmarkAuthority(options: {
         entry.state !== 'revoked' &&
         entry.canonicalRoot === canonicalRoot
     )
-    if (existing && existing.state === 'active') {
+    // An active bookmark nobody checked since its folder was replaced is stale all the same.
+    if (existing?.state === 'active' && sameRootIdentity(existing, fresh)) {
       // Idempotency does not waive the owner-approval contract. Consume the
       // fresh, action-bound approval even for a durable no-op so a forged
       // structural record can never receive a successful mutation response.
       approvalVerifier.consume(approval, input.scope, AUTHORIZE_ROOT_ACTION)
       return existing
     }
-    if (existing && existing.state === 'stale') {
+    if (existing) {
       approvalVerifier.consume(approval, input.scope, AUTHORIZE_ROOT_ACTION)
       // Owner re-authorization of the same canonical root refreshes identity.
       const { rootBirthtimeNs: _previous, ...rest } = existing
@@ -423,7 +425,8 @@ export function createRootBookmarkAuthority(options: {
     approvalVerifier.recordIssuance(approval, input.scope, AUTHORIZE_ROOT_ACTION)
     return mint({
       scope: input.scope,
-      label: input.label ?? basename(canonicalRoot),
+      // A folder's name can be longer than a label, and `/` has none.
+      label: (input.label || basename(canonicalRoot) || canonicalRoot).slice(0, 128).toWellFormed(),
       kind,
       absolutePath: input.absolutePath,
       approval,
@@ -575,8 +578,28 @@ export function createRootBookmarkAuthority(options: {
     return pageOf(filtered, input.cursor, input.limit)
   }
 
+  /** Every bookmark of the scope, revoked ones included. Host checks use this; `list` is one page. */
+  function listAll(scope: DevScope): RootBookmarkRecord[] {
+    return loadRecords().filter((entry) => sameScope(entry.scope, scope))
+  }
+
   mkdirSync(storeDir, { recursive: true, mode: 0o700 })
-  return Object.freeze({ mint, authorize, revoke, validate, resolvePath, list })
+  return Object.freeze({ mint, authorize, revoke, validate, resolvePath, list, listAll })
 }
 
 export type RootBookmarkAuthority = ReturnType<typeof createRootBookmarkAuthority>
+
+/** Every root bookmark of a scope, across `list`'s pages. A check that reads one page misses folders. */
+export function everyRootBookmark(
+  roots: Pick<RootBookmarkAuthority, 'list'>,
+  input: { scope: DevScope; kind?: 'directory' | 'repository' }
+): RootBookmarkRecord[] {
+  const found: RootBookmarkRecord[] = []
+  let cursor: string | undefined
+  do {
+    const page = roots.list({ ...input, limit: MAX_PAGE_LIMIT, ...(cursor ? { cursor } : {}) })
+    found.push(...page.items)
+    cursor = page.nextCursor
+  } while (cursor)
+  return found
+}

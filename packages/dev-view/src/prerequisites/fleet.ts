@@ -35,6 +35,9 @@ const POLL_MS = 1_200
 /** The longest installer (Docker Sandboxes through Homebrew) gets 15 minutes; stop a bit after. */
 const FOLLOW_LIMIT_MS = 16 * 60_000
 
+/** Status reads in a row that may go unanswered before an install is no longer followed. */
+const MISSED_READS = 5
+
 const message = (error: unknown): string =>
   error instanceof Error && error.message ? error.message : 'That machine did not answer.'
 
@@ -56,18 +59,28 @@ export function createPrerequisiteFleet(
   >({})
   const generations = new Map<string, number>()
 
+  /** Why the last thing a person asked of a machine was refused; a status read never clears it. */
+  const refusals = new Map<string, string>()
+
   const update = (machineId: string, change: Partial<MachinePrerequisiteState>) =>
     setStates((current) => {
       const { error: _previous, ...rest } = current[machineId] ?? { loading: false }
-      const next = { ...rest, ...change }
+      const refused = refusals.get(machineId)
+      const next = { ...rest, ...(refused ? { error: refused } : {}), ...change }
       return { ...current, [machineId]: next as MachinePrerequisiteState }
     })
 
-  /** Runs one request for a machine; its answer lands only if no newer request started since. */
+  /**
+   * Runs one request for a machine; its answer lands only if no newer request started since. What
+   * a person `asked` for tells its refusal in any case: a status read following another install
+   * must not hide it. An install its answer shows running is followed, whoever started it.
+   */
   async function request(
     machineId: string,
-    call: (port: PrerequisitePort) => Promise<HostPrerequisiteReport>
+    call: (port: PrerequisitePort) => Promise<HostPrerequisiteReport>,
+    asked = true
   ): Promise<HostPrerequisiteReport | undefined> {
+    if (asked) refusals.delete(machineId)
     const generation = (generations.get(machineId) ?? 0) + 1
     generations.set(machineId, generation)
     const port = options.port(machineId)
@@ -79,10 +92,14 @@ export function createPrerequisiteFleet(
     try {
       const report = await call(port)
       if (generations.get(machineId) === generation) update(machineId, { report, loading: false })
+      for (const item of report.prerequisites)
+        if (item.job.state === 'running') void follow(machineId, item.id, report)
       return report
     } catch (error) {
+      if (asked) refusals.set(machineId, message(error))
       if (generations.get(machineId) === generation)
         update(machineId, { loading: false, error: message(error) })
+      else if (asked) update(machineId, {})
       return undefined
     }
   }
@@ -92,11 +109,39 @@ export function createPrerequisiteFleet(
     machineId: string,
     id: PrerequisiteId
   ): Promise<HostPrerequisiteReport | undefined> {
-    let report = await request(machineId, (port) => port.install(id))
+    const report = await request(machineId, (port) => port.install(id))
+    return report && running(report, id) ? follow(machineId, id, report) : report
+  }
+
+  /** The installs followed now; a second follower would only ask twice as often. */
+  const followed = new Map<string, Promise<HostPrerequisiteReport | undefined>>()
+
+  function follow(
+    machineId: string,
+    id: PrerequisiteId,
+    first: HostPrerequisiteReport
+  ): Promise<HostPrerequisiteReport | undefined> {
+    const key = `${machineId}\n${id}`
+    const current =
+      followed.get(key) ?? poll(machineId, id, first).finally(() => followed.delete(key))
+    followed.set(key, current)
+    return current
+  }
+
+  async function poll(
+    machineId: string,
+    id: PrerequisiteId,
+    first: HostPrerequisiteReport
+  ): Promise<HostPrerequisiteReport | undefined> {
+    let report: HostPrerequisiteReport | undefined = first
     const deadline = now() + FOLLOW_LIMIT_MS
+    let missed = 0
     while (report && running(report, id) && now() < deadline) {
       await sleep(POLL_MS)
-      report = await request(machineId, (port) => port.status())
+      const next = await request(machineId, (port) => port.status(), false)
+      // One read that failed says nothing about the job: it is still followed.
+      missed = next ? 0 : missed + 1
+      if (next || missed >= MISSED_READS) report = next
     }
     return report
   }
@@ -105,17 +150,24 @@ export function createPrerequisiteFleet(
     /** A machine's state. Reactive. */
     state: (machineId: string): MachinePrerequisiteState =>
       states()[machineId] ?? { loading: false },
-    /** Reads every listed machine in parallel; `recheck` probes again instead of using the cache. */
+    /**
+     * Reads every listed machine in parallel; `recheck` probes again instead of using the cache.
+     * An install already running there (Settings closed and opened again, another device) is
+     * followed to its end, in the background.
+     */
     async refresh(
       machineIds: readonly string[],
       refreshOptions: Readonly<{ recheck?: boolean }> = {}
     ): Promise<void> {
       await Promise.allSettled(
-        machineIds.map((machineId) =>
-          request(machineId, (port) =>
-            port.status(refreshOptions.recheck ? { refresh: true } : undefined)
+        machineIds.map((machineId) => {
+          if (refreshOptions.recheck) refusals.delete(machineId)
+          return request(
+            machineId,
+            (port) => port.status(refreshOptions.recheck ? { refresh: true } : undefined),
+            false
           )
-        )
+        })
       )
     },
     install,
@@ -129,8 +181,7 @@ export function createPrerequisiteFleet(
       else if (action === 'cancel') await fleet.cancel(machineId, id)
       else if (action === 'defer') await fleet.defer(machineId, id, true)
       else if (action === 'undefer') await fleet.defer(machineId, id, false)
-      else if (action === 'recheck')
-        await request(machineId, (port) => port.status({ refresh: true }))
+      else if (action === 'recheck') await fleet.refresh([machineId], { recheck: true })
     },
     /** The bulk plan over the reports known now (see `planPrerequisiteApply`). */
     plan(

@@ -22,6 +22,7 @@ import {
   priceRow,
   type OnlinePrices,
 } from '../shell/src/dev-runtime/usage/online-prices'
+import { createUsageService } from '../shell/src/dev-runtime/usage/service'
 import { decodeUsageAppState, decodeUsageReport } from '../../../packages/types/src/dev-runtime'
 
 const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'dev-runtime', 'usage', 'fixtures')
@@ -107,7 +108,7 @@ describe('ccusage parsing (fixtures captured from 20.0.48)', () => {
     const session = parsed.sections.session![0]!
     expect(session.agents).toHaveLength(1)
     expect(session.lastActivity).toBe('2026-11-10T06:22:52.879Z')
-    expect(parsed.unpricedModels).toEqual(['example-free-model'])
+    expect(parsed.unpricedModels).toEqual(['mimo-v2.6-flash-free'])
   })
 
   test('refuses the legacy {type,data} shape and a drifted field instead of guessing', () => {
@@ -183,7 +184,7 @@ describe('the Usage host', () => {
   test('online prices price the models the bundled list lacks, without a rescan', async () => {
     const catalog = {
       acme: {
-        models: { 'example-free-model': { cost: { input: 1, output: 2 } } },
+        models: { 'mimo-v2.6-flash-free': { cost: { input: 1, output: 2 } } },
       },
     }
     const usage = host({
@@ -191,7 +192,7 @@ describe('the Usage host', () => {
     })
     await usage.setEnabled(true)
     const offline = await usage.report({ granularity: 'daily' })
-    expect(offline.unpricedModels).toEqual(['example-free-model'])
+    expect(offline.unpricedModels).toEqual(['mimo-v2.6-flash-free'])
     const online = decodeUsageReport(
       await usage.report({ granularity: 'daily', onlinePrices: true })
     )
@@ -289,9 +290,21 @@ describe('the Usage host', () => {
     expect(out.agents[0]!.models[1]!.costMicros).toBe('3200000')
   })
 
+  test('a model is priced by its maker, not by whichever reseller the catalog lists first', () => {
+    const at = (input: number, output: number) => ({
+      models: { 'grok-4.7': { cost: { input, output } } },
+    })
+    const price = catalogPrices({ aigrow: at(0.5, 1.5), xai: at(2, 6), other: at(3, 9) })
+    expect(price('grok-4.7')).toMatchObject({ input: 2, output: 6 })
+    // A model that only resellers list still has a price.
+    expect(catalogPrices({ aigrow: at(0.5, 1.5) })('grok-4.7')?.input).toBe(0.5)
+  })
+
   test('the models.dev catalog is read once a day and normalizes model names', async () => {
     expect(normalizeModel('openrouter/moonshotai/Kimi-K2.5')).toBe('kimi-k2.5')
     expect(normalizeModel('claude-sonnet-4-5-20250929')).toBe('claude-sonnet-4-5')
+    // How ccusage 20.1.3 names a model that Pi ran.
+    expect(normalizeModel('[pi] MiniMax-M4-Highspeed')).toBe('minimax-m4-highspeed')
     let downloads = 0
     const cachePath = join(tempDir(), 'models-dev.json')
     const prices = createOnlinePrices({
@@ -316,6 +329,71 @@ describe('the Usage host', () => {
       },
     })
     expect((await again.lookup())?.('mimo-v2-flash')?.input).toBe(0.1)
+  })
+
+  // Each period and range asked again and waited out the 15-second limit while models.dev hung.
+  test('a price list that fails is not asked for again at once', async () => {
+    let clock = Date.parse('2026-11-10T08:00:00Z')
+    let downloads = 0
+    let fail = () => {}
+    const prices = createOnlinePrices({
+      cachePath: join(tempDir(), 'models-dev.json'),
+      now: () => clock,
+      fetch: () => {
+        downloads += 1
+        return new Promise((_resolve, reject) => {
+          fail = () => reject(new Error('timed out'))
+        })
+      },
+    })
+    const waiting = [prices.lookup(), prices.lookup()]
+    fail()
+    expect(await Promise.all(waiting)).toEqual([undefined, undefined])
+    expect(await prices.lookup()).toBeUndefined()
+    expect(downloads).toBe(1)
+    clock += 60_000
+    void prices.lookup()
+    expect(downloads).toBe(2)
+    fail()
+  })
+
+  // The first provider listed won, so Gemini was priced at a reseller's half rate.
+  test("a model's own maker sets its price, whatever order the catalog lists them in", () => {
+    const at = (input: number, maker?: string) => ({
+      models: {
+        'gemini-3.6-flash': {
+          cost: { input, output: input * 5 },
+          ...(maker ? { canonical_model_id: `${maker}/gemini-3.6-flash` } : {}),
+        },
+      },
+    })
+    const reseller = at(0.75, 'google')
+    expect(catalogPrices({ reseller, google: at(1.5, 'google') })('gemini-3.6-flash')?.input).toBe(
+      1.5
+    )
+    expect(catalogPrices({ google: at(1.5, 'google'), reseller })('gemini-3.6-flash')?.input).toBe(
+      1.5
+    )
+    // The catalog names no maker: a known one's own price still wins, then the first listed.
+    expect(catalogPrices({ reseller: at(0.75), google: at(1.5) })('gemini-3.6-flash')?.input).toBe(
+      1.5
+    )
+    expect(catalogPrices({ reseller: at(0.75), other: at(1.5) })('gemini-3.6-flash')?.input).toBe(
+      0.75
+    )
+  })
+
+  test('names only the unpriced models the report itself used', async () => {
+    const usage = host()
+    await usage.setEnabled(true)
+    const models = async (request: { since?: string; until?: string; agents?: string[] }) =>
+      (await usage.report({ granularity: 'daily', ...request })).unpricedModels
+    expect(await models({ since: '2026-11-01', until: '2026-11-10' })).toEqual([
+      'mimo-v2.6-flash-free',
+    ])
+    // Last used on 9 November: not a gap in a later range, nor in another agent's cost.
+    expect(await models({ since: '2026-11-10', until: '2026-11-10' })).toEqual([])
+    expect(await models({ agents: ['codex'] })).toEqual([])
   })
 
   test('filters to the chosen agents and re-totals', async () => {
@@ -377,6 +455,48 @@ describe('the Usage host', () => {
     expect(usage.status().engine.state).toBe('missing')
   })
 
+  // An app update makes the next report reinstall; turning off mid-way left that download behind.
+  test('turning off during a reinstall deletes what it downloaded', async () => {
+    let finish = () => {}
+    let installed = true
+    const installer = fakeInstaller({
+      verified: () => (installed ? '/bin/ccusage' : undefined),
+      install: () =>
+        new Promise((resolve) => {
+          finish = () => {
+            installed = true
+            resolve('/bin/ccusage')
+          }
+        }),
+    })
+    installer.remove = () => {
+      installed = false
+    }
+    const usage = host({ installer })
+    await usage.setEnabled(true)
+    installed = false
+    const report = usage.report({ granularity: 'daily' }).catch((error: unknown) => error)
+    await usage.setEnabled(false)
+    finish()
+    expect(await report).toBeInstanceOf(UsageHostError)
+    expect(installed).toBe(false)
+    expect(usage.calls).toHaveLength(0)
+  })
+
+  // Windows keeps a running binary locked, so deleting it threw before the choice was saved: Usage
+  // stayed on and went on reading transcripts.
+  test('turning off holds when the download cannot be deleted', async () => {
+    const installer = fakeInstaller()
+    const usage = host({ installer })
+    await usage.setEnabled(true)
+    installer.remove = () => {
+      throw new Error('EBUSY: resource busy or locked')
+    }
+    expect((await usage.setEnabled(false)).enabled).toBe(false)
+    expect(usage.status().enabled).toBe(false)
+    await expect(usage.report({ granularity: 'daily' })).rejects.toThrow(/Usage is off/)
+  })
+
   test('a failing run is reported with its exit code and is not cached', async () => {
     let attempts = 0
     const usage = host({
@@ -408,6 +528,23 @@ describe('the Usage host', () => {
       expect(row.accountLabel).toBe('Last 30 days')
     }
     expect(usage.adapter.source).toBe('local_transcript_estimate')
+  })
+
+  // The first listing after a restart answered from an old saved scan but was stamped as just
+  // captured, so it stayed for five minutes with nothing marking it as old.
+  test("an estimate from an old saved scan keeps that scan's time and has expired", async () => {
+    const scanned = Date.parse('2026-11-10T08:00:00Z')
+    let clock = scanned
+    const usage = host({ now: () => clock })
+    await usage.setEnabled(true)
+    await usage.report({ granularity: 'daily' })
+    clock += 60 * 60_000
+    const service = createUsageService({ adapters: [usage.adapter], now: () => clock })
+    await service.refreshStale()
+    const [record] = service.list()
+    expect(record!.capturedAt).toBe(new Date(scanned).toISOString())
+    expect(Date.parse(record!.expiresAt!)).toBe(scanned + 5 * 60_000)
+    expect(service.fresh()).toBe(false)
   })
 
   test('blocks reports carry the windows and decode on the wire', async () => {

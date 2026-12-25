@@ -15,12 +15,21 @@ import {
   readWorktreesPreference,
   type WorktreesPreference,
 } from '../shell/src/gitbutler/host'
-import type { GitButlerInstaller } from '../shell/src/gitbutler/install'
+import {
+  createGitButlerInstaller,
+  runProcess,
+  type GitButlerInstaller,
+} from '../shell/src/gitbutler/install'
 import { planIncludeCopy } from '../shell/src/dev-runtime/worktrees/include-copy'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import { writeFakeBut } from './gitbutler-fake-but'
 import { git, initRepo } from './worktree-fixtures'
+
+/** Runs what is already queued: the host settles an install over a few promise turns. */
+const promisesSettled = async () => {
+  for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setImmediate(resolve))
+}
 
 const scratch: string[] = []
 const tempDir = () => {
@@ -238,6 +247,95 @@ describe('GitButler host', () => {
     await new Promise((r) => setTimeout(r, 5))
     expect((await h.status()).install).toEqual({ state: 'failed', message: 'network down' })
   })
+
+  test('cancelling a download ends idle, not as a failed install', async () => {
+    const dir = tempDir()
+    // The real installer over a request that ends only when its signal aborts, as `fetch` does.
+    const installer = createGitButlerInstaller({
+      root: join(dir, 'tools', 'gitbutler'),
+      platform: 'darwin',
+      arch: 'arm64',
+      locate: async () => undefined,
+      fetch: (_url, init) =>
+        new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+        }),
+    })
+    const { h } = host({ found: false, installer })
+    await h.install()
+    await h.cancelInstall()
+    await promisesSettled()
+    expect((await h.status()).install).toEqual({ state: 'idle' })
+  })
+
+  test('two installs asked for at once start one, and Cancel stops it', async () => {
+    const signals: AbortSignal[] = []
+    const installer: GitButlerInstaller = {
+      info: async () => ({ version: '0.23.2', downloadMb: 47, source: 'installer' }),
+      install: ({ signal }) => {
+        signals.push(signal!)
+        return new Promise((_, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason))
+        )
+      },
+    }
+    const { h } = host({ found: false, installer })
+    await Promise.all([h.install(), h.install()])
+    expect(signals).toHaveLength(1)
+    await h.cancelInstall()
+    expect(signals[0]!.aborted).toBe(true)
+  })
+
+  test('a failed install is forgotten once GitButler is there', async () => {
+    let found = false
+    const dir = tempDir()
+    const h = createGitButlerHost({
+      dataDir: dir,
+      platform: 'darwin',
+      detectTtlMs: 0,
+      readPreference: () => 'auto',
+      detect: async () =>
+        found ? { ...installed, realPath: installed.path } : { state: 'missing' },
+      installer: {
+        info: async () => ({ version: '0.23.2', downloadMb: 47, source: 'installer' }),
+        install: async () => {
+          throw new Error('network down')
+        },
+      },
+    })
+    await h.install()
+    await promisesSettled()
+    expect((await h.status()).install).toEqual({ state: 'failed', message: 'network down' })
+    // The person installs it by hand.
+    found = true
+    expect((await h.status()).install).toEqual({ state: 'idle' })
+  })
+
+  test('cancelling a download ends the install, with no failure', async () => {
+    const installer = createGitButlerInstaller({
+      root: tempDir(),
+      platform: 'darwin',
+      arch: 'arm64',
+      locate: async () => undefined,
+      // Never answers, and fails as fetch does when its signal aborts.
+      fetch: (_url, init) =>
+        new Promise((_, reject) =>
+          init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))
+        ),
+    })
+    const { h } = host({ found: false, installer })
+    expect((await h.install()).install.state).toBe('installing')
+    expect((await h.cancelInstall()).install).toEqual({ state: 'idle' })
+  })
+
+  test('a step does not start once the install was cancelled', async () => {
+    const step = runProcess(process.execPath, ['--version'], {
+      env: {},
+      timeoutMs: 5000,
+      signal: AbortSignal.abort(),
+    })
+    await expect(step).rejects.toMatchObject({ code: 'gitbutler_install_cancelled' })
+  })
 })
 
 describe('GitButler driver wrapper', () => {
@@ -321,6 +419,10 @@ describe('GitButler driver wrapper', () => {
     expect((await h.status()).sessionBranches).toEqual([
       { sessionId: 's1', branch: 'adea/fix-login' },
     ])
+    // Kept for the session's next start of the app.
+    expect(JSON.parse(readFileSync(join(dir, 'gitbutler', 'sessions.json'), 'utf8'))).toMatchObject(
+      [{ sessionId: 's1', branch: 'adea/fix-login' }]
+    )
   })
 
   test('closing a GitButler-mode connection ends its session', async () => {
@@ -392,9 +494,7 @@ describe('Copy into new worktrees', () => {
 describe('Worktree folder', () => {
   const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
   const roots = (...canonicalRoots: string[]) => ({
-    list: () => ({
-      items: canonicalRoots.map((canonicalRoot) => ({ canonicalRoot, state: 'active' })),
-    }),
+    listAll: () => canonicalRoots.map((canonicalRoot) => ({ canonicalRoot, state: 'active' })),
   })
 
   test('the preference is read from the desktop preferences file', () => {

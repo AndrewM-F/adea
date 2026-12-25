@@ -32,6 +32,17 @@ export function shellWord(word: string): string {
 }
 
 /**
+ * The words before a command that take `unsetEnv` out of its environment, except what the host sets
+ * itself. Only names are arguments here, never a value.
+ */
+function withoutVariables(
+  input: Readonly<{ env?: Readonly<Record<string, string>>; unsetEnv?: readonly string[] }>
+): string[] {
+  const names = (input.unsetEnv ?? []).filter((name) => input.env?.[name] === undefined)
+  return names.length > 0 ? ['/usr/bin/env', ...names.flatMap((name) => ['-u', name])] : []
+}
+
+/**
  * The command line that starts the harness: its host-built environment as assignments ahead of the
  * command (so it reaches the harness only, not the shell around it), then the executable and its
  * flags. The shell applies them itself: through `env` they would be arguments of a process, which
@@ -41,12 +52,38 @@ export function harnessCommandLine(input: {
   executable: string
   args?: readonly string[]
   env?: Readonly<Record<string, string>>
+  /** Variables the harness must not see, also when the shell's own start-up files set them. */
+  unsetEnv?: readonly string[]
 }): string {
   const assignments = Object.entries(input.env ?? {}).map(
     ([key, value]) => `${key}=${shellWord(value)}`
   )
   const words = [input.executable, ...(input.args ?? [])].map(shellWord)
-  return [...assignments, ...words].join(' ')
+  return [...assignments, ...withoutVariables(input), ...words].join(' ')
+}
+
+/**
+ * The argv and environment of a harness that is the terminal's own program. Herdr Core only adds to
+ * its own environment, so `env` takes the unwanted variables out; Windows has no `env`, and there
+ * they are emptied, which Claude Code, Codex and Gemini CLI all read as not set.
+ */
+export function harnessProgram(
+  input: Readonly<{
+    shell: string
+    args?: readonly string[]
+    env?: Readonly<Record<string, string>>
+    unsetEnv?: readonly string[]
+  }>,
+  platform: NodeJS.Platform = process.platform
+): { argv: string[]; env?: Readonly<Record<string, string>> } {
+  const argv = [input.shell, ...(input.args ?? [])]
+  const unset = input.unsetEnv ?? []
+  if (unset.length > 0 && platform === 'win32')
+    return { argv, env: { ...Object.fromEntries(unset.map((name) => [name, ''])), ...input.env } }
+  return {
+    argv: [...withoutVariables(input), ...argv],
+    ...(input.env ? { env: input.env } : {}),
+  }
 }
 
 /**

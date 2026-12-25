@@ -102,6 +102,11 @@ export function FileSourceControlSlot(props: {
   changeGuestIndex?: Parameters<typeof SourceControlPane>[0]['changeGuestIndex']
   runtimeSessionId: string | undefined
   /**
+   * A project is selected: with no worktree known for it, the panes show none rather than another
+   * project's.
+   */
+  projectSelected?: boolean
+  /**
    * The selected session's own worktree, so the Files and Source Control
    * panes act on the worktree the session belongs to rather than the first
    * ready one on the node.
@@ -178,12 +183,16 @@ export function FileSourceControlSlot(props: {
   // workspace folder; an approved SSH folder names itself.
   const [branch, setBranch] = createCurrentSignal<string>()
   const [root, setRoot] = createCurrentSignal<string>()
+  // The branch Git's own status names. The worktree record above keeps the one it was added with,
+  // so after a checkout in a terminal the bar named a branch nothing was committed to.
+  const [gitBranch, setGitBranch] = createSignal<{ worktreeId: string; label: string }>()
   let branchRead = 0
   // Memos, so the panes stay mounted while a context resolves: only a new label swaps them.
   const filesLabel = createMemo(() => props.sessionToolLabel?.('files_read'))
   const sourceControlLabel = createMemo(() => props.sessionToolLabel?.('source_control'))
-  // A selected session's tools act on its own worktree only: none known is nothing to show.
-  const sessionScoped = () => props.runtimeSessionId !== undefined
+  // A selected session's tools act on its own worktree only, and a selected project's on its own
+  // checkout only: none known is nothing to show.
+  const sessionScoped = () => props.runtimeSessionId !== undefined || props.projectSelected === true
   createEffect(
     () =>
       [
@@ -229,7 +238,12 @@ export function FileSourceControlSlot(props: {
     if (folder) return locationFolderLabel(folder)
     if (props.guestPath !== undefined) return shownPane() === 'files' ? props.guestPath : undefined
     if (props.guestPending) return undefined
-    const shownBranch = sessionBranch() ?? branch()
+    const read = gitBranch()
+    const current =
+      read && (props.sessionWorktreeId ?? read.worktreeId) === read.worktreeId
+        ? displayBranch(read.label)
+        : branch()
+    const shownBranch = sessionBranch() ?? current
     return shownPane() === 'files' ? (root() ?? shownBranch) : shownBranch
   }
   const barIcon = () => (props.location || shownPane() === 'files' ? 'folder' : 'branch')
@@ -292,8 +306,10 @@ export function FileSourceControlSlot(props: {
         <props.parts.SourceControlPane
           runtime={props.runtime}
           runtimeSessionId={props.runtimeSessionId}
+          sessionScoped={sessionScoped()}
           worktreeId={props.sessionWorktreeId}
           branchLine={false}
+          onBranch={(worktreeId, name) => setGitBranch({ worktreeId, label: name })}
           indexOnly={props.indexOnly}
           allowStagedCommit={props.allowStagedCommit}
           stageFiles={props.stageFiles}

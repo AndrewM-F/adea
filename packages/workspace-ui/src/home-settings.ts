@@ -8,6 +8,8 @@ import { homeCatalogFor, type HomeTheme } from './home-catalog'
  */
 
 export type HomeBackgroundMode = 'catalog' | 'color' | 'rotate' | 'upload'
+/** The background modes under Customize's Image tab. */
+export type HomeImageMode = Exclude<HomeBackgroundMode, 'color'>
 export type HomeRotation = 'hourly' | 'daily' | 'launch'
 export type HomeClock = '12h' | '24h' | 'off'
 export type HomeUsageView = 'bars' | 'gauges'
@@ -108,6 +110,8 @@ export type HomeSettingsV1 = Readonly<{
    * record, so a stored mode alone cannot tell a choice from the default of the day it was saved.
    */
   backgroundChosen: boolean
+  /** What the Image tab last showed, which it returns to from Color. */
+  imageMode: HomeImageMode
   /** The catalog scene picked for each theme. */
   catalog: Readonly<Record<HomeTheme, string>>
   color: HomeColorId
@@ -139,6 +143,7 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   // The theme's own background until the person picks a scene, a color or an upload.
   background: 'color',
   backgroundChosen: false,
+  imageMode: 'catalog',
   catalog: Object.freeze({
     dark: homeCatalogFor('dark')[0]?.id ?? 'rainy-studio',
     light: homeCatalogFor('light')[0]?.id ?? 'koi-garden',
@@ -158,6 +163,7 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
 })
 
 const MODES: readonly HomeBackgroundMode[] = ['catalog', 'color', 'rotate', 'upload']
+const IMAGE_MODES: readonly HomeImageMode[] = ['catalog', 'rotate', 'upload']
 const ROTATIONS: readonly HomeRotation[] = ['hourly', 'daily', 'launch']
 const CLOCKS: readonly HomeClock[] = ['12h', '24h', 'off']
 const USAGE_VIEWS: readonly HomeUsageView[] = ['bars', 'gauges']
@@ -191,6 +197,7 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
   return Object.freeze({
     version: 1,
     ...background,
+    imageMode: pick(r.imageMode, IMAGE_MODES, d.imageMode),
     catalog,
     color: normalizeHomeColor(r.color, d.color),
     rotation: pick(r.rotation, ROTATIONS, d.rotation),
@@ -279,7 +286,7 @@ function withBuiltIns<L extends HomeColumns>(columns: HomeWidgetId[][], defaults
 /**
  * A stored two-column layout with repeated and malformed ids dropped and the built-in widgets it
  * lacks back in their default column. Ids of widgets Home does not offer now are kept (an
- * installed app's, whose app registers later); `homeLayoutFor` places the widgets Home has.
+ * installed app's, whose app registers later); `placeHomeWidgets` places the widgets Home has.
  */
 export function normalizeHomeLayout(raw: unknown): HomeLayout {
   if (!Array.isArray(raw) || raw.length !== 2) return defaultHomeLayout
@@ -318,20 +325,31 @@ export function normalizeHomeLayout3(
 }
 
 /**
- * The layout of the widgets Home offers now: the stored order of the ones it has, then any it has
- * not placed yet at the end of their default column (the last one when the layout has fewer).
+ * The stored layout with any widget it has not placed yet at the end of its default column (the
+ * last one when the layout has fewer). Widgets Home does not offer now keep their place, so a
+ * move saved before an installed app loads does not forget where that app's widgets were.
  */
-export function homeLayoutFor<L extends HomeColumns>(
+export function placeHomeWidgets<L extends HomeColumns>(
   layout: L,
   widgets: readonly HomeWidgetPlacement[]
 ): L {
-  const offered = new Set(widgets.map((widget) => widget.id))
-  const columns = layout.map((column) => column.filter((id) => offered.has(id)))
+  const columns = layout.map((column) => [...column])
   const placed = new Set(columns.flat())
   for (const widget of widgets)
     if (!placed.has(widget.id))
       columns[Math.min(widget.defaultColumn ?? 1, columns.length - 1)]!.push(widget.id)
   return freezeColumns<L>(columns)
+}
+
+/** `placeHomeWidgets` with only the widgets Home offers now. */
+export function homeLayoutFor<L extends HomeColumns>(
+  layout: L,
+  widgets: readonly HomeWidgetPlacement[]
+): L {
+  const offered = new Set(widgets.map((widget) => widget.id))
+  return freezeColumns<L>(
+    placeHomeWidgets(layout, widgets).map((column) => column.filter((id) => offered.has(id)))
+  )
 }
 
 /** Whether a widget is on Home: the person's choice, else the widget's default. */
@@ -678,7 +696,10 @@ export function homeGaugeLabel(label: string): string {
   return fits(name) ? name : name.slice(0, GAUGE_LABEL_MAX)
 }
 
-/** Quick due times for a reminder: later today (17:00, or in an hour once that has passed) or tomorrow 09:00. */
+/**
+ * Quick due times for a reminder: later today (17:00, or in an hour once that has passed, 23:59 at
+ * the latest) or tomorrow 09:00.
+ */
 export function homeReminderDue(choice: 'today' | 'tomorrow', now: Date): string {
   const due = new Date(now)
   if (choice === 'tomorrow') {
@@ -686,7 +707,10 @@ export function homeReminderDue(choice: 'today' | 'tomorrow', now: Date): string
     due.setHours(9, 0, 0, 0)
   } else {
     due.setHours(17, 0, 0, 0)
-    if (due.getTime() <= now.getTime()) due.setTime(now.getTime() + 60 * 60 * 1000)
+    if (due.getTime() <= now.getTime()) {
+      const lastMinute = new Date(now).setHours(23, 59, 0, 0)
+      due.setTime(Math.min(now.getTime() + 60 * 60 * 1000, lastMinute))
+    }
   }
   return due.toISOString()
 }
@@ -699,8 +723,8 @@ export const HOME_REMINDER_TIMES: readonly string[] = Array.from({ length: 48 },
 
 /**
  * A reminder due on `day` at `time` (`HH:MM`, local), as an ISO string. Either
- * half may be missing: the day falls back to the current due's day, then today;
- * the time to the current due's time, then 09:00.
+ * half may be missing: the day falls back to the current due's day, then today
+ * (tomorrow when the time has passed); the time to the current due's time, then 09:00.
  */
 export function homeReminderAt(
   current: string | undefined,
@@ -716,6 +740,8 @@ export function homeReminderAt(
     .split(':')
     .map(Number)
   const due = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours ?? 9, minutes ?? 0)
+  // A time on its own means the next time the clock reads it.
+  if (!change.day && !valid && due.getTime() <= now.getTime()) due.setDate(due.getDate() + 1)
   return due.toISOString()
 }
 

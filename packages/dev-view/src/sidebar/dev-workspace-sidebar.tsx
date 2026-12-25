@@ -69,7 +69,8 @@ import { Portal } from '@solidjs/web'
 import type { GitButlerClient } from '../gitbutler/client'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { createLatest, createPageVisible, createPoll } from '../polling'
-import { ariaKeyshortcuts, effectiveShortcuts, shortcutRows } from '../shortcuts'
+import { followShortcuts, shortcutAria } from '../shortcut-tooltip'
+import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import { openInFileManagerLabel, revealInFileManagerLabel } from './file-manager-label'
 import type { DevCleanupPlan, MachineFolderRef, MachineFolderTerminal } from './dev-nav-actions'
 import type { ProjectAddStarted, ProjectCreateOptions } from './project-picker'
@@ -176,7 +177,7 @@ import {
   sessionHarnessAgent,
 } from '../terminal/running-agents'
 import { terminalShellName } from '../terminal/terminal-shells'
-import { needsYouUnseen, reportNeedsYou } from '../layout/needs-you'
+import { needsYouUnseen, openNeedsYouReporter, reportNeedsYou } from '../layout/needs-you'
 import { sessionPanes } from '../layout/session-panes'
 import { devSessionTabsOn } from '../layout/session-layout'
 import {
@@ -188,6 +189,7 @@ import {
   type DevNavMarks,
 } from './nav-marks'
 import { onGitButlerState } from '../gitbutler/state-events'
+import { onPrerequisiteReport } from '../prerequisites/report-events'
 import {
   cachedGitButlerState,
   knownWorktreeMode,
@@ -282,11 +284,12 @@ function newWorktreeChord() {
 }
 
 function newWorktreeKeys(): readonly string[] {
+  followShortcuts()
   return shortcutRows(newWorktreeChord(), platformModifierKey()).at(0)?.keys ?? []
 }
 
 function newWorktreeAriaKeys(): string | undefined {
-  return ariaKeyshortcuts('dev.new-worktree')
+  return shortcutAria('dev.new-worktree')
 }
 
 /** Leaf status follows harness runs; the poll stops while the window is hidden. */
@@ -303,9 +306,6 @@ const FIRST_SESSION_GUARD_MS = 10_000
 /** How often a session start reads the worktree list for a checkout that is not listed yet. */
 const CHECKOUT_READS = 6
 const CHECKOUT_RETRY_MS = 250
-
-const notGitReason = (project: Pick<NavProject, 'name'>) =>
-  `${project.name} is not a Git repository. Run git init in its folder, then start a session.`
 
 /**
  * What the host that owns the cloud workspace hands the Dev sidebar: the
@@ -538,9 +538,6 @@ type DialogState =
       kind: 'archive-project' | 'delete-project'
       projectId: string
       name: string
-      /** Live terminals in its folders on machines, once read (adea#347), and where they run. */
-      machineTerminals?: readonly MachineFolderTerminal[]
-      machineTerminalsText?: string
     }>
   | Readonly<{
       kind: 'rename-session'
@@ -764,6 +761,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     equals: samePlainRows,
   })
   const [runs, setRuns] = createSignal<readonly DevNavRun[]>([], { equals: samePlainRows })
+  const [runsRead, setRunsRead] = createSignal(false)
   const [listedLocations, setLocations] = createSignal<readonly DevNavLocation[]>([], {
     equals: samePlainRows,
   })
@@ -932,36 +930,35 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   const production = () => !props.fixture && Boolean(props.scope)
   /**
-   * This computer's prerequisites (#330), read once per scope so the New session menu shows a
-   * mode that still lacks one as Set up. A read only: nothing installs from here.
+   * This computer's prerequisites (#330), read once per scope and again whenever Settings reads
+   * them, so the New session menu shows a mode that still lacks one as Set up. A read only:
+   * nothing installs from here.
    */
   const [localPrerequisites, setLocalPrerequisites] = createSignal<MachinePrerequisiteSnapshot>()
   createEffect(
     () => (production() ? props.scope : undefined),
     (scope) => {
       if (!scope) return
-      let live = true
       const runtime = props.runtime
-      void import('../prerequisites')
-        .then(({ createPrerequisiteFleet, fleetMachinePrerequisites, runtimePrerequisitePort }) =>
-          fleetMachinePrerequisites(
-            createPrerequisiteFleet({
-              port: () =>
-                runtimePrerequisitePort({
-                  execute: (command) => runtime.execute(command),
-                  scope: () => scope,
-                }),
-            })
-          ).read(LOCAL_FOLDER_HOST_ID)
+      const module = import('../prerequisites')
+      let live = true
+      const stop = onPrerequisiteReport((read, report) => {
+        if (read.runtimeNodeId !== scope.runtimeNodeId) return
+        void module.then(({ machinePrerequisiteSnapshot }) => {
+          if (live) setLocalPrerequisites(machinePrerequisiteSnapshot(LOCAL_FOLDER_HOST_ID, report))
+        })
+      })
+      void module
+        .then(({ runtimePrerequisitePort }) =>
+          runtimePrerequisitePort({
+            execute: (command) => runtime.execute(command),
+            scope: () => scope,
+          }).status()
         )
-        .then(
-          (snapshot) => {
-            if (live) setLocalPrerequisites(snapshot)
-          },
-          () => undefined
-        )
+        .catch(() => undefined)
       return () => {
         live = false
+        stop()
       }
     }
   )
@@ -1003,8 +1000,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // Pins and manual unread marks are this device's own arrangement of the list, per workspace.
   const [marks, setMarks] = createSignal<DevNavMarks>(
-    readDevNavMarks(activeWorkspaceId(), marksStorage())
+    readDevNavMarks(activeWorkspaceId(), marksStorage()),
+    { equals: (left, right) => JSON.stringify(left) === JSON.stringify(right) }
   )
+  let marksStored = true
   createEffect(
     activeWorkspaceId,
     (id) => {
@@ -1014,10 +1013,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     { defer: true }
   )
   const updateMarks = (change: (current: DevNavMarks) => DevNavMarks) => {
-    const next = change(marks())
-    if (next === marks()) return
+    const id = activeWorkspaceId()
+    // Changed from what is stored, not from `marks()`: another window may have marked something
+    // since, and a change made earlier in this same tick does not read back from the signal yet.
+    const current = marksStored ? readDevNavMarks(id, marksStorage()) : marks()
+    const next = change(current)
+    if (next !== current) marksStored = writeDevNavMarks(id, next, marksStorage())
     setMarks(next)
-    writeDevNavMarks(activeWorkspaceId(), next, marksStorage())
   }
   /** Sessions being closed: their tabs go at once, before the runtime answers. */
   const [closingSessionIds, setClosingSessionIds] = createSignal<ReadonlySet<string>>(new Set())
@@ -1109,16 +1111,20 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
   )
 
-  // A leaf chosen before it has a session (one is starting, or a fixture leaf
-  // has none) stays selected until the user picks elsewhere or the selection
-  // moves to another project.
+  // A leaf chosen before it has a session (one is starting, or a fixture leaf has none) stays
+  // selected until the person picks elsewhere, the selection moves to another project, or, once its
+  // start is over, another session is on show.
   createEffect(
-    () => props.selectedProjectId,
-    (projectId) => {
-      // Only a project change clears the pending leaf (main's `on`); the leaf and the targets are
-      // read as they are when it changes.
+    () => ({ projectId: props.selectedProjectId, sessionId: props.selectedSessionId }),
+    ({ projectId, sessionId }) => {
+      // Only a change of selection clears the pending leaf (main's `on`); the leaf and the targets
+      // are read as they are when it changes.
       const pending = untrack(pendingLeafId)
-      if (pending && untrack(source).targets.get(pending)?.projectId !== projectId)
+      if (!pending) return
+      if (
+        untrack(source).targets.get(pending)?.projectId !== projectId ||
+        (sessionId && untrack(production) && !leavesStarting.has(pending))
+      )
         setPendingLeafId(undefined)
     },
     { defer: true }
@@ -1180,10 +1186,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const leafId = selectedLeafId()
     const target = leafId ? source().targets.get(leafId) : undefined
     const projectId = target?.projectId ?? props.selectedProjectId
-    const project = source()
-      .tree.workspaces.find((workspace) => workspace.id === activeWorkspaceId())
-      ?.projects?.find((candidate) => candidate.id === projectId)
-    const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+    const rows =
+      source().tree.workspaces.find((workspace) => workspace.id === activeWorkspaceId())
+        ?.projects ?? []
+    const project = rows.find((candidate) => candidate.id === projectId)
+    // A leaf in another of the project's folders is on that folder's row (adea#326).
+    const leaf = rows
+      .flatMap((row) => row.leaves)
+      .find((candidate) => target !== undefined && candidate.id === leafId)
     return project
       ? {
           projectId: project.id,
@@ -1282,15 +1292,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       },
     ]
   }
-  /** Saves a group's new fields over the version this window read; a conflict reads them again. */
+  /**
+   * Saves a group's new fields over the version this window read last (a dialog can hold an older
+   * one); a conflict reads them again, so a second try is made on them.
+   */
   const saveGroup = async (
-    group: SessionGroup | undefined,
+    held: SessionGroup | undefined,
     change: (fields: SessionGroupFields) => SessionGroupFields,
     done?: string
   ): Promise<string | undefined> => {
     const scope = props.scope
     if (!scope) return 'Dev Runtime is unavailable.'
     const client = await loadGroupsClient()
+    const group = held && (sessionGroups().find((entry) => entry.id === held.id) ?? held)
     const base = group
       ? client.fieldsOf(group)
       : { name: '', pinned: false, order: sessionGroups().length, members: [] }
@@ -1469,27 +1483,39 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (session) props.onWakeSession?.(session.id)
   }
 
+  const peersRead = createLatest()
+  const refreshPeers = async (scope: Scope) => {
+    const current = peersRead.begin()
+    const next = await listDevPeers(props.runtime, scope, peers)
+    if (next && current()) setPeers(next)
+  }
   const refreshRead = createLatest()
-  const refresh = async () => {
+  /**
+   * Reads the lists again. The machines this computer controls answer over the network, and one
+   * that is asleep only after its timeout, so they land on their own: `withPeers` waits for them.
+   */
+  const refresh = async (withPeers = false) => {
     const scope = props.scope
     if (!production() || !scope) return
     void readGitButler()
+    const peersLanded = refreshPeers(scope)
+    if (withPeers) await peersLanded
     const current = refreshRead.begin()
-    const [nextWorktrees, nextRuns, nextLocations, nextFolders, nextPeers, nextGroups] =
-      await Promise.all([
-        listDevWorktrees(props.runtime, scope),
-        listDevHarnessRuns(props.runtime, scope),
-        listDevLocations(props.runtime, scope),
-        listDevProjectFolders(props.runtime, scope),
-        listDevPeers(props.runtime, scope),
-        loadGroupsClient().then((client) => client.listSessionGroups(props.runtime, scope)),
-      ])
+    const [nextWorktrees, nextRuns, nextLocations, nextFolders, nextGroups] = await Promise.all([
+      listDevWorktrees(props.runtime, scope),
+      listDevHarnessRuns(props.runtime, scope),
+      listDevLocations(props.runtime, scope),
+      listDevProjectFolders(props.runtime, scope),
+      loadGroupsClient().then((client) => client.listSessionGroups(props.runtime, scope)),
+    ])
     if (!current()) return
     if (nextGroups) setSessionGroups(nextGroups)
-    if (nextPeers) setPeers(nextPeers)
     if (nextWorktrees) setWorktrees(nextWorktrees)
     // Idle sleep plans for the whole desktop workspace (sleep/idle-sleep-scheduler.ts).
-    if (nextRuns) setRuns(nextRuns)
+    if (nextRuns) {
+      setRuns(nextRuns)
+      setRunsRead(true)
+    }
     if (nextLocations) setLocations(nextLocations)
     if (nextFolders) setProjectFolders(nextFolders)
     setDiffTick((tick) => tick + 1)
@@ -1531,7 +1557,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // The read-key effect above does the first read; the poll pauses while the
   // window is hidden and catches up once when it comes back.
-  createPoll(refresh, () => (production() ? DEV_NAV_POLL_MS : false), { immediate: false })
+  createPoll(
+    () => refresh(),
+    () => (production() ? DEV_NAV_POLL_MS : false),
+    { immediate: false }
+  )
   // While a machine is listed, its state alone is read every few seconds (machine-status.ts).
   createMachineStatusPoll({
     scope: () => props.scope,
@@ -1875,6 +1905,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         : baseAdapter.leafNoun(leaf)
   const adapter: ViewAdapter = {
     ...baseAdapter,
+    // The register keeps no times: Recent said every row was active on Jan 1.
+    undatedLeaves: true,
     projectMenu,
     projectRowMenu,
     leafMenu,
@@ -2013,7 +2045,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       else
         props.openInNewWindow?.({
           kind: 'session',
-          projectId: project.id,
+          projectId: ownerRowOf(project).id,
           sessionId,
           title: leafLabel(leaf, project),
         })
@@ -2042,7 +2074,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const target = source().targets.get(leaf.id)
     const label = leafLabel(leaf, project)
     if (id === 'copy-link') {
-      copyText(leafLink(project.id, target ? sessionForLeaf(target) : undefined), 'Link')
+      copyText(
+        leafLink(ownerRowOf(project).id, target ? sessionForLeaf(target) : undefined),
+        'Link'
+      )
       return
     }
     if (id === 'pin' || id === 'unpin') {
@@ -2118,9 +2153,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return failure
   }
 
+  /** Whether the workspace has the project. Before its list is read every project counts as listed. */
+  const projectListed = (projectId: string) => {
+    const listed = props.host?.projects
+    return (
+      !listed ||
+      listed.some((project) => project.id === projectId) ||
+      (props.pendingStarts?.projects().some((project) => project.id === projectId) ?? false)
+    )
+  }
+  /** The record that still ties a machine's folder to a project removed from the workspace. */
+  const orphanFolderOf = (rootId: string) =>
+    projectFolders().find((folder) => folder.rootId === rootId && !projectListed(folder.projectId))
   /** The machines Add folder offers, each with its approved folders that no project has. */
   const addFolderMachines = () => {
-    const attached = new Set(projectFolders().flatMap((folder) => folder.rootId ?? []))
+    const attached = new Set(
+      projectFolders().flatMap((folder) =>
+        folder.rootId && projectListed(folder.projectId) ? [folder.rootId] : []
+      )
+    )
     const hosts = source().machineHosts
     return usedLocations().map((location) => ({
       machine: location.machine,
@@ -2155,7 +2206,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     title: string,
     projectId: string | undefined
   ) => {
-    await refresh()
+    await refresh(true)
     props.announce(`Project added on ${title}.`)
     if (!projectId) return
     const navId = peerProjectId(peer.machineId, projectId)
@@ -2177,10 +2228,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const scope = props.scope
     if (!scope) return 'Dev Runtime isn’t ready yet.'
     const actions = await loadActions()
-    const result = await actions.addProjectFolder(props.runtime, scope, {
-      projectId: project.projectId,
-      ...folder,
-    })
+    const result = await actions.addProjectFolder(
+      props.runtime,
+      scope,
+      { projectId: project.projectId, ...folder },
+      orphanFolderOf
+    )
     if (!result.ok) return result.message
     // A folder on this computer is one more repository of the project's binding.
     if (folder.kind === 'local') await props.onBindingsChanged()
@@ -2237,12 +2290,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     } catch (error) {
       return message(error, 'The project could not be created.')
     }
-    const bound = await actions.addProjectFolder(props.runtime, scope, {
-      projectId,
-      kind: 'root',
-      rootId,
-    })
-    if (!bound.ok) return bound.message
+    const bound = await actions.addProjectFolder(
+      props.runtime,
+      scope,
+      { projectId, kind: 'root', rootId },
+      orphanFolderOf
+    )
+    if (!bound.ok) {
+      // A workspace project made for a folder that never bound goes with it, as with a local add.
+      await props.host?.onDeleteProject?.(projectId).catch(() => undefined)
+      return bound.message
+    }
     await refresh()
     props.announce(`${name} added on ${title}.`)
     props.onSelectSession(projectId, null)
@@ -2451,6 +2509,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   /** Ends the terminals of the project's machine folders along with it; the dialog's choice. */
   const [endMachineTerminals, setEndMachineTerminals] = createSignal(true)
   /**
+   * The live terminals in that project's folders on machines, once read (adea#347). Beside the
+   * dialog's state, not in it: a new state makes a new dialog, and the open one lost the press or
+   * the focus it had when the read answered.
+   */
+  const [projectTerminals, setProjectTerminals] =
+    createSignal<
+      Readonly<{ projectId: string; terminals: readonly MachineFolderTerminal[]; text: string }>
+    >()
+  /**
    * Asks before archiving or removing a project. Its folders on machines keep no session record,
    * so their live terminals are read and listed, with an offer to end them (adea#347 Q18/Q32).
    */
@@ -2459,6 +2526,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     project: Pick<NavProject, 'id' | 'name'>
   ) => {
     setEndMachineTerminals(true)
+    setProjectTerminals(undefined)
     setDialog({ kind, projectId: project.id, name: project.name })
     const scope = props.scope
     const folders = machineFoldersOf(project.id)
@@ -2468,11 +2536,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         const terminals = await actions.listMachineFolderTerminals(props.runtime, scope, folders)
         if (terminals.length === 0) return
         const text = actions.machineTerminalsSummary(terminals)
-        setDialog((current) =>
-          current?.kind === kind && current.projectId === project.id
-            ? { ...current, machineTerminals: terminals, machineTerminalsText: text }
-            : current
-        )
+        setProjectTerminals({ projectId: project.id, terminals, text })
       })
       .catch(() => undefined)
   }
@@ -2511,6 +2575,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     )
     const main = source().projects.get(projectId)?.binding?.repoIds?.[0]
     return primaries.find((record) => record.repoId === main) ?? primaries[0]
+  }
+  /** A row's own checkout: the project's main one, or its other folder's when the row is one. */
+  const checkoutOfRow = (rowId: string) => {
+    const row = otherFolderRow({ id: rowId })
+    if (!row) return primaryCheckout(rowId)
+    return row.hostId === 'local' && row.repoId
+      ? primaryCheckout(row.projectId, row.repoId)
+      : undefined
   }
 
   // ─── Where New session starts (adea#316) ──────────────────────────────────
@@ -2703,6 +2775,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }>,
     mark?: (phase: string) => void
   ) => {
+    setPendingLeafId(undefined)
     props.onSelectSession(projectId, created.id, {
       created: true,
       session: {
@@ -2743,7 +2816,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         fail(`A session could not start on ${peer.machineTitle}: ${started.message}`)
         return
       }
-      await refresh()
+      await refresh(true)
       const target = source().peerTargets.get(peerSessionLeafId(peer.machineId, started.sessionId))
       if (target) {
         props.onSelectLocation?.(undefined)
@@ -2862,14 +2935,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
     const mark = import.meta.env.DEV ? startDevTiming('new session (worktree)') : undefined
     props.announce(`Starting a session in ${state.project.name}…`)
-    if (
-      !primaryCheckout(state.project.id, state.repoId) &&
-      (await folderIsGit(state.project.id, state.repoId)) === false
-    ) {
-      failStart(state.project.id, notGitReason(state.project))
-      return
+    let problem = await createWorktreeSession(state, branchName, true, mark)
+    if (problem?.code === 'invalid_state') {
+      const plain = await recheckPlainFolders(state.project, state.repoId)
+      if (plain === 'git') problem = await createWorktreeSession(state, branchName, true, mark)
+      else if (plain) {
+        failStart(state.project.id, plain)
+        return
+      }
     }
-    const problem = await createWorktreeSession(state, branchName, true, mark)
+    // The name is ADEA's own pick, and a branch outlives its worktree (closed, deleted), which the
+    // list above cannot show: a taken one is made unique, never a session that did not start.
+    if (problem?.code === 'name_collision')
+      problem = await createWorktreeSession(
+        state,
+        `${branchName}-${Date.now().toString(36).slice(-5)}`,
+        true,
+        mark
+      )
     if (!problem) return
     // The folder prompt belongs to the New worktree dialog, which New session does not open.
     setWorktreeNeedsRoot(false)
@@ -2887,27 +2970,41 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       ? (await loadActions()).projectFolderIsGit(props.runtime, scope, projectId, repoId)
       : undefined
   }
-  /** Why the project has no main checkout: a folder without Git never gets one. */
-  const missingCheckoutReason = async (project: NavProject, repoId?: string) =>
-    (await folderIsGit(project.id, repoId)) === false
-      ? notGitReason(project)
-      : `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
+
+  /**
+   * A project's plain folders, looked at again: `git` when one became a Git repository since it was
+   * added, else why no session can start in them. Undefined when it has none.
+   */
+  const recheckPlainFolders = async (project: NavProject, repoId?: string) => {
+    const scope = props.scope
+    const kind = scope
+      ? await (await loadActions()).recheckPlainFolders(props.runtime, scope, project.id, repoId)
+      : undefined
+    return kind === 'folder'
+      ? `${project.name} is not a Git repository. Run git init in its folder, then try again.`
+      : kind
+  }
 
   /**
    * The project's main checkout, read again a few times while it is not listed: the runtime lists
    * a just-added folder's checkout once it has proven the repository, which can land a moment
-   * after the project itself.
+   * after the project itself. Answers in words why there is none.
    */
-  const awaitPrimaryCheckout = async (projectId: string, repoId?: string) => {
-    let checkout = primaryCheckout(projectId, repoId)
-    // A plain folder has no checkout to wait for, unless it became a repository since it was added.
-    if (!checkout && (await folderIsGit(projectId, repoId)) === false) return undefined
+  const awaitPrimaryCheckout = async (project: NavProject, repoId?: string) => {
+    let checkout = primaryCheckout(project.id, repoId)
     for (let attempt = 0; !checkout && attempt < CHECKOUT_READS; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CHECKOUT_RETRY_MS))
       await refresh()
-      checkout = primaryCheckout(projectId, repoId)
+      checkout = primaryCheckout(project.id, repoId)
     }
-    return checkout
+    if (checkout) return checkout
+    const plain = await recheckPlainFolders(project, repoId)
+    if (plain && plain !== 'git') return plain
+    if (plain) await refresh()
+    return (
+      primaryCheckout(project.id, repoId) ??
+      `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
+    )
   }
 
   /**
@@ -2921,9 +3018,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       fail('Dev Runtime isn’t ready yet.')
       return
     }
-    const checkout = await awaitPrimaryCheckout(project.id, repoId)
-    if (!checkout) {
-      failStart(project.id, await missingCheckoutReason(project, repoId))
+    const checkout = await awaitPrimaryCheckout(project, repoId)
+    if (typeof checkout === 'string') {
+      failStart(project.id, checkout)
       return
     }
     props.announce(`Starting a session in ${project.name}…`)
@@ -2953,9 +3050,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       fail('Dev Runtime isn’t ready yet.')
       return
     }
-    const checkout = await awaitPrimaryCheckout(project.id, repoId)
-    if (!checkout) {
-      failStart(project.id, await missingCheckoutReason(project, repoId))
+    const checkout = await awaitPrimaryCheckout(project, repoId)
+    if (typeof checkout === 'string') {
+      failStart(project.id, checkout)
       return
     }
     props.announce(`Starting a sandbox for ${project.name}…`)
@@ -3093,7 +3190,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       openProjectActions(record, leaf && project ? leafLabel(leaf, project) : 'Worktree')
       return
     }
-    const checkout = project ? primaryCheckout(project.id) : undefined
+    const checkout = project ? checkoutOfRow(project.id) : undefined
     if (project && checkout) openProjectActions(checkout, project.name)
     else fail('Select a project with a folder on this computer to see its actions.')
   }
@@ -3185,6 +3282,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     setDialog({ kind: 'project-settings', projectId: project.id, name: project.name })
   }
 
+  /** Rows whose first session is being started, so a second click does not start another. */
+  const leavesStarting = new Set<string>()
   const selectLeaf = (leaf: NavLeaf, project: NavProject, closeSheet: () => void) => {
     setBrowsedProjectId(undefined)
     // A session on a directly controlled machine opens its terminals there.
@@ -3223,24 +3322,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     props.onSelectSession(target.projectId, null)
     closeSheet()
     const record = target.worktree
-    if (!production() || !record) return
+    if (!production() || !record || leavesStarting.has(leaf.id)) return
+    leavesStarting.add(leaf.id)
     const label = leafLabel(leaf, project)
+    // The session belongs to the project; a row of its other folder has an id of its own.
+    const projectId = target.projectId
     props.announce(`Starting a session on ${label}…`)
-    whileStarting(project.id, () =>
+    whileStarting(projectId, () =>
       runAction(async (actions, scope) => {
-        const created = await actions.startSessionOn(props.runtime, scope, project.id, record)
+        const created = await actions.startSessionOn(props.runtime, scope, projectId, record)
         if (!created.ok) {
-          failStart(project.id, `A session could not start on ${label}: ${created.message}`)
+          failStart(projectId, `A session could not start on ${label}: ${created.message}`)
           return
         }
         // With Worktrees OFF the new session is a row of its own: its tab takes the closed one's place.
         if (worktreesOff() && !isSessionLeafId(leaf.id))
           tabOrder.replace(project.id, leaf.id, sessionLeafId(created.value.id))
-        if (pendingLeafId() === leaf.id) {
-          setPendingLeafId(undefined)
-          openCreatedSession(project.id, created.value)
-        } else void props.onBindingsChanged()
-      })
+        if (pendingLeafId() === leaf.id) openCreatedSession(projectId, created.value)
+        else await props.onBindingsChanged()
+      }).finally(() => leavesStarting.delete(leaf.id))
     )
   }
 
@@ -3334,6 +3434,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const confirmProject = async (
     state: Extract<DialogState, { kind: 'archive-project' | 'delete-project' }>
   ): Promise<string | undefined> => {
+    // Taken as they are now: a dialog opened for another project meanwhile has its own.
+    const shown = projectTerminals()
+    const end = endMachineTerminals()
     const host = props.host
     const archive = state.kind === 'archive-project'
     const run = archive ? host?.onArchiveProject : host?.onDeleteProject
@@ -3367,8 +3470,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     await props.onBindingsChanged()
     // Its terminals on machines end only once the project is gone, and only when asked to.
-    const terminals = state.machineTerminals ?? []
-    if (scope && terminals.length > 0 && endMachineTerminals()) {
+    const terminals = shown?.projectId === state.projectId ? shown.terminals : []
+    if (scope && end && terminals.length > 0) {
       const actions = await loadActions()
       const left = await actions.endMachineFolderTerminals(props.runtime, scope, terminals)
       if (left > 0) {
@@ -3402,10 +3505,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const released = await actions.releaseOrphanRoot(props.runtime, scope, {
       ...root,
       // Without the workspace's list nothing is known to be orphaned: every project keeps its folder.
-      isListed: (projectId) =>
-        !listed ||
-        listed.some((project) => project.id === projectId) ||
-        (props.pendingStarts?.projects().some((project) => project.id === projectId) ?? false),
+      isListed: projectListed,
       nameOf: (projectId) => listed?.find((project) => project.id === projectId)?.name,
     })
     return released.ok ? { ok: true } : { ok: false, message: released.message }
@@ -3421,11 +3521,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const mark = import.meta.env.DEV ? startDevTiming('project add') : undefined
     const pending = props.pendingStarts
     const first = !props.bindings.some((binding) => (binding.source ?? 'local_repo') !== 'none')
-    // What was on show before, which a failed add goes back to.
+    // A failed add gives back what was on show; its project is gone, so the selection would
+    // otherwise recover to the first project and say its link is no longer available.
     const before = { projectId: props.selectedProjectId, sessionId: props.selectedSessionId }
-    const takeAway = () => {
-      if (!add.existing && props.selectedProjectId === add.projectId)
-        props.onSelectSession(before.projectId ?? '', before.sessionId || null)
+    const takeBack = () => {
+      if (!add.existing && before.projectId && props.selectedProjectId === add.projectId)
+        props.onSelectSession(before.projectId, before.sessionId || null)
       pending?.removeProject(add.projectId)
     }
     if (!add.existing) pending?.addProject({ id: add.projectId, name: add.name })
@@ -3438,7 +3539,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const outcome = await add.bound
       if (import.meta.env.DEV) mark?.('bound')
       if (!outcome.ok) {
-        takeAway()
+        takeBack()
         fail(outcome.message)
         // A workspace project made for a source that never bound goes with it.
         void add.created.then((created) => {
@@ -3453,7 +3554,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       void add.created.then((created) => {
         if (import.meta.env.DEV) mark?.(`workspace project ${created}`)
         if (created !== 'failed') return
-        takeAway()
+        takeBack()
         fail(`${add.name} could not be saved to the workspace. Add it again once it is reachable.`)
       })
       await readBindingsAndWorktrees()
@@ -3547,20 +3648,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     source().tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
   // Every session that waits for the person, so a pane the person focuses can mark its wait seen
   // and the tab and the pane header drop the dot together (layout/needs-you).
+  // Nothing is known before the sessions and their runs are read: saying that nobody waits would
+  // forget the waits seen the last time Dev view was open.
+  onCleanup(openNeedsYouReporter())
   createEffect(
     () =>
-      allProjects().flatMap((project) =>
-        project.leaves
-          .filter((leaf) => leaf.status === 'needs_you')
-          .flatMap(
-            (leaf) =>
-              source()
-                .targets.get(leaf.id)
-                ?.sessions.map((s) => s.id) ?? []
-          )
-      ),
+      production() && (!runsRead() || props.bindingsLoaded === false)
+        ? undefined
+        : allProjects().flatMap((project) =>
+            project.leaves
+              .filter((leaf) => leaf.status === 'needs_you')
+              .flatMap(
+                (leaf) =>
+                  source()
+                    .targets.get(leaf.id)
+                    ?.sessions.map((s) => s.id) ?? []
+              )
+          ),
     (waiting) => {
-      reportNeedsYou(waiting)
+      if (waiting) reportNeedsYou(waiting)
     }
   )
   /**
@@ -3570,13 +3676,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    */
   const navTree = createMemo(() => {
     const tree = source().tree
-    const seenWait = (leaf: NavLeaf) =>
-      leaf.status === 'needs_you' &&
-      !needsYouUnseen(
-        source()
-          .targets.get(leaf.id)
-          ?.sessions.map((session) => session.id) ?? []
-      )
+    // Only a session on this computer is ever marked seen: a machine's folder or session that waits
+    // has none here, and keeps its dot until it stops waiting.
+    const seenWait = (leaf: NavLeaf) => {
+      if (leaf.status !== 'needs_you') return false
+      const sessions = source().targets.get(leaf.id)?.sessions ?? []
+      return sessions.length > 0 && !needsYouUnseen(sessions.map((session) => session.id))
+    }
     const changed = tree.workspaces.some((workspace) =>
       (workspace.projects ?? []).some((project) => project.leaves.some(seenWait))
     )
@@ -3643,16 +3749,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         sessions.length > 0 && !sessions.every((session) => closingSessionIds().has(session.id))
       )
     })
-  // Each project reopens on the session it last showed.
-  const lastLeafByProject = new Map<string, string>()
+  // Each row reopens on the session it last showed (a project's other folder is a row of its own).
+  const lastLeafByRow = new Map<string, string>()
   createEffect(
     () => {
       const leafId = selectedLeafId()
       const target = leafId ? source().targets.get(leafId) : undefined
-      return leafId && target ? { leafId, projectId: target.projectId } : undefined
+      return leafId && target ? { leafId, rowId: selectedRowId() } : undefined
     },
     (selected) => {
-      if (selected) lastLeafByProject.set(selected.projectId, selected.leafId)
+      if (selected) lastLeafByRow.set(selected.rowId, selected.leafId)
     }
   )
   /** When each project last asked the runtime to prepare a worktree (one ask per minute). */
@@ -3710,7 +3816,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     const leaves = sessionLeavesOf(project)
     const leaf =
-      leaves.find((candidate) => candidate.id === lastLeafByProject.get(project.id)) ?? leaves[0]
+      leaves.find((candidate) => candidate.id === lastLeafByRow.get(project.id)) ?? leaves[0]
     if (leaf) {
       selectLeaf(leaf, project, closeSheet)
       return
@@ -3788,7 +3894,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         const branch = record?.branchRef ?? record?.headRef
         return {
           id: leaf.id,
-          label: leafLabel(leaf, project),
+          label: record?.title ?? leafLabel(leaf, project),
           status: 'idle',
           closed: true,
           execution: {
@@ -3847,9 +3953,12 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return {
         id: leaf.id,
         ...(execution ? { execution } : {}),
-        // The tab is named for its focused pane, unless the person named the session: for an app,
-        // what it shows (its tile already says which app), else the pane's name.
-        label: renamed.has(leaf.id) ? label : (panes[0]?.detail ?? panes[0]?.name ?? label),
+        // The tab is named for its focused pane, unless the person named the session or its
+        // worktree: for an app, what it shows (its tile already says which app), else the pane's
+        // name. A title of the session's own is not one the person gave.
+        label:
+          (target?.worktree?.id === leaf.id ? target.worktree.title : undefined) ??
+          (renamed.has(leaf.id) ? label : (panes[0]?.detail ?? panes[0]?.name ?? label)),
         status: leaf.status,
         // A wait the person has seen (they focused one of its panes) keeps its status but drops
         // its dot.
@@ -3922,7 +4031,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const neighbour = tabs[index + 1] ?? tabs[index - 1]
       if (neighbour) selectTab(neighbour.id)
       // A tab that stays must not stay selected, or a click on it would pick nothing.
-      else if (keepWorktree) props.onSelectSession(project.id, null)
+      else if (keepWorktree) props.onSelectSession(target.projectId, null)
     }
     if (keepWorktree && record) {
       closeWorktreeTab(leaf, project, record, target.sessions)
@@ -4111,21 +4220,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const projectId = browsedProjectId()
       return {
         notify: props.onBrowseCheckoutChange,
-        checkoutId: projectId ? primaryCheckout(projectId)?.id : undefined,
+        checkoutId: projectId ? checkoutOfRow(projectId)?.id : undefined,
       }
     },
     ({ notify, checkoutId }) => {
       notify?.(checkoutId)
     }
   )
-  // Files and Source control show the selected project's main checkout until a session is open.
+  // Files and Source control show the selected project's checkout until a session is open: its main
+  // one, or that of the row picked for another of its folders.
   createEffect(
-    () => ({
-      notify: props.onProjectCheckoutChange,
-      checkoutId: props.selectedProjectId
-        ? primaryCheckout(props.selectedProjectId)?.id
-        : undefined,
-    }),
+    () => {
+      const rowId = selectedRowId()
+      const picked = instanceOf(rowId)?.projectId === props.selectedProjectId
+      const checkout = props.selectedProjectId
+        ? checkoutOfRow(picked ? rowId : props.selectedProjectId)
+        : undefined
+      return { notify: props.onProjectCheckoutChange, checkoutId: checkout?.id }
+    },
     ({ notify, checkoutId }) => {
       notify?.(checkoutId)
     }
@@ -4318,6 +4430,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   scope={scope()}
                   projectId={project.id}
                   projectName={project.name}
+                  onWorktreesChanged={() => void refresh()}
                   onClose={() => setTaskFolders(undefined)}
                 />
               )}
@@ -4377,7 +4490,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   peers={choices}
                   titleOf={peerTitle}
                   currentScope={() => props.scope}
-                  refresh={refresh}
+                  refresh={() => refresh(true)}
                   fail={fail}
                   select={(machineId, sessionId) => {
                     const target = source().peerTargets.get(peerSessionLeafId(machineId, sessionId))
@@ -4492,10 +4605,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     const result = await actions.renameWorktree(
                       props.runtime,
                       scope,
-                      state.record,
+                      // The record as last read: the dialog's own can be older than a rename in
+                      // another window, and every try from it would be refused.
+                      worktrees().find((entry) => entry.id === state.record.id) ?? state.record,
                       title
                     )
-                    if (!result.ok) return result.message
+                    if (!result.ok) {
+                      if (result.code === 'stale_version') await refresh()
+                      return result.message
+                    }
                     await afterWorktreeChange()
                     return undefined
                   }}
@@ -4541,7 +4659,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     const result = await client.deleteSessionGroup(
                       props.runtime,
                       scope,
-                      state.group
+                      sessionGroups().find((entry) => entry.id === state.group.id) ?? state.group
                     )
                     const fresh = await client.listSessionGroups(props.runtime, scope)
                     if (fresh) setSessionGroups(fresh)
@@ -4682,6 +4800,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               )
             if (state.kind === 'archive-project' || state.kind === 'delete-project') {
               const archive = state.kind === 'archive-project'
+              const running = () => {
+                const shown = projectTerminals()
+                return shown?.projectId === state.projectId ? shown : undefined
+              }
               return (
                 <DevConfirmDialog
                   title={`${archive ? 'Archive' : 'Remove'} ${state.name}?`}
@@ -4690,9 +4812,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                       ? 'Hidden for everyone. Its sessions are archived and this device stops using its folder. Restore it in Settings. Files aren’t touched.'
                       : 'Removed for everyone in this workspace. Its sessions are archived and this device stops using its folder. Can’t be undone. Files aren’t touched.'
                   }
-                  {...(state.machineTerminalsText
+                  {...(running()
                     ? {
-                        consequences: [`${state.machineTerminalsText} still running`],
+                        consequences: [`${running()!.text} still running`],
                         option: {
                           label: 'End them',
                           checked: endMachineTerminals(),

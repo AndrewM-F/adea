@@ -39,13 +39,7 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import type { ChannelAuthority } from '../channel/authority'
 import { httpCredentialRefusal } from '../connections/transport-env'
 import { classifyPushFailure } from '../github/register'
-import {
-  gitChildEnv,
-  GIT_CHILD_TIMEOUT_MS,
-  gitExecutable,
-  runGit,
-  runGitChecked,
-} from '../worktrees/git-run'
+import { GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import {
   createWorktreeStatusWatcher,
@@ -59,7 +53,6 @@ import { sha256Text } from '../sha256-text'
 import { devError } from '../dev-error'
 
 const NUL = '\u0000'
-const RECORD = '\u001e'
 const CHECKPOINT_REF_PREFIX = 'refs/adea/checkpoints/'
 /** The checkpoint id a namespaced ref carries. */
 function checkpointIdOfRef(ref: string): string {
@@ -71,6 +64,9 @@ const STATUS_PAGE_MAX = 500
 const HISTORY_PAGE_MAX = 500
 const DIFF_PAGE_MAX = 10_000
 const DIFF_OUTPUT_BUDGET = 8 * 1024 * 1024
+/** A listing with a line for every file (the index, or a status with everything untracked): a
+ *  repository of 100,000 files is past the 10 MiB a git child may print by default. */
+const REPO_LISTING_BUDGET = 128 * 1024 * 1024
 const PATHSPEC_MAX = 1000
 const COMMIT_MESSAGE_MAX = 10_000
 const HUNK_PLAN_MAX = 200
@@ -158,6 +154,27 @@ const PATHSAFE_CONFIG = ['-c', 'core.quotepath=off'] as const
 /** A path names one file or folder, so wildcards in a file's name never select other files. */
 const LITERAL_PATHS = '--literal-pathspecs'
 
+/** `git log` as the parser reads it: `log.showSignature` prints lines ahead of the format, and
+ *  `i18n.logOutputEncoding` would write names and subjects in another encoding. */
+const PLAIN_LOG_CONFIG = [
+  '-c',
+  'log.showSignature=false',
+  '-c',
+  'i18n.logOutputEncoding=UTF-8',
+] as const
+
+/** The one diff shape the parser reads, whatever the person's `diff.*` configuration says. A
+ *  `textconv` filter or `diff.submodule=diff` would print lines that are not the file's own. */
+const DIFF_FORMAT = [
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--submodule=short',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+  '--unified=3',
+] as const
+
 /** Budget for one ignored-directory answer: small, it only gates a watcher filter. */
 const IGNORED_DIRECTORY_TIMEOUT_MS = 5_000
 
@@ -191,124 +208,12 @@ async function gitDirectoryIgnored(canonicalRoot: string, directory: string): Pr
   }
 }
 
-// ─── Bounded git with extra environment (temporary index) ───────────────────
-
-async function runGitEnv(
-  args: readonly string[],
-  options: {
-    cwd: string
-    env?: Record<string, string>
-    timeoutMs?: number
-    maxOutputBytes?: number
-  }
-): Promise<{ stdout: string; exitCode: number; stderr: string }> {
-  const proc = Bun.spawn([gitExecutable(), ...args], {
-    cwd: options.cwd,
-    env: { ...gitChildEnv(), ...options.env },
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  const timer = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // Already exited.
-    }
-  }, options.timeoutMs ?? GIT_CHILD_TIMEOUT_MS)
-  timer.unref?.()
-  const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
-    const decoder = new TextDecoder('utf-8', { fatal: false })
-    let total = 0
-    let text = ''
-    for await (const chunk of stream) {
-      total += chunk.byteLength
-      if (total > (options.maxOutputBytes ?? 1024 * 1024)) {
-        try {
-          proc.kill()
-        } catch {
-          // Already exiting.
-        }
-        throw devError('limit_exceeded', `git ${String(args[0])} exceeded its output budget`)
-      }
-      text += decoder.decode(chunk, { stream: true })
-    }
-    text += decoder.decode()
-    return text
-  }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    read(proc.stdout),
-    read(proc.stderr),
-    proc.exited,
-  ])
-  clearTimeout(timer)
-  return { stdout, stderr, exitCode }
-}
-
-/** Patch-carrying variant for `git apply --cached`: fixed argv, the patch
- *  itself travels on stdin — never an argv value, never shell text. Stdin is
- *  drained concurrently so a large patch cannot deadlock on the pipe buffer;
- *  a git early-exit only surfaces as the write's ignored EPIPE. */
-async function runGitStdin(
-  args: readonly string[],
-  stdinText: string,
-  options: { cwd: string; maxOutputBytes?: number }
-): Promise<{ stdout: string; exitCode: number; stderr: string }> {
-  const proc = Bun.spawn([gitExecutable(), ...args], {
-    cwd: options.cwd,
-    env: gitChildEnv(),
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  const timer = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // Already exited.
-    }
-  }, GIT_CHILD_TIMEOUT_MS)
-  timer.unref?.()
-  const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
-    const decoder = new TextDecoder('utf-8', { fatal: false })
-    let total = 0
-    let text = ''
-    for await (const chunk of stream) {
-      total += chunk.byteLength
-      if (total > (options.maxOutputBytes ?? 1024 * 1024)) {
-        try {
-          proc.kill()
-        } catch {
-          // Already exiting.
-        }
-        throw devError('limit_exceeded', `git ${String(args[0])} exceeded its output budget`)
-      }
-      text += decoder.decode(chunk, { stream: true })
-    }
-    text += decoder.decode()
-    return text
-  }
-  const write = (async () => {
-    try {
-      const sink = proc.stdin
-      sink.write(new TextEncoder().encode(stdinText))
-      sink.end()
-    } catch {
-      // Git exited before consuming stdin (refused patch): the exit code and
-      // stderr carry the typed refusal; the write failure itself is inert.
-    }
-  })()
-  const [stdout, stderr, exitCode] = await Promise.all([
-    read(proc.stdout),
-    read(proc.stderr),
-    proc.exited,
-    write,
-  ])
-  clearTimeout(timer)
-  return { stdout, stderr, exitCode }
-}
-
 // ─── Porcelain parsing ──────────────────────────────────────────────────────
+
+/** Git reports an untracked repository inside this one as a folder, `vendor/lib/`. */
+function withoutTrailingSlash(path: string): string {
+  return path.endsWith('/') ? path.slice(0, -1) : path
+}
 
 type StatusRecord = { x: string; y: string; path: string; origPath?: string }
 
@@ -339,7 +244,7 @@ export function parsePorcelainZ(stdout: string): { branchLine?: string; records:
       index += 1
       records.push({ x, y, path, ...(orig !== undefined ? { origPath: orig } : {}) })
     } else {
-      records.push({ x, y, path })
+      records.push({ x, y, path: withoutTrailingSlash(path) })
     }
   }
   return { branchLine, records }
@@ -406,7 +311,7 @@ function parsePorcelainV2Z(stdout: string): {
     }
     const kind = field[0]
     if (kind === '?') {
-      records.push({ x: '?', y: '?', path: field.slice(2) })
+      records.push({ x: '?', y: '?', path: withoutTrailingSlash(field.slice(2)) })
       continue
     }
     // `1` ordinary, `2` renamed or copied, `u` unmerged. Ignored (`!`) entries are never requested.
@@ -477,7 +382,33 @@ type RawHunk = {
   lines: DiffLine[]
 }
 
-function stripAB(text: string): string | undefined {
+/** Renderer budget for one hunk's lines. */
+const HUNK_LINE_BUDGET = 20_000
+
+/** The escapes git writes for a control character in a quoted path, besides octal. */
+const PATH_ESCAPES: Readonly<Record<string, string>> = {
+  a: '\u0007',
+  b: '\b',
+  t: '\t',
+  n: '\n',
+  v: '\v',
+  f: '\f',
+  r: '\r',
+}
+
+/** The path of a `---` or `+++` line. `core.quotepath=off` still quotes a name that holds a double
+ *  quote, a backslash or a control character. */
+function headerPath(line: string): string | undefined {
+  const raw = line.slice(4)
+  const text = raw.startsWith('"')
+    ? raw
+        .slice(1, raw.lastIndexOf('"'))
+        .replace(/\\([0-7]{3}|.)/g, (_match, code: string) =>
+          code.length === 3
+            ? String.fromCharCode(Number.parseInt(code, 8))
+            : (PATH_ESCAPES[code] ?? code)
+        )
+    : raw.replace(/\t.*$/, '')
   if (text === '/dev/null') return undefined
   return text.replace(/^[ab]\//, '')
 }
@@ -489,7 +420,33 @@ export function parseUnifiedDiff(stdout: string): RawHunk[] {
   let oldPath: string | undefined
   let newPath: string | undefined
   let binary = false
+  // Lines the open hunk still owes per its `@@` counts. Inside a hunk only the first character is
+  // git's: a removed `-- note` reads `--- note` and an added `++ x` reads `+++ x`, never a header.
+  // A blank context line has no character at all under `diff.suppressBlankEmpty`.
+  let oldLeft = 0
+  let newLeft = 0
   for (const line of lines) {
+    if (current && (oldLeft > 0 || newLeft > 0)) {
+      const kind =
+        line[0] === '+'
+          ? 'add'
+          : line[0] === '-'
+            ? 'delete'
+            : line[0] === ' ' || line === ''
+              ? 'context'
+              : undefined
+      // `\ No newline at end of file` belongs to the line above it.
+      if (!kind) continue
+      if (kind !== 'add') oldLeft -= 1
+      if (kind !== 'delete') newLeft -= 1
+      if (current.lines.length < HUNK_LINE_BUDGET) {
+        current.lines.push({ kind, text: line.slice(1) })
+      } else if (current.lines.length === HUNK_LINE_BUDGET) {
+        // Renderer budget guard: absurd hunks truncate, they never hang the UI.
+        current.lines.push({ kind: 'context', text: '… hunk truncated (line budget)' })
+      }
+      continue
+    }
     if (line.startsWith('diff --git ')) {
       current = undefined
       oldPath = undefined
@@ -498,11 +455,11 @@ export function parseUnifiedDiff(stdout: string): RawHunk[] {
       continue
     }
     if (line.startsWith('--- ')) {
-      oldPath = stripAB(line.slice(4).replace(/\t.*$/, ''))
+      oldPath = headerPath(line)
       continue
     }
     if (line.startsWith('+++ ')) {
-      newPath = stripAB(line.slice(4).replace(/\t.*$/, ''))
+      newPath = headerPath(line)
       continue
     }
     if (line.startsWith('Binary files ') || line.startsWith('GIT binary patch')) {
@@ -522,23 +479,9 @@ export function parseUnifiedDiff(stdout: string): RawHunk[] {
         newLines: hunk[4] === undefined ? 1 : Number(hunk[4]),
         lines: [],
       }
+      oldLeft = current.oldLines
+      newLeft = current.newLines
       hunks.push(current)
-      continue
-    }
-    if (!current) continue
-    if (line.startsWith('@@')) continue
-    if (line.startsWith('\\ No newline')) continue
-    if (line.startsWith(' ')) {
-      current.lines.push({ kind: 'context', text: line.slice(1) })
-    } else if (line.startsWith('+')) {
-      current.lines.push({ kind: 'add', text: line.slice(1) })
-    } else if (line.startsWith('-')) {
-      current.lines.push({ kind: 'delete', text: line.slice(1) })
-    }
-    if (current.lines.length >= 20_000) {
-      // Renderer budget guard: absurd hunks truncate, they never hang the UI.
-      current.lines.push({ kind: 'context', text: '… hunk truncated (line budget)' })
-      current = undefined
     }
   }
   return hunks.filter((hunk) => hunk.newPath.length > 0)
@@ -613,11 +556,11 @@ function splitFileSections(diffText: string): RawFileSection[] {
     }
     current.header.push(line)
     if (line.startsWith('--- ')) {
-      const old = stripAB(line.slice(4).replace(/\t.*$/, ''))
+      const old = headerPath(line)
       if (current.targetPath.length === 0 && old !== undefined) current.targetPath = old
     }
     if (line.startsWith('+++ ')) {
-      const newSide = stripAB(line.slice(4).replace(/\t.*$/, ''))
+      const newSide = headerPath(line)
       if (newSide !== undefined) current.targetPath = newSide
     }
   }
@@ -629,13 +572,22 @@ function splitFileSections(diffText: string): RawFileSection[] {
  *  the `@@` header quadruple); the patch text is never taken from the client.
  *  A selection that does not locate exactly one hunk in the fresh diff means
  *  the caller's view has drifted and fails `stale_version`. */
-export function buildHunkPatch(diffText: string, selections: readonly HunkSelection[]): string {
+export function buildHunkPatch(
+  diffText: string,
+  selections: readonly HunkSelection[],
+  reverse = false
+): string {
   const sections = splitFileSections(diffText)
   const out: string[] = []
   const remaining = new Set(selections.map((selection) => JSON.stringify(selection)))
   for (const section of sections) {
-    const wanted = section.hunks.filter((hunk) =>
-      remaining.delete(
+    const wanted: string[] = []
+    // Lines the hunks left out before this one add. `git apply` looks for a hunk first where its
+    // header says the result will be, and takes any place that matches: with the left-out lines
+    // still counted, a hunk in repeated text would land on another copy of it.
+    let leftOut = 0
+    for (const hunk of section.hunks) {
+      const selected = remaining.delete(
         JSON.stringify({
           relativePath: section.targetPath,
           oldStart: hunk.oldStart,
@@ -644,12 +596,21 @@ export function buildHunkPatch(diffText: string, selections: readonly HunkSelect
           newLines: hunk.newLines,
         })
       )
-    )
-    if (wanted.length === 0) continue
-    out.push(...section.header)
-    for (const hunk of wanted) {
-      out.push(hunk.headerLine, ...hunk.body)
+      if (!selected) {
+        leftOut += hunk.newLines - hunk.oldLines
+        continue
+      }
+      const oldStart = hunk.oldStart + (reverse ? leftOut : 0)
+      const newStart = hunk.newStart - (reverse ? 0 : leftOut)
+      wanted.push(
+        hunk.headerLine.replace(
+          HUNK_HEADER,
+          `@@ -${oldStart},${hunk.oldLines} +${newStart},${hunk.newLines} @@`
+        ),
+        ...hunk.body
+      )
     }
+    if (wanted.length > 0) out.push(...section.header, ...wanted)
   }
   if (remaining.size > 0)
     throw devError(
@@ -699,12 +660,14 @@ type PlanEntry = {
   worktreeId: string
   paths: string[]
   checkpointId?: string
-  /** Exact `git apply --cached` patch text built from git's own diff output
+  /** Exact `git apply --cached` patch (one character per byte) built from git's own diff output
    *  at plan time (hunk staging only); carried verbatim to the commit. */
   patch?: string
   /** Hunk staging direction: forward stages into the index, reverse
    *  (`git apply --cached -R`) unstages a staged hunk back out of it. */
   reverse?: boolean
+  /** The plan named a blocker, so it can be shown but not carried out. */
+  blocked?: boolean
   boundGeneration: number
   boundIndexSha: string
   expiresAt: number
@@ -724,8 +687,20 @@ type PushPlanEntry = {
   expiresAt: number
 }
 
-/** A plain branch name: no refs/ prefix, no revision syntax. */
-const PUSH_REF = /^(?!-)(?!refs\/)[A-Za-z0-9._/-]{1,255}$/
+/** A branch name as `git check-ref-format` allows it (`fix/#123`, `deps/@types/node`, `añadir`),
+ *  and no refs/ prefix. What git forbids is also all of its revision and refspec syntax. */
+function isBranchName(ref: string): boolean {
+  return (
+    ref.length > 0 &&
+    ref.length <= 255 &&
+    ref !== '@' &&
+    !ref.startsWith('-') &&
+    !ref.startsWith('refs/') &&
+    // oxlint-disable-next-line no-control-regex -- git refuses control characters in a ref
+    !/[\u0000-\u0020\u007f~^:?*[\\]|\.\.|@\{|\.$/.test(ref) &&
+    ref.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+  )
+}
 const PUSH_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
 export function registerGitRuntime(input: GitRegistrarInput): {
@@ -984,6 +959,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   ): Promise<string> {
     const listing = await runGitChecked([...PATHSAFE_CONFIG, 'ls-files', '--stage', '-z'], {
       cwd: canonicalRoot,
+      maxOutputBytes: REPO_LISTING_BUDGET,
       ...(env ? { env } : {}),
     })
     return sha256Text(listing.stdout)
@@ -995,7 +971,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     const [listing, indexSha] = await Promise.all([
       runGitChecked(
         [...PATHSAFE_CONFIG, 'status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all'],
-        { cwd: canonicalRoot, maxOutputBytes: 8 * 1024 * 1024 }
+        { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET }
       ),
       indexShaOf(canonicalRoot),
     ])
@@ -1053,40 +1029,31 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     mode: 'worktree' | 'staged' | 'commit',
     ref: string | undefined
   ): Promise<string[]> {
-    if (mode === 'worktree')
-      return [
-        ...PATHSAFE_CONFIG,
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--src-prefix=a/',
-        '--dst-prefix=b/',
-        '--unified=3',
-      ]
-    if (mode === 'staged')
-      return [
-        ...PATHSAFE_CONFIG,
-        'diff',
-        '--cached',
-        '--no-color',
-        '--no-ext-diff',
-        '--src-prefix=a/',
-        '--dst-prefix=b/',
-        '--unified=3',
-      ]
+    // For a conflicted file git prints a combined diff, which has no two-sided hunks to read. `--ours`
+    // compares this branch's version with the file instead; no other file's diff changes.
+    if (mode === 'worktree') return [...PATHSAFE_CONFIG, 'diff', '--ours', ...DIFF_FORMAT]
+    if (mode === 'staged') return [...PATHSAFE_CONFIG, 'diff', '--cached', ...DIFF_FORMAT]
     if (ref === undefined || ref.length === 0)
       throw devError('invalid_state', 'commit diff requires a ref')
-    return [
-      ...PATHSAFE_CONFIG,
-      'diff-tree',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-      '--no-color',
-      '-p',
-      '--root',
-      '--unified=3',
-      safeGitRef(ref),
-    ]
+    return [...PATHSAFE_CONFIG, 'diff-tree', ...DIFF_FORMAT, '-p', '--root', safeGitRef(ref)]
+  }
+
+  /** A new file as all added lines: `git diff` says nothing of a file the index does not hold. */
+  async function untrackedDiff(canonicalRoot: string, spec: string): Promise<string> {
+    const listed = await runGit(
+      [LITERAL_PATHS, 'ls-files', '--others', '--exclude-standard', '-z', '--', spec],
+      { cwd: canonicalRoot }
+    )
+    // A folder (a repository nested here) lists as `name/`, never as the path itself.
+    if (listed.exitCode !== 0 || listed.stdout !== `${spec}${NUL}`) return ''
+    const result = await runGit(
+      [...PATHSAFE_CONFIG, 'diff', '--no-index', ...DIFF_FORMAT, '--', '/dev/null', spec],
+      { cwd: canonicalRoot, maxOutputBytes: DIFF_OUTPUT_BUDGET }
+    )
+    // `--no-index` exits 1 when the files differ.
+    if (result.exitCode > 1)
+      throw devError('invalid_state', redactCredentials(result.stderr.trim().slice(0, 512)))
+    return result.stdout
   }
 
   const handlers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {
@@ -1112,27 +1079,33 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const { canonicalRoot } = requireLiveWorktree(command)
       const limit = Math.min(Number(body.limit ?? HISTORY_PAGE_MAX), HISTORY_PAGE_MAX)
       const skip = body.cursor !== undefined ? offsetOf(body.cursor) : 0
-      // NUL-delimited fields with a record separator between commits: a
-      // subject/body can never confuse the field boundaries.
-      const format = `${['%H', '%P', '%an', '%aI', '%s', '%b'].join('%x00')}%x1e`
+      // NUL ends every field (`-z` ends the last): a subject or body can never hold one.
+      const format = ['%H', '%P', '%an', '%aI', '%s', '%b']
       const args = [
         ...PATHSAFE_CONFIG,
+        ...PLAIN_LOG_CONFIG,
         'log',
+        '-z',
         `--max-count=${limit + 1}`,
         `--skip=${skip}`,
-        `--format=${format}`,
+        `--format=${format.join('%x00')}`,
         ...(body.ref !== undefined ? [safeGitRef(String(body.ref))] : []),
       ]
       const result = await runGit(args, {
         cwd: canonicalRoot,
         maxOutputBytes: 16 * 1024 * 1024,
       })
-      if (result.exitCode !== 0)
+      // A repository without a commit has an empty history; that is no failure.
+      const empty =
+        result.exitCode !== 0 && body.ref === undefined && (await headOf(canonicalRoot)).unborn
+      if (result.exitCode !== 0 && !empty)
         throw devError('base_not_found', redactCredentials(result.stderr.trim().slice(0, 512)))
-      const records = result.stdout.split(RECORD).filter((record) => record.trim().length > 0)
+      const values = result.stdout.split(NUL)
+      const records: string[][] = []
+      for (let at = 0; at + format.length <= values.length; at += format.length)
+        records.push(values.slice(at, at + format.length))
       const hasMore = records.length > limit
-      const commits: GitCommit[] = records.slice(0, limit).map((record) => {
-        const fields = record.split(NUL)
+      const commits: GitCommit[] = records.slice(0, limit).map((fields) => {
         const parents = (fields[1] ?? '').length > 0 ? (fields[1] as string).split(' ') : []
         return {
           sha: (fields[0] as string) ?? '',
@@ -1168,10 +1141,21 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const result = await runGit(args, {
         cwd: canonicalRoot,
         maxOutputBytes: DIFF_OUTPUT_BUDGET,
+      }).catch((error: unknown) => {
+        if ((error as { code?: unknown }).code === 'limit_exceeded')
+          throw devError('limit_exceeded', 'This diff is too large to show.')
+        throw error
       })
       if (result.exitCode !== 0)
         throw devError('invalid_state', redactCredentials(result.stderr.trim().slice(0, 512)))
-      const hunks = parseUnifiedDiff(result.stdout)
+      const text =
+        result.stdout === '' && body.mode === 'worktree' && body.path !== undefined
+          ? await untrackedDiff(
+              canonicalRoot,
+              workspaceRelativeSpec(worktreeId, body.path, rootIdentity)
+            )
+          : result.stdout
+      const hunks = parseUnifiedDiff(text)
       const slice = hunks.slice(start, start + limit).map((hunk): DiffHunk => {
         const path = workspacePath(worktreeId, rootIdentity, hunk.newPath)
         return {
@@ -1214,15 +1198,24 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.unstage'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const specs = pathspecsOf(worktreeId, body.paths, rootIdentity)
+      // A staged rename is one row named by its new path. Unstaging that path alone would leave the
+      // old one staged as deleted, and the next commit would carry the deletion.
+      const named = new Set(specs)
+      for (const record of (await observeStatus(canonicalRoot)).records)
+        if (record.x === 'R' && record.origPath !== undefined && named.has(record.path))
+          specs.push(record.origPath)
       const reset = await runGit([LITERAL_PATHS, 'reset', '-q', 'HEAD', '--', ...specs], {
         cwd: canonicalRoot,
       })
       if (reset.exitCode !== 0) {
-        // Unborn HEAD: `git reset HEAD` fails; `git rm --cached` unstages.
-        const removed = await runGit([LITERAL_PATHS, 'rm', '--cached', '-q', '--', ...specs], {
-          cwd: canonicalRoot,
-        })
-        if (removed.exitCode !== 0)
+        // Unborn HEAD: `git reset HEAD` fails; `git rm --cached` unstages. With a commit there, `rm`
+        // would stage the file's deletion, so a reset that failed (a busy index) is only reported.
+        const removed = (await headOf(canonicalRoot)).unborn
+          ? await runGit([LITERAL_PATHS, 'rm', '--cached', '-q', '--', ...specs], {
+              cwd: canonicalRoot,
+            })
+          : undefined
+        if (removed?.exitCode !== 0)
           throw devError('invalid_state', redactCredentials(reset.stderr.trim().slice(0, 512)))
       }
       invalidateStatusWatcher(worktreeId)
@@ -1245,26 +1238,42 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       if (body.hunks.length > HUNK_PLAN_MAX)
         throw devError('limit_exceeded', 'too many hunks in one staging plan')
       const selections = body.hunks.map((hunk) => hunkSelectionOf(worktreeId, hunk, rootIdentity))
+      // The person picked these hunks in a diff of the file alone, where git cannot pair a rename:
+      // read the same diff, or no hunk of a renamed file matches. A hunk that names its old path
+      // came from a diff of the whole tree, which pairs them.
+      const oldPaths = (body.hunks as readonly { oldPath?: unknown }[]).flatMap((hunk) =>
+        hunk.oldPath === undefined
+          ? []
+          : [workspaceRelativeSpec(worktreeId, hunk.oldPath, rootIdentity)]
+      )
       // The plan is built from a FRESH authoritative diff over the exact
       // pre-image `git apply --cached` will see: forward staging diffs the
       // index against the worktree, unstaging diffs HEAD against the index.
       // Client hunks only name selections; patch text is always git's own.
       const fresh = await runGit(
         [
+          LITERAL_PATHS,
           ...PATHSAFE_CONFIG,
           'diff',
           ...(direction === 'unstage' ? ['--cached'] : []),
-          '--no-color',
-          '--no-ext-diff',
-          '--src-prefix=a/',
-          '--dst-prefix=b/',
-          '--unified=3',
+          ...DIFF_FORMAT,
+          ...(oldPaths.length > 0 ? [] : ['--no-renames']),
+          '--',
+          ...new Set([...selections.map((selection) => selection.relativePath), ...oldPaths]),
         ],
-        { cwd: canonicalRoot, maxOutputBytes: DIFF_OUTPUT_BUDGET }
+        // The patch must carry the file's own bytes, whatever its encoding.
+        { cwd: canonicalRoot, maxOutputBytes: DIFF_OUTPUT_BUDGET, stdout: 'bytes' }
       )
       if (fresh.exitCode !== 0)
         throw devError('invalid_state', redactCredentials(fresh.stderr.trim().slice(0, 512)))
-      const patch = buildHunkPatch(fresh.stdout, selections)
+      const patch = buildHunkPatch(
+        fresh.stdout,
+        selections.map((selection) => ({
+          ...selection,
+          relativePath: Buffer.from(selection.relativePath, 'utf8').toString('latin1'),
+        })),
+        direction === 'unstage'
+      )
       if (patch.length > HUNK_PATCH_BUDGET)
         throw devError('limit_exceeded', 'the constructed hunk patch exceeds its budget')
       const head = await headOf(canonicalRoot)
@@ -1339,12 +1348,11 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       // Offline, fixed-argv application of the plan's exact patch; the patch
       // arrives on stdin. Forward stages the hunks into the index, reverse
       // unstages them back out.
-      const applied = await runGitStdin(
+      const applied = await runGit(
         entry.reverse === true
           ? ['apply', '--cached', '--reverse', '--whitespace=nowarn']
           : ['apply', '--cached', '--whitespace=nowarn'],
-        entry.patch,
-        { cwd: canonicalRoot }
+        { cwd: canonicalRoot, stdin: Buffer.from(entry.patch, 'latin1') }
       )
       if (applied.exitCode !== 0)
         throw devError('invalid_state', redactCredentials(applied.stderr.trim().slice(0, 512)))
@@ -1367,7 +1375,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.checkpointPrune'].request(command.body)
       const { worktreeId, canonicalRoot } = requireLiveWorktree(command)
       const keep = Number(body.keep)
-      const listed = await runGitEnv(
+      const listed = await runGit(
         [
           'for-each-ref',
           '--sort=-committerdate',
@@ -1385,7 +1393,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const kept = refs.slice(0, keep)
       const pruned = refs.slice(keep)
       for (const ref of pruned) {
-        const deleted = await runGitEnv(['update-ref', '-d', ref], { cwd: canonicalRoot })
+        const deleted = await runGit(['update-ref', '-d', ref], { cwd: canonicalRoot })
         if (deleted.exitCode !== 0)
           throw devError('invalid_state', redactCredentials(deleted.stderr.trim().slice(0, 512)))
       }
@@ -1463,12 +1471,18 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         if (body.sign === true) args.push('-S')
         const committed = await runGit(args, { cwd: canonicalRoot, env })
         if (committed.exitCode !== 0)
-          throw devError('invalid_state', redactCredentials(committed.stderr.trim().slice(0, 512)))
+          throw devError(
+            'invalid_state',
+            // `nothing to commit` goes to stdout; an empty message would show the person nothing.
+            redactCredentials((committed.stderr.trim() || committed.stdout.trim()).slice(0, 512)) ||
+              'Git did not make the commit and gave no reason.'
+          )
         invalidateStatusWatcher(worktreeId)
         // Read the commit while ordinary competing Git writers still face the index lock.
-        const log = await runGit(['log', '-1', '--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%b'], {
-          cwd: canonicalRoot,
-        }).catch(() => undefined)
+        const log = await runGit(
+          [...PLAIN_LOG_CONFIG, 'log', '-1', '--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%b'],
+          { cwd: canonicalRoot }
+        ).catch(() => undefined)
         receipt = log?.exitCode === 0 ? log.stdout : ''
         try {
           await copyFile(tempIndex, lockPath)
@@ -1552,14 +1566,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         '-m',
         `adea checkpoint ${checkpointId}`,
       ]
-      const committed = await runGitEnv(commitArgs, {
+      const committed = await runGit(commitArgs, {
         cwd: canonicalRoot,
         env: checkpointIdentityEnv(),
       })
       if (committed.exitCode !== 0)
         throw devError('invalid_state', redactCredentials(committed.stderr.trim().slice(0, 512)))
       const commitSha = committed.stdout.trim()
-      const updated = await runGitEnv(['update-ref', ref, commitSha], { cwd: canonicalRoot })
+      const updated = await runGit(['update-ref', ref, commitSha], { cwd: canonicalRoot })
       if (updated.exitCode !== 0)
         throw devError('invalid_state', redactCredentials(updated.stderr.trim().slice(0, 512)))
       return {
@@ -1579,8 +1593,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.pushPlan'].request(command.body)
       const { worktreeId, canonicalRoot, generation } = requireLiveWorktreeExtended(command)
       const ref = String(body.ref)
-      if (!PUSH_REF.test(ref) || ref.includes('..') || ref.endsWith('/') || ref.endsWith('.lock'))
-        throw devError('identity_mismatch', 'ref is not a simple branch name')
+      if (!isBranchName(ref)) throw devError('identity_mismatch', 'ref is not a simple branch name')
       const remoteName = safeGitRemote(String(body.remoteName ?? 'origin'))
       const resolved = await runGit(['rev-parse', '--verify', '-q', `refs/heads/${ref}^{commit}`], {
         cwd: canonicalRoot,
@@ -1738,12 +1751,28 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         requireLiveWorktreeExtended(command)
       const specs = pathspecsOf(worktreeId, body.paths, rootIdentity)
       const blockers: Array<{ code: DevError['code']; message: string }> = []
-      const tracked = await trackedPaths(canonicalRoot, specs)
+      const { tracked, submodules } = await trackedPaths(canonicalRoot, specs)
       for (const spec of specs) {
-        if (!tracked.has(spec))
+        if (!tracked.has(spec)) {
           blockers.push({
             code: 'invalid_state',
             message: `${spec} is untracked; discarding untracked files is not part of this plan`,
+          })
+          continue
+        }
+        // Restoring a submodule's folder changes nothing in it: say so, not a discard that did nothing.
+        if (submodules.has(spec)) {
+          blockers.push({
+            code: 'invalid_state',
+            message: `${spec} is a submodule; discard its changes from inside it`,
+          })
+          continue
+        }
+        const inTheWay = await untrackedInTheWay(canonicalRoot, spec)
+        if (inTheWay !== undefined)
+          blockers.push({
+            code: 'invalid_state',
+            message: `Discarding ${spec} would delete the untracked ${inTheWay}. Move it first.`,
           })
       }
       const head = await headOf(canonicalRoot)
@@ -1763,6 +1792,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         kind: 'discard',
         worktreeId,
         paths: specs,
+        ...(blockers.length > 0 ? { blocked: true } : {}),
         boundGeneration: gate.generation,
         boundIndexSha: indexSha,
         expiresAt: now() + PLAN_TTL_MS,
@@ -1804,24 +1834,33 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const worktreeId = entry.worktreeId
       if (entry.boundGeneration !== resource.generation)
         throw devError('stale_generation', 'the plan is bound to another worktree generation')
+      if (entry.blocked === true)
+        throw devError('invalid_state', 'the discard plan has blockers and cannot be carried out')
       const liveIndexSha = await indexShaOf(canonicalRoot)
       if (liveIndexSha !== entry.boundIndexSha)
         throw devError('stale_version', 'the index moved on since the discard plan was made')
-      const restored = await runGit(
-        [
-          LITERAL_PATHS,
-          'restore',
-          '-q',
-          '--source=HEAD',
-          '--worktree',
-          '--staged',
-          '--',
-          ...entry.paths,
-        ],
-        { cwd: canonicalRoot }
+      const conflicted = new Set(
+        (
+          await runGitChecked(['diff', '--name-only', '--diff-filter=U', '-z'], {
+            cwd: canonicalRoot,
+          })
+        ).stdout.split(NUL)
       )
-      if (restored.exitCode !== 0)
-        throw devError('invalid_state', redactCredentials(restored.stderr.trim().slice(0, 512)))
+      for (const [from, paths] of [
+        // The unstaged edits only: what the person staged stays staged, and a new file whose
+        // first version is staged goes back to that version.
+        [[], entry.paths.filter((path) => !conflicted.has(path))],
+        // A conflicted file has no staged version: it takes the one of the current branch.
+        [['--source=HEAD', '--staged'], entry.paths.filter((path) => conflicted.has(path))],
+      ] as const) {
+        if (paths.length === 0) continue
+        const restored = await runGit(
+          [LITERAL_PATHS, 'restore', '-q', ...from, '--worktree', '--', ...paths],
+          { cwd: canonicalRoot }
+        )
+        if (restored.exitCode !== 0)
+          throw devError('invalid_state', redactCredentials(restored.stderr.trim().slice(0, 512)))
+      }
       plans.delete(String(body.planId))
       invalidateStatusWatcher(worktreeId)
       return statusFromPorcelain(
@@ -1917,7 +1956,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
         throw devError('stale_version', 'the index moved on since the restore plan was made')
       const ref = checkpointRef(worktreeId, entry.checkpointId)
       const args = [
-        LITERAL_PATHS,
+        ...(entry.paths.length > 0 ? [LITERAL_PATHS] : []),
         'restore',
         '-q',
         `--source=${ref}`,
@@ -1986,21 +2025,21 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     try {
       const head = await headOf(canonicalRoot)
       if (head.headSha !== undefined) {
-        const read = await runGitEnv(['read-tree', 'HEAD'], {
+        const read = await runGit(['read-tree', 'HEAD'], {
           cwd: canonicalRoot,
           env: { GIT_INDEX_FILE: tempIndex },
         })
         if (read.exitCode !== 0)
           throw devError('invalid_state', redactCredentials(read.stderr.trim().slice(0, 512)))
       }
-      const add = await runGitEnv(['add', '-A', '--', '.'], {
+      const add = await runGit(['add', '-A', '--', '.'], {
         cwd: canonicalRoot,
         env: { GIT_INDEX_FILE: tempIndex },
         maxOutputBytes: 1024 * 1024,
       })
       if (add.exitCode !== 0)
         throw devError('invalid_state', redactCredentials(add.stderr.trim().slice(0, 512)))
-      const write = await runGitEnv(['write-tree'], {
+      const write = await runGit(['write-tree'], {
         cwd: canonicalRoot,
         env: { GIT_INDEX_FILE: tempIndex },
       })
@@ -2048,14 +2087,54 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   async function trackedPaths(
     canonicalRoot: string,
     specs: readonly string[]
-  ): Promise<Set<string>> {
-    const listing = await runGit(
-      [LITERAL_PATHS, ...PATHSAFE_CONFIG, 'ls-files', '-z', '--', ...specs],
-      {
-        cwd: canonicalRoot,
+  ): Promise<{ tracked: ReadonlySet<string>; submodules: ReadonlySet<string> }> {
+    const names = async (...args: string[]): Promise<string[]> => {
+      const listing = await runGitChecked(
+        [LITERAL_PATHS, ...PATHSAFE_CONFIG, ...args, '-z', '--', ...specs],
+        { cwd: canonicalRoot }
+      )
+      return listing.stdout.split(NUL).filter((entry) => entry.length > 0)
+    }
+    const [listed, intended] = await Promise.all([
+      names('ls-files', '--stage'),
+      names('diff', '--name-only', '--no-renames', '--diff-filter=A'),
+    ])
+    // `git add -N` lists a file without keeping any of its content, so nothing could restore it.
+    const tracked = new Set<string>()
+    const submodules = new Set<string>()
+    for (const entry of listed) {
+      // `<mode> <object> <stage>` TAB `<path>`; mode 160000 is a submodule.
+      const path = entry.slice(entry.indexOf('\t') + 1)
+      tracked.add(path)
+      if (entry.startsWith('160000 ')) submodules.add(path)
+    }
+    for (const path of intended) tracked.delete(path)
+    return { tracked, submodules }
+  }
+
+  /** What restoring `spec` would silently delete: a file that took the place of one of its folders,
+   *  or the folder that took its own place. */
+  async function untrackedInTheWay(
+    canonicalRoot: string,
+    spec: string
+  ): Promise<string | undefined> {
+    const segments = spec.split('/')
+    for (let depth = 1; depth <= segments.length; depth += 1) {
+      const path = segments.slice(0, depth).join('/')
+      const stats = await lstat(join(canonicalRoot, path)).catch(() => undefined)
+      if (!stats) return undefined
+      if (depth < segments.length) {
+        if (!stats.isDirectory()) return `file ${path}`
+        continue
       }
-    )
-    return new Set(listing.stdout.split(NUL).filter((entry) => entry.length > 0))
+      if (!stats.isDirectory()) return undefined
+      const held = await runGitChecked(
+        [LITERAL_PATHS, ...PATHSAFE_CONFIG, 'ls-files', '-z', '--others', '--', path],
+        { cwd: canonicalRoot }
+      )
+      return held.stdout.length > 0 ? `files in ${path}` : undefined
+    }
+    return undefined
   }
 
   let registeredCommands = 0

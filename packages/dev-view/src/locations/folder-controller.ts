@@ -58,6 +58,8 @@ export function createFolderController(input: {
   const [directory, setDirectory] = createSignal('')
   const [entries, setEntries] = createSignal<readonly MachineFileEntry[]>([])
   const [git, setGit] = createSignal<MachineGitStatus | 'not_git' | undefined>()
+  /** Why the changes could not be read: only Source control says it, the files are still there. */
+  const [gitError, setGitError] = createSignal<string | undefined>()
   const [preview, setPreview] = createSignal<FolderPreview | undefined>()
   const [error, setError] = createSignal<string | undefined>()
   const [loading, setLoading] = createSignal(false)
@@ -109,6 +111,7 @@ export function createFolderController(input: {
 
   async function readGit(): Promise<void> {
     const rootId = input.rootId()
+    setGitError(undefined)
     try {
       const status = (await send(devOperationMetadataFor_dev_machine_gitStatus, {
         rootId,
@@ -119,15 +122,21 @@ export function createFolderController(input: {
       if (!current(rootId)) return
       // A folder that is not a git repository is a normal state, not a failure.
       if (code === 'not_git_repo') setGit('not_git')
-      else setGit(undefined)
+      else {
+        setGit(undefined)
+        setGitError(failureMessage(caught, "Couldn't read this folder's changes."))
+      }
     }
   }
 
   async function open(name: string, kind: MachineFileEntry['kind']): Promise<void> {
     if (kind === 'directory') return list(childPath(directory(), name))
     if (kind !== 'file') return
+    return read(childPath(directory(), name))
+  }
+
+  async function read(path: string): Promise<void> {
     const rootId = input.rootId()
-    const path = childPath(directory(), name)
     const latest = reading.begin()
     setError(undefined)
     try {
@@ -141,27 +150,43 @@ export function createFolderController(input: {
     }
   }
 
-  async function showChange(path: string, staged: boolean): Promise<void> {
+  /**
+   * What changed in a file, as status lists it: its staged diff, then what changed after staging.
+   * Git has no diff for a new file that is not staged, so that one shows its text.
+   */
+  async function showChange(entry: MachineGitStatus['entries'][number]): Promise<void> {
+    const { path } = entry
+    if (entry.index === '?') return showNewFile(path)
     const rootId = input.rootId()
     const latest = reading.begin()
     setError(undefined)
     try {
-      const diff = (await send(devOperationMetadataFor_dev_machine_gitDiff, {
-        rootId,
-        file: path,
-        staged,
-      })) as MachineGitDiff
+      const staged = entry.index !== ' '
+      const sides = staged && entry.worktree !== ' ' ? [true, false] : [staged]
+      const diffs = (await Promise.all(
+        sides.map((side) =>
+          send(devOperationMetadataFor_dev_machine_gitDiff, { rootId, file: path, staged: side })
+        )
+      )) as MachineGitDiff[]
       if (!latest() || !current(rootId)) return
       setPreview({
         title: path,
         kind: 'change',
-        text: diff.diff,
-        ...(diff.truncated ? { note: 'The diff is cut short.' } : {}),
+        text: diffs.map((side) => side.diff).join('\n'),
+        ...(diffs.some((side) => side.truncated) ? { note: 'The diff is cut short.' } : {}),
       })
     } catch (caught) {
       if (latest() && current(rootId))
         setError(failureMessage(caught, "Couldn't read that change."))
     }
+  }
+
+  function showNewFile(path: string): Promise<void> | undefined {
+    if (!path.endsWith('/')) return read(path)
+    // Git lists a folder with nothing tracked in it as one entry.
+    reading.begin()
+    setPreview({ title: path, kind: 'change', text: '', note: 'New folder. Open it in Files.' })
+    return undefined
   }
 
   createEffect(
@@ -184,6 +209,7 @@ export function createFolderController(input: {
     directory,
     entries,
     git,
+    gitError,
     preview,
     error,
     loading,

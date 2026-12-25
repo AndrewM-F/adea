@@ -19,6 +19,7 @@ import {
   buildDevCommandFromMetadata,
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
+import { announcePrerequisiteReport } from './report-events'
 
 export class PrerequisiteClientError extends Error {
   constructor(
@@ -72,7 +73,9 @@ export function runtimePrerequisitePort(
         reply.error.code ?? 'unavailable',
         reply.error.message ?? 'That machine did not answer.'
       )
-    return decodeHostPrerequisiteReport(reply.value)
+    const report = decodeHostPrerequisiteReport(reply.value)
+    announcePrerequisiteReport(scope, report)
+    return report
   }
   return {
     status: (request) => call('status', request?.refresh ? { refresh: true } : {}),

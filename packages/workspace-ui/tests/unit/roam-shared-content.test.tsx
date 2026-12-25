@@ -624,3 +624,40 @@ test('the keyboard selects, moves and draws on the board', async () => {
   await keyOn(words, 'Escape')
   expect(document.activeElement).toBe(canvas)
 })
+
+const planBoard = () => ({ board: 'b', name: 'Plan', from: null })
+
+test('a preview and a board keep the focus when Roam sends the list again', async () => {
+  const fake = fakeRoam()
+  await show(() => (
+    <>
+      <PortPreviews roam={fake.roam as never} workspace="w" openPreview={() => {}} />
+      <RoamSharedContent
+        roam={fake.roam as never}
+        workspace="w"
+        person="me"
+        agentRuns={false}
+        openPreview={() => {}}
+      />
+    </>
+  ))
+  fake.push('ports.watchPorts', { kind: 'access', live: true, ports: 'p', manage: true })
+  fake.push('ports.watchPorts', machine({ forwards: [preview()] }))
+  fake.push('canvas.watchBoards', [planBoard()])
+  await promisesSettled()
+  const close = button('Close the preview of port 5173')!
+  close.focus()
+  fake.push('ports.watchPorts', machine({ forwards: [preview({ public: true })] }))
+  await promisesSettled()
+  expect(text()).toContain('Public')
+  expect(button('Close the preview of port 5173') === close).toBe(true)
+  expect(document.activeElement === close).toBe(true)
+
+  const row = button('Plan')!
+  row.focus()
+  fake.push('canvas.watchBoards', [planBoard(), { board: 'c', name: 'Other', from: null }])
+  await promisesSettled()
+  expect(text()).toContain('Other')
+  expect(button('Plan') === row).toBe(true)
+  expect(document.activeElement === row).toBe(true)
+})

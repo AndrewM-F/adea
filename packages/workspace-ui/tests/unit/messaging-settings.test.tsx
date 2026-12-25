@@ -226,4 +226,63 @@ describe('Messaging in Settings › Connections', () => {
       /^Manage (Telegram|Slack|Discord)$/
     )
   })
+
+  test('a bot that is linked but not paired does not read as talking to its Agent', async () => {
+    const waiting = {
+      id: 'binding-1',
+      provider: 'telegram',
+      username: 'octy_home_bot',
+      paired: false,
+      read: true,
+      post: true,
+      provedAt: null,
+      activity: 'waiting_for_pairing',
+    } as const
+    const { client } = fakeClient({
+      bindings: [waiting],
+      unsupported: [],
+      telegramAvailable: true,
+    })
+    const root = mount(client)
+    await until(() => button(root, 'Manage') !== undefined)
+    expect(root.textContent).toContain('@octy_home_bot is not paired with Octy yet.')
+    expect(root.textContent).not.toContain('talks to')
+  })
+
+  test('a pairing that lands after its dialog closed shows on the row', async () => {
+    let state: MessagingConnections = { bindings: [], unsupported: [], telegramAvailable: true }
+    const landing = Promise.withResolvers<{ id: string; link: string }>()
+    const { client } = fakeClient(state)
+    const service = {
+      ...client.messagingConnections('workspace-1')!,
+      list: async () => state,
+      connect: () => landing.promise,
+    }
+    const root = mount({ ...client, messagingConnections: () => service } as AgentHqApiClient)
+    await until(() => button(root, 'Connect')?.disabled === false)
+    button(root, 'Connect')!.click()
+    await until(() => document.querySelector('input[name="token"]') !== null)
+    document.querySelector<HTMLInputElement>('input[name="token"]')!.value = 'typed'
+    document
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label^="Close"]')!.click()
+    await until(() => document.querySelector('[role="dialog"]') === null)
+    state = {
+      ...state,
+      bindings: [
+        {
+          id: 'binding-1',
+          provider: 'telegram',
+          username: 'octy_home_bot',
+          paired: false,
+          read: true,
+          post: true,
+          provedAt: null,
+        },
+      ],
+    }
+    landing.resolve({ id: 'binding-1', link: 'https://t.me/octy_home_bot?start=code' })
+    await until(() => button(root, 'Manage') !== undefined)
+  })
 })

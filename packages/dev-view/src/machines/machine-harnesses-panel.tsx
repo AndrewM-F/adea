@@ -341,11 +341,11 @@ function MachineHarnessesBody(
                   }
                 >
                   <ul class="divide-y divide-border" aria-label="Installed">
-                    <For each={installed()}>
+                    <For each={installed()} keyed={(entry) => entry.harnessId}>
                       {(entry) => (
-                        <Row entry={entry}>
+                        <Row entry={entry()}>
                           <InstalledActions
-                            entry={entry}
+                            entry={entry()}
                             controller={controller}
                             target={target()}
                           />
@@ -363,11 +363,14 @@ function MachineHarnessesBody(
         {(target) => (
           <SettingsSection title="Available" bodyLayout="content" aria-label="Available harnesses">
             <ul class="divide-y divide-border" aria-label="Available">
-              <For each={showMore() ? [...preferred(), ...more()] : preferred()}>
+              <For
+                each={showMore() ? [...preferred(), ...more()] : preferred()}
+                keyed={(entry) => entry.harnessId}
+              >
                 {(entry) => (
-                  <Row entry={entry}>
+                  <Row entry={entry()}>
                     <InstallAction
-                      entry={entry}
+                      entry={entry()}
                       controller={controller}
                       target={target()}
                       openLink={props.openLink}

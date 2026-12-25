@@ -172,8 +172,14 @@ describe('dev.harness.update', () => {
       await gemini
       await tick()
       expect(started).toEqual(['gemini', 'codex', 'qwen'])
+      // Settings, closed and opened again, offers Qwen's update while it runs: asking again joins
+      // it, and does not run it a second time and fail for finding nothing newer.
+      const again = update('qwen')
+      await tick()
       running.get('qwen')!.resolve()
       await qwen
+      await again
+      expect(started).toEqual(['gemini', 'codex', 'qwen'])
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

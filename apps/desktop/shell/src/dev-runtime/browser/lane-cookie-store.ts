@@ -153,6 +153,10 @@ function columnsOf(database: Database): ReadonlySet<string> {
   }
 }
 
+/** Chrome never sends a cookie marked None without Secure; Firefox marks plain ones that way. */
+const acceptedSameSite = (cookie: ImportedCookie): ImportedCookie['sameSite'] =>
+  cookie.sameSite === 'no_restriction' && !cookie.secure ? 'unspecified' : cookie.sameSite
+
 export type ChromiumLaneCookieStoreOptions = Readonly<{
   /** The lane's own profile directory (host-side absolute path). */
   profileDirectory: string
@@ -381,7 +385,7 @@ export function createChromiumLaneCookieStore(
               is_httponly: cookie.httpOnly ? 1 : 0,
               has_expires: expiresUtc > 0 ? 1 : 0,
               is_persistent: expiresUtc > 0 ? 1 : 0,
-              samesite: chromiumSameSiteToColumn(cookie.sameSite),
+              samesite: chromiumSameSiteToColumn(acceptedSameSite(cookie)),
               source_scheme: cookie.secure ? 2 : 1,
               has_cross_site_ancestor: partition?.hasCrossSiteAncestor === true ? 1 : 0,
             })
@@ -426,4 +430,97 @@ function bindings(values: CookieBindings): CookieBindings {
   return Object.fromEntries(
     Object.entries(values).map(([column, value]) => [`$${column}`, value])
   ) as CookieBindings
+}
+
+const CDP_SAME_SITE = { None: 'no_restriction', Lax: 'lax', Strict: 'strict' } as const
+
+/**
+ * The same store over a browser that runs: it keeps its cookies in memory, so rows written into its
+ * file are never read and would be lost. Its own cookie calls reach the page at once.
+ */
+export function createLiveLaneCookieStore(
+  cdp: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
+): LaneCookieStore {
+  const partition = (cookie: ImportedCookie) =>
+    cookie.partitionKey?.topLevelSite
+      ? {
+          partitionKey: {
+            topLevelSite: cookie.partitionKey.topLevelSite,
+            hasCrossSiteAncestor: cookie.partitionKey.hasCrossSiteAncestor === true,
+          },
+        }
+      : {}
+  return {
+    async list() {
+      const { cookies } = await cdp<{ cookies: readonly Record<string, unknown>[] }>(
+        'Storage.getCookies'
+      )
+      return cookies.map((cookie) => {
+        const key = cookie.partitionKey as
+          | { topLevelSite: string; hasCrossSiteAncestor: boolean }
+          | undefined
+        const expires = Number(cookie.expires)
+        return {
+          domain: String(cookie.domain),
+          name: String(cookie.name),
+          value: String(cookie.value),
+          path: String(cookie.path || '/'),
+          secure: cookie.secure === true,
+          httpOnly: cookie.httpOnly === true,
+          sameSite: CDP_SAME_SITE[cookie.sameSite as keyof typeof CDP_SAME_SITE] ?? 'unspecified',
+          ...(key ? { partitionKey: key } : {}),
+          ...(expires > 0 ? { expiresAt: new Date(expires * 1000).toISOString() } : {}),
+        }
+      })
+    },
+
+    async remove(cookies) {
+      for (const cookie of cookies)
+        await cdp('Network.deleteCookies', {
+          name: cookie.name,
+          domain: cookie.domain,
+          path: cookie.path || '/',
+          ...partition(cookie),
+        })
+    },
+
+    async write(cookies) {
+      for (const cookie of cookies) {
+        const path = cookie.path || '/'
+        const sameSite =
+          cookie.sameSite === 'lax'
+            ? 'Lax'
+            : cookie.sameSite === 'strict'
+              ? 'Strict'
+              : acceptedSameSite(cookie) === 'no_restriction'
+                ? 'None'
+                : undefined
+        const reply = await cdp<{ success?: boolean }>('Network.setCookie', {
+          name: cookie.name,
+          value: cookie.value,
+          // Named by address and not by domain, a cookie stays with that one host.
+          ...(cookie.domain.startsWith('.')
+            ? { domain: cookie.domain }
+            : { url: `${cookie.secure ? 'https' : 'http'}:${'//'}${cookie.domain}${path}` }),
+          path,
+          secure: cookie.secure,
+          httpOnly: cookie.httpOnly,
+          ...(sameSite ? { sameSite } : {}),
+          ...(cookie.expiresAt ? { expires: Date.parse(cookie.expiresAt) / 1000 } : {}),
+          ...partition(cookie),
+        }).catch((error: unknown) => {
+          // Not a cookie to Chrome (a tab in its value, too long): it would never send it, so
+          // it is left out instead of failing the others.
+          if (error instanceof Error && error.message.includes('Sanitizing cookie failed'))
+            return { success: true }
+          throw error
+        })
+        if (reply.success === false)
+          throw new LaneCookieStoreError(
+            'unreadable',
+            `the browser refused a cookie of ${cookie.domain}`
+          )
+      }
+    },
+  }
 }

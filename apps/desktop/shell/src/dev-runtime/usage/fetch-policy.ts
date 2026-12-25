@@ -47,6 +47,19 @@ function inCidr(address: number, cidr: string, bits: number): boolean {
   return (address & mask) === (base & mask)
 }
 
+/** The IPv4 address an IPv4-mapped IPv6 one carries, however it is spelled (dotted, hex, long). */
+function mappedIpv4(address: string): number | null {
+  let host: string
+  try {
+    host = new URL(`http://[${address}]/`).hostname
+  } catch {
+    return null
+  }
+  const groups = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host)
+  if (!groups) return null
+  return Number.parseInt(groups[1]!, 16) * 65_536 + Number.parseInt(groups[2]!, 16)
+}
+
 /** Loopback (or the node's own unspecified address) is the only private
  * range a usage endpoint may legitimately target — the desktop shell itself
  * is loopback-only — and even then only over http for an explicit test
@@ -65,12 +78,8 @@ export function isDeniedAddress(address: string): boolean {
     )
       return true
     if (value.startsWith('fc') || value.startsWith('fd')) return true
-    if (value.startsWith('::ffff:')) {
-      const mapped = value.slice('::ffff:'.length)
-      const asInt = ipv4ToInt(mapped)
-      if (asInt !== null) return PRIVATE_V4.some((range) => inCidr(asInt, range.cidr, range.bits))
-    }
-    return false
+    const asInt = mappedIpv4(value)
+    return asInt !== null && PRIVATE_V4.some((range) => inCidr(asInt, range.cidr, range.bits))
   }
   const asInt = ipv4ToInt(value)
   if (asInt === null) return true

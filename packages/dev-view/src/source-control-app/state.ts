@@ -16,7 +16,7 @@ import { createCurrentSignal } from '../current-signal'
 import { devProjectDisplayName, type DevProjectNames } from '../platform'
 import { createPoll } from '../polling'
 
-import { errorText, type ScmClient } from './client'
+import { errorText, readOpenPullRequests, refused, type ScmClient } from './client'
 import { classifyPullRequest, needsViewer } from './model/inbox'
 import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persistence'
 import { keepEqual } from './model/keep-equal'
@@ -100,6 +100,20 @@ export type RepoPulls = Readonly<{
 export type Route =
   | Readonly<{ view: 'inbox' }>
   | Readonly<{ view: 'pr'; pullRequestId: string; repoId: string; tab: PrTab }>
+
+/** One pull request's newest state folded into a repository's open list. Another checkout of
+ *  its repository lists it too, under its own `repoId`; only its own list gains a new row. */
+function foldInto(
+  repoId: string,
+  items: readonly GitHubPullRequestSummary[],
+  summary: GitHubPullRequestSummary
+): readonly GitHubPullRequestSummary[] {
+  if (!items.some((item) => item.id === summary.id))
+    return summary.state === 'open' && summary.repoId === repoId ? [summary, ...items] : items
+  return summary.state === 'open'
+    ? items.map((item) => (item.id === summary.id ? { ...summary, repoId, body: undefined } : item))
+    : items.filter((item) => item.id !== summary.id)
+}
 
 export function createSourceControlState(options: {
   client: ScmClient
@@ -377,10 +391,19 @@ export function createSourceControlState(options: {
 
   /** Every open pull request across visible projects, for the shortcuts.
    *  Hidden repositories are a display preference and are excluded from the
-   *  counts; they keep their rows in the collapsed group. */
-  const everyOpen = createMemo(() =>
-    visibleProjects().flatMap((row) => openPulls(row.repoId).map((pr) => ({ pr, project: row })))
-  )
+   *  counts; they keep their rows in the collapsed group. A repository
+   *  checked out twice lists each pull request once, under the checkout
+   *  whose session works on it when there is one. */
+  const everyOpen = createMemo(() => {
+    const byId = new Map<string, { pr: PullRequestView; project: TreeProject }>()
+    for (const project of visibleProjects())
+      for (const pr of openPulls(project.repoId)) {
+        const id = pr.id.toLowerCase()
+        const listed = byId.get(id)
+        if (!listed || (pr.session && !listed.pr.session)) byId.set(id, { pr, project })
+      }
+    return [...byId.values()]
+  })
 
   const shortcutCounts = createMemo(() => {
     let needsYou = 0
@@ -406,24 +429,40 @@ export function createSourceControlState(options: {
     setRoute({ view: 'inbox' })
   }
 
-  async function loadRepo(repoId: string): Promise<void> {
+  /** Orders list reads against each other and against `absorb`: a read that started before a
+   *  newer answer must not put back what that answer replaced. */
+  let order = 0
+  const landedLists = new Map<string, number>()
+  const absorbed = new Map<string, { at: number; summary: GitHubPullRequestSummary }>()
+
+  /** Read one repository's open list and facts. `fresh` reads past the host's caches: a fresh
+   *  repository read drops the cached list too, so the list is asked for after it. */
+  async function loadRepo(repoId: string, fresh = false): Promise<void> {
+    const started = ++order
+    const facts = client.repository(repoId, fresh)
+    if (fresh) await facts.catch(() => undefined)
     const [summaries, meta] = await Promise.allSettled([
-      client.summaries(repoId, 'open'),
-      client.repository(repoId),
+      readOpenPullRequests(client, repoId),
+      facts,
     ])
+    if ((landedLists.get(repoId) ?? 0) > started) return
+    landedLists.set(repoId, started)
+    let listed = summaries.status === 'fulfilled' ? summaries.value.items : []
+    for (const change of absorbed.values())
+      if (change.at > started) listed = foldInto(repoId, listed, change.summary)
     setPulls((current) => {
       const next = new Map(current)
       if (summaries.status === 'fulfilled')
         next.set(repoId, {
           // An unchanged pull request keeps its object (and so its row).
-          items: keepEqual(current.get(repoId)?.items, summaries.value.items),
-          more: Boolean(summaries.value.nextCursor),
+          items: keepEqual(current.get(repoId)?.items, listed),
+          more: summaries.value.more,
           loadedAt: options.now(),
         })
       else
         next.set(repoId, {
           items: current.get(repoId)?.items ?? [],
-          more: false,
+          more: current.get(repoId)?.more ?? false,
           error: errorText(summaries.reason),
         })
       return next
@@ -485,6 +524,7 @@ export function createSourceControlState(options: {
   }
 
   let inFlight: Promise<void> | undefined
+  let inFlightFresh = false
   async function loadAccount(provider: ScmProvider, explicit = false): Promise<void> {
     // An explicit check flips to a checking state first: the providers
     // dialog's rows and chips read this, and "checking" must never render as
@@ -495,8 +535,11 @@ export function createSourceControlState(options: {
       setAccounts((current) => new Map(current).set(provider, { status: 'loading' }))
     let next: AccountState
     try {
-      next = { status: 'connected', account: await client.account(provider) }
+      next = { status: 'connected', account: await client.account(provider, explicit) }
     } catch (error) {
+      // A background check that got no answer keeps the account: each repository says on its own
+      // why its list may be old. Only a refusal, or a check the person asked for, disconnects it.
+      if (!explicit && !refused(error) && accounts().get(provider)?.status === 'connected') return
       const code = (error as { code?: string }).code ?? 'unavailable'
       next = { status: 'disconnected', reason: errorText(error), code }
     }
@@ -675,9 +718,11 @@ export function createSourceControlState(options: {
   }
 
   /** Re-read the accounts, catalog, and every active repository. A manual
-   *  sync (`force`) also re-reads the account repository listings. */
+   *  sync (`force`) also re-reads the account repository listings, reads past
+   *  the host's caches, and runs after a background sync already under way. */
   function sync(force = false): Promise<void> {
-    if (inFlight) return inFlight
+    if (inFlight) return force && !inFlightFresh ? inFlight.then(() => sync(true)) : inFlight
+    inFlightFresh = force
     inFlight = (async () => {
       setSyncing(true)
       try {
@@ -686,8 +731,11 @@ export function createSourceControlState(options: {
         try {
           await loadCatalog()
         } catch (error) {
-          setCatalogError(errorText(error))
-          setCatalogLoaded(true)
+          // One background read that failed keeps the page that is open: the next sync tries again.
+          if (force || !catalogLoaded() || catalogError() !== undefined) {
+            setCatalogError(errorText(error))
+            setCatalogLoaded(true)
+          }
           await Promise.all([github, gitlab])
           return
         }
@@ -700,8 +748,13 @@ export function createSourceControlState(options: {
           for (const row of activeProjects()) {
             if (row.remote) continue
             const state = account(row.provider)
-            if (state.status === 'disconnected')
-              next.set(row.repoId, { items: [], more: false, error: state.reason })
+            if (state.status !== 'disconnected') continue
+            const kept = refused(state) ? undefined : current.get(row.repoId)
+            next.set(row.repoId, {
+              items: kept?.items ?? [],
+              more: kept?.more ?? false,
+              error: state.reason,
+            })
           }
           return next
         })
@@ -716,7 +769,7 @@ export function createSourceControlState(options: {
         )
         const workers = Array.from({ length: Math.min(CONCURRENCY, unique.length) }, async () => {
           for (let next = unique.shift(); next !== undefined; next = unique.shift())
-            await loadRepo(next)
+            await loadRepo(next, force)
         })
         await Promise.all([...workers, listings])
         // A checkout registered without a remote lists under its provider once re-read.
@@ -767,22 +820,14 @@ export function createSourceControlState(options: {
 
   /** Re-read one pull request after a mutation and fold it into its list. */
   function absorb(summary: GitHubPullRequestSummary): void {
+    absorbed.set(summary.id, { at: ++order, summary })
     setPulls((current) => {
-      const entry = current.get(summary.repoId)
-      if (!entry) return current
-      const exists = entry.items.some((item) => item.id === summary.id)
-      const items =
-        summary.state === 'open'
-          ? exists
-            ? entry.items.map((item) =>
-                item.id === summary.id ? { ...summary, body: undefined } : item
-              )
-            : [summary, ...entry.items]
-          : entry.items.filter((item) => item.id !== summary.id)
-      return new Map(current).set(summary.repoId, {
-        ...entry,
-        items: items as GitHubPullRequestSummary[],
-      })
+      const next = new Map(current)
+      for (const [repoId, entry] of current) {
+        const items = foldInto(repoId, entry.items, summary)
+        if (items !== entry.items) next.set(repoId, { ...entry, items })
+      }
+      return next
     })
     remember()
   }

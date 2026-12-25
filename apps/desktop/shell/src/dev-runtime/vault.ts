@@ -753,6 +753,8 @@ function keychainFailure(error: KeychainAccessError): DevAuthorityError {
  */
 export function createSystemVaultKeyStore(options?: {
   runSecurity?: SecurityCommandRunner
+  /** Services that keep text of any length (an app's token); every other takes 32-byte keys only. */
+  textServices?: readonly string[]
 }): VaultKeyStore {
   const injectedRunner = options?.runSecurity
   // A scripted runner is platform-independent by design (deterministic tests
@@ -796,7 +798,8 @@ export function createSystemVaultKeyStore(options?: {
       return key
     },
     set(service, account, key) {
-      if (key.byteLength !== 32) throw new DevAuthorityError('corrupt_state', 'invalid vault key')
+      if (key.byteLength !== 32 && !options?.textServices?.includes(service))
+        throw new DevAuthorityError('corrupt_state', 'invalid vault key')
       const run = runClassified([
         'add-generic-password',
         '-U',

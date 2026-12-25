@@ -24,7 +24,7 @@ import {
   type FolderSyncRoot,
 } from './root'
 
-export type SyncEndpoint = Omit<FolderSyncRoot, 'root' | 'close'>
+export type SyncEndpoint = Omit<FolderSyncRoot, 'root' | 'close' | 'committed'>
 
 /** Why the other machine did not answer: the pair's state while that lasts. */
 export class FolderSyncLinkError extends Error {
@@ -62,6 +62,7 @@ const SYNC_CODES: ReadonlySet<string> = new Set<FolderSyncErrorCode>([
   'invalid',
   'not_git',
   'too_many_files',
+  'unwritable',
   'unavailable',
 ])
 

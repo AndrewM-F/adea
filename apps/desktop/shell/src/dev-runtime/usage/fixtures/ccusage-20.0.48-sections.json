@@ -625,6 +625,6 @@
     "outputTokens": 1508157,
     "totalCost": 112.040809,
     "totalTokens": 702912441,
-    "unpricedModels": ["example-free-model"]
+    "unpricedModels": ["mimo-v2.6-flash-free"]
   }
 }

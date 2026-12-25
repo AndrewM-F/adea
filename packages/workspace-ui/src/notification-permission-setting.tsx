@@ -35,7 +35,8 @@ export function notificationStatusText(
     status.state === 'not_determined'
   )
     return 'Not allowed'
-  if (test !== undefined && test !== 'failed' && test.sent && status.state !== 'granted')
+  // Off is a definite answer: the person turned it off after the test got through.
+  if (test !== undefined && test !== 'failed' && test.sent && status.state !== 'denied')
     return 'Allowed'
   return STATUS_TEXT[status.state]
 }

@@ -77,7 +77,15 @@ describe('local agent store schema', () => {
       `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, admitted_at, created_seq)
          VALUES (?, 'c', ?, ?, '2026-01-01T00:00:00.000Z', ?)`
     )
-    const states = ['completed', 'failed', 'cancelled', 'running', 'completed', 'dispatch_pending']
+    const states = [
+      'completed',
+      'failed',
+      'cancelled',
+      'running',
+      'completed',
+      'dispatch_pending',
+      'timed_out',
+    ]
     for (const [index, state] of states.entries())
       insert.run(
         `t${index}`,
@@ -108,11 +116,13 @@ describe('local agent store schema', () => {
       } as typeof query
       try {
         store.openLeadTurns('c')
+        store.openLeadTurns('c', 'agent')
         store.leadTurnForDispatch('d5')
       } finally {
         Database.prototype.query = query
       }
       expect(asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))).toEqual([
+        expect.stringContaining('USING INDEX lead_turns_open'),
         expect.stringContaining('USING INDEX lead_turns_open'),
         expect.stringContaining('USING INDEX lead_turns_by_dispatch'),
       ])

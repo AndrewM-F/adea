@@ -12,8 +12,8 @@
  *
  * `scope` says where a shortcut works: `app` everywhere, `agent` in the Agent view, `dev` in the Dev
  * view, `focus` only while one list or panel has keyboard focus (`surface` names which). The
- * framework handles the `app` chords (search, settings, sidebar) at their default keys; a person's
- * own keys for one reach it through `forwardMovedAppChords`.
+ * framework handles search and the sidebar at their default keys; a person's own keys for one reach
+ * it through `forwardMovedAppChords`.
  *
  * A person's changes are a device preference: they are kept in this device's `localStorage` only,
  * never synced to an account, and saved with the platform they were made on, so keys chosen on a
@@ -583,6 +583,12 @@ type RebindState = {
   loaded: boolean
   platform: ShortcutPlatform | undefined
   effective: readonly ShortcutEntry[] | undefined
+  /** Presses marked handled only so the framework skips a default chord the person moved away. */
+  freed: WeakSet<Event>
+  /** Settings is reading a new chord: no shortcut acts until it has one. */
+  recording: boolean
+  /** Whether this window follows changes made in another one. */
+  following: boolean
 }
 // The state lives on `globalThis` because the registry reaches the page more than once (the
 // handlers load it with the Dev view, Settings with the workspace UI); one shared copy means a
@@ -594,9 +600,13 @@ const state: RebindState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ?
   loaded: false,
   platform: undefined,
   effective: undefined,
+  freed: new WeakSet<Event>(),
+  recording: false,
+  following: false,
 }) as RebindState
 // A state left by an older copy of this module lacks the newer fields.
 state.platform ??= undefined
+state.freed ??= new WeakSet<Event>()
 
 /** The platform the browser reports: `mac`, `windows`, or `linux` for everything else. */
 export function detectShortcutPlatform(): ShortcutPlatform {
@@ -644,8 +654,12 @@ const KEY_ALIASES: Readonly<Record<string, string>> = {
 /** Reads `mod+shift+t` for `platform`. Throws on a modifier it does not know. */
 export function parseChord(text: string, platform: ShortcutPlatform = shortcutPlatform()): Chord {
   const parts = text.toLowerCase().split('+')
-  // `mod++` would name the plus key; Adea binds none, so a trailing empty part is an error.
-  const keyPart = parts.pop() ?? ''
+  let keyPart = parts.pop() ?? ''
+  // `mod++` names the plus key itself.
+  if (keyPart === '' && parts.at(-1) === '') {
+    parts.pop()
+    keyPart = '+'
+  }
   if (keyPart === '') throw new Error(`No key in shortcut "${text}"`)
   const chord: { key: string; ctrl?: boolean; meta?: boolean; alt?: boolean; shift?: boolean } = {
     key: KEY_ALIASES[keyPart] ?? keyPart,
@@ -753,8 +767,25 @@ function readLegacy(raw: unknown, platform: ShortcutPlatform): Map<string, Chord
   return found
 }
 
+/**
+ * Another window (or browser tab) saved the shortcuts: they are read again, so both use the same
+ * keys and a later change here does not write the older ones back.
+ */
+function followOtherWindows(): void {
+  if (state.following || typeof window === 'undefined') return
+  state.following = true
+  window.addEventListener('storage', (event) => {
+    if (event.key !== OVERRIDES_KEY && event.key !== null) return
+    state.loaded = false
+    state.overrides = new Map()
+    state.effective = undefined
+    for (const listener of state.listeners) listener()
+  })
+}
+
 function load(): void {
   if (state.loaded) return
+  followOtherWindows()
   state.loaded = true
   state.effective = undefined
   const platform = shortcutPlatform()
@@ -821,6 +852,7 @@ const RESERVED_KEYS = new Set([
   'shift',
   'control',
   'alt',
+  'altgraph',
   'meta',
   'os',
   'capslock',
@@ -1038,11 +1070,14 @@ const PHYSICAL_PUNCTUATION: Readonly<Record<string, string>> = {
  * The key a chord is matched and saved by, lower-cased. With Alt held, macOS reports the character
  * the layout types (Alt+T is `†`), so a letter or digit is read from the physical key instead; with
  * Shift held a digit reports its symbol (Shift+1 is `!`) and a bracket its brace, so those are read
- * the same way.
+ * the same way. A layout that is not Latin (Russian, Greek) reports its own letter with any
+ * modifier, so its keys are read by position too. A Latin letter is always the one the layout has
+ * there: A is not where a US keyboard has it on a French one.
  */
 export function chordKeyOf(event: ChordEvent): string {
   if (typeof event.code === 'string') {
-    if (event.altKey) {
+    const letter = /^[a-z]$/i.test(event.key)
+    if (!letter && (event.altKey || !/[\p{ASCII}\p{Script=Latin}]/u.test(event.key))) {
       const physical = /^(?:Key([A-Z])|Digit(\d))$/.exec(event.code)
       if (physical) return (physical[1] ?? physical[2] ?? '').toLowerCase()
     }
@@ -1069,10 +1104,19 @@ export function chordOfEvent(event: ChordEvent): Chord {
   })
 }
 
+/**
+ * Tells every handler that Settings is reading a new chord, so the keys pressed for it run nothing
+ * of their own (the keys may be another shortcut's, whose listener comes first).
+ */
+export function setShortcutRecording(recording: boolean): void {
+  state.recording = recording
+}
+
 /** Whether a key press is exactly `chord`: the key and every modifier. */
 export function eventMatchesChord(event: ChordEvent, chord: Chord | null): boolean {
   return (
     chord !== null &&
+    !state.recording &&
     typeof event.key === 'string' &&
     chordKeyOf(event) === chord.key &&
     Boolean(event.ctrlKey) === Boolean(chord.ctrl) &&
@@ -1181,6 +1225,7 @@ export function ariaKeyshortcuts(id: string): string | undefined {
     pageup: 'PageUp',
     pagedown: 'PageDown',
     ' ': 'Space',
+    '+': 'Plus',
   }
   return [
     ...(chord.ctrl ? ['Control'] : []),
@@ -1293,41 +1338,58 @@ const frameworkDefault = (event: ChordEvent, chord: Chord) =>
   eventMatchesChord(event, { ...chord, ctrl: chord.meta, meta: chord.ctrl })
 
 /**
- * The framework handles the app-wide chords (search, settings, sidebar) at their default keys.
- * Once a person moves one, this listens first: their keys are passed on to the framework as the
- * default chord, and the default keys themselves are marked handled so the framework skips them.
- * A chord that is turned off has its default keys marked handled the same way. Returns the way to
- * stop.
+ * The app-wide chords the framework binds to fixed keys. It takes the keys for settings from the app
+ * (`settingsKeyshortcuts`), and Adea handles the rest by `matchShortcut`.
+ */
+const FRAMEWORK_CHORDS: ReadonlySet<string> = new Set(['app.search', 'app.sidebar'])
+
+/**
+ * Whether something else already took a key press. A default chord that a person moved away is only
+ * marked handled for the framework: another shortcut may have those keys now.
+ */
+export function shortcutTaken(event: KeyboardEvent): boolean {
+  return event.defaultPrevented && !state.freed.has(event)
+}
+
+/**
+ * The framework handles search and the sidebar at their default keys. Once a person moves one, this
+ * listens first: their keys are passed on to the framework as the default chord, and the default
+ * keys themselves are marked handled so the framework skips them (see `shortcutTaken`). A chord that
+ * is turned off has its default keys marked handled the same way. Returns the way to stop.
  */
 export function forwardMovedAppChords(target: Window = window): () => void {
   const forwarded = new WeakSet<Event>()
   const onKeyDown = (event: KeyboardEvent) => {
     if (forwarded.has(event) || event.defaultPrevented) return
-    for (const entry of effectiveShortcuts()) {
-      if (entry.scope !== 'app' || entry.id === 'app.toast-focus' || !isShortcutChanged(entry.id))
-        continue
-      const original = entry.defaultChord
-      if (entry.chord && eventMatchesChord(event, entry.chord) && original) {
-        event.preventDefault()
-        const replay = new KeyboardEvent('keydown', {
-          key: original.key,
-          metaKey: Boolean(original.meta),
-          ctrlKey: Boolean(original.ctrl),
-          shiftKey: Boolean(original.shift),
-          altKey: Boolean(original.alt),
-          repeat: event.repeat,
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        })
-        forwarded.add(replay)
-        ;(event.target ?? target).dispatchEvent(replay)
-        return
-      }
-      if (original && frameworkDefault(event, original)) {
-        event.preventDefault()
-        return
-      }
+    const chords = effectiveShortcuts().filter((entry) => FRAMEWORK_CHORDS.has(entry.id))
+    const moved = chords.filter((entry) => isShortcutChanged(entry.id))
+    // Every new chord first: one may have taken another's default keys. A layout that is not Latin
+    // reports its own letter for K and B, which the framework does not know.
+    const original = chords.find(
+      (entry) =>
+        eventMatchesChord(event, entry.chord) &&
+        (moved.includes(entry) || event.key.toLowerCase() !== entry.defaultChord?.key)
+    )?.defaultChord
+    if (original) {
+      event.preventDefault()
+      const replay = new KeyboardEvent('keydown', {
+        key: original.key,
+        metaKey: Boolean(original.meta),
+        ctrlKey: Boolean(original.ctrl),
+        shiftKey: Boolean(original.shift),
+        altKey: Boolean(original.alt),
+        repeat: event.repeat,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      })
+      forwarded.add(replay)
+      ;(event.target ?? target).dispatchEvent(replay)
+    } else if (
+      moved.some((entry) => entry.defaultChord && frameworkDefault(event, entry.defaultChord))
+    ) {
+      event.preventDefault()
+      state.freed.add(event)
     }
   }
   target.addEventListener('keydown', onKeyDown, { capture: true })
@@ -1346,7 +1408,8 @@ export function toastRegionHotkey(): string {
     chord.meta ? 'meta' : '',
     chord.alt ? 'alt' : '',
     chord.shift ? 'shift' : '',
-    chord.key,
+    // A space separates two hotkeys there.
+    chord.key === ' ' ? 'space' : chord.key,
   ]
     .filter(Boolean)
     .join('+')

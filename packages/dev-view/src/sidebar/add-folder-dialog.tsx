@@ -20,6 +20,7 @@ import { For, Show, createMemo, createSignal, createUniqueId, untrack } from 'so
 
 import { PathPicker } from '../path-picker/path-picker'
 import type { PathBrowse } from '../path-picker/path-browser'
+import { createOutcome } from './dialog-outcome'
 
 /** A machine the folder can be on, with its approved folders that no project has yet. */
 export type AddFolderMachine = Readonly<{
@@ -57,6 +58,11 @@ export function AddFolderDialog(props: {
   const [error, setError] = createSignal<string>()
   createNoticeToast(error, { key: 'add-folder' })
   const [busy, setBusy] = createSignal(false)
+  const land = createOutcome((failure) => {
+    setBusy(false)
+    if (failure) setError(failure)
+    else props.onClose()
+  })
   const pathId = `add-folder-path-${createUniqueId()}`
   const machineId = `add-folder-machine-${createUniqueId()}`
   const chosen = createMemo(() => props.machines.find((entry) => entry.machine === machine()))
@@ -67,15 +73,10 @@ export function AddFolderDialog(props: {
     setError(undefined)
     void action().then(
       (failure) => {
-        setBusy(false)
-        if (failure === 'cancelled') return
-        if (failure) setError(failure)
-        else props.onClose()
+        if (failure === 'cancelled') setBusy(false)
+        else land(failure)
       },
-      () => {
-        setBusy(false)
-        setError('The folder could not be added.')
-      }
+      () => land('The folder could not be added.')
     )
   }
 
@@ -190,18 +191,21 @@ export function AddFolderDialog(props: {
               <span class="truncate">Or a path on {chosen()?.title ?? 'the machine'}</span>
             </Label>
             {/* The shared path field: typing inside an approved folder lists the folders there;
-                any other path is approved on the machine when it is added. */}
-            <PathPicker
-              id={pathId}
-              value={path()}
-              placeholder="/home/me/code/app"
-              disabled={busy()}
-              onValueChange={setPath}
-              inlineList
-              {...(props.browseMachine?.(machine())
-                ? { browse: props.browseMachine(machine())! }
-                : {})}
-            />
+                any other path is approved on the machine when it is added. One field per machine: it
+                keeps the folders it listed. */}
+            <Show when={machine()} keyed>
+              <PathPicker
+                id={pathId}
+                value={path()}
+                placeholder="/home/me/code/app"
+                disabled={busy()}
+                onValueChange={setPath}
+                inlineList
+                {...(props.browseMachine?.(machine())
+                  ? { browse: props.browseMachine(machine())! }
+                  : {})}
+              />
+            </Show>
           </div>
         </Show>
         <Show when={where() === 'remote' || !props.addLocal}>

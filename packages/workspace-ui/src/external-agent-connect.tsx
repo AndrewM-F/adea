@@ -29,6 +29,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 
 import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
 import { keepFocus } from './keep-focus'
+import { KEYRING_REFUSED } from './keyring-refused'
 
 /** What the Agents view hands the sheet: this machine's link routes. */
 export type ExternalAgentService = Readonly<{
@@ -82,12 +83,15 @@ function CopyField(props: { label: string; value: string }) {
   )
 }
 
+const errorCode = (cause: unknown): unknown =>
+  typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined
+
 function connectNotice(cause: unknown): string {
-  const code =
-    typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined
+  const code = errorCode(cause)
   if (code === 'sign_in_required') return 'Sign in to ADEA first: the agent answers through ADEA.'
   if (code === 'external_agent_limit' || code === 'agent_limit_reached')
     return 'Too many agents are connected. Unlink one and try again.'
+  if (code === 'credential_store_unavailable') return KEYRING_REFUSED
   return 'The agent could not be connected. Try again.'
 }
 
@@ -315,8 +319,10 @@ export function ExternalAgentConnectDialog(props: {
                       })
                       setupDone()
                       watch(connected, link)
-                    } catch {
-                      setError('Check the webhook URL (https) and key, then try again.')
+                    } catch (cause) {
+                      if (errorCode(cause) === 'credential_store_unavailable')
+                        setError(KEYRING_REFUSED)
+                      else setError('Check the webhook URL (https) and key, then try again.')
                     } finally {
                       setBusy(false)
                     }

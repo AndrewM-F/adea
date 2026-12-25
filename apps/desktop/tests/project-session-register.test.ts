@@ -302,6 +302,42 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('a session being deleted is deleted once and cannot be restored meanwhile', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const removing = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      let removals = 0
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        removeSessionEnvironment: () => removing[removals++]!.promise,
+      })
+      runtime.upsertProject(project)
+      runtime.upsertSession({ ...session, executionMode: 'worktree' })
+      const body = { runtimeSessionId: session.id, expectedGeneration: session.generation }
+      provider(runtime, 'dev.session.archive')(command(body))
+      const remove = () => Promise.resolve(provider(runtime, 'dev.session.delete')(command(body)))
+      const restore = () => provider(runtime, 'dev.session.unarchive')(command(body))
+      const failing = remove()
+      expectCode(restore, 'invalid_state')
+      removing[0]!.reject(new Error('it is locked'))
+      await expect(failing).rejects.toMatchObject({ code: 'invalid_state' })
+      // The delete that failed is over: the session can be restored, or deleted again.
+      restore()
+      provider(runtime, 'dev.session.archive')(command(body))
+      const both = [remove(), remove()]
+      removing[1]!.resolve()
+      expect((await Promise.all(both)).map((entry) => (entry as RuntimeSession).id)).toEqual([
+        session.id,
+        session.id,
+      ])
+      expect(removals).toBe(2)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('delete removes an archived session and its archive records for good', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {
@@ -2185,6 +2221,70 @@ describe('project/session authority rows', () => {
       expectCode(() => runtime.upsertSession(sessionAt(1, 1)), 'stale_version')
       expect(inspect(dataDir).items).toEqual([sessionAt(1).id])
       expect(runtime.getSession(sessionAt(1).id)?.version).toBe(1)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a change the disk refused is not kept in memory, and works when tried again', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-rows-disk-'))
+    const changeTriggers = (sql: (table: string) => string) => {
+      const db = new Database(authorityFile(dataDir))
+      try {
+        for (const table of ['durable_store_records', 'durable_store_items']) db.run(sql(table))
+      } finally {
+        db.close()
+      }
+    }
+    try {
+      const runtime = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+        resolveImportRoot: () => ({ canonicalRoot: '/work/app' }),
+      })
+      runtime.upsertProject(project)
+      runtime.upsertSession(session)
+      const importProject = () =>
+        provider(
+          runtime,
+          'dev.project.import'
+        )(
+          command({
+            projectId: '00000000-0000-4000-8000-000000000021',
+            rootBookmarkId: '00000000-0000-4000-8000-000000000060',
+          })
+        )
+      const rename = () =>
+        provider(
+          runtime,
+          'dev.session.rename'
+        )(
+          command({
+            runtimeSessionId: session.id,
+            expectedGeneration: session.generation,
+            displayName: 'Renamed',
+          })
+        )
+      const projectIds = () =>
+        (
+          provider(runtime, 'dev.project.list')(command({})) as { items: { id: string }[] }
+        ).items.map((item) => item.id)
+
+      changeTriggers(
+        (table) =>
+          `CREATE TRIGGER full_${table} BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'disk full'); END`
+      )
+      expect(importProject).toThrow()
+      expect(rename).toThrow()
+      expect(projectIds()).toEqual([project.id])
+      expect(runtime.getSession(session.id)?.displayName).toBe('Foundation')
+
+      changeTriggers((table) => `DROP TRIGGER full_${table}`)
+      importProject()
+      rename()
+      expect(projectIds()).toHaveLength(2)
+      expect(openRuntime(dataDir).getSession(session.id)?.displayName).toBe('Renamed')
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

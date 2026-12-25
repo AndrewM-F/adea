@@ -8,9 +8,10 @@ import type {
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 
 import {
-  requireProjectAccessScope,
-  resolveProjectAccessScope,
+  requireTaskAccessScope,
+  resolveTaskAccessScope,
   visibleTaskCondition,
+  visibleTaskRowCondition,
 } from './project-access'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { agents, artifacts, tasks, workspaceMemberships } from './schema'
@@ -198,6 +199,7 @@ async function requireSourcePrincipal(
 async function requireAssociations(
   database: Database,
   workspaceId: string,
+  principal: UserPrincipalRef,
   input: Pick<ArtifactCreateInput, 'agentId' | 'taskId'>
 ) {
   if (input.agentId) {
@@ -209,10 +211,23 @@ async function requireAssociations(
     if (!agent) throw new Error('Artifact Agent unavailable')
   }
   if (input.taskId) {
+    // A task the caller cannot see answers like a missing one.
+    const scope = await requireTaskAccessScope(
+      database,
+      workspaceId,
+      principal,
+      'Artifact Task unavailable'
+    )
     const [task] = await database
       .select({ id: tasks.id })
       .from(tasks)
-      .where(and(eq(tasks.id, input.taskId), eq(tasks.workspaceId, workspaceId)))
+      .where(
+        and(
+          eq(tasks.id, input.taskId),
+          eq(tasks.workspaceId, workspaceId),
+          visibleTaskRowCondition(scope)
+        )
+      )
       .limit(1)
     if (!task) throw new Error('Artifact Task unavailable')
   }
@@ -301,7 +316,7 @@ export async function createArtifact(
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     await requireSourcePrincipal(transaction, workspaceId, input.sourcePrincipal)
-    await requireAssociations(transaction, workspaceId, input)
+    await requireAssociations(transaction, workspaceId, principal, input)
     const normalized = normalizeInput(principal, input)
     const createPayloadHash = hashPayload(normalized)
     const [created] = await transaction
@@ -349,7 +364,7 @@ export async function listArtifactsForUser(
   options: Readonly<{ includeDeleted?: boolean }> = {}
 ): Promise<ArtifactSummary[]> {
   // The scope proves membership too, with the same refusal.
-  const scope = await requireProjectAccessScope(
+  const scope = await requireTaskAccessScope(
     database,
     workspaceId,
     principal,
@@ -361,7 +376,7 @@ export async function listArtifactsForUser(
     .where(
       and(
         eq(artifacts.workspaceId, workspaceId),
-        // An artifact of a hidden project's task is hidden with it.
+        // An artifact of a task the reader cannot see is hidden with it.
         visibleTaskCondition(database, artifacts.taskId, scope),
         ...(options.includeDeleted ? [] : [eq(artifacts.deletionState, 'active')])
       )
@@ -420,12 +435,12 @@ export function decodeArtifactCursor(cursor: string): ArtifactCursor | undefined
 function artifactVisibilityConditions(
   database: AgentHqDatabase,
   workspaceId: string,
-  scope: Awaited<ReturnType<typeof requireProjectAccessScope>>,
+  scope: Awaited<ReturnType<typeof requireTaskAccessScope>>,
   includeDeleted: boolean
 ) {
   return [
     eq(artifacts.workspaceId, workspaceId),
-    // An artifact of a hidden project's task is hidden with it.
+    // An artifact of a task the reader cannot see is hidden with it.
     visibleTaskCondition(database, artifacts.taskId, scope),
     ...(includeDeleted ? [] : [eq(artifacts.deletionState, 'active')]),
   ]
@@ -446,7 +461,7 @@ export async function listArtifactsForUserPage(
   options: Readonly<{ limit?: number; before?: string; includeDeleted?: boolean }> = {}
 ): Promise<ArtifactPage> {
   // The scope proves membership too, with the same refusal.
-  const scope = await requireProjectAccessScope(
+  const scope = await requireTaskAccessScope(
     database,
     workspaceId,
     principal,
@@ -506,7 +521,7 @@ export async function listArtifactsForUserIds(
   if (ids.length > ARTIFACT_PAGE_SIZE)
     throw new RangeError(`At most ${ARTIFACT_PAGE_SIZE} artifact ids may be read at once`)
   // The scope proves membership too, with the same refusal.
-  const scope = await requireProjectAccessScope(
+  const scope = await requireTaskAccessScope(
     database,
     workspaceId,
     principal,
@@ -537,7 +552,7 @@ export async function getArtifactForUser(
   principal: UserPrincipalRef,
   options: Readonly<{ includeDeleted?: boolean }> = {}
 ): Promise<ArtifactSummary | null> {
-  const scope = await resolveProjectAccessScope(database, workspaceId, principal.userId)
+  const scope = await resolveTaskAccessScope(database, workspaceId, principal.userId)
   if (!scope) return null
   const [row] = await database
     .select({ artifact: artifacts })

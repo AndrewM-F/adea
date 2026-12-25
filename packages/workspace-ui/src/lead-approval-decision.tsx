@@ -6,6 +6,7 @@ import { ShieldCheck } from '@lucide/solid'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 
 import { keepFocus } from './keep-focus'
+import { firstPress } from './first-press'
 import { keyedRows } from './keyed-rows'
 import {
   recommendationOf,
@@ -136,6 +137,10 @@ const errorCode = (error: unknown): string | undefined => {
   return error instanceof Error && /^[A-Z][A-Z_]+$/.test(error.message) ? error.message : undefined
 }
 
+/** Whether a refused decision says the request itself is over, so asking again is pointless. */
+export const leadApprovalClosed = (error: unknown): boolean =>
+  CLOSED_CODES.has(errorCode(error) ?? '')
+
 /** What a failed decision means to the owner. Every refusal leaves the effect unapproved. */
 export function leadApprovalErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
@@ -222,6 +227,8 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
   )
   const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
   createNoticeToast(() => failure()?.message, { key: 'lead-approval-decision-failed' })
+  const close = (approval: PendingLeadApproval) =>
+    setClosed((current) => new Set([...current, approval.approvalId]))
   // The requests whose rule is already saved: approving again after a failure saves no second one.
   const ruled = new Set<string>()
   const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny' | 'always') => {
@@ -246,14 +253,16 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
         }
       }
       await onDecide(approval, decision === 'deny' ? 'deny' : 'approve')
+      // Taken: the turn's own report comes later, and must not find a second answer to give.
+      close(approval)
     } catch (error) {
       const message = leadApprovalErrorMessage(error)
       setFailure({
         approvalId: approval.approvalId,
         message: ruled.has(approval.approvalId) ? `${message} The rule was saved.` : message,
       })
-      if (CLOSED_CODES.has(errorCode(error) ?? '')) {
-        setClosed((current) => new Set([...current, approval.approvalId]))
+      if (leadApprovalClosed(error)) {
+        close(approval)
         props.onClosed?.()
       }
     } finally {
@@ -307,7 +316,7 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                             size="sm"
                             aria-disabled={busy() ? 'true' : undefined}
                             aria-label={`Allow once: ${row.item().prompt}`}
-                            onClick={() => void decide(row.item(), 'approve')}
+                            onClick={firstPress(() => void decide(row.item(), 'approve'))}
                           >
                             Allow once
                           </Button>
@@ -319,7 +328,7 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                                 class="h-auto max-w-full min-w-0 whitespace-normal"
                                 aria-disabled={busy() ? 'true' : undefined}
                                 aria-label={`Always allow ${ruleButtonWords(proposal())}: ${row.item().prompt}`}
-                                onClick={() => void decide(row.item(), 'always')}
+                                onClick={firstPress(() => void decide(row.item(), 'always'))}
                               >
                                 <span class="wrap-anywhere">
                                   Always allow {ruleButtonWords(proposal())}
@@ -332,7 +341,7 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
                             variant="ghost"
                             aria-disabled={busy() ? 'true' : undefined}
                             aria-label={`Deny: ${row.item().prompt}`}
-                            onClick={() => void decide(row.item(), 'deny')}
+                            onClick={firstPress(() => void decide(row.item(), 'deny'))}
                           >
                             Deny
                           </Button>

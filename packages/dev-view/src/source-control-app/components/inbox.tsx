@@ -5,6 +5,7 @@
  * single action routes or opens the matching confirmation.
  */
 import type { GitHubPullRequestSummary } from '@adea-ai/types/dev-runtime'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -83,7 +84,8 @@ function PullRequestRow(props: {
   // not open rows, and a closed row is not a green open icon.
   const stateMark = createMemo(() => {
     const pr = props.pr
-    if (pr.draft)
+    // Open drafts only, as on the pull request's own page: a draft can be closed.
+    if (pr.draft && pr.state === 'open')
       return {
         Icon: GitPullRequestDraft as LucideIcon,
         class: 'dev-scm-row__icon--draft',
@@ -183,6 +185,7 @@ function FilterMenu(props: {
   options: readonly string[]
   onChange(value: string | undefined): void
 }): JSX.Element {
+  const optionLabel = (option: string) => option || `Any ${props.label.toLowerCase()}`
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -190,29 +193,30 @@ function FilterMenu(props: {
         type="button"
         variant="outline"
         size="sm"
-        disabled={props.options.length === 0}
+        disabled={props.options.length === 0 && props.value === undefined}
       >
         {props.value ? `${props.label}: ${props.value}` : props.label}
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent hideArrow>
-        <DropdownMenuRadioGroup
-          value={props.value ?? ''}
-          onChange={(value: unknown) =>
-            props.onChange(value === '' || typeof value !== 'string' ? undefined : value)
-          }
-        >
-          <DropdownMenuRadioItem value="" closeOnSelect>
-            Any {props.label.toLowerCase()}
-          </DropdownMenuRadioItem>
-          <For each={props.options}>
-            {(option) => (
-              <DropdownMenuRadioItem value={option} closeOnSelect>
-                {option}
-              </DropdownMenuRadioItem>
-            )}
-          </For>
-        </DropdownMenuRadioGroup>
+        <MenuSearch items={['', ...props.options]} text={optionLabel}>
+          {(shown) => (
+            <DropdownMenuRadioGroup
+              value={props.value ?? ''}
+              onChange={(value: unknown) =>
+                props.onChange(value === '' || typeof value !== 'string' ? undefined : value)
+              }
+            >
+              <For each={shown()}>
+                {(option) => (
+                  <DropdownMenuRadioItem value={option} closeOnSelect>
+                    {optionLabel(option)}
+                  </DropdownMenuRadioItem>
+                )}
+              </For>
+            </DropdownMenuRadioGroup>
+          )}
+        </MenuSearch>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -245,13 +249,9 @@ export function ProjectInbox(props: {
     { identity: (source) => `${source.repoId}\n${source.state}` }
   )
 
-  const listed = createMemo(() =>
-    filterPullRequests(
-      scope() === 'merged' || scope() === 'closed' ? (history() ?? []) : open(),
-      filter()
-    )
-  )
-  const options = createMemo(() => filterOptions(open()))
+  const scoped = () => (scope() === 'merged' || scope() === 'closed' ? (history() ?? []) : open())
+  const listed = createMemo(() => filterPullRequests(scoped(), filter()))
+  const options = createMemo(() => filterOptions(scoped()))
   // Kept where unchanged: rebuilt groups and rows redrew every row on each
   // sync of any repository and each filter keystroke.
   const groups = createMemo<readonly InboxGroup[] | undefined>((previous) =>

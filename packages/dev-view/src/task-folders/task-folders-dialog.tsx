@@ -24,8 +24,9 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { For, Show, createMemo, createSignal, onSettled, untrack } from 'solid-js'
 
+import { createOutcome } from '../sidebar/dialog-outcome'
 import type { Execute } from '../sidebar/runtime-actions'
 import {
   blockerSentence,
@@ -56,6 +57,8 @@ export type TaskFoldersDialogProps = Readonly<{
   scope: Scope
   projectId: string
   projectName: string
+  /** The project's worktrees changed: a task folder was made or removed. */
+  onWorktreesChanged?: () => void
   onClose: () => void
 }>
 
@@ -66,6 +69,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
   const [view, setView] = createSignal<'list' | 'new'>('list')
   const [folders, setFolders] = createSignal<readonly TaskFolder[]>([])
   const [loaded, setLoaded] = createSignal(false)
+  const [unread, setUnread] = createSignal(true)
   const [error, setError] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(error, { key: 'task-folders-error' })
@@ -104,10 +108,15 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       setFolders(result.value)
       setError(undefined)
     } else setError(result.message)
+    // A read that failed is never "no task folders": the first good one decides that.
+    setUnread((still) => still && !result.ok)
     setLoaded(true)
+    return result.ok ? undefined : result.message
   }
   onSettled(() => void load())
 
+  // Work can outlive the dialog (making worktrees takes a while): its failure is still said.
+  const outcome = createOutcome(setError)
   const act = async (work: () => Promise<string | undefined>) => {
     if (busy()) return
     setBusy(true)
@@ -115,7 +124,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
     // looks like it did nothing (adea#401).
     setError(undefined)
     try {
-      setError(await work())
+      outcome(await work())
     } finally {
       setBusy(false)
     }
@@ -128,14 +137,20 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       setNotice(undefined)
       if (repos()) return undefined
       const result = await listProjectRepos(props.runtime, props.scope, props.projectId)
-      if (!result.ok) return result.message
+      if (!result.ok) {
+        setView('list')
+        return result.message
+      }
       setRepos(result.value)
       setChoices(memberChoices(result.value))
       return undefined
     })
 
-  // Any change to the form retires its preview: Create only ever makes what was previewed.
+  // Any change to the form retires its preview, one still being read included: Create only ever
+  // makes what was previewed.
+  let edits = 0
   const edit = (change: () => void) => {
+    edits += 1
     change()
     setPlan(undefined)
   }
@@ -148,15 +163,20 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
 
   const preview = () =>
     act(async () => {
+      const asked = edits
       const result = await planTaskFolder(props.runtime, props.scope, request())
       if (!result.ok) return result.message
+      if (asked !== edits) return undefined
       setPlan(result.value)
       return undefined
     })
 
+  // Taken now: the work can outlive the dialog.
+  const changed = untrack(() => props.onWorktreesChanged)
   const create = (planned: TaskFolderPlan) =>
     act(async () => {
       const result = await createTaskFolder(props.runtime, props.scope, request(), planned.digest)
+      changed?.()
       if (!result.ok) {
         setPlan(undefined)
         return result.message
@@ -167,8 +187,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
       setPlan(undefined)
       setRepos(undefined)
       setView('list')
-      await load()
-      return undefined
+      return load()
     })
 
   const review = (folder: TaskFolder) =>
@@ -199,6 +218,7 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
   const remove = (planned: TaskFolderRemovePlan) =>
     act(async () => {
       const result = await removeTaskFolder(props.runtime, props.scope, planned)
+      changed?.()
       setRemoval(undefined)
       await load()
       if (!result.ok) return result.message
@@ -271,9 +291,24 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
               <Show
                 when={folders().length > 0}
                 fallback={
-                  <Text as="p" variant="caption" tone="muted">
-                    No task folders in {props.projectName} yet.
-                  </Text>
+                  <Show
+                    when={unread()}
+                    fallback={
+                      <Text as="p" variant="caption" tone="muted">
+                        No task folders in {props.projectName} yet.
+                      </Text>
+                    }
+                  >
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      class="self-start"
+                      disabled={busy()}
+                      onClick={() => void act(load)}
+                    >
+                      Try again
+                    </Button>
+                  </Show>
                 }
               >
                 <ul class="flex flex-col gap-4" aria-label="Task folders">
@@ -504,23 +539,26 @@ export function TaskFoldersDialog(props: TaskFoldersDialogProps) {
                   }
                 >
                   <ul class="flex flex-col gap-2">
-                    <For each={choices()}>
+                    {/* Keyed by repository: an edited row is a new record, and its field must stay. */}
+                    <For each={choices()} keyed={(choice) => choice.repoId}>
                       {(choice) => (
                         <li class="flex flex-wrap items-center gap-3">
                           <Checkbox
                             class="min-w-0 flex-1 basis-40"
-                            checked={choice.chosen}
-                            onChange={(on: boolean) => updateChoice(choice.repoId, { chosen: on })}
-                            label={choice.name}
+                            checked={choice().chosen}
+                            onChange={(on: boolean) =>
+                              updateChoice(choice().repoId, { chosen: on })
+                            }
+                            label={choice().name}
                           />
                           <Input
                             class="w-56"
-                            value={choice.baseRef}
+                            value={choice().baseRef}
                             maxlength={256}
-                            disabled={!choice.chosen}
-                            aria-label={`${choice.name} base branch`}
+                            disabled={!choice().chosen}
+                            aria-label={`${choice().name} base branch`}
                             onInput={(event) =>
-                              updateChoice(choice.repoId, {
+                              updateChoice(choice().repoId, {
                                 baseRef: event.currentTarget.value,
                               })
                             }

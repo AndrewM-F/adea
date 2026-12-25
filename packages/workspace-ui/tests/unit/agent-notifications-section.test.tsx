@@ -10,7 +10,8 @@ GlobalRegistrator.register()
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
 const { defaultWorkspacePreferences } = await import('../../src/platform')
-const { normalizeWorkspacePreferences } = await import('../../src/preferences')
+const { normalizeWorkspacePreferences, PreferenceSaveOutcomeUnknown } =
+  await import('../../src/preferences')
 const { AgentNotificationsSection, timeZoneLabel } =
   await import('../../src/agent-notifications-section')
 const { QUIET_HOUR_OPTIONS } = await import('@adea-ai/types/notification-preferences')
@@ -37,10 +38,15 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
 
 const agent = { id: 'agent-1', name: 'Octy' } as never
 
-function mount(options: { fail?: boolean } = {}) {
+function mount(
+  options: {
+    fail?: boolean
+    settings?: import('../../src/platform').WorkspaceSettingsProvider
+  } = {}
+) {
   let saved: Preferences = defaultWorkspacePreferences
   const patches: Partial<Preferences>[] = []
-  const settings = {
+  const settings = options.settings ?? {
     load: async () => saved,
     save: async (next: Preferences) => (saved = next),
     update: async (patch: Partial<Preferences>) => {
@@ -101,6 +107,89 @@ describe('agent notifications', () => {
     expect(recordedTitles()).toEqual(['Couldn’t save notifications. Try again.'])
     expect(view.saved().quietHours.enabled).toBe(false)
     expect(view.host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test('a second choice made while the first is saving stays on, whatever the first does', async () => {
+    for (const first of ['saved', 'failed'] as const) {
+      const requests: { patch: Partial<Preferences>; settle(result: Preferences | Error): void }[] =
+        []
+      let stored: Preferences = defaultWorkspacePreferences
+      const view = mount({
+        settings: {
+          load: async () => stored,
+          save: async (next: Preferences) => next,
+          update: (patch: Partial<Preferences>) =>
+            new Promise<Preferences>((resolve, reject) =>
+              requests.push({
+                patch,
+                settle: (result) => (result instanceof Error ? reject(result) : resolve(result)),
+              })
+            ),
+        },
+      })
+      const on = (label: string) => (view.switchFor(label) as HTMLInputElement).checked
+      await waitFor(() => view.host.textContent?.includes('Notify me when') ?? false, 'the section')
+      view.switchFor('Quiet hours')!.click()
+      await waitFor(() => requests.length === 1, 'the first save')
+      view.switchFor('A task finishes')!.click()
+      await waitFor(() => requests.length === 2, 'the second save')
+      if (first === 'saved') {
+        stored = normalizeWorkspacePreferences({ ...stored, ...requests[0]!.patch })
+        requests[0]!.settle(stored)
+      } else requests[0]!.settle(new Error('disk full'))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect([first, on('A task finishes')]).toEqual([first, true])
+      stored = normalizeWorkspacePreferences({ ...stored, ...requests[1]!.patch })
+      requests[1]!.settle(stored)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect([first, on('A task finishes')]).toEqual([first, true])
+      expect([first, on('Quiet hours')]).toEqual([first, first === 'saved'])
+      for (const dispose of disposers.splice(0)) dispose()
+      document.body.innerHTML = ''
+    }
+  })
+
+  test('a save with an unknown outcome shows what this computer has stored', async () => {
+    let stored: Preferences = defaultWorkspacePreferences
+    const view = mount({
+      settings: {
+        load: async () => stored,
+        save: async (next: Preferences) => next,
+        update: async (patch: Partial<Preferences>) => {
+          stored = normalizeWorkspacePreferences({ ...stored, ...patch })
+          throw new PreferenceSaveOutcomeUnknown()
+        },
+      },
+    })
+    await waitFor(() => view.host.textContent?.includes('Notify me when') ?? false, 'the section')
+    view.switchFor('Quiet hours')!.click()
+    await waitFor(() => recordedTitles().length > 0, 'the toast')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect((view.switchFor('Quiet hours') as HTMLInputElement).checked).toBe(true)
+  })
+
+  test('a first load that fails offers another try, which shows the choices', async () => {
+    let online = false
+    const view = mount({
+      settings: {
+        load: async () => {
+          if (!online) throw new Error('offline')
+          return defaultWorkspacePreferences
+        },
+        save: async (next: Preferences) => next,
+      },
+    })
+    const retry = () =>
+      [...view.host.querySelectorAll('button')].find((item) => item.textContent === 'Try again')
+    await waitFor(() => retry() !== undefined, 'Try again')
+    expect(recordedTitles()).toEqual(['Couldn’t load notifications. Try again.'])
+    expect(view.host.querySelector('[role="status"]')).toBeNull()
+    retry()!.click()
+    await waitFor(() => recordedTitles().length === 2 && retry() !== undefined, 'a second failure')
+    online = true
+    retry()!.click()
+    await waitFor(() => view.host.textContent?.includes('Notify me when') ?? false, 'the section')
+    expect(retry()).toBeUndefined()
   })
 
   test('a second change made while the first is saving is not lost', async () => {

@@ -49,7 +49,8 @@ const referenceColumns = {
  */
 export async function filterVisibleMessageRows<T extends MessageReferenceRow>(
   database: Database,
-  rows: readonly T[]
+  rows: readonly T[],
+  maxDepth = MAX_MESSAGE_REFERENCE_DEPTH
 ): Promise<T[]> {
   if (!rows.length) return []
   // Most history rows are ordinary top-level messages. Callers that supplied the complete shape
@@ -76,7 +77,7 @@ export async function filterVisibleMessageRows<T extends MessageReferenceRow>(
       frontier.filter((messageId) => !byId.has(messageId) && !missingIds.has(messageId))
     )
     if (!unresolved.length) break
-    if (depth >= MAX_MESSAGE_REFERENCE_DEPTH) {
+    if (depth >= maxDepth) {
       for (const messageId of unresolved) missingIds.add(messageId)
       break
     }
@@ -110,17 +111,17 @@ export async function filterVisibleMessageRows<T extends MessageReferenceRow>(
     for (const referenceId of messageReferenceIds(row)) {
       const referenceHeight = referenceClosureDepth(referenceId, path, expectedScope)
       if (referenceHeight === null) {
-        height = MAX_MESSAGE_REFERENCE_DEPTH + 1
+        height = maxDepth + 1
         break
       }
       height = Math.max(height, referenceHeight + 1)
     }
     if (row.threadRootMessageId) {
       const root = byId.get(row.threadRootMessageId)
-      if (!root || root.threadRootMessageId) height = MAX_MESSAGE_REFERENCE_DEPTH + 1
+      if (!root || root.threadRootMessageId) height = maxDepth + 1
     }
     path.delete(messageId)
-    const result = height > MAX_MESSAGE_REFERENCE_DEPTH ? null : height
+    const result = height > maxDepth ? null : height
     closureDepths.set(messageId, result)
     return result
   }
@@ -137,4 +138,18 @@ export async function filterVisibleMessageRows<T extends MessageReferenceRow>(
       .map((row) => row.id)
   )
   return rows.filter((row) => visibleIds.has(row.id))
+}
+
+/**
+ * Whether a new message may name `row` as its parent or thread root and still be shown: the link
+ * itself adds one to the ancestry, so a parent already at the limit would hide the new message from
+ * everyone, its writer included.
+ */
+export async function canReferenceMessage(
+  database: Database,
+  row: MessageReferenceRow
+): Promise<boolean> {
+  return (
+    (await filterVisibleMessageRows(database, [row], MAX_MESSAGE_REFERENCE_DEPTH - 1)).length > 0
+  )
 }

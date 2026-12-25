@@ -43,6 +43,8 @@ describe('a remote git status', () => {
           '## main...origin/main',
           'R  new name.txt',
           'old name.txt',
+          ' R moved.txt',
+          'before.txt',
           ' M kept.txt',
           '?? fresh.txt',
           '',
@@ -55,10 +57,25 @@ describe('a remote git status', () => {
       branch: 'main',
       entries: [
         { index: 'R', worktree: ' ', path: 'new name.txt' },
+        { index: ' ', worktree: 'R', path: 'moved.txt' },
         { index: ' ', worktree: 'M', path: 'kept.txt' },
         { index: '?', worktree: '?', path: 'fresh.txt' },
       ],
     })
+  })
+
+  test.each([
+    ['## No commits yet on feat/start', 'feat/start'],
+    ['## HEAD (no branch)', null],
+  ])('the branch of %s', async (line, branch) => {
+    const dir = mkdtempSync(join(tmpdir(), 'machine-roots-'))
+    dirs.push(dir)
+    const roots = createMachineRoots({
+      machines: machine(`${line}\0`),
+      storePath: join(dir, 'roots.json'),
+    })
+    const root = await roots.add('box', '/srv/app')
+    expect(await roots.gitStatus(root.id, '')).toEqual({ branch, entries: [] })
   })
 })
 

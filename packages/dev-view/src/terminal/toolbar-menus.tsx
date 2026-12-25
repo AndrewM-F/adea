@@ -32,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -204,93 +205,105 @@ export function LaunchMenu(
           </Show>
         </DropdownMenuTrigger>
         <DropdownMenuContent hideArrow>
-          <Show when={props.running?.onEnd ? props.running : undefined}>
-            {(running) => (
+          <MenuSearch items={harnesses() ?? []} text={(harness) => harness.name}>
+            {(shown, searching) => (
               <>
+                <Show when={!searching() && props.running?.onEnd ? props.running : undefined}>
+                  {(running) => (
+                    <>
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          onSelect={() => running().onEnd?.(running().agent)}
+                          aria-label={`End ${running().agent.name}`}
+                        >
+                          <X aria-hidden="true" />
+                          <span class="min-w-0 flex-1 truncate">End {running().agent.name}</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                </Show>
+                <Show when={props.running || searching() ? undefined : ended()}>
+                  {(last) => (
+                    <>
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          onSelect={() => last().start(props.onLaunchHarness !== undefined)}
+                          aria-label={`Start ${last().agent.name} again`}
+                        >
+                          <RotateCcw aria-hidden="true" />
+                          <span class="min-w-0 flex-1 truncate">
+                            Start {last().agent.name} again
+                          </span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                </Show>
+                {/* Above the agents: the menu's height is capped, and a long list pushed it out of sight. */}
+                <Show when={props.onNewTerminal}>
+                  {(onNewTerminal) => (
+                    <>
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>New terminal</DropdownMenuLabel>
+                        <DropdownMenuItem
+                          onSelect={() => onNewTerminal()()}
+                          aria-label="New terminal"
+                          shortcut={newTerminalKeys()}
+                        >
+                          <Terminal aria-hidden="true" />
+                          Terminal
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                </Show>
                 <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    onSelect={() => running().onEnd?.(running().agent)}
-                    aria-label={`End ${running().agent.name}`}
-                  >
-                    <X aria-hidden="true" />
-                    <span class="min-w-0 flex-1 truncate">End {running().agent.name}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-              </>
-            )}
-          </Show>
-          <Show when={props.running ? undefined : ended()}>
-            {(last) => (
-              <>
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    onSelect={() => last().start(props.onLaunchHarness !== undefined)}
-                    aria-label={`Start ${last().agent.name} again`}
-                  >
-                    <RotateCcw aria-hidden="true" />
-                    <span class="min-w-0 flex-1 truncate">Start {last().agent.name} again</span>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-              </>
-            )}
-          </Show>
-          {/* Above the agents: the menu's height is capped, and a long list pushed it out of sight. */}
-          <Show when={props.onNewTerminal}>
-            {(onNewTerminal) => (
-              <>
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>New terminal</DropdownMenuLabel>
-                  <DropdownMenuItem
-                    onSelect={() => onNewTerminal()()}
-                    aria-label="New terminal"
-                    shortcut={newTerminalKeys()}
-                  >
-                    <Terminal aria-hidden="true" />
-                    Terminal
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-              </>
-            )}
-          </Show>
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Launch an agent</DropdownMenuLabel>
-            <Show
-              when={(harnesses() ?? []).length > 0}
-              fallback={
-                <DropdownMenuItem disabled>
+                  <DropdownMenuLabel>Launch an agent</DropdownMenuLabel>
                   <Show
-                    when={loading()}
-                    fallback={unavailable() ?? 'No agents found on this machine'}
+                    when={(harnesses() ?? []).length > 0}
+                    fallback={
+                      <DropdownMenuItem disabled>
+                        <Show
+                          when={loading()}
+                          fallback={unavailable() ?? 'No agents found on this machine'}
+                        >
+                          <Spinner size="inline" label="Finding agents" />
+                        </Show>
+                      </DropdownMenuItem>
+                    }
                   >
-                    <Spinner size="inline" label="Finding agents" />
+                    <For each={shown()} keyed={(harness) => harness.id}>
+                      {(harness) => (
+                        <DropdownMenuItem
+                          disabled={launch() === undefined}
+                          onSelect={() => launch()?.(harness())}
+                          aria-label={`Launch ${harness().name}`}
+                          title={harness().command}
+                        >
+                          <HarnessMark
+                            harnessId={harness().id}
+                            name={harness().name}
+                            class="size-4"
+                          />
+                          <span class="min-w-0 flex-1 truncate">{harness().name}</span>
+                          {/* The one word typed to start it; the full command line is the tooltip. */}
+                          <span class="max-w-1/2 shrink-0 truncate">
+                            <Text variant="code" tone="muted">
+                              {launchWord(harness().command)}
+                            </Text>
+                          </span>
+                        </DropdownMenuItem>
+                      )}
+                    </For>
                   </Show>
-                </DropdownMenuItem>
-              }
-            >
-              <For each={harnesses()} keyed={(harness) => harness.id}>
-                {(harness) => (
-                  <DropdownMenuItem
-                    disabled={launch() === undefined}
-                    onSelect={() => launch()?.(harness())}
-                    aria-label={`Launch ${harness().name}`}
-                    title={harness().command}
-                  >
-                    <HarnessMark harnessId={harness().id} name={harness().name} class="size-4" />
-                    <span class="min-w-0 flex-1 truncate">{harness().name}</span>
-                    {/* The one word typed to start it; the full command line is the tooltip. */}
-                    <span class="max-w-1/2 shrink-0 truncate">
-                      <Text variant="code" tone="muted">
-                        {launchWord(harness().command)}
-                      </Text>
-                    </span>
-                  </DropdownMenuItem>
-                )}
-              </For>
-            </Show>
-          </DropdownMenuGroup>
+                </DropdownMenuGroup>
+              </>
+            )}
+          </MenuSearch>
           {/* A terminal that runs no harnesses offers none to install either. */}
           <Show when={props.installHarness && !unavailable()}>
             <DropdownMenuSeparator />

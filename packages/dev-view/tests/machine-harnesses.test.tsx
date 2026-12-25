@@ -294,6 +294,25 @@ describe('machine harness inventory', () => {
     dispose()
   })
 
+  test('the list does not wait for the newest versions, which come from the network', async () => {
+    const answer = Promise.withResolvers<unknown>()
+    const { runtime } = fakeRuntime({ 'dev.harness.updateCheck': () => answer.promise })
+    const { controller, dispose } = controllerFor(runtime)
+    controller.select('local')
+    await settle()
+    expect(names(controller.view())).toEqual(['pi:installed'])
+    expect(controller.view().loading).toBe(false)
+    const latest = () => controller.view().inventory?.host.entries[0]?.latestVersion
+    expect(latest()).toBeUndefined()
+    answer.resolve({
+      scope: LOCAL,
+      availableHarnesses: [{ harnessId: 'pi', displayName: 'Pi', latestVersion: '1.2.0' }],
+    })
+    await settle()
+    expect(latest()).toBe('1.2.0')
+    dispose()
+  })
+
   test('installs on two machines progress independently', async () => {
     let releaseRemote!: () => void
     const remoteHeld = new Promise<void>((resolve) => (releaseRemote = resolve))
@@ -452,6 +471,31 @@ describe('MachineHarnessesPanel', () => {
     await settle()
     expect(toasts.join('\n')).toContain('Claude Code could not be installed.')
     expect(container.querySelector('[role="alert"]')).toBeNull()
+    dispose()
+  })
+
+  test('an install failure is told once, not again each time the list is read', async () => {
+    toasts.length = 0
+    const { runtime } = fakeRuntime({
+      'dev.harness.install': () => {
+        throw new Error('installer exited')
+      },
+    })
+    const { container, dispose } = mount(runtime, 'direct:box')
+    await settle()
+    const install = () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Install Claude Code"]')!
+    const button = install()
+    button.click()
+    await settle()
+    expect(toasts).toHaveLength(1)
+    ;[...container.querySelectorAll('button')]
+      .find((candidate) => candidate.textContent === 'Rescan')!
+      .click()
+    await settle()
+    expect(toasts).toHaveLength(1)
+    // The row is the same one, so a keyboard focus on it survives the read.
+    expect(install()).toBe(button)
     dispose()
   })
 

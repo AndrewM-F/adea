@@ -65,9 +65,9 @@ export const TITLE_MAX = 256
 export const MR_ID_PATTERN =
   /^gl:((?:[A-Za-z0-9._-]{1,100})(?:\/[A-Za-z0-9._-]{1,100}){1,19})!(\d{1,9})$/
 const PATH_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/
-export const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 export const LOGIN_PATTERN = /^[A-Za-z0-9_.-]{1,255}$/
-const DRAFT_PREFIX = /^\s*(?:\[draft\]|\(draft\)|draft:|draft\s-|draft\s)\s*/i
+/** The prefixes GitLab reads as a draft, repeated or not. */
+const DRAFT_PREFIX = /^\s*(?:(?:\[draft\]|\(draft\)|draft:)\s*)+/i
 
 export function iso(at: number): string {
   return new Date(at).toISOString()
@@ -241,7 +241,7 @@ const MR_FIELDS = `
   autoMergeEnabled squashOnMerge mergeUser { username }
   diffStatsSummary { additions deletions fileCount }
   commitCount
-  headPipeline { status jobs(first: 100) { nodes { status allowFailure } } }
+  headPipeline { status jobs(retried: false, first: 100) { nodes { status allowFailure } } }
   userPermissions { pushToSourceBranch }
   createdAt updatedAt mergedAt closedAt`
 
@@ -261,11 +261,12 @@ export const MR_QUERY = `query($path: ID!, $iid: String!) {
 export const DISCUSSIONS_QUERY = `query($path: ID!, $iid: String!, $after: String) {
   project(fullPath: $path) {
     mergeRequest(iid: $iid) {
+      diffHeadSha
       discussions(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id resolved resolvable
-          notes(first: 100) { nodes { id body system createdAt author { ${ACTOR} } position { newPath oldPath newLine oldLine } } }
+          notes(first: 100) { nodes { id body system createdAt author { ${ACTOR} } position { newPath oldPath newLine oldLine diffRefs { headSha } } } }
         }
       }
     }
@@ -285,13 +286,14 @@ export const COMMITS_QUERY = `query($path: ID!, $iid: String!, $first: Int!, $af
   }
 }`
 
-const JOBS = `jobs(first: 100) { nodes { id name status allowFailure startedAt finishedAt webPath failureMessage stage { name } } }`
+/** `retried: false`: without it GitLab also lists every superseded attempt of a retried job. */
+const JOBS = `jobs(retried: false, first: $first, after: $after) { pageInfo { hasNextPage endCursor } nodes { id name status allowFailure startedAt finishedAt webPath failureMessage stage { name } } }`
 
-export const HEAD_JOBS_QUERY = `query($path: ID!, $iid: String!) {
+export const HEAD_JOBS_QUERY = `query($path: ID!, $iid: String!, $first: Int!, $after: String) {
   project(fullPath: $path) { mergeRequest(iid: $iid) { diffHeadSha headPipeline { ${JOBS} } } }
 }`
 
-export const SHA_JOBS_QUERY = `query($path: ID!, $sha: String!) {
+export const SHA_JOBS_QUERY = `query($path: ID!, $sha: String!, $first: Int!, $after: String) {
   project(fullPath: $path) { pipelines(sha: $sha, first: 1) { nodes { ${JOBS} } } }
 }`
 
@@ -364,11 +366,11 @@ function jobBucket(
   switch (status.toUpperCase()) {
     case 'SUCCESS':
       return 'passing'
+    // GitLab passes a pipeline whose failed or canceled jobs were all allowed to fail.
     case 'FAILED':
-      return allowFailure ? 'passing' : 'failing'
     case 'CANCELED':
     case 'CANCELING':
-      return 'failing'
+      return allowFailure ? 'passing' : 'failing'
     case 'SKIPPED':
     case 'MANUAL':
       return 'skipped'
@@ -391,21 +393,20 @@ function rollupOf(pipeline: unknown, path: string): GitHubCheckRollup {
   return { state: pipelineState(item.status), ...counts, total }
 }
 
+/** GitLab's detailed merge statuses that are not a refusal. Every other one, including any GitLab
+ *  adds, names a rule that is not met yet, so it reads as blocked. */
 const MERGE_STATE: Record<string, GitHubPullRequestSummary['mergeState']> = {
   MERGEABLE: 'clean',
   NEED_REBASE: 'behind',
   CONFLICT: 'dirty',
   BROKEN_STATUS: 'dirty',
   DRAFT_STATUS: 'draft',
-  CI_MUST_PASS: 'blocked',
-  CI_STILL_RUNNING: 'blocked',
-  NOT_APPROVED: 'blocked',
-  DISCUSSIONS_NOT_RESOLVED: 'blocked',
-  BLOCKED_STATUS: 'blocked',
+
   NOT_OPEN: 'unknown',
   CHECKING: 'unknown',
   UNCHECKED: 'unknown',
   PREPARING: 'unknown',
+  APPROVALS_SYNCING: 'unknown',
 }
 
 export type ProjectSettings = Readonly<{
@@ -497,7 +498,7 @@ export function mapMergeRequest(
     : undefined
   const mergedAt = isoTimestamp(item.mergedAt, `${path}.mergedAt`)
   const closedAt = isoTimestamp(item.closedAt, `${path}.closedAt`)
-  let mergeState = MERGE_STATE[detailed] ?? 'unknown'
+  let mergeState = MERGE_STATE[detailed] ?? 'blocked'
   if (item.shouldBeRebased === true && mergeState !== 'dirty') mergeState = 'behind'
   return {
     id: `gl:${context.fullPath}!${iid}`,
@@ -530,7 +531,12 @@ export function mapMergeRequest(
     ...(Number.isSafeInteger(item.approvalsRequired) && approvalsRequired >= 0
       ? { requiredApprovals: Math.min(approvalsRequired, 100) }
       : {}),
-    mergeable: conflicts ? 'conflicting' : detailed === 'MERGEABLE' ? 'mergeable' : 'unknown',
+    // Whether it applies cleanly, as on GitHub: an unmet rule is the merge state's to say.
+    mergeable: conflicts
+      ? 'conflicting'
+      : (MERGE_STATE[detailed] ?? 'blocked') === 'unknown'
+        ? 'unknown'
+        : 'mergeable',
     mergeState,
     checks: rollupOf(item.headPipeline, `${path}.headPipeline`),
     ...(item.autoMergeEnabled === true
@@ -573,8 +579,13 @@ const SYSTEM_EVENTS: readonly [RegExp, Extract<GitHubTimelineItem, { kind: 'even
 
 /** Map GitLab discussions to timeline items: diff-anchored discussions are
  *  threads, other notes are comments, and recognised system notes become
- *  lifecycle events or approval reviews. Other system notes are skipped. */
-export function mapDiscussions(value: readonly unknown[]): GitHubTimelineItem[] {
+ *  lifecycle events or approval reviews. Other system notes are skipped.
+ *  GitLab moves a thread's position to each new version while its line is
+ *  still there, so one still on another head than `headSha` is outdated. */
+export function mapDiscussions(
+  value: readonly unknown[],
+  headSha: string | undefined
+): GitHubTimelineItem[] {
   const items: GitHubTimelineItem[] = []
   for (const [index, entry] of value.entries()) {
     const at = `discussions[${index}]`
@@ -589,6 +600,7 @@ export function mapDiscussions(value: readonly unknown[]): GitHubTimelineItem[] 
     if (position && discussion.resolvable === true) {
       const newLine = typeof position.newLine === 'number' ? position.newLine : undefined
       const oldLine = typeof position.oldLine === 'number' ? position.oldLine : undefined
+      const refs = position.diffRefs ? obj(position.diffRefs, `${at}.position.diffRefs`) : {}
       const filePath = str(position.newPath ?? position.oldPath, `${at}.position.path`, 1024)
       const comments = notes
         .filter((note) => note.system !== true)
@@ -610,7 +622,8 @@ export function mapDiscussions(value: readonly unknown[]): GitHubTimelineItem[] 
         ...(line !== undefined && line > 0 ? { line } : {}),
         side: newLine !== undefined ? 'right' : 'left',
         resolved: discussion.resolved === true,
-        outdated: false,
+        outdated:
+          headSha !== undefined && typeof refs.headSha === 'string' && refs.headSha !== headSha,
         comments,
         createdAt: comments[0]!.createdAt,
       })
@@ -670,7 +683,9 @@ export function mapJob(value: unknown, path: string): GitHubCheck {
           ? 'neutral'
           : 'failure'
         : status === 'CANCELED'
-          ? 'cancelled'
+          ? item.allowFailure === true
+            ? 'neutral'
+            : 'cancelled'
           : status === 'SKIPPED' || status === 'MANUAL'
             ? 'skipped'
             : undefined
@@ -702,6 +717,37 @@ export function patchCounts(patch: string): { additions: number; deletions: numb
     else if (line.startsWith('-')) deletions += 1
   }
   return { additions, deletions }
+}
+
+/** Where a review comment on `line` of one side sits in a bare `@@` hunk patch, in GitLab's terms:
+ *  a changed line has one number, an unchanged line needs both. Undefined when the patch does not
+ *  hold the line. */
+export function lineInPatch(
+  patch: string,
+  side: 'left' | 'right',
+  line: number
+): { old_line?: number; new_line?: number } | undefined {
+  let oldLine = 0
+  let newLine = 0
+  for (const row of patch.replace(/\n$/, '').split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row)
+    if (hunk) {
+      oldLine = Number(hunk[1])
+      newLine = Number(hunk[2])
+      continue
+    }
+    if (row.startsWith('\\') || oldLine + newLine === 0) continue
+    const removed = row.startsWith('-')
+    const added = row.startsWith('+')
+    if (side === 'right' ? !removed && newLine === line : !added && oldLine === line)
+      return {
+        ...(added ? {} : { old_line: oldLine }),
+        ...(removed ? {} : { new_line: newLine }),
+      }
+    if (!added) oldLine += 1
+    if (!removed) newLine += 1
+  }
+  return undefined
 }
 
 export function mapDiff(value: unknown, path: string): GitHubChangedFile {

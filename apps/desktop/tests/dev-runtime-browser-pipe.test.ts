@@ -178,7 +178,17 @@ describe('launch argv', () => {
 })
 
 /** A scripted Chrome on the far side of the pipe: answers the calls the view makes. */
-function scriptedChrome(options: { innerSize?: [number, number] } = {}) {
+function scriptedChrome(
+  options: {
+    innerSize?: [number, number]
+    /** Answers a call its own way (true), or leaves it to the script below. */
+    answer?: (
+      method: string,
+      reply: (result: unknown) => void,
+      event: (method: string, params: unknown) => void
+    ) => boolean
+  } = {}
+) {
   const calls: {
     method: string
     params?: Record<string, unknown>
@@ -204,6 +214,8 @@ function scriptedChrome(options: { innerSize?: [number, number] } = {}) {
           ...(call.sessionId ? { sessionId: call.sessionId } : {}),
         })
         const reply = (result: unknown) => emit({ id: call.id, result })
+        const event = (method: string, params: unknown) => emit({ method, params, sessionId: 'S1' })
+        if (options.answer?.(call.method, reply, event)) return
         switch (call.method) {
           // Chrome's own order: the browser session announces the target and the attach before
           // the replies, so the client hears of S1 before it knows S1 is its page.
@@ -292,14 +304,128 @@ describe('pipe web view', () => {
     const spawnArgv = chrome.calls[0]?.params?.argv as string[]
     expect(spawnArgv[0]).toBe('/chrome')
     expect(spawnArgv).toContain('--user-data-dir=/profile')
-    expect(chrome.calls.slice(1, 6).map((call) => call.method)).toEqual([
+    expect(chrome.calls.slice(1, 7).map((call) => call.method)).toEqual([
       'Target.setDiscoverTargets',
       'Target.createTarget',
       'Target.attachToTarget',
+      'Target.setAutoAttach',
       'Page.enable',
       'Page.setLifecycleEventsEnabled',
     ])
     expect(chrome.calls.find((call) => call.method === 'Page.navigate')?.sessionId).toBe('S1')
+  })
+
+  test('a page that sends itself elsewhere before its load settles the navigation', async () => {
+    const chrome = scriptedChrome({
+      answer: (method, reply, event) => {
+        if (method !== 'Page.navigate') return false
+        const committed = (loaderId: string, url: string) =>
+          event('Page.frameNavigated', { frame: { id: 'F1', loaderId, url } })
+        reply({ frameId: 'F1', loaderId: 'L1' })
+        committed('L1', 'https://example.test/old')
+        committed('L2', 'https://example.test/new')
+        return true
+      },
+    })
+    const view = createPipeWebView(viewOptions('/chrome'), { spawn: chrome.spawn, env: {} })
+    await view.navigate('https://example.test/old')
+    expect(view.url).toBe('https://example.test/new')
+  })
+
+  test('a reload waits for the document it loads, and the address keeps its fragment', async () => {
+    let loads: (() => void) | undefined
+    const chrome = scriptedChrome({
+      answer: (method, reply, event) => {
+        if (method !== 'Page.reload') return false
+        reply({})
+        event('Page.frameNavigated', {
+          frame: { id: 'F1', loaderId: 'L2', url: 'https://example.test/', urlFragment: '#/a' },
+        })
+        loads = () => event('Page.lifecycleEvent', { name: 'load', loaderId: 'L2', frameId: 'F1' })
+        return true
+      },
+    })
+    const view = createPipeWebView(viewOptions('/chrome'), { spawn: chrome.spawn, env: {} })
+    await view.navigate('https://example.test/')
+    let done = false
+    const reload = view.reload?.().then(() => (done = true))
+    await Bun.sleep(1)
+    expect(view.url).toBe('https://example.test/#/a')
+    expect(done).toBe(false)
+    loads?.()
+    await reload
+    expect(done).toBe(true)
+  })
+
+  test('an address opened after a reload that got no page settles on its own load', async () => {
+    const chrome = scriptedChrome({
+      answer: (method, reply, event) => {
+        if (method === 'Page.reload') {
+          // The server answered with nothing to show: no document ever comes.
+          reply({})
+          return true
+        }
+        if (method !== 'Page.navigate') return false
+        reply({ frameId: 'F1', loaderId: 'L2' })
+        event('Page.frameNavigated', {
+          frame: { id: 'F1', loaderId: 'L2', url: 'https://example.test/next' },
+        })
+        setTimeout(
+          () => event('Page.lifecycleEvent', { name: 'load', loaderId: 'L2', frameId: 'F1' }),
+          5
+        )
+        return true
+      },
+    })
+    const view = createPipeWebView(viewOptions('/chrome'), { spawn: chrome.spawn, env: {} })
+    const settled: string[] = []
+    const reload = view.reload?.().then(() => settled.push('reload'))
+    await Bun.sleep(1)
+    await view.navigate('https://example.test/next').then(() => settled.push('address'))
+    await reload
+    expect(settled.toSorted()).toEqual(['address', 'reload'])
+  }, 2_000)
+
+  test('a window the page opens is closed before it loads; the page and unrelated targets are not', async () => {
+    const chrome = scriptedChrome()
+    const view = createPipeWebView(viewOptions('/chrome'), { spawn: chrome.spawn, env: {} })
+    await view.navigate('https://example.test/')
+    expect(chrome.calls.find((call) => call.method === 'Target.setAutoAttach')).toMatchObject({
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+    })
+    const attached = (
+      sessionId: string,
+      targetInfo: Record<string, unknown>,
+      waitingForDebugger = true
+    ) =>
+      chrome.emit({
+        method: 'Target.attachedToTarget',
+        params: { sessionId, targetInfo, waitingForDebugger },
+      })
+    const before = chrome.calls.length
+    // The page itself, attached a second time, and a page that was there from the start.
+    attached('S2', { targetId: 'T1', type: 'page' }, false)
+    attached('W0', { targetId: 'P0', type: 'page' }, false)
+    attached('W1', { targetId: 'P1', type: 'page', openerId: 'T1' })
+    // A middle click: no opener is named.
+    attached('W2', { targetId: 'P2', type: 'page' })
+    attached('W3', { targetId: 'P3', type: 'worker', openerId: 'T1' })
+    await Bun.sleep(1)
+    // Its requests are held before it runs, so a link that works once is not used up by it.
+    expect(
+      chrome.calls
+        .slice(before)
+        .map((call) => [call.method, call.sessionId ?? call.params?.targetId])
+    ).toEqual([
+      ['Runtime.runIfWaitingForDebugger', 'W0'],
+      ['Fetch.enable', 'W1'],
+      ['Runtime.runIfWaitingForDebugger', 'W1'],
+      ['Target.closeTarget', 'P1'],
+      ['Fetch.enable', 'W2'],
+      ['Runtime.runIfWaitingForDebugger', 'W2'],
+      ['Target.closeTarget', 'P2'],
+      ['Runtime.runIfWaitingForDebugger', 'W3'],
+    ])
   })
 
   test('documents of windows the page opens are paused for the lane; its own page goes on', async () => {
@@ -616,6 +742,50 @@ describe('the lane host on Windows', () => {
     await alive.view.navigate('about:blank')
     alive.exit()
     expect(alive.silent()).toBe(0)
+  })
+
+  test('a browser or page that dies says so once, fails what waits on it, and a closed one is silent', async () => {
+    let exit: ((code: number | null, signal: string | null) => void) | undefined
+    const start = () => {
+      const chrome = scriptedChrome({
+        // The page commits and never finishes loading.
+        answer: (method, reply) => {
+          if (method !== 'Page.navigate') return false
+          reply({ frameId: 'F1', loaderId: 'L1' })
+          return true
+        },
+      })
+      const gone: string[] = []
+      const view = createPipeWebView(viewOptions('/chrome'), {
+        spawn: (argv, options) => {
+          exit = options.onExit
+          return chrome.spawn(argv, options)
+        },
+        env: {},
+      })
+      view.onGone?.((reason) => gone.push(reason))
+      return { chrome, view, gone }
+    }
+    const killed = start()
+    const waiting = killed.view.navigate('https://example.test/')
+    waiting.catch(() => undefined)
+    await Bun.sleep(1)
+    exit?.(null, 'SIGKILL')
+    expect(killed.gone).toEqual(['the browser process exited'])
+    await expect(waiting).rejects.toThrow('exited')
+
+    const crashed = start()
+    await crashed.view.evaluate('1')
+    crashed.chrome.emit({ method: 'Target.targetCrashed', params: { targetId: 'other' } })
+    crashed.chrome.emit({ method: 'Target.targetCrashed', params: { targetId: 'T1' } })
+    await Bun.sleep(1)
+    expect(crashed.gone).toEqual(['the page crashed'])
+
+    const closed = start()
+    await closed.view.evaluate('1')
+    closed.view.close()
+    exit?.(0, null)
+    expect(closed.gone).toEqual([])
   })
 
   test('the factory falls back to Bun.WebView for good once the pipe cannot work', () => {

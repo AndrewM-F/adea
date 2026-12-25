@@ -762,7 +762,6 @@ export function registerProjectSessionRuntime(input: {
    */
   let persistedSessions = new Map<string, AnyRuntimeSession>()
   let persistedRow: AuthorityRecord | undefined
-  let persisted: AuthorityRecord = record
   const rowOf = (from: AuthorityRecord): AuthorityRecord => ({ ...from, sessions: [] })
   const rowChanged = (from: AuthorityRecord) =>
     persistedRow === undefined ||
@@ -773,7 +772,6 @@ export function registerProjectSessionRuntime(input: {
   const remember = (from: AuthorityRecord) => {
     persistedSessions = new Map(from.sessions.map((session) => [session.id, session]))
     persistedRow = from
-    persisted = from
   }
   if (storedRow && !rowsFormat)
     // A version-2 store: every session moves to its own row in the same transaction that stamps
@@ -803,7 +801,9 @@ export function registerProjectSessionRuntime(input: {
     try {
       store.commit({ ...(writeRow ? { records: [rowOf(next)] } : {}), upserts, removes })
     } catch (error) {
-      record = persisted
+      // A caller replaces the record, then saves it. The change it was told failed must not stay
+      // in memory, where every list would show it and the next save would write it.
+      if (next === record) record = persistedRow ?? emptyRecord()
       throw error
     }
     remember(next)
@@ -1158,6 +1158,9 @@ export function registerProjectSessionRuntime(input: {
     if (created.executionMode === 'sandbox') sandbox?.start(created)
     return created
   }
+
+  /** Sessions whose environment is being removed: each is deleted once and cannot be restored. */
+  const deleting = new Map<string, Promise<RuntimeSession>>()
 
   /** Takes a deleted session off the register, with its create keys and archive records. */
   function forgetSession(session: RuntimeSession): RuntimeSession {
@@ -1780,6 +1783,8 @@ export function registerProjectSessionRuntime(input: {
           'invalid_state',
           `runtime session ${session.id} is not archived`
         )
+      if (deleting.has(session.id))
+        throw new DevAuthorityError('invalid_state', 'this session is being deleted')
       const next = { ...session, archived: false, version: session.version + 1 }
       const restored = archiveRecord(next, input.scope, 'restored')
       record = {
@@ -1814,9 +1819,11 @@ export function registerProjectSessionRuntime(input: {
           'invalid_state',
           `archive runtime session ${session.id} before deleting it`
         )
+      const underway = deleting.get(session.id)
+      if (underway) return underway
       const removing = input.removeSessionEnvironment?.(session)
       if (!removing) return forgetSession(session)
-      return removing.then(
+      const deleted = removing.then(
         () => forgetSession(session),
         (error: unknown) => {
           const reason = error instanceof Error ? error.message : (error as DevError)?.message
@@ -1826,6 +1833,9 @@ export function registerProjectSessionRuntime(input: {
           )
         }
       )
+      const settled = deleted.finally(() => deleting.delete(session.id))
+      deleting.set(session.id, settled)
+      return settled
     },
     'dev.session.transferInput': (command) => {
       requireScope(command, input.scope)

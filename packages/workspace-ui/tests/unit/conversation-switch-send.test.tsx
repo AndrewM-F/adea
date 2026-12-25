@@ -12,6 +12,7 @@ const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { useWorkspaceState, workspaceStore } = await import('@adea-ai/state')
 const { ConversationSurface } = await import('../../src/conversation-surface')
+const { setOctyDefaultPayer } = await import('../../src/octy-payer')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -364,7 +365,7 @@ test('an opening message acknowledged after opening another conversation settles
   expect(host.openings).toEqual(['settled c-one'])
 })
 
-test('Send again after a lost answer repeats the same message', async () => {
+const refusedLead = () => {
   const refused = {
     schemaVersion: 'adea-lead-turn/v1',
     intentId: 'intent-first',
@@ -374,12 +375,37 @@ test('Send again after a lost answer repeats the same message', async () => {
     reasonCode: 'MODEL_NOT_READY',
     readinessReason: 'MODEL_UNAVAILABLE',
   }
-  const host = mount([channelOf('c-lead', lead.id)], {
+  return mount([channelOf('c-lead', lead.id)], {
     getChannelLeadTurn: async () => ({ leadTurn: refused }),
     getLeadTurnStatus: async () => ({ leadTurn: refused }),
     listModelConnections: async () => ({ connections: [] }),
     getWorkspaceModelDefaults: async () => ({ availability: 'unavailable' }),
   })
+}
+
+test('a payer changed after a lost answer sends a new message, not the old one with other terms', async () => {
+  const host = refusedLead()
+  setOctyDefaultPayer(WORKSPACE, 'hq_managed')
+  try {
+    await until(() => Boolean(again()))
+    again()!.click()
+    await until(() => host.posts.length === 1)
+    host.answers[0]!.lose()
+    setOctyDefaultPayer(WORKSPACE, 'byo_api')
+    await until(() => Boolean(again()))
+    again()!.click()
+    await until(() => host.posts.length === 2)
+    const [first, second] = host.posts.map(({ body }) => body as Record<string, unknown>)
+    expect(JSON.stringify(first)).toContain('hq_managed')
+    expect(JSON.stringify(second)).toContain('byo_api')
+    expect(second!.idempotencyKey).not.toBe(first!.idempotencyKey)
+  } finally {
+    setOctyDefaultPayer(WORKSPACE, undefined)
+  }
+})
+
+test('Send again after a lost answer repeats the same message', async () => {
+  const host = refusedLead()
   await until(() => Boolean(again()))
   again()!.click()
   await until(() => host.posts.length === 1)

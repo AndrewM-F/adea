@@ -108,30 +108,60 @@ export function displaySyncFolder(root: string, home = homedir()): string {
     : root
 }
 
-/** Opens a folder in Finder (or the system file manager); never a file, never a URL. */
-function revealFolderInFileManager(path: string): Promise<void> {
+/** How long the opener may run before it counts as having opened the folder. */
+const REVEAL_WAIT_MS = 10_000
+
+type RevealSpawn = (
+  command: string[],
+  env: Record<string, string | undefined>
+) => { exited: Promise<number> }
+
+const spawnOpener: RevealSpawn = (command, env) => {
+  const child = Bun.spawn(command, { env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+  child.unref()
+  return child
+}
+
+/**
+ * Opens a folder in Finder (or the system file manager); never a file, never a URL. An opener still
+ * running after a while counts as opened: on Linux `xdg-open` may be the file manager itself.
+ */
+export async function revealFolderInFileManager(
+  path: string,
+  options: Readonly<{
+    platform?: NodeJS.Platform
+    env?: Record<string, string | undefined>
+    spawn?: RevealSpawn
+    waitMs?: number
+  }> = {}
+): Promise<void> {
+  const platform = options.platform ?? process.platform
+  const env = options.env ?? process.env
   const command =
-    process.platform === 'darwin'
+    platform === 'darwin'
       ? ['open', path]
-      : process.platform === 'linux'
+      : platform === 'linux'
         ? ['xdg-open', path]
         : ['explorer', path]
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const proc = Bun.spawnSync(command, {
-      env: {
-        ...windowsSystemEnv(),
-        PATH: childEnvPath(process.env, process.platform, '/usr/bin:/bin'),
-        LC_ALL: 'C',
-      },
-      stdout: 'ignore',
-      stderr: 'ignore',
-      timeout: 10_000,
+    const child = (options.spawn ?? spawnOpener)(command, {
+      // A Linux file manager needs the session's own environment (display, D-Bus, theme).
+      ...(platform === 'linux' ? env : { ...windowsSystemEnv(), LC_ALL: 'C' }),
+      PATH: childEnvPath(env, platform, '/usr/bin:/bin'),
     })
-    return proc.exitCode === 0
-      ? Promise.resolve()
-      : Promise.reject(new Error('device_sync_reveal_failed'))
-  } catch {
-    return Promise.reject(new Error('device_sync_reveal_failed'))
+    const exitCode = await Promise.race([
+      child.exited,
+      new Promise<number>((resolve) => {
+        timer = setTimeout(() => resolve(0), options.waitMs ?? REVEAL_WAIT_MS)
+      }),
+    ])
+    // Explorer exits with 1 when it did open the folder, so its code says nothing.
+    if (exitCode !== 0 && platform !== 'win32') throw new Error('opener failed')
+  } catch (error) {
+    throw new Error('device_sync_reveal_failed', { cause: error })
+  } finally {
+    clearTimeout(timer)
   }
 }
 

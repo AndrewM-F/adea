@@ -31,6 +31,19 @@ const MAX_DEPTH = 4
 /** A longer span stays literal text, so a long line of unclosed marks still reads in good time. */
 const MAX_SPAN = 2_000
 
+/** The text from `start` up to the next run of exactly `size` backticks. One pass: provider
+ *  text can hold runs that a backtracking pattern takes minutes over. */
+function codeSpan(text: string, start: number, size: number): string | undefined {
+  let from = text.indexOf('`', start)
+  while (from !== -1 && from < start + MAX_SPAN) {
+    let end = from + 1
+    while (text[end] === '`') end += 1
+    if (end - from === size) return text.slice(start, from)
+    from = text.indexOf('`', end)
+  }
+  return undefined
+}
+
 export function parseInline(text: string, depth = 0): readonly Inline[] {
   const out: Inline[] = []
   let buffer = ''
@@ -41,11 +54,17 @@ export function parseInline(text: string, depth = 0): readonly Inline[] {
   let index = 0
   while (index < text.length) {
     const rest = text.slice(index, index + MAX_SPAN)
-    const code = rest.match(/^(`+)([\s\S]*?[^`])\1(?!`)/)
-    if (code) {
-      flush()
-      out.push({ kind: 'code', text: code[2]!.trim() })
-      index += code[0].length
+    let ticks = 0
+    while (text[index + ticks] === '`') ticks += 1
+    if (ticks) {
+      const body = codeSpan(text, index + ticks, ticks)
+      if (body === undefined) buffer += '`'.repeat(ticks)
+      else {
+        flush()
+        out.push({ kind: 'code', text: body.trim() })
+        index += body.length + ticks
+      }
+      index += ticks
       continue
     }
     if (depth < MAX_DEPTH) {
@@ -106,13 +125,6 @@ export function stripComments(text: string): string {
   return open === -1 ? current : current.slice(0, open)
 }
 
-/** A heading's text without the `#` marks that may close it. */
-function withoutClosingHashes(text: string): string {
-  let end = text.trimEnd().length
-  while (text[end - 1] === '#') end -= 1
-  return text.slice(0, end).trimEnd()
-}
-
 export function parseMarkdown(source: string, depth = 0): readonly Block[] {
   const text = stripComments(source.replace(/\r\n?/g, '\n'))
   const lines = text.split('\n')
@@ -137,13 +149,13 @@ export function parseMarkdown(source: string, depth = 0): readonly Block[] {
       blocks.push({ kind: 'code', text: body.join('\n') })
       continue
     }
-    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/s)
+    const heading = line.match(/^\s{0,3}(#{1,6})\s([\s\S]*)$/)
     if (heading) {
-      blocks.push({
-        kind: 'heading',
-        level: heading[1]!.length,
-        inlines: parseInline(withoutClosingHashes(heading[2]!)),
-      })
+      const title = heading[2]!
+        .trim()
+        .replace(/(?<!#)#+$/, '')
+        .trimEnd()
+      blocks.push({ kind: 'heading', level: heading[1]!.length, inlines: parseInline(title) })
       index += 1
       continue
     }
@@ -214,8 +226,8 @@ export function parseMarkdown(source: string, depth = 0): readonly Block[] {
       blocks.push({ kind: 'list', ordered, items })
       continue
     }
-    // Whatever no branch above took is text, so the reader moves on from every line.
-    const paragraph = [line.trim()]
+    // Always takes this line: one no rule above read (a quote past MAX_DEPTH) would loop forever.
+    const paragraph: string[] = [line.trim()]
     index += 1
     while (
       index < lines.length &&

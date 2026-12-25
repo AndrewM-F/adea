@@ -217,7 +217,6 @@ export const CHILD_PROCESS_EXEMPT: Readonly<Record<string, string>> = {
   'apps/desktop/shell/src/dev-runtime/discovery/source.ts': 'security (whether a sign-in exists)',
   'apps/desktop/shell/src/dev-runtime/files/path-find.ts': 'ripgrep',
   'apps/desktop/shell/src/dev-runtime/files/register.ts': 'ripgrep',
-  'apps/desktop/shell/src/dev-runtime/git/register.ts': 'git',
   'apps/desktop/shell/src/dev-runtime/resources/capped-command.ts': 'ps, lsof and similar',
   'apps/desktop/shell/src/dev-runtime/resources/sample-processes.ts': 'ps',
   'apps/desktop/shell/src/dev-runtime/skills/preview.ts': 'git',

@@ -6,7 +6,7 @@
 // their files wait too, since moving work in progress between different commits would mix them.
 // Then (in both modes) the files move as reconcile.ts plans, each copy written with the content it
 // replaces named, so a file changed mid-round is refused there and simply tried again next round.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import {
   FOLDER_SYNC_ISSUES_MAX,
@@ -18,11 +18,19 @@ import {
 } from '../../../../../../packages/types/src/folder-sync'
 import type { SyncEndpoint } from './endpoint'
 import { planSync, type BaseFacts, type FileFacts } from './reconcile'
-import { FolderSyncError, type FolderManifest, type ReadSource, type WriteTarget } from './root'
+import {
+  FolderSyncError,
+  type FolderManifest,
+  type FolderSyncRoot,
+  type ReadSource,
+  type WriteTarget,
+} from './root'
 
 /** What both folders held after the last round that settled each file. */
 export type PairBase = Readonly<{
   files: Readonly<Record<string, BaseFacts>>
+  /** Files whose last change a round copied from one end to the other. */
+  copied?: readonly string[]
 }>
 
 export type RoundResult = Readonly<{
@@ -30,6 +38,8 @@ export type RoundResult = Readonly<{
   issues: readonly FolderSyncIssue[]
   /** Files copied or deleted, and checkouts fast-forwarded. */
   moved: number
+  /** What ended the round early (the link going away). `base` still holds what it settled. */
+  error?: unknown
 }>
 
 const factsOf = (manifest: FolderManifest) =>
@@ -41,10 +51,18 @@ const factsOf = (manifest: FolderManifest) =>
   )
 
 /** Copies one file or bundle from one end to the other, chunk by chunk. */
-async function transfer(
+const transfer = (
   from: SyncEndpoint,
   to: SyncEndpoint,
   source: ReadSource,
+  size: number,
+  sha256: string,
+  target: WriteTarget
+): Promise<string> => send(to, (offset) => from.read(source, offset), size, sha256, target)
+
+async function send(
+  to: SyncEndpoint,
+  read: (offset: number) => ReturnType<SyncEndpoint['read']>,
   size: number,
   sha256: string,
   target: WriteTarget
@@ -56,7 +74,7 @@ async function transfer(
   }
   let offset = 0
   while (offset < size) {
-    const chunk = await from.read(source, offset)
+    const chunk = await read(offset)
     if (chunk.size !== size || chunk.data.byteLength === 0)
       throw new FolderSyncError('changed', 'the file changed while it was copied')
     for (let start = 0; start < chunk.data.byteLength; start += FOLDER_SYNC_WRITE_BYTES) {
@@ -87,7 +105,12 @@ async function isGone(
   path: string,
   sha256: string
 ): Promise<boolean> {
-  if (names().has(foldName(path))) return true
+  const folded = foldName(path)
+  if (names().has(folded)) return true
+  // A file that became a folder, or a folder that became a file, took the path's place.
+  for (let at = folded.lastIndexOf('/'); at > 0; at = folded.lastIndexOf('/', at - 1))
+    if (names().has(folded.slice(0, at))) return true
+  for (const name of names()) if (name.startsWith(`${folded}/`)) return true
   try {
     await end.read({ path, sha256 }, FOLDER_SYNC_MAX_FILE_BYTES)
     return false
@@ -99,7 +122,7 @@ async function isGone(
 
 export async function runRound(input: {
   mode: FolderSyncActiveMode
-  local: SyncEndpoint
+  local: SyncEndpoint & Pick<FolderSyncRoot, 'committed'>
   remote: SyncEndpoint
   base: PairBase
   /** What the person calls each machine, for the copies a conflict keeps. */
@@ -114,6 +137,23 @@ export async function runRound(input: {
   }
   let moved = 0
   let [local, remote] = await Promise.all([input.local.manifest(), input.remote.manifest()])
+  const files = new Map<string, BaseFacts>(Object.entries(input.base.files))
+  const copied = new Set(input.base.copied)
+  const plan = () => {
+    const tooLarge = new Set([...local.tooLarge, ...remote.tooLarge])
+    const localFacts = factsOf(local)
+    const remoteFacts = factsOf(remote)
+    const steps = planSync({ base: files, local: localFacts, remote: remoteFacts, skip: tooLarge })
+    return { tooLarge, localFacts, remoteFacts, steps }
+  }
+  const keep = (path: string, facts?: FileFacts | BaseFacts) => {
+    if (facts) files.set(path, { h: facts.h, ...(facts.x ? { x: true } : {}) })
+    else files.delete(path)
+  }
+  const settled = (): PairBase => ({
+    files: Object.fromEntries([...files].toSorted(([a], [b]) => (a < b ? -1 : 1))),
+    ...(copied.size > 0 ? { copied: [...copied].toSorted() } : {}),
+  })
 
   if (input.mode === 'git') {
     const left = local.git
@@ -134,8 +174,55 @@ export async function runRound(input: {
         return { base: input.base, issues, moved }
       }
       if (left.head !== right.head) {
-        const lined = await lineUp(input, left.branch, left.head, right.head, issue)
-        if (!lined.inStep) return { base: input.base, issues, moved: moved + lined.moved }
+        // Work this pair copied to the checkout behind goes on where it came from. A copy that is
+        // older than what is there now makes way for the commits, instead of ending up in a merge
+        // conflict with them; the newer version follows as work in progress below.
+        const makeWay = async (behind: 'local' | 'remote') => {
+          const end = input[behind]
+          const from = behind === 'local' ? left.head : right.head
+          const { localFacts, remoteFacts, tooLarge } = plan()
+          const [here, there] =
+            behind === 'local' ? [localFacts, remoteFacts] : [remoteFacts, localFacts]
+          for (const path of [...copied].toSorted()) {
+            const facts = here.get(path)
+            if (facts?.h !== files.get(path)?.h || facts?.h === there.get(path)?.h) continue
+            if (tooLarge.has(path)) continue
+            try {
+              const data = await input.local.committed(from, path)
+              if (data) {
+                const h = createHash('sha256').update(data).digest('hex')
+                const x = facts?.x ?? there.get(path)?.x
+                if (h !== facts?.h)
+                  await send(
+                    end,
+                    async () => ({ data, size: data.byteLength }),
+                    data.byteLength,
+                    h,
+                    {
+                      path,
+                      base: facts?.h ?? null,
+                      ...(x ? { x } : {}),
+                    }
+                  )
+                keep(path, { h, ...(x ? { x } : {}) })
+              } else if (facts) {
+                await end.remove(path, facts.h)
+                keep(path)
+              }
+              copied.delete(path)
+            } catch (error) {
+              // Changed meanwhile: that is this machine's own work now.
+              if (!(error instanceof FolderSyncError) || error.code === 'unavailable') throw error
+            }
+          }
+        }
+        let lined
+        try {
+          lined = await lineUp(input, left.branch, left.head, right.head, issue, makeWay)
+        } catch (error) {
+          return { base: settled(), issues, moved, error }
+        }
+        if (!lined.inStep) return { base: settled(), issues, moved: moved + lined.moved }
         moved += lined.moved
         // The fast-forward changed the files on one end: list them again.
         ;[local, remote] = await Promise.all([input.local.manifest(), input.remote.manifest()])
@@ -148,7 +235,7 @@ export async function runRound(input: {
           !('branch' in rightNow) ||
           leftNow.head !== rightNow.head
         )
-          return { base: input.base, issues, moved }
+          return { base: settled(), issues, moved }
       }
     } else if (
       'branch' in left ||
@@ -161,26 +248,37 @@ export async function runRound(input: {
     }
   }
 
-  const tooLarge = new Set([...local.tooLarge, ...remote.tooLarge])
-  for (const path of [...tooLarge].toSorted()) issue({ kind: 'too_large', path })
-  const files = new Map<string, BaseFacts>(Object.entries(input.base.files))
-  const localFacts = factsOf(local)
-  const remoteFacts = factsOf(remote)
+  let { tooLarge, localFacts, remoteFacts, steps } = plan()
+  // Both ends are on one commit: a file that is as committed on one of them has no work to keep
+  // there, whatever the base remembers (nothing yet for a new pair).
+  const head = input.mode === 'git' ? local.git?.head : undefined
+  if (head) {
+    for (const step of steps) {
+      if (step.kind !== 'conflict') continue
+      const data = await input.local.committed(head, step.path)
+      const h = data && createHash('sha256').update(data).digest('hex')
+      if (h === step.local.h) keep(step.path, step.local)
+      else if (h === step.remote.h) keep(step.path, step.remote)
+    }
+    ;({ tooLarge, localFacts, remoteFacts, steps } = plan())
+  }
   const localNames = foldedNames(localFacts)
   const remoteNames = foldedNames(remoteFacts)
-  const steps = planSync({ base: files, local: localFacts, remote: remoteFacts, skip: tooLarge })
-  const keep = (path: string, facts?: FileFacts | BaseFacts) => {
-    if (facts) files.set(path, { h: facts.h, ...(facts.x ? { x: true } : {}) })
-    else files.delete(path)
-  }
-  /** A name for the other machine's copy that neither folder holds yet. */
-  const copyName = (path: string) => {
+  for (const path of [...tooLarge].toSorted()) issue({ kind: 'too_large', path })
+  /** A name for the other machine's copy: one that neither folder holds yet, or that already holds
+   *  this very version, from a round that could not finish the conflict. */
+  const copyName = (path: string, hash: string) => {
     for (let attempt = 1; ; attempt++) {
       const candidate = folderSyncConflictPath(path, input.remoteName, attempt)
-      if (!localFacts.has(candidate) && !remoteFacts.has(candidate) && !files.has(candidate))
+      if (
+        [localFacts, remoteFacts, files].every(
+          (facts) => (facts.get(candidate)?.h ?? hash) === hash
+        )
+      )
         return candidate
     }
   }
+  let refused: FolderSyncError | undefined
 
   for (const step of steps) {
     try {
@@ -202,6 +300,7 @@ export async function runRound(input: {
             }
           )
           keep(step.path, step.local)
+          copied.add(step.path)
           moved++
           break
         case 'pull':
@@ -218,42 +317,44 @@ export async function runRound(input: {
             }
           )
           keep(step.path, step.remote)
+          copied.add(step.path)
           moved++
           break
         case 'delete_remote':
           if (!(await isGone(input.local, localNames, step.path, step.remote.h))) break
           await input.remote.remove(step.path, step.remote.h)
           keep(step.path)
+          copied.add(step.path)
           moved++
           break
         case 'delete_local':
           if (!(await isGone(input.remote, remoteNames, step.path, step.local.h))) break
           await input.local.remove(step.path, step.local.h)
           keep(step.path)
+          copied.add(step.path)
           moved++
           break
         case 'conflict': {
           // Both versions are kept on both machines: the other machine's beside the file as a
           // copy, and this computer's in place. Each write names what it replaces, so an edit
           // made meanwhile on either end is refused rather than overwritten.
-          const copy = copyName(step.path)
+          const copy = copyName(step.path, step.remote.h)
           const remoteVersion = { path: step.path, sha256: step.remote.h }
-          await transfer(input.remote, input.local, remoteVersion, step.remote.s, step.remote.h, {
-            path: copy,
-            base: null,
-          })
-          // The copy now on this computer is the source for the other machine's: one download.
-          await transfer(
-            input.local,
-            input.remote,
-            { path: copy, sha256: step.remote.h },
-            step.remote.s,
-            step.remote.h,
-            {
+          if (localFacts.get(copy) === undefined)
+            await transfer(input.remote, input.local, remoteVersion, step.remote.s, step.remote.h, {
               path: copy,
               base: null,
-            }
-          )
+            })
+          // The copy now on this computer is the source for the other machine's: one download.
+          if (remoteFacts.get(copy) === undefined)
+            await transfer(
+              input.local,
+              input.remote,
+              { path: copy, sha256: step.remote.h },
+              step.remote.s,
+              step.remote.h,
+              { path: copy, base: null }
+            )
           keep(copy, step.remote)
           await transfer(
             input.local,
@@ -268,6 +369,7 @@ export async function runRound(input: {
             }
           )
           keep(step.path, step.local)
+          copied.add(copy).add(step.path)
           issue({ kind: 'both_changed', path: step.path, copy })
           moved += 3
           break
@@ -275,16 +377,16 @@ export async function runRound(input: {
       }
     } catch (error) {
       // A file that changed or vanished meanwhile waits for the next round; anything else (the
-      // link going away) ends this one.
-      if (error instanceof FolderSyncError && error.code !== 'unavailable') continue
-      throw error
+      // link going away) ends this one, with what it settled so far kept.
+      if (error instanceof FolderSyncError && error.code !== 'unavailable') {
+        // One file a machine may not write does not hold up the others, but the round failed.
+        if (error.code === 'unwritable') refused ??= error
+        continue
+      }
+      return { base: settled(), issues, moved, error }
     }
   }
-  return {
-    base: { files: Object.fromEntries([...files].toSorted(([a], [b]) => (a < b ? -1 : 1))) },
-    issues,
-    moved,
-  }
+  return { base: settled(), issues, moved, ...(refused ? { error: refused } : {}) }
 }
 
 /**
@@ -297,7 +399,9 @@ async function lineUp(
   branch: string,
   localHead: string,
   remoteHead: string,
-  issue: (value: Omit<FolderSyncIssue, 'at'>) => void
+  issue: (value: Omit<FolderSyncIssue, 'at'>) => void,
+  /** Runs once the commits are on the checkout behind, before they are applied. */
+  makeWay: (behind: 'local' | 'remote') => Promise<void>
 ): Promise<Readonly<{ inStep: boolean; moved: number }>> {
   const fromRemote = await input.remote.bundleSince(branch, localHead)
   if (fromRemote.result === 'same') return { inStep: true, moved: 0 }
@@ -314,6 +418,7 @@ async function lineUp(
       fromRemote.sha256,
       { bundle: true }
     )
+    await makeWay('local')
     const applied = await input.local.apply(upload, branch, localHead, fromRemote.head)
     return settle(applied.result, 'this', issue)
   }
@@ -331,6 +436,7 @@ async function lineUp(
     fromLocal.sha256,
     { bundle: true }
   )
+  await makeWay('remote')
   const applied = await input.remote.apply(upload, branch, remoteHead, fromLocal.head)
   return settle(applied.result, 'peer', issue)
 }

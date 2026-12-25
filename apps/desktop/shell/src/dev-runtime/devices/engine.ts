@@ -17,6 +17,7 @@ import type { DeviceGesture } from '../../../../../../packages/types/src/dev-run
 import type { DeviceProcessIdentity, DeviceSessionRecord } from './device-sessions'
 import {
   adbAvdNameArgv,
+  avdNameFrom,
   adbEmuKillArgv,
   adbScreencapArgv,
   ADB_DEVICES_ARGV,
@@ -103,7 +104,8 @@ function pngDimensions(bytes: Uint8Array): { width: number; height: number } {
 const full = (argv: readonly string[], executable: string): string[] => [executable, ...argv]
 
 export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
-  async function resolveAndroidSerial(device: ManagedDevice): Promise<string> {
+  /** The serial of the running emulator an inventory row stands for. */
+  async function runningSerial(inventoryId: string): Promise<string | undefined> {
     // The emulator serial (`emulator-5554`-style) only exists once booted;
     // resolve it from the live adb list by matching the session's AVD name.
     const listed = await runner.run(full(ADB_DEVICES_ARGV, 'adb'))
@@ -111,11 +113,17 @@ export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
       throw new DeviceSessionError('invalid_state', 'adb devices did not report a device list')
     for (const entry of parseAdbDevices(listed.stdout)) {
       if (!entry.isEmulator || entry.state !== 'device') continue
+      if (entry.serial === inventoryId) return entry.serial
       const name = await runner.run(full(adbAvdNameArgv(entry.serial), 'adb'))
-      const avdName =
-        typeof name.stdout === 'string' ? (name.stdout.split(/\r?\n/)[0] ?? '').trim() : ''
-      if (avdName === device.inventoryId) return entry.serial
+      if (typeof name.stdout === 'string' && avdNameFrom(name.stdout) === inventoryId)
+        return entry.serial
     }
+    return undefined
+  }
+
+  async function resolveAndroidSerial(device: ManagedDevice): Promise<string> {
+    const serial = await runningSerial(device.inventoryId)
+    if (serial) return serial
     throw new DeviceSessionError(
       'ownership_unproven',
       `no running emulator matches the session launch record for ${device.inventoryId}`
@@ -174,6 +182,9 @@ export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
           executable: launch.executable,
         }
       }
+      // One that already runs is used without ownership, as a booted simulator is. A second
+      // start of the same AVD only exits, and Stop would then close somebody else's emulator.
+      if (await runningSerial(launch.inventoryId).catch(() => undefined)) return undefined
       const spawned = await runner.spawn(emulatorBootArgv(launch.inventoryId))
       const argv = [launch.executable, ...launch.argv]
       return {
@@ -273,11 +284,17 @@ export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
         const text = typeof result.stdout === 'string' ? result.stdout : ''
         // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
         return new RegExp(
-          `^\\s*${udid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+\\(Booted\\)`,
-          'm'
+          `\\(${udid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)\\s+\\(Booted\\)`
         ).test(text)
       }
       if (!(identity.pid > 0)) return false
+      if (process.platform === 'win32') {
+        try {
+          return process.kill(identity.pid, 0)
+        } catch {
+          return false
+        }
+      }
       const result = await runner.run(['ps', '-p', String(identity.pid)])
       return result.exitCode === 0
     },

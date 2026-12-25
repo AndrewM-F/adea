@@ -223,13 +223,12 @@ function controllerFor(made: ReturnType<typeof queueHost>) {
 }
 
 describe('queueing a message again', () => {
-  test('after a lost answer, holds it once although the queue was read again', async () => {
+  test('after a lost answer, reads the queue and counts the held message as queued', async () => {
     const made = queueHost()
     const controller = controllerFor(made)
     await controller.refresh()
     made.host.loseAnswerTo = 'enqueue'
-    expect(await controller.enqueue('then lint')).toBe(false)
-    await controller.refresh()
+    // Refused here, the composer would keep the text and the person would queue it twice.
     expect(await controller.enqueue('then lint')).toBe(true)
     expect(made.host.queued()).toEqual(['then lint'])
   })

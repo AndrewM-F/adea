@@ -15,7 +15,7 @@ export type NativeNotificationRequest = Readonly<{
 }>
 
 /** Fixed, value-free text per kind; nothing from the session or the run reaches the OS. */
-const NATIVE_BODIES: Readonly<Record<ChatNotification['kind'], string>> = {
+export const RUN_NOTIFICATION_BODIES: Readonly<Record<ChatNotification['kind'], string>> = {
   awaiting_input: 'A conversation needs your input.',
   awaiting_approval: 'A conversation needs your approval.',
   completed: 'A conversation finished.',
@@ -56,7 +56,7 @@ export function requestNativeChatNotification(
   try {
     api.showNotification({
       title: 'ADEA',
-      body: NATIVE_BODIES[intent.kind] ?? 'A conversation needs your attention.',
+      body: RUN_NOTIFICATION_BODIES[intent.kind] ?? 'A conversation needs your attention.',
       ...(options.sound === false ? { silent: true } : {}),
     })
     return { status: 'requested' }

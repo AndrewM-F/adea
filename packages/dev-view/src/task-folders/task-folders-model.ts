@@ -131,11 +131,13 @@ export function reviewTotals(review: TaskFolderReview): Readonly<{
 
 /**
  * The branch a member's pull or merge request targets: its base ref as a branch name
- * (`origin/main` and `refs/heads/main` are `main`). A commit or a tag has no branch to target.
+ * (`origin/main` and `refs/heads/main` are `main`). A commit, a tag or `HEAD` (a repository with no
+ * known default branch) names no branch to target.
  */
 export function pullRequestBase(baseRef: string): string | undefined {
   const ref = baseRef.trim()
-  if (/^[0-9a-f]{7,64}$/.test(ref) || ref.startsWith('refs/tags/')) return undefined
+  if (ref === 'HEAD' || /^[0-9a-f]{7,64}$/.test(ref) || ref.startsWith('refs/tags/'))
+    return undefined
   if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length) || undefined
   const remote = /^refs\/remotes\/[^/]+\/(.+)$/.exec(ref)
   if (remote) return remote[1]

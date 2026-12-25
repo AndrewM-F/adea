@@ -85,7 +85,11 @@ function readLoginShellPath(env: Environment = process.env): Promise<string | un
       // The PATH is all that is wanted. A program the profile left running in the background holds
       // this pipe open, so waiting for it to close would time out and lose the answer.
       const path = parseLoginShellPath(output)
-      if (path) return finish(path)
+      if (path) {
+        finish(path)
+        child.stdout?.destroy()
+        return
+      }
       if (output.length > LOGIN_PATH_MAX_BYTES) {
         child.kill('SIGKILL')
         finish(undefined)

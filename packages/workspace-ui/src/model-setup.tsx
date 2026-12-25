@@ -16,7 +16,7 @@ import { projectSelectableModels } from './lead-model-state'
 import { type ModelSetupAction, type ModelSetupBlock, modelSetupBlock } from './model-setup-state'
 import { PI_HOST_START_FAILED, piHostStartFailureText } from './pi-host-status'
 import { requestAddProvider } from './provider-setup-intent'
-import { settingsSectionHash } from './settings-section'
+import { settingsSectionHash, type SettingsSection } from './settings-section'
 
 export type ModelSetup = Readonly<{
   /** Why no model can run, with the action that fixes it; undefined while one is ready. */
@@ -32,7 +32,12 @@ export type ModelSetup = Readonly<{
  */
 export function openProviderSettings(options?: { add?: boolean }) {
   if (options?.add) requestAddProvider()
-  const hash = settingsSectionHash('machine-providers')
+  openSettingsSection('machine-providers')
+}
+
+/** Opens one Settings page by its link. */
+export function openSettingsSection(section: SettingsSection) {
+  const hash = settingsSectionHash(section)
   if (globalThis.location && globalThis.location.hash !== hash) globalThis.location.hash = hash
 }
 
@@ -74,6 +79,10 @@ export function useModelSetup(client: AgentHqApiClient, workspaceId: () => strin
     if (action === 'open_providers') {
       // With no provider at all, the fix is adding one: open straight on Add provider.
       openProviderSettings({ add: block()?.kind === 'no_provider' })
+      return
+    }
+    if (action === 'open_octy') {
+      openSettingsSection('machine-octy')
       return
     }
     setBusy(true)

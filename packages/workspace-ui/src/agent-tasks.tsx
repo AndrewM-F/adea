@@ -3,6 +3,7 @@ import type { ComponentProps, JSX } from '@solidjs/web'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import { ApiClientError, type ApiFollowedLeadTurnsResponse } from '@adea-ai/api-client'
 import type { TaskFollowUpCommand, TaskSummary } from '@adea-ai/types'
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/pixel-resize-handle'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -1118,23 +1119,29 @@ export function AgentTasks(props: {
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent hideArrow class="min-w-56">
-        <DropdownMenuRadioGroup
-          value={projectFilter() ?? ''}
-          onChange={(value: unknown) => typeof value === 'string' && setProject(value || undefined)}
+        <MenuSearch
+          items={[{ id: '', name: 'All projects' }, ...projects()]}
+          text={(project) => project.name}
         >
-          <DropdownMenuRadioItem value="" closeOnSelect>
-            All projects
-          </DropdownMenuRadioItem>
-          <For each={projects()} keyed={(project) => project.id}>
-            {(project) => (
-              <DropdownMenuRadioItem value={project().id} closeOnSelect>
-                <span class="block max-w-64 truncate" title={project().name}>
-                  {project().name}
-                </span>
-              </DropdownMenuRadioItem>
-            )}
-          </For>
-        </DropdownMenuRadioGroup>
+          {(shown) => (
+            <DropdownMenuRadioGroup
+              value={projectFilter() ?? ''}
+              onChange={(value: unknown) =>
+                typeof value === 'string' && setProject(value || undefined)
+              }
+            >
+              <For each={shown()} keyed={(project) => project.id}>
+                {(project) => (
+                  <DropdownMenuRadioItem value={project().id} closeOnSelect>
+                    <span class="block max-w-64 truncate" title={project().name}>
+                      {project().name}
+                    </span>
+                  </DropdownMenuRadioItem>
+                )}
+              </For>
+            </DropdownMenuRadioGroup>
+          )}
+        </MenuSearch>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -1403,7 +1410,7 @@ export function AgentTasks(props: {
         </div>
       </Show>
       {/* A message's reply thread opens here, at the panel's full width, in place of the tasks
-        below (conventional-workspace.css hides them while it is open). */}
+          below (conventional-workspace.css hides them while it is open). */}
       <div
         class="workspace-tasks__message-thread"
         data-message-thread-host=""

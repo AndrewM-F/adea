@@ -570,6 +570,8 @@ export function BrowserPane(props: BrowserPaneProps) {
         contextKey: key,
         items: page.items.filter(
           (lane) =>
+            // A closed lane never opens again, and the host still lists it.
+            lane.state !== 'closed' &&
             lane.runtimeSessionId === fence.context.runtimeSessionId &&
             sameScope(lane.scope, fence.context.scope)
         ),
@@ -815,10 +817,14 @@ export function BrowserPane(props: BrowserPaneProps) {
     return displayBrowserUrl(activePageTarget()?.url)
   }
 
+  /** Each lane's newest navigation: the one it took over from ends refused, which is no error. */
+  const newestNavigation = new Map<string, BrowserNavigationRequest>()
+
   /** Resolves true once the runtime accepted the navigation; false when it was refused or failed. */
   function dispatchNavigation(request: BrowserNavigationRequest): Promise<boolean> {
     const fence = captureSessionFence()
     if (!fence) return Promise.resolve(false)
+    newestNavigation.set(request.lane.id, request)
     invalidateInspection()
     clearScreenshotContext()
     return executeDevUtilityCommand<{
@@ -834,7 +840,12 @@ export function BrowserPane(props: BrowserPaneProps) {
         return true
       })
       .catch((reply) => {
-        if (fence.isCurrent() && !isDevUtilityContextChanged(reply)) setError(commandError(reply))
+        if (
+          fence.isCurrent() &&
+          newestNavigation.get(request.lane.id) === request &&
+          !isDevUtilityContextChanged(reply)
+        )
+          setError(commandError(reply))
         return false
       })
   }
@@ -1332,7 +1343,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   )
 
   // The pane is a browser: a session with no lane gets one, once, instead of a "create a lane"
-  // menu. A session-owned lane, since the embedded one cannot be driven yet.
+  // menu, and another when that one is gone (its host restarted, or it was closed). A session-owned lane, since the embedded one cannot be driven yet.
   const autoLaneSessions = new Set<string>()
   createEffect(
     () => {
@@ -1340,11 +1351,14 @@ export function BrowserPane(props: BrowserPaneProps) {
       const page = lanes()
       if (!hasDevUtilitySession(current) || !page || page.contextKey !== utilityContextKey())
         return undefined
-      if (runtime().state().status !== 'ready' || activeLane()) return undefined
-      return current.runtimeSessionId!
+      if (runtime().state().status !== 'ready') return undefined
+      return JSON.stringify([current.runtimeSessionId!, Boolean(activeLane())])
     },
-    (sessionId) => {
-      if (sessionId === undefined || autoLaneSessions.has(sessionId)) return
+    (key) => {
+      if (key === undefined) return
+      const [sessionId, open] = JSON.parse(key) as [string, boolean]
+      if (open) autoLaneSessions.delete(sessionId)
+      if (open || autoLaneSessions.has(sessionId)) return
       autoLaneSessions.add(sessionId)
       void untrack(() => createLane('task_owned'))
     }
@@ -1702,9 +1716,12 @@ export function BrowserPane(props: BrowserPaneProps) {
                 setUrlDraft(currentUrl())
                 setUrlFocused(true)
               }}
-              onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+              onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) => {
                 setUrlDraft(event.currentTarget.value)
-              }
+                // Enter gives the field back to the page's address but keeps the focus: typing
+                // again takes it, or the page's next move would replace what is typed.
+                setUrlFocused(true)
+              }}
               onBlur={() => setUrlFocused(false)}
               onKeyDown={handleUrlKeyDown}
             />
@@ -2401,6 +2418,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 refitKey={refitKey()}
                 onStats={setStreamStats}
                 onLocation={() => void refetchTargets()}
+                onLaneMoved={() => void refetchLanes()}
                 onDownload={announceRefusedDownload}
                 picker={
                   picking()

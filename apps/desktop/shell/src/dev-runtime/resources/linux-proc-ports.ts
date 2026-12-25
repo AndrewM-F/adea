@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DiscoveredLoopbackService } from '../browser/port-inventory'
+import type { CappedCommandRunner } from './capped-command'
 
 const LISTEN_STATE = '0A'
 const IPV4_LOCAL_HEX = new Set(['0100007F', '00000000'])
@@ -9,6 +10,10 @@ const IPV6_LOCAL_HEX = new Set([
   '00000000000000000000000000000000',
   '0000000000000000FFFF00000100007F',
 ])
+/** The IPv6 binds that 127.0.0.1 reaches: a wildcard also takes IPv4, `::1` does not. */
+const IPV6_DUAL_STACK_HEX = new Set(
+  [...IPV6_LOCAL_HEX].filter((host) => host !== '00000000000000000000000001000000')
+)
 const SOCKET_INODE = /^socket:\[(\d+)\]$/
 
 /**
@@ -17,9 +22,13 @@ const SOCKET_INODE = /^socket:\[(\d+)\]$/
  */
 export function parseProcNetTcp(
   raw: string,
-  family: 'ipv4' | 'ipv6'
+  family: 'ipv4' | 'ipv6' | 'dual_stack'
 ): ReadonlyMap<string, readonly number[]> {
-  const allowedHosts = family === 'ipv4' ? IPV4_LOCAL_HEX : IPV6_LOCAL_HEX
+  const allowedHosts = {
+    ipv4: IPV4_LOCAL_HEX,
+    ipv6: IPV6_LOCAL_HEX,
+    dual_stack: IPV6_DUAL_STACK_HEX,
+  }[family]
   const byInode = new Map<string, number[]>()
   for (const line of raw.split('\n')) {
     const trimmed = line.trim()
@@ -45,14 +54,23 @@ export function parseProcNetTcp(
   return byInode
 }
 
+const processIds = (procRoot: string) =>
+  readdirSync(procRoot)
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+
 /**
  * Reads listening loopback/wildcard TCP services from Linux `/proc` without requiring `lsof`.
  * Returns `undefined` if `/proc/net/tcp` cannot be read.
  */
-export function readLinuxProcListeningServices(
+function readLinuxProcListeningServices(
   options: Readonly<{
-    ipv4Only?: boolean
+    /** Only listeners that a connection to 127.0.0.1 reaches. */
+    ipv4Reachable?: boolean
     distinguishProcesses?: boolean
+    /** Look only at these processes. */
+    pids?: readonly number[]
     procRoot?: string
   }> = {}
 ): readonly DiscoveredLoopbackService[] | undefined {
@@ -67,32 +85,31 @@ export function readLinuxProcListeningServices(
   for (const [inode, ports] of parseProcNetTcp(tcpRaw, 'ipv4')) {
     byInode.set(inode, [...ports])
   }
-  if (!options.ipv4Only) {
-    try {
-      const tcp6Raw = readFileSync(join(procRoot, 'net', 'tcp6'), 'utf8')
-      for (const [inode, ports] of parseProcNetTcp(tcp6Raw, 'ipv6')) {
-        const merged = byInode.get(inode) ?? []
-        for (const port of ports) if (!merged.includes(port)) merged.push(port)
-        byInode.set(inode, merged)
-      }
-    } catch {
-      // IPv6 may be disabled on the kernel; IPv4 results remain valid.
+  try {
+    const tcp6Raw = readFileSync(join(procRoot, 'net', 'tcp6'), 'utf8')
+    for (const [inode, ports] of parseProcNetTcp(
+      tcp6Raw,
+      options.ipv4Reachable ? 'dual_stack' : 'ipv6'
+    )) {
+      const merged = byInode.get(inode) ?? []
+      for (const port of ports) if (!merged.includes(port)) merged.push(port)
+      byInode.set(inode, merged)
     }
+  } catch {
+    // IPv6 may be disabled on the kernel; IPv4 results remain valid.
   }
   if (byInode.size === 0) return []
 
-  let procEntries: string[]
+  let pids: readonly number[]
   try {
-    procEntries = readdirSync(procRoot)
+    pids = options.pids ?? processIds(procRoot)
   } catch {
     return undefined
   }
 
   const seen = new Map<string, DiscoveredLoopbackService>()
-  for (const entry of procEntries) {
-    if (!/^\d+$/.test(entry)) continue
-    const pid = Number(entry)
-    if (!Number.isSafeInteger(pid) || pid <= 0) continue
+  for (const pid of pids) {
+    const entry = String(pid)
     const fdDir = join(procRoot, entry, 'fd')
     let fds: string[]
     try {
@@ -127,4 +144,95 @@ export function readLinuxProcListeningServices(
     }
   }
   return [...seen.values()].toSorted((left, right) => left.port - right.port)
+}
+
+/**
+ * Answers for `lsof` where it cannot, in its own `-F` format: every process when it is not
+ * installed, and otherwise the ones it leaves out. The lsof that Ubuntu 24.04 and Debian 12 ship
+ * (4.95) skips a process whose kernel name holds an unpaired parenthesis, and the kernel cuts names
+ * at 15 characters, so that is every Next.js server: `next-server (v1`.
+ */
+export function withLinuxProcAnswers(
+  run: CappedCommandRunner,
+  platform: NodeJS.Platform = process.platform,
+  procRoot = '/proc'
+): CappedCommandRunner {
+  if (platform !== 'linux') return run
+  return async (argv) => {
+    const result = await run(argv)
+    if (argv[0] !== 'lsof' || result.timedOut || result.truncated) return result
+    // lsof exits 1 when it finds nothing; any other failure proves nothing.
+    const nothing = result.exitCode === 1 && result.stdout.trim() === ''
+    const answered = new Set(
+      [...result.stdout.matchAll(/^p(\d+)$/gm)].map((match) => Number(match[1]))
+    )
+    let pids: number[]
+    try {
+      pids = processIds(procRoot).filter(
+        (pid) => result.spawnFailed || (!answered.has(pid) && namedWithParenthesis(procRoot, pid))
+      )
+    } catch {
+      return result
+    }
+    const asked = argv.includes('-p') ? argv[argv.indexOf('-p') + 1] : undefined
+    const lines = argv.includes('cwd')
+      ? workingFolders(procRoot, asked?.split(',').map(Number) ?? [], new Set(pids))
+      : argv.includes('-sTCP:LISTEN')
+        ? listeners(procRoot, pids)
+        : undefined
+    if (lines === undefined || (lines.length === 0 && !result.spawnFailed)) return result
+    return {
+      ...result,
+      stdout: `${result.stdout}${lines.join('')}`,
+      exitCode: nothing || result.spawnFailed ? 0 : result.exitCode,
+      spawnFailed: false,
+    }
+  }
+}
+
+function namedWithParenthesis(procRoot: string, pid: number): boolean {
+  try {
+    return /[()]/.test(readFileSync(join(procRoot, String(pid), 'comm'), 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+function listeners(procRoot: string, pids: readonly number[]): string[] | undefined {
+  if (pids.length === 0) return []
+  const options = { distinguishProcesses: true, pids, procRoot }
+  const all = readLinuxProcListeningServices(options)
+  const reachable = new Set(
+    readLinuxProcListeningServices({ ...options, ipv4Reachable: true })?.map(
+      ({ pid, port }) => `${pid}:${port}`
+    )
+  )
+  return all?.map(
+    ({ pid, port, processName }) =>
+      `p${pid}\nc${processName ?? ''}\nn${reachable.has(`${pid}:${port}`) ? '*' : '[::1]'}:${port}\n`
+  )
+}
+
+/** Paths as lsof writes them in the C locale: a byte outside printable ASCII is `\xNN`. */
+function workingFolders(
+  procRoot: string,
+  asked: readonly number[],
+  unanswered: ReadonlySet<number>
+): string[] {
+  return asked.flatMap((pid) => {
+    if (!unanswered.has(pid)) return []
+    try {
+      const path = readlinkSync(join(procRoot, String(pid), 'cwd'), 'buffer')
+      const text = [...path]
+        .map((byte) =>
+          byte < 0x20 || byte > 0x7e || byte === 0x5c
+            ? `\\x${byte.toString(16).padStart(2, '0')}`
+            : String.fromCharCode(byte)
+        )
+        .join('')
+      return [`p${pid}\nn${text}\n`]
+    } catch {
+      return []
+    }
+  })
 }

@@ -4,6 +4,7 @@
 // answer with that machine's own sign-in; no token reaches this page. Merging, discarding and
 // editing files stay on the machine.
 import type {
+  DevError,
   DiffHunk,
   GitCommit,
   GitHubCheck,
@@ -17,6 +18,7 @@ import type {
 import type { RuntimeEventHistoryPage } from '@adea-ai/types/dev-runtime-history'
 
 import {
+  askAll,
   askRemote,
   peerLink,
   RemoteDevError,
@@ -106,11 +108,7 @@ async function sessionCheckout(
   session: Pick<RemoteDevSession, 'worktreeId'>
 ) {
   const link = await peerLink(workspaceId)
-  const { items } = await askRemote<{ items: readonly Worktree[] }>(link, machine, {
-    v: 1,
-    operation: 'dev.worktree.list',
-    body: { limit: 500 },
-  })
+  const items = await askAll<Worktree>(link, machine, 'dev.worktree.list')
   const tree = items.find((item) => item.id === session.worktreeId)
   if (!tree) throw new RemoteDevError('The session’s checkout is gone.')
   return { link, tree }
@@ -167,7 +165,7 @@ export async function readRemoteChanges(
   }
 }
 
-/** One changed file's hunks: what is staged, then what is not. */
+/** One changed file's hunks: what is staged, then what is not; of a very large change, the first. */
 export async function readRemoteFileDiff(
   workspaceId: string,
   machine: Machine,
@@ -175,22 +173,29 @@ export async function readRemoteFileDiff(
   file: Pick<RemoteChange, 'entry'>
 ): Promise<readonly DiffHunk[]> {
   const link = await peerLink(workspaceId)
-  const pages = await Promise.all(
-    (['staged', 'worktree'] as const).map((mode) =>
-      askRemote<{ items: readonly DiffHunk[] }>(link, machine, {
-        v: 1,
-        operation: 'dev.git.diff',
-        body: {
-          worktreeId: changes.checkout.id,
-          mode,
-          path: file.entry.path,
-          limit: FILE_HUNKS,
-        },
-        resource: worktreeResource(changes.checkout),
-      })
+  const read = async (mode: 'staged' | 'worktree'): Promise<readonly DiffHunk[]> => {
+    // The machine refuses an answer over its size limit whole, so a large change (a lockfile) is
+    // asked for in fewer hunks.
+    for (let limit = FILE_HUNKS; limit >= 1; limit = Math.floor(limit / 4)) {
+      try {
+        const page = await askRemote<{ items: readonly DiffHunk[] }>(link, machine, {
+          v: 1,
+          operation: 'dev.git.diff',
+          body: { worktreeId: changes.checkout.id, mode, path: file.entry.path, limit },
+          resource: worktreeResource(changes.checkout),
+        })
+        return page.items
+      } catch (error) {
+        // One that may be tried again as it is comes from a busy machine, not from a large change.
+        const refusal = error instanceof RemoteDevError ? (error.detail as Partial<DevError>) : {}
+        if (refusal?.code !== 'limit_exceeded' || refusal.retryable) throw error
+      }
+    }
+    throw new RemoteDevError(
+      `This change is too large to show here. Look at it on ${machine.name}.`
     )
-  )
-  return pages.flatMap((page) => page.items)
+  }
+  return (await Promise.all([read('staged'), read('worktree')])).flat()
 }
 
 export type RemoteSource = Readonly<{ text: string; truncated: boolean }>
@@ -284,6 +289,9 @@ export async function commitRemoteChanges(
   })
 }
 
+/** Pages of 50 open requests looked through for the branch's own. */
+const OPEN_REQUEST_PAGES = 6
+
 export type RemoteForge = 'github' | 'gitlab'
 
 export type RemoteReview = Readonly<{
@@ -334,15 +342,27 @@ export async function readRemoteReview(
   }
   if (!found) return undefined
   const { forge, repository } = found
-  const list = async (state: 'open' | 'merged') =>
-    (
-      await askRemote<{ items: readonly GitHubPullRequestSummary[] }>(link, machine, {
+  const list = async (state: 'open' | 'merged') => {
+    let cursor: string | undefined
+    // A busy repository has more open requests than one page holds; merged ones never end.
+    for (let page = 0; page < (state === 'open' ? OPEN_REQUEST_PAGES : 1); page += 1) {
+      const read = await askRemote<{
+        items: readonly GitHubPullRequestSummary[]
+        nextCursor?: string
+      }>(link, machine, {
         v: 1,
         operation: `dev.${forge}.pullRequestSummaries`,
-        body: { repoId: changes.repoId, state, limit: 50 },
+        body: { repoId: changes.repoId, state, limit: 50, ...(cursor ? { cursor } : {}) },
         resource,
       })
-    ).items.find((item) => item.headRef === changes.branch && !item.crossRepository)
+      const request = read.items.find(
+        (item) => item.headRef === changes.branch && !item.crossRepository
+      )
+      cursor = read.nextCursor
+      if (request || !cursor) return request
+    }
+    return undefined
+  }
   const request =
     changes.branch && changes.branch !== repository.defaultBranch
       ? ((await list('open')) ?? (await list('merged')))
@@ -471,6 +491,33 @@ export function mergeRemoteEvents(
   for (const event of later) if (!bySeq.has(event.seq)) bySeq.set(event.seq, event)
   if (bySeq.size === known) return earlier
   return [...bySeq.values()].toSorted((left, right) => Number(left.seq) - Number(right.seq))
+}
+
+/** Pages read to catch up with a conversation before it is shown from its newest page instead. */
+const CATCH_UP_PAGES = 5
+
+/**
+ * A conversation already shown, with what it said since. More than one page may have passed while
+ * the phone was locked, so pages are read back until they reach what is shown. When they do not,
+ * the newest ones replace it, with the cursor of the page before them.
+ */
+export async function catchUpRemoteEvents(
+  shown: readonly RuntimeEvent[],
+  read: (cursor?: string) => Promise<RuntimeEventHistoryPage>
+): Promise<Readonly<{ events: readonly RuntimeEvent[]; restarted?: { older?: string } }>> {
+  const newest = shown.at(-1)
+  let events: readonly RuntimeEvent[] = []
+  let older: string | undefined
+  for (let count = 0; count < CATCH_UP_PAGES; count += 1) {
+    const page = await read(older)
+    events = mergeRemoteEvents(page.items, events)
+    older = page.nextCursor
+    const oldest = events[0]
+    if (newest && (!oldest || Number(oldest.seq) <= Number(newest.seq) + 1))
+      return { events: mergeRemoteEvents(shown, events) }
+    if (!newest || !older) break
+  }
+  return { events, restarted: older ? { older } : {} }
 }
 
 /** One hunk as unified diff text, for the shared diff view. */

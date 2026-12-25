@@ -54,7 +54,7 @@ export function MachinesSection(props: MachinesSectionProps) {
         gitStatus={machines.gitStatus}
         onStartAdd={(draft) => void machines.startAdd(draft)}
         onAddAll={(drafts) => void machines.addAll(drafts)}
-        onDescribe={(ref, patch) => void machines.describe(ref, patch)}
+        onDescribe={(refs, patch) => void machines.describe(refs, patch)}
         onApproveHostKey={(draft, offer) => void machines.approveHostKey(draft, offer)}
         onInstall={(draft) => void machines.installAndAdd(draft)}
         onCancelAdd={machines.cancelAdd}

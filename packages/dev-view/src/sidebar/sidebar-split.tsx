@@ -67,6 +67,13 @@ function writeSidebarSplit(share: number | undefined): void {
 const sameSizes = (left: readonly number[], right: readonly number[]) =>
   left.length === right.length && left.every((size, index) => size === right[index])
 
+// The divider takes any press near it that starts inside the group, and an open row menu is inside:
+// drawn over the page, it stays under its row in the document. The group leaves a press that is
+// already handled alone, so the item under the pointer keeps its click.
+const keepMenuPress = (event: Event) => {
+  if ((event.target as Element | null)?.closest('[role="menu"]')) event.preventDefault()
+}
+
 /**
  * The Dev sidebar's two stacked sections: Projects on top, Files / Source control below. Projects
  * takes the height its rows need (with its padding below the last one) up to half the sidebar,
@@ -129,10 +136,12 @@ export function SidebarSplit(props: {
   // so the branch that renders the frame registers it.
   const observe = (element: HTMLDivElement): (() => void) => {
     element.addEventListener('pointerdown', choose)
+    element.addEventListener('pointerdown', keepMenuPress)
     element.addEventListener('keydown', choose)
     element.addEventListener('dblclick', reset)
     const unlisten = () => {
       element.removeEventListener('pointerdown', choose)
+      element.removeEventListener('pointerdown', keepMenuPress)
       element.removeEventListener('keydown', choose)
       element.removeEventListener('dblclick', reset)
     }

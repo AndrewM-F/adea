@@ -6,7 +6,7 @@
 // classified for the subscriber against CURRENT access state, so a replay or a
 // resumed cursor is filtered exactly like live delivery.
 
-import { and, eq, inArray, not, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import type { WorkspaceEventView } from './event-log'
@@ -16,9 +16,12 @@ import {
   userChannelVisibility,
 } from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
-import { resolveProjectAccessScope } from './project-access'
+import {
+  resolveProjectAccessScope,
+  taskAccessScope,
+  visibleLeadTaskCondition,
+} from './project-access'
 import { artifacts, channels, contentRefs, messages, tasks } from './schema'
-import { visibleLeadJobCondition } from './task-visibility'
 import { inReadSnapshot } from './transactions'
 
 type Database = AgentHqDatabase | AgentHqTransaction
@@ -84,7 +87,7 @@ function conversationReferences(event: WorkspaceEventView) {
  *
  * Cost: one or two indexed reads for the access scope. When the subscriber can
  * see every project, channel/message/content audiences still need checking.
- * Each page adds at most six batched lookups keyed by its referenced ids,
+ * Each page adds at most five batched lookups keyed by its referenced ids,
  * never one query per event. Participant checks use indexed EXISTS inside
  * those lookups; owner/admin project privileges do not bypass a private channel.
  */
@@ -98,6 +101,9 @@ export function classifyWorkspaceEventsForUser(
     classifyWorkspaceEventsForUserInSnapshot(snapshot, workspaceId, userId, events)
   )
 }
+
+const unlisted = (rows: readonly { id: string; listed: boolean }[]) =>
+  new Set(rows.flatMap((row) => (row.listed ? [] : [row.id])))
 
 async function classifyWorkspaceEventsForUserInSnapshot(
   database: Database,
@@ -144,6 +150,8 @@ async function classifyWorkspaceEventsForUserInSnapshot(
     userId,
     visibility: sql`${channels}.${sql.identifier('visibility')}`,
   })}, false)`
+  // A lead's task is listed to the people in its conversation, and so are its events.
+  const taskListed = visibleLeadTaskCondition(taskAccessScope(scope, workspaceId, historyAccess))
   const messageHistoryVisible = sql<boolean>`coalesce(
     ${channels.kind} <> 'group'
     or ${groupHistoryMessageAndThreadVisibleCondition({
@@ -156,100 +164,83 @@ async function classifyWorkspaceEventsForUserInSnapshot(
     false
   )`
 
-  const [channelRows, messageRows, taskRows, hiddenJobRows, artifactRows, contentRows] =
-    await Promise.all([
-      channelIds.size
-        ? database
-            .select({ id: channels.id, projectId: channels.projectId, canReadChannel })
-            .from(channels)
-            .where(
-              and(eq(channels.workspaceId, workspaceId), inArray(channels.id, [...channelIds]))
+  const [channelRows, messageRows, taskRows, artifactRows, contentRows] = await Promise.all([
+    channelIds.size
+      ? database
+          .select({ id: channels.id, projectId: channels.projectId, canReadChannel })
+          .from(channels)
+          .where(and(eq(channels.workspaceId, workspaceId), inArray(channels.id, [...channelIds])))
+      : [],
+    messageIds.size
+      ? database
+          .select({
+            id: messages.id,
+            projectId: channels.projectId,
+            replyToMessageId: messages.replyToMessageId,
+            threadRootMessageId: messages.threadRootMessageId,
+            canReadChannel,
+            historyVisible: messageHistoryVisible,
+          })
+          .from(messages)
+          .innerJoin(
+            channels,
+            and(eq(channels.id, messages.channelId), eq(channels.workspaceId, workspaceId))
+          )
+          .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, [...messageIds])))
+      : [],
+    taskIds.size
+      ? database
+          .select({ id: tasks.id, projectId: tasks.projectId, listed: taskListed })
+          .from(tasks)
+          .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, [...taskIds])))
+      : [],
+    artifactIds.size
+      ? database
+          .select({ id: artifacts.id, projectId: tasks.projectId, listed: taskListed })
+          .from(artifacts)
+          .leftJoin(tasks, eq(tasks.id, artifacts.taskId))
+          .where(
+            and(eq(artifacts.workspaceId, workspaceId), inArray(artifacts.id, [...artifactIds]))
+          )
+      : [],
+    contentRefIds.size
+      ? database
+          .select({
+            channelProjectId: channels.projectId,
+            contentRefMessageId: contentRefs.messageId,
+            id: contentRefs.id,
+            taskProjectId: tasks.projectId,
+            taskListed,
+            messageId: messages.id,
+            replyToMessageId: messages.replyToMessageId,
+            threadRootMessageId: messages.threadRootMessageId,
+            canReadChannel,
+            historyVisible: messageHistoryVisible,
+          })
+          .from(contentRefs)
+          .leftJoin(
+            tasks,
+            and(eq(tasks.id, contentRefs.taskId), eq(tasks.workspaceId, workspaceId))
+          )
+          .leftJoin(
+            messages,
+            and(eq(messages.id, contentRefs.messageId), eq(messages.workspaceId, workspaceId))
+          )
+          .leftJoin(
+            channels,
+            and(eq(channels.id, messages.channelId), eq(channels.workspaceId, workspaceId))
+          )
+          .where(
+            and(
+              eq(contentRefs.workspaceId, workspaceId),
+              inArray(contentRefs.id, [...contentRefIds])
             )
-        : [],
-      messageIds.size
-        ? database
-            .select({
-              id: messages.id,
-              projectId: channels.projectId,
-              replyToMessageId: messages.replyToMessageId,
-              threadRootMessageId: messages.threadRootMessageId,
-              canReadChannel,
-              historyVisible: messageHistoryVisible,
-            })
-            .from(messages)
-            .innerJoin(
-              channels,
-              and(eq(channels.id, messages.channelId), eq(channels.workspaceId, workspaceId))
-            )
-            .where(
-              and(eq(messages.workspaceId, workspaceId), inArray(messages.id, [...messageIds]))
-            )
-        : [],
-      hidden.size && taskIds.size
-        ? database
-            .select({ id: tasks.id, projectId: tasks.projectId })
-            .from(tasks)
-            .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, [...taskIds])))
-        : [],
-      taskIds.size
-        ? database
-            .select({ id: tasks.id })
-            .from(tasks)
-            .where(
-              and(
-                eq(tasks.workspaceId, workspaceId),
-                inArray(tasks.id, [...taskIds]),
-                not(visibleLeadJobCondition(database, scope, historyAccess))
-              )
-            )
-        : [],
-      hidden.size && artifactIds.size
-        ? database
-            .select({ id: artifacts.id, projectId: tasks.projectId })
-            .from(artifacts)
-            .leftJoin(tasks, eq(tasks.id, artifacts.taskId))
-            .where(
-              and(eq(artifacts.workspaceId, workspaceId), inArray(artifacts.id, [...artifactIds]))
-            )
-        : [],
-      contentRefIds.size
-        ? database
-            .select({
-              channelProjectId: channels.projectId,
-              contentRefMessageId: contentRefs.messageId,
-              id: contentRefs.id,
-              taskProjectId: tasks.projectId,
-              messageId: messages.id,
-              replyToMessageId: messages.replyToMessageId,
-              threadRootMessageId: messages.threadRootMessageId,
-              canReadChannel,
-              historyVisible: messageHistoryVisible,
-            })
-            .from(contentRefs)
-            .leftJoin(
-              tasks,
-              and(eq(tasks.id, contentRefs.taskId), eq(tasks.workspaceId, workspaceId))
-            )
-            .leftJoin(
-              messages,
-              and(eq(messages.id, contentRefs.messageId), eq(messages.workspaceId, workspaceId))
-            )
-            .leftJoin(
-              channels,
-              and(eq(channels.id, messages.channelId), eq(channels.workspaceId, workspaceId))
-            )
-            .where(
-              and(
-                eq(contentRefs.workspaceId, workspaceId),
-                inArray(contentRefs.id, [...contentRefIds])
-              )
-            )
-        : [],
-    ])
+          )
+      : [],
+  ])
   const channelProject = projectOf(channelRows)
   const messageProject = projectOf(messageRows)
   const taskProject = projectOf(taskRows)
-  const hiddenJobs = new Set(hiddenJobRows.map((row) => row.id))
   const artifactProject = projectOf(artifactRows)
   const contentProject = new Map(
     contentRows.map((row) => [row.id, [row.taskProjectId, row.channelProjectId]])
@@ -285,13 +276,16 @@ async function classifyWorkspaceEventsForUserInSnapshot(
   const readableContent = new Map(
     contentRows.map((row) => [
       row.id,
-      !row.contentRefMessageId ||
-        (Boolean(row.messageId) &&
-          row.canReadChannel &&
-          row.historyVisible &&
-          visibleMessageIds.has(row.messageId!)),
+      row.taskListed &&
+        (!row.contentRefMessageId ||
+          (Boolean(row.messageId) &&
+            row.canReadChannel &&
+            row.historyVisible &&
+            visibleMessageIds.has(row.messageId!))),
     ])
   )
+  const unlistedTasks = unlisted(taskRows)
+  const unlistedArtifacts = unlisted(artifactRows)
 
   return events.map((event, index): WorkspaceEventDelivery => {
     const { eventType, payload } = event
@@ -326,10 +320,6 @@ async function classifyWorkspaceEventsForUserInSnapshot(
         return { kind: 'audience_changed', workspaceSequence: event.workspaceSequence }
       return { kind: 'withheld', workspaceSequence: event.workspaceSequence }
     }
-    // A lead job's task follows the conversation that asked for it.
-    const jobTaskId = family(eventType) === 'task' ? stringField(payload, 'taskId') : null
-    if (jobTaskId && hiddenJobs.has(jobTaskId))
-      return { kind: 'withheld', workspaceSequence: event.workspaceSequence }
     if (eventType === 'project.reordered' && Array.isArray(payload.projectIds)) {
       return {
         event: {
@@ -344,15 +334,17 @@ async function classifyWorkspaceEventsForUserInSnapshot(
         kind: 'deliver',
       }
     }
+    const taskId = stringField(payload, 'taskId')
+    const artifactId =
+      family(eventType) === 'artifact' ? stringField(payload, 'artifactId') : undefined
+    if ((taskId && unlistedTasks.has(taskId)) || (artifactId && unlistedArtifacts.has(artifactId)))
+      return { kind: 'withheld', workspaceSequence: event.workspaceSequence }
     const touched: (string | null | undefined)[] = [stringField(payload, 'projectId')]
     if (event.aggregateType === 'project') touched.push(event.aggregateId)
     for (const id of references.channelIds) touched.push(channelProject.get(id))
     for (const id of references.messageIds) touched.push(messageProject.get(id))
-    const taskId = stringField(payload, 'taskId')
     if (taskId) touched.push(taskProject.get(taskId))
-    const artifactId = stringField(payload, 'artifactId')
-    if (artifactId && family(eventType) === 'artifact')
-      touched.push(artifactProject.get(artifactId))
+    if (artifactId) touched.push(artifactProject.get(artifactId))
     for (const id of references.contentRefIds) touched.push(...(contentProject.get(id) ?? []))
 
     if (!touched.some((projectId) => projectId && hidden.has(projectId)))

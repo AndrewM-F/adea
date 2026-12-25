@@ -73,6 +73,7 @@ export class SandboxGuestError extends Error {
 const SEPARATOR = '\u001eADEA\u001e'
 const LIST_MAX = 500
 const SEARCH_MAX = 2_000
+const SEARCH_LINE_MAX_BYTES = 8_192
 const FIND_MAX = 200
 const DIFF_MAX = 10_000
 const HISTORY_MAX = 500
@@ -246,13 +247,18 @@ function parseGrepMatches(stdout: string, worktreeId: string, query: string): Se
   for (const line of stdout.split('\n')) {
     const [path, lineNumber, column, ...text] = line.split('\0')
     if (!path || !lineNumber || !column) continue
-    const start = Math.max(0, Number(column) - 1)
+    const preview = text.join('\0')
+    // Git counts the column in bytes; the preview is marked by character.
+    const bytes = Buffer.from(preview)
+    const before = Math.max(0, Number(column) - 1)
+    // Past the cut there is nothing to count characters in.
+    const start = before > bytes.length ? before : bytes.subarray(0, before).toString().length
     matches.push({
       path: workspacePath(worktreeId, path),
       identity: { ...SANDBOX_GUEST_ROOT_IDENTITY },
       line: Number(lineNumber),
-      column: Number(column),
-      preview: text.join('\0').slice(0, 1_000),
+      column: start + 1,
+      preview: preview.slice(0, 1_000),
       ranges: [{ start, end: start + query.length }],
     })
   }
@@ -337,13 +343,15 @@ export async function answerGuestRead(
       const limit = Math.min(request.limit ?? SEARCH_MAX, SEARCH_MAX)
       const start = offsetOf(request.cursor)
       // Tracked and untracked files git does not ignore, as the Files search reads a worktree.
+      // Each line is cut: one hit in a minified bundle would bring the whole bundle.
       const result = await run(
-        'cd "$1" && git -c core.quotepath=off grep -n -z --column -I -i --fixed-strings --untracked -e "$2" -- . | head -n "$3"',
+        `cd "$1" && git -c core.quotepath=off grep --no-color -n -z --column -I -i --fixed-strings --untracked -e "$2" -- . | head -n "$3" | LC_ALL=C cut -b "1-${SEARCH_LINE_MAX_BYTES}"`,
         [query, String(start + limit + 1)],
         60_000
       )
-      // `git grep` exits 1 when nothing matched.
-      const stdout = result.exitCode === 1 && !result.stderr.trim() ? '' : checked(result, 'search')
+      // The pipe ends well whatever `git grep` did: no hits and an error is not "nothing found".
+      const failed = !result.stdout && /^(?:fatal|error): /m.test(result.stderr)
+      const stdout = checked(failed ? { ...result, exitCode: 1 } : result, 'search')
       return page(parseGrepMatches(stdout, worktreeId, query), start, limit, observedAt)
     }
     case 'dev.files.find': {
@@ -368,18 +376,23 @@ export async function answerGuestRead(
         await run(
           [
             'cd "$1"',
-            'git -c core.quotepath=off status --porcelain=v1 -z --branch --untracked-files=all',
+            // No index refresh: its lock would fail a commit the session's agent makes meanwhile.
+            'GIT_OPTIONAL_LOCKS=0 git -c core.quotepath=off status --porcelain=v1 -z --branch --untracked-files=all',
             `printf '${SEPARATOR}'`,
             'git rev-parse --verify -q HEAD || true',
             `printf '${SEPARATOR}'`,
-            'git -c core.quotepath=off ls-files --stage -z',
+            // Digested there, as a change of the index checks it: the list of a large checkout is
+            // megabytes, and a name that is not UTF-8 would not survive the way here.
+            'git -c core.quotepath=off ls-files --stage -z | sha256sum',
           ].join(' && '),
           [],
           60_000
         ),
         'reading git status'
       )
-      const [porcelain = '', head = '', stage = ''] = stdout.split(SEPARATOR)
+      const [porcelain = '', head = '', index = ''] = stdout.split(SEPARATOR)
+      const indexSha = /^[0-9a-f]{64}/.exec(index)?.[0]
+      if (!indexSha) throw new SandboxGuestError('unavailable', 'The guest index is not readable.')
       const { branchLine, records } = parsePorcelainZ(porcelain)
       const branch = parseBranchLine(branchLine)
       const headSha = head.trim()
@@ -389,7 +402,7 @@ export async function answerGuestRead(
         worktreeId,
         ...(branch.headRef !== undefined ? { headRef: branch.headRef } : {}),
         ...(/^[0-9a-f]{40,64}$/.test(headSha) ? { headSha } : {}),
-        indexSha: createHash('sha256').update(stage).digest('hex'),
+        indexSha,
         entries: records.slice(start, start + limit).map((record) => ({
           path: workspacePath(worktreeId, record.path),
           staged: record.x === ' ' ? '.' : record.x,
@@ -403,13 +416,18 @@ export async function answerGuestRead(
     case 'dev.git.diff': {
       const mode = request.mode ?? 'worktree'
       const target = request.path !== undefined ? guestRelativePath(request.path) : ''
+      // `--ours`: a conflicted file against this branch's version, as on this computer. Git's own
+      // combined diff of it has no two-sided hunks to read.
+      const side = mode === 'staged' ? '--cached ' : '--ours '
       const common = '--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --unified=3'
-      // The path, when there is one, is its own argument (`$2`), never shell text.
+      // The path, when there is one, is its own argument (`$2`), never shell text, and one file:
+      // `[slug]` is a folder's name, not a pattern.
       const paths = target ? '"$2"' : ''
+      // `git diff` rewrites the index for a file that was only touched, optional locks or not.
       const script =
         mode === 'commit'
-          ? `cd "$1" && git -c core.quotepath=off diff-tree -p --root ${common} "$3" -- ${paths}`
-          : `cd "$1" && git -c core.quotepath=off diff ${mode === 'staged' ? '--cached ' : ''}${common} -- ${paths}`
+          ? `cd "$1" && GIT_LITERAL_PATHSPECS=1 git -c core.quotepath=off diff-tree -p --root ${common} "$3" -- ${paths}`
+          : `cd "$1" && GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 git -c diff.autoRefreshIndex=false -c core.quotepath=off diff ${side}${common} -- ${paths}`
       const ref = mode === 'commit' ? guestRef(request.ref ?? '') : ''
       const stdout = checked(await run(script, [target, ref], 60_000), 'reading the diff')
       const hunks: DiffHunk[] = parseUnifiedDiff(stdout).map((hunk) => ({
@@ -438,7 +456,8 @@ export async function answerGuestRead(
       )
       // A guest branch with no commits yet has no history to show.
       const stdout =
-        result.exitCode !== 0 && /does not have any commits|unknown revision/i.test(result.stderr)
+        result.exitCode !== 0 &&
+        /does not have any commits|unknown revision|bad revision 'HEAD'/i.test(result.stderr)
           ? ''
           : checked(result, 'reading history')
       const records = stdout.split('\u001e').filter((record) => record.trim().length > 0)

@@ -138,8 +138,22 @@ describe('workspace preferences boundary', () => {
       worktreeFolder: '',
     })
     // Custom with no folder, or a relative one, falls back to the project default.
+    // A Windows network folder.
+    const share = { worktreeLocation: 'custom', worktreeFolder: '\\\\nas\\dev\\trees' }
+    expect(normalizeWorkspacePreferences(share)).toMatchObject(share)
     expect(
       normalizeWorkspacePreferences({ worktreeLocation: 'custom', worktreeFolder: 'trees' })
+    ).toMatchObject({ worktreeLocation: 'project', worktreeFolder: '' })
+  })
+
+  // The runtime approves a folder on a Windows share; dropping it here put worktrees in the project.
+  test('a worktree folder on a Windows drive or share is kept', () => {
+    for (const worktreeFolder of ['D:\\Trees', '\\\\server\\share\\Trees'])
+      expect(
+        normalizeWorkspacePreferences({ worktreeLocation: 'custom', worktreeFolder })
+      ).toMatchObject({ worktreeLocation: 'custom', worktreeFolder })
+    expect(
+      normalizeWorkspacePreferences({ worktreeLocation: 'custom', worktreeFolder: '\\Trees' })
     ).toMatchObject({ worktreeLocation: 'project', worktreeFolder: '' })
   })
 })

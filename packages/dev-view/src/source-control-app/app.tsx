@@ -66,6 +66,7 @@ import { ProjectInbox, ShortcutInbox } from './components/inbox'
 import { PullRequestDetail } from './components/pr-detail'
 import { SourceControlSidebar } from './components/sidebar'
 import { plural, prRef, relativeTime, shortSha } from './model/format'
+import { searchNeedle, searchable } from './model/inbox'
 import { mergeMethodLabel, preferredMethod } from './model/merge-dock'
 import { createAppStorage, type KeyValueStorage } from './model/persistence'
 import { tildePath } from './model/local-clones'
@@ -155,8 +156,8 @@ function contextTerms(state: SourceControlState): ChangeTerms {
 function TopBarSearch(props: { state: SourceControlState; actions: AppActions }): JSX.Element {
   const [query, setQuery] = createSignal('')
   const matches = createMemo(() => {
-    const needle = query().trim().toLowerCase().replace(/^[#!]/, '')
-    if (needle.length < 2) return []
+    const needle = searchNeedle(query())
+    if (!searchable(query())) return []
     return props.state
       .everyOpen()
       .filter(
@@ -199,7 +200,7 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
                 step(1)
               }
               if (event.key === 'Escape') setQuery('')
-              if (event.key === 'Enter' && matches()[0]) {
+              if (event.key === 'Enter' && !event.isComposing && matches()[0]) {
                 props.actions.openPullRequest(matches()[0]!.pr)
                 setQuery('')
               }
@@ -828,6 +829,9 @@ function ConnectedApp(
             {...(target().headRef ? { headRef: target().headRef! } : {})}
             {...(state.preferences().mergeMethod
               ? { mergeMethod: state.preferences().mergeMethod! }
+              : {})}
+            {...(state.pulls().get(target().repoId)?.items[0]
+              ? { mergeMethods: state.pulls().get(target().repoId)!.items[0]!.mergeMethods }
               : {})}
             {...(state.viewer(state.repoProvider(target().repoId))
               ? { viewer: state.viewer(state.repoProvider(target().repoId))! }

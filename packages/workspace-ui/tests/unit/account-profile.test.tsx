@@ -310,4 +310,27 @@ describe('ProfileSettings', () => {
     expect(profile.name).toBe('octy')
     expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
   })
+
+  test('a username that could not be saved stays in the field to try again', async () => {
+    clearRecordedToasts()
+    const options = { fail: false }
+    const { client } = account({}, options)
+    await bindAccountProfile({ principalId: 'user-1', client })
+    options.fail = true
+    const host = mount()
+    const input = host.querySelector('input[aria-label="Username"]') as HTMLInputElement
+    input.value = 'octy'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    flush()
+    input.dispatchEvent(new Event('blur'))
+    await settle()
+    flush()
+    expect(recordedToasts.map((entry) => entry.title)).toContain('Couldn’t save your username')
+    expect(input.value).toBe('octy')
+    options.fail = false
+    input.dispatchEvent(new Event('blur'))
+    await settle()
+    flush()
+    expect(accountProfileName()).toBe('octy')
+  })
 })

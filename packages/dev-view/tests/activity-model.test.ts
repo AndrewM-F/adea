@@ -59,6 +59,20 @@ describe('activity rows', () => {
     expect(unstarted.elapsedMs).toBeUndefined()
   })
 
+  test('a run that ended keeps the time it took', () => {
+    const [row] = activityRows(
+      [
+        run({
+          state: 'completed',
+          startedAt: '2026-09-19T10:00:00Z',
+          finishedAt: '2026-09-19T10:05:00Z',
+        }),
+      ],
+      NOW
+    )
+    expect(row?.elapsedMs).toBe(5 * 60_000)
+  })
+
   test('formatElapsed renders bounded human units and unknown', () => {
     expect(formatElapsed(Number.NaN)).toBe('unknown')
     expect(formatElapsed(45_000)).toBe('45s')

@@ -377,6 +377,11 @@ describe('GitLab registration and remotes', () => {
     expect(displayTitle('Draft: Ship it')).toBe('Ship it')
     expect(displayTitle('[Draft] Ship it')).toBe('Ship it')
     expect(displayTitle('Drafting rules')).toBe('Drafting rules')
+    // Regression: GitLab only knows [Draft], (Draft) and Draft:, so this is a title about a draft;
+    // and it reads repeated prefixes as one, so leaving one keeps the merge request a draft.
+    expect(displayTitle('Draft release notes')).toBe('Draft release notes')
+    expect(displayTitle('Draft - new layout')).toBe('Draft - new layout')
+    expect(displayTitle('Draft: [Draft] Ship it')).toBe('Ship it')
     expect(pipelineState('SUCCESS')).toBe('success')
     expect(pipelineState('CANCELED')).toBe('failure')
     expect(pipelineState('MANUAL')).toBe('pending')
@@ -686,6 +691,8 @@ describe('merge request read models', () => {
                         job(2, 'FAILED', { failureMessage: 'script failure' }),
                         job(3, 'FAILED', { allowFailure: true }),
                         job(4, 'RUNNING'),
+                        job(5, 'CANCELED'),
+                        job(6, 'CANCELED', { allowFailure: true }),
                       ],
                     },
                   },
@@ -704,10 +711,229 @@ describe('merge request read models', () => {
       ['2', 'test / job-2', 'completed', 'failure'],
       ['3', 'test / job-3', 'completed', 'neutral'],
       ['4', 'test / job-4', 'in_progress', undefined],
+      ['5', 'test / job-5', 'completed', 'cancelled'],
+      // Regression: a canceled job that may fail read as a failure in a pipeline GitLab passed.
+      ['6', 'test / job-6', 'completed', 'neutral'],
     ])
     expect(page.items[1]!.title).toBe('script failure')
     // The head SHA never falls through to another pipeline for the commit.
     expect(calls.some((call) => queryOf(call).includes('pipelines(sha'))).toBe(false)
+  })
+
+  test('checks and rollups leave out superseded attempts and follow every page of jobs', async () => {
+    // Regression: GitLab lists every attempt unless asked not to, so a job that failed and then
+    // passed on a retry still counted as failing and blocked the merge.
+    const job = (id: number) => ({
+      id: `gid://gitlab/Ci::Build/${id}`,
+      name: `job-${id}`,
+      status: id === 101 ? 'FAILED' : 'SUCCESS',
+      allowFailure: false,
+      stage: { name: 'test' },
+    })
+    const { run, calls } = harness(
+      baseResponder((path, call) => {
+        if (path !== 'graphql' || !queryOf(call).includes('mergeRequest(iid: $iid) { diffHeadSha'))
+          return undefined
+        const after = (bodyOf(call).variables as { after?: string | null }).after
+        return json({
+          data: {
+            project: {
+              mergeRequest: {
+                diffHeadSha: HEAD,
+                headPipeline: {
+                  jobs: after
+                    ? { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [job(101)] }
+                    : {
+                        pageInfo: { hasNextPage: true, endCursor: 'page2' },
+                        nodes: Array.from({ length: 100 }, (_, index) => job(index + 1)),
+                      },
+                },
+              },
+            },
+          },
+        })
+      })
+    )
+    const names: unknown[] = []
+    let cursor: string | undefined
+    do {
+      const page = valueOf<{ items: { id: string }[]; nextCursor?: string }>(
+        await run('dev.gitlab.checks', {
+          pullRequestId: MR_ID,
+          sha: HEAD,
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        })
+      )
+      names.push(...page.items.map((item) => item.id))
+      cursor = page.nextCursor
+    } while (cursor && names.length < 300)
+    expect(names).toEqual(Array.from({ length: 101 }, (_, index) => String(index + 1)))
+    valueOf(await run('dev.gitlab.pullRequestSummary', { pullRequestId: MR_ID }))
+    const jobQueries = calls.map(queryOf).filter((query) => query.includes('jobs('))
+    expect(jobQueries.length).toBeGreaterThan(1)
+    for (const query of jobQueries) expect(query).toContain('jobs(retried: false')
+  })
+
+  test('only a status GitLab is still working out reads as unknown', async () => {
+    // Regression: a merge request waiting for an approval, or refused for a locked path or a missing
+    // Jira key, said "Checking mergeability" for good, and a merge was sent to be refused.
+    const read = async (detailedMergeStatus: string) => {
+      const { run } = harness((path, call) =>
+        path === 'graphql' && queryOf(call).includes('mergeRequest(iid')
+          ? json({
+              data: {
+                project: { mergeRequest: mrNode({ detailedMergeStatus, draft: false }) },
+              },
+            })
+          : baseResponder()(path, call)
+      )
+      const summary = valueOf<{ mergeable: string; mergeState: string }>(
+        await run('dev.gitlab.pullRequestSummary', { pullRequestId: MR_ID })
+      )
+      return [summary.mergeable, summary.mergeState]
+    }
+    for (const waiting of ['UNCHECKED', 'CHECKING', 'PREPARING', 'APPROVALS_SYNCING'])
+      expect(await read(waiting)).toEqual(['unknown', 'unknown'])
+    for (const refused of [
+      'NOT_APPROVED',
+      'CI_STILL_RUNNING',
+      'COMMITS_STATUS',
+      'EXTERNAL_STATUS_CHECKS',
+      'JIRA_ASSOCIATION',
+      'LOCKED_PATHS',
+      'SECURITY_POLICIES_VIOLATIONS',
+      'A_STATUS_ADDED_LATER',
+    ])
+      expect(await read(refused)).toEqual(['mergeable', 'blocked'])
+    expect(await read('MERGEABLE')).toEqual(['mergeable', 'clean'])
+  })
+
+  test('a long conversation pages to its newest comment', async () => {
+    // Regression: the first hundred items by age were kept and the rest dropped without a cursor,
+    // so on a busy merge request the latest comments, the viewer's own included, never showed.
+    const { run } = harness(
+      baseResponder((path, call) => {
+        if (path !== 'graphql') return undefined
+        if (queryOf(call).includes('discussions('))
+          return json({
+            data: {
+              project: {
+                mergeRequest: {
+                  discussions: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: Array.from({ length: 130 }, (_, index) => ({
+                      id: `gid://gitlab/Discussion/${index + 1}`,
+                      resolved: false,
+                      resolvable: false,
+                      notes: {
+                        nodes: [
+                          note(index + 1, `comment ${index + 1}`, {
+                            createdAt: new Date(Date.parse(NOW) + index * 60_000).toISOString(),
+                          }),
+                        ],
+                      },
+                    })),
+                  },
+                },
+              },
+            },
+          })
+        if (queryOf(call).includes('commits('))
+          return json({ data: { project: { mergeRequest: { commits: { nodes: [] } } } } })
+        return undefined
+      })
+    )
+    const bodies: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = valueOf<{ items: { body: string }[]; nextCursor?: string }>(
+        await run('dev.gitlab.timeline', {
+          pullRequestId: MR_ID,
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        })
+      )
+      expect(page.items.length).toBeLessThanOrEqual(100)
+      bodies.push(...page.items.map((item) => item.body))
+      cursor = page.nextCursor
+    } while (cursor && bodies.length < 300)
+    expect(bodies).toEqual(Array.from({ length: 130 }, (_, index) => `comment ${index + 1}`))
+  })
+
+  test('a thread GitLab left on an older version is outdated', async () => {
+    // Regression: every thread said it was current, so after a push that rewrote its lines a
+    // comment was drawn on whatever now has that line number.
+    const position = (headSha: string) => ({
+      newPath: 'src/a.ts',
+      oldPath: 'src/a.ts',
+      newLine: 4,
+      oldLine: null,
+      diffRefs: { headSha },
+    })
+    const thread = (id: number, headSha: string) => ({
+      id: `gid://gitlab/Discussion/abcdef012345678${id}`,
+      resolved: false,
+      resolvable: true,
+      notes: { nodes: [note(id, 'Why?', { position: position(headSha) })] },
+    })
+    const { run } = harness(
+      baseResponder((path, call) => {
+        if (path === 'graphql' && queryOf(call).includes('discussions('))
+          return json({
+            data: {
+              project: {
+                mergeRequest: {
+                  diffHeadSha: HEAD,
+                  discussions: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [thread(1, HEAD), thread(2, MOVED)],
+                  },
+                },
+              },
+            },
+          })
+        if (path === 'graphql' && queryOf(call).includes('commits('))
+          return json({ data: { project: { mergeRequest: { commits: { nodes: [] } } } } })
+        if (path.includes('/discussions/abcdef0123456782'))
+          return json({
+            id: 'abcdef0123456782',
+            notes: [
+              {
+                id: 2,
+                body: 'Why?',
+                system: false,
+                created_at: NOW,
+                resolvable: true,
+                resolved: false,
+                author: { username: 'mika' },
+                position: {
+                  new_path: 'src/a.ts',
+                  old_path: 'src/a.ts',
+                  new_line: 4,
+                  old_line: null,
+                  head_sha: MOVED,
+                },
+              },
+            ],
+          })
+        return undefined
+      })
+    )
+    const page = valueOf<{ items: { outdated: boolean }[] }>(
+      await run('dev.gitlab.timeline', { pullRequestId: MR_ID })
+    )
+    expect(page.items.map((item) => item.outdated)).toEqual([false, true])
+    // The same thread, read back after a write on it.
+    expect(
+      valueOf<{ outdated: boolean }>(
+        await run('dev.gitlab.threadResolve', {
+          pullRequestId: MR_ID,
+          threadId: 'abcdef0123456782',
+          resolved: false,
+        })
+      ).outdated
+    ).toBe(true)
   })
 
   test('job logs drop section markers and terminal escapes', async () => {
@@ -847,6 +1073,129 @@ describe('merge request writes', () => {
       new_line: 4,
       new_path: 'src/a.ts',
     })
+  })
+
+  test('review comments name both lines of an unchanged row and both paths of a rename', async () => {
+    // Regression: GitLab refuses a comment on an unchanged line unless it gets the old and the new
+    // line, so commenting on any context row of a merge request failed the review.
+    const { run, calls } = harness(
+      baseResponder((path, call) => {
+        if (path.startsWith(`${ENCODED}/merge_requests/7/diffs?`))
+          return json([
+            { new_path: 'src/z.ts', old_path: 'src/z.ts', diff: '@@ -1 +1 @@\n-a\n+b\n' },
+            {
+              new_path: 'src/new.ts',
+              old_path: 'src/old.ts',
+              renamed_file: true,
+              diff: '@@ -10,3 +12,3 @@\n keep\n-gone\n+came\n tail\n',
+            },
+          ])
+        return methodOf(call) === 'POST' ? json({}) : undefined
+      })
+    )
+    const comment = (line: number, side: string) => ({
+      path: 'src/new.ts',
+      line,
+      side,
+      body: `${side} ${line}`,
+    })
+    valueOf(
+      await run('dev.gitlab.submitReview', {
+        pullRequestId: MR_ID,
+        verdict: 'comment',
+        body: '',
+        expectedHeadSha: HEAD,
+        comments: [
+          comment(14, 'right'),
+          comment(13, 'right'),
+          comment(11, 'left'),
+          { path: 'src/gone.ts', line: 3, side: 'right', body: 'not in the diff' },
+        ],
+      })
+    )
+    const positions = calls
+      .filter((call) => call.args[1]?.endsWith('/discussions'))
+      .map((call) => bodyOf(call).position as Record<string, unknown>)
+      .map(({ old_path, new_path, old_line, new_line }) => [old_path, new_path, old_line, new_line])
+    expect(positions).toEqual([
+      ['src/old.ts', 'src/new.ts', 12, 14],
+      ['src/old.ts', 'src/new.ts', undefined, 13],
+      ['src/old.ts', 'src/new.ts', 11, undefined],
+      ['src/gone.ts', 'src/gone.ts', undefined, 3],
+    ])
+  })
+
+  test('retrying a review that stopped halfway posts only what is missing', async () => {
+    // Regression: comments, summary and approval are separate GitLab calls, and a failure keeps the
+    // draft, so every retry posted the comments that had already landed again.
+    let approvals: Response = { exitCode: 1, stderr: 'glab: 502 Bad Gateway (HTTP 502)' }
+    let second: Response = { exitCode: 1, stderr: 'glab: 502 Bad Gateway (HTTP 502)' }
+    const landed: string[] = []
+    const { run } = harness(
+      baseResponder((path, call) => {
+        if (methodOf(call) !== 'POST' || path === 'graphql') return undefined
+        const body = String(bodyOf(call).body ?? 'approval')
+        const response = path.endsWith('/approve') ? approvals : body === 'two' ? second : json({})
+        if (!response.exitCode) landed.push(body)
+        return response
+      })
+    )
+    const submit = async () =>
+      errorCode(
+        await run('dev.gitlab.submitReview', {
+          pullRequestId: MR_ID,
+          verdict: 'approve',
+          body: 'Ship it',
+          expectedHeadSha: HEAD,
+          // The same words on the same line twice are two comments.
+          comments: ['one', 'one', 'two'].map((body) => ({
+            path: 'src/a.ts',
+            line: 4,
+            side: 'right',
+            body,
+          })),
+        })
+      )
+    expect(await submit()).toBe('remote_unavailable')
+    expect(landed).toEqual(['one', 'one'])
+    second = json({})
+    expect(await submit()).toBe('remote_unavailable')
+    approvals = json({})
+    expect(await submit()).toBeUndefined()
+    expect(landed).toEqual(['one', 'one', 'two', 'Ship it', 'approval'])
+    // A finished review is forgotten: the same words again are a new review.
+    expect(await submit()).toBeUndefined()
+    expect(landed).toHaveLength(10)
+  })
+
+  test('a review written later is posted even when it repeats one that stopped halfway', async () => {
+    // Regression: what a failed review had posted was remembered until some review completed, so
+    // the same words on the merge request days later were reported as sent and never posted.
+    let at = Date.parse(NOW)
+    const landed: string[] = []
+    const { run } = harness(
+      baseResponder((path, call) => {
+        if (methodOf(call) !== 'POST' || path === 'graphql') return undefined
+        if (path.endsWith('/approve')) return { exitCode: 1, stderr: 'glab: Forbidden (HTTP 403)' }
+        landed.push(String(bodyOf(call).body))
+        return json({})
+      }),
+      { now: () => at }
+    )
+    const submit = async (verdict: string) =>
+      errorCode(
+        await run('dev.gitlab.submitReview', {
+          pullRequestId: MR_ID,
+          verdict,
+          body: 'Looks good',
+          expectedHeadSha: HEAD,
+          comments: [],
+        })
+      )
+    expect(await submit('approve')).toBe('unauthorized')
+    at += 24 * 60 * 60_000
+    expect(await submit('comment')).toBeUndefined()
+    expect(landed).toEqual(['Looks good', 'Looks good'])
   })
 
   test('metadata updates resolve usernames and refuse team reviewers', async () => {
@@ -1011,6 +1360,94 @@ describe('merge request writes', () => {
     expect(bodyOf(put)).toEqual({ title: 'Add widget support' })
   })
 
+  test('a canceled job that may fail does not count as failing', async () => {
+    // Regression: the merge box said the pipeline was failing on one GitLab had passed.
+    const { run } = harness((path, call) => {
+      if (path === 'graphql' && queryOf(call).includes('mergeRequest(iid'))
+        return json({
+          data: {
+            project: {
+              mergeRequest: mrNode({
+                headPipeline: {
+                  status: 'SUCCESS',
+                  jobs: {
+                    nodes: [
+                      { status: 'SUCCESS', allowFailure: false },
+                      { status: 'CANCELED', allowFailure: true },
+                    ],
+                  },
+                },
+              }),
+            },
+          },
+        })
+      return baseResponder()(path, call)
+    })
+    const summary = valueOf<{ checks: unknown }>(
+      await run('dev.gitlab.pullRequestSummary', { pullRequestId: MR_ID })
+    )
+    expect(summary.checks).toMatchObject({ state: 'success', passing: 2, failing: 0 })
+  })
+
+  test('a merge that landed is reported even when the read after it fails', async () => {
+    let landed = false
+    const { run } = harness((path, call) => {
+      if (path === `${ENCODED}/merge_requests/7/merge`) {
+        landed = true
+        return json({})
+      }
+      if (landed && path === `${ENCODED}/merge_requests/7`)
+        return { stderr: 'HTTP 502: Bad Gateway', exitCode: 1 }
+      if (path === 'graphql' && queryOf(call).includes('mergeRequest(iid'))
+        return json({
+          data: {
+            project: {
+              mergeRequest: mrNode({
+                draft: false,
+                title: 'Add widget support',
+                detailedMergeStatus: 'MERGEABLE',
+                headPipeline: null,
+              }),
+            },
+          },
+        })
+      return baseResponder()(path, call)
+    })
+    const plan = valueOf<{ id: string; digest: string }>(
+      await run('dev.gitlab.mergePlan', {
+        pullRequestId: MR_ID,
+        method: 'merge',
+        expectedHeadSha: HEAD,
+        deleteBranch: false,
+      })
+    )
+    const merged = valueOf<{ state: string }>(
+      await run('dev.gitlab.mergeCommit', { planId: plan.id, planDigest: plan.digest })
+    )
+    expect(merged.state).toBe('merged')
+  })
+
+  test('a review whose author cannot be read posts nothing', async () => {
+    // Regression: the account was read last, so its failure reported a posted review as failed
+    // and trying again posted every comment twice.
+    const { run, calls } = harness((path, call) => {
+      if (path === 'user') return { stderr: 'HTTP 502: Bad Gateway', exitCode: 1 }
+      if (methodOf(call) === 'POST' && path !== 'graphql') return json({ id: 1 })
+      return baseResponder()(path, call)
+    })
+    const reply = await run('dev.gitlab.submitReview', {
+      pullRequestId: MR_ID,
+      expectedHeadSha: HEAD,
+      verdict: 'comment',
+      body: 'Looks fine',
+      comments: [],
+    })
+    expect(reply.ok).toBe(false)
+    expect(calls.filter((call) => methodOf(call) === 'POST' && call.args[1] !== 'graphql')).toEqual(
+      []
+    )
+  })
+
   test('new merge requests open as drafts and reconcile an existing one', async () => {
     let existing: unknown[] = []
     const { run, calls } = harness(
@@ -1038,6 +1475,19 @@ describe('merge request writes', () => {
     const again = valueOf<{ reconciled?: boolean }>(await run('dev.gitlab.createPullRequest', body))
     expect(again.reconciled).toBe(true)
     expect(calls.filter((call) => methodOf(call) === 'POST')).toHaveLength(1)
+    // Regression: a fork's merge request from a branch of the same name was handed back as this
+    // one, and nothing was created.
+    existing = [mrRest({ iid: 12, source_project_id: 99 })]
+    const beside = valueOf<{ reconciled?: boolean; id: string }>(
+      await run('dev.gitlab.createPullRequest', body)
+    )
+    expect(beside).toMatchObject({ reconciled: false, id: MR_ID })
+    // Regression: a branch name git allows was refused as "not a simple branch name".
+    existing = []
+    valueOf(await run('dev.gitlab.createPullRequest', { ...body, headRef: 'fix/#123-añadir' }))
+    expect(bodyOf(calls.findLast((call) => methodOf(call) === 'POST')!).source_branch).toBe(
+      'fix/#123-añadir'
+    )
   })
 
   test('re-runs retry only pipelines of this merge request branch', async () => {
@@ -1046,6 +1496,12 @@ describe('merge request writes', () => {
         if (path === `${ENCODED}/jobs/5`)
           return json({ ref: 'agent/juno/widgets', pipeline: { id: 900 } })
         if (path === `${ENCODED}/jobs/6`) return json({ ref: 'main', pipeline: { id: 901 } })
+        // Regression: a merge request pipeline's jobs carry the merge request's ref, not its
+        // branch, so every project that runs those pipelines refused its own re-run.
+        if (path === `${ENCODED}/jobs/7`)
+          return json({ ref: 'refs/merge-requests/7/head', pipeline: { id: 900 } })
+        if (path === `${ENCODED}/jobs/8`)
+          return json({ ref: 'refs/merge-requests/70/head', pipeline: { id: 901 } })
         if (path === `${ENCODED}/pipelines/900/retry` && methodOf(call) === 'POST')
           return json({ id: 900 })
         return undefined
@@ -1056,9 +1512,11 @@ describe('merge request writes', () => {
     ).toMatchObject({
       runId: '900',
     })
-    expect(
-      errorCode(await run('dev.gitlab.rerunFailedJobs', { pullRequestId: MR_ID, checkId: '6' }))
-    ).toBe('identity_mismatch')
+    valueOf(await run('dev.gitlab.rerunFailedJobs', { pullRequestId: MR_ID, checkId: '7' }))
+    for (const checkId of ['6', '8'])
+      expect(
+        errorCode(await run('dev.gitlab.rerunFailedJobs', { pullRequestId: MR_ID, checkId }))
+      ).toBe('identity_mismatch')
     expect(calls.some((call) => call.args[1] === `${ENCODED}/pipelines/901/retry`)).toBe(false)
   })
 
@@ -1111,6 +1569,7 @@ describe('merge request writes', () => {
 describe('rate-limit resilience, caching and pacing', () => {
   test('caches repository branch/pipeline and pullRequestSummaries and invalidates on writes', async () => {
     let clock = 1_000_000
+    let existing: unknown[] = []
     const { run, calls } = harness(
       baseResponder((path, call) => {
         if (path === `${ENCODED}/repository/branches/main`) return json({ commit: { id: HEAD } })
@@ -1127,7 +1586,7 @@ describe('rate-limit resilience, caching and pacing', () => {
               },
             },
           })
-        if (path.startsWith(`${ENCODED}/merge_requests?state=opened`)) return json([])
+        if (path.startsWith(`${ENCODED}/merge_requests?state=opened`)) return json(existing)
         if (path === `${ENCODED}/merge_requests` && methodOf(call) === 'POST') return json(mrRest())
         return undefined
       }),
@@ -1172,6 +1631,23 @@ describe('rate-limit resilience, caching and pacing', () => {
     clock += 31_000
     valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
     expect(calls.length).toBeGreaterThan(afterCreateCount + 1)
+
+    // Regression: one that turned out to exist (opened elsewhere) opened, and the list went on
+    // without it until its cached copy ran out.
+    existing = [mrRest()]
+    valueOf(
+      await run('dev.gitlab.createPullRequest', {
+        repoId: REPO_ID,
+        headRef: 'agent/juno/widgets',
+        baseRef: 'main',
+        title: 'Add widget support',
+        body: 'Body',
+        draft: true,
+      })
+    )
+    const afterFoundCount = calls.length
+    valueOf(await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' }))
+    expect(calls.length).toBe(afterFoundCount + 1)
   })
 
   test('a long session of searches does not keep every reply', async () => {
@@ -1237,6 +1713,119 @@ describe('rate-limit resilience, caching and pacing', () => {
     expect(valueOf<{ items: unknown[] }>(a).items).toHaveLength(1)
     expect(valueOf<{ items: unknown[] }>(b).items).toHaveLength(1)
     expect(invocations).toBe(2)
+  })
+
+  test('a list read that began before a write is neither cached nor shared after it', async () => {
+    // Regression: a background sync's slow list landed after a comment or a merge and was served,
+    // from before the write, for the next two minutes.
+    let title = 'Before'
+    let hold: Promise<void> | undefined
+    const asked = Promise.withResolvers<void>()
+    const listing = () =>
+      json({
+        data: { project: { mergeRequests: { pageInfo: {}, nodes: [mrNode({ title })] } } },
+      })
+    const respond = baseResponder((path, call) => {
+      if (path.endsWith('/notes'))
+        return json({ id: 9, body: 'hi', created_at: NOW, author: { username: 'dana' } })
+      return path === 'graphql' && queryOf(call).includes('mergeRequests(') ? listing() : undefined
+    })
+    const { run } = harness(respond, {
+      cacheTtlMs: 'default',
+      runGlab: async (args, options) => {
+        const answer = respond(args[1] ?? '', {
+          args,
+          ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
+        })
+        if (options?.stdin?.includes('mergeRequests(')) {
+          asked.resolve()
+          await hold
+        }
+        return { stdout: answer?.stdout ?? '', stderr: '', exitCode: answer ? 0 : 1 }
+      },
+    })
+    const titles = async () =>
+      valueOf<{ items: { title: string }[] }>(
+        await run('dev.gitlab.pullRequestSummaries', { repoId: REPO_ID, state: 'open' })
+      ).items.map((item) => item.title)
+    let release = () => {}
+    hold = new Promise((resolve) => (release = resolve))
+    const slow = titles()
+    // The list answered from GitLab's side before the write; only its reply is slow.
+    await asked.promise
+    title = 'After'
+    valueOf(await run('dev.gitlab.comment', { pullRequestId: MR_ID, body: 'hi' }))
+    hold = undefined
+    expect(await titles()).toEqual(['After'])
+    release()
+    expect(await slow).toEqual(['Before'])
+    expect(await titles()).toEqual(['After'])
+  })
+
+  test('a write leaves a read of anything it did not change cached and shared', async () => {
+    // Regression: every write, and every project of a manual sync, dropped all reads in flight, so
+    // unrelated ones were asked for a second time.
+    const asked = Promise.withResolvers<void>()
+    const held = Promise.withResolvers<void>()
+    let listings = 0
+    const respond = baseResponder((path) =>
+      path.endsWith('/notes')
+        ? json({ id: 9, body: 'hi', created_at: NOW, author: { username: 'dana' } })
+        : path.includes('/repository/branches?')
+          ? json([{ name: 'main', commit: { id: HEAD }, protected: true }])
+          : undefined
+    )
+    const { run } = harness(respond, {
+      cacheTtlMs: 'default',
+      runGlab: async (args, options) => {
+        const answer = respond(args[1] ?? '', {
+          args,
+          ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
+        })
+        if (args[1]?.includes('/repository/branches?')) {
+          listings += 1
+          asked.resolve()
+          await held.promise
+        }
+        return { stdout: answer?.stdout ?? '', stderr: '', exitCode: answer ? 0 : 1 }
+      },
+    })
+    const branches = () => run('dev.gitlab.branches', { repoId: REPO_ID })
+    const first = branches()
+    await asked.promise
+    valueOf(await run('dev.gitlab.comment', { pullRequestId: MR_ID, body: 'hi' }))
+    const second = branches()
+    held.resolve()
+    valueOf(await first)
+    valueOf(await second)
+    valueOf(await branches())
+    expect(listings).toBe(1)
+  })
+
+  test('refresh reads one merge request past the cache', async () => {
+    // Regression: the flag was decoded and ignored, so refreshing a merge request answered from
+    // the half-minute cache.
+    let title = 'Before'
+    const { run } = harness(
+      baseResponder((path, call) =>
+        path === 'graphql' && queryOf(call).includes('mergeRequest(iid')
+          ? json({ data: { project: { mergeRequest: mrNode({ title }) } } })
+          : undefined
+      ),
+      { cacheTtlMs: 'default' }
+    )
+    const read = async (refresh?: boolean) =>
+      valueOf<{ title: string }>(
+        await run('dev.gitlab.pullRequestSummary', {
+          pullRequestId: MR_ID,
+          ...(refresh ? { refresh } : {}),
+        })
+      ).title
+    expect(await read()).toBe('Before')
+    title = 'After'
+    expect(await read()).toBe('Before')
+    expect(await read(true)).toBe('After')
+    expect(await read()).toBe('After')
   })
 
   test('bounds concurrent glab calls per host to avoid burst rate limits', async () => {
@@ -1380,5 +1969,92 @@ describe('rate-limit resilience, caching and pacing', () => {
     clock += 180_000
     valueOf(await run('dev.gitlab.account', {}))
     expect(calls.length).toBe(initialCalls + 3)
+  })
+
+  test("a refreshed account read sees a new sign-in at once and drops the old account's projects", async () => {
+    let login = 'dana'
+    const { run, calls } = harness(
+      baseResponder((path) => {
+        if (path === 'user')
+          return login
+            ? json({ username: login })
+            : { exitCode: 1, stderr: 'glab: 401 Unauthorized' }
+        if (path.startsWith('projects?membership=true')) return json([])
+        return undefined
+      }),
+      { cacheTtlMs: 'default', now: () => 10_000_000 }
+    )
+    const account = (body: { refresh?: boolean }) => run('dev.gitlab.account', body)
+    expect(valueOf<{ login: string }>(await account({})).login).toBe('dana')
+    valueOf(await run('dev.gitlab.repositories', { limit: 100 }))
+
+    login = 'robin'
+    // An ordinary read stays warm; the person's own check does not.
+    expect(valueOf<{ login: string }>(await account({})).login).toBe('dana')
+    expect(valueOf<{ login: string }>(await account({ refresh: true })).login).toBe('robin')
+    const before = calls.length
+    valueOf(await run('dev.gitlab.repositories', { limit: 100 }))
+    expect(calls.length).toBe(before + 1)
+
+    login = ''
+    expect(errorCode(await account({ refresh: true }))).toBe('unauthenticated')
+    expect(errorCode(await account({}))).toBe('unauthenticated')
+  })
+})
+
+describe('GitLab failures', () => {
+  test('an outage is an outage whatever number the merge request has', async () => {
+    // Regression: glab quotes the request URL, so with the network down !401 read as signed out,
+    // !404 as not found and !429 paused every GitLab read for the host.
+    for (const iid of [401, 403, 404, 422, 429]) {
+      const { run } = harness(() => ({
+        exitCode: 1,
+        stderr: `Get "https://gitlab.com/api/v4/${ENCODED}/merge_requests/${iid}": dial tcp: lookup gitlab.com: no such host`,
+      }))
+      expect(
+        errorCode(await run('dev.gitlab.pullRequest', { pullRequestId: `gl:${PROJECT}!${iid}` }))
+      ).toBe('remote_unavailable')
+    }
+  })
+
+  test('refusals keep their codes, and a silent or failing server is unavailable', async () => {
+    const code = async (response: Response) =>
+      errorCode(
+        await harness(() => response).run('dev.gitlab.pullRequest', { pullRequestId: MR_ID })
+      )
+    const failed = (stderr: string) => code({ exitCode: 1, stderr })
+    expect(await failed('glab: 401 Unauthorized (HTTP 401)')).toBe('unauthenticated')
+    expect(await failed('glab: 404 Project Not Found (HTTP 404)')).toBe('not_found')
+    expect(await failed('glab: 403 Forbidden (HTTP 403)')).toBe('unauthorized')
+    expect(await failed('glab: 409 Conflict (HTTP 409)')).toBe('invalid_state')
+    expect(await failed('glab: 502 Bad Gateway (HTTP 502)')).toBe('remote_unavailable')
+    // The bounded runner kills a glab that never answers; it exits on SIGTERM and says nothing.
+    expect(await code({ exitCode: 143 })).toBe('timeout')
+  })
+
+  test('labels page past the first hundred', async () => {
+    const { run } = harness((path, call) => {
+      if (path !== 'graphql' || !call.stdin?.includes('labels(')) return undefined
+      const second = JSON.parse(call.stdin).variables.after === 'page-2'
+      return json({
+        data: {
+          project: {
+            labels: {
+              pageInfo: { hasNextPage: !second, endCursor: 'page-2' },
+              nodes: [{ title: second ? 'zebra' : 'alpha', color: '#ff0000', description: null }],
+            },
+          },
+        },
+      })
+    })
+    type Page = { items: { name: string }[]; nextCursor?: string }
+    const first = valueOf<Page>(await run('dev.gitlab.labels', { repoId: REPO_ID }))
+    expect(first.items[0]!.name).toBe('alpha')
+    // Regression: the rest of the labels were cut off with no word about it.
+    const next = valueOf<Page>(
+      await run('dev.gitlab.labels', { repoId: REPO_ID, cursor: first.nextCursor })
+    )
+    expect(next.items[0]!.name).toBe('zebra')
+    expect(next.nextCursor).toBeUndefined()
   })
 })

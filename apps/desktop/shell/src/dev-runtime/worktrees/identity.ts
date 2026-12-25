@@ -25,6 +25,7 @@ import { isPathInside, pathApi, type PathPlatform, samePath } from '../../path-c
 
 import { mapWithConcurrency } from './concurrency'
 import { WorktreeError } from './errors'
+import { runGit } from './git-run'
 import { isProjectWorktreesBase } from './location'
 
 const { readFile, readdir, stat } = fsPromises
@@ -55,9 +56,13 @@ export function identityOfPath(absolutePath: string): FileIdentityValue {
 }
 
 /** Stable identity comparison: only the replacement-proof fields, never the
- *  mutable directory metadata (mtime/size change with content). */
+ *  mutable directory metadata (mtime/size change with content). A disk can get
+ *  another device number each time it is mounted, so the same inode with the
+ *  same creation time is the same file under another device number too. */
 export function sameIdentity(a: FileIdentityValue, b: FileIdentityValue): boolean {
-  return a.device === b.device && a.inode === b.inode
+  if (a.inode !== b.inode) return false
+  if (a.device === b.device) return true
+  return Boolean(a.birthtimeNs) && a.birthtimeNs !== '0' && a.birthtimeNs === b.birthtimeNs
 }
 
 /** Strict content-freshness comparison for regular files: an in-place rewrite
@@ -395,5 +400,48 @@ export async function readRepoWorktreeAdminFingerprint(repoPath: string): Promis
     )
   } catch {
     return null
+  }
+}
+
+/** Whether the checkout's HEAD file names another branch or commit than the one recorded. Two small
+ *  reads and no subprocess, so a list can ask each time; what it cannot read counts as unmoved. */
+export async function checkoutMoved(
+  repoPath: string,
+  recorded: { headRef?: string; headSha?: string }
+): Promise<boolean> {
+  try {
+    const gitDir = await resolveGitDir(repoPath)
+    const commonDir = await resolveGitCommonDir(repoPath)
+    if (!gitDir || !commonDir) return false
+    const [head, tip] = (await readHeadStamp(commonDir, gitDir)).split(FIELD_SEPARATOR)
+    const branch = head?.match(/^ref:\s*(refs\/.+?)\s*$/)?.[1]
+    // The reftable backend keeps HEAD elsewhere and leaves this name in the file.
+    if (branch === 'refs/heads/.invalid') return false
+    if (branch !== undefined)
+      return (
+        branch !== recorded.headRef ||
+        // A tip that is not a loose file (packed, unborn) is not known here.
+        (tip !== undefined && tip !== MISSING && tip !== recorded.headSha)
+      )
+    return (
+      /^[0-9a-f]{40,64}$/.test(head ?? '') &&
+      (recorded.headRef !== undefined || head !== recorded.headSha)
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Whether `path` is a registered worktree on `branchRef`, still at `sha`. */
+export async function isCheckedOut(path: string, branchRef: string, sha: string): Promise<boolean> {
+  try {
+    if (!(await proveWorktreeRegistration(path))) return false
+    const [branch, head] = await Promise.all([
+      runGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: path }),
+      runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: path }),
+    ])
+    return branch.stdout.trim() === branchRef && head.stdout.trim() === sha
+  } catch {
+    return false
   }
 }

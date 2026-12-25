@@ -60,8 +60,6 @@ const PROMPT = 'Type into a terminal on omarchy: "echo hi\\n"'
 const card = () => document.querySelector('[aria-label="Waiting for approval"]')
 const button = (name: string) =>
   [...(card()?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === name)
-/** Offered and not waiting for a decision under way, which marks the buttons `aria-disabled`. */
-const ready = (name: string) => button(name)?.getAttribute('aria-disabled') === null
 
 /** Draws the chat on what the client answers. */
 function open(
@@ -176,34 +174,30 @@ const decision = (value: 'approve' | 'deny') => [
 ]
 
 for (const mode of ['signed-in', 'local'] as const) {
-  test(`${mode}: the chat asks before Octy types, and only a press decides`, async () => {
-    const granted: unknown[] = []
-    const { decided } = await chat(mode, {
-      canDecide: true,
-      alwaysAllow: async (...args) => void granted.push(args),
-    })
-    await until(() => card()?.textContent?.includes(PROMPT) === true, 'the approval card')
-    expect(decided).toEqual([])
-    // It is asked in the conversation, which scrolls, not beside the composer.
-    expect(card()!.closest('[role="log"]')).not.toBeNull()
-    // One request, one card: the turn's work does not draw it again with its controls closed.
-    expect(document.body.textContent!.split(PROMPT)).toHaveLength(2)
-    button('Deny')!.click()
-    await until(() => decided.length === 1, 'the denial')
-    expect(decided[0]).toEqual(decision('deny'))
-    await until(() => ready('Allow once'), 'the card again')
-    button('Allow once')!.click()
-    await until(() => decided.length === 2, 'the approval')
-    expect(decided[1]).toEqual(decision('approve'))
-    expect(granted).toEqual([])
-    await until(
-      () => ready('Always allow typing into any terminal on this machine'),
-      'the card once more'
-    )
-    button('Always allow typing into any terminal on this machine')!.click()
-    await until(() => decided.length === 3, 'the kept rule')
-    expect(granted).toEqual([[hostApproval.standingRule, hostApproval.requestId]])
-  })
+  test.each(['Deny', 'Allow once', 'Always allow typing into any terminal on this machine'])(
+    `${mode}: the chat asks before Octy types, and only a press decides: %s`,
+    async (label) => {
+      const granted: unknown[] = []
+      const { decided } = await chat(mode, {
+        canDecide: true,
+        alwaysAllow: async (...args) => void granted.push(args),
+      })
+      await until(() => card()?.textContent?.includes(PROMPT) === true, 'the approval card')
+      expect(decided).toEqual([])
+      // It is asked in the conversation, which scrolls, not beside the composer.
+      expect(card()!.closest('[role="log"]')).not.toBeNull()
+      // One request, one card: the turn's work does not draw it again with its controls closed.
+      expect(document.body.textContent!.split(PROMPT)).toHaveLength(2)
+      button(label)!.click()
+      await until(() => decided.length === 1, 'the decision')
+      expect(decided).toEqual([decision(label === 'Deny' ? 'deny' : 'approve')])
+      expect(granted).toEqual(
+        label.startsWith('Always') ? [[hostApproval.standingRule, hostApproval.requestId]] : []
+      )
+      // Taken: a turn read before the machine reports it offers no second answer.
+      await until(() => card() === null, 'the card to go')
+    }
+  )
 
   test(`${mode}: a request this build cannot read is logged and toasted, never approved`, async () => {
     const log = spyOn(console, 'error').mockImplementation(noop)

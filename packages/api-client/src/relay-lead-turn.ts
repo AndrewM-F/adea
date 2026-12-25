@@ -201,6 +201,13 @@ function withMachineRefusal(
 const offline = (error: unknown) => isRecord(error) && error.code === 'RELAY_DEVICE_OFFLINE'
 
 /**
+ * How long a start waits for a machine that reads as offline, and how often it asks again. A
+ * machine whose connection was cut is back within seconds, and a command refused as offline never
+ * reached it, so asking again runs nothing twice.
+ */
+export const RELAY_START_OFFLINE_WAITS_MS: readonly number[] = [1_000, 2_000, 4_000]
+
+/**
  * How long each step of a prepare may take before it is refused with its own code, so a step that
  * never answers (a read, the browser's queue store, the machine) names itself instead of leaving
  * the turn unprepared with no reason (adea#454: the Dec 19 Mac run's prepare never finished and
@@ -298,9 +305,25 @@ export function createRelayLeadTurn(options: {
   recordUnchanged?: boolean
   /** Overrides {@link RELAY_LEAD_STEP_TIMEOUT_MS}, for tests. */
   stepTimeoutMs?: Partial<Record<keyof typeof RELAY_LEAD_STEP_TIMEOUT_MS, number>>
+  /** Waits before a start asks an offline machine again; a timer by default. */
+  sleep?: (ms: number) => Promise<void>
 }) {
   const now = options.now ?? (() => new Date())
   const limit = { ...RELAY_LEAD_STEP_TIMEOUT_MS, ...options.stepTimeoutMs }
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  /** A call of a start the person asked for, asked again while its machine reconnects. */
+  const onceBack = async <T>(call: () => Promise<T>): Promise<T> => {
+    for (const waitMs of RELAY_START_OFFLINE_WAITS_MS) {
+      try {
+        return await call()
+      } catch (error) {
+        if (!offline(error)) throw error
+        await sleep(waitMs)
+      }
+    }
+    return call()
+  }
   const turn = (intentId: string) =>
     `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
 
@@ -561,20 +584,24 @@ export function createRelayLeadTurn(options: {
         recordProfileRefusal(intentId, 'dispatch', [
           () =>
             within('RELAY_FUNDING_TIMEOUT', limit.machine, () =>
-              options.lead.funding({
-                executionId: prepared.executionId!,
-                attemptId: prepared.attemptId!,
-                selectionRef: prepared.selectionRef!,
-                selectionRevision: prepared.selectionRevision!,
-              })
+              onceBack(() =>
+                options.lead.funding({
+                  executionId: prepared.executionId!,
+                  attemptId: prepared.attemptId!,
+                  selectionRef: prepared.selectionRef!,
+                  selectionRevision: prepared.selectionRevision!,
+                })
+              )
             ),
           () =>
             within('RELAY_DISPATCH_TIMEOUT', limit.machine, () =>
-              options.lead.dispatch(
-                intentId,
-                preparationRef,
-                admittedAt,
-                relayRequestedTarget(prepared.handoffTarget)
+              onceBack(() =>
+                options.lead.dispatch(
+                  intentId,
+                  preparationRef,
+                  admittedAt,
+                  relayRequestedTarget(prepared.handoffTarget)
+                )
               )
             ),
         ])

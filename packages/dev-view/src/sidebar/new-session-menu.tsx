@@ -5,6 +5,7 @@
 // action (Settings › Machines › Execution, #330). In a project with more than
 // one folder it also lists "Start in". Execution settings opens Settings › Machines › Execution on
 // the project's machine.
+import { MenuSearch } from '@adea-ai/app-ui/components/menu-search'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   DropdownMenu,
@@ -97,119 +98,125 @@ export function NewSessionMenu(props: {
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent hideArrow>
-        <Show when={props.modes}>
-          {(menu) => (
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Start as</DropdownMenuLabel>
-              <For each={menu().modes} keyed={(capability) => capability.mode}>
-                {(capability) => (
-                  <DropdownMenuItem
-                    data-dev-new-session-mode={capability().mode}
-                    data-state={capability().state}
-                    title={modeChoiceNote(capability())}
-                    disabled={capability().state !== 'ready'}
-                    onSelect={() => {
-                      if (capability().state === 'ready') menu().onStart(capability().mode)
-                    }}
-                  >
-                    <ExecutionModeIcon mode={capability().mode} />
-                    <span class="shrink-0">{EXECUTION_MODE_LABELS[capability().mode]}</span>
-                    <Show when={modeChoiceDetail(capability())}>
-                      {(detail) => (
-                        <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
-                          {detail()}
-                        </span>
+        <MenuSearch items={folders()} text={(folder) => `${folder.label} ${folder.detail ?? ''}`}>
+          {(shown, searching) => (
+            <>
+              <Show when={searching() ? undefined : props.modes}>
+                {(menu) => (
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Start as</DropdownMenuLabel>
+                    <For each={menu().modes} keyed={(capability) => capability.mode}>
+                      {(capability) => (
+                        <DropdownMenuItem
+                          data-dev-new-session-mode={capability().mode}
+                          data-state={capability().state}
+                          title={modeChoiceNote(capability())}
+                          disabled={capability().state !== 'ready'}
+                          onSelect={() => {
+                            if (capability().state === 'ready') menu().onStart(capability().mode)
+                          }}
+                        >
+                          <ExecutionModeIcon mode={capability().mode} />
+                          <span class="shrink-0">{EXECUTION_MODE_LABELS[capability().mode]}</span>
+                          <Show when={modeChoiceDetail(capability())}>
+                            {(detail) => (
+                              <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
+                                {detail()}
+                              </span>
+                            )}
+                          </Show>
+                          <Show when={capability().mode === menu().defaultMode}>
+                            <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
+                            <span class="sr-only">(default)</span>
+                          </Show>
+                        </DropdownMenuItem>
+                      )}
+                    </For>
+                    <Show when={menu().onStartLocked ? menu().locked : undefined}>
+                      {(locked) => (
+                        <DropdownMenuItem
+                          data-dev-new-session-locked=""
+                          data-state={locked().state}
+                          disabled={locked().state !== 'ready'}
+                          onSelect={() => {
+                            if (locked().state === 'ready') menu().onStartLocked?.()
+                          }}
+                        >
+                          <Lock aria-hidden="true" />
+                          <span class="shrink-0">{LOCKED_REVIEW_LABEL}</span>
+                          <Show when={lockedChoiceDetail(locked())}>
+                            {(detail) => (
+                              <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
+                                {detail()}
+                              </span>
+                            )}
+                          </Show>
+                        </DropdownMenuItem>
                       )}
                     </Show>
-                    <Show when={capability().mode === menu().defaultMode}>
-                      <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
-                      <span class="sr-only">(default)</span>
-                    </Show>
-                  </DropdownMenuItem>
-                )}
-              </For>
-              <Show when={menu().onStartLocked ? menu().locked : undefined}>
-                {(locked) => (
-                  <DropdownMenuItem
-                    data-dev-new-session-locked=""
-                    data-state={locked().state}
-                    disabled={locked().state !== 'ready'}
-                    onSelect={() => {
-                      if (locked().state === 'ready') menu().onStartLocked?.()
-                    }}
-                  >
-                    <Lock aria-hidden="true" />
-                    <span class="shrink-0">{LOCKED_REVIEW_LABEL}</span>
-                    <Show when={lockedChoiceDetail(locked())}>
-                      {(detail) => (
-                        <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
-                          {detail()}
-                        </span>
+                    <For
+                      each={menu().onSetup ? setupModes(menu().modes) : []}
+                      keyed={(capability) => capability.mode}
+                    >
+                      {(capability) => (
+                        <DropdownMenuItem
+                          data-dev-new-session-setup={capability().mode}
+                          onSelect={() => menu().onSetup?.(capability().mode)}
+                        >
+                          <Settings2 aria-hidden="true" />
+                          <span class="truncate">{`Set up ${EXECUTION_MODE_LABELS[capability().mode]}`}</span>
+                        </DropdownMenuItem>
                       )}
-                    </Show>
-                  </DropdownMenuItem>
+                    </For>
+                  </DropdownMenuGroup>
                 )}
               </Show>
-              <For
-                each={menu().onSetup ? setupModes(menu().modes) : []}
-                keyed={(capability) => capability.mode}
-              >
-                {(capability) => (
-                  <DropdownMenuItem
-                    data-dev-new-session-setup={capability().mode}
-                    onSelect={() => menu().onSetup?.(capability().mode)}
-                  >
-                    <Settings2 aria-hidden="true" />
-                    <span class="truncate">{`Set up ${EXECUTION_MODE_LABELS[capability().mode]}`}</span>
-                  </DropdownMenuItem>
-                )}
-              </For>
-            </DropdownMenuGroup>
-          )}
-        </Show>
-        <Show when={folders().length > 0}>
-          <Show when={props.modes}>
-            <DropdownMenuSeparator />
-          </Show>
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Start in</DropdownMenuLabel>
-            <For each={folders()} keyed={(folder) => folder.value}>
-              {(folder) => (
-                <DropdownMenuItem
-                  data-dev-session-start-folder={folder().value}
-                  data-checked={folder().checked ? '' : undefined}
-                  title={[folder().label, folder().detail].filter(Boolean).join(' · ')}
-                  onSelect={() => props.onPickFolder?.(folder().value)}
-                >
-                  <Show when={folder().host}>
-                    {(host) => (
-                      <span
-                        class={
-                          host().off
-                            ? 'flex shrink-0 text-destructive'
-                            : 'flex shrink-0 text-muted-foreground'
-                        }
-                        title={host().label}
+              <Show when={shown().length > 0}>
+                <Show when={!searching() && props.modes}>
+                  <DropdownMenuSeparator />
+                </Show>
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Start in</DropdownMenuLabel>
+                  <For each={shown()} keyed={(folder) => folder.value}>
+                    {(folder) => (
+                      <DropdownMenuItem
+                        data-dev-session-start-folder={folder().value}
+                        data-checked={folder().checked ? '' : undefined}
+                        title={[folder().label, folder().detail].filter(Boolean).join(' · ')}
+                        onSelect={() => props.onPickFolder?.(folder().value)}
                       >
-                        <HostKindIcon kind={host().kind} off={host().off} />
-                      </span>
+                        <Show when={folder().host}>
+                          {(host) => (
+                            <span
+                              class={
+                                host().off
+                                  ? 'flex shrink-0 text-destructive'
+                                  : 'flex shrink-0 text-muted-foreground'
+                              }
+                              title={host().label}
+                            >
+                              <HostKindIcon kind={host().kind} off={host().off} />
+                            </span>
+                          )}
+                        </Show>
+                        <span class="max-w-72 truncate">{folder().label}</span>
+                        <Show when={folder().detail}>
+                          <span class="max-w-48 truncate ps-2 text-muted-foreground">
+                            {folder().detail}
+                          </span>
+                        </Show>
+                        <Show when={folder().checked}>
+                          <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
+                          <span class="sr-only">(last used)</span>
+                        </Show>
+                      </DropdownMenuItem>
                     )}
-                  </Show>
-                  <span class="max-w-72 truncate">{folder().label}</span>
-                  <Show when={folder().detail}>
-                    <span class="max-w-48 truncate ps-2 text-muted-foreground">
-                      {folder().detail}
-                    </span>
-                  </Show>
-                  <Show when={folder().checked}>
-                    <Check class="ms-auto size-4 shrink-0" aria-hidden="true" />
-                    <span class="sr-only">(last used)</span>
-                  </Show>
-                </DropdownMenuItem>
-              )}
-            </For>
-          </DropdownMenuGroup>
-        </Show>
+                  </For>
+                </DropdownMenuGroup>
+              </Show>
+            </>
+          )}
+        </MenuSearch>
         <Show when={props.modes?.onPlacement}>
           {(open) => (
             <>

@@ -34,21 +34,30 @@ import {
   useNow,
 } from '@adea-ai/workspace-ui/home-widget-kit'
 import { CalendarClock, Check, ChevronRight, CircleCheck, X } from '@lucide/solid'
-import { createEffect, createSignal, flush, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from 'solid-js'
 
 import '../services'
 
-const reminderTimeOptions = (clock: HomeClock) => [
+/** The time list: every half hour, and the chosen time when it falls between two ("Today" past five). */
+const reminderTimeOptions = (chosen: string, clock: HomeClock) => [
   { value: '', label: 'Time', disabled: true },
-  ...HOME_REMINDER_TIMES.map((time) => ({
-    value: time,
-    label: clock === '12h' ? formatHomeClock(new Date(`2026-01-01T${time}:00`), clock) : time,
-  })),
+  ...[...new Set(chosen ? [...HOME_REMINDER_TIMES, chosen] : HOME_REMINDER_TIMES)]
+    .toSorted()
+    .map((time) => ({
+      value: time,
+      label: clock === '12h' ? formatHomeClock(new Date(`2026-01-01T${time}:00`), clock) : time,
+    })),
 ]
 
 const REMINDERS_KEY = 'adea:home-reminders:v1'
 const remindersKey = (scope?: string) => (scope ? `${REMINDERS_KEY}:${scope}` : REMINDERS_KEY)
 type Reminder = { id: string; text: string; done: boolean; due?: string }
+
+/**
+ * The reminder being typed, per workspace, for this session: Focus and a card moved to another
+ * column draw the widget again.
+ */
+const drafts = new Map<string, Readonly<{ text: string; due?: string; dayPicked: boolean }>>()
 
 const storage = () => (typeof window === 'undefined' ? undefined : window.localStorage)
 
@@ -75,31 +84,6 @@ function save(key: string, value: string) {
   } catch {
     // Storage can be full or blocked; the value lasts for this session.
   }
-}
-
-/**
- * Runs an action that takes the row it was pressed in off the list, then puts keyboard focus on the
- * row that slides into its place, else on `fallback`. A pointer press keeps
- * focus where the browser puts it.
- */
-function takeRow(
-  event: MouseEvent & { currentTarget: HTMLElement },
-  action: () => void,
-  fallback: (card: HTMLElement | null) => HTMLElement | null | undefined
-) {
-  const row = event.currentTarget.closest<HTMLElement>('[data-home-row]')
-  const card = event.currentTarget.closest<HTMLElement>('[data-home-widget]')
-  const list = row?.parentElement
-  const index = row && list ? [...list.children].indexOf(row) : -1
-  action()
-  if (event.detail !== 0) return
-  flush()
-  const next = list?.isConnected
-    ? list.children[Math.min(index, list.children.length - 1)]
-    : undefined
-  const control = next?.querySelector<HTMLElement>('button')
-  control?.focus()
-  if (!control || document.activeElement !== control) fallback(card)?.focus()
 }
 
 function useHome() {
@@ -139,60 +123,82 @@ export function NeedsYouWidget() {
         <Empty icon={<CircleCheck class="text-success" aria-hidden="true" />}>All clear</Empty>
       }
     >
-      <RowList items={pending()} visible={frame.rows()}>
+      <RowList items={pending()} visible={frame.rows()} rowKey={(approval) => approval.id}>
         {(approval) => {
-          const answer = (choiceId: string, event: MouseEvent & { currentTarget: HTMLElement }) =>
-            takeRow(
-              event,
-              () => {
-                setAnswered((all) => new Set([...all, approval.id]))
-                home.answer(approval.id, choiceId)
-              },
-              (card) => card?.querySelector<HTMLElement>('h2 button')
-            )
           /** The same answer stands beside every ask, so its name says which one it answers. */
-          const answerName = (label: string) => `${label}: ${approval.title}`
-          const yes = () => approval.choices.find((choice) => choice.primary)
-          const no = () => approval.choices.find((choice) => !choice.primary)
+          const answerName = (label: string) => `${label}: ${approval().title}`
+          // The next item moves up under the pointer, so the second click of a double click would
+          // answer that one. The keyboard presses with detail 0.
+          const answer = (event: MouseEvent, choiceId: string) => {
+            if (event.detail > 1) return
+            const pressed = event.currentTarget as HTMLElement
+            const card = pressed.closest('[data-home-widget]')
+            const items = () => [
+              ...(card?.querySelectorAll('[data-home-row]:not([aria-hidden="true"])') ?? []),
+            ]
+            const at = items().findIndex((row) => row.contains(pressed))
+            const id = approval().id
+            setAnswered((all) => new Set([...all, id]))
+            home.answer(id, choiceId)
+            // Answered with the keyboard (detail 0), focus was on the row that went: the item that
+            // took its place gets it (not its Approve), else the card's own button.
+            if (event.detail !== 0) return
+            flush()
+            const left = items()
+            const next = left[Math.min(at, left.length - 1)] ?? card?.querySelector('header')
+            next?.querySelector<HTMLElement>('button')?.focus()
+          }
           /** Approve and deny draw as a check and a cross; any other set keeps its words. */
-          const pair = () => approval.choices.length === 2 && yes() && no()
+          const pair = () => {
+            const yes = approval().choices.find((choice) => choice.primary)
+            const no = approval().choices.find((choice) => !choice.primary)
+            return approval().choices.length === 2 && yes && no ? { yes, no } : undefined
+          }
           return (
             // Worded choices take a line of their own where the title would have no room left.
-            <div class="flex min-w-0 flex-wrap items-center gap-1">
+            <div
+              class="flex min-w-0 flex-wrap items-center gap-1"
+              onKeyDown={(event) => {
+                // A key held down after an answer would press the item focus moved to.
+                if (event.repeat && event.key === 'Enter') event.preventDefault()
+              }}
+            >
               <ListRow
                 as="button"
                 type="button"
                 class={cn('min-w-0 flex-1 text-start', {
-                  'min-w-1/2': approval.choices.length > 0 && !pair(),
+                  'min-w-1/2': approval().choices.length > 0 && !pair(),
                 })}
                 dense
-                tooltip={[approval.who, approval.detail].filter(Boolean).join(' · ')}
+                tooltip={[approval().who, approval().detail].filter(Boolean).join(' · ')}
                 leading={
                   <span
                     aria-hidden="true"
                     class="flex size-5 items-center justify-center rounded-md bg-primary/15 text-xs font-semibold text-primary"
                   >
-                    {approval.who.slice(0, 1).toUpperCase()}
+                    {approval().who.slice(0, 1).toUpperCase()}
                   </span>
                 }
-                trailing={approval.choices.length ? undefined : <ChevronRight aria-hidden="true" />}
-                onClick={() => home.openApproval(approval.id)}
+                trailing={
+                  approval().choices.length ? undefined : <ChevronRight aria-hidden="true" />
+                }
+                onClick={() => home.openApproval(approval().id)}
               >
-                <span class="font-medium">{approval.title}</span>
+                <span class="font-medium">{approval().title}</span>
               </ListRow>
               <Show
                 when={pair()}
                 fallback={
-                  <Show when={approval.choices.length}>
+                  <Show when={approval().choices.length}>
                     <span class="ms-auto flex max-w-full min-w-0 flex-wrap justify-end gap-1">
-                      <For each={approval.choices}>
+                      <For each={approval().choices}>
                         {(choice) => (
                           <Button
                             size="xs"
                             class="max-w-full min-w-0"
                             variant={choice.primary ? 'default' : 'outline'}
                             aria-label={answerName(choice.label)}
-                            onClick={(event) => answer(choice.id, event)}
+                            onClick={(event: MouseEvent) => answer(event, choice.id)}
                           >
                             <span class="truncate" title={choice.label}>
                               {choice.label}
@@ -204,24 +210,28 @@ export function NeedsYouWidget() {
                   </Show>
                 }
               >
-                <ActionButton
-                  variant="default"
-                  size="icon-xs"
-                  aria-label={answerName(yes()!.label)}
-                  tooltip={yes()!.label}
-                  onClick={(event) => answer(yes()!.id, event)}
-                >
-                  <Check aria-hidden="true" />
-                </ActionButton>
-                <ActionButton
-                  variant="outline"
-                  size="icon-xs"
-                  aria-label={answerName(no()!.label)}
-                  tooltip={no()!.label}
-                  onClick={(event) => answer(no()!.id, event)}
-                >
-                  <X aria-hidden="true" />
-                </ActionButton>
+                {(both) => (
+                  <>
+                    <ActionButton
+                      variant="default"
+                      size="icon-xs"
+                      aria-label={answerName(both().yes.label)}
+                      tooltip={both().yes.label}
+                      onClick={(event: MouseEvent) => answer(event, both().yes.id)}
+                    >
+                      <Check aria-hidden="true" />
+                    </ActionButton>
+                    <ActionButton
+                      variant="outline"
+                      size="icon-xs"
+                      aria-label={answerName(both().no.label)}
+                      tooltip={both().no.label}
+                      onClick={(event: MouseEvent) => answer(event, both().no.id)}
+                    >
+                      <X aria-hidden="true" />
+                    </ActionButton>
+                  </>
+                )}
               </Show>
             </div>
           )
@@ -298,6 +308,55 @@ export function TasksWidget() {
   )
 }
 
+/** One reminder: its checkbox, when it is due, and Remove. */
+function ReminderRow(props: {
+  reminder: Reminder
+  now: Date
+  onTick: (done: boolean) => void
+  onRemove: (event: MouseEvent) => void
+  clock: HomeClock
+}) {
+  return (
+    <div class="group/reminder flex h-7 min-w-0 shrink-0 items-center gap-2.5 px-2">
+      <Checkbox
+        class="min-w-0 flex-1 items-center [&>div]:min-w-0"
+        labelClass="min-w-0"
+        label={
+          <span class="block truncate" title={props.reminder.text}>
+            {props.reminder.text}
+          </span>
+        }
+        checked={props.reminder.done}
+        onChange={(done: boolean) => props.onTick(done)}
+      />
+      <Show when={homeReminderDueLabel(props.reminder.due ?? '', props.now, props.clock)}>
+        {(due) => (
+          <span
+            title={due().label}
+            class={cn('shrink-0 text-xs text-muted-foreground tabular-nums', {
+              'text-warning': due().overdue && !props.reminder.done,
+            })}
+          >
+            {due().short}
+          </span>
+        )}
+      </Show>
+      <span class="opacity-0 transition-opacity group-hover/reminder:opacity-100 focus-within:opacity-100">
+        <ActionButton
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Remove ${props.reminder.text}`}
+          tooltip="Remove"
+          data-reminder-remove
+          onClick={(event: MouseEvent) => props.onRemove(event)}
+        >
+          <X aria-hidden="true" />
+        </ActionButton>
+      </span>
+    </div>
+  )
+}
+
 /** Reminders live on this device and are never waited on. */
 export function RemindersWidget() {
   // Times read as Home's clock does.
@@ -313,15 +372,71 @@ export function RemindersWidget() {
   createEffect(
     () => ({ key: remindersKey(home.storageScope), value: JSON.stringify(reminders()) }),
     ({ key, value }) => {
-      save(key, value)
+      // What another window saved is not saved back: it may have saved again by now.
+      if (storage()?.getItem(key) !== value) save(key, value)
     }
   )
-  const [draft, setDraft] = createSignal('')
-  const [draftDue, setDraftDue] = createSignal<string>()
+  // The list is saved whole, so a reminder added or ticked in another window is read here first.
+  const follow = (event: StorageEvent) => {
+    const key = remindersKey(home.storageScope)
+    if (event.key === key || event.key === null) setReminders(readReminders(key))
+  }
+  onSettled(() => {
+    window.addEventListener('storage', follow)
+    return () => window.removeEventListener('storage', follow)
+  })
+  const [draft, setDraft] = createSignal<string>(
+    () => drafts.get(remindersKey(home.storageScope))?.text ?? ''
+  )
+  const [draftDue, setDraftDue] = createSignal<string | undefined>(
+    () => drafts.get(remindersKey(home.storageScope))?.due
+  )
+  /** Whether the due day was picked, not worked out from a time picked alone. */
+  const [dayPicked, setDayPicked] = createSignal<boolean>(
+    () => drafts.get(remindersKey(home.storageScope))?.dayPicked ?? false
+  )
+  const pickDay = (due: string | undefined) => {
+    setDayPicked(due !== undefined)
+    setDraftDue(due)
+  }
+  createEffect(
+    () => ({
+      key: remindersKey(home.storageScope),
+      text: draft(),
+      due: draftDue(),
+      dayPicked: dayPicked(),
+    }),
+    ({ key, ...typed }) => {
+      if (typed.text || typed.due) drafts.set(key, typed)
+      else drafts.delete(key)
+    }
+  )
+  const draftTime = createMemo(() => (draftDue() ? homeReminderTime(draftDue()!) : ''))
   const openReminders = () => reminders().filter((r) => !r.done).length
   const dueName = () =>
     draftDue() ? `Due ${homeReminderDueLabel(draftDue()!, now(), clock())?.label ?? ''}` : 'Due'
   let reminderInput: HTMLInputElement | undefined
+  const tick = (id: string, done: boolean) =>
+    setReminders((list) => list.map((r) => (r.id === id ? { ...r, done } : r)))
+  const [showingAll, setShowingAll] = createSignal(false)
+  const remove = (id: string, event: MouseEvent) => {
+    const pressed = event.currentTarget as HTMLElement
+    const list = pressed.closest('[data-home-list], [data-reminder-list]')
+    const buttons = () =>
+      [...(list?.querySelectorAll<HTMLElement>('[data-reminder-remove]') ?? [])].filter(
+        (button) => button.isConnected && !button.closest('[aria-hidden="true"]')
+      )
+    const at = buttons().indexOf(pressed)
+    if (reminders().length <= 1) setShowingAll(false)
+    setReminders((all) => all.filter((r) => r.id !== id))
+    // Pressed with the keyboard (detail 0), focus was on the row that went: the one that took its
+    // place gets it, else the field.
+    if (event.detail !== 0) return
+    flush()
+    const left = buttons()
+    ;(left[Math.min(at, left.length - 1)] ?? reminderInput)?.focus()
+  }
+  const hidden = () => Math.max(0, reminders().length - frame.rows())
   const addReminder = () => {
     const text = draft().trim()
     if (!text) return
@@ -330,86 +445,69 @@ export function RemindersWidget() {
       ...list,
       { id: crypto.randomUUID(), text, done: false, ...(due ? { due } : {}) },
     ])
-    setDraftDue(undefined)
+    pickDay(undefined)
     setDraft('')
   }
-  frame.header(() => ({
-    count: openReminders(),
-    hidden: Math.max(0, reminders().length - frame.rows()),
-    opens: 'Add a reminder',
-    onOpen: () => reminderInput?.focus(),
-    action: (
+  // Made once: the header is read again on every count, and a new popover would close.
+  const action = (
+    <>
       <Show when={reminders().length}>
         <DoneRing done={reminders().length - openReminders()} total={reminders().length} />
       </Show>
-    ),
+      {/* The card shows what fits; the rest, however long the list, is one press away. */}
+      <Show when={hidden() || showingAll()}>
+        <Popover open={showingAll()} onOpenChange={setShowingAll}>
+          <PopoverTrigger
+            as={ActionButton}
+            variant="ghost"
+            size="2xs"
+            aria-label="All reminders"
+            tooltip="All reminders"
+          >
+            {hidden() ? `+${hidden()}` : 'All'}
+          </PopoverTrigger>
+          <PopoverContent class="w-72" aria-label="All reminders">
+            <div data-reminder-list class="flex max-h-80 flex-col gap-1 overflow-y-auto">
+              <For each={reminders().toReversed()} keyed={(reminder) => reminder.id}>
+                {(reminder) => (
+                  <ReminderRow
+                    reminder={reminder()}
+                    now={now()}
+                    clock={clock()}
+                    onTick={(done) => tick(reminder().id, done)}
+                    onRemove={(event) => remove(reminder().id, event)}
+                  />
+                )}
+              </For>
+            </div>
+          </PopoverContent>
+        </Popover>
+      </Show>
+    </>
+  )
+  frame.header(() => ({
+    count: openReminders(),
+    opens: 'Add a reminder',
+    onOpen: () => reminderInput?.focus(),
+    action,
   }))
   return (
     <>
       <Show when={reminders().length}>
-        {/* Rows by id, not by content: ticking one leaves its checkbox, and the focus on it, alone. */}
         <RowList
-          items={reminders()
-            .map((r) => r.id)
-            .toReversed()}
+          items={reminders().toReversed()}
           visible={frame.rows()}
           gap="tight"
+          rowKey={(reminder) => reminder.id}
         >
-          {(id) => (
-            <Show when={reminders().find((r) => r.id === id)}>
-              {(reminder) => (
-                <div class="group/reminder flex h-7 min-w-0 items-center gap-2.5 px-2">
-                  <Checkbox
-                    class="min-w-0 flex-1 items-center [&>div]:min-w-0"
-                    labelClass="min-w-0"
-                    label={
-                      <span class="block truncate" title={reminder().text}>
-                        {reminder().text}
-                      </span>
-                    }
-                    checked={reminder().done}
-                    onChange={(done: boolean) =>
-                      setReminders((list) => list.map((r) => (r.id === id ? { ...r, done } : r)))
-                    }
-                  />
-                  <Show
-                    when={
-                      reminder().due
-                        ? homeReminderDueLabel(reminder().due!, now(), clock())
-                        : undefined
-                    }
-                  >
-                    {(due) => (
-                      <span
-                        title={due().label}
-                        class={cn('shrink-0 text-xs text-muted-foreground tabular-nums', {
-                          'text-warning': due().overdue && !reminder().done,
-                        })}
-                      >
-                        {due().short}
-                      </span>
-                    )}
-                  </Show>
-                  <span class="opacity-0 transition-opacity group-hover/reminder:opacity-100 focus-within:opacity-100">
-                    <ActionButton
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Remove ${reminder().text}`}
-                      tooltip="Remove"
-                      onClick={(event) =>
-                        takeRow(
-                          event,
-                          () => setReminders((list) => list.filter((r) => r.id !== id)),
-                          () => reminderInput
-                        )
-                      }
-                    >
-                      <X aria-hidden="true" />
-                    </ActionButton>
-                  </span>
-                </div>
-              )}
-            </Show>
+          {(reminder) => (
+            <ReminderRow
+              reminder={reminder()}
+              now={now()}
+              clock={clock()}
+              onTick={(done) => tick(reminder().id, done)}
+              onRemove={(event) => remove(reminder().id, event)}
+            />
           )}
         </RowList>
       </Show>
@@ -449,19 +547,19 @@ export function RemindersWidget() {
                 <Button
                   size="xs"
                   variant="outline"
-                  onClick={() => setDraftDue(homeReminderDue('today', now()))}
+                  onClick={() => pickDay(homeReminderDue('today', now()))}
                 >
                   Today
                 </Button>
                 <Button
                   size="xs"
                   variant="outline"
-                  onClick={() => setDraftDue(homeReminderDue('tomorrow', now()))}
+                  onClick={() => pickDay(homeReminderDue('tomorrow', now()))}
                 >
                   Tomorrow
                 </Button>
                 <Show when={draftDue()}>
-                  <Button size="xs" variant="ghost" onClick={() => setDraftDue(undefined)}>
+                  <Button size="xs" variant="ghost" onClick={() => pickDay(undefined)}>
                     Clear
                   </Button>
                 </Show>
@@ -473,17 +571,19 @@ looked different on macOS, Windows and Linux. */}
                 mode="single"
                 value={draftDue() ? new Date(draftDue()!) : null}
                 onValueChange={(day: Date | null) => {
-                  if (day) setDraftDue(homeReminderAt(draftDue(), now(), { day }))
+                  if (day) pickDay(homeReminderAt(draftDue(), now(), { day }))
                 }}
               />
               <NativeSelect
                 size="sm"
                 aria-label="Time"
-                value={draftDue() ? homeReminderTime(draftDue()!) : ''}
-                options={reminderTimeOptions(clock())}
+                value={draftTime()}
+                options={reminderTimeOptions(draftTime(), clock())}
                 onChange={(event) =>
                   setDraftDue(
-                    homeReminderAt(draftDue(), now(), { time: event.currentTarget.value })
+                    homeReminderAt(dayPicked() ? draftDue() : undefined, now(), {
+                      time: event.currentTarget.value,
+                    })
                   )
                 }
               />

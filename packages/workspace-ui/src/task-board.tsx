@@ -13,7 +13,7 @@ import {
 } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { Avatar, AvatarFallback, initialsFrom } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import {
@@ -27,6 +27,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { onAccountStorageCleared } from './account-storage'
 import { badgeIcon, KanbanCardTree } from './kanban-card-tree'
 import { keyedRows, type KeyedRow } from './keyed-rows'
 import { createLazyModule } from './lazy-module'
@@ -99,7 +100,19 @@ type Props = Readonly<{
   tasks: readonly TaskSummary[]
   /** The person changes tasks only in the projects they edit (`WorkspaceSummary.tasksReadOnly`). */
   tasksReadOnly?: boolean
+  /** Whose New task draft this is. */
+  workspaceId?: string
 }>
+
+/**
+ * Edits whose write failed after the panel closed, until their task (or New task) opens again.
+ * They outlast the board, since the answer can come after the person left it, but not the account:
+ * a board of the one that signed out keeps the map it had.
+ */
+let accountDrafts = new Map<string, TaskDraft>()
+onAccountStorageCleared(() => {
+  accountDrafts = new Map()
+})
 
 // The panel and its form controls are off the board's static graph: they load
 // when a task is created or opened, so showing the board downloads neither.
@@ -159,18 +172,24 @@ export function TaskBoard(props: Props) {
       selected() ?? [last, returning()].find((task) => task && task.id === props.selectedTaskId)
     )
   })
-  // Edits whose write failed after the panel closed, until their task (or New task) opens again.
-  const NEW_TASK = 'new'
-  const failedDrafts = new Map<string, TaskDraft>()
+  const failedDrafts = accountDrafts
   const takeFailedDraft = (key: string) => {
     const draft = failedDrafts.get(key)
     failedDrafts.delete(key)
     return draft
   }
+  const newTaskKey = untrack(() => `new:${props.workspaceId ?? ''}`)
+  let unmounted = false
+  onCleanup(() => {
+    unmounted = true
+  })
+  // A board that was left shows nothing itself.
+  const reportFailure = (message: string) =>
+    unmounted ? notifyError(message, { key: 'task-board-error' }) : setBoardError(message)
   const restoreEdit = (draft: TaskDraft, message: string, task: TaskSummary) => {
     failedDrafts.set(task.id, draft)
-    if (!showing() || creating() || props.selectedTaskId)
-      return setBoardError(`${message} Reopen “${task.title}” to get your edits back.`)
+    if (unmounted || !showing() || creating() || props.selectedTaskId)
+      return void reportFailure(`${message} Reopen “${task.title}” to get your edits back.`)
     setBoardError(message)
     setReturning(task)
     openedTaskId = task.id
@@ -632,10 +651,10 @@ export function TaskBoard(props: Props) {
                 onClose={() => setCreating(false)}
                 onError={setBoardError}
                 onCreate={createTask}
-                draft={takeFailedDraft(NEW_TASK)}
+                draft={takeFailedDraft(newTaskKey)}
                 onCreateFailed={(draft: TaskDraft, message: string) => {
-                  failedDrafts.set(NEW_TASK, draft)
-                  setBoardError(`${message} Open New task to get it back.`)
+                  failedDrafts.set(newTaskKey, draft)
+                  reportFailure(`${message} Open New task to get it back.`)
                 }}
               />
             </Show>

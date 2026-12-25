@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { defaultNotificationPreferences } from '@adea-ai/types/notification-preferences'
 import { createCommandSurface } from '../shell/src/commands'
 import {
   completionSoundCommand,
@@ -249,11 +250,16 @@ describe('a custom clip that cannot be copied', () => {
 
 describe('finished turn delivery', () => {
   test('the chime plays on its own when Turn finished is off or the OS mutes ADEA', () => {
-    expect(chimesWithoutNotification('completed', [{ reason: 'opted_out' }])).toBe(true)
-    expect(chimesWithoutNotification('completed', [{ reason: 'muted_destination' }])).toBe(true)
+    const { quietHours } = defaultNotificationPreferences
+    expect(chimesWithoutNotification('completed', [{ reason: 'opted_out' }], quietHours)).toBe(true)
+    expect(
+      chimesWithoutNotification('completed', [{ reason: 'muted_destination' }], quietHours)
+    ).toBe(true)
     for (const reason of ['quiet_hours', 'replay', 'transport_failed'])
-      expect(chimesWithoutNotification('completed', [{ reason }])).toBe(false)
-    expect(chimesWithoutNotification('failed', [{ reason: 'muted_destination' }])).toBe(false)
+      expect(chimesWithoutNotification('completed', [{ reason }], quietHours)).toBe(false)
+    expect(chimesWithoutNotification('failed', [{ reason: 'muted_destination' }], quietHours)).toBe(
+      false
+    )
   })
 
   const settings = (patch: Partial<RunNotificationSettings>): RunNotificationSettings => ({

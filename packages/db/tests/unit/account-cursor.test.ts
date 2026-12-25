@@ -79,6 +79,10 @@ describe('account directory paging boundary', () => {
       '2026-13-01T10:00:00Z', // month out of range
       '2026-10-08 25:00:00+00', // hour out of range
       '2026-10-08', // date only
+      '2026-02-30T10:00:00Z', // no such day in the month
+      '2026-02-29 10:00:00+00', // not a leap year
+      '2026-04-31T10:00:00.123456Z', // no such day in the month
+      '0000-01-01T10:00:00Z', // SQL has no year zero
     ]) {
       expect(() =>
         decodeAccountInboxCursor(forged({ id: '10000000-0000-4000-8000-000000000001', updatedAt }))
@@ -118,5 +122,23 @@ describe('account directory paging boundary', () => {
         forged({ id: '10000000-0000-4000-8000-000000000001', updatedAt: 'yesterday' })
       )
     ).toThrow('Inbox cursor invalid')
+    // PostgreSQL text cannot hold a NUL, so no listed Agent ever had one in its name.
+    expect(() =>
+      decodeAccountDirectoryCursor(
+        forged({
+          id: '10000000-0000-4000-8000-000000000001',
+          name: 'At\u0000las',
+          workspaceId: '20000000-0000-4000-8000-000000000002',
+        })
+      )
+    ).toThrow('Directory cursor invalid')
+  })
+
+  test('accepts the leap day', () => {
+    const leapDay = {
+      id: '10000000-0000-4000-8000-000000000003',
+      updatedAt: '2028-02-29 12:00:00.123456+00',
+    }
+    expect(decodeAccountInboxCursor(encodeAccountInboxCursor(leapDay))).toEqual(leapDay)
   })
 })

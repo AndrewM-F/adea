@@ -725,7 +725,7 @@
   flex-direction: column;
 }
 
-.dev-terminal-completions [data-slot='listbox-item'] {
+.dev-terminal-completions [data-slot='button'] {
   flex: none;
   width: 100%;
   justify-content: space-between;

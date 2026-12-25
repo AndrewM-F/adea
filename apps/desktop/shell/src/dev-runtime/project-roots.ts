@@ -49,9 +49,7 @@ export function revokeReleasedRoots(input: {
   const revoked: string[] = []
   for (const bookmarkId of new Set(candidates)) {
     if (stillUsed(bookmarkId)) continue
-    const current = input.roots
-      .list({ scope: input.scope })
-      .items.find((entry) => entry.id === bookmarkId)
+    const current = input.roots.listAll(input.scope).find((entry) => entry.id === bookmarkId)
     // An unknown bookmark grants nothing; a revoked one is already closed.
     if (!current || current.state === 'revoked') continue
     input.roots.revoke({

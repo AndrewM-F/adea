@@ -24,6 +24,10 @@ const prompt = 'Approve the pending governed effect so the lead can continue.'
 const button = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
 
+/** One click as the browser counts it: 2 is the second of a double click, 0 a key press. */
+const press = (name: string, detail: number) =>
+  button(name)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+
 let seq = 0
 const event = (kind: string, payload: Record<string, unknown>) =>
   ({
@@ -85,7 +89,10 @@ test('only answerable approvals no decision has settled are pending', () => {
 test('the owner approves or denies; the decision names the approval and its effect', async () => {
   const decided: string[] = []
   mount({
-    approvals: [{ approvalId: 'int_1', prompt, effectDigest }],
+    approvals: [
+      { approvalId: 'int_1', prompt, effectDigest },
+      { approvalId: 'int_2', prompt: 'Another', effectDigest },
+    ],
     canDecide: true,
     onDecide: async (approval, decision) => {
       decided.push(`${decision}:${approval.approvalId}:${approval.effectDigest}`)
@@ -94,9 +101,9 @@ test('the owner approves or denies; the decision names the approval and its effe
   expect(document.body.textContent).toContain(prompt)
   button(`Allow once: ${prompt}`)!.click()
   await settle()
-  button(`Deny: ${prompt}`)!.click()
+  button('Deny: Another')!.click()
   await settle()
-  expect(decided).toEqual([`approve:int_1:${effectDigest}`, `deny:int_1:${effectDigest}`])
+  expect(decided).toEqual([`approve:int_1:${effectDigest}`, `deny:int_2:${effectDigest}`])
 })
 
 test('a member sees the request read-only', () => {
@@ -230,6 +237,43 @@ test('an action that always asks offers Allow once and Deny only', () => {
   expect(button(`Allow once: ${prompt}`)).not.toBeNull()
   expect(button(`Deny: ${prompt}`)).not.toBeNull()
   expect(document.body.textContent).not.toContain('Always allow')
+})
+
+test('a decision the machine took closes its card before the turn is read again', async () => {
+  const decided: string[] = []
+  mount({
+    approvals: [{ approvalId: 'int_1', prompt, effectDigest }],
+    canDecide: true,
+    onDecide: async (approval, decision) => {
+      decided.push(`${decision}:${approval.approvalId}`)
+    },
+  })
+  button(`Allow once: ${prompt}`)!.click()
+  await settle()
+  expect(button(`Deny: ${prompt}`)).toBeNull()
+  expect(decided).toEqual(['approve:int_1'])
+})
+
+test('a double click on Allow once does not allow the next request', async () => {
+  const decided: string[] = []
+  mount({
+    approvals: [
+      { approvalId: 'int_1', prompt: 'First', effectDigest },
+      { approvalId: 'int_2', prompt: 'Second', effectDigest },
+    ],
+    canDecide: true,
+    onDecide: async (approval) => {
+      decided.push(approval.approvalId)
+    },
+  })
+  press('Allow once: First', 1)
+  await settle()
+  press('Allow once: Second', 2)
+  await settle()
+  expect(decided).toEqual(['int_1'])
+  press('Allow once: Second', 0)
+  await settle()
+  expect(decided).toEqual(['int_1', 'int_2'])
 })
 
 test('a re-read of the same request leaves its card, and focus in it, in place', async () => {

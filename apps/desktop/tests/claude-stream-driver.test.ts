@@ -374,6 +374,51 @@ describe('Claude tool approvals (adea#402)', () => {
     for (let waited = 0; updates.length < count && waited < 5000; waited += 20) await Bun.sleep(20)
   }
 
+  test('a tool use Claude stops asking about is let go, and the host is told', async () => {
+    const driver = createClaudeStreamDriver({
+      argvFor: () => [
+        'bash',
+        '-c',
+        `read -r line
+        printf '%s\\n' '{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}'
+        printf '%s\\n' '{"type":"control_cancel_request","request_id":"req-1"}'
+        read -r rest`,
+      ],
+    })
+    await driver.spawn({
+      connectionId: 'ask-cancel',
+      runtimeSessionId: 's',
+      installation,
+      cwd: process.cwd(),
+    })
+    const updates: unknown[] = []
+    driver.subscribeUpdates!({
+      connectionId: 'ask-cancel',
+      processIdentity: 'x',
+      harnessRunId: 'r',
+      onUpdate: (update) => updates.push(update),
+    })
+    await driver.deliverPrompt!({
+      connectionId: 'ask-cancel',
+      processIdentity: 'x',
+      harnessRunId: 'r',
+      prompt: 'list',
+    })
+    for (let waited = 0; updates.length < 2 && waited < 2000; waited += 20) await Bun.sleep(20)
+    expect(updates[1]).toEqual({
+      sessionUpdate: 'permission_withdrawn',
+      requestId: 'claude:req-1',
+    })
+    expect(
+      driver.answerPermission!({
+        connectionId: 'ask-cancel',
+        requestId: 'claude:req-1',
+        decision: 'allow',
+      })
+    ).toEqual({ ok: false })
+    await driver.close({ connectionId: 'ask-cancel', processIdentity: 'x' })
+  })
+
   test('a tool use Claude asks about is held for the person and runs once they allow it', async () => {
     const { driver, updates } = await start('ask-allow', true)
     await settle(updates, 1)

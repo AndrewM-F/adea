@@ -19,6 +19,8 @@ type Database = AgentHqDatabase | AgentHqTransaction
 
 type DirectoryRow = {
   agentId: string
+  /** The part of the name the page order compares; the cursor carries it. */
+  sortName: string
   workspaceId: string
   name: string
   roleSummary: string | null
@@ -49,10 +51,15 @@ type DirectoryRow = {
 // workspace metadata. Conversations add the third, participant check in
 // `account-inbox.ts`.
 
+// An Agent name has no length limit, and a cursor does (1024 characters). Pages therefore order by the
+// start of the name, short enough to fit a cursor however it is encoded, and the id settles the rest.
+const sortName = sql`left(agent.name, 100)`
+
 const directorySelection = sql`
     agent.id as "agentId",
     agent.workspace_id as "workspaceId",
     agent.name as "name",
+    ${sortName} as "sortName",
     agent.role_summary as "roleSummary",
     agent.avatar_ref as "avatarRef",
     agent.project_id as "projectId",
@@ -121,7 +128,7 @@ function directoryAgent(row: DirectoryRow): AccountDirectoryAgent {
 /**
  * Authorized Agents across every workspace the principal belongs to,
  * independent of the currently selected workspace (M11.03). Same-name Agents
- * are distinct entries: the page order is `(workspace_id, name, id)` and the
+ * are distinct entries: the page order is `(workspace_id, start of name, id)` and the
  * cursor carries all three, so pagination steps through one total order over
  * stable identities. `includeArchived` widens the lifecycle filter the way
  * the workspace-scoped listing does, and `q` narrows by Agent name inside the
@@ -142,7 +149,7 @@ export async function accountAgentDirectory(
   // every page applies the same filter to the same total order over stable ids.
   const search = options.q ? sql`and position(lower(${options.q}) in lower(agent.name)) > 0` : sql``
   const cursor = after
-    ? sql`and (agent.workspace_id, agent.name, agent.id) > (${after.workspaceId}::uuid, ${after.name}, ${after.id}::uuid)`
+    ? sql`and (agent.workspace_id, ${sortName}, agent.id) > (${after.workspaceId}::uuid, ${after.name}, ${after.id}::uuid)`
     : sql``
   const rows = await database.execute<DirectoryRow>(sql`
     select ${directorySelection}
@@ -150,7 +157,7 @@ export async function accountAgentDirectory(
     and ${lifecycle}
     ${search}
     ${cursor}
-    order by agent.workspace_id asc, agent.name asc, agent.id asc
+    order by agent.workspace_id asc, ${sortName} asc, agent.id asc
     limit ${limit + 1}
   `)
   const page = [...rows].slice(0, limit)
@@ -161,7 +168,7 @@ export async function accountAgentDirectory(
       ? {
           nextCursor: encodeAccountDirectoryCursor({
             id: last.agentId,
-            name: last.name,
+            name: last.sortName,
             workspaceId: last.workspaceId,
           }),
         }

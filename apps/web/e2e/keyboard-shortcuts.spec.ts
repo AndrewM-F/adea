@@ -188,3 +188,53 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     }).toPass({ timeout: 30_000 })
   })
 })
+
+test('moved app-wide chords work, are listed once in the Help Center, and run nothing while read', async ({
+  page,
+}) => {
+  await openView(page, '/?view=agent&scene=home')
+  await page.evaluate(() => {
+    window.location.hash = '#settings/keyboard'
+  })
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const help = page.getByRole('dialog', { name: 'Help Center' })
+  const search = page.getByRole('dialog', { name: 'Search workspace' })
+  const change = async (label: string, chord: string) => {
+    await settings.getByRole('button', { name: `Change the shortcut for ${label}` }).click()
+    await expect(settings.getByText('Press the new keys, or Escape to cancel.')).toBeVisible()
+    await page.keyboard.press(chord)
+  }
+  await change('Open the Help Center', 'Control+Alt+h')
+  await change('Open Settings', 'Control+Alt+s')
+  await change('Search the workspace', 'Control+Alt+q')
+  await expect(
+    settings.getByRole('button', { name: 'Reset the shortcut for Search the workspace' })
+  ).toBeVisible()
+  // Search's new keys are refused by name here and do not open it.
+  await change('Mark everything as read', 'Control+Alt+q')
+  await expect(settings.getByText('Already used by “Search the workspace”.')).toBeVisible()
+  await expect(search).toBeHidden()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+
+  await page.keyboard.press('Control+Alt+h')
+  await expect(help).toBeVisible()
+  await expect(help.getByText('Open search')).toHaveCount(0)
+  const row = (label: string) => help.getByRole('listitem').filter({ hasText: label })
+  await expect(row('Search the workspace')).toContainText('Q')
+  await expect(row('Open settings')).toHaveCount(1)
+  await expect(row('Open settings')).toContainText('S')
+  await page.keyboard.press('Escape')
+  await expect(help).toBeHidden()
+
+  await page.keyboard.press('Control+Alt+q')
+  await expect(search).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(search).toBeHidden()
+  await page.keyboard.press('Control+,')
+  await page.keyboard.press('Control+Alt+s')
+  await expect(settings).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+})

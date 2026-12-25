@@ -1939,6 +1939,39 @@ describe('channel gateway', () => {
     })
     expect(devReply).toMatchObject({ ok: true, operation: 'dev.capability.snapshot' })
 
+    // A file save carries bytes, which JSON has no form for: they reach the provider as sent.
+    let written: unknown
+    authority.registerCommandProvider('dev.files.write', (command) => {
+      written = (command.body as { content: unknown }).content
+      return null
+    })
+    const content = Uint8Array.from({ length: 256 }, (_, byte) => byte)
+    const worktreeId = randomUUID()
+    const identityOnDisk = { mtimeNs: '1', size: '1' }
+    for (const sent of [content, new Uint8Array()]) {
+      const saveReply = await bridge.devExecute({
+        schemaVersion: 1,
+        operation: 'dev.files.write',
+        requestId: randomUUID(),
+        nonce: Buffer.from(randomUUID()).toString('base64url'),
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        scope: SCOPE,
+        capabilities: ['dev.files.write'],
+        resource: { kind: 'workspace_root', id: worktreeId, generation: 1 },
+        body: {
+          worktreeId,
+          path: { worktreeId, rootIdentity: identityOnDisk, relativePath: 'notes.txt' },
+          expectedIdentity: identityOnDisk,
+          content: sent,
+          eolPolicy: 'preserve',
+        },
+      } as unknown as DevCommand)
+      expect(saveReply).toMatchObject({ ok: true })
+      expect(written).toBeInstanceOf(Uint8Array)
+      expect(written).toEqual(sent)
+    }
+
     // The bridge keeps its channel secret out of the window object; the
     // frozen bridge property is deliberately non-enumerable and non-writable.
     expect(Object.keys(window)).toEqual(['__ADEA_LAUNCH_BOOTSTRAP__'])

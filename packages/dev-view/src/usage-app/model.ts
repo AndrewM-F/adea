@@ -101,8 +101,9 @@ export function rangeFor(days: number, now: Date): { since: string; until: strin
 export function formatTokens(value: string | bigint): string {
   const n = Number(value)
   if (!Number.isFinite(n)) return '—'
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+  // Each unit starts where the one below would round up to 1000 of its own.
+  if (n >= 999.95e6) return `${(n / 1e9).toFixed(1)}B`
+  if (n >= 999.5e3) return `${(n / 1e6).toFixed(1)}M`
   if (n >= 1e3) return `${Math.round(n / 1e3)}K`
   return String(Math.round(n))
 }
@@ -187,7 +188,10 @@ function sumCounts(rows: readonly UsageTokenCounts[]): UsageTokenCounts {
 }
 
 /** The x-axis label for a row: a short day, a week start, or a month. */
-function periodLabel(row: UsageReportRow, granularity: UsageReportGranularity): string {
+function periodLabel(
+  row: Pick<UsageReportRow, 'period'>,
+  granularity: UsageReportGranularity
+): string {
   const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(row.period)
   if (!match) return row.period
   const [, year, month, day] = match
@@ -197,8 +201,33 @@ function periodLabel(row: UsageReportRow, granularity: UsageReportGranularity): 
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+/** The period after `period` (`YYYY-MM-DD` or `YYYY-MM`), in UTC so clock changes cannot skip one. */
+function nextPeriod(period: string, granularity: UsageReportGranularity): string {
+  const date = new Date(`${period.slice(0, 7)}-${period.slice(8) || '01'}T00:00:00Z`)
+  if (granularity === 'monthly') date.setUTCMonth(date.getUTCMonth() + 1)
+  else date.setUTCDate(date.getUTCDate() + (granularity === 'weekly' ? 7 : 1))
+  return date.toISOString().slice(0, granularity === 'monthly' ? 7 : 10)
+}
+
 /**
- * Stacked series for the chart: one per agent, aligned to the rows. Dollars or millions of tokens.
+ * The chart's periods, from the first one with use to the end of the range. The host leaves out
+ * periods with no use; drawn without them, days a week apart would stand side by side.
+ */
+function chartRows(report: UsageReport): readonly Pick<UsageReportRow, 'period' | 'agents'>[] {
+  const { granularity, rows } = report
+  const known = new Map(rows.map((row) => [row.period, row]))
+  const shape = granularity === 'monthly' ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/
+  if (rows.length === 0 || !rows.every((row) => shape.test(row.period))) return rows
+  const last = rows.at(-1)!.period
+  const end = report.until && report.until > last ? report.until : last
+  const filled: Pick<UsageReportRow, 'period' | 'agents'>[] = []
+  for (let at = rows[0]!.period; at <= end; at = nextPeriod(at, granularity))
+    filled.push(known.get(at) ?? { period: at, agents: [] })
+  return filled
+}
+
+/**
+ * Stacked series for the chart: one per agent, aligned to the periods. Dollars or millions of tokens.
  * Agents switched off in Sources are left out; the rest keep the colours they have with all shown.
  */
 export function chartSeries(
@@ -207,13 +236,14 @@ export function chartSeries(
   hidden: ReadonlySet<string> = new Set()
 ): { labels: string[]; series: { label: string; data: number[]; color: string }[] } {
   const order = agentOrder(report, measure)
-  const labels = report.rows.map((row) => periodLabel(row, report.granularity))
+  const rows = chartRows(report)
+  const labels = rows.map((row) => periodLabel(row, report.granularity))
   const series = order
     .filter((agent) => !hidden.has(agent))
     .map((agent) => ({
       label: agentName(agent),
       color: agentColor(agent, order),
-      data: report.rows.map((row) => {
+      data: rows.map((row) => {
         const found = row.agents.find((candidate) => candidate.agent === agent)
         if (!found) return 0
         return measure === 'cost'

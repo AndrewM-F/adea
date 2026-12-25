@@ -1,7 +1,8 @@
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { ActivityEvent } from '@adea-ai/dev-view/chat/notifications'
 import {
@@ -17,6 +18,7 @@ import {
   type ActivityDestinationState,
   type ActivityNotification,
 } from '../shell/src/notifications/activity-delivery'
+import { chimesWithoutNotification } from '../shell/src/notifications/completion-sound'
 import { openActivityLedger, type ActivityLedger } from '../shell/src/notifications/activity-ledger'
 import { createNativeActivityDestination } from '../shell/src/notifications/native-activity-destination'
 
@@ -74,6 +76,7 @@ function delivery(input: {
   preferences?: Partial<NotificationPreferenceValues>
   scopes?: readonly string[]
   foreground?: boolean
+  attended?: () => boolean
   now: () => number
 }) {
   return createActivityDelivery({
@@ -82,6 +85,7 @@ function delivery(input: {
     preferences: () => ({ ...defaultNotificationPreferences, ...input.preferences }),
     scopes: () => input.scopes ?? [SCOPE],
     foreground: () => input.foreground ?? false,
+    ...(input.attended ? { attended: input.attended } : {}),
     now: input.now,
     timeZone: () => 'UTC',
   })
@@ -126,7 +130,10 @@ describe('replay without duplicate notifications', () => {
     let up = false
     const target = destination({ accept: () => up })
     const sink = delivery({ ledger, target, now: () => DAY })
-    expect(sink.deliver(event())[0]).toMatchObject({ status: 'failed', reason: 'transport_failed' })
+    expect(sink.deliver(event())[0]).toMatchObject({
+      status: 'failed',
+      reason: 'transport_failed',
+    })
     up = true
     expect(sink.deliver(event())[0]).toMatchObject({ status: 'failed', reason: 'replay' })
     expect(ledger.get(event().id, 'native')?.status).toBe('failed')
@@ -225,6 +232,202 @@ describe('quiet hours and coalescing', () => {
     expect(target.sent).toHaveLength(4)
     expect(ledger.get('5', 'native')?.status).toBe('sent')
   })
+
+  test('a summary of many updates is one notification: the next update is not held back', () => {
+    let now = Date.parse('2026-07-01T03:00:00Z') // 23:00 in New York
+    // Each row settles a moment after the last, as on a real clock.
+    const ledger = open(ledgerPath(), () => now++)
+    const target = destination()
+    const sink = delivery({ ledger, target, preferences: { quietHours }, now: () => now })
+    for (const id of ['a', 'b', 'c', 'd']) sink.deliver(event({ id }))
+    now = Date.parse('2026-07-01T12:00:00Z') // 08:00 in New York
+    expect(sink.flush()).toBe(1)
+    now += 60_000
+    expect(sink.deliver(event({ id: 'e', kind: 'failed' }))[0]?.status).toBe('sent')
+    expect(target.sent).toHaveLength(2)
+  })
+
+  test('updates that waited are not announced to someone already back in ADEA', () => {
+    let now = DAY
+    let attended = false
+    const ledger = open(ledgerPath(), () => now)
+    const target = destination()
+    const sink = delivery({ ledger, target, attended: () => attended, now: () => now })
+    for (const id of ['1', '2', '3', '4', '5']) sink.deliver(event({ id }))
+    now += 11 * 60_000
+    attended = true
+    expect(sink.flush()).toBe(0)
+    expect(ledger.get('5', 'native')).toMatchObject({ status: 'quiet', reason: 'foreground' })
+    // Leaving again does not bring them back.
+    attended = false
+    expect(sink.flush()).toBe(0)
+    expect(target.sent).toHaveLength(3)
+  })
+
+  test('one waiting conversation run keeps its own words', () => {
+    let now = Date.parse('2026-07-01T03:00:00Z')
+    const scope = runtimeScopeKey({ accountId: 'account-1', workspaceId: 'workspace-1' })
+    const target = destination()
+    const sink = delivery({
+      ledger: open(ledgerPath(), () => now),
+      target,
+      preferences: { quietHours },
+      scopes: [scope],
+      now: () => now,
+    })
+    sink.deliver(
+      harnessRunActivityEvent(
+        { id: 'run-1:4:completed', kind: 'completed', runtimeSessionId: 's' },
+        scope
+      )
+    )
+    now = Date.parse('2026-07-01T12:00:00Z')
+    sink.flush()
+    expect(target.sent.map((sent) => sent.body)).toEqual(['A conversation finished.'])
+  })
+
+  test('a kind turned off while its update waited is not sent', () => {
+    let now = DAY
+    let notifyFinished = true
+    const ledger = open(ledgerPath(), () => now)
+    const target = destination()
+    const sink = createActivityDelivery({
+      ledger,
+      destinations: () => [target],
+      preferences: () => ({ ...defaultNotificationPreferences, notifyFinished }),
+      scopes: () => [SCOPE],
+      foreground: () => false,
+      now: () => now,
+      timeZone: () => 'UTC',
+    })
+    for (const id of ['1', '2', '3', '4']) sink.deliver(event({ id }))
+    sink.deliver(event({ id: '5', kind: 'failed' }))
+    expect(target.sent).toHaveLength(3)
+    notifyFinished = false
+    now += 11 * 60_000
+    sink.flush()
+    expect(target.sent.slice(3).map((sent) => sent.body)).toEqual(['A task hit an error.'])
+    expect(ledger.get('4', 'native')).toMatchObject({ status: 'quiet', reason: 'opted_out' })
+  })
+})
+
+describe('the completion chime without a notification', () => {
+  const scope = runtimeScopeKey({ accountId: 'account-1', workspaceId: 'workspace-1' })
+  const quietHours = { enabled: true, from: '22:00', to: '07:00', timeZone: 'America/New_York' }
+  const finish = (at: number, { replay = false, muted = false } = {}) => {
+    const preferences = { ...defaultNotificationPreferences, notifyFinished: muted, quietHours }
+    const sink = delivery({
+      ledger: open(ledgerPath(), () => at),
+      target: destination(muted ? { state: 'muted' } : {}),
+      preferences,
+      scopes: [scope],
+      now: () => at,
+    })
+    const intent = { id: 'run-1:4:completed', kind: 'completed' as const, runtimeSessionId: 's' }
+    if (replay) sink.deliver(harnessRunActivityEvent(intent, scope))
+    const outcomes = sink.deliver(harnessRunActivityEvent(intent, scope))
+    return chimesWithoutNotification(intent.kind, outcomes, quietHours, new Date(at))
+  }
+
+  test('plays by day, once', () => {
+    expect(finish(DAY)).toBe(true)
+    expect(finish(DAY, { replay: true })).toBe(false)
+    expect(finish(DAY, { muted: true })).toBe(true)
+  })
+
+  test('stays silent in quiet hours', () => {
+    const night = Date.parse('2026-07-01T03:00:00Z') // 23:00 in New York
+    expect(finish(night)).toBe(false)
+    expect(finish(night, { muted: true })).toBe(false)
+  })
+})
+
+describe('a record that refuses writes', () => {
+  /** What a full disk does: reads work, every insert and update fails. */
+  function refuseWrites(path: string) {
+    const db = new Database(path)
+    for (const change of ['INSERT', 'UPDATE'])
+      db.exec(`CREATE TRIGGER refuse_${change} BEFORE ${change} ON activity_deliveries
+        BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END`)
+    db.close()
+  }
+
+  test('an update is still sent, once', () => {
+    const path = ledgerPath()
+    const target = destination()
+    const sink = delivery({ ledger: open(path, () => DAY), target, now: () => DAY })
+    refuseWrites(path)
+    const approval = event({ kind: 'awaiting_approval' })
+    expect(sink.deliver(approval)[0]?.status).toBe('sent')
+    expect(sink.deliver(approval)[0]?.reason).toBe('replay')
+    expect(target.sent).toHaveLength(1)
+  })
+
+  test('a summary that cannot be recorded is not repeated', () => {
+    let now = DAY
+    const path = ledgerPath()
+    const target = destination()
+    const sink = delivery({ ledger: open(path, () => now), target, now: () => now })
+    for (const id of ['1', '2', '3', '4']) sink.deliver(event({ id }))
+    refuseWrites(path)
+    sink.deliver(event({ id: '5' }))
+    now += 11 * 60_000
+    expect(sink.flush()).toBe(1)
+    now += 11 * 60_000
+    expect(sink.flush()).toBe(0)
+    expect(target.sent).toHaveLength(4)
+  })
+})
+
+test('a row left by a crash between recording and sending is pruned; a waiting one is kept', () => {
+  let now = DAY
+  const ledger = open(ledgerPath(), () => now)
+  const row = {
+    destination: 'native',
+    scopeKey: SCOPE,
+    kind: 'failed' as const,
+    agentId: null,
+    reason: 'meaningful_change' as const,
+    link: {},
+  }
+  ledger.claim({ ...row, eventId: 'crashed', status: 'actionable' })
+  ledger.claim({ ...row, eventId: 'waiting', status: 'deferred' })
+  now += 31 * 24 * 60 * 60_000
+  expect(ledger.prune(now - 30 * 24 * 60 * 60_000)).toBe(1)
+  expect(ledger.get('crashed', 'native')).toBeUndefined()
+  expect(ledger.get('waiting', 'native')?.status).toBe('deferred')
+})
+
+describe('a damaged record', () => {
+  for (const [name, damage] of [
+    ['is not a database', () => Buffer.from('not a database, just text\n'.repeat(400))],
+    [
+      'has damaged pages',
+      (bytes: Buffer) => {
+        bytes.fill(0xff, 4096 * 2)
+        return bytes
+      },
+    ],
+  ] as const)
+    test(`that ${name} is set aside, so updates still arrive once`, () => {
+      const path = ledgerPath()
+      const target = destination()
+      const before = openActivityLedger(path, () => DAY)
+      const first = delivery({ ledger: before, target, now: () => DAY })
+      for (let index = 0; index < 60; index++)
+        first.deliver(event({ id: `old:${index}`, kind: 'awaiting_approval' }))
+      before.close()
+      writeFileSync(path, damage(readFileSync(path)))
+      target.sent.length = 0
+
+      const restarted = delivery({ ledger: open(path, () => DAY), target, now: () => DAY })
+      expect(restarted.deliver(event({ id: 'new' }))[0]?.status).toBe('sent')
+      // The new record is on disk: another start still knows the event.
+      const again = delivery({ ledger: open(path, () => DAY), target, now: () => DAY })
+      expect(again.deliver(event({ id: 'new' }))[0]?.reason).toBe('replay')
+      expect(target.sent).toHaveLength(1)
+      expect(readdirSync(dirname(path)).some((file) => file.includes('.corrupt-'))).toBe(true)
+    })
 })
 
 describe('preview redaction and opt-out', () => {
@@ -263,7 +466,10 @@ describe('preview redaction and opt-out', () => {
       now: () => DAY,
     }).deliver(event())
     expect(target.sent).toHaveLength(0)
-    expect(ledger.get(event().id, 'native')).toMatchObject({ status: 'quiet', reason: 'opted_out' })
+    expect(ledger.get(event().id, 'native')).toMatchObject({
+      status: 'quiet',
+      reason: 'opted_out',
+    })
   })
 
   test('a denied OS permission mutes the native destination', async () => {

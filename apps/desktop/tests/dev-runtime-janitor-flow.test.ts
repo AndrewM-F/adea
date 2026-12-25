@@ -17,6 +17,7 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -26,6 +27,7 @@ import { join, relative } from 'node:path'
 
 import {
   createJanitorAuthority,
+  pruneJanitorWorktree,
   readJanitorIgnoredPaths,
   readJanitorWorktreeFacts,
 } from '../shell/src/dev-runtime/resources/janitor'
@@ -75,8 +77,13 @@ function populate(path: string, files: Record<string, string>): void {
   }
 }
 
-function authority(extraSearchFolders: readonly string[] = []) {
+/** Two days after the fixture was written: the system sets the time an entry
+ * arrived in a folder, so a leftover can only be made by reading it later. */
+const later = () => Date.now() + 2 * 86_400_000
+
+function authority(extraSearchFolders: readonly string[] = [], now = later) {
   return createJanitorAuthority({
+    now,
     scope: SCOPE,
     home,
     tmpRoot: join(home, 'tmp'),
@@ -85,8 +92,7 @@ function authority(extraSearchFolders: readonly string[] = []) {
     searchRoots: () => [home, ...extraSearchFolders],
     gitWorktreeList: (root) =>
       runGitChecked(['worktree', 'list', '--porcelain'], { cwd: root }).then((r) => r.stdout),
-    gitWorktreePrune: (root) =>
-      runGitChecked(['worktree', 'prune'], { cwd: root }).then(() => undefined),
+    gitWorktreePrune: pruneJanitorWorktree,
     gitWorktreeLock: (root, path, reason) =>
       runGitChecked(['worktree', 'lock', '--reason', reason, '--', path], { cwd: root }).then(
         () => undefined
@@ -153,7 +159,11 @@ beforeAll(() => {
     'tmp/fresh-build/out.bin': 'x',
   })
   const old = new Date(Date.now() - 3 * 86_400_000)
+  utimesSync(join(home, 'tmp', 'old-build', 'out.bin'), old, old)
   utimesSync(join(home, 'tmp', 'old-build'), old, old)
+  const fresh = new Date(later())
+  utimesSync(join(home, 'tmp', 'fresh-build', 'out.bin'), fresh, fresh)
+  utimesSync(join(home, 'tmp', 'fresh-build'), fresh, fresh)
 
   // An abandoned project: dependencies and build output Git ignores, plus a
   // build folder it does NOT ignore. Everything, the project's own Git state
@@ -227,6 +237,13 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     expect(bySection(report.items, 'cache').map((item) => item.label)).toEqual(['com.example.app'])
     // Only the stale temp entry is offered.
     expect(bySection(report.items, 'temp').map((item) => item.label)).toEqual(['old-build'])
+  })
+
+  test('files unpacked or moved into the temp folder today are not offered', async () => {
+    // Old change times, as an archive or a moved folder keeps them.
+    const report = await authority([], Date.now).scan('junk')
+    expect(bySection(report.items, 'cache')).toHaveLength(1)
+    expect(bySection(report.items, 'temp')).toEqual([])
   })
 
   test('the preview reads uncommitted work and unpushed commits before anything runs', async () => {
@@ -340,6 +357,38 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     await expect(
       janitor.plan({ itemIds: ids, expectedGeneration: report.observationGeneration })
     ).rejects.toMatchObject({ code: 'invalid_state' })
+  })
+})
+
+describe('janitor flow: one stale registration', () => {
+  test('pruning one entry keeps the stale ones nobody picked', async () => {
+    const repo = join(home, 'stale-repo')
+    try {
+      initRepository(repo)
+      for (const name of ['gone', 'unplugged-drive']) {
+        addWorktree(repo, join(home, 'volume', name), name)
+        rmSync(join(home, 'volume', name), { recursive: true })
+      }
+      const janitor = authority()
+      const report = await janitor.scan()
+      const item = report.items.find((candidate) => candidate.pathLabel === '~/volume/gone')!
+      expect(item.disposal).toBe('prune')
+      const planned = await janitor.plan({
+        itemIds: [item.id],
+        expectedGeneration: report.observationGeneration,
+      })
+      const result = await janitor.commit(
+        { planId: planned.plan.id, planDigest: planned.plan.digest },
+        planned.plan.resource
+      )
+      expect(result.outcomes[0]?.outcome).toBe('pruned')
+      const left = git(repo, 'worktree', 'list', '--porcelain')
+      expect(left).not.toContain('volume/gone')
+      expect(left).toContain('volume/unplugged-drive')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+      rmSync(join(home, 'volume'), { recursive: true, force: true })
+    }
   })
 })
 
@@ -463,6 +512,18 @@ describe('janitor flow: stale dependencies and build output', () => {
     expect(readdirSync(join(home, '.Trash')).some((name) => name.includes('dist'))).toBe(true)
     // Tracked source is untouched.
     expect(existsSync(join(home, 'Developer', 'old-proj', '.gitignore'))).toBe(true)
+  })
+
+  // The administrator can enter every folder, so there this proves nothing.
+  test('a folder this user may not enter does not fail the scan', async () => {
+    const closed = join(home, 'closed')
+    mkdirSync(closed, { mode: 0o000 })
+    try {
+      const report = await authority().scan()
+      expect(report.discovery?.repositoriesChecked).toBeGreaterThan(0)
+    } finally {
+      rmdirSync(closed)
+    }
   })
 
   test('a folder the owner adds is searched too, so its worktrees surface', async () => {

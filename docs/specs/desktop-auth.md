@@ -502,8 +502,8 @@ development app), where the payload is the base64url prompt-link document define
 `packages/types/src/prompt-link.ts` (at most `PROMPT_LINK_MAX_PAYLOAD` characters). It is never a
 credential, opens nothing by itself and is held, not acted on:
 `apps/desktop/shell/src/prompt-link-inbox.ts` keeps only the latest valid link, announces it with
-the `desktop-prompt-link` event, and hands it once to `desktop_prompt_link_take`. The window then
-decodes it and shows a review; only the person's choice turns it into a draft, and nothing is
+the `desktop-prompt-link` event, and hands it once to `desktop_prompt_link_take`
+from the main window (a pop-out's call gets nothing). The window then decodes it and shows a review; only the person's choice turns it into a draft, and nothing is
 sent, cloned, checked out or granted. Any URL that is not exactly that shape falls through to the
 auth callback receiver unchanged, so the callback contract above is not widened. Because a prompt
 link is longer than a callback, the open-url bound (`OPEN_URL_MAX_LENGTH` in
@@ -653,8 +653,9 @@ authenticated scope is unchanged and the new host projection still resolves
 the same non-archived session; an unbind, scope change, or invalid session
 clears it. The shell derives notification intent only from canonical
 durable `run.status` transitions and suppresses notifications when the desktop
-window is focused with a selected runtime session. Native requests contain only the fixed title
-`Adea` and body `A conversation needs your attention.`; an API call returning
+window is focused with a selected runtime session. Each window reports its own session, and the
+window used last answers, so a pop-out's session never stands for the main window's.
+Native requests contain only the fixed title `Adea` and body `A conversation needs your attention.`; an API call returning
 is not a delivery receipt. Missing or throwing notification APIs do not alter
 the durable run transition.
 

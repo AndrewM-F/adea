@@ -187,6 +187,7 @@ function MachinePreviews(props: {
       <ItemGroup aria-label={`Previews on ${props.machine.name}`}>
         <For
           each={props.machine.forwards}
+          keyed={(preview) => preview.forward}
           fallback={
             <Show when={ready()}>
               <ItemGroupEntry variant="outline" media={<Radio aria-hidden="true" />}>
@@ -201,35 +202,38 @@ function MachinePreviews(props: {
               variant="outline"
               stackTrailing
               media={
-                preview.public ? <Globe aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />
+                preview().public ? <Globe aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />
               }
               trailing={
                 <>
-                  <Badge variant={preview.public ? 'warning' : 'secondary'}>
-                    {preview.public ? 'Public' : 'Private'}
+                  <Badge variant={preview().public ? 'warning' : 'secondary'}>
+                    {preview().public ? 'Public' : 'Private'}
                   </Badge>
-                  <Show when={preview.public && props.manage}>
+                  <Show when={preview().public && props.manage}>
                     <Button
                       variant="outline"
                       size="sm"
                       disabled={props.machine.stale || !!busy()}
-                      aria-label={`Make private, port ${preview.port}`}
+                      aria-label={`Make private, port ${preview().port}`}
                       onClick={() =>
-                        void act(preview.forward, 'The preview is still public.', (at) =>
-                          props.roam.call('ports.makePrivate', { ...at, forward: preview.forward })
+                        void act(preview().forward, 'The preview is still public.', (at) =>
+                          props.roam.call('ports.makePrivate', {
+                            ...at,
+                            forward: preview().forward,
+                          })
                         )
                       }
                     >
                       Make private
                     </Button>
                   </Show>
-                  <Show when={previewUrl(preview)}>
+                  <Show when={previewUrl(preview())}>
                     {(url) => (
                       <ActionButton
                         variant="ghost"
                         size="icon-sm"
                         tooltip="Open the preview"
-                        aria-label={`Open the preview of port ${preview.port}`}
+                        aria-label={`Open the preview of port ${preview().port}`}
                         disabled={!ready()}
                         onClick={() => props.openPreview(url())}
                       >
@@ -242,12 +246,12 @@ function MachinePreviews(props: {
                       variant="ghost"
                       size="icon-sm"
                       tooltip="Close the preview for everyone"
-                      aria-label={`Close the preview of port ${preview.port}`}
-                      loading={busy() === preview.forward}
+                      aria-label={`Close the preview of port ${preview().port}`}
+                      loading={busy() === preview().forward}
                       disabled={props.machine.stale}
                       onClick={() =>
-                        void act(preview.forward, 'The preview was not closed.', (at) =>
-                          props.roam.call('ports.close', { ...at, forward: preview.forward })
+                        void act(preview().forward, 'The preview was not closed.', (at) =>
+                          props.roam.call('ports.close', { ...at, forward: preview().forward })
                         )
                       }
                     >
@@ -257,12 +261,12 @@ function MachinePreviews(props: {
                 </>
               }
             >
-              <ItemTitle>{preview.name || `Port ${preview.port}`}</ItemTitle>
+              <ItemTitle>{preview().name || `Port ${preview().port}`}</ItemTitle>
               <ItemDescription>
-                {preview.name ? `Port ${preview.port}, opened` : 'Opened'}{' '}
-                {preview.opened?.kind === 'agent'
+                {preview().name ? `Port ${preview().port}, opened` : 'Opened'}{' '}
+                {preview().opened?.kind === 'agent'
                   ? 'by an agent'
-                  : preview.opened
+                  : preview().opened
                     ? 'by a person'
                     : 'on the machine'}
               </ItemDescription>

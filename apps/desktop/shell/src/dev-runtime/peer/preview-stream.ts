@@ -35,6 +35,8 @@ type Lease = {
   expiresAt: number
   next: number
   exchanging: boolean
+  /** The last exchange carried bytes to the server, so an upload may be under way. */
+  sending: boolean
 }
 
 const error = (status: number, code: string) => ({ status, body: { code } })
@@ -113,6 +115,7 @@ export function createPeerPreviewStream(input: {
       expiresAt: Date.now() + IDLE_MS,
       next: 0,
       exchanging: false,
+      sending: false,
     }
     leases.set(lease.id, lease)
     sweep ??= setInterval(() => {
@@ -185,6 +188,11 @@ export function createPeerPreviewStream(input: {
     } catch {
       return error(400, 'invalid_preview_bytes')
     }
+    // A server answers a request once it has all of it. Holding every chunk of an upload for output
+    // would send it at one chunk per wait, so only its first exchange, and the reads after it, wait.
+    const uploading =
+      bytes !== undefined && (lease.sending || bytes.length === PEER_PREVIEW_MAX_CHUNK_BYTES)
+    lease.sending = bytes !== undefined
     lease.exchanging = true
     lease.next += 1
     lease.expiresAt = Date.now() + IDLE_MS
@@ -197,7 +205,7 @@ export function createPeerPreviewStream(input: {
       }
       if (eof) socket.end()
       clearTimeout(writeDeadline)
-      if (read !== false) await waitForOutput(socket)
+      if (read !== false && !uploading) await waitForOutput(socket)
       if (!live(lease)) {
         close(lease)
         return error(404, 'preview_unavailable')
@@ -205,6 +213,8 @@ export function createPeerPreviewStream(input: {
       const count =
         read === false ? 0 : Math.min(socket.readableLength, PEER_PREVIEW_MAX_CHUNK_BYTES)
       const chunk = count ? (socket.read(count) as Buffer | null) : null
+      // Answered: what comes next is another request on this connection, not more of this one.
+      if (chunk) lease.sending = false
       const end = (socket.readableEnded || socket.destroyed) && socket.readableLength === 0
       if (end && socket.writableEnded) close(lease)
       return {

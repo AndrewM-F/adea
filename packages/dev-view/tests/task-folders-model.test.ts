@@ -144,6 +144,7 @@ describe('task folders model', () => {
     expect(pullRequestBase('develop')).toBe('develop')
     expect(pullRequestBase('a'.repeat(40))).toBeUndefined()
     expect(pullRequestBase('refs/tags/v1')).toBeUndefined()
+    expect(pullRequestBase('HEAD')).toBeUndefined()
     expect(pullRequestBody(folder, 'adea')).toBe(
       'Task: Shared toolbar\n\nChanged together with:\n- packages/ui'
     )

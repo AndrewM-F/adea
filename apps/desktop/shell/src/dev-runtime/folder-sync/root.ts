@@ -52,6 +52,8 @@ export type FolderSyncErrorCode =
   | 'invalid'
   | 'not_git'
   | 'too_many_files'
+  /** This person or this disk may not hold that one file. */
+  | 'unwritable'
   | 'unavailable'
 
 export class FolderSyncError extends Error {
@@ -92,6 +94,8 @@ export type FolderSyncRoot = Readonly<{
   remove(path: string, base: string): Promise<void>
   bundleSince(branch: string, base: string): Promise<FolderSyncBundleAnswer>
   apply(upload: string, branch: string, from: string, to: string): Promise<FolderSyncApplyAnswer>
+  /** The file as a commit of this checkout writes it to disk; undefined when it has none. */
+  committed(commit: string, path: string): Promise<Uint8Array | undefined>
   /** Drops staged uploads and bundles. */
   close(): void
 }>
@@ -108,6 +112,15 @@ const STASH_IDENTITY = {
   GIT_COMMITTER_NAME: 'ADEA sync',
   GIT_COMMITTER_EMAIL: 'sync@adea.invalid',
 }
+
+/** What a refused write or delete of one path means: nothing for the others, unless the disk fails. */
+const pathError = (error: unknown): unknown =>
+  error instanceof FolderSyncError ||
+  ['ENOSPC', 'EDQUOT', 'EIO', 'EMFILE', 'ENFILE'].includes(
+    (error as NodeJS.ErrnoException | undefined)?.code ?? 'EIO'
+  )
+    ? error
+    : new FolderSyncError('unwritable', 'the file cannot be written on this machine')
 
 /** Paths as one git child takes them: Windows allows 32,767 characters for a whole command line. */
 const ARGUMENTS_MAX = 200
@@ -212,9 +225,24 @@ export function createFolderSyncRoot(input: {
       cached.ino === stat.ino
     )
       return cached.h
-    const h = bare(await hashFileAt(absolute))
+    let h: string
+    try {
+      h = bare(await hashFileAt(absolute))
+    } catch {
+      // Gone since, or not this person's to read: one file never stops the others from syncing.
+      hashes.delete(path)
+      return undefined
+    }
     hashes.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino, h })
     return h
+  }
+
+  const committed: FolderSyncRoot['committed'] = async (commit, path) => {
+    const shown = await runGit(['cat-file', '--filters', `${commit}:./${path}`], {
+      cwd: root,
+      stdout: 'bytes',
+    }).catch(() => undefined)
+    return shown?.exitCode === 0 ? Buffer.from(shown.stdout, 'latin1') : undefined
   }
 
   const isCheckout = async () => {
@@ -285,9 +313,9 @@ export function createFolderSyncRoot(input: {
       try {
         names = readdirSync(directory).toSorted()
       } catch {
-        // The project folder itself (its drive is not mounted, say) is not an empty one.
+        // A folder that is gone (moved, on a disk that is not mounted) is not an empty one.
         if (relative === '')
-          throw new FolderSyncError('unavailable', 'the project folder cannot be read')
+          throw new FolderSyncError('unavailable', 'the folder cannot be read right now')
         return
       }
       for (const name of names) {
@@ -513,6 +541,8 @@ export function createFolderSyncRoot(input: {
     if ('bundle' in finished.target) return { done: true }
     try {
       await place(finished, finished.target)
+    } catch (error) {
+      throw pathError(error)
     } finally {
       rmSync(finished.path, { force: true })
       staged.delete(chunk.upload)
@@ -522,10 +552,21 @@ export function createFolderSyncRoot(input: {
 
   const remove: FolderSyncRoot['remove'] = async (path, base) => {
     const absolute = inRoot(path)
-    if (!existsSync(absolute)) return
+    try {
+      lstatSync(absolute)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return
+      // In a folder that cannot be read the file is not gone, only out of sight.
+      throw new FolderSyncError('changed', 'the file cannot be read right now')
+    }
     const current = await hashOf(path, absolute)
     if (current !== base) throw new FolderSyncError('changed', 'the file changed on this machine')
-    unlinkSync(absolute)
+    try {
+      unlinkSync(absolute)
+    } catch (error) {
+      throw pathError(error)
+    }
     hashes.delete(path)
     // Folders the delete left empty go too, never the synced folder itself.
     const segments = path.split('/').slice(0, -1)
@@ -725,6 +766,7 @@ export function createFolderSyncRoot(input: {
     remove,
     bundleSince,
     apply,
+    committed,
     close() {
       for (const upload of staged.values()) rmSync(upload.path, { force: true })
       for (const bundle of bundles.values()) rmSync(bundle.path, { force: true })

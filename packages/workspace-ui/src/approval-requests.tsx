@@ -6,6 +6,7 @@ import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 
 import { keepFocus } from './keep-focus'
+import { firstPress } from './first-press'
 import { keyedRows } from './keyed-rows'
 import { createStandingToast } from './standing-toast'
 import type { RelayApprovalRequest, SpendAlertNotice } from './platform'
@@ -146,7 +147,7 @@ export function ApprovalRequests(props: {
                           size="sm"
                           aria-disabled={busy() === undefined ? undefined : 'true'}
                           aria-label={`Approve ${row.item().name}`}
-                          onClick={() => void decide(row.key, props.onApprove)}
+                          onClick={firstPress(() => void decide(row.key, props.onApprove))}
                         >
                           Approve
                         </Button>
@@ -155,7 +156,7 @@ export function ApprovalRequests(props: {
                           variant="ghost"
                           aria-disabled={busy() === undefined ? undefined : 'true'}
                           aria-label={`Deny ${row.item().name}`}
-                          onClick={() => void decide(row.key, props.onDeny)}
+                          onClick={firstPress(() => void decide(row.key, props.onDeny))}
                         >
                           Deny
                         </Button>

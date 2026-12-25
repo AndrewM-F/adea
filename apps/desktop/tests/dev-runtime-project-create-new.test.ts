@@ -13,7 +13,7 @@ import {
   newProjectIconSvg,
 } from '../shell/src/dev-runtime/projects/create-new'
 import { registerProjectSessionRuntime } from '../shell/src/dev-runtime/project-session/register'
-import { runGit } from '../shell/src/dev-runtime/worktrees/git-run'
+import { GitChildKilledError, runGit } from '../shell/src/dev-runtime/worktrees/git-run'
 import { decodeNewProjectResult } from '../../../packages/types/src/dev-runtime'
 import type { DevCommand, DevOperation, Scope } from '../../../packages/types/src/dev-runtime'
 
@@ -74,6 +74,19 @@ describe('new project folders (T3 Code port)', () => {
       'git is broken'
     )
     expect(existsSync(join(projectsRoot, 'broken'))).toBe(false)
+  })
+
+  test('a first commit that waits too long for a passphrase keeps the project', async () => {
+    const folder = await createNewProjectFolder('Signed', {
+      projectsRoot: join(root, 'Projects'),
+      git: async (args, options) => {
+        if (args.includes('commit'))
+          throw new GitChildKilledError('remote_unavailable', 'git commit exceeded 30000ms', true)
+        return git(args, options)
+      },
+    })
+    expect(folder.commitError).toContain('too long')
+    expect(existsSync(join(folder.workspaceRoot, 'README.md'))).toBe(true)
   })
 })
 

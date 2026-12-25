@@ -25,9 +25,9 @@ import type {
   ResourcePreferences,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { parseLsofOutput } from '../browser/port-inventory'
-import { readLinuxProcListeningServices } from './linux-proc-ports'
 import { classifyAdeaTree, summarizeAdeaMemory } from './adea-memory'
 import { completed, type CappedCommandRunner } from './capped-command'
+import { MIN_CPU_INTERVAL_MS } from './metrics'
 import { macFootprintReader, type FootprintReader } from './process-footprint'
 import { parseCpuSeconds } from './sample-processes'
 
@@ -197,6 +197,26 @@ function parseArgsListing(stdout: string): Map<number, string> {
   return args
 }
 
+/** lsof writes a byte it does not call printable as `\xNN`, in the C locale every byte of a
+ * non-ASCII letter, and a backslash as `\\`; the path itself holds none of those escapes. */
+function lsofPath(text: string): string {
+  if (!text.includes('\\')) return text
+  const bytes: number[] = []
+  const controls: Record<string, number> = { b: 8, t: 9, n: 10, f: 12, r: 13, '\\': 92 }
+  for (let index = 0; index < text.length; index += 1) {
+    const hex = /^\\x([0-9a-f]{2})/i.exec(text.slice(index, index + 4))?.[1]
+    const control = text[index] === '\\' ? controls[text[index + 1] ?? ''] : undefined
+    if (hex !== undefined) {
+      bytes.push(Number.parseInt(hex, 16))
+      index += 3
+    } else if (control !== undefined) {
+      bytes.push(control)
+      index += 1
+    } else bytes.push(text.charCodeAt(index)) // Every other byte lsof prints here is ASCII.
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
 /** Parses `lsof -a -d cwd -nP -F pn -p <pids>` into a PID → cwd map. */
 function parseCwdListing(stdout: string): Map<number, string> {
   const cwd = new Map<number, string>()
@@ -206,7 +226,7 @@ function parseCwdListing(stdout: string): Map<number, string> {
       const parsed = Number(line.slice(1))
       pid = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
     } else if (line.startsWith('n') && pid !== undefined && !cwd.has(pid)) {
-      cwd.set(pid, line.slice(1))
+      cwd.set(pid, lsofPath(line.slice(1)))
     }
   }
   return cwd
@@ -345,6 +365,10 @@ export function protectionFor(
   return 'none'
 }
 
+function cpuKey(row: Pick<ProcessListingRow, 'pid' | 'startIdentity'>): string {
+  return `${row.pid} ${row.startIdentity}`
+}
+
 function foreignProcessId(
   row: Pick<ProcessListingRow, 'pid' | 'startIdentity' | 'executableIdentity'>
 ): string {
@@ -424,11 +448,14 @@ export type MachineInventoryInput = Readonly<{
   selfUid?: number
   home?: string
   machineStats?: () => MachineStats
-  /** Per-process physical footprint (macOS `proc_pid_rusage`). Absent, or undefined for a PID,
+  /** Per-process memory without shared pages (./process-footprint.ts). Undefined for a PID
    * means that process is measured by its resident bytes. Defaults to the macOS reader. */
   footprint?: FootprintReader | null
   /** Live Adea terminals Herdr Core keeps for another workspace or account on this device. */
   otherWorkspaceTerminals?: () => number | undefined
+  /** Program PIDs of the live Adea terminals. Herdr Core keeps them outside the shell's own
+   * process tree once the app has restarted; they and the Core processes above them are Adea's. */
+  terminalPids?: () => readonly number[]
   now?: () => number
 }>
 
@@ -459,7 +486,9 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
   let pulls = 0
   const generations = new Map<string, number>()
   const history = new Map<string, HistoryPoint[]>()
-  const cpuPrevious = new Map<string, { at: number; seconds: number }>()
+  /** Every process's CPU seconds at one earlier pull, per process: a row's tree changes from
+   * pull to pull, so its sum then is no baseline for its sum now. */
+  let cpuBaseline: { at: number; seconds: Map<string, number | undefined> } | undefined
   const cwdCache = new Map<string, string | null>()
   let listenerCache: { at: number; byPid: Map<number, number[]> | undefined } | undefined
   let latest = new Map<string, ForeignObservation>()
@@ -478,10 +507,8 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       (result.exitCode === 0 || (result.exitCode === 1 && result.stdout.trim() === ''))
     let byPid: Map<number, number[]> | undefined
     const discovered = trustworthy
-      ? parseLsofOutput(result.stdout)
-      : process.platform === 'linux' && result.spawnFailed
-        ? readLinuxProcListeningServices({ ipv4Only: false })
-        : undefined
+      ? parseLsofOutput(result.stdout, { distinguishProcesses: true })
+      : undefined
     if (discovered) {
       byPid = new Map()
       for (const service of discovered) {
@@ -566,9 +593,25 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
     const args = completed(argsResult)
       ? parseArgsListing(argsResult.stdout)
       : new Map<number, string>()
-    const listenerPorts = await listeners(prefs)
+    const listening = await listeners(prefs)
 
     const byPid = new Map(rows.map((row) => [row.pid, row]))
+    // Two servers may hold one port (one on IPv4, one on IPv6) and both are listed. A worker that
+    // shares the socket of a process above it is not a server of its own: its port stays there.
+    const listenerPorts = listening && new Map<number, number[]>()
+    for (const [pid, ports] of listening ?? []) {
+      let own = ports
+      for (
+        let parent = byPid.get(byPid.get(pid)?.ppid ?? -1), hops = 0;
+        parent && own.length > 0 && hops < MAX_ATTRIBUTION_HOPS;
+        hops += 1
+      ) {
+        const held = listening?.get(parent.pid)
+        if (held) own = own.filter((port) => !held.includes(port))
+        parent = byPid.get(parent.ppid)
+      }
+      if (own.length > 0) listenerPorts?.set(pid, own)
+    }
     const children = new Map<number, number[]>()
     for (const row of rows) {
       if (row.ppid === row.pid) continue
@@ -597,12 +640,27 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       adeaTree.add(pid)
       for (const child of descendants(pid)) adeaTree.add(child)
     }
+    // Core outlives the app, so after a restart it and every terminal it holds hang off PID 1.
+    // They are still Adea's: nobody may be offered to stop them as someone else's process.
+    const ownTree = new Set(adeaTree)
+    for (const terminalPid of input.terminalPids?.() ?? []) {
+      let core: number | undefined
+      for (
+        let parent = byPid.get(byPid.get(terminalPid)?.ppid ?? -1);
+        parent && parent.pid !== core && basename(parent.executableIdentity) === 'herdr-core';
+        parent = byPid.get(parent.ppid)
+      )
+        core = parent.pid
+      if (core === undefined || ownTree.has(core)) continue
+      ownTree.add(core)
+      for (const child of descendants(core)) ownTree.add(child)
+    }
     const inAdeaTerminal = new Set<number>()
-    for (const pid of adeaTree) {
+    for (const pid of ownTree) {
       if (pid === selfPid || owned.has(pid)) continue
       for (
         let cursor = byPid.get(byPid.get(pid)?.ppid ?? -1), hops = 0;
-        cursor && hops < 64 && adeaTree.has(cursor.pid);
+        cursor && hops < 64 && ownTree.has(cursor.pid);
         hops += 1
       ) {
         if (SHELL_NAMES.has(basename(cursor.executableIdentity).replace(/^-/, ''))) {
@@ -613,7 +671,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
         cursor = byPid.get(cursor.ppid)
       }
     }
-    const adea = new Set<number>([...adeaTree].filter((pid) => !inAdeaTerminal.has(pid)))
+    const adea = new Set<number>([...ownTree].filter((pid) => !inAdeaTerminal.has(pid)))
     // Each process's memory: its physical footprint where the OS reports it (RSS counts the pages
     // every Chromium and Bun process shares once per process, so a sum of RSS over the tree reads
     // high), its resident bytes otherwise. Read once per process per pull.
@@ -665,7 +723,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       pid = byPid.get(pid)?.ppid
     }
     adeaPids = adea
-    const excluded = (pid: number) => adeaTree.has(pid) && !inAdeaTerminal.has(pid)
+    const excluded = (pid: number) => ownTree.has(pid) && !inAdeaTerminal.has(pid)
 
     const context: ProtectionContext = {
       selfUid,
@@ -721,6 +779,8 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       cwdCache.set(foreignProcessId(row), cwd.get(pid) ?? null)
     }
 
+    const keepCpu =
+      cpuBaseline !== undefined && at >= cpuBaseline.at && at - cpuBaseline.at < MIN_CPU_INTERVAL_MS
     const next = new Map<string, ForeignObservation>()
     const records: ForeignProcessRecord[] = []
     for (const pid of roots) {
@@ -740,16 +800,21 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
       }
       const treeBytes = tree.reduce((sum, child) => sum + memoryOf(child.pid), memoryOf(row.pid))
 
-      let cpuPercent: number | undefined
-      const cpuSeconds = [row, ...tree].every((member) => member.cpuSeconds !== undefined)
-        ? [row, ...tree].reduce((sum, member) => sum + (member.cpuSeconds as number), 0)
-        : undefined
-      const previous = cpuPrevious.get(id)
-      if (cpuSeconds !== undefined) {
-        if (previous && at > previous.at && cpuSeconds >= previous.seconds) {
-          cpuPercent = ((cpuSeconds - previous.seconds) / ((at - previous.at) / 1000)) * 100
+      let cpuPercent = keepCpu ? latest.get(id)?.record.cpuPercent : undefined
+      if (!keepCpu && cpuBaseline && at > cpuBaseline.at && cpuBaseline.seconds.has(cpuKey(row))) {
+        let used: number | undefined = 0
+        for (const member of [row, ...tree]) {
+          // A process the baseline has not seen started since: all its time is new.
+          const before = cpuBaseline.seconds.has(cpuKey(member))
+            ? cpuBaseline.seconds.get(cpuKey(member))
+            : 0
+          if (member.cpuSeconds === undefined || before === undefined) {
+            used = undefined
+            break
+          }
+          used += Math.max(0, member.cpuSeconds - before)
         }
-        cpuPrevious.set(id, { at, seconds: cpuSeconds })
+        if (used !== undefined) cpuPercent = (used / ((at - cpuBaseline.at) / 1000)) * 100
       }
 
       const points = (history.get(id) ?? []).filter(
@@ -793,6 +858,7 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
         ...(cwdText ? { cwdLabel: bounded(homeRelative(cwdText, home), COMMAND_PREVIEW_MAX) } : {}),
         ...(worktreeId !== undefined ? { worktreeId } : {}),
         attribution,
+        ...(inAdeaTerminal.has(pid) ? { adeaTerminal: true as const } : {}),
         listeningPorts: [...(listenerPorts?.get(pid) ?? [])].toSorted((a, b) => a - b),
         childCount: tree.length,
         residentBytes: String(treeBytes),
@@ -822,9 +888,10 @@ export function createMachineInventory(input: MachineInventoryInput): MachineInv
 
     // Forget rows that disappeared so history and caches stay bounded.
     for (const id of history.keys()) if (!next.has(id)) history.delete(id)
-    for (const id of cpuPrevious.keys()) if (!next.has(id)) cpuPrevious.delete(id)
     for (const id of cwdCache.keys()) if (!next.has(id)) cwdCache.delete(id)
     for (const id of generations.keys()) if (!next.has(id)) generations.delete(id)
+    if (!keepCpu)
+      cpuBaseline = { at, seconds: new Map(rows.map((row) => [cpuKey(row), row.cpuSeconds])) }
     latest = next
 
     let otherWorkspaceTerminals: number | undefined

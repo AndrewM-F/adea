@@ -7,6 +7,14 @@ export function errorFields(error: unknown): ErrorLike {
   return typeof error === 'object' && error !== null ? (error as ErrorLike) : {}
 }
 
+/** Where this system keeps the Pi host's keys, and what to do when it does not open. */
+function keyStoreText(): string {
+  const system = globalThis.navigator?.platform ?? ''
+  if (/^win/i.test(system)) return "Pi host can't open Credential Manager. Start the host again."
+  const store = /mac/i.test(system) ? 'the Keychain' : 'your keyring'
+  return `Pi host can't open ${store}. Unlock it, then start the host.`
+}
+
 /**
  * Why this machine's Pi host is not serving, by the status the desktop names (`PiDeviceStatus`).
  * The keys live in its vault, so they cannot be listed or changed until it serves. `start` is
@@ -25,7 +33,9 @@ const PI_HOST_REASONS: Readonly<Record<string, Readonly<{ text: string; start: b
   },
   insecure_cloud: { text: 'Pi host will not connect to an insecure server.', start: false },
   credential_store_unavailable: {
-    text: "Pi host can't open the Keychain. Unlock it, then start the host.",
+    get text() {
+      return keyStoreText()
+    },
     start: true,
   },
   pairing_update_required: { text: 'Update ADEA to start the Pi host.', start: false },

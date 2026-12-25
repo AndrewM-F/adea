@@ -188,31 +188,32 @@ test('block keys work from the command input, say the block and show its actions
   expect(document.activeElement === input).toBe(true)
 })
 
-test('completions are a list box the input points into', async () => {
+test('the lit completion is announced while the input keeps the focus', async () => {
   const { container, output, find } = await openPane()
   await output(session)
   const input = find<HTMLTextAreaElement>('[aria-label="Command input"]')
   expect(input.hasAttribute('aria-controls')).toBe(false)
+  const live = () => find('.dev-terminal-sr[aria-live="polite"]').textContent ?? ''
+  expect(live()).toBe('')
   input.focus()
   input.value = 'git '
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
   press(input, 'Tab')
   await settle()
-  const list = find('[role="listbox"]')
+  const list = find('[aria-label="Completions"]')
   expect(input.getAttribute('aria-controls')).toBe(list.id)
-  const active = () =>
-    container.querySelector(`[id="${input.getAttribute('aria-activedescendant')}"]`)
-  expect(active()?.getAttribute('role')).toBe('option')
-  expect(active()?.getAttribute('aria-selected')).toBe('true')
-  const first = active()?.id
+  const lit = () => container.querySelector('[data-active="true"] code')?.textContent ?? 'none'
+  expect(live()).toStartWith(`${lit()}, 1 of `)
+  const first = lit()
   press(input, 'ArrowDown')
   await settle()
-  expect(active()?.id).not.toBe(first)
-  expect(active()?.getAttribute('aria-selected')).toBe('true')
+  expect(lit()).not.toBe(first)
+  expect(live()).toStartWith(`${lit()}, 2 of `)
+  expect(document.activeElement).toBe(input)
   press(input, 'Escape')
   await settle()
-  expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  expect(live()).toBe('')
 })
 
 test('the Screen reader setting puts the output in the accessibility tree', async () => {

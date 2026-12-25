@@ -21,10 +21,11 @@
 // another's branch. When that cannot be told, the change stays uncommitted for the person.
 // Each session also gets a short rule in its prompt: stay on your branch, don't run git commit,
 // checkout, switch, merge or rebase; Adea commits for you.
-import { isAbsolute, normalize, relative, sep } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, normalize, relative, sep } from 'node:path'
 
 import { turnShare, nodeSessionFiles, SNAPSHOT_MAX_FILES, type SessionFiles } from './agent-hunks'
-import type { ButCli } from './cli'
+import { ButCliError, refusedPaths, type ButCli } from './cli'
 
 type SessionBranchRecord = Readonly<{
   sessionId: string
@@ -32,7 +33,51 @@ type SessionBranchRecord = Readonly<{
   branch: string
 }>
 
+/** Which branch each session has, kept across restarts: GitButler refuses a file on another branch's
+ *  lines, so a resumed session on a new branch could no longer commit the files it had committed. */
+export type SavedBranches = Readonly<{
+  find(sessionId: string, repoRoot: string): string | undefined
+  save(record: SessionBranchRecord): void
+}>
+
+/** The sessions whose branch is remembered; past it the oldest are forgotten. */
+const SAVED_MAX = 1000
+
+export function createSavedBranches(path: string): SavedBranches {
+  function read(): SessionBranchRecord[] {
+    try {
+      const records = JSON.parse(readFileSync(path, 'utf8')) as unknown
+      return Array.isArray(records)
+        ? records.filter(
+            (record): record is SessionBranchRecord =>
+              typeof record?.sessionId === 'string' &&
+              typeof record.repoRoot === 'string' &&
+              typeof record.branch === 'string'
+          )
+        : []
+    } catch {
+      return []
+    }
+  }
+  return {
+    find: (sessionId, repoRoot) =>
+      read().find((record) => record.sessionId === sessionId && record.repoRoot === repoRoot)
+        ?.branch,
+    save(record) {
+      const others = read().filter((saved) => saved.sessionId !== record.sessionId)
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      const temp = `${path}.${process.pid}.tmp`
+      writeFileSync(temp, `${JSON.stringify([...others, record].slice(-SAVED_MAX))}\n`, {
+        mode: 0o600,
+      })
+      renameSync(temp, path)
+    },
+  }
+}
+
 const SLUG_MAX = 48
+/** How many names of one title are tried for a new branch. */
+const NAME_TRIES = 50
 
 /** `Fix the login redirect!` → `adea/fix-the-login-redirect`. Stable and git-ref-safe. */
 export function sessionBranchName(
@@ -149,8 +194,9 @@ export type SessionBranchCoordinator = Readonly<{
   list(): readonly SessionBranchRecord[]
   /** Every ACP-shaped update the session emits. Claims tool paths; commits on `prompt_response`. */
   observe(sessionId: string, update: unknown): Promise<TurnOutcome | undefined>
-  /** Marks the start of a turn (a prompt sent). */
-  turnStarted(sessionId: string): Promise<void>
+  /** Marks the start of a turn (a prompt sent). `late`: read from a log, so the turn can already
+   *  have changed files. */
+  turnStarted(sessionId: string, options?: Readonly<{ late?: boolean }>): Promise<void>
   /** The session closed: it stops claiming files and blocking its peers; its branch is kept. */
   end(sessionId: string): void
   /**
@@ -177,8 +223,12 @@ type Live = {
   overlapped: boolean
   /** Uncommitted paths present when the turn started; undefined when they could not be read. */
   before: Set<string> | undefined
-  /** Their text when the turn started (undefined: not read), so only the turn's hunks commit. */
+  /** Their text when the turn started (undefined: missing; null: cannot be compared), so only the
+   *  turn's hunks commit. */
   beforeText: Map<string, string | null | undefined>
+  /** Claims whose starting text can hold the session's own work: a commit that failed left them
+   *  from an earlier turn. Undefined, every claim: the turn's start was read late. */
+  carried: ReadonlySet<string> | undefined
   /** When the current turn started (ms). */
   startedAt: number
   /** Closed: kept only so its branch name stays reserved and a resumed session reuses it. */
@@ -186,7 +236,12 @@ type Live = {
 }
 
 export function createSessionBranchCoordinator(
-  input: Readonly<{ cli: () => ButCli | undefined; now?: () => Date; files?: SessionFiles }>
+  input: Readonly<{
+    cli: () => ButCli | undefined
+    now?: () => Date
+    files?: SessionFiles
+    saved?: SavedBranches
+  }>
 ): SessionBranchCoordinator {
   const files = input.files ?? nodeSessionFiles
   const live = new Map<string, Live>()
@@ -218,6 +273,27 @@ export function createSessionBranchCoordinator(
       (l) => l !== self && !l.ended && l.record.repoRoot === self.record.repoRoot
     )
 
+  /** Makes the session's branch under the first name GitButler takes: its status lists applied
+   *  branches only, so a name can belong to one that is not. */
+  async function newBranch(
+    repo: string,
+    title: string,
+    sessionId: string,
+    taken: Set<string>
+  ): Promise<string> {
+    for (let left = NAME_TRIES; ; left--) {
+      const branch = sessionBranchName(title, sessionId, taken)
+      try {
+        await cli().branchNew(repo, branch)
+        return branch
+      } catch (error) {
+        const exists = error instanceof ButCliError && /' exists\b/.test(error.stderr)
+        if (!exists || left <= 1) throw error
+        taken.add(branch)
+      }
+    }
+  }
+
   async function uncommitted(repo: string): Promise<Set<string>> {
     const status = await cli().status(repo)
     return new Set(status.uncommittedChanges.map((c) => c.filePath))
@@ -233,7 +309,7 @@ export function createSessionBranchCoordinator(
     const overlapped =
       entry.overlapped || peerTyped(entry, entry.startedAt - TERMINAL_ACTIVITY_WINDOW_MS)
     const claimed = new Set(entry.claimed)
-    const beforeText = entry.beforeText
+    const { beforeText, carried } = entry
     return serial(repo, async () => {
       try {
         const now = await uncommitted(repo)
@@ -248,15 +324,20 @@ export function createSessionBranchCoordinator(
         // A file that had changes before the turn (the person's, or anyone's) commits only the
         // turn's own hunks: written for the commit, then put back as it was. When those hunks
         // cannot be told apart, the file stays uncommitted; never the person's lines on the branch.
-        const paths: string[] = []
+        let paths: string[] = []
         const partial: { path: string; after: string; agentOnly: string }[] = []
         for (const p of candidates) {
           if (before === undefined || !before.has(p)) {
             paths.push(p)
             continue
           }
-          const share = await turnShare(files, repo, p, beforeText.get(p))
-          if (share.kind === 'none') continue
+          const late = carried === undefined || carried.has(p)
+          const share = await turnShare(files, repo, p, beforeText.get(p), late)
+          if (share.kind === 'none') {
+            // It waits for the person: a claim kept would commit it whole on the next turn.
+            entry.claimed.delete(p)
+            continue
+          }
           paths.push(p)
           if (share.kind === 'split')
             partial.push({ path: p, after: share.after, agentOnly: share.agentOnly })
@@ -268,12 +349,27 @@ export function createSessionBranchCoordinator(
         let result
         try {
           for (const file of partial) await files.write(repo, file.path, file.agentOnly)
-          result = await cli().commit(
-            repo,
-            entry.record.branch,
-            `Session work: ${entry.record.branch.replace(/^adea\//, '')}`,
-            paths
-          )
+          const commit = () =>
+            cli().commit(
+              repo,
+              entry.record.branch,
+              `Session work: ${entry.record.branch.replace(/^adea\//, '')}`,
+              paths
+            )
+          result = await commit().catch((error: unknown) => {
+            // One file on another branch's lines makes GitButler refuse them all. It stays
+            // uncommitted for the person, and the rest of the turn is committed without it.
+            const refused = new Set(refusedPaths(error, paths))
+            for (const p of refused) entry.claimed.delete(p)
+            const rest = paths.filter((p) => !refused.has(p))
+            if (refused.size === 0 || rest.length === 0) throw error
+            paths = rest
+            return commit()
+          })
+        } catch (error) {
+          // The next turn tries again, but it could no longer tell the person's lines in these.
+          for (const file of partial) entry.claimed.delete(file.path)
+          throw error
         } finally {
           // Put the person's lines back, unless the file changed again meanwhile.
           for (const file of partial)
@@ -307,13 +403,19 @@ export function createSessionBranchCoordinator(
       }
       return serial(repoRoot, async () => {
         const status = await cli().status(repoRoot)
-        const taken = new Set([
-          ...status.stacks.flatMap((s) => s.branches.map((b) => b.name)),
-          ...[...live.values()].map((l) => l.record.branch),
-        ])
-        const branch = sessionBranchName(title, sessionId, taken)
-        await cli().branchNew(repoRoot, branch)
+        const applied = new Set(status.stacks.flatMap((s) => s.branches.map((b) => b.name)))
+        const taken = new Set([...applied, ...[...live.values()].map((l) => l.record.branch)])
+        const own = input.saved?.find(sessionId, repoRoot)
+        const kept = own !== undefined && applied.has(own) ? own : undefined
+        const branch = kept ?? (await newBranch(repoRoot, title, sessionId, taken))
         const record = { sessionId, repoRoot, branch }
+        if (kept === undefined) {
+          try {
+            input.saved?.save(record)
+          } catch {
+            // Not saved, the session gets a new branch after a restart.
+          }
+        }
         live.set(sessionId, {
           record,
           claimed: new Set(),
@@ -322,6 +424,7 @@ export function createSessionBranchCoordinator(
           overlapped: false,
           before: undefined,
           beforeText: new Map(),
+          carried: undefined,
           startedAt: 0,
           ended: false,
         })
@@ -330,7 +433,7 @@ export function createSessionBranchCoordinator(
     },
     branchOf: (sessionId) => live.get(sessionId)?.record,
     list: () => [...live.values()].map((l) => l.record),
-    async turnStarted(sessionId) {
+    async turnStarted(sessionId, options) {
       const entry = live.get(sessionId)
       if (!entry) return
       entry.turnOpen = true
@@ -345,12 +448,13 @@ export function createSessionBranchCoordinator(
         }
       entry.before = undefined
       entry.beforeText = new Map()
+      entry.carried = options?.late ? undefined : new Set(entry.claimed)
       const repo = entry.record.repoRoot
       try {
         const before = await serial(repo, () => uncommitted(repo))
         const texts = new Map<string, string | null | undefined>()
-        for (const path of [...before].slice(0, SNAPSHOT_MAX_FILES))
-          texts.set(path, await files.read(repo, path))
+        for (const path of before)
+          texts.set(path, texts.size < SNAPSHOT_MAX_FILES ? await files.read(repo, path) : null)
         entry.before = before
         entry.beforeText = texts
       } catch {

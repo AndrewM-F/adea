@@ -10,6 +10,7 @@ import {
   type DevCommandBuildFields,
 } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
+import { retireLiveWorktreesRead } from '../worktree-list'
 
 export type DevNavActionResult<T = undefined> =
   | Readonly<{ ok: true; value: T }>
@@ -28,6 +29,9 @@ export async function run<T>(
     return { ok: false, message: reply.error.message, code: reply.error.code }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : 'The runtime refused.' }
+  } finally {
+    // What the action changed must be in the list its caller reads next.
+    if (!metadata.operation.endsWith('.list')) retireLiveWorktreesRead(runtime, fields.scope)
   }
 }
 

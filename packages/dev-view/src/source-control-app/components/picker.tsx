@@ -7,7 +7,7 @@ import { Empty, EmptyContent, EmptyDescription } from '@adea-ai/ui/components/ui
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { Check, Settings2 } from '@lucide/solid'
-import { For, Show, createSignal } from 'solid-js'
+import { For, Show, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
@@ -29,8 +29,12 @@ export function Picker(props: {
 }): JSX.Element {
   const [open, setOpen] = createSignal(false)
   const [query, setQuery] = createSignal('')
+  // The load follows a pause in typing: each one can start the provider's command line tool.
+  const [search, setSearch] = createSignal('')
+  let typing: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(typing))
   const [options, { refetch }] = createReadResource(
-    () => (open() ? { query: query() } : undefined),
+    () => (open() ? { query: search() } : undefined),
     (source) => props.load(source.query),
     // The list keeps the previous page while the next query loads (see below).
     { identity: 'any' }
@@ -77,7 +81,12 @@ export function Picker(props: {
             placeholder={props.searchLabel}
             aria-label={props.searchLabel}
             value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
+            onInput={(event) => {
+              const value = event.currentTarget.value
+              setQuery(value)
+              clearTimeout(typing)
+              typing = setTimeout(() => setSearch(value), 200)
+            }}
           />
           <div class="dev-scm-picker__list" role="group" aria-label={`Choose ${props.noun}`}>
             {/* A refetch keeps the rendered list mounted and updates it in

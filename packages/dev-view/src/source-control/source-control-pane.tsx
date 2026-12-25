@@ -18,6 +18,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import type { SandboxGitIndexInput } from '@adea-ai/types/sandbox-guest-operations'
+import { followShortcuts } from '../shortcut-tooltip'
 import { chordCaps, matchShortcut } from '../shortcuts'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { createNoticeToast, notify, notifySuccess } from '@adea-ai/app-ui/lib/notify'
@@ -58,6 +59,7 @@ import { isMacPlatform } from '../keyboard'
 
 import type { DevRuntimeService } from '../platform'
 import { createDebouncedRefresh, createLatest } from '../polling'
+import { isImeComposing } from '../terminal/pane-keys'
 import { createChangeWindow } from './change-window'
 import {
   branchLabel,
@@ -124,6 +126,7 @@ import {
   saveReviewNotes,
   type ComposedReview,
   type NumberedDiffLine,
+  type ReviewDiffMode,
   type ReviewDiffSnapshot,
   type ReviewNote,
   type ReviewNoteState,
@@ -186,10 +189,17 @@ export type SourceControlPaneProps = Readonly<{
    */
   worktreeId?: string
   /**
+   * Only `worktreeId` may show, none known shows none. A selected session implies it; a selected
+   * project says so.
+   */
+  sessionScoped?: boolean
+  /**
    * The pane's own branch line with Fetch and Refresh. The Dev sidebar's Files section names the
    * branch in its bar and the Changes header carries the actions, so it turns the line off.
    */
   branchLine?: boolean
+  /** The branch each status read finds, for a host that names it elsewhere (`branchLine` off). */
+  onBranch?: (worktreeId: string, label: string) => void
   /** Paired checkouts support diff, history and whole-file index operations. */
   indexOnly?: boolean
   /** A paired checkout can commit staged files without exposing local-only actions. */
@@ -211,6 +221,31 @@ export type SourceControlPaneProps = Readonly<{
 const PUSH_INVALIDATION_DEBOUNCE_MS = 150
 
 type GitStatusReply = GitStatus
+
+/** The branch GitButler keeps checked out: a merge of every branch in the checkout, only for itself. */
+const GITBUTLER_WORKSPACE = 'gitbutler/workspace'
+
+/** The most changes one status read returns. */
+const STATUS_PAGE = 500
+
+/** Commit messages typed and not yet committed, by worktree: the pane goes away with every look at
+ *  Files, Home or another session, and a message must not go with it. */
+const commitDrafts = new Map<string, string>()
+/** The side of a file's diff to show: the wanted one, unless its changes are all on the other
+ *  (staged or unstaged in full since). */
+function sideWithChanges(
+  entries: GitStatus['entries'],
+  path: string,
+  wanted: 'worktree' | 'staged'
+): 'worktree' | 'staged' {
+  const sides = entries
+    .filter((entry) => entry.path.relativePath === path)
+    .flatMap((entry) => [
+      ...(entry.untracked || entry.unstaged !== '.' ? (['worktree'] as const) : []),
+      ...(!entry.untracked && entry.staged !== '.' ? (['staged'] as const) : []),
+    ])
+  return sides.includes(wanted) ? wanted : (sides[0] ?? wanted)
+}
 
 const ReviewSendDialog = lazy(() =>
   import('./review-send-dialog').then((module) => ({ default: module.ReviewSendDialog }))
@@ -241,6 +276,12 @@ function hunkButtonKey(position: DiffPosition): string {
   return `${position.group}:${position.hunk}`
 }
 
+/** The commit keys as the Commit button's tooltip spells them; empty while they are off. */
+function commitShortcut(): string {
+  followShortcuts()
+  return chordCaps('focus.submit', isMacPlatform() ? '⌘' : 'Ctrl').join(isMacPlatform() ? '' : '+')
+}
+
 export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const scope = () => props.runtime.preferenceScope?.()
   // The status cache follows the watcher lane's honesty contract (#399
@@ -265,9 +306,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   )
   // The row whose Discard is waiting on the confirmation dialog.
   const [discardTarget, setDiscardTarget] = createSignal<ChangeEntry | undefined>()
-  // The action in flight ("commit", "fetch", "refresh", "stage"): its control shows as busy and
-  // the list's stage boxes wait, so two index writes never interleave.
+  // The index or worktree change in flight ("commit", "stage", "discard"): its control shows as
+  // busy and the others wait, so two index writes never interleave. A fetch touches neither, and a
+  // slow network must not hold them back.
   const [busy, setBusy] = createSignal<string | undefined>()
+  const [fetching, setFetching] = createSignal(false)
   const [sections, setSections] = createSignal({
     changes: true,
     review: true,
@@ -307,6 +350,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   }
   const [diffTarget, setDiffTarget] = createSignal<string | undefined>()
   const [diffMode, setDiffMode] = createSignal<'worktree' | 'staged'>('worktree')
+  const diffRead = createLatest()
   const diffRender = createLatest()
   const diffRenderer: DiffRenderModel = createDiffRenderModel()
   onCleanup(() => diffRenderer.dispose())
@@ -318,6 +362,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const [notesKey, setNotesKey] = createSignal<string | undefined>()
   const [reviewDiff, setReviewDiff] = createSignal<ReviewDiffSnapshot>({})
   const [composer, setComposer] = createSignal<ReviewComposerAt | undefined>()
+  const [noteDraft, setNoteDraft] = createSignal('')
   const [diffSelection, setDiffSelection] = createSignal<DiffSelection | undefined>()
   const [chosenTarget, setChosenTarget] = createSignal<ReviewTarget | undefined>()
   const [reviewSending, setReviewSending] = createSignal(false)
@@ -455,31 +500,40 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     return states as ReadonlyMap<string, ReviewNoteState>
   })
 
-  /** Reads both whole diffs so every note can be checked, not only the open file's. */
+  /** Reads both whole diffs so every note can be checked, not only the open file's. A whole diff
+   *  that is too large to read (another file's, say) falls back to the files that have notes. */
   async function refreshReviewDiff(force = false): Promise<void> {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope || (!force && notes().length === 0)) return
     const isLatest = reviewDiffRead.begin()
-    try {
-      const [working, staged] = await Promise.all(
-        (['worktree', 'staged'] as const).map((mode) =>
-          exec<{ items: readonly DiffHunk[]; nextCursor?: string }>(
-            context,
-            activeScope,
-            'dev.git.diff',
-            { worktreeId: context.worktreeId, mode, limit: 2000 }
-          )
-        )
+    const read = (mode: ReviewDiffMode, path?: string) =>
+      exec<{ items: readonly DiffHunk[]; nextCursor?: string }>(
+        context,
+        activeScope,
+        'dev.git.diff',
+        {
+          worktreeId: context.worktreeId,
+          mode,
+          limit: 2000,
+          ...(path === undefined ? {} : { path: toWorkspacePath(context)(path) }),
+        }
       )
+    const readMode = async (mode: ReviewDiffMode) => {
+      const whole = await read(mode).catch(() => undefined)
+      if (whole && whole.nextCursor === undefined) return { items: whole.items, partial: false }
+      const paths = [...new Set(notes().map((note) => note.anchor.path))]
+      const files = await Promise.all(paths.map((path) => read(mode, path)))
+      const others = (whole?.items ?? []).filter((hunk) => !paths.includes(hunk.path.relativePath))
+      return { items: [...others, ...files.flatMap((file) => file.items)], partial: true }
+    }
+    try {
+      const [working, staged] = await Promise.all([readMode('worktree'), readMode('staged')])
       if (!isLatest() || !sameWorktree(context)) return
       setReviewDiff({
-        worktree: working!.items,
-        staged: staged!.items,
-        partial: {
-          worktree: working!.nextCursor !== undefined,
-          staged: staged!.nextCursor !== undefined,
-        },
+        worktree: working.items,
+        staged: staged.items,
+        partial: { worktree: working.partial, staged: staged.partial },
       })
     } catch {
       // Unread diffs leave every note unchecked: nothing is sent, nothing is moved.
@@ -555,6 +609,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const opener = at.kind === 'file' ? 'file' : at.hunk
     paneElement?.querySelector<HTMLElement>(`[data-review-add="${opener}"]`)?.focus()
     setComposer(undefined)
+    setNoteDraft('')
   }
 
   function addReviewNote(body: string): void {
@@ -777,6 +832,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const historyRead = createLatest()
   // A burst of `git.statusInvalidated` pushes (a checkout touches many paths)
   // is one status read, held while the window is hidden.
+  /** The commit History was last known to start at; undefined until this worktree's first status. */
+  let historyHead: string | undefined
   const scheduleStatusRefresh = createDebouncedRefresh(
     () => refreshStatus(),
     PUSH_INVALIDATION_DEBOUNCE_MS
@@ -788,7 +845,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const { worktree, refresh } = createWorktreePaneContext({
     runtime: props.runtime,
     worktreeId: () => props.worktreeId,
-    strict: () => props.runtimeSessionId !== undefined,
+    strict: () => props.sessionScoped ?? props.runtimeSessionId !== undefined,
     reset: resetForWorktree,
     onInvalidate: scheduleStatusRefresh,
     onError: (reply) => setNotice(describeError(reply)),
@@ -798,6 +855,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setStatusCache((current) => refenceStatusCache(current, context.generation))
       // Drafts load once per worktree; a re-fence of the same one keeps them.
       if (!notesKey()?.endsWith(`:${encodeURIComponent(context.worktreeId)}`)) loadNotesFor(context)
+      setMessage((typed) => typed || (commitDrafts.get(context.worktreeId) ?? ''))
       await Promise.all([refreshStatus(), loadHistory()])
     },
   })
@@ -808,6 +866,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   )
   const reviewResolution = createMemo(() => resolveReviewTarget(reviewTargets(), chosenTarget()))
 
+  function typeMessage(text: string): void {
+    setMessage(text)
+    const id = worktree()?.worktreeId
+    if (id) commitDrafts.set(id, text)
+  }
+
+  /** The action `busy` names, until it settles or the pane moves to another worktree. */
+  let inFlight: { name: string } | undefined
+
   /** Drops everything that belonged to the previous worktree. */
   function resetForWorktree(): void {
     // A status or history read still in flight for the previous worktree must
@@ -815,12 +882,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     // generation, survive the next worktree's re-fence.
     statusRead.invalidate()
     historyRead.invalidate()
+    historyHead = undefined
     setStatusCache(emptyStatusCache<GitStatusReply>(0))
     setHistory([])
     setMessage('')
     setNotice(undefined)
     setDiscardTarget(undefined)
+    inFlight = undefined
     setBusy(undefined)
+    diffRead.invalidate()
     diffRender.invalidate()
 
     setDiffHunks([])
@@ -834,7 +904,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setNotesSignal([])
     setNotesKey(undefined)
     setReviewDiff({})
-    setComposer(undefined)
+    closeComposer()
     setDiffSelection(undefined)
     setChosenTarget(undefined)
     setReviewNotice(undefined)
@@ -847,13 +917,25 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   }
 
   /** Runs one named action at a time; the pane shows it as busy until it settles. */
-  async function run(name: string, action: () => Promise<void>): Promise<void> {
-    if (busy()) return
+  async function run(name: string, action: () => Promise<unknown>): Promise<void> {
+    // Not the signal: it settles later, so two presses in one turn would both start.
+    if (inFlight) {
+      // A second press of the same control is a double press; another action must not just vanish.
+      if (inFlight.name !== name)
+        notify('warning', `Wait for the ${inFlight.name} to finish, then try again.`)
+      return
+    }
+    const own = { name }
+    inFlight = own
     setBusy(name)
     try {
       await action()
     } finally {
-      setBusy((current) => (current === name ? undefined : current))
+      // After a worktree switch the pane may be busy with that worktree's own action.
+      if (inFlight === own) {
+        inFlight = undefined
+        setBusy(undefined)
+      }
     }
   }
 
@@ -870,7 +952,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     try {
       const reply = await exec<GitStatusReply>(context, activeScope, 'dev.git.status', {
         worktreeId: context.worktreeId,
-        limit: 500,
+        limit: STATUS_PAGE,
       })
       if (!isLatest() || !sameWorktree(context)) return
       const place = untrack(() => {
@@ -882,8 +964,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       )
       // The focused file can leave the list (committed, discarded, reverted): stay in the list.
       if (place >= 0) setTimeout(() => focusWasDropped() && focusChangeRow(place), 0)
+      // A commit, pull or checkout made elsewhere (an agent, a terminal) moves HEAD.
+      const head = `${reply.headRef ?? ''} ${reply.headSha ?? ''}`
+      if (historyHead !== undefined && historyHead !== head) void loadHistory()
+      historyHead = head
       // Status moved: check every draft note against the diffs as they are now.
       void refreshReviewDiff()
+      void refreshOpenDiff(context, reply)
     } catch (reply) {
       if (!isLatest() || !sameWorktree(context)) return
       // A failed read publishes nothing: the cache goes undefined (honest
@@ -909,26 +996,46 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     }
   }
 
-  async function changeStage(action: 'stage' | 'unstage', paths: readonly string[]): Promise<void> {
+  /** Resolves to the index as the change left it, or undefined when it did not go through. */
+  async function changeStage(
+    action: 'stage' | 'unstage',
+    paths: readonly string[]
+  ): Promise<string | undefined> {
     const context = worktree()
     const activeScope = scope()
-    if (!context || !activeScope) return
+    if (!context || !activeScope) return undefined
     try {
+      let changed: Pick<GitStatusReply, 'indexSha'> | undefined
       if (props.changeGuestIndex) {
         const current = status()
-        if (!current || current.worktreeId !== context.worktreeId) return
+        if (!current || current.worktreeId !== context.worktreeId) return undefined
         await props.changeGuestIndex({ ...guestIndexOf(current), action, paths })
       } else {
-        await exec(context, activeScope, action === 'stage' ? 'dev.git.stage' : 'dev.git.unstage', {
-          worktreeId: context.worktreeId,
-          paths: paths.map(toWorkspacePath(context)),
-        })
+        changed = await exec<GitStatusReply>(
+          context,
+          activeScope,
+          action === 'stage' ? 'dev.git.stage' : 'dev.git.unstage',
+          {
+            worktreeId: context.worktreeId,
+            paths: paths.map(toWorkspacePath(context)),
+          }
+        )
       }
       await refreshStatus()
+      return changed?.indexSha ?? status()?.indexSha
     } catch (reply) {
       setNotice(describeError(reply))
+      return undefined
     }
   }
+
+  /** The list holds as many changes as one read carries, so there can be more. */
+  const pageFull = () => (status()?.entries.length ?? 0) >= STATUS_PAGE
+
+  /** What an action on every change names: the listed paths, or the whole worktree when the list
+   *  is only the first page of the changes. A guest index takes named files only. */
+  const everyChange = (listed: readonly ChangeEntry[]): readonly string[] =>
+    !props.changeGuestIndex && pageFull() ? ['.'] : listed.map((row) => row.path)
 
   const stagePaths = (paths: readonly string[]) => changeStage('stage', paths)
   const unstagePaths = (paths: readonly string[]) => changeStage('unstage', paths)
@@ -956,7 +1063,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         planId: plan.id,
         planDigest: plan.digest,
       })
-      if (diffTarget() === entry.path) closeDiff()
+      if (sameWorktree(context) && diffTarget() === entry.path) closeDiff()
       const place = rows().findIndex((row) => row.path === entry.path)
       await refreshStatus()
       // The dialog gave focus back to a row that is gone now.
@@ -966,11 +1073,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     }
   }
 
-  async function commitStaged(): Promise<void> {
+  async function commitStaged(indexSha = status()?.indexSha): Promise<void> {
     const context = worktree()
     const activeScope = scope()
     const current = status()
-    if (!context || !activeScope || !current) return
+    if (!context || !activeScope || !current || !indexSha) return
     const trimmed = message().trim()
     if (trimmed.length === 0) {
       setNotice('A commit message is required.')
@@ -988,16 +1095,16 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         await exec(context, activeScope, 'dev.git.commit', {
           worktreeId: context.worktreeId,
           message: trimmed,
-          expectedIndexSha: current.indexSha,
-          ...(props.indexOnly
-            ? {
-                expectedHeadSha: current.headSha ?? 'unborn',
-                expectedHeadRef: current.headRef ?? '',
-              }
-            : {}),
+          expectedIndexSha: indexSha,
+          expectedHeadSha: current.headSha ?? 'unborn',
+          expectedHeadRef: current.headRef ?? '',
         })
       }
-      setMessage('')
+      // Hooks can take a while: the pane may show another worktree by now, or hold the next message.
+      if (commitDrafts.get(context.worktreeId)?.trim() === trimmed)
+        commitDrafts.delete(context.worktreeId)
+      if (!sameWorktree(context)) return
+      setMessage((typed) => (typed.trim() === trimmed ? '' : typed))
       setNotice(undefined)
       await Promise.all([refreshStatus(), loadHistory()])
     } catch (reply) {
@@ -1011,17 +1118,22 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setNotice('A commit message is required.')
       return
     }
-    const unstaged = rows()
-      .filter((row) => row.check !== 'checked')
-      .map((row) => row.path)
-    if (unstaged.length > 0) await stagePaths(unstaged)
-    await commitStaged()
+    const context = worktree()
+    // On a full page the changes past it count too, even when all of the listed ones are staged.
+    const unstaged = everyChange(rows().filter((row) => row.check !== 'checked'))
+    // The stage's own reply names the index to commit: a status read may still be on its way.
+    const indexSha = unstaged.length > 0 ? await stagePaths(unstaged) : status()?.indexSha
+    // A refused stage must not commit the part that was staged before it, nor may a commit land
+    // in the worktree the person switched to meanwhile.
+    if (indexSha === undefined || !context || !sameWorktree(context)) return
+    await commitStaged(indexSha)
   }
 
   async function fetch(): Promise<void> {
     const context = worktree()
     const activeScope = scope()
-    if (!context || !activeScope) return
+    if (!context || !activeScope || fetching()) return
+    setFetching(true)
     try {
       await exec(context, activeScope, 'dev.git.fetch', {
         worktreeId: context.worktreeId,
@@ -1031,6 +1143,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       notifySuccess('Fetched origin.', { key: 'source-control-fetch' })
     } catch (reply) {
       setNotice(describeError(reply))
+    } finally {
+      setFetching(false)
     }
   }
 
@@ -1060,11 +1174,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const activeScope = scope()
     if (!context || !activeScope) return
     if (diffTarget() !== relativePath || diffMode() !== mode) {
-      setComposer(undefined)
+      closeComposer()
       setDiffSelection(undefined)
     }
     setDiffTarget(relativePath)
     setDiffMode(mode)
+    const isCurrent = diffRead.begin()
     try {
       const page = await exec<{ items: readonly DiffHunk[] }>(
         context,
@@ -1077,41 +1192,92 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           limit: 2000,
         }
       )
-      // The pane moved to another worktree while this read was in flight.
-      if (worktree() !== context) return
+      // Another diff was opened, this one closed, or the pane moved to another worktree meanwhile.
+      if (!isCurrent() || worktree() !== context) return
+      followComposer(page.items)
       setDiffHunks(page.items)
       setDiffRendered(undefined)
-      setAttribution(new Map())
-      void refreshAttribution(page.items)
-      const isLatest = diffRender.begin()
-      // The heavy grouping/rendering of the page is the worker's job; the
-      // pane only states the typed outcome (worker vs main-thread fallback).
-      void diffRenderer.render(page.items).then((outcome) => {
-        if (!isLatest()) return
-        setDiffRendered(outcome)
-        setDiffFocus(firstDiffPosition(outcome.files))
-        const place = focusHunkAfterRender
-        focusHunkAfterRender = undefined
-        // The staged hunk took its button along: the hunk now in its place, else Close.
-        if (place)
-          setTimeout(() => {
-            if (!focusWasDropped()) return
-            const buttons = [...hunkButtons.values()].filter((button) => button.isConnected)
-            const close = paneElement?.querySelector<HTMLElement>('[data-diff-close]')
-            ;(buttons[Math.min(place.hunk, buttons.length - 1)] ?? close)?.focus()
-          }, 0)
-      })
+      drawDiff(page.items)
     } catch (reply) {
-      if (worktree() !== context) return
-      setDiffHunks([])
-      setDiffRendered(undefined)
-      setDiffFocus(undefined)
+      if (!isCurrent() || worktree() !== context) return
+      // The toast says why; an open diff without lines would show as one still loading.
+      closeDiff()
       setNotice(describeError(reply))
     }
   }
 
   /** Where the staged hunk was, so the re-rendered diff can take the focus back there. */
   let focusHunkAfterRender: DiffPosition | undefined
+  /** Staging one hunk renumbers those after it: a note being written stays on its own lines. */
+  function followComposer(next: readonly DiffHunk[]): void {
+    const at = composer()
+    if (at?.kind !== 'lines') return
+    const own = diffHunks()[at.hunk]
+    const lines = JSON.stringify(own?.lines)
+    const same = next.flatMap((hunk, index) =>
+      JSON.stringify(hunk.lines) === lines ? [index] : []
+    )
+    // Staging moves neither the file's own line numbers nor, for a staged hunk, HEAD's.
+    const start = diffMode() === 'worktree' ? 'newStart' : 'oldStart'
+    const hunk = same.find((index) => next[index]?.[start] === own?.[start]) ?? same[0]
+    // Its lines are gone from this side: the text stays for the lines picked next.
+    setComposer(hunk === undefined ? undefined : { ...at, hunk })
+  }
+
+  /** Renders a diff page. The heavy grouping is the worker's job; the pane only states the typed
+   *  outcome (worker vs main-thread fallback). The hunks land with it: rows find them by index. */
+  function drawDiff(hunks: readonly DiffHunk[]): void {
+    const isLatest = diffRender.begin()
+    setAttribution(new Map())
+    void refreshAttribution(hunks)
+    void diffRenderer.render(hunks).then((outcome) => {
+      if (!isLatest()) return
+      setDiffHunks(hunks)
+      setDiffSelection(undefined)
+      setDiffRendered(outcome)
+      setDiffFocus(firstDiffPosition(outcome.files))
+      const place = focusHunkAfterRender
+      focusHunkAfterRender = undefined
+      // The staged hunk took its button along: the hunk now in its place, else Close.
+      if (place)
+        setTimeout(() => {
+          if (!focusWasDropped()) return
+          const buttons = [...hunkButtons.values()].filter((button) => button.isConnected)
+          const close = paneElement?.querySelector<HTMLElement>('[data-diff-close]')
+          ;(buttons[Math.min(place.hunk, buttons.length - 1)] ?? close)?.focus()
+        }, 0)
+    })
+  }
+
+  /** Whether a note is being written or edited inside the open diff. */
+  const noteInHand = () => diffElement?.querySelector('textarea') != null
+
+  /** Follows the open diff's file after a status read, so its lines and Stage hunk are never those
+   *  of an older version. An unchanged diff is left alone, and so is one a note is being written in. */
+  async function refreshOpenDiff(context: WorktreeContext, reply: GitStatusReply): Promise<void> {
+    const activeScope = scope()
+    const target = diffTarget()
+    if (!activeScope || target === undefined || noteInHand()) return
+    const listed = reply.entries.some((entry) => entry.path.relativePath === target)
+    if (!listed && reply.entries.length < STATUS_PAGE) {
+      closeDiff()
+      return
+    }
+    const side = sideWithChanges(reply.entries, target, diffMode())
+    if (side !== diffMode()) {
+      await showDiff(target, side)
+      return
+    }
+    const isCurrent = diffRead.join()
+    const page = await exec<{ items: readonly DiffHunk[] }>(context, activeScope, 'dev.git.diff', {
+      worktreeId: context.worktreeId,
+      mode: diffMode(),
+      path: toWorkspacePath(context)(target),
+      limit: 2000,
+    }).catch(() => undefined)
+    if (!page || !isCurrent() || worktree() !== context || noteInHand()) return
+    if (JSON.stringify(page.items) !== JSON.stringify(diffHunks())) drawDiff(page.items)
+  }
 
   /** Per-hunk staging (#399 residue): plan/commit a `git apply --cached`
    *  patch over exactly the selected hunk, then re-read status and the open
@@ -1122,6 +1288,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     position: DiffPosition
   ): Promise<void> {
     if (props.indexOnly) return
+    // A new file is one hunk that no index entry can take a part of: stage the file.
+    const path = hunk.path.relativePath
+    if (rows().some((row) => row.path === path && row.untracked)) {
+      await stagePaths([path])
+      return
+    }
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
@@ -1142,10 +1314,18 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       })
       setNotice(undefined)
       await refreshStatus()
-      const target = diffTarget()
-      if (target) {
+      // Another file may have been opened meanwhile, on its own side.
+      const file = hunk.path.relativePath
+      if (diffTarget() === file) {
         focusHunkAfterRender = position
-        await showDiff(target, direction === 'stage' ? 'worktree' : 'staged')
+        await showDiff(
+          file,
+          sideWithChanges(
+            status()?.entries ?? [],
+            file,
+            direction === 'stage' ? 'worktree' : 'staged'
+          )
+        )
       }
     } catch (reply) {
       setNotice(describeError(reply))
@@ -1156,8 +1336,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     attributionRead.invalidate()
     setAttribution(new Map())
     setAttributionFilter('all')
-    setComposer(undefined)
+    closeComposer()
     setDiffSelection(undefined)
+    diffRead.invalidate()
     diffRender.invalidate()
     setDiffTarget(undefined)
     setDiffHunks([])
@@ -1174,7 +1355,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       return current ? [...changeEntries(current)] : []
     },
     [],
-    { key: 'path' }
+    // A file untracked again while its removal is staged (`git rm --cached`) is two rows of one path.
+    { key: (row: ChangeEntry) => (row.untracked ? `${row.path}/` : row.path) }
   )
   const rows = (): readonly ChangeEntry[] => rowItems
   const stagedCount = () => rows().filter((row) => row.check !== 'unchecked').length
@@ -1190,12 +1372,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const toggleAll = () =>
     run('stage', () =>
       listCheck() === 'checked'
-        ? unstagePaths(rows().map((row) => row.path))
-        : stagePaths(
-            rows()
-              .filter((row) => row.check !== 'checked')
-              .map((row) => row.path)
-          )
+        ? unstagePaths(everyChange(rows()))
+        : stagePaths(everyChange(rows().filter((row) => row.check !== 'checked')))
     )
   const toggleSection = (section: keyof ReturnType<typeof sections>) =>
     setSections((current) => ({ ...current, [section]: !current[section] }))
@@ -1254,13 +1432,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     return current ? branchLabel(current) : 'no repository state'
   }
   const hunkDirection = () => (diffMode() === 'staged' ? ('unstage' as const) : ('stage' as const))
+  createEffect(status, (current) => {
+    if (current) props.onBranch?.(current.worktreeId, branchLabel(current))
+  })
   const commitPlaceholder = () => {
     const ref = status()?.headRef
     return ref ? `Message (Enter to commit on "${truncateUntrusted(ref, 60)}")` : 'Commit message'
   }
-  const commitShortcut = chordCaps('focus.submit', isMacPlatform() ? '⌘' : 'Ctrl').join(
-    isMacPlatform() ? '' : '+'
-  )
 
   const remote = createRemote({
     runtime: props.runtime,
@@ -1288,8 +1466,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
               size="icon-sm"
               aria-label="Fetch from origin"
               tooltip="Fetch"
-              disabled={busy() === 'fetch'}
-              onClick={() => void run('fetch', fetch)}
+              disabled={fetching()}
+              onClick={() => void fetch()}
             >
               <Download aria-hidden="true" />
             </ActionButton>
@@ -1313,6 +1491,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           <SectionHead
             label="Changes"
             count={rows().length}
+            more={pageFull()}
             open={sections().changes}
             onToggle={() => toggleSection('changes')}
           >
@@ -1323,9 +1502,14 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 size="icon-xs"
                 aria-label="Commit"
                 data-in-more-actions={props.indexOnly ? undefined : 'commit'}
-                tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
+                tooltip={commitHint(
+                  stagedCount(),
+                  message().trim().length > 0,
+                  commitShortcut(),
+                  pageFull()
+                )}
                 disabled={!canCommit()}
-                onClick={() => void run('commit', commitStaged)}
+                onClick={() => void run('commit', () => commitStaged())}
               >
                 <Check aria-hidden="true" />
               </ActionButton>
@@ -1359,17 +1543,19 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 canPush={remote.pushAvailable() && remote.canPush()}
                 canCommit={canCommit()}
                 hasChanges={rows().length > 0}
+                hasStaged={stagedCount() > 0}
                 allStaged={listCheck() === 'checked'}
-                onFetch={() => void run('fetch', fetch)}
+                onFetch={() => void fetch()}
                 onPush={() => void remote.push()}
-                onCommit={() => void run('commit', commitStaged)}
+                onCommit={() => void run('commit', () => commitStaged())}
                 onCommitAll={() => void run('commit', commitAll)}
-                onStageAll={() =>
-                  void run('stage', () => stagePaths(rows().map((row) => row.path)))
-                }
-                onUnstageAll={() =>
-                  void run('stage', () => unstagePaths(rows().map((row) => row.path)))
-                }
+                onStageAll={() => void run('stage', () => stagePaths(everyChange(rows())))}
+                onUnstageAll={() => {
+                  // Only what is staged: resetting a conflicted file would drop the conflict and
+                  // leave its markers in the file as an ordinary change.
+                  const staged = rows().filter((row) => row.check !== 'unchecked')
+                  void run('stage', () => unstagePaths(everyChange(staged)))
+                }}
                 onRefresh={() => void refresh()}
               />
             </Show>
@@ -1386,14 +1572,24 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   aria-label="Commit message"
                   placeholder={commitPlaceholder()}
                   value={message()}
-                  onInput={(event) => setMessage(event.currentTarget.value)}
+                  onInput={(event) => typeMessage(event.currentTarget.value)}
                   onKeyDown={(event) => {
                     const submit =
                       matchShortcut(event, 'focus.submit') ||
-                      (event.key === 'Enter' && !event.shiftKey && !event.isComposing)
+                      (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event))
                     if (!submit) return
                     event.preventDefault()
-                    if (canCommit()) void run('commit', commitStaged)
+                    if (canCommit()) void run('commit', () => commitStaged())
+                    else if (!busy()) {
+                      // The key is not dead: it says what a commit still needs, each time.
+                      const hint = commitHint(
+                        stagedCount(),
+                        message().trim().length > 0,
+                        commitShortcut()
+                      )
+                      setNotice(undefined)
+                      queueMicrotask(() => setNotice(hint))
+                    }
                   }}
                 />
               </div>
@@ -1415,9 +1611,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                   {/* A branch with an open pull or merge request is on the remote already. */}
                   {remote.pushArmed()
                     ? 'Confirm push'
-                    : remote.pullRequest()
-                      ? 'Push'
-                      : 'Publish Branch'}
+                    : remote.pushing()
+                      ? 'Pushing…'
+                      : remote.pullRequest()
+                        ? 'Push'
+                        : 'Publish Branch'}
                 </ActionButton>
               </div>
             </Show>
@@ -1639,6 +1837,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                       <ReviewNoteComposer
                         path={target()}
                         onAdd={addReviewNote}
+                        text={noteDraft()}
+                        onText={setNoteDraft}
                         onCancel={closeComposer}
                       />
                     </Show>
@@ -1711,10 +1911,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       onClick={() => {
                                         const hunk = diffHunks()[entry.index]
                                         if (hunk)
-                                          void stageHunk(hunk, direction(), {
-                                            group: groupIndex(),
-                                            hunk: hunkIndex(),
-                                          })
+                                          void run('stage', () =>
+                                            stageHunk(hunk, direction(), {
+                                              group: groupIndex(),
+                                              hunk: hunkIndex(),
+                                            })
+                                          )
                                       }}
                                     >
                                       <Show
@@ -1743,6 +1945,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       numbered={numberedHunk(entry.index)}
                                       onRange={narrowComposer}
                                       onAdd={addReviewNote}
+                                      draft={noteDraft()}
+                                      onDraft={setNoteDraft}
                                       onCancel={closeComposer}
                                       onEdit={(id, body) =>
                                         setNotes(editNote(notes(), id, body, new Date()))
@@ -1761,8 +1965,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                         </For>
                       )}
                     </For>
-                    <Show when={diffHunks().length === 0}>
-                      <div class="dev-sc__diff-line--meta">No textual changes</div>
+                    <Show when={!diffHunks().some((_, index) => hunkShown(index))}>
+                      <div class="dev-sc__diff-line--meta">
+                        {diffHunks().length === 0
+                          ? 'No textual changes'
+                          : 'No lines of this origin'}
+                      </div>
                     </Show>
                   </div>
                 )}
@@ -1825,6 +2033,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
 function SectionHead(props: {
   label: string
   count?: number
+  /** The count is a lower bound. */
+  more?: boolean
   open: boolean
   onToggle(): void
   children?: JSX.Element
@@ -1845,7 +2055,7 @@ function SectionHead(props: {
         />
         <span class="dev-sc__section-label">{props.label}</span>
         <Show when={props.count}>
-          <span class="dev-sc__count">{props.count}</span>
+          <span class="dev-sc__count">{`${props.count}${props.more ? '+' : ''}`}</span>
         </Show>
       </Button>
       {props.children}
@@ -2021,6 +2231,9 @@ function createRemote(input: {
   const [checks, setChecks] = createSignal<readonly GitHubCheck[]>([])
   const [prBase, setPrBase] = createSignal('main')
   const [pushArmed, setPushArmed] = createSignal(false)
+  /** The worktree whose push is running: over a slow link that can take a while. */
+  const [pushingFrom, setPushingFrom] = createSignal<string | undefined>()
+  const pushing = () => pushingFrom() !== undefined && pushingFrom() === props.worktree?.worktreeId
   const [updateArmed, setUpdateArmed] = createSignal(false)
   const [remoteNotice, setRemoteNotice] = createSignal<string | undefined>()
   createNoticeToast(
@@ -2122,6 +2335,11 @@ function createRemote(input: {
     setUpdateArmed(false)
     setRemoteNotice(undefined)
   })
+  // A confirmation names one branch; the press after a checkout must ask again for the new one.
+  const branchKey = createMemo<string | undefined>((previous) => props.status?.headRef ?? previous)
+  createEffect(branchKey, () => {
+    setPushArmed(false)
+  })
   createEffect(
     () => pullRequest()?.id,
     () => {
@@ -2204,7 +2422,7 @@ function createRemote(input: {
     const repoId = context?.repoId
     const ref = current?.headRef
     const headSha = current?.headSha
-    if (!activeScope || !context || !repoId || !ref || !headSha) return
+    if (!activeScope || !context || !repoId || !ref || !headSha || pushing()) return
     // Plan first, then an explicit second press on the same button commits.
     if (!pushArmed()) {
       setPushArmed(true)
@@ -2219,6 +2437,7 @@ function createRemote(input: {
     const target = viaGitHub
       ? { kind: 'repository', id: repoId, generation: 0 }
       : worktreeTarget(context)
+    setPushingFrom(context.worktreeId)
     try {
       const plan = await executeOperation<{
         id: string
@@ -2250,6 +2469,8 @@ function createRemote(input: {
       props.onRefresh()
     } catch (reply) {
       setRemoteNotice(describeError(reply, viaGitHub ? 'github' : 'git'))
+    } finally {
+      setPushingFrom((running) => (running === context.worktreeId ? undefined : running))
     }
   }
 
@@ -2430,16 +2651,22 @@ function createRemote(input: {
     prBase,
     setPrBase,
     pushArmed,
+    pushing,
     updateArmed,
-    canPush: () => Boolean(props.status?.headRef && props.status.headSha),
+    canPush: () =>
+      Boolean(props.status?.headRef && props.status.headSha) &&
+      props.status?.headRef !== GITBUTLER_WORKSPACE &&
+      !pushing(),
     pushHint: () =>
       !props.status?.headSha
         ? 'No commits to push'
         : !props.status.headRef
           ? 'Check out a branch to push'
-          : pushArmed()
-            ? `Push ${truncateUntrusted(props.status.headRef)} to origin`
-            : 'Push to origin',
+          : props.status.headRef === GITBUTLER_WORKSPACE
+            ? 'Push your branches from GitButler'
+            : pushArmed()
+              ? `Push ${truncateUntrusted(props.status.headRef)} to origin`
+              : 'Push to origin',
     push,
     reload: async () => {
       const activeScope = props.scope
@@ -2467,6 +2694,7 @@ function GitMoreActions(props: {
   canPush: boolean
   canCommit: boolean
   hasChanges: boolean
+  hasStaged: boolean
   allStaged: boolean
   onFetch(): void
   onPush(): void
@@ -2514,7 +2742,7 @@ function GitMoreActions(props: {
             >
               Stage All Changes
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!props.hasChanges} onSelect={() => props.onUnstageAll()}>
+            <DropdownMenuItem disabled={!props.hasStaged} onSelect={() => props.onUnstageAll()}>
               Unstage All Changes
             </DropdownMenuItem>
           </DropdownMenuSubContent>

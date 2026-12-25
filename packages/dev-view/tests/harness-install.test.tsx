@@ -243,6 +243,33 @@ describe('harness install picker', () => {
     host.remove()
   })
 
+  test('an install already running when Settings opens is followed to its end', async () => {
+    const states = ['installing', 'installing', 'ready'] as const
+    let reads = 0
+    const ready: string[] = []
+    const installs: string[] = []
+    const controller = createHarnessInstallController(
+      {
+        install: async (id) => {
+          installs.push(id)
+          return status(id, 'installing')
+        },
+        status: async (id) => status(id, states[reads++] ?? 'ready'),
+      },
+      { onReady: (settled) => ready.push(settled.harnessId), sleep: async () => undefined }
+    )
+    await controller.resume('codex')
+    expect(installs).toEqual([])
+    expect(ready).toEqual(['codex'])
+    // An install that is not running leaves the row as it is.
+    const idle = createHarnessInstallController({
+      install: async (id) => status(id, 'installing'),
+      status: async (id) => status(id, 'failed'),
+    })
+    await idle.resume('codex')
+    expect(idle.view('codex')).toBeUndefined()
+  })
+
   test('a harness with no unattended installer on this platform links its homepage', () => {
     const host = document.createElement('div')
     document.body.append(host)

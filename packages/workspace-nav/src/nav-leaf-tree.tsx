@@ -312,7 +312,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     const isCheckoutRow = () =>
       !showProject && leaf().kind === 'checkout' && props.adapter.showCheckoutRow
     const recentTime = () =>
-      placement === 'recent' ? navTimeAgo(leaf().lastActivityAt, now()) : undefined
+      placement === 'recent' && !props.adapter.undatedLeaves
+        ? navTimeAgo(leaf().lastActivityAt, now())
+        : undefined
     // Named for the noun, like the project menu: "Worktree options for main".
     const menuLabel = () => `${props.adapter.leafNoun(leaf())} options for ${label().text}`
     const menuItems = () => props.adapter.leafMenu(leaf())
@@ -464,7 +466,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             }
           )
         }}
-        onDblClick={() => {
+        onDoubleClick={() => {
           // Renamed like a tab: a double-click opens the row's Rename, when it has one.
           if (menuItems().some((item) => item.id === 'rename' && !item.disabled))
             props.onLeafMenuAction?.('rename', leaf(), project())

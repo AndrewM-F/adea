@@ -4,6 +4,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import {
+  ariaKeyshortcuts,
+  chordOfEvent,
   defaultShortcuts,
   effectiveShortcuts,
   isShortcutChanged,
@@ -200,6 +202,15 @@ describe('rebinding shortcuts', () => {
     expect(fresh.isShortcutChanged('dev.focus-mode')).toBe(true)
     expect(fresh.isShortcutOff('dev.close-pane')).toBe(true)
     expect(fresh.matchShortcut({ key: 'y', metaKey: true }, 'dev.focus-mode')).toBe(true)
+  })
+
+  test('a shortcut moved to the plus key survives a reload', async () => {
+    const plus = { key: '+', code: 'Equal', metaKey: true, shiftKey: true }
+    expect(setShortcutChord('dev.focus-mode', chordOfEvent(plus))).toEqual({ ok: true })
+    expect(ariaKeyshortcuts('dev.focus-mode')).toBe('Meta+Shift+Plus')
+    const fresh = await reload('plus', 'mac')
+    expect(fresh.matchShortcut(plus, 'dev.focus-mode')).toBe(true)
+    expect(() => fresh.parseChord('mod+')).toThrow()
   })
 
   test('keys saved on another platform are not applied, and bad saved values are dropped', async () => {

@@ -98,6 +98,8 @@ describe('RuntimeTerminalPane across a capability re-read', () => {
     )
     const lists = () => operations.filter((operation) => operation === 'dev.terminal.list').length
     await until(() => lists() >= 1, 'the terminal read')
+    // Its code loads on demand, which can take longer than the read.
+    await until(() => container.querySelector('.dev-terminal-pane') !== null, 'the terminal pane')
     await promisesSettled()
     // The fake has no stream transport, so the closed stream may trigger a status recheck: the
     // first comes 400 ms later, well after this test's own reads have settled.

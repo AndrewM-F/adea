@@ -3,7 +3,8 @@ export function formatSyncBytes(bytes: number): string {
   const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
   let value = Math.max(0, bytes)
   let unit = 0
-  while (value >= 1000 && unit < units.length - 1) {
+  // 999.6 KB would round to "1000 KB": from there it reads as the next unit.
+  while (value >= (unit === 0 ? 1000 : 999.5) && unit < units.length - 1) {
     value /= 1000
     unit += 1
   }

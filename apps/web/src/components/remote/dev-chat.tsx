@@ -22,7 +22,11 @@ import {
   type RemoteDevMachine,
   type RemoteDevSession,
 } from '../../lib/remote-dev'
-import { mergeRemoteEvents, readRemoteHistory } from '../../lib/remote-dev-review'
+import {
+  catchUpRemoteEvents,
+  mergeRemoteEvents,
+  readRemoteHistory,
+} from '../../lib/remote-dev-review'
 import { refreshWhileVisible } from '../../lib/remote-dev-watch'
 import lazyComponent from '../lazy-component'
 import { refusalText } from './dev-session-status'
@@ -47,6 +51,9 @@ export function DevChat(props: {
   machine: Machine
   session: RemoteDevSession
   canControl: boolean
+  /** The message being written; the page keeps it while this view is closed. */
+  draft: string
+  onDraft: (text: string) => void
   onOpenTerminal: () => void
 }) {
   const [events, setEvents] = createSignal<readonly RuntimeEvent[]>()
@@ -58,14 +65,18 @@ export function DevChat(props: {
   let reading = false
   onCleanup(() => (alive = false))
   const read = async () => {
-    if (reading) return
+    if (reading || loadingOlder()) return
     reading = true
     try {
-      const page = await readRemoteHistory(props.workspaceId, props.machine, props.session)
+      const next = await catchUpRemoteEvents(events() ?? [], (cursor) =>
+        readRemoteHistory(props.workspaceId, props.machine, props.session, cursor)
+      )
       if (!alive) return
-      const first = events() === undefined
-      setEvents((current) => mergeRemoteEvents(current ?? [], page.items))
-      if (first) setOlder(page.nextCursor)
+      // Older pages may have arrived meanwhile.
+      setEvents((current) =>
+        next.restarted || !current ? next.events : mergeRemoteEvents(current, next.events)
+      )
+      if (next.restarted) setOlder(next.restarted.older)
       setFailed(undefined)
     } catch (error) {
       if (alive) setFailed(refusalText(error, 'The conversation could not be read.'))
@@ -86,7 +97,7 @@ export function DevChat(props: {
     setOlderFailed(false)
     try {
       const page = await readRemoteHistory(props.workspaceId, props.machine, props.session, cursor)
-      if (!alive) return
+      if (!alive || older() !== cursor) return
       setEvents((current) => mergeRemoteEvents(page.items, current ?? []))
       setOlder(page.nextCursor)
     } catch {
@@ -154,6 +165,8 @@ export function DevChat(props: {
           workspaceId={props.workspaceId}
           machine={props.machine}
           session={props.session}
+          draft={props.draft}
+          onDraft={props.onDraft}
           onSent={() => void read()}
           onOpenTerminal={props.onOpenTerminal}
         />
@@ -169,12 +182,14 @@ function Composer(props: {
   workspaceId: string
   machine: Machine
   session: RemoteDevSession
+  draft: string
+  onDraft: (text: string) => void
   onSent: () => void
   onOpenTerminal: () => void
 }) {
   const [queue, setQueue] = createSignal<FollowUpQueueSnapshot>()
   const [unavailable, setUnavailable] = createSignal<string>()
-  const [text, setText] = createSignal('')
+  const text = () => props.draft
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal<string>()
   createNoticeToast(notice, { key: 'remote-dev-follow-up-error' })
@@ -222,7 +237,7 @@ function Composer(props: {
       queueRemoteFollowUp(props.workspaceId, props.machine, props.session, version, message)
     )
     if (!queued) return
-    if (alive) setText('')
+    props.onDraft('')
     // The person pressed Send: the message goes now when the agent can take it, else it waits.
     if (queued.delivery === 'ready' && queued.items.length === 1) await deliver()
     props.onSent()
@@ -327,7 +342,7 @@ function Composer(props: {
             placeholder={queue()?.delivery === 'busy' ? 'Queue a message' : 'Message the agent'}
             aria-invalid={tooLong() ? 'true' : undefined}
             aria-describedby={tooLong() ? tooLongId : undefined}
-            onInput={(event) => setText(event.currentTarget.value)}
+            onInput={(event) => props.onDraft(event.currentTarget.value)}
           />
           <ActionButton
             type="submit"

@@ -33,7 +33,7 @@ export function projectWorktreesLinked(repoCanonicalRoot: string): boolean {
 
 export function ensureWorktreeBaseDir(
   input: Readonly<{
-    roots: Pick<RootBookmarkAuthority, 'list'>
+    roots: Pick<RootBookmarkAuthority, 'listAll'>
     scope: Scope
     repoCanonicalRoot: string
     /** The person's choice; absent: inside the project. */
@@ -46,8 +46,8 @@ export function ensureWorktreeBaseDir(
   const location = input.location ?? { location: 'project', folder: '' }
   const covered = (path: string) =>
     input.roots
-      .list({ scope: input.scope })
-      .items.some((entry) => entry.state === 'active' && isPathInside(entry.canonicalRoot, path))
+      .listAll(input.scope)
+      .some((entry) => entry.state === 'active' && isPathInside(entry.canonicalRoot, path))
   if (location.location === 'home') {
     const base = join(homeWorktreesRoot(input.home ?? homedir()), basename(repo))
     mkdirSync(base, { recursive: true, mode: 0o700 })

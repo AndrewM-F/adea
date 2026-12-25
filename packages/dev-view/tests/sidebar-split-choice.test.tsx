@@ -11,6 +11,8 @@ GlobalRegistrator.register()
 ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined
 
 const { render } = await import('@solidjs/web')
+const { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } =
+  await import('@adea-ai/ui/components/ui/dropdown-menu')
 const { SidebarSplit, SIDEBAR_SPLIT_STORAGE_KEY } = await import('../src/sidebar/sidebar-split')
 
 afterAll(async () => {
@@ -89,6 +91,52 @@ test('a kept split past half is held to half: Files keeps at least half the side
   await settle()
   const handle = host.querySelector<HTMLElement>('[role="separator"]')
   expect(Number(handle!.getAttribute('aria-valuenow'))).toBeCloseTo(50, 0)
+  dispose()
+  host.remove()
+})
+
+// Reported 2026-12-25: with a row's menu open over the divider, the item on it did nothing. The
+// divider takes a press near it from anything inside the group, and a menu is drawn on top of the
+// page while it stays under its row in the document.
+test('a menu item that lies over the divider can be clicked', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  let clicks = 0
+  // Where a browser with the popover API keeps the menu.
+  const under = document.createElement('div')
+  const dispose = render(
+    () => (
+      <SidebarSplit
+        top={
+          <>
+            {under}
+            <DropdownMenu>
+              <DropdownMenuTrigger>Options</DropdownMenuTrigger>
+              <DropdownMenuContent portalMount={under}>
+                <DropdownMenuItem onSelect={() => (clicks += 1)}>Task folders</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+        bottom={<p>Files</p>}
+        bottomId="files"
+      />
+    ),
+    host
+  )
+  await settle()
+  const handle = host.querySelector<HTMLElement>('[role="separator"]')!
+  handle.getBoundingClientRect = () => new DOMRect(0, 280, 200, 1)
+  host.querySelector<HTMLElement>('[aria-haspopup="menu"]')!.click()
+  await settle()
+  await settle()
+  const item = host.querySelector<HTMLElement>('[role="menuitem"]')!
+  const at = { bubbles: true, cancelable: true, clientX: 50, clientY: 281, button: 0 }
+  const pointer = { ...at, pointerId: 1, isPrimary: true, pointerType: 'mouse' }
+  item.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }))
+  item.dispatchEvent(new PointerEvent('pointerup', pointer))
+  item.dispatchEvent(new MouseEvent('click', at))
+  expect(clicks).toBe(1)
   dispose()
   host.remove()
 })

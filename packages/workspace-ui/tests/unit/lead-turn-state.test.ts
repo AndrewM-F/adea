@@ -121,6 +121,7 @@ function fixture(
     },
   }
   const controller = createLeadTurnViewController({
+    startWaitsMs: [0, 0],
     scope: () => scope,
     port,
     now: () => currentTime,
@@ -1500,6 +1501,28 @@ test('Start accepts a payer read again whose only change is how long it holds', 
   await h.controller.start(shown)
   expect(h.calls).toEqual(['funding', 'start'])
   expect(h.controller.view.requiresNewAdmission).toBe(false)
+})
+
+test('a start asks for its payer again while the machine reconnects, and not after a refusal', async () => {
+  const h = fixture()
+  let failures = 2
+  h.overrides.funding = async () => {
+    if (failures-- > 0) throw Object.assign(new Error('RELAY_UNAVAILABLE'), { status: 502 })
+    return { funding: funded() }
+  }
+  await h.controller.start(funded())
+  expect(h.calls).toEqual(['funding', 'funding', 'funding', 'start'])
+  expect(h.controller.view.notice).toBeNull()
+
+  const refused = fixture()
+  refused.overrides.funding = async () => {
+    throw Object.assign(new Error('PI_LEAD_SPEND_CAP_REACHED'), {
+      code: 'PI_LEAD_SPEND_CAP_REACHED',
+      status: 409,
+    })
+  }
+  await refused.controller.start(funded())
+  expect(refused.calls).toEqual(['funding'])
 })
 
 test('explicit start records the step that ended it and a bounded code (adea#454)', async () => {

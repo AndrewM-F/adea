@@ -810,6 +810,43 @@ describe('the host', () => {
     expect(ctx.requests.at(-1)!.headers.Authorization).toBe('Bearer user-a')
   })
 
+  test('another ChatGPT account does not show the session log of the one before', async () => {
+    let at = NOW
+    const ctx = setup({ now: () => at })
+    const signIn = (user: string) =>
+      write(join(ctx.home, '.codex', 'auth.json'), {
+        tokens: { access_token: user, id_token: jwt({ sub: user }) },
+      })
+    const logLine = (time: number, used: number) =>
+      write(
+        join(ctx.home, '.codex', 'sessions', '2026', '11', '17', 'rollout.jsonl'),
+        JSON.stringify({
+          timestamp: new Date(time).toISOString(),
+          payload: { rate_limits: { primary: { used_percent: used, window_minutes: 300 } } },
+        })
+      )
+    const codex = async (limits = ctx.host()) =>
+      (await limits.read({ refresh: true })).find((a) => a.provider === 'codex')!
+    ctx.replies.set('chatgpt.com', { status: 503 })
+    signIn('user-a')
+    logLine(NOW - 60_000, 100)
+    const limits = ctx.host()
+    expect((await codex(limits)).windows[0]!.usedPercent).toBe(100)
+
+    at += 60_000
+    signIn('user-b')
+    expect(await codex(limits)).toMatchObject({ state: 'error', windows: [] })
+    // Neither a later read nor a restart takes the old line for this account's.
+    at += 60 * 60_000
+    expect(await codex(limits)).toMatchObject({ state: 'error', windows: [] })
+    at += 60 * 60_000
+    expect(await codex()).toMatchObject({ state: 'error', windows: [] })
+    // A session run since is this account's own.
+    logLine(at, 7)
+    at += 60 * 60_000
+    expect((await codex()).windows[0]!.usedPercent).toBe(7)
+  })
+
   test('every OpenCode key is tried; when none is accepted the row says so and takes a new key', async () => {
     const tried: string[] = []
     const accepted = new Set<string>()
@@ -1168,6 +1205,122 @@ describe('API credit and token-plan providers', () => {
       windows: [],
       balance: { remaining: 18.4, currency: 'USD' },
     })
+  })
+
+  test('MiniMax: the documented reply gives the 5-hour and weekly windows', () => {
+    const pool = {
+      model_name: 'general',
+      current_interval_used_percent: '8%',
+      current_interval_total_percent: '100%',
+      current_interval_status: 1,
+      remains_time: 1_553_506,
+      current_weekly_used_percent: '19%',
+      current_weekly_total_percent: '100%',
+      current_weekly_status: 1,
+      weekly_end_time: NOW + 544_690_664,
+      weekly_remains_time: 544_690_664,
+    }
+    const reply = (over: object) => ({
+      model_remains: [{ ...pool, ...over }],
+      base_resp: { status_code: 0, status_msg: 'success' },
+    })
+    const windows = (over: object) =>
+      parseMiniMaxUsage(reply(over), NOW).windows.map((w) => [w.label, w.usedPercent, w.resetsAt])
+    const weekly = ['Week', 19, new Date(NOW + 544_690_664).toISOString()]
+    // `remains_time` counts milliseconds.
+    expect(windows({})).toEqual([['5-hour', 8, new Date(NOW + 1_553_506).toISOString()], weekly])
+    // Status 3: that window has no limit.
+    expect(windows({ current_interval_status: 3 })).toEqual([weekly])
+  })
+
+  test('MiniMax: a refused key and a key with no plan say so, though the reply is a 200', () => {
+    expect(parseMiniMaxUsage({ base_resp: { status_code: 1016 } }, NOW)).toMatchObject({
+      state: 'expired',
+      message: 'MiniMax no longer accepts this key',
+    })
+    expect(
+      parseMiniMaxUsage({ model_remains: null, base_resp: { status_code: 0 } }, NOW)
+    ).toMatchObject({ state: 'error', message: 'No MiniMax token plan on this key' })
+  })
+
+  test('MiniMax: a refused key does not stop the next one from being read', async () => {
+    const home = tempDir()
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: { MINIMAX_API_KEY: 'good' },
+      now: () => NOW,
+      findCli: () => undefined,
+      keys: { get: (p) => (p === 'minimax' ? 'bad' : undefined), set: () => {}, delete: () => {} },
+      fetch: async (_url, init) => ({
+        status: 200,
+        json: async () =>
+          init.headers.Authorization === 'Bearer good'
+            ? { model_remains: [{ current_weekly_used_percent: '19%' }] }
+            : { base_resp: { status_code: 1016 } },
+      }),
+    })
+    const row = (await host.read()).find((a) => a.provider === 'minimax')!
+    expect(row).toMatchObject({ state: 'ok', windows: [{ label: 'Week', usedPercent: 19 }] })
+  })
+
+  test('DeepSeek shows the currency that holds money when the dollar balance is empty', () => {
+    expect(
+      parseDeepSeekBalance({
+        balance_infos: [
+          { currency: 'CNY', total_balance: '100.00' },
+          { currency: 'USD', total_balance: '0.00' },
+        ],
+      }).balance
+    ).toEqual({ remaining: 100, currency: 'CNY' })
+  })
+
+  test('an accepted OpenRouter key that may not read credits is not called refused', async () => {
+    const home = tempDir()
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      findCli: () => undefined,
+      keys: { get: (p) => (p === 'openrouter' ? 'k' : undefined), set: () => {}, delete: () => {} },
+      fetch: async (url) =>
+        url.endsWith('/credits')
+          ? { status: 403, json: async () => ({}) }
+          : { status: 200, json: async () => ({ data: { limit: null, usage: 3 } }) },
+    })
+    expect((await host.read()).find((a) => a.provider === 'openrouter')).toMatchObject({
+      state: 'error',
+      message: 'Reading credits needs an OpenRouter management key',
+    })
+  })
+
+  test('a provider key is sent with redirects refused', async () => {
+    const home = tempDir()
+    const redirects: unknown[] = []
+    const stub = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _url: string,
+      init?: RequestInit
+    ) => {
+      redirects.push(init?.redirect)
+      return Response.json({ balance: 1 })
+    }) as unknown as typeof fetch)
+    try {
+      const host = createUsageLimitsHost({
+        stateDir: join(home, 'usage'),
+        home,
+        platform: 'linux',
+        env: {},
+        findCli: () => undefined,
+        keys: { get: (p) => (p === 'kilo' ? 'k' : undefined), set: () => {}, delete: () => {} },
+      })
+      await host.read()
+    } finally {
+      stub.mockRestore()
+    }
+    expect(redirects).toEqual(['error'])
   })
 
   test('a read refuses a redirected answer, with a sign-in and with a key', async () => {

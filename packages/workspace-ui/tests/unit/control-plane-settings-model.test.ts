@@ -11,6 +11,7 @@ import {
   piHostStartable,
   secretProblem,
 } from '../../src/control-plane-settings-model'
+import { onSystem } from './on-system'
 
 const connection: ApiProviderKey = {
   connectorRef: 'connector:github',
@@ -61,7 +62,17 @@ describe('provider keys presentation', () => {
     expect(piHostStartable(down('no_bundle'))).toBe(false)
     expect(providerKeysLoadNotice(down('host_starting'))).toBe('Pi host is starting.')
     expect(piHostStartable(down('host_starting'))).toBe(false)
-    expect(providerKeysLoadNotice(down('credential_store_unavailable'))).toContain('Keychain')
+    // Each system by the name of its own key store; only a Mac has a Keychain.
+    for (const [system, store] of [
+      ['MacIntel', 'the Keychain'],
+      ['Linux x86_64', 'your keyring'],
+      ['Win32', 'Credential Manager'],
+    ] as const)
+      onSystem(system, () =>
+        expect(providerKeysLoadNotice(down('credential_store_unavailable'))).toContain(
+          `Pi host can't open ${store}.`
+        )
+      )
     expect(piHostStartable(down('credential_store_unavailable'))).toBe(true)
     expect(providerKeysLoadNotice(down('host_other_workspace'))).toBe(
       'Pi host is serving another workspace.'

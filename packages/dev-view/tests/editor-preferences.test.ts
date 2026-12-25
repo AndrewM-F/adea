@@ -222,4 +222,28 @@ describe('autosave', () => {
     controller.blurred()
     expect(started).toBe(2)
   })
+
+  test('an edit made while a slow save runs is saved after it', async () => {
+    const clock = manualScheduler()
+    const releases: Array<() => void> = []
+    const controller = createAutosave({
+      mode: 'delay',
+      delayMs: 1000,
+      canSave: () => true,
+      save: () => new Promise<void>((resolve) => void releases.push(resolve)),
+      scheduler: clock.scheduler,
+    })
+    controller.edited()
+    clock.advance(1000)
+    expect(releases).toHaveLength(1)
+    controller.edited()
+    clock.advance(1000)
+    // The first save is still writing the older text.
+    expect(releases).toHaveLength(1)
+    releases[0]!()
+    await Promise.resolve()
+    await Promise.resolve()
+    clock.advance(1000)
+    expect(releases).toHaveLength(2)
+  })
 })

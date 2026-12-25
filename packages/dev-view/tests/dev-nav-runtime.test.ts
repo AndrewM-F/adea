@@ -14,6 +14,7 @@ import {
   commitWorktreeCleanup,
   createSessionOn,
   createWorktree,
+  keepWorktreeListed,
   openWorktreeExternally,
   planWorktreeCleanup,
   renameWorktree,
@@ -22,6 +23,7 @@ import {
 import {
   listDevHarnessRuns,
   listDevLocations,
+  listDevPeers,
   listDevProjectFolders,
   listDevWorktrees,
   readDevDiffSummaries,
@@ -358,9 +360,10 @@ describe('Dev sidebar runtime mutations', () => {
       },
       { blocking: true, detail: 'uncommitted changes', kind: 'uncommitted_changes' },
     ])
-    expect((service.commands[0]!.body as { allowedSteps: string[] }).allowedSteps).toContain(
-      'delete_branch'
-    )
+    const { allowedSteps } = service.commands[0]!.body as { allowedSteps: string[] }
+    expect(allowedSteps).toContain('delete_branch')
+    // The host refuses a teardown nobody approved, and a project has none to approve.
+    expect(allowedSteps).not.toContain('run_teardown')
     await commitWorktreeCleanup(service, scope, record, plan.value)
     expect(service.commands[1]!.operation).toBe('dev.worktree.cleanupCommit')
     expect(service.commands[1]!.body).toEqual({ planId: 'plan-1', planDigest: 'a'.repeat(64) })
@@ -505,6 +508,35 @@ describe('shared live worktree list', () => {
     expect(
       fake.commands.filter((command) => command.operation === 'dev.worktree.list')
     ).toHaveLength(2)
+  })
+
+  test('a worktree made while the list was being read is in the list read after it', async () => {
+    const made = [record]
+    const first = Promise.withResolvers<void>()
+    const host = runtime((command) => {
+      if (command.operation === 'dev.worktree.list') return { items: [...made] }
+      made.push({ ...record, id: 'wt-2' })
+      return { id: 'wt-2' }
+    })
+    let lists = 0
+    const slow = {
+      execute: async (command: DevCommand) => {
+        const reply = await host.execute(command)
+        if (command.operation === 'dev.worktree.list' && ++lists === 1) await first.promise
+        return reply
+      },
+    }
+    const polled = listDevWorktrees(slow, scope)
+    await createWorktree(slow, scope, {
+      projectId: 'p',
+      repoId: 'repo-1',
+      baseRef: 'main',
+      branchName: 'adea/two',
+    })
+    const after = listDevWorktrees(slow, scope)
+    first.resolve()
+    expect((await polled)?.map((item) => item.id)).toEqual(['wt-1'])
+    expect((await after)?.map((item) => item.id)).toEqual(['wt-1', 'wt-2'])
   })
 })
 
@@ -653,6 +685,24 @@ describe('closing a session', () => {
   })
 })
 
+test("a closed tab's worktree is found past the first page of archived ones", async () => {
+  const host = runtime((command) => {
+    if (command.operation !== 'dev.worktree.list') return {}
+    const { cursor } = command.body as { cursor?: string }
+    return cursor === undefined
+      ? { items: [{ id: 'wt-old', generation: 1 }], nextCursor: '500' }
+      : { items: [{ id: 'wt-1', generation: 5 }] }
+  })
+  expect(await keepWorktreeListed(host as never, scope, record)).toEqual({
+    ok: true,
+    value: undefined,
+  })
+  expect(host.commands.at(-1)).toMatchObject({
+    operation: 'dev.worktree.unarchive',
+    body: { worktreeId: 'wt-1', expectedGeneration: 5 },
+  })
+})
+
 describe('project folders (adea#316)', () => {
   const projectId = '00000000-0000-4000-8000-000000000020'
 
@@ -719,6 +769,64 @@ test('a worktree whose base could not be updated says it may be behind', () => {
   )
   expect(baseNotUpdatedNote({ worktree: { id: 'w' } })).toBeUndefined()
   expect(baseNotUpdatedNote(undefined)).toBeUndefined()
+})
+
+const peerSession = (id: string, archived = false) => ({
+  id,
+  projectId: 'p',
+  repoId: 'r',
+  worktreeId: 'w',
+  lifecycle: 'active',
+  generation: 1,
+  archived,
+})
+const sessionsOf = (peers: Awaited<ReturnType<typeof listDevPeers>>) =>
+  peers?.flatMap((peer) => peer.projects.flatMap((project) => project.sessions.map((s) => s.id)))
+
+describe('machines this computer controls', () => {
+  const PEER_SCOPE = { ...scope, runtimeNodeId: '00000000-0000-4000-8000-000000000009' }
+  const machine = (sessions: (cursor: string | undefined) => unknown) =>
+    runtime((command) => {
+      const cursor = (command.body as { cursor?: string }).cursor
+      switch (command.operation) {
+        case 'dev.peer.list':
+          return {
+            items: [
+              {
+                machineId: 'm1',
+                name: 'laptop',
+                state: 'reachable',
+                grant: 'live',
+                access: 'full',
+                scope: PEER_SCOPE,
+              },
+            ],
+          }
+        case 'dev.peer.projects':
+          return { items: [{ id: 'p', repos: [{ canonicalRoot: '/code/app' }] }] }
+        default:
+          return sessions(cursor)
+      }
+    })
+  test('a failed read keeps the sessions the machine last listed', async () => {
+    const before = await listDevPeers(
+      machine(() => ({ items: [peerSession('s1')] })),
+      scope
+    )
+    expect(sessionsOf(before)).toEqual(['s1'])
+    const away = machine(() => new Error('unreachable'))
+    expect(sessionsOf(await listDevPeers(away, scope, () => before!))).toEqual(['s1'])
+    expect(sessionsOf(await listDevPeers(away, scope))).toEqual([])
+  })
+
+  test("a live session is listed past the machine's first page of archived ones", async () => {
+    const service = machine((cursor) =>
+      cursor === undefined
+        ? { items: [peerSession('old', true)], nextCursor: 'old' }
+        : { items: [peerSession('s2')] }
+    )
+    expect(sessionsOf(await listDevPeers(service, scope))).toEqual(['s2'])
+  })
 })
 
 test('a worktree kept out of a linked .adea folder says where it went', () => {

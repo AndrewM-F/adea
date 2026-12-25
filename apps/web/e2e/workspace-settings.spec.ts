@@ -904,7 +904,7 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
     .click()
   await page
     .getByRole('option')
-    .filter({ hasText: 'claude-sonnet-5-5' })
+    .filter({ hasText: 'Claude Sonnet 5.5' })
     .filter({ hasText: 'Anthropic' })
     .click()
   await expect

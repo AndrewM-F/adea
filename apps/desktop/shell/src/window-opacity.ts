@@ -450,8 +450,10 @@ export function createWindowOpacityHost(options: WindowOpacityHostOptions): Wind
     const first = last === undefined
     last = next
     await enqueue(next.effective)
-    if (changed && !first) options.publish(WINDOW_OPACITY_CHANGED_EVENT, next)
-    return next
+    // Applying takes a moment: what is said after it is the state by then, so a focus change or a
+    // newer pick made meanwhile is not followed by the older one.
+    if (changed && !first) options.publish(WINDOW_OPACITY_CHANGED_EVENT, last)
+    return last
   }
 
   function schedule() {

@@ -1,5 +1,5 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { ariaKeyshortcuts, matchShortcut } from '@adea-ai/dev-view/shortcuts'
+import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
@@ -40,8 +40,8 @@ export const RAIL_REORDER_HINT = 'Press Alt with Arrow Up or Arrow Down to move 
 
 /** The reorder hint for the keys the person has (Settings › Keyboard shortcuts). */
 function railReorderHint(): string | undefined {
-  const up = ariaKeyshortcuts('focus.rail-move-up')
-  const down = ariaKeyshortcuts('focus.rail-move-down')
+  const up = shortcutAria('focus.rail-move-up')
+  const down = shortcutAria('focus.rail-move-down')
   if (!up || !down) return undefined
   if (up === 'Alt+ArrowUp' && down === 'Alt+ArrowDown') return RAIL_REORDER_HINT
   return `Press ${up} or ${down} to move this view.`

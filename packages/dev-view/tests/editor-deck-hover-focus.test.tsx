@@ -9,9 +9,11 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
+const runtimes = new Map<string, unknown>()
 // The real editor loads CodeMirror and reads the file; this one is just its focus target.
 void mock.module('../src/editor/code-editor', () => ({
-  CodeEditor: (props: { relativePath: string }) => {
+  CodeEditor: (props: { relativePath: string; runtime: unknown }) => {
+    runtimes.set(props.relativePath, props.runtime)
     const element = document.createElement('div')
     element.tabIndex = -1
     element.setAttribute('data-pane-focus-target', '')
@@ -75,7 +77,8 @@ function mount() {
           onPointerMove={(event) => focusPaneOnHover(event, event.currentTarget, { mode: 'hover' })}
         >
           <EditorDeck
-            runtime={{} as never}
+            runtime={'this computer' as never}
+            guestRuntime={(sessionId) => `guest of ${sessionId}` as never}
             state={state()}
             onActivate={(key) => setState((current) => activateEditorTab(current, key))}
             onPin={() => undefined}
@@ -172,5 +175,51 @@ test('closing a tab by keyboard moves to the file shown next, and Escape keeps t
   named(discard)!.click()
   await until(() => tabs().length === 1, 'the tab to close')
   await until(() => document.activeElement === tabs()[0], 'focus on the remaining tab')
+  view.dispose()
+})
+
+const closeButton = () =>
+  document.querySelector<HTMLButtonElement>(
+    '[aria-label="Close a.ts"], [aria-label="Close a.ts with unsaved changes"]'
+  )!
+
+test('a double click or a held key on Close asks before unsaved edits go, and does not answer', () => {
+  const view = mount()
+  view.setState((current) => setEditorTabDirty(current, editorTabKey(file('a.ts')), true))
+  const click = (detail: number) => {
+    closeButton().dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, detail })
+    )
+    flush()
+  }
+
+  click(1)
+  click(2)
+  expect(closeButton()?.textContent).toBe('Close anyway')
+  // A button is not pressed by a key whose default is prevented.
+  const held = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  closeButton().dispatchEvent(held)
+  expect(held.defaultPrevented).toBe(true)
+
+  click(1)
+  expect(closeButton()).toBeNull()
+  view.dispose()
+})
+
+test("a Sandbox session's file is a tab of its own, over its guest", () => {
+  const view = mount()
+  view.setState((current) =>
+    openEditorTab(current, { ...file('b.ts'), guestSessionId: 'session-1' }, { pin: true })
+  )
+  expect(runtimes.get('a.ts')).toBe('this computer')
+  expect(runtimes.get('b.ts')).toBe('guest of session-1')
+  view.setState((current) => openEditorTab(current, file('b.ts'), { pin: true }))
+  expect(document.querySelectorAll('[data-file="b.ts"]')).toHaveLength(2)
+  expect(runtimes.get('b.ts')).toBe('this computer')
   view.dispose()
 })

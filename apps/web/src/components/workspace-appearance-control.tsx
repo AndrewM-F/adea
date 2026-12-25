@@ -93,6 +93,10 @@ export function WorkspaceAppearanceControl() {
   createEffect(
     openRequests,
     () => {
+      // The panel reads what is saved as it mounts and when its own button opens it. Opened from
+      // here, one mounted earlier would still hold what was saved then (a text size from before a
+      // zoom chord, say) and preview it over the app with the first change.
+      if (!open()) setInstance((count) => count + 1)
       setOpen(true)
       setAccessed(true)
     },
