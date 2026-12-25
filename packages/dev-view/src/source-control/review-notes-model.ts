@@ -604,6 +604,47 @@ export function loadReviewNotes(
   return notes
 }
 
+/** Whether the stored drafts hold something `loadReviewNotes` cannot give back. */
+function damagedDrafts(raw: string): boolean {
+  try {
+    const record = JSON.parse(raw) as { version?: unknown; notes?: unknown } | null
+    return (
+      raw.length > REVIEW_STORAGE_MAX_CHARS ||
+      record?.version !== 1 ||
+      !Array.isArray(record.notes) ||
+      record.notes.length > REVIEW_NOTES_MAX ||
+      !record.notes.every(decodeNote)
+    )
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Applies `change` to the drafts as they are stored now, so a note written in another window or
+ * pane on this worktree stays. `shown` is what this pane holds: it is the base only while the
+ * store refused its last write (`unsaved`) or does not answer.
+ */
+export function changeReviewNotes(
+  storage: ReviewStorage | undefined,
+  key: string,
+  held: Readonly<{ shown: readonly ReviewNote[]; unsaved: boolean }>,
+  now: Date,
+  change: (notes: readonly ReviewNote[]) => readonly ReviewNote[]
+): Readonly<{ shown: readonly ReviewNote[]; unsaved: boolean }> {
+  let base = held.shown
+  try {
+    if (!held.unsaved && storage) {
+      storage.getItem(key)
+      base = loadReviewNotes(storage, key, now)
+    }
+  } catch {
+    // The store does not answer: this pane's copy stands.
+  }
+  const shown = change(base)
+  return { shown, unsaved: !saveReviewNotes(storage, key, shown) }
+}
+
 /** Writes one worktree's drafts; an empty review removes the entry. Returns
  *  false when the store refused the write (the drafts stay in memory). */
 export function saveReviewNotes(
@@ -613,6 +654,9 @@ export function saveReviewNotes(
 ): boolean {
   if (!storage) return false
   try {
+    // Drafts that do not read whole are kept beside the ones that replace them.
+    const raw = storage.getItem(key)
+    if (raw && damagedDrafts(raw)) storage.setItem(`${key}:quarantine:v1`, raw)
     if (notes.length === 0) {
       storage.removeItem(key)
       return true

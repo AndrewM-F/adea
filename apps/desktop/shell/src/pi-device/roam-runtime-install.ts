@@ -105,6 +105,8 @@ const PIECE_TIMEOUT_MS = 30 * 60_000
 const STALL_MS = 60_000
 // The unpacked release is about 420 MB; leave room for it and a margin.
 const UNPACKED_BYTES = 512 * 1024 * 1024
+/** Less than this left after a failed unpack: the disk ran out. */
+const FULL_BYTES = 8 * 1024 * 1024
 const PACKAGE_JSON = 'node_modules/@earendil-works/pi-roam/package.json'
 
 function releasePlatform(platform: NodeJS.Platform): Platform | undefined {
@@ -177,6 +179,11 @@ async function moveFolder(from: string, to: string, attempts: number): Promise<v
   }
 }
 
+const freeBytes = async (folder: string) => {
+  const space = await statfs(folder)
+  return space.bavail * space.bsize
+}
+
 type Run = Parameters<typeof probeRoamRelease>[1]
 
 /** @public One owner per data directory. `ensure` is safe to call from several places at once. */
@@ -188,6 +195,8 @@ export function createRoamRuntime(
     pin?: RoamRuntimePin
     fetch?: DownloadFetch
     run?: Run
+    /** How many bytes can still be written in a folder. */
+    free?: (folder: string) => Promise<number>
   }>
 ) {
   if (!isAbsolute(options.dataDir)) throw new Error('the Roam data directory must be absolute')
@@ -204,6 +213,7 @@ export function createRoamRuntime(
   const releaseRoot = join(root, `${pin.build}-${system ?? 'none'}`)
   const channel = new URL(pin.channel)
   const manifest = { format: 2, build: pin.build, sha: pin.sha, node: pin.node }
+  const free = options.free ?? freeBytes
   const run: Run =
     options.run ??
     ((argv) =>
@@ -353,7 +363,11 @@ export function createRoamRuntime(
         windowsHide: true,
       }
     )
-    if (result.exitCode !== 0) throw new Error('a Roam archive did not unpack')
+    if (result.exitCode === 0) return
+    // tar says why only in words. What it wrote is still there, so a full disk is still full.
+    if ((await free(into)) < FULL_BYTES)
+      throw new RoamRuntimeError('disk_full', 'not enough disk space for Roam')
+    throw new Error('a Roam archive did not unpack')
   }
 
   async function assemble(target: Platform, folder: string, signal: AbortSignal): Promise<void> {
@@ -420,14 +434,21 @@ export function createRoamRuntime(
     await rm(old, { recursive: true, force: true }).catch(() => undefined)
   }
 
-  /** Leftovers of interrupted installs, and every build but this one and the newest before it. */
+  /** What interrupted installs left. Each is a whole release, so they go before space is counted:
+   * a few of them would fill the disk, and then no install could finish and remove them. */
+  async function clearLeftovers(): Promise<void> {
+    for (const name of await readdir(root))
+      if (/^\.(?:new|old)-[0-9a-f]{8}$/.test(name))
+        await rm(join(root, name), { recursive: true, force: true })
+  }
+
+  /** The downloads, and every build but this one and the newest before it. */
   async function tidy(): Promise<void> {
+    await rm(downloads, { recursive: true, force: true })
+    await clearLeftovers()
     const builds: string[] = []
     for (const name of await readdir(root)) {
-      if (/^\.(?:new|old)-[0-9a-f]{8}$/.test(name) || name === 'downloads')
-        await rm(join(root, name), { recursive: true, force: true })
-      else if (/^\d{12}-[a-z0-9-]+$/.test(name) && join(root, name) !== releaseRoot)
-        builds.push(name)
+      if (/^\d{12}-[a-z0-9-]+$/.test(name) && join(root, name) !== releaseRoot) builds.push(name)
     }
     for (const name of builds.toSorted().slice(0, -1))
       await rm(join(root, name), { recursive: true, force: true })
@@ -441,11 +462,15 @@ export function createRoamRuntime(
     phase('checking', 0)
     if (!reinstall) {
       const ready = await installed(target)
-      if (ready) return ready
+      if (ready) {
+        // An install killed just after it was put in place, or a reinstall killed before it.
+        await tidy().catch(() => undefined)
+        return ready
+      }
     }
     await mkdir(downloads, { recursive: true, mode: 0o700 })
-    const space = await statfs(root)
-    if (space.bavail * space.bsize < UNPACKED_BYTES + totalBytes)
+    await clearLeftovers().catch(() => undefined)
+    if ((await free(root)) < UNPACKED_BYTES + totalBytes)
       throw new RoamRuntimeError('disk_full', 'not enough disk space for Roam')
     await downloadAll(signal)
 

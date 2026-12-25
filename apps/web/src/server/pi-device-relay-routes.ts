@@ -39,6 +39,7 @@ import { Cause, Data, Effect, Exit } from 'effect'
 import { readBoundedRequestBytesEffect, readBoundedTextEffect } from './bounded-request-body'
 import { readRelayAccess, rememberRelayAccess, relayAccessCacheKey } from './relay-access-cache'
 import { provideRequestDatabase } from './database'
+import { absentUnlessTemporary } from './database-failure'
 import { desktopSessionCompanion } from './desktop-session-companion'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { runRequest, runWriteRequest, settledStep } from './effect/boundary'
@@ -1770,7 +1771,7 @@ export const handleLeadTurnRelayProgram = (
       const record = polled
         ? yield* Effect.promise(() =>
             readLeadTurnStatusRecord(database, params.workspaceId, params.intentId, reader).catch(
-              () => undefined
+              absentUnlessTemporary
             )
           )
         : undefined
@@ -1778,7 +1779,7 @@ export const handleLeadTurnRelayProgram = (
         ? record?.runtime
         : yield* Effect.promise(() =>
             readLeadTurnRuntime(database, params.workspaceId, params.intentId, reader).catch(
-              () => undefined
+              absentUnlessTemporary
             )
           )
       if (bound?.runtimeNodeRefId && bound.runtimeNodeRefId !== attested.deviceId)

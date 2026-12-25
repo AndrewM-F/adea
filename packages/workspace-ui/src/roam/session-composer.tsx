@@ -4,7 +4,7 @@
  */
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { RoamConversationTarget } from '@adea-ai/types/roam/conversation'
-import type { RoamConnection } from '@adea-ai/types/roam/core'
+import { RoamError, type RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamSessionAgent } from '@adea-ai/types/roam/sessions'
 import {
   DropdownMenuGroup,
@@ -130,6 +130,8 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
 
   // Messages a stop took out of the queue go back into the draft of the window that stopped it.
   const taking = new Set<string>()
+  /** Back in the draft although Roam's answer was lost: the row stays, and the words go back once. */
+  const given = new Set<string>()
   let stopped: string | undefined
   const take = async (item: number) => {
     const { target, state } = props
@@ -138,10 +140,16 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
     const returned = state.returned?.find((each) => each.item === item)
     if (!returned || taking.has(id)) return
     taking.add(id)
+    const give = () => writeDraft(at, returnedDraft(readDraft(at), returned))
     try {
       const { taken } = await props.roam.call('conversation.take', { ...target, item })
-      if (taken) writeDraft(at, returnedDraft(readDraft(at), returned))
+      if (taken && !given.has(id)) give()
     } catch (error) {
+      if (error instanceof RoamError && error.code === 'unavailable' && !given.has(id)) {
+        given.add(id)
+        give()
+        return
+      }
       setNotice(roamFailure(error, 'take this message back'))
     } finally {
       taking.delete(id)

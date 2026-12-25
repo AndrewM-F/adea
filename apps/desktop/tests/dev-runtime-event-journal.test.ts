@@ -337,5 +337,9 @@ describe('session event journal', () => {
     expect(() => createSessionEventLog({ dataDir: dir, scope: SCOPE_A }).events()).toThrow(
       'unsupported_version'
     )
+    // The newer build's log stays in place, whole, and this build never starts another over it.
+    const older = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+    expect(() => older.append(input())).toThrow('unsupported_version')
+    expect(readFileSync(journalOf(dir), 'utf8')).toBe(upgraded.join('\n'))
   })
 })

@@ -19,6 +19,7 @@
 import {
   PI_DEVICE_RELAY_AUDIENCE,
   PI_DEVICE_RELAY_CONNECT_PATH,
+  PI_DEVICE_RELAY_HANDOVER_HEADER,
   PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
   PI_DEVICE_RELAY_HOST_KEYRING_PATH,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
@@ -210,6 +211,9 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
   let timer: unknown
   let attempt = 0
   let inFlight = 0
+  // Frames each socket still owes an answer. A socket the next one took over from stays open until
+  // it has answered them, so a rotation loses no command that was running.
+  const owed = new Map<RelaySocket, number>()
   let stopped = false
   let hostWait: unknown
   // Settles once every keyring frame received so far has been answered by the host.
@@ -236,7 +240,10 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
         now: now(),
         lifetimeMs: RELAY_ASSERTION_LIFETIME_MS,
       })
-      socket = open(url, { authorization: `Bearer ${token}` })
+      socket = open(url, {
+        authorization: `Bearer ${token}`,
+        ...(current ? { [PI_DEVICE_RELAY_HANDOVER_HEADER]: '1' } : {}),
+      })
     } catch {
       retry()
       return
@@ -257,12 +264,12 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       const previous = current
       current = socket
       attempt = 0
-      previous?.close(1000)
+      if (previous && !owed.has(previous)) previous.close(1000)
       options.onState?.('connected')
       schedule(connect, RELAY_ASSERTION_LIFETIME_MS - RELAY_ROTATE_BEFORE_MS)
     })
     socket.addEventListener('message', (event) => {
-      if (socket !== current) return
+      if (socket !== current && !owed.has(socket)) return
       const frame = parsePiDeviceRelayFrame(event.data)
       if (!frame) return
       // A Dev request for this app does not wait for the Pi host.
@@ -278,6 +285,7 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
         return
       }
       inFlight += 1
+      owed.set(socket, (owed.get(socket) ?? 0) + 1)
       const answering = keyringBarrier.then(async () => {
         if (
           frame.type !== 'keyring' &&
@@ -308,15 +316,21 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
           // A refusal of this machine's own grant store says nothing of the host.
           if (response.status >= 500 && !gated) options.recheckHost?.()
           // A frame answered after its socket closed is dropped: Adea has already failed it.
-          if (socket === current) socket.send(JSON.stringify(response))
+          if (owed.has(socket)) socket.send(JSON.stringify(response))
         })
         .catch(() => undefined)
         .finally(() => {
           inFlight -= 1
+          const left = owed.get(socket)
+          if (left === undefined) return
+          if (left > 1) return void owed.set(socket, left - 1)
+          owed.delete(socket)
+          if (socket !== current) socket.close(1000)
         })
     })
     socket.addEventListener('close', (event) => {
       clearTimer(handshake)
+      owed.delete(socket)
       if (abandoned) return
       if (socket === current) {
         current = undefined
@@ -356,7 +370,9 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       if (timer !== undefined) clearTimer(timer)
       if (hostWait !== undefined) clearTimer(hostWait)
       current?.close(1000)
+      for (const socket of owed.keys()) if (socket !== current) socket.close(1000)
       current = undefined
+      owed.clear()
     },
   }
 }

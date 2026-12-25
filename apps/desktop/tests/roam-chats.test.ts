@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -170,4 +170,37 @@ test('nothing is kept for a workspace that never used Roam', async () => {
   state.on = false
   expect(await chats.history.chats(HOME)).toEqual([])
   expect(existsSync(file)).toBe(false)
+})
+
+for (const [name, text] of [
+  ['of another shape', '[]'],
+  ['with another shape for the workspace', JSON.stringify({ [HOME]: { lost: true } })],
+  ['with a chat that has no id', JSON.stringify({ [HOME]: [chat('chat-1', 'Tea'), null] })],
+] as const)
+  test(`a list ${name} is damaged too, not empty`, async () => {
+    const { chats, state, file } = setup()
+    writeFileSync(file, text)
+    state.on = false
+    await expect(chats.history.chats(HOME)).rejects.toThrow('ROAM_CHATS_UNREADABLE')
+    state.on = true
+    expect(await chats.history.chats(HOME)).toHaveLength(2)
+    state.on = false
+    expect(await chats.history.chats(HOME)).toHaveLength(2)
+  })
+
+test("replacing a damaged list does not pass another workspace's chats for none", async () => {
+  const { chats, state, file, make } = setup()
+  writeFileSync(file, `{"${HOME}":[],"workspace-2":[{"id":"chat-9"`)
+  await chats.history.chats(HOME)
+  state.on = false
+  expect(await make().history.chats(HOME)).toHaveLength(2)
+  await expect(make().history.chats('workspace-2')).rejects.toThrow('ROAM_CHATS_UNREADABLE')
+})
+
+test('a disk that takes no write does not keep the chats out of a copy', async () => {
+  const { chats, codes, file } = setup()
+  // A folder where the file goes: it cannot be read, and nothing can be written over it.
+  mkdirSync(file)
+  expect(await chats.history.chats(HOME)).toHaveLength(2)
+  expect(codes).toEqual(['ROAM_CHATS_NOT_KEPT'])
 })

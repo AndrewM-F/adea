@@ -857,14 +857,14 @@ export function createWorkspaceEventSubscription(
     refreshWorkspaceScope()
   }
 
-  /** Active, event-covered workspace queries whose data predates `connectedAt`. */
+  /** Event-covered workspace queries read before `connectedAt`, or still being read at it. */
   function refreshListsReadBefore(connectedAt: number): void {
-    // The predicate reads the clock it was given, not the flush time, and only
-    // touches data that exists: a query still loading has nothing stale to show.
+    // The predicate reads the clock it was given, not the flush time. A read still on its way may
+    // have been answered from before the server's head, so it is read again too.
     const before = (query: Query) =>
       eventCovered(query) &&
-      query.state.dataUpdatedAt > 0 &&
-      query.state.dataUpdatedAt < connectedAt
+      ((query.state.dataUpdatedAt > 0 && query.state.dataUpdatedAt <= connectedAt) ||
+        query.state.fetchStatus !== 'idle')
     const cache = queryClient.getQueryCache()
     for (const queryKey of workspaceScopeKeys(workspaceId))
       if (cache.findAll({ queryKey, predicate: before }).length > 0)

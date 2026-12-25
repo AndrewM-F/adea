@@ -52,6 +52,21 @@ export type OctyMachine = Readonly<{
   octy: OctyMachineAccess
 }>
 
+/**
+ * A change was sent and its answer never came back or could not be read. Octy's agent host knows
+ * this code: Octy checks the machine before it asks again, so the change is not made twice.
+ */
+const OUTCOME_UNKNOWN: OctyMachinesAnswer = {
+  status: 504,
+  body: { code: 'OCTY_MACHINES_OUTCOME_UNKNOWN' },
+}
+
+/** Server errors a machine only answers before it runs a request (direct-dev.ts). */
+const NOT_RUN_CODES: ReadonlySet<string> = new Set([
+  'RELAY_DEVICE_BUSY',
+  'CONTROL_GRANTS_UNAVAILABLE',
+])
+
 /** An answer: the machine's own (status and body as it sealed them), or why there was none. */
 export type OctyMachinesAnswer = Readonly<{ status: number; body: unknown }>
 
@@ -419,11 +434,14 @@ export function createOctyMachines(
         privateKey: signing.privateKey,
       },
     })
+    // From here on the machine may have run the request, whatever becomes of its answer.
+    const lost = (code: string) =>
+      peerDevTier(request.operation) === 'read' ? refused(502, code) : OUTCOME_UNKNOWN
     let response: Response
     try {
       response = await input.post(target.runtimeNodeId, JSON.stringify(envelope))
     } catch {
-      return refused(502, 'RELAY_UNAVAILABLE')
+      return lost('RELAY_UNAVAILABLE')
     }
     const answered: unknown = await response.json().catch(() => null)
     if (response.status !== 200) {
@@ -434,6 +452,8 @@ export function createOctyMachines(
             ? answered.error.code
             : undefined
         : undefined
+      if (response.status >= 500 && !(code && NOT_RUN_CODES.has(code)))
+        return lost(code && CODE.test(code) ? code : 'RELAY_UNAVAILABLE')
       return refused(
         response.status >= 200 && response.status <= 599 ? response.status : 502,
         code && CODE.test(code) ? code : 'RELAY_UNAVAILABLE'
@@ -460,7 +480,7 @@ export function createOctyMachines(
         throw new Error('invalid')
       return { status: value.status, body: value.body ?? null }
     } catch {
-      return refused(502, 'RELAY_RESULT_INVALID')
+      return lost('RELAY_RESULT_INVALID')
     }
   }
 

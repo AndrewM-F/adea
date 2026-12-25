@@ -60,6 +60,7 @@ import { nextUnlistedTask, unlistedTaskFailure, type UnlistedTask } from './unli
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
+import { changeAttachments, keepAttachments, keptOpenings } from './composer-keep'
 import {
   agentViewConversations,
   DEFAULT_DIRECT_TITLE,
@@ -337,7 +338,18 @@ export function ConventionalWorkspaceShell(props: {
   // replaces a pick made in the composer since.
   const [newConversationStart, setNewConversationStart] = createSignal<{ agentId?: string }>({})
   // Opening messages live here, not in the conversation view, until the server acknowledges them.
-  const openings = createPendingOpenings()
+  const openings = createPendingOpenings({
+    saved: keptOpenings,
+    giveBack: ({ channelId, submission }) => {
+      const drafts = workspaceStore.snapshot().drafts
+      const draft = openingRetryDraft(drafts[channelId] ?? '', submission)
+      if (draft === undefined) return drafts[channelId]?.trim() === submission.bodyText
+      keepAttachments(channelId, submission.artifactIds)
+      workspaceStore.getState().setDraft(channelId, draft)
+      return true
+    },
+  })
+  onSettled(() => openings.restore())
   const [online, setOnline] = createSignal(true)
   // Every pick counts, so choosing the result already shown takes the reader back to it.
   const [searchTargetMessageId, setSearchTargetMessageId] = createSignal<string | null>(null, {
@@ -685,20 +697,13 @@ export function ConventionalWorkspaceShell(props: {
     }).then(
       () => openings.settle(channel.id),
       (error: unknown) => {
-        restoreOpening(channel.id)
+        openings.failed(channel.id)
         notifyError(composerFailureMessage(error), {
           key: `composer-not-sent:${channel.id}`,
           description: agent?.name ?? channel.title,
         })
       }
     )
-  }
-  /** Puts an opening message that was not sent in its conversation's draft. */
-  const restoreOpening = (channelId: string) => {
-    const opening = openings.retained(channelId)
-    const store = workspaceStore.getState()
-    const draft = opening ? openingRetryDraft(store.drafts[channelId] ?? '', opening) : undefined
-    if (draft !== undefined) store.setDraft(channelId, draft)
   }
   let lastStart: Readonly<{ requestId: string; title: string }> | undefined
   /**
@@ -774,11 +779,9 @@ export function ConventionalWorkspaceShell(props: {
     // shown belongs to the new workspace, so it is left alone.
     clearStartedDraft(Boolean(channel), start)
     if (!channel) return
-    workspaceStore
-      .getState()
-      .changeDraftAttachments(NEW_CONVERSATION_DRAFT, (ids) =>
-        ids.filter((id) => !start.submission.artifactIds.includes(id))
-      )
+    changeAttachments(NEW_CONVERSATION_DRAFT, (ids) =>
+      ids.filter((id) => !start.submission.artifactIds.includes(id))
+    )
     const opening = {
       channelId: channel.id,
       requestedChoices: start.requestedChoices,
@@ -1484,11 +1487,13 @@ export function ConventionalWorkspaceShell(props: {
                       onInitialSubmissionTaken={(channelId) => openings.taken(channelId)}
                       retainedSubmission={openings.retained(selectedChannelId() ?? undefined)}
                       onSubmissionSettled={(channelId) => openings.settle(channelId)}
-                      onInitialSubmissionFailed={restoreOpening}
-                      onDraftChange={(value) =>
-                        selectedChannelId() &&
-                        workspaceStore.getState().setDraft(selectedChannelId()!, value)
-                      }
+                      onInitialSubmissionFailed={(channelId) => openings.failed(channelId)}
+                      onDraftChange={(value) => {
+                        const channelId = selectedChannelId()
+                        if (!channelId) return
+                        workspaceStore.getState().setDraft(channelId, value)
+                        if (!value.trim()) openings.emptied(channelId)
+                      }}
                       onOpenDetails={() => setDialog('details')}
                       onOpenSearch={() => setDialog('conversation-search')}
                       onMarkRead={(lastReadSequence) =>

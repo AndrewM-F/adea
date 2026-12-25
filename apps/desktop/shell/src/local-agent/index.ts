@@ -27,7 +27,7 @@ import {
 } from './service'
 import type { LocalProjectAuthorization } from './projects'
 import type { ProjectConversationAuthorization } from './project-conversations'
-import { localAgentStorePath, openLocalAgentStore, type LocalAgentStore } from './store'
+import { localAgentStorePath, openDeviceAgentStore, type LocalAgentStore } from './store'
 
 /** How long one read of the installed skills is reused. */
 const AGENT_SKILLS_CACHE_MS = 30_000
@@ -139,7 +139,10 @@ export function createDeviceLocalAgent(
   // Opened on first use, so a store that cannot open never stops the app from starting.
   const store = new Proxy({} as LocalAgentStore, {
     get(_target, key) {
-      opened ??= openLocalAgentStore(options.storePath ?? localAgentStorePath(options.dataDir))
+      opened ??= openDeviceAgentStore(
+        options.storePath ?? localAgentStorePath(options.dataDir),
+        options.log
+      )
       return Reflect.get(opened, key, opened)
     },
   })

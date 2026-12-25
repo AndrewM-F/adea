@@ -52,6 +52,7 @@ const CANCELLABLE_TURN_STATES: readonly string[] = [
   'running',
   'awaiting_input',
   'cancelling',
+  'unknown',
 ]
 
 export function leadTurnCanCancel(state: string): boolean {

@@ -33,6 +33,7 @@ import { randomBytes } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
+import { writeFileDurably } from '../../durable-file'
 import { nowIso } from '../authority'
 import { WorktreeError } from './errors'
 import { identityOfPath, isDangerousCleanupPath, sameIdentity } from './identity'
@@ -116,7 +117,23 @@ export function quarantineWorktree(input: {
 
   const entryName = `wt-${Date.now()}-${randomBytes(4).toString('hex')}`
   const trashPath = join(trashRoot, entryName)
-  renameSync(canonical, trashPath)
+  // Recorded before it moves: a checkout moved with no record of whose it is could be neither
+  // put back nor deleted. A record whose entry never arrived names nothing.
+  writeFileDurably(
+    trashRecordPath(trashRoot, entryName),
+    JSON.stringify({
+      worktreeId: input.worktreeId,
+      entryName,
+      identity: { device: identity.device, inode: identity.inode },
+      quarantinedAt: nowIso(input.clock),
+    } satisfies TrashRecord)
+  )
+  try {
+    renameSync(canonical, trashPath)
+  } catch (error) {
+    forgetTrashRecord(trashRoot, entryName, true)
+    throw error
+  }
 
   // Immediate post-rename revalidation: the moved directory must be the same
   // directory (same device + inode) that was proven above.
@@ -136,23 +153,29 @@ export function quarantineWorktree(input: {
     )
   }
 
-  try {
-    writeFileSync(
-      trashRecordPath(trashRoot, entryName),
-      JSON.stringify({
-        worktreeId: input.worktreeId,
-        entryName,
-        identity: { device: identity.device, inode: identity.inode },
-        quarantinedAt: nowIso(input.clock),
-      } satisfies TrashRecord),
-      { mode: 0o600 }
-    )
-  } catch (error) {
-    // Without its record (a full disk) nothing could find the worktree in the trash again.
-    restoreWorktreeFromTrash(trashPath, canonical)
-    throw error
-  }
   return { trashRoot, trashPath, entryName }
+}
+
+/** The entry a worktree's checkout was moved to, proven by its record and the folder's identity. */
+export function findQuarantinedEntry(input: {
+  worktreeId: string
+  worktreePath: string
+  identity: { device: string; inode: string }
+}): { trashRoot: string; entryName: string } | undefined {
+  const trashRoot = worktreeTrashRoot(input.worktreePath)
+  const root = lstatSync(trashRoot, { throwIfNoEntry: false })
+  if (!root?.isDirectory()) return undefined
+  for (const entryName of readdirSync(trashRoot)) {
+    if (!isTrashEntryName(entryName)) continue
+    const record = readTrashRecord(trashRoot, entryName)
+    if (record?.worktreeId !== input.worktreeId || record.entryName !== entryName) continue
+    const entry = lstatSync(join(trashRoot, entryName), { throwIfNoEntry: false })
+    if (!entry?.isDirectory()) continue
+    const identity = identityOfPath(join(trashRoot, entryName))
+    if (identity.device === input.identity.device && identity.inode === input.identity.inode)
+      return { trashRoot, entryName }
+  }
+  return undefined
 }
 
 /** Undo a quarantine so a failed registration cleanup leaves the worktree

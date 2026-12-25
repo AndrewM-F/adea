@@ -54,7 +54,8 @@ test('failed send keeps the draft and unchanged retry identity, then confirmed s
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.fill('Keep this draft')
   await composer.press('Enter')
-  await expect(composer).toBeDisabled()
+  // It keeps the keyboard, and takes no typing, while the message is on its way.
+  await expect(composer).not.toBeEditable()
   await page.getByRole('button', { name: 'Reject send', exact: true }).click()
   await expect(
     page
@@ -72,7 +73,7 @@ test('failed send keeps the draft and unchanged retry identity, then confirmed s
   expect(submissions[1]?.idempotencyKey).toBe(submissions[0]?.idempotencyKey)
   await page.getByRole('button', { name: 'Resolve send', exact: true }).click()
   await expect(composer).toHaveValue('')
-  await expect(composer).toBeEnabled()
+  await expect(composer).toBeEditable()
 })
 
 test('disposed composer cannot clear another topic or overwrite its retained draft', async ({
@@ -82,7 +83,7 @@ test('disposed composer cannot clear another topic or overwrite its retained dra
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.fill('Pending first draft')
   await composer.press('Enter')
-  await expect(composer).toBeDisabled()
+  await expect(composer).not.toBeEditable()
   await page.getByRole('button', { name: 'Switch topic', exact: true }).click()
   await expect(composer).toHaveValue('Independent second draft')
   await page.getByRole('button', { name: 'Resolve send', exact: true }).click()
@@ -99,7 +100,7 @@ test('the next message can be typed straight after a send, without clicking the 
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.fill('First message')
   await composer.press('Enter')
-  await expect(composer).toBeDisabled()
+  await expect(composer).not.toBeEditable()
   // Answers the send without a click, so the focus is only ever the composer's own doing.
   await page
     .getByRole('button', { name: 'Resolve send', exact: true })

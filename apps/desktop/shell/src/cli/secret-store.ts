@@ -15,11 +15,12 @@
 //   file must grant nobody but this user, SYSTEM and Administrators (windows-owner-acl.ts).
 //
 // When the chosen store cannot answer, the command stops and names the other choice.
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -29,6 +30,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { withChangeLock } from '../change-lock'
 import { createSystemVaultKeyStore, type VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
 import { OwnerOnlyAclError, windowsOwnerAcl, type WindowsOwnerAcl } from '../windows-owner-acl'
@@ -134,12 +136,22 @@ export function createFileSecretStore(
     if (created && windows) aclChecked(() => acl().restrict(directory, 'directory'))
     assertOwnerOnly(directory, 'directory', 0o700)
   }
+  const set = (service: string, account: string, key: Buffer) => {
+    ensureDirectory()
+    const path = slotPath(service, account)
+    // A temporary file is flushed and renamed in, and removed if the rename fails.
+    writeFileDurably(path, `${Buffer.from(key).toString('base64')}\n`, { mode: 0o600 })
+    assertOwnerOnly(path, 'file', 0o600)
+  }
   return {
     get(service, account) {
       try {
         lstatSync(directory)
-      } catch {
-        return undefined
+      } catch (error) {
+        // Only a missing directory holds no secret. One that cannot be read must not look empty:
+        // a new device seed would then replace the one everything here is sealed under.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
       }
       assertOwnerOnly(directory, 'directory', 0o700)
       const path = slotPath(service, account)
@@ -176,12 +188,24 @@ export function createFileSecretStore(
         throw new CliSecretStoreError('corrupt', `${path} is not a secret ADEA Server wrote`)
       return Buffer.from(encoded, 'base64')
     },
-    set(service, account, key) {
+    set,
+    create(service, account, key) {
       ensureDirectory()
       const path = slotPath(service, account)
-      // A temporary file is flushed and renamed in, and removed if the rename fails.
-      writeFileDurably(path, `${Buffer.from(key).toString('base64')}\n`, { mode: 0o600 })
-      assertOwnerOnly(path, 'file', 0o600)
+      const complete = `${path}.${randomBytes(6).toString('hex')}.new`
+      try {
+        writeFileDurably(complete, `${Buffer.from(key).toString('base64')}\n`, { mode: 0o600 })
+        linkSync(complete, path)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'EEXIST') return
+        // A filesystem without hard links cannot tell; it writes as before.
+        if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'ENOSYS') throw error
+      } finally {
+        rmSync(complete, { force: true })
+      }
+      // The same value again, so the new name is flushed as every other write is.
+      set(service, account, key)
     },
     delete(service, account) {
       ensureDirectory()
@@ -220,6 +244,9 @@ function runSecretTool(args: string[], input?: string): SecretToolRun {
 const SECRET_TOOL_UNAVAILABLE =
   'the Secret Service (secret-tool) is unavailable on this host; choose --secret-store file to keep secrets in an owner-only file'
 
+const SECRET_TOOL_LOCKED =
+  'the Secret Service keyring is locked; unlock it and run the command again'
+
 const secretToolAttributes = (service: string, account: string) => [
   'service',
   service,
@@ -232,8 +259,8 @@ function failSecretTool(): never {
 }
 
 /**
- * The Linux Secret Service through `secret-tool`. A lookup that exits 1 with nothing on stderr is
- * the only "absent" answer; every other failure, including a missing binary or no D-Bus session,
+ * The Linux Secret Service through `secret-tool`. A lookup that exits 1 with nothing on stderr, of
+ * a secret a search does not list either, is the only "absent" answer; every other failure, including a missing binary or no D-Bus session,
  * fails closed.
  */
 export function createSecretToolStore(run: SecretToolRunner = runSecretTool): VaultKeyStore {
@@ -241,8 +268,14 @@ export function createSecretToolStore(run: SecretToolRunner = runSecretTool): Va
     get(service, account) {
       const result = run(['lookup', ...secretToolAttributes(service, account)])
       if (result.missing) return failSecretTool()
-      if (result.status === 1 && result.stdout === '' && result.stderr.trim() === '')
+      if (result.status === 1 && result.stdout === '' && result.stderr.trim() === '') {
+        // A locked keyring whose prompt was closed answers the same way for a secret it holds;
+        // a search still lists it. Read as absent, a new device seed would replace it.
+        const listed = run(['search', ...secretToolAttributes(service, account)])
+        if (listed.missing || listed.status === null || listed.stdout.trim() !== '')
+          throw new CliSecretStoreError('unavailable', SECRET_TOOL_LOCKED)
         return undefined
+      }
       if (result.status !== 0) return failSecretTool()
       const encoded = result.stdout.trim()
       if (!BASE64.test(encoded) || encoded.length === 0 || encoded.length % 4 !== 0)
@@ -299,7 +332,7 @@ export function cachedSecretStore(
   const ttlMs = options.ttlMs ?? CLI_SECRET_READ_CACHE_MS
   const now = options.now ?? Date.now
   const reads = new Map<string, Readonly<{ value: Buffer | undefined; at: number }>>()
-  return {
+  const cached: VaultKeyStore = {
     get(service, account) {
       const key = slotKey(service, account)
       const at = now()
@@ -314,11 +347,28 @@ export function cachedSecretStore(
       reads.delete(slotKey(service, account))
       store.set(service, account, value)
     },
+    ...(store.create
+      ? {
+          create(service: string, account: string, value: Buffer) {
+            reads.delete(slotKey(service, account))
+            store.create!(service, account, value)
+          },
+        }
+      : {}),
     delete(service, account) {
       reads.delete(slotKey(service, account))
       store.delete(service, account)
     },
   }
+  uncachedStores.set(cached, store)
+  return cached
+}
+
+const uncachedStores = new WeakMap<VaultKeyStore, VaultKeyStore>()
+
+/** The store behind a cached one, for the read that decides whether another process changed it. */
+export function uncachedSecretStore(store: VaultKeyStore): VaultKeyStore {
+  return uncachedStores.get(store) ?? store
 }
 
 /** Opens the store the operator chose, or stops with the reason and the other choice. */
@@ -334,6 +384,29 @@ export function openCliSecretStore(
   return cachedSecretStore(openUncachedCliSecretStore(input))
 }
 
+/** How long a first write waits for another process's, whose keychain may be asking its person. */
+const FIRST_WRITE_LOCK = { waitMs: 30_000, staleMs: 60_000 } as const
+
+/** Adds `create` to an OS credential store, which has none of its own: one process at a time. */
+function withFirstWrite(store: VaultKeyStore, dataDir: string): VaultKeyStore {
+  return {
+    ...store,
+    create: (service, account, key) =>
+      withChangeLock(
+        join(dataDir, 'cli', 'secret-store.lock'),
+        (alone) => {
+          if (!alone)
+            throw new CliSecretStoreError(
+              'unavailable',
+              'another adea command is using the credential store; try again in a moment'
+            )
+          if (store.get(service, account) === undefined) store.set(service, account, key)
+        },
+        FIRST_WRITE_LOCK
+      ),
+  }
+}
+
 function openUncachedCliSecretStore(
   input: Parameters<typeof openCliSecretStore>[0]
 ): VaultKeyStore {
@@ -346,9 +419,12 @@ function openUncachedCliSecretStore(
     } catch {
       throw new CliSecretStoreError('unavailable', KEYCHAIN_UNAVAILABLE)
     }
-    return probed(store, KEYCHAIN_UNAVAILABLE)
+    return withFirstWrite(probed(store, KEYCHAIN_UNAVAILABLE), input.dataDir)
   }
   if (platform === 'linux')
-    return probed(createSecretToolStore(input.secretTool), KEYCHAIN_UNAVAILABLE)
+    return withFirstWrite(
+      probed(createSecretToolStore(input.secretTool), KEYCHAIN_UNAVAILABLE),
+      input.dataDir
+    )
   throw new CliSecretStoreError('unavailable', KEYCHAIN_UNAVAILABLE)
 }

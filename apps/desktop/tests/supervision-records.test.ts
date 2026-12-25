@@ -119,6 +119,61 @@ describe('supervision record store', () => {
     }
   })
 
+  test('a record written whole but for its line end is not lost to the next one', () => {
+    const dir = temporaryDirectory()
+    try {
+      const recordsPath = join(dir, 'records.jsonl')
+      writeFileSync(recordsPath, JSON.stringify(launchRecord()))
+      createRecordStore(dir).append(launchRecord({ processRecordId: 'proc-2' }))
+      const reopened = createRecordStore(dir)
+      expect(reopened.list().map((record) => record.processRecordId)).toEqual(['proc-1', 'proc-2'])
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test('a journal that cannot be written stops nothing, and is caught up by the next record', () => {
+    const dir = temporaryDirectory()
+    const recordsPath = join(dir, 'records.jsonl')
+    try {
+      const store = createRecordStore(dir)
+      store.append(launchRecord())
+      rmSync(recordsPath)
+      mkdirSync(recordsPath)
+      store.append(launchRecord({ processRecordId: 'proc-2' }))
+      rmSync(recordsPath, { recursive: true })
+      store.append(launchRecord({ processRecordId: 'proc-3' }))
+      const reopened = createRecordStore(dir)
+      expect(reopened.list().map((record) => record.processRecordId)).toEqual([
+        'proc-1',
+        'proc-2',
+        'proc-3',
+      ])
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test('a corrupt line that cannot be kept aside stays in the journal and does not block the start', () => {
+    const dir = temporaryDirectory()
+    const recordsPath = join(dir, 'records.jsonl')
+    try {
+      const damaged = `${JSON.stringify(launchRecord())}\nbogus line\n`
+      writeFileSync(recordsPath, damaged)
+      mkdirSync(join(dir, 'records.corrupt.jsonl'))
+      const store = createRecordStore(dir)
+      expect(store.list().map((record) => record.processRecordId)).toEqual(['proc-1'])
+      store.append(launchRecord({ processRecordId: 'proc-2' }))
+      expect(readFileSync(recordsPath, 'utf8')).toBe(damaged)
+      rmSync(join(dir, 'records.corrupt.jsonl'), { recursive: true })
+      store.append(launchRecord({ processRecordId: 'proc-3' }))
+      expect(readFileSync(join(dir, 'records.corrupt.jsonl'), 'utf8')).toBe('bogus line\n')
+      expect(createRecordStore(dir).list()).toHaveLength(3)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
   test('retention is bounded: the oldest records prune beyond the cap', () => {
     const dir = temporaryDirectory()
     try {

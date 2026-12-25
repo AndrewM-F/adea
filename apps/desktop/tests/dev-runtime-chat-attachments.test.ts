@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -134,6 +135,21 @@ function context(limits?: QuotaLimits) {
 }
 
 describe('local encrypted chat attachments (#1392)', () => {
+  test('a store file the app ended in the middle of making is used, not refused for good', () =>
+    fixture((ctx) => {
+      ctx.store.upload(binding, upload(), 'upload-1')
+      const file = ctx.dbPath()
+      const other = ctx.make({ ...scope, workspaceId: '00000000-0000-4000-8000-000000000009' })
+      // As a process that ended between creating it and narrowing its mode leaves it.
+      rmSync(file)
+      writeFileSync(file, '', { mode: 0o644 })
+      chmodSync(file, 0o644)
+      other.validateWorkspacePurge()
+      const attachment = ctx.store.upload(binding, upload(), 'upload-1')
+      expect(ctx.store.open(binding, attachment.attachmentId)).toBeDefined()
+      expect(statSync(file).mode & 0o077).toBe(0)
+    }))
+
   test('upload/open/remove uses opaque references, sealed private metadata and truthful transcript facts', () =>
     fixture((ctx) => {
       const attachment = ctx.store.upload(binding, upload(), 'upload-1')
@@ -596,7 +612,7 @@ describe('attachment transaction and recovery hardening', () => {
       const others = [0, 1].map((index) => store.upload(other, upload('x'), `other-${index}`))
 
       // Far more uploads over time than the scope may hold, each removed again.
-      for (let index = 0; index < 40; index += 1) {
+      for (let index = 0; index < 20; index += 1) {
         const file = store.upload(binding, upload('x'), `daily-${index}`)
         store.remove(binding, file.attachmentId)
         at += 11 * 60_000

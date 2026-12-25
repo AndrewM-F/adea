@@ -8,6 +8,7 @@ import {
 } from '../../src/better-auth-server'
 import { createBetterAuthService } from '../../src/server'
 import { createRecordingAuthDelivery } from '../../src/delivery'
+import { AuthSessionUnavailableError } from '../../src/errors'
 
 const databaseUrl = process.env.AUTH_POSTGRES_TEST_URL
 const origin = 'http://127.0.0.1:8787'
@@ -112,6 +113,22 @@ describe.skipIf(!databaseUrl)('self-hosted Better Auth service (PostgreSQL)', ()
       [email]
     )
     expect(persisted.rows[0]?.count).toBe(1)
+
+    // The same cookie over a database that cannot be reached: not known, never "signed out".
+    const unreachable = createBetterAuthService(
+      {
+        AUTH_BASE_URL: origin,
+        AUTH_DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none',
+        AUTH_SECRET: secret,
+        AUTH_SECURE_COOKIES: 'false',
+        AUTH_TRUSTED_ORIGINS: origin,
+      },
+      createRecordingAuthDelivery().delivery
+    )
+    await expect(
+      createBetterAuthServerAdapter(unreachable.auth, headers).refreshSession()
+    ).rejects.toBeInstanceOf(AuthSessionUnavailableError)
+    await unreachable.close()
 
     await adapter.revokeSession(session!.session.id)
     expect(await adapter.refreshSession()).toBeNull()

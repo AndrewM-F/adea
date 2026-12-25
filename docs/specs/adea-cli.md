@@ -133,7 +133,9 @@ The resulting desktop session is stored in the CLI's secret store (service `com.
 `desktop-user-session`) through the shared codecs. `adea serve` checks it at start and every hour,
 and refreshes it once it is 12 hours old. An offline or refused refresh keeps the current session
 until it expires. The machine then reads as signed out: its Pi host keeps running for this machine
-only, and nothing reaches it through the relay until `adea login`.
+only, and nothing reaches it through the relay until `adea login`. An `adea logout` or
+`adea login` that lands while a refresh is answered stands: serve reads the store itself, past its
+cache, before it saves the rotated session.
 
 ## Provider keys
 
@@ -168,9 +170,11 @@ The machine's Pi device seed, its relay primary pins and the session all go thro
 own.
 
 - `keychain` (default): macOS uses the desktop's `security` adapter. Linux uses the Secret Service
-  through `secret-tool` (libsecret). A lookup that exits 1 with empty output is the only "absent"
-  answer; a missing binary, no D-Bus session or any other failure fails closed. Other platforms
-  have no keychain backend yet.
+  through `secret-tool` (libsecret). A lookup that exits 1 with empty output is "absent" only when a
+  search finds nothing either: a locked keyring gives the same empty lookup, and is refused with a
+  request to unlock it. A missing binary, no D-Bus session or any other failure fails closed. A
+  first value is written under a lock in the data directory, so two commands started together keep
+  one seed. Other platforms have no keychain backend yet.
 - `file`: one file per secret under `<data dir>/secrets`, named by the SHA-256 of the slot, holding
   base64, written atomically (temp file, fsync, rename). The directory must be mode 0700 and every
   file mode 0600, owned by the current user and not a symlink. Anything else is refused, never read
@@ -190,6 +194,9 @@ runs) is seen within 30 seconds.
 When the chosen store cannot answer, the command stops with a fixed message that names
 `--secret-store file`. An explicit choice is remembered in `cli/config.json`, so a later service
 unit uses the same store.
+A `cli/config.json` that is damaged or cannot be read stops every command and is never written over,
+since taking it for empty would open the other store and make this machine a new identity; a running
+`adea serve` keeps the choices it last read. Choices a newer version added are kept on each write.
 
 ## Bind policy and remote access
 
@@ -298,7 +305,8 @@ Each machine also keeps its own control grants for the keys the keyring approves
 the signing key (`key:<senderKeyId>`). The first command a listed key with no grant here sends asks
 this machine's person ("<device> wants to control this machine", with its access); until they
 answer, its commands are refused with 403 `CONTROL_GRANT_PENDING`. Approved, the key gets the access
-the keyring gives it; denied, a revoked grant records the answer. Only a command whose signature
+the keyring gives it; denied, a revoked grant records the answer in one write, so a crash or a full
+disk never leaves a denied key with access. An approval that could not be saved is asked for again. Only a command whose signature
 verifies against the keyring asks, so Adea cannot raise a prompt in another key's name. After that
 the grant here decides, so a grant revoked or narrowed to view on this machine stays so whatever
 the keyring says. Keys the keyring approved before this machine first ran a gate (`installedAt` in
@@ -372,7 +380,9 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
 - The direct keyring is the loopback keyring's two keys plus the paired sessions, signed by the
   same primary key at revision 3 and up (`keyring-origin.ts`), kept at
   `components/pi-relay/<workspace>.direct-keyring.json`, with the highest revision signed kept
-  beside it: a deleted or older file is refused, never signed again from revision 3. The listener
+  beside it and a last good copy in `<file>.bak`, written before the file. A damaged, deleted or
+  older file is restored from that copy only when the copy verifies and is not older than the
+  highest revision; otherwise it is refused, never signed again from revision 3. The listener
   hands the keyring to the Pi host before forwarding, a forward that follows a revocation waits for
   the revoking revision, and while the host holds a newer revision than the file nothing is
   forwarded and serve logs it. The revision floor lives in the same data directory, so restoring
@@ -383,7 +393,8 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
   `POST /v1/dev/peer` and one listed operation, valid two minutes. Serve opens it with the
   protocol's own helpers (signature, keyring, target, replay). Replay reservations are kept in
   `components/machines/dev-replay.json` (owner-only) until they expire, so a restart forgets none,
-  and at most 20,000 are held (beyond that 503 `RELAY_DEVICE_BUSY`). An envelope issued before
+  and at most 20,000 are held (beyond that, or when the file cannot be written, 503
+  `RELAY_DEVICE_BUSY`, and the request is not remembered). An envelope issued before
   this serve started is 409 `RELAY_ENVELOPE_REPLAYED`, and one valid for longer than two minutes
   is 400 `PEER_DEV_LIFETIME`. Serve then checks the sender's control grant for every request:
   none is 403 `CONTROL_GRANT_REQUIRED`, a revoked one `CONTROL_GRANT_REVOKED` (from the very next
@@ -413,7 +424,10 @@ release, which Settings › Machines › Your machines shows as an `Adea Server 
   each app nonce is taken once within ten seconds, and serve seals only an answer whose
   HMAC(key, "answer", both nonces, status, body) verifies. So a process that took the port after
   the app died learns nothing and cannot answer. While the app is closed (no file, or its pid is
-  gone, or the proof fails) serve answers 503 `PEER_DEV_HOST_OFFLINE`; a bad answer MAC is 502. The app checks
+  gone, or the proof fails) serve answers 503 `PEER_DEV_HOST_OFFLINE`; a bad answer MAC is 502. When the
+  app had the request and its answer was lost, a change is answered 502 `RELAY_OUTCOME_UNKNOWN`, since
+  it may have run, and a read 503. A harness launch or probe waits up to 59 seconds for the app and
+  any other request 9. The app checks
   the tier again and runs the request in its own Dev scope (docs/specs/dev-runtime.md, "Dev work
   on machines this app controls"). The answer is sealed to the sender and signed by this machine's
   device key. Serve logs each request that changes something with the grant's label and status,

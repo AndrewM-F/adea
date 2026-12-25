@@ -8,12 +8,14 @@
 // or content, only the folder the person chose (home shortened to `~`), the engine's state, a
 // conflict count and the workspace's storage use.
 import { childEnvPath, windowsSystemEnv } from './env-path'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
 
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 
+import { writeFileDurably } from './durable-file'
+import { readJsonStateForUpdate } from './json-state-file'
 import {
   defaultPiSyncRoot,
   type PiDeviceSyncHandle,
@@ -63,26 +65,28 @@ const DEVICE_SYNC_USAGE_TTL_MS = 60_000
 
 const FILE = 'device-sync.json'
 
+function settingOf(value: Record<string, unknown> | null | undefined): DeviceSyncSetting {
+  const root = value?.root
+  return {
+    enabled: value?.enabled === true,
+    ...(typeof root === 'string' && isAbsolute(root) ? { root } : {}),
+  }
+}
+
 /** The persisted choice; anything unreadable or malformed reads as off with the default folder. */
 export function readDeviceSyncSetting(stateDir: string): DeviceSyncSetting {
   try {
-    const value = JSON.parse(readFileSync(join(stateDir, FILE), 'utf8')) as Record<string, unknown>
-    const root = value?.root
-    return {
-      enabled: value?.enabled === true,
-      ...(typeof root === 'string' && isAbsolute(root) ? { root } : {}),
-    }
+    return settingOf(JSON.parse(readFileSync(join(stateDir, FILE), 'utf8')))
   } catch {
     return { enabled: false }
   }
 }
 
-function writeDeviceSyncSetting(stateDir: string, setting: DeviceSyncSetting): void {
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+/** Saves one part of the choice; refused while the saved one cannot be read, so it is not lost. */
+function updateDeviceSyncSetting(stateDir: string, change: Partial<DeviceSyncSetting>): void {
   const path = join(stateDir, FILE)
-  const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, JSON.stringify(setting), { mode: 0o600 })
-  renameSync(temporary, path)
+  const next = { ...settingOf(readJsonStateForUpdate(path)), ...change }
+  writeFileDurably(path, JSON.stringify(next))
 }
 
 /** The id of a synced item the renderer asks for; it names an item the log listed, nothing else. */
@@ -228,8 +232,8 @@ export function createDeviceSyncSettings(
     }
   }
 
-  async function save(next: DeviceSyncSetting): Promise<DeviceSyncStatusReply> {
-    writeDeviceSyncSetting(options.stateDir, next)
+  async function save(change: Partial<DeviceSyncSetting>): Promise<DeviceSyncStatusReply> {
+    updateDeviceSyncSetting(options.stateDir, change)
     await options.reconcile()
     return status()
   }
@@ -247,14 +251,14 @@ export function createDeviceSyncSettings(
     device_sync_set_enabled: (args) => {
       if (typeof args?.enabled !== 'boolean')
         return Promise.reject(new Error('invalid device sync setting'))
-      return save({ ...setting(), enabled: args.enabled })
+      return save({ enabled: args.enabled })
     },
     // The shell opens the picker and keeps the path; the renderer only learns the new status.
     device_sync_choose_folder: async () => {
       if (!options.pickFolder) throw new Error('folder_picker_unavailable')
       const [picked] = await options.pickFolder({ startingFolder: root() })
       if (typeof picked !== 'string' || !isAbsolute(picked)) return status()
-      return save({ ...setting(), root: picked })
+      return save({ root: picked })
     },
     device_sync_reveal: () => {
       const folder = root()

@@ -190,10 +190,20 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    * machines holds its own socket, and a newer connection from the same machine replaces only that
    * machine's. The machine reconnects with a fresh assertion before then, so revoking the node or
    * rotating its key ends its relay within one assertion lifetime.
+   *
+   * With `handover` the machine says its last socket still works: that one gets nothing new, and
+   * ends once the requests it already carried are answered or time out.
    */
-  connect(socket: Socket, runtimeNodeRefId: string, expiresAt: number): void {
+  connect(socket: Socket, runtimeNodeRefId: string, expiresAt: number, handover = false): void {
     for (const previous of this.state.getWebSockets())
-      if (deviceOf(previous) === runtimeNodeRefId) this.#close(previous, 'replaced')
+      if (deviceOf(previous) === runtimeNodeRefId) {
+        if (handover && this.#carries(previous))
+          previous.serializeAttachment({
+            ...(previous.deserializeAttachment() as object),
+            replaced: true,
+          })
+        else this.#close(previous, 'replaced')
+      }
     socket.serializeAttachment({ runtimeNodeRefId, expiresAt })
     this.state.acceptWebSocket(socket, [runtimeNodeRefId])
     this.#retain(runEffectPromise(this.#seenEffect(runtimeNodeRefId)))
@@ -589,14 +599,25 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     for (const socket of this.state.getWebSockets()) {
       const attachment = socket.deserializeAttachment() as {
         expiresAt?: unknown
+        replaced?: unknown
       } | null
       const expiresAt = attachment?.expiresAt
       const deviceId = deviceOf(socket)
       if (typeof expiresAt !== 'number' || !(this.now() < expiresAt) || !deviceId)
         this.#close(socket, 'expired')
+      else if (attachment?.replaced === true) this.#endReplaced(socket)
       else live.push({ socket, deviceId })
     }
     return live
+  }
+  #carries(socket: Socket): boolean {
+    for (const pending of this.#pending.values()) if (pending.socket === socket) return true
+    return false
+  }
+  /** Closes a socket a newer one took over from, once nothing it carried is still unanswered. */
+  #endReplaced(socket: Socket): void {
+    const attachment = socket.deserializeAttachment() as { replaced?: unknown } | null
+    if (attachment?.replaced === true && !this.#carries(socket)) this.#close(socket, 'replaced')
   }
   /**
    * Each machine the relay has seen: online while it holds a live socket, with the time it last
@@ -740,6 +761,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
           (owned) =>
             Effect.sync(() => {
               if (this.#pending.get(request.id) === owned) this.#pending.delete(request.id)
+              this.#endReplaced(socket)
             })
         )
         yield* Effect.sync(() => {
@@ -1250,7 +1272,12 @@ export function handleRelayObjectRequestEffect<Socket extends RelaySocket>(
       )
         return new Response(null, { status: 400 })
       const { client, server } = accept()
-      hub.connect(server, runtimeNodeRefId, expiresAt)
+      hub.connect(
+        server,
+        runtimeNodeRefId,
+        expiresAt,
+        request.headers.get('x-pi-relay-handover') === '1'
+      )
       // The keyring goes first, and commands kept while the machine was offline follow it in order
       // once the machine has taken it. Neither can be awaited here: the socket opens only once this
       // answer is returned.

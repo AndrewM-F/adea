@@ -41,6 +41,7 @@
   "conversation-request.ts": "promise-legacy",
   "conversation-response.ts": "promise-legacy",
   "database-connection.ts": "promise-legacy",
+  "database-failure.ts": "promise-legacy",
   "database.ts": "promise-legacy",
   "desktop-auth.ts": "promise-legacy",
   "desktop-principal.ts": "promise-legacy",

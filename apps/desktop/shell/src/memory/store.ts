@@ -16,6 +16,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs
 import { join } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { isMissing, isNewerFormat, readSaved, setAsideUnusable } from '../set-aside'
 
 import {
   workspaceMemoryLimits,
@@ -74,7 +75,12 @@ type StoredRecord = {
   ciphertext: string
 }
 
-type Settings = { version: 1; injection: Record<string, boolean> }
+type Settings = {
+  version: 1
+  injection: Record<string, boolean>
+  /** Set once a damaged file was replaced: a workspace not named here may have been switched off. */
+  others?: false
+}
 
 export type MemoryStore = Readonly<{
   list(workspaceId: string): WorkspaceMemorySnapshot
@@ -249,32 +255,47 @@ export function createMemoryStore(options: {
     ]).toString('utf8')
   }
 
-  function readRecord(id: string): StoredRecord | undefined {
+  /** One stored record; 'damaged' when a file is there but cannot be used. */
+  function loadRecord(id: string): StoredRecord | 'damaged' | undefined {
     try {
       const parsed = JSON.parse(readFileSync(recordFile(id), 'utf8')) as StoredRecord
-      if (parsed?.contentType !== MEMORY_CONTENT_TYPE || parsed.id !== id) return undefined
+      if (parsed?.contentType !== MEMORY_CONTENT_TYPE || parsed.id !== id) return 'damaged'
       return parsed
-    } catch {
-      return undefined
+    } catch (error) {
+      return isMissing(error) ? undefined : 'damaged'
     }
   }
 
-  function workspaceRecords(workspaceId: string): StoredRecord[] {
+  function readRecord(id: string): StoredRecord | undefined {
+    const record = loadRecord(id)
+    return record === 'damaged' ? undefined : record
+  }
+
+  /** The workspace's records, and how many files are too damaged to say whose they are. */
+  function scanRecords(workspaceId: string): { records: StoredRecord[]; damaged: number } {
+    const records: StoredRecord[] = []
+    let damaged = 0
     let names: string[]
     try {
       names = readdirSync(dir)
-    } catch {
-      return []
+    } catch (error) {
+      if (isMissing(error)) return { records, damaged }
+      // Never an empty list: that reads as if every note were gone.
+      throw new MemoryStoreError('memory_unavailable')
     }
-    const records: StoredRecord[] = []
     for (const name of names) {
       if (!name.endsWith('.json')) continue
       const id = name.slice(0, -'.json'.length)
       if (!UUID_PATTERN.test(id)) continue
-      const record = readRecord(id)
-      if (record && record.workspaceId === workspaceId) records.push(record)
+      const record = loadRecord(id)
+      if (record === 'damaged') damaged += 1
+      else if (record?.workspaceId === workspaceId) records.push(record)
     }
-    return records
+    return { records, damaged }
+  }
+
+  function workspaceRecords(workspaceId: string): StoredRecord[] {
+    return scanRecords(workspaceId).records
   }
 
   function purgeRecords(workspaceId: string) {
@@ -325,8 +346,9 @@ export function createMemoryStore(options: {
     unreadable: number
   } {
     const entries: WorkspaceMemoryEntry[] = []
-    let unreadable = 0
-    for (const record of workspaceRecords(workspaceId)) {
+    const { records, damaged } = scanRecords(workspaceId)
+    let unreadable = damaged
+    for (const record of records) {
       try {
         entries.push(toEntry(record, open(record, workspaceId)))
       } catch {
@@ -384,21 +406,58 @@ export function createMemoryStore(options: {
     return toEntry(record, text)
   }
 
-  function readSettings(): Settings {
+  /**
+   * The saved settings; undefined when they are damaged. Throws when they cannot be read or are a
+   * newer version's: what they hold is not known here, so nothing may be saved over them.
+   */
+  function savedSettings(): Settings | undefined {
+    let text: string | undefined
     try {
-      const parsed = JSON.parse(readFileSync(settingsFile, 'utf8')) as Settings
-      if (parsed?.version === 1 && parsed.injection && typeof parsed.injection === 'object') {
-        return { version: 1, injection: { ...parsed.injection } }
-      }
+      text = readSaved(settingsFile)
     } catch {
-      /* absent or unreadable: defaults */
+      throw new MemoryStoreError('memory_unavailable')
     }
-    return { version: 1, injection: {} }
+    if (text === undefined) return { version: 1, injection: {} }
+    let parsed: Settings
+    try {
+      parsed = JSON.parse(text) as Settings
+    } catch {
+      return undefined
+    }
+    if (isNewerFormat(parsed?.version, 1)) throw new MemoryStoreError('memory_unavailable')
+    const injection = parsed?.injection
+    if (parsed?.version !== 1 || !injection || typeof injection !== 'object') return undefined
+    if (Array.isArray(injection)) return undefined
+    return {
+      version: 1,
+      injection: { ...injection },
+      ...(parsed.others === false ? { others: false } : {}),
+    }
   }
 
+  /** Changes the settings; a damaged file is kept beside the new one. */
+  function changeSettings(change: (injection: Record<string, boolean>) => void): void {
+    const settings = savedSettings()
+    if (!settings) setAsideUnusable(settingsFile)
+    const next: Settings = settings ?? { version: 1, injection: {}, others: false }
+    change(next.injection)
+    writeAtomic(settingsFile, next)
+  }
+
+  /**
+   * On until switched off. Settings that are damaged or not known here read as off, a damaged file
+   * until the person chooses again: notes never go to agents after somebody may have stopped them.
+   */
   function injectionEnabled(workspaceId: string): boolean {
-    // Default on: only an explicit `false` turns injection off.
-    return readSettings().injection[assertMemoryWorkspaceId(workspaceId)] !== false
+    const id = assertMemoryWorkspaceId(workspaceId)
+    let settings: Settings | undefined
+    try {
+      settings = savedSettings()
+    } catch {
+      return false
+    }
+    if (!settings) return false
+    return (settings.injection[id] ?? settings.others ?? true) === true
   }
 
   return Object.freeze({
@@ -490,17 +549,13 @@ export function createMemoryStore(options: {
       // no workspace, but none is live, so removing them cannot lose a record.
       sweepAbandonedWrites(dir, ABANDONED_RECORD_WRITE)
       sweepAbandonedWrites(options.contentDir, ABANDONED_SETTINGS_WRITE)
-      const settings = readSettings()
-      delete settings.injection[id]
-      writeAtomic(settingsFile, settings)
+      changeSettings((injection) => delete injection[id])
       return records.length
     },
     setInjectionEnabled(workspaceId, enabled) {
       const id = assertMemoryWorkspaceId(workspaceId)
       if (typeof enabled !== 'boolean') throw new MemoryStoreError('memory_invalid_input')
-      const settings = readSettings()
-      settings.injection[id] = enabled
-      writeAtomic(settingsFile, settings)
+      changeSettings((injection) => (injection[id] = enabled))
       return enabled
     },
     preamble(workspaceId) {

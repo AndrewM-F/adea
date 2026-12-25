@@ -201,6 +201,30 @@ describe('account session failures inside principal resolution', () => {
     })
   })
 
+  test('an account session that could not be read is 503, never a guest or a signed-out person', async () => {
+    accountOutage = new actualAuthServer.AuthSessionUnavailableError()
+    temporaryGuest = { kind: 'user', userId: 'guest-user' }
+    const caught = await resolveWorkspacePrincipal(accountRequest(), edgePorts()).catch(
+      (error: unknown) => error
+    )
+    expect(caught).toBeInstanceOf(WorkspacePrincipalUnavailableError)
+    expect((await listTasks(accountRequest())).status).toBe(503)
+  })
+
+  test("a claim the database could not finish is 503, so the guest's credential is kept", async () => {
+    accountSignedIn = true
+    claimOutage = new Error('Failed query', {
+      cause: Object.assign(new Error('terminating connection'), { code: '57P01' }),
+    })
+    const response = await listTasks(accountRequest())
+    expect(response.status).toBe(503)
+    expect(response.headers.getSetCookie()).toEqual([])
+    claimOutage = null
+    expect(await resolveWorkspacePrincipal(accountRequest(), edgePorts())).toMatchObject({
+      principal: { kind: 'user', userId: 'claimed-user' },
+    })
+  })
+
   // Current behavior, pinned before the auth session port moves. A failed claim of the temporary
   // credential for a valid account is swallowed too ("must not block a valid account"), so the
   // account principal answers and the credential is cleared. A later slice changes this (C5).

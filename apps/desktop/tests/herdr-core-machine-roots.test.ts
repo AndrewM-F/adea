@@ -1,6 +1,14 @@
 // Approved roots on SSH machines, against a scripted machine: what a remote `git status` reports.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -180,5 +188,53 @@ describe('a root names its machine as a folder host', () => {
     expect(readFileSync(storePath, 'utf8')).not.toContain('hostId')
     const reloaded = createMachineRoots({ machines: machine(''), storePath })
     expect(reloaded.roots()[0]).toMatchObject({ id: root.id, hostId: 'ssh:box' })
+  })
+})
+
+describe('an approved roots file this build cannot use', () => {
+  function setup(content: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'machine-roots-'))
+    dirs.push(dir)
+    const storePath = join(dir, 'roots.json')
+    writeFileSync(storePath, content)
+    return { dir, storePath, open: () => createMachineRoots({ machines: machine(''), storePath }) }
+  }
+  const saved = { id: 'root-1', machine: 'box', path: '/srv/old', label: 'old', addedAt: 'then' }
+
+  test('a newer version of it is approved for nothing and never written over', async () => {
+    const newer = JSON.stringify({ schemaVersion: 2, roots: [saved] })
+    const { storePath, open } = setup(newer)
+    const roots = open()
+    expect(roots.roots()).toEqual([])
+    expect(roots.incomplete()).toBe(true)
+    await expect(roots.add('box', '/srv/app')).rejects.toMatchObject({
+      code: 'unsupported_version',
+    })
+    expect(roots.roots()).toEqual([])
+    expect(readFileSync(storePath, 'utf8')).toBe(newer)
+  })
+
+  test('a damaged one is kept aside when the next root is approved', async () => {
+    const { dir, open } = setup('{"schemaVersion":1,"roots":[{"id":"root-1"')
+    const roots = open()
+    expect(roots.incomplete()).toBe(true)
+    const added = await roots.add('box', '/srv/app')
+    const kept = readdirSync(dir).filter((name) => name.startsWith('roots.json.corrupt-'))
+    expect(kept.map((name) => readFileSync(join(dir, name), 'utf8'))).toEqual([
+      '{"schemaVersion":1,"roots":[{"id":"root-1"',
+    ])
+    expect(open().roots()).toEqual([added])
+    // The folders of the roots that were lost must not be dropped after a restart either.
+    expect(open().incomplete()).toBe(true)
+  })
+
+  test('one bad entry costs neither the good ones nor itself', async () => {
+    const bad = { id: 'root-2', machine: 7 }
+    const { storePath, open } = setup(JSON.stringify({ schemaVersion: 1, roots: [saved, bad] }))
+    const roots = open()
+    expect(roots.roots().map((root) => root.id)).toEqual(['root-1'])
+    expect(roots.incomplete()).toBe(true)
+    roots.remove('root-1')
+    expect(JSON.parse(readFileSync(storePath, 'utf8')).roots).toEqual([bad])
   })
 })

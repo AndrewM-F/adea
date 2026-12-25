@@ -175,11 +175,11 @@ export function AgentMemorySection(props: {
     const text = draft().trim()
     if (!text) return
     if (await run(() => props.service.save(agentId(), text, requestId))) {
-      // What was typed since is another fact, not saved yet.
+      // What was typed since is another fact, not saved yet: it is sent under a key of its own.
+      requestId = createClientRequestId()
       if (draft().trim() !== text) return
       setDraft('')
       setAdding(false)
-      requestId = createClientRequestId()
     }
   }
   const stopEditing = (entryId: string) => {

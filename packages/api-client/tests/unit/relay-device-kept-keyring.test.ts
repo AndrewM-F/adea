@@ -98,3 +98,24 @@ test('a kept keyring that another window replaced before sealing gives way to a 
   expect(relay.posted.map((post) => post.path)).toEqual([route])
   expect(relay.reads()).toBe(1)
 })
+
+test('a busy machine that kept the refused envelope is sent a new one, and only then', async () => {
+  const busy = refusal(429, 'RATE_LIMITED')
+  const repeat = refusal(409, 'RELAY_ENVELOPE_REPLAYED')
+  const relay = setup([busy, repeat, ok])
+  expect((await relay.call(request)).body).toEqual({ ok: true })
+  const ids = relay.posted.map((post) => post.sealed.commandId)
+  expect(ids[1]).toBe(ids[0]!)
+  expect(ids[2]).not.toBe(ids[0])
+
+  // It stays busy: the same few tries, not a new round of them for each new envelope.
+  const stuck = setup([busy, repeat, busy, repeat, busy])
+  await expect(stuck.call(request)).rejects.toMatchObject({ code: 'RATE_LIMITED', status: 429 })
+  expect(stuck.posted).toHaveLength(5)
+
+  // A copy refused as a repeat after a lost answer may have run: it is never sealed anew.
+  const lost = setup([refusal(502, 'RELAY_UNAVAILABLE'), busy, repeat])
+  await expect(lost.call(request)).rejects.toMatchObject({ code: 'RELAY_UNAVAILABLE', status: 502 })
+  expect(lost.posted).toHaveLength(3)
+  expect(new Set(lost.posted.map((post) => post.sealed.commandId)).size).toBe(1)
+})

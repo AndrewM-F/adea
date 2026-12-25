@@ -19,10 +19,11 @@
 // Every write is skipped when the file already holds the same bytes, so a boot changes nothing on
 // disk once registered. The URL itself is never written anywhere.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
+import { writeFileDurably } from './durable-file'
 import { isolatedBunArgs } from './isolated-bun'
 import { OPEN_URL_MAX_LENGTH, OPEN_URL_PREFIX } from './single-instance'
 
@@ -153,10 +154,7 @@ function writeIfChanged(path: string, contents: string, mode: number): boolean {
   } catch {
     // Absent or unreadable: write it.
   }
-  mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, contents, { mode })
-  renameSync(temporary, path)
+  writeFileDurably(path, contents, { mode })
   return true
 }
 
@@ -200,7 +198,9 @@ export function registerLinuxUrlScheme(input: {
       }),
       0o644
     ) || changed
-  const mimeapps = join(configHome, 'mimeapps.list')
+  let mimeapps = join(configHome, 'mimeapps.list')
+  // The person's own file, often a link into their dotfiles: edit what it links to.
+  if (existsSync(mimeapps)) mimeapps = realpathSync(mimeapps)
   const current = existsSync(mimeapps) ? readFileSync(mimeapps, 'utf8') : ''
   changed =
     writeIfChanged(

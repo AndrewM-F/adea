@@ -11,6 +11,7 @@ import {
   parseEventFrames,
   queryKeysForEvent,
   reconnectDelay,
+  STREAM_SILENCE_MS,
   workspaceScopeKeys,
   type WorkspaceEventEnvelope,
 } from '../../src/events'
@@ -79,6 +80,30 @@ function envelope(sequence: number, eventType = 'message.created'): WorkspaceEve
 
 function frame(payload: unknown, id = 'cursor', event = 'workspace.event') {
   return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(payload)}\n\n`
+}
+
+/** A list whose reads the test answers one by one, watched like a screen watches it. */
+function heldList() {
+  const answers: ((value: string) => void)[] = []
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const queryKey = channelQueryKeys.list(workspaceId)
+  const release = new QueryObserver<string>(client, {
+    queryFn: () => new Promise<string>((resolve) => answers.push(resolve)),
+    queryKey,
+  }).subscribe(() => undefined)
+  return { answers, client, release, shown: () => client.getQueryData<string>(queryKey) }
+}
+/** A stream the test writes to, which connects when `open` is called. */
+function heldStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  let respond!: (response: Response) => void
+  const body = new ReadableStream<Uint8Array>({ start: (value) => void (controller = value) })
+  return {
+    fetchImpl: (() =>
+      new Promise<Response>((resolve) => (respond = resolve))) as unknown as typeof fetch,
+    open: () => respond(new Response(body, { status: 200 })),
+    send: (value: string) => controller.enqueue(new TextEncoder().encode(value)),
+  }
 }
 
 /** A fetch implementation that streams the given frames and then ends. */
@@ -1203,6 +1228,122 @@ describe('workspace event client', () => {
     subscription.stop()
 
     expect(scheduled[0]).toBeGreaterThanOrEqual(5_000)
+  })
+
+  for (const answered of [true, false])
+    test(`a connection that dies silently ${answered ? 'after an event' : 'before any answer'} is dropped and resumed`, async () => {
+      const scheduler = manualScheduler()
+      const { client } = fakeQueryClient()
+      const requested: string[] = []
+      const diagnostics: string[] = []
+      const heartbeat = { send: () => undefined as void }
+      const subscription = createWorkspaceEventSubscription({
+        // Neither closes nor answers again, and ends only when the client gives up on it.
+        fetchImpl: ((target: string, init: RequestInit) => {
+          requested.push(target)
+          if (!answered)
+            return new Promise((_resolve, reject) => {
+              init.signal!.addEventListener('abort', () => reject(init.signal!.reason))
+            })
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              const encoder = new TextEncoder()
+              controller.enqueue(encoder.encode(frame(envelope(1), 'payload.signature')))
+              heartbeat.send = () => controller.enqueue(encoder.encode(': heartbeat\n\n'))
+            },
+          })
+          return Promise.resolve(new Response(body, { status: 200 }))
+        }) as unknown as typeof fetch,
+        onDiagnostic: ({ event }) => void diagnostics.push(event),
+        queryClient: client,
+        schedule: scheduler.schedule,
+        storage: memoryStorage(),
+        url,
+        workspaceId,
+      })
+      if (answered) {
+        // A heartbeat keeps a quiet workspace's connection.
+        await jest.advanceTimersByTimeAsync(STREAM_SILENCE_MS - 1_000)
+        heartbeat.send()
+        await jest.advanceTimersByTimeAsync(STREAM_SILENCE_MS - 1_000)
+      }
+      expect(diagnostics).not.toContain('disconnected')
+      await jest.advanceTimersByTimeAsync(STREAM_SILENCE_MS)
+      expect(diagnostics.at(-1)).toBe('disconnected')
+      await scheduler.fire()
+      expect(requested).toHaveLength(2)
+      expect(requested[1]!.endsWith('cursor=payload.signature')).toBe(answered)
+      subscription.stop()
+    })
+
+  test('a web page that answers for Adea does not end live updates', async () => {
+    for (const status of [401, 403, 404]) {
+      const scheduled: number[] = []
+      const subscription = createWorkspaceEventSubscription({
+        fetchImpl: (async () =>
+          new Response('<html>Sign in to this network</html>', {
+            status,
+            headers: { 'content-type': 'text/html' },
+          })) as unknown as typeof fetch,
+        queryClient: fakeQueryClient().client,
+        schedule: immediateScheduler(scheduled),
+        storage: memoryStorage(),
+        url,
+        workspaceId,
+      })
+      await jest.advanceTimersByTimeAsync(20)
+      subscription.stop()
+      expect(scheduled).toHaveLength(1)
+    }
+  })
+
+  test('a change that arrives while a list first loads is not lost to the older answer', async () => {
+    const stream = heldStream()
+    const list = heldList()
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: stream.fetchImpl,
+      queryClient: list.client,
+      storage: { ...memoryStorage(), getItem: (key) => (key.includes('resume') ? 'a.b' : null) },
+      url,
+      workspaceId,
+    })
+    stream.open()
+    await jest.advanceTimersByTimeAsync(5)
+    stream.send(frame(envelope(1, 'channel.updated')) + frame(envelope(2, 'channel.updated')))
+    await jest.advanceTimersByTimeAsync(5)
+    // The server read the list before the change; its answer lands after.
+    list.answers[0]!('old')
+    await jest.advanceTimersByTimeAsync(5)
+    expect(list.answers).toHaveLength(2)
+    list.answers[1]!('new')
+    await jest.advanceTimersByTimeAsync(5)
+    expect(list.shown()).toBe('new')
+    expect(list.answers).toHaveLength(2)
+    subscription.stop()
+    list.release()
+  })
+
+  test('a list still loading when the first stream connects is read once more', async () => {
+    const stream = heldStream()
+    const list = heldList()
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: stream.fetchImpl,
+      queryClient: list.client,
+      url,
+      workspaceId,
+    })
+    // A change made after the server read the list and before the stream began is never sent.
+    stream.open()
+    await jest.advanceTimersByTimeAsync(5)
+    list.answers[0]!('old')
+    await jest.advanceTimersByTimeAsync(5)
+    expect(list.answers).toHaveLength(2)
+    list.answers[1]!('new')
+    await jest.advanceTimersByTimeAsync(5)
+    expect(list.shown()).toBe('new')
+    expect(list.answers).toHaveLength(2)
+    subscription.stop()
+    list.release()
   })
 
   test('stop() ends the subscription', async () => {

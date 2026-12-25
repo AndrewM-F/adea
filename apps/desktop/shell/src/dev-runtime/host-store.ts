@@ -2,25 +2,31 @@
 //
 // Writes are atomic (temporary file in the same directory, fsync, rename, then
 // a directory fsync) and never exceed owner-only file modes. Reads fail closed
-// on corruption or an unsupported schema version and retain the unread file
-// under a `.corrupt-<time>` name for export/recovery, exactly as the Dev
-// Runtime contract requires: unknown state is never coerced into success and
-// the input is never silently rewritten or deleted.
+// on corruption and retain the unread file under a `.corrupt-<time>` name for
+// export/recovery, exactly as the Dev Runtime contract requires: unknown state
+// is never coerced into success and the input is never silently rewritten or
+// deleted. A store a newer build wrote is not damaged: it stays where it is and
+// is neither read nor written (`unsupported_version`), so that build finds it.
 import {
   chmodSync,
   closeSync,
+  copyFileSync,
   existsSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
+  readSync,
   renameSync,
+  rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Database } from 'bun:sqlite'
 
 import { writeFullySync } from '../durable-file'
@@ -64,20 +70,79 @@ export function createDurableJsonStore<T>(options: {
    * Callers must not mutate the shared parsed records.
    */
   memoizeParsed?: boolean
+  /**
+   * What a store a newer build saved is to this one. `refuse` (the default): load and save refuse
+   * it. The others are for stores read while the app starts, which one refusal would stop at every
+   * start: `empty` loads nothing and still refuses to save; `replace` loads nothing and a save
+   * keeps the newer file aside first, for state that is made again by signing in or by use.
+   */
+  onNewer?: 'refuse' | 'empty' | 'replace'
 }) {
-  const { file, schemaVersion, label, memoizeParsed = false } = options
+  const { file, schemaVersion, label, memoizeParsed = false, onNewer = 'refuse' } = options
   let memo: { raw: string; envelope: StoreEnvelope<T> } | undefined
+  /** The damaged file at `file` could not be kept aside yet, so nothing may replace it. */
+  let unkept = false
+  /** The damaged file at `file` was copied aside: it is not copied again at every load. */
+  let copied = false
 
-  function retain(raw: string, code: 'corrupt_state' | 'unsupported_version'): never {
-    const retainedFile = `${file}.corrupt-${Date.now()}`
+  function keepAside(suffix: 'corrupt' | 'newer'): boolean {
+    const aside = `${file}.${suffix}-${Date.now()}`
     try {
-      writeFileSync(retainedFile, raw, { mode: 0o600 })
-      unlinkSync(file)
+      // A rename keeps the exact bytes and needs no room on a full disk.
+      renameSync(file, aside)
+      return true
     } catch {
-      // Best-effort retention; the load still refuses below.
+      // Windows refuses it while another program has the file open.
     }
+    if (copied) return true
+    try {
+      copyFileSync(file, aside)
+      copied = true
+      return true
+    } catch {
+      rmSync(aside, { force: true })
+      return false
+    }
+  }
+
+  function retain(code: 'corrupt_state' | 'unsupported_version'): never {
+    unkept = !keepAside('corrupt')
     memo = undefined
     throw new DevAuthorityError(code, `${label} store was retained unread (${code})`)
+  }
+
+  function refuseNewer(): never {
+    memo = undefined
+    throw new DevAuthorityError(
+      'unsupported_version',
+      `${label} was saved by a newer version of Adea; update Adea to use it (unsupported_version)`
+    )
+  }
+
+  /**
+   * Refuses to replace a newer build's store: a caller that could not load it must not save its
+   * own empty state over it. Every envelope starts with its version, so only that is read.
+   */
+  function refuseReplacingNewer(): void {
+    if (!existsSync(file)) return
+    if (unkept && !keepAside('corrupt'))
+      throw new DevAuthorityError(
+        'unavailable',
+        `${label} is damaged and could not be kept aside, so it was not replaced`
+      )
+    unkept = false
+    if (!existsSync(file)) return
+    const head = Buffer.alloc(64)
+    const handle = openSync(file, 'r')
+    let length: number
+    try {
+      length = readSync(handle, head, 0, head.length, 0)
+    } finally {
+      closeSync(handle)
+    }
+    const version = /^\{"schemaVersion":(\d+)[,}]/.exec(head.toString('utf8', 0, length))?.[1]
+    if (version === undefined || Number(version) <= schemaVersion) return
+    if (onNewer !== 'replace' || !keepAside('newer')) refuseNewer()
   }
 
   function ensureOwnerOnly(): void {
@@ -106,13 +171,18 @@ export function createDurableJsonStore<T>(options: {
     try {
       parsed = JSON.parse(raw)
     } catch {
-      retain(raw, 'corrupt_state')
+      retain('corrupt_state')
     }
     const candidate = parsed as Partial<StoreEnvelope<T>> | null
-    if (!candidate || typeof candidate !== 'object' || !Array.isArray(candidate.records)) {
-      retain(raw, 'corrupt_state')
+    if (typeof candidate?.schemaVersion === 'number' && candidate.schemaVersion > schemaVersion) {
+      if (onNewer === 'refuse') refuseNewer()
+      memo = undefined
+      return { schemaVersion, savedAt: '', records: [] }
     }
-    if (candidate.schemaVersion !== schemaVersion) retain(raw, 'unsupported_version')
+    if (!candidate || typeof candidate !== 'object' || !Array.isArray(candidate.records)) {
+      retain('corrupt_state')
+    }
+    if (candidate.schemaVersion !== schemaVersion) retain('unsupported_version')
     const envelope = parsed as StoreEnvelope<T>
     if (memoizeParsed) memo = { raw, envelope }
     return envelope
@@ -120,27 +190,15 @@ export function createDurableJsonStore<T>(options: {
 
   function save(records: ReadonlyArray<T>): void {
     ensureOwnerOnly()
+    refuseReplacingNewer()
     const envelope: StoreEnvelope<T> = {
       schemaVersion,
       savedAt: new Date().toISOString(),
       records,
     }
-    const temporary = `${file}.tmp-${process.pid}-${Date.now()}`
-    writeTemporary(temporary, JSON.stringify(envelope))
-    renameSync(temporary, file)
     memo = undefined
-    // Persist the rename itself so a crash cannot resurrect the old store.
-    try {
-      const directory = openSync(dirname(file), 'r')
-      try {
-        fsyncSync(directory)
-      } finally {
-        closeSync(directory)
-      }
-    } catch {
-      // Directory fsync is unsupported on some platforms; the file fsync above
-      // still bounds the loss window to the rename.
-    }
+    replaceFile(file, JSON.stringify(envelope))
+    copied = false
   }
 
   return Object.freeze({ load, save })
@@ -271,16 +329,31 @@ export function writeOwnerOnlyAtomic(file: string, value: string): void {
   const directory = dirname(file)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   chmodSync(directory, 0o700)
+  replaceFile(file, value)
+  chmodSync(file, 0o600)
+}
+
+/**
+ * Temporary file, fsync, rename, directory fsync. A failed write removes its temporary file and
+ * leaves `file` as it was. (`durable-file.ts` names its temporaries differently: readers of these
+ * stores look for a stranded `<file>.tmp-*`.)
+ */
+function replaceFile(file: string, value: string): void {
   const temporary = `${file}.tmp-${process.pid}-${Date.now()}`
   writeTemporary(temporary, value)
-  renameSync(temporary, file)
-  chmodSync(file, 0o600)
   try {
-    const directoryHandle = openSync(directory, 'r')
+    renameSync(temporary, file)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
+  // Persist the rename itself so a crash cannot resurrect the old file.
+  try {
+    const directory = openSync(dirname(file), 'r')
     try {
-      fsyncSync(directoryHandle)
+      fsyncSync(directory)
     } finally {
-      closeSync(directoryHandle)
+      closeSync(directory)
     }
   } catch {
     // Directory fsync is unsupported on some platforms; the file fsync still
@@ -303,11 +376,25 @@ function removeOwnerOnlyFile(file: string): void {
   }
 }
 
+/** Whether a copy with these bytes was already kept, so a store read again and again keeps one. */
+function corruptCopyKept(file: string, bytes: Uint8Array): boolean {
+  const directory = dirname(file)
+  const prefix = `${basename(file)}.corrupt-`
+  return readdirSync(directory).some((name) => {
+    if (!name.startsWith(prefix)) return false
+    const path = join(directory, name)
+    return statSync(path).size === bytes.byteLength && readFileSync(path).equals(bytes)
+  })
+}
+
 function sqliteCorruptCopy(file: string, original?: Uint8Array): void {
   const retained = `${file}.corrupt-${Date.now()}-${process.pid}`
   try {
-    if (original !== undefined) writeFileSync(retained, original, { mode: 0o600 })
-    else if (existsSync(file)) writeFileSync(retained, readFileSync(file), { mode: 0o600 })
+    const main = original ?? (existsSync(file) ? readFileSync(file) : undefined)
+    const wal = existsSync(`${file}-wal`) ? readFileSync(`${file}-wal`) : undefined
+    if ((!main || corruptCopyKept(file, main)) && (!wal?.length || corruptCopyKept(file, wal)))
+      return
+    if (main) writeFileSync(retained, main, { mode: 0o600 })
     for (const suffix of ['-wal', '-shm']) {
       const sidecar = `${file}${suffix}`
       if (existsSync(sidecar))
@@ -318,31 +405,38 @@ function sqliteCorruptCopy(file: string, original?: Uint8Array): void {
   }
 }
 
-function sqliteFailure(
-  file: string,
-  label: string,
-  code: 'corrupt_state' | 'unsupported_version'
-): never {
-  sqliteCorruptCopy(file)
-  throw new DevAuthorityError(code, `${label} SQLite store was retained unread (${code})`)
+/**
+ * A full disk, a lock another process holds or a refused file says nothing about the records: the
+ * store is as it was, and the same call works once the cause is gone. Never `corrupt_state`, and
+ * no recovery copy, which would take more of the disk on every try.
+ */
+function outOfReach(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return typeof code === 'string' &&
+    /^(?:SQLITE_(?:FULL|BUSY|LOCKED|IOERR|CANTOPEN|READONLY|PERM)(?:_|$)|(?:ENOSPC|EDQUOT|EFBIG|EIO|EACCES|EPERM|EROFS|EMFILE|ENFILE)$)/.test(
+      code
+    )
+    ? code
+    : undefined
 }
 
-/** What SQLite answers when the disk, not the stored data, is why nothing could be written. */
-const STORAGE_REFUSALS = /^SQLITE_(FULL|IOERR|BUSY|LOCKED|READONLY|CANTOPEN)/
-
-/**
- * Refuses a write the disk did not take. The store is as it was, so no copy of it is retained: one
- * per failed write would take what little room the disk has left.
- */
-function refuseStorageFailure(failure: unknown, label: string): void {
-  const code = String((failure as { code?: unknown } | null)?.code)
-  if (!STORAGE_REFUSALS.test(code)) return
-  throw new DevAuthorityError(
-    'unavailable',
-    code === 'SQLITE_FULL'
-      ? 'The disk is full, so this was not saved. Free some space, then try again.'
-      : `${label} could not be saved (${code})`
-  )
+function sqliteFailure(file: string, label: string, failure: unknown): never {
+  if (failure instanceof RetainedStoreError)
+    throw new DevAuthorityError(failure.code, failure.message)
+  const reason = outOfReach(failure)
+  if (reason)
+    throw new DevAuthorityError(
+      'unavailable',
+      reason === 'SQLITE_FULL'
+        ? 'The disk is full, so this was not saved. Free some space, then try again.'
+        : `${label} could not be read or saved (${reason})`
+    )
+  sqliteCorruptCopy(file)
+  const code =
+    failure instanceof DevAuthorityError && failure.code === 'unsupported_version'
+      ? 'unsupported_version'
+      : 'corrupt_state'
+  throw new DevAuthorityError(code, `${label} SQLite store was retained unread (${code})`)
 }
 
 function ensureSqliteOwnerOnly(file: string): void {
@@ -545,6 +639,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
       return { db, databaseId }
     } catch (error) {
       db?.close()
+      if (outOfReach(error)) throw error
       sqliteCorruptCopy(options.file, original)
       if (error instanceof DevAuthorityError) {
         const code = error.code === 'unsupported_version' ? 'unsupported_version' : 'corrupt_state'
@@ -744,7 +839,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
         }
       }
       if (hookRunning) throw new MigrationInterruptedError(error)
-      if (error instanceof DevAuthorityError) throw error
+      if (error instanceof DevAuthorityError || outOfReach(error)) throw error
       throw new DevAuthorityError('corrupt_state', `${options.label} migration failed`)
     }
   }
@@ -811,15 +906,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
       db?.close()
     }
     if (failure instanceof MigrationInterruptedError) throw failure.cause
-    if (failure instanceof RetainedStoreError)
-      throw new DevAuthorityError(failure.code, failure.message)
-    if (failure instanceof DevAuthorityError)
-      sqliteFailure(
-        options.file,
-        options.label,
-        failure.code === 'unsupported_version' ? 'unsupported_version' : 'corrupt_state'
-      )
-    sqliteFailure(options.file, options.label, 'corrupt_state')
+    sqliteFailure(options.file, options.label, failure)
   }
 
   function save(records: ReadonlyArray<T>): void {
@@ -891,16 +978,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
     } finally {
       db?.close()
     }
-    if (failure instanceof RetainedStoreError)
-      throw new DevAuthorityError(failure.code, failure.message)
-    if (failure instanceof DevAuthorityError)
-      sqliteFailure(
-        options.file,
-        options.label,
-        failure.code === 'unsupported_version' ? 'unsupported_version' : 'corrupt_state'
-      )
-    refuseStorageFailure(failure, options.label)
-    if (failure) sqliteFailure(options.file, options.label, 'corrupt_state')
+    if (failure) sqliteFailure(options.file, options.label, failure)
   }
 
   /**
@@ -981,13 +1059,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
     } finally {
       db?.close()
     }
-    sqliteFailure(
-      options.file,
-      options.label,
-      failure instanceof DevAuthorityError && failure.code === 'unsupported_version'
-        ? 'unsupported_version'
-        : 'corrupt_state'
-    )
+    sqliteFailure(options.file, options.label, failure)
   }
 
   /**
@@ -1061,16 +1133,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
     }
     if (db === itemConnection) releaseItemConnection()
     else db?.close()
-    if (failure instanceof RetainedStoreError)
-      throw new DevAuthorityError(failure.code, failure.message)
-    refuseStorageFailure(failure, options.label)
-    sqliteFailure(
-      options.file,
-      options.label,
-      failure instanceof DevAuthorityError && failure.code === 'unsupported_version'
-        ? 'unsupported_version'
-        : 'corrupt_state'
-    )
+    sqliteFailure(options.file, options.label, failure)
   }
 
   return Object.freeze({ load, save, loadItems, commit })

@@ -311,8 +311,9 @@ describe('Octy turn updates', () => {
     } finally {
       timers.mockRestore()
     }
-    expect(lookups).toBeGreaterThan(1)
-    expect(lookups).toBeLessThan(10)
+    // Its host holds no receipt, so the turn can be started again.
+    expect(lookups).toBe(1)
+    expect(context.store.leadTurn(turn.intentId)?.status.state).toBe('prepared')
   })
 
   test('a slow read from before the turn finished does not set it running again', async () => {

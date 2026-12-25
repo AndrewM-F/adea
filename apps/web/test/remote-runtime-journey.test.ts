@@ -346,6 +346,33 @@ row(
 )
 
 row(
+  'reconnect: a command still running when the relay socket rotates gives its answer, and later ones go out meanwhile',
+  'reconnect',
+  async (harness) => {
+    const web = await harness.approveClient('Laptop browser')
+    let finish!: () => void
+    const running = new Promise<void>((resolve) => (finish = resolve))
+    harness.vps.endpoint.onRun = () => {
+      harness.vps.endpoint.onRun = undefined
+      return running
+    }
+    const long = web.call(harness.vps)(turn('long'))
+    // Handled here too, so a failure is the assertion below and not an unhandled rejection.
+    long.catch(() => undefined)
+    await harness.until(() => harness.vps.endpoint.runs.length === 1)
+    await harness.clock.advance(3 * 60_000)
+    // The next command goes out on the new socket; the one running still owns the old one.
+    expect((await web.call(harness.vps)(turn('short'))).body).toMatchObject({ ran: 2 })
+    expect(harness.vps.links.filter((link) => !link.down)).toHaveLength(2)
+    finish()
+    expect((await long).body).toMatchObject({ machine: 'VPS' })
+    await harness.until(() => harness.vps.links.filter((link) => !link.down).length === 1)
+    expect(harness.hub.connectedDevices()).toContain(harness.vps.deviceId)
+    expect(harness.vps.endpoint.runs).toHaveLength(2)
+  }
+)
+
+row(
   'reconnect: a desktop app restart and a browser reload keep queued work and its answer',
   'reconnect · desktop restart · browser or phone restart',
   async (harness) => {

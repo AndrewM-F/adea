@@ -41,6 +41,7 @@ import {
   moveHomeWidget,
   placeHomeWidgets,
   stepHomeWidget,
+  mergeHomeSettings,
   readHomeSettings,
   resolveHomeBackground,
   writeHomeSettings,
@@ -374,10 +375,22 @@ function WidgetCard(props: { entry: HomeWidgetEntry; rows: Accessor<number>; dra
  */
 export function HomeView(props: HomeViewProps) {
   const [settings, setSettings] = createSignal<HomeSettingsV1>(readHomeSettings(storage))
+  let settingsSaved = true
   const update = (next: HomeSettingsV1) => {
-    setSettings(next)
-    writeHomeSettings(storage, next)
+    const merged = settingsSaved
+      ? mergeHomeSettings(readHomeSettings(storage), settings(), next)
+      : next
+    setSettings(merged)
+    settingsSaved = writeHomeSettings(storage, merged)
   }
+  // Each change saves the whole record, so another window's change is taken in first.
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === HOME_SETTINGS_STORAGE_KEY) setSettings(readHomeSettings(storage))
+  }
+  onSettled(() => {
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  })
   const [customizing, setCustomizing] = createSignal(false)
   // Customize Home is a side sheet like Appearance and Runtime resources: one open at a time.
   exclusiveSideSheet(customizing, () => setCustomizing(false))

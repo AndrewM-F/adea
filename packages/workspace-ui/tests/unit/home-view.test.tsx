@@ -535,6 +535,16 @@ test('Customize offers the light scenes in light theme and keeps the dark pick',
   expect(latest.catalog).toEqual({ dark: 'rainy-studio', light: 'seaside-balcony' })
 })
 
+test('a Home choice made in another window is kept by the next one made here', async () => {
+  dispose = render(() => <HomeView widgets={[]} />, document.body)
+  await settle()
+  const theirs = { ...sceneSettings, clock: 'off', greeting: false }
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(theirs))
+  window.dispatchEvent(new StorageEvent('storage', { key: HOME_SETTINGS_STORAGE_KEY }))
+  await settle()
+  expect(document.querySelector('img')?.getAttribute('src')).toBe('/home/rainy-studio.webp')
+})
+
 test('Enter sets Today’s focus as accent text with Edit and Clear', async () => {
   dispose = render(() => <HomeView widgets={[]} />, document.body)
   await settle()

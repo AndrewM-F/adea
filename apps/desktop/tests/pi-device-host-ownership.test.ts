@@ -197,6 +197,43 @@ describe('Pi host parent guard', () => {
     host.stop()
   })
 
+  test('a launch the disk or the system refuses is tried again, not given up', () => {
+    // A folder where the guard file goes, and a file where the store's folder goes: neither can be
+    // written, as on a full disk. Then the system itself refuses the process.
+    const blocked = [
+      (root: string) => {
+        const guard = piHostParentGuardPath(join(root, 'pi-host', 'workspace'))
+        mkdirSync(guard, { recursive: true })
+        return () => rmSync(guard, { recursive: true })
+      },
+      (root: string) => {
+        writeFileSync(join(root, 'pi-host'), '')
+        return () => rmSync(join(root, 'pi-host'))
+      },
+      () => () => undefined,
+    ]
+    for (const [index, block] of blocked.entries()) {
+      const root = mkdtempSync(join(tmpdir(), 'pi-host-blocked-'))
+      directories.push(root)
+      const free = block(root)
+      let refusals = index === 2 ? 1 : 0
+      const context = harness({
+        root,
+        onSpawn: () => {
+          if (refusals-- > 0) throw new Error('EAGAIN: resource temporarily unavailable')
+        },
+      })
+      expect(context.launches).toHaveLength(0)
+      expect(context.states).toEqual(['exited'])
+      free()
+      expect(context.timers.map((timer) => timer.ms)).toEqual([1_000])
+      context.timers[0]!.callback()
+      expect(context.launches).toHaveLength(1)
+      expect(context.states).toEqual(['exited', 'running'])
+      void context.host.stop()
+    }
+  })
+
   test('a host whose shell is killed outright stops itself through SIGTERM', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'pi-host-guard-'))
     directories.push(directory)

@@ -33,11 +33,13 @@
 // the only way a selection succeeds while the cloud is unreachable. A paired
 // cloud binding takes precedence over any device selection.
 import { createHash, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, renameSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 import { DevAuthorityError } from '../authority'
 import { cloudFetch } from '../../cloud-fetch'
 import { createDurableJsonStore } from '../host-store'
+import { authorityStoreFile } from '../project-session/store-file'
 import { ChannelRejection } from './rejection'
 import { sameScope } from '../../../../../../packages/types/src/dev-runtime-scope'
 
@@ -450,64 +452,144 @@ export function createCloudIdentityVerifier(options: {
   }
 }
 
+/** The scope of a stored record, when all three of its ids are there and valid. */
+function scopeOf(record: unknown): Scope | undefined {
+  const scope = (record as { scope?: Partial<Scope> } | null | undefined)?.scope
+  try {
+    return {
+      accountId: assertUuidField(scope?.accountId, 'account id'),
+      workspaceId: assertUuidField(scope?.workspaceId, 'workspace id'),
+      runtimeNodeId: assertUuidField(scope?.runtimeNodeId, 'runtime node id'),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function scopeSavedByNewerApp(file: string): Scope | undefined {
+  try {
+    return scopeOf((JSON.parse(readFileSync(file, 'utf8')) as { records?: unknown[] }).records?.[0])
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The scope still readable in a damaged `local.json` (or in a copy an earlier start kept aside).
+ * One changed character would name another identity, so the ids count only when this device has a
+ * project store of exactly that scope: its file is named by the digest of all three.
+ */
+function scopeLeftInDamagedFile(dataDir: string, file: string): Scope | undefined {
+  let names: string[]
+  try {
+    names = readdirSync(dirname(file)).filter((name) =>
+      name.startsWith(`${basename(file)}.corrupt-`)
+    )
+  } catch {
+    return undefined
+  }
+  for (const name of [basename(file), ...names.toSorted().toReversed()]) {
+    let text: string
+    try {
+      text = readFileSync(join(dirname(file), name), 'utf8')
+    } catch {
+      continue
+    }
+    const id = (field: string) => new RegExp(`"${field}":"([0-9a-f-]{36})"`).exec(text)?.[1]
+    const scope = scopeOf({
+      scope: {
+        accountId: id('accountId'),
+        workspaceId: id('workspaceId'),
+        runtimeNodeId: id('runtimeNodeId'),
+      },
+    })
+    if (scope && existsSync(authorityStoreFile(dataDir, scope))) return scope
+  }
+  return undefined
+}
+
 /**
  * Loads — or mints once and persists — the device-local identity. The file is
  * owner-only durable state under the shell's data directory; the renderer has
  * no path to write or choose it, which is what keeps "the renderer never
  * self-asserts a scope" true with no account in the picture.
  *
- * Every local project and session is filed under this identity, so a new one would open an empty
- * app over data that is still there. A second copy therefore stands in for a damaged file.
+ * Every project made on this device is kept under this identity, so a new one would hide them all.
+ * A second copy (`local-copy.json`) brings it back when the file is damaged or gone.
  */
 function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
-  const [store, copy] = ['local.json', 'local-copy.json'].map((name) =>
-    createDurableJsonStore<LocalIdentityRecord>({
-      file: join(dataDir, 'dev-runtime', 'identity', name),
-      schemaVersion: 1,
-      label: 'device-local identity',
-    })
-  ) as [LocalIdentityStore, LocalIdentityStore]
-  const existing = readableRecord(store)
-  const copied = readableRecord(copy)
+  const file = join(dataDir, 'dev-runtime', 'identity', 'local.json')
+  const store = createDurableJsonStore<LocalIdentityRecord>({
+    file,
+    schemaVersion: 1,
+    label: 'device-local identity',
+  })
+  const copyStore = createDurableJsonStore<LocalIdentityRecord>({
+    file: join(dataDir, 'dev-runtime', 'identity', 'local-copy.json'),
+    schemaVersion: 1,
+    label: 'device-local identity copy',
+  })
+  const readCopy = (): LocalIdentityRecord | undefined => {
+    try {
+      const record = copyStore.load().records[0]
+      return scopeOf(record) ? record : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** The identity is in use either way; a save that fails is made again at the next start. */
+  const keep = (target: typeof store, record: LocalIdentityRecord) => {
+    try {
+      target.save([record])
+    } catch (error) {
+      console.error('[dev-runtime] the device identity could not be saved', error)
+    }
+  }
+  let existing: LocalIdentityRecord | undefined
+  let damaged: unknown
+  try {
+    existing = store.load().records[0]
+    if (existing && !scopeOf(existing)) {
+      renameSync(file, `${file}.corrupt-${Date.now()}`)
+      existing = undefined
+    }
+  } catch (error) {
+    const code = (error as { code?: unknown }).code
+    if (code === 'unsupported_version') {
+      // A newer app's file is used as long as it still names the scope, and is never written over.
+      const scope = scopeSavedByNewerApp(file) ?? readCopy()?.scope
+      if (!scope) throw error
+      return scope
+    }
+    // A file that cannot be read may be whole.
+    if (code !== 'corrupt_state') throw error
+    damaged = error
+  }
+  const copy = readCopy()
   if (existing) {
-    if (!copied || !sameScope(copied.scope, existing.scope)) saveQuietly(copy, existing)
+    if (!copy || !sameScope(copy.scope, existing.scope)) keep(copyStore, existing)
     return existing.scope
   }
-  if (copied) {
-    store.save([copied])
-    return copied.scope
+  const createdAt = new Date((now ?? (() => Date.now()))()).toISOString()
+  const left = copy ? undefined : scopeLeftInDamagedFile(dataDir, file)
+  const recovered = copy ?? (left && { scope: left, createdAt })
+  if (recovered) {
+    keep(store, recovered)
+    if (!copy) keep(copyStore, recovered)
+    return recovered.scope
   }
+  if (damaged) throw damaged
   const record: LocalIdentityRecord = {
     scope: {
       accountId: randomUUID(),
       workspaceId: randomUUID(),
       runtimeNodeId: randomUUID(),
     },
-    createdAt: new Date((now ?? (() => Date.now()))()).toISOString(),
+    createdAt,
   }
   store.save([record])
-  saveQuietly(copy, record)
+  keep(copyStore, record)
   return record.scope
-}
-
-type LocalIdentityStore = ReturnType<typeof createDurableJsonStore<LocalIdentityRecord>>
-
-/** The store's record. A damaged file was set aside by its load, so it reads as none. */
-function readableRecord(store: LocalIdentityStore): LocalIdentityRecord | undefined {
-  try {
-    return store.load().records[0]
-  } catch (error) {
-    if (error instanceof DevAuthorityError) return undefined
-    throw error
-  }
-}
-
-function saveQuietly(store: LocalIdentityStore, record: LocalIdentityRecord): void {
-  try {
-    store.save([record])
-  } catch {
-    // The copy only stands in for a damaged file; the next start tries again.
-  }
 }
 
 export function createDesktopIdentityAuthority(options: {
@@ -537,16 +619,19 @@ export function createDesktopIdentityAuthority(options: {
     file: join(options.dataDir, 'dev-runtime', 'identity', 'binding.json'),
     schemaVersion: 1,
     label: 'desktop identity binding',
+    onNewer: 'replace',
   })
   const membershipStore = createDurableJsonStore<MembershipRecord>({
     file: join(options.dataDir, 'dev-runtime', 'identity', 'memberships.json'),
     schemaVersion: 1,
     label: 'workspace membership cache',
+    onNewer: 'replace',
   })
   const selectionStore = createDurableJsonStore<DeviceSelectionRecord>({
     file: join(options.dataDir, 'dev-runtime', 'identity', 'device-scope.json'),
     schemaVersion: 1,
     label: 'device workspace scope',
+    onNewer: 'replace',
   })
   // A damaged one was set aside by its load. Each only remembers what the next selection proves
   // again, so the shell starts without it instead of not starting.

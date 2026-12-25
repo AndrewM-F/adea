@@ -7,7 +7,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { AgentSkillSource } from '../shell/src/local-agent/agent-profile'
+import {
+  parseStoredAgentProfile,
+  type AgentSkillSource,
+} from '../shell/src/local-agent/agent-profile'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
@@ -385,6 +388,21 @@ describe("an agent's profile settings", () => {
     expect(noMachine.posted.body.code).toBe('agent_target_unavailable')
     const view = (await context.call('GET', `/agents/${agent.id}/profile`)).body
     expect(view.effective.runsOn).toMatchObject({ source: 'agent', state: 'unavailable' })
+  })
+
+  test('a setting only a newer version knows does not take the others with it', () => {
+    const saved = {
+      instructions: 'Answer in French.',
+      skills: [{ id: 's1', name: 'Notes', digest: 'd1' }],
+      model: { connectionRef: 'conn-1', providerModel: 'opus' },
+      runsOn: { kind: 'this_machine' },
+    }
+    expect(parseStoredAgentProfile(JSON.stringify({ ...saved, effort: 'beyond' }))).toEqual({
+      ...saved,
+      effort: null,
+    } as ReturnType<typeof parseStoredAgentProfile>)
+    expect(parseStoredAgentProfile('{"instructions":')).toEqual(parseStoredAgentProfile(undefined))
+    expect(parseStoredAgentProfile('null')).toEqual(parseStoredAgentProfile(undefined))
   })
 
   test('refuses a malformed draft', async () => {

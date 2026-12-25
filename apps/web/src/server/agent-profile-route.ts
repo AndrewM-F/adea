@@ -5,6 +5,7 @@ import type { AgentSummary, UserPrincipalRef, WorkspacePermission } from '@adea-
 import { settledStep } from './effect/boundary'
 import {
   routeFailureResponse,
+  storeRefusal,
   type WorkspaceRouteFailure,
   WorkspaceRouteForbidden,
   WorkspaceRouteGuardRefused,
@@ -122,7 +123,7 @@ export function agentProfileChange(
           headers: { 'cache-control': 'private, no-store' },
         })
       },
-      catch: (error) => {
+      catch: storeRefusal((error) => {
         if (error instanceof ControlPlaneProxyError)
           return new WorkspaceRouteJsonFailure({
             status: error.status,
@@ -136,7 +137,7 @@ export function agentProfileChange(
             cors: true,
           })
         return new WorkspaceRouteUnavailable()
-      },
+      }),
     })
   })
 }

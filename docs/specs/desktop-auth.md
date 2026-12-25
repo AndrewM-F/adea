@@ -46,7 +46,10 @@ store under the service `com.adea.desktop`, through
 `apps/desktop/shell/src/desktop-auth-store.ts`. macOS uses `/usr/bin/security`;
 Linux and Windows use the Secret Service and Credential Manager through
 Bun.secrets, under the same service and account names. An unavailable, locked,
-or denied store fails closed and a file is never a fallback. Values written before this adapter
+or denied store fails closed and a file is never a fallback. A locked Secret
+Service answers a read as if nothing was there, so a start that finds it locked treats every
+credential port as unavailable, and a key is only generated once a throwaway item could be stored
+and the slot still reads empty. Values written before this adapter
 (`desktop-state/{session,auth-attempt,temporary-workspace}.sealed`, AES-256-GCM
 under the local `device.key`) are migrated on first read: the legacy value is
 decrypted, validated, written to the OS store, read back for exact equality, and
@@ -171,6 +174,10 @@ survive restarts and every sign-in/sign-out cycle. `local-copy.json` beside it
 holds the same record and stands in when `local.json` is damaged. A damaged
 binding, membership or selection file is set aside (`.corrupt-<time>`) and the
 shell starts without it; the next selection proves it again.
+
+Because everything local is keyed to it, the shell keeps a second copy in
+`dev-runtime/identity/local-copy.json`. When `local.json` is damaged or missing,
+the same identity is restored from the copy and the damaged file is kept aside.
 
 Cloud sign-in supersedes the guest scope until sign-out. `desktop_identity_bind`
 keeps its full cloud verification (credential liveness, workspace membership,
@@ -714,7 +721,8 @@ either, streams recover as after a lost connection.
 Closing a pop-out ends nothing: sessions, terminals, drafts and worktrees are not the window's.
 Pop-outs open at quit (or when the main window closes) are kept in
 `desktop-state/app-windows.json` with their bounds and workspace and reopen at the next start in
-that workspace; a frame that no longer meets a connected display is moved onto the primary display
+that workspace; a start in another workspace, or signed out, keeps them remembered. The file is not
+written while it cannot be read or when a newer version wrote it. A frame that no longer meets a connected display is moved onto the primary display
 and shrunk to fit, and without display information a remembered position is not used. A person
 closing a pop-out forgets it but its target's last frame is kept for the next open.
 

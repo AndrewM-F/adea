@@ -9,10 +9,11 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+
+import { writeFileDurably } from '../durable-file'
 
 import type { ComponentId } from './component-manifest'
 
@@ -87,8 +88,13 @@ function isKnownKind(kind: unknown): kind is SupervisionRecord['kind'] {
   return kind === 'launched' || kind === 'exited'
 }
 
-function loadRecords(path: string): { records: SupervisionRecord[]; corrupt: string[] } {
-  if (!existsSync(path)) return { records: [], corrupt: [] }
+function loadRecords(path: string): {
+  records: SupervisionRecord[]
+  corrupt: string[]
+  /** The last line was cut off: what is appended next would become part of it. */
+  torn: boolean
+} {
+  if (!existsSync(path)) return { records: [], corrupt: [], torn: false }
   const raw = readFileSync(path, 'utf8')
   const records: SupervisionRecord[] = []
   const corrupt: string[] = []
@@ -103,15 +109,13 @@ function loadRecords(path: string): { records: SupervisionRecord[]; corrupt: str
       corrupt.push(line)
     }
   }
-  return { records, corrupt }
+  return { records, corrupt, torn: raw.length > 0 && !raw.endsWith('\n') }
 }
 
 function persistRecords(path: string, records: SupervisionRecord[]): void {
   const body = records.map((record) => JSON.stringify(record)).join('\n')
   // Atomic replacement so a reader never observes a half-pruned file.
-  const tempPath = `${path}.tmp`
-  writeFileSync(tempPath, body.length > 0 ? `${body}\n` : '', { mode: 0o600 })
-  renameSync(tempPath, path)
+  writeFileDurably(path, body.length > 0 ? `${body}\n` : '')
 }
 
 /**
@@ -144,36 +148,56 @@ export function createRecordStore(dir: string, options?: { maxRecords?: number }
   if (!existsSync(path)) writeFileSync(path, '', { mode: 0o600 })
   chmodSync(path, 0o600)
 
-  const { records: loaded, corrupt } = loadRecords(path)
+  const { records: loaded, corrupt, torn } = loadRecords(path)
   let onDisk = loaded.length
   let records = retained(loaded, maxRecords)
   // The file may run a tenth past the cap, so a full journal is not rewritten on every launch.
   const maxLines = maxRecords + Math.floor(maxRecords / 10)
+  /** The journal does not hold all of `records` in whole lines: the next append rewrites it. */
+  let stale = torn || corrupt.length > 0
+  /** Corrupt lines still only in the journal. It is not rewritten before they are kept aside. */
+  let unkept = corrupt
 
-  if (corrupt.length > 0) {
-    const quarantinePath = join(dir, CORRUPT_FILE)
-    const existing = existsSync(quarantinePath) ? readFileSync(quarantinePath, 'utf8') : ''
-    writeFileSync(
-      quarantinePath,
-      `${existing}${corrupt.map((line) => (line.endsWith('\n') ? line : `${line}\n`)).join('')}`,
-      { mode: 0o600 }
-    )
-    chmodSync(quarantinePath, 0o600)
+  function rewrite(): void {
+    if (unkept.length > 0) {
+      const quarantinePath = join(dir, CORRUPT_FILE)
+      appendFileSync(quarantinePath, unkept.map((line) => `${line}\n`).join(''), { mode: 0o600 })
+      chmodSync(quarantinePath, 0o600)
+      unkept = []
+    }
     persistRecords(path, records)
+    stale = false
     onDisk = records.length
   }
+
+  /**
+   * A journal the disk cannot take (often the full disk that cut a line off) must not stop
+   * supervision, whose next step may be to restart what just crashed. The records stay in memory
+   * and the next append writes them all.
+   */
+  function attempt(write: () => void): void {
+    try {
+      write()
+    } catch (error) {
+      stale = true
+      console.warn(
+        `supervision: launch records could not be saved (${(error as NodeJS.ErrnoException).code ?? 'unknown'})`
+      )
+    }
+  }
+
+  if (corrupt.length > 0) attempt(rewrite)
 
   return {
     append(record: SupervisionRecord): void {
       records.push(record)
       onDisk += 1
       records = retained(records, maxRecords)
-      if (onDisk > maxLines) {
-        persistRecords(path, records)
-        onDisk = records.length
-        return
-      }
-      appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+      attempt(
+        stale || onDisk > maxLines
+          ? rewrite
+          : () => appendFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+      )
     },
     list(): SupervisionRecord[] {
       return [...records]

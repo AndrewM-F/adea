@@ -69,7 +69,7 @@ export async function localProjectRequest(input: {
     for (const binding of input.boundProjects?.() ?? []) {
       if (binding.scope.workspaceId !== workspaceId)
         throw new Error('local_project_scope_unavailable')
-      if (store.project(workspaceId, binding.id)) continue
+      if (store.hasProject(workspaceId, binding.id)) continue
       listed ??= store.listProjects(workspaceId).length
       const now = input.now()
       const root = binding.repos?.[0]?.canonicalRoot

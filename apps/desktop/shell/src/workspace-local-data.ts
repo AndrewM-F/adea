@@ -1,20 +1,12 @@
 import { createChatAttachmentStore } from './dev-runtime/attachments/store'
 // Workspace-owned device data only. Files and account-wide credentials are
 // never inferred to be disposable from a directory name or a string match.
-import {
-  closeSync,
-  fsyncSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { Scope } from '../../../../packages/types/src/dev-runtime'
+import { writeFileAtomicSync } from './atomic-file'
+import { ATOMIC_TEMPORARY } from './dead-temporaries'
 import type { MemoryStore } from './memory/store'
 import { assertMemoryWorkspaceId } from './memory/store'
 import { createDurableJsonStore } from './dev-runtime/host-store'
@@ -44,27 +36,6 @@ function regularFile(path: string): boolean {
   if (!stat) return false
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('workspace_cleanup_ambiguous_data')
   return true
-}
-function atomicJson(path: string, value: unknown) {
-  const temp = `${path}.tmp-${randomUUID()}`
-  writeFileSync(temp, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
-  const handle = openSync(temp, 'r')
-  try {
-    fsyncSync(handle)
-  } finally {
-    closeSync(handle)
-  }
-  renameSync(temp, path)
-  try {
-    const directory = openSync(dirname(path), 'r')
-    try {
-      fsyncSync(directory)
-    } finally {
-      closeSync(directory)
-    }
-  } catch {
-    // Directory fsync is unsupported on some platforms; the file is already synced.
-  }
 }
 
 export type WorkspaceLocalDataPlan = Readonly<{
@@ -311,7 +282,14 @@ export function workspaceLocalData(input: { dataDir: string; scope: Scope; memor
         rmSync(join(contentDir, `${id}.sealed`), { force: true })
         delete refs[id]
       }
-      if (regularFile(safePath(indexFile))) atomicJson(indexFile, refs)
+      // A save killed half-way can have left this workspace's sealed text under a name that says
+      // nothing of its owner. Every such file goes: it was never the saved copy of anything, and
+      // this process saves nothing while it is here.
+      for (const name of readdirSync(contentDir))
+        if (ATOMIC_TEMPORARY.test(name) && lstatSync(join(contentDir, name)).isFile())
+          rmSync(join(contentDir, name), { force: true })
+      // Its temporary name is not one `plan` refuses, so a crash here never blocks the retry.
+      if (regularFile(safePath(indexFile))) writeFileAtomicSync(indexFile, JSON.stringify(refs))
       detachWorkspaceConnections({ dataDir, scope })
       for (const { store, records } of registries())
         store.save(records.filter((record) => !sameScope(record.scope, scope)))

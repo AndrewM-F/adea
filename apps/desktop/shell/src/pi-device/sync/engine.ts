@@ -336,6 +336,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     delete item.objectId
     delete item.dataKey
     delete item.base
+    delete item.made
     delete item.pendingCheckpointDelete
     item.deletedAt ??= now().toISOString()
   }
@@ -383,7 +384,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         snapshot.delete(item.itemId)
         retire(item, new Set(heads.flatMap((head) => (head.kind === 'put' ? [head.objectId] : []))))
         if (!item.base && item.heads.length > 0 && (await locallyModified(disk, item)))
-          item.base = headIds(item)
+          item.base = parentsFor(item)
+        if (item.path) item.made = parentsFor(item)
         if (item.sent && heads.some((head) => head.entryId === item.sent)) delete item.sent
         item.heads = heads
         continue
@@ -488,24 +490,13 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         supersededIds.add(write.objectId)
         current.superseded.push({ objectId: write.objectId, at })
       }
-      // A local edit made before this change arrived replaces the heads it was made on.
-      if (!item.base && item.heads.length > 0 && (await locallyModified(disk, item)))
-        item.base = headIds(item)
-      // What this device wrote itself came from the folder, so a file edited since builds on it:
-      // left on the older heads, the edit would be a conflict with this device's own version. A
-      // write replacing several heads may hold another device's version (`resolve`), so not that.
-      const own = list.filter(
-        (entry): entry is SyncHead =>
-          entry.kind !== 'rewrap' &&
-          entry.authorKeyId === options.keyId &&
-          entry.parents.length <= 1
-      )
-      if (item.base && own.length > 0) {
-        const replaced = new Set(own.flatMap((entry) => entry.parents))
-        item.base = [...new Set([...item.base, ...own.map((entry) => entry.entryId)])].filter(
-          (entryId) => !replaced.has(entryId)
-        )
-      }
+      // A local edit made before this change arrived replaces the heads it was made on: this
+      // device's own last write when that is what the person changed or deleted.
+      if (!item.base && (item.heads.length > 0 || item.sent) && (await locallyModified(disk, item)))
+        item.base = parentsFor(item)
+      const made = pastOwnWrites(parentsFor(item), list, options.keyId)
+      if (item.base) item.base = made
+      if (item.path) item.made = made
       if (item.sent && list.some((entry) => entry.entryId === item.sent)) delete item.sent
       item.heads = nextHeads
       // A new file whose first write landed late: the file there, edited or deleted since, is it.
@@ -530,7 +521,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     writes: FolderWrites,
     sync: PiSyncClient,
     item: SyncedItem,
-    winner: SyncItemVersion
+    winner: SyncItemVersion,
+    /** The stat identity of the item's file when it was found unchanged. */
+    seen: string | undefined
   ) {
     // A remote path is checked like a local one before anything is read or written for it.
     resolveInRoot(folder, winner.path)
@@ -548,6 +541,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       item.entryId = winner.entryId
       item.objectId = winner.objectId
       item.dataKey = winner.dataKey
+      delete item.base
+      delete item.made
       return
     }
     if (holder || (disk && path !== item.path)) {
@@ -563,15 +558,15 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     }
     // Read before the download: a file edited, made or deleted while it runs is left as it is.
     const guard = {
-      metadata: adopt ? undefined : writes.onDisk(path),
-      onChanged: keepLocal(index, writes, item, winner.entryId),
+      metadata: item.path === path ? seen : undefined,
+      onChanged: keepLocal(index, writes, item, item.path === path),
     }
     const file = adopt
       ? writes.keep(path)
       : await writes.write(path, await sync.getObject(winner), winner.mtimeMs, guard)
     if (item.path && item.path !== path && item.sha256 && writes.stat(item.path))
       writes.removeUnchanged(item.path, {
-        metadata: writes.onDisk(item.path),
+        metadata: seen,
         // The version is in place at its new path; the edited file stays, as a file of its own.
         onChanged: () => undefined,
       })
@@ -586,30 +581,25 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     item.objectId = winner.objectId
     item.dataKey = winner.dataKey
     delete item.base
+    delete item.made
     delete item.deletedAt
   }
 
   /**
    * Puts an item back as it is now, for a step that finds at its flush that the person changed the
-   * file meanwhile. The local file is then a change made on what `heads` replaced, and is sent as
-   * one: concurrent with them, so both versions are kept.
+   * file meanwhile. With `changed`, the file is the item's own: it is then a change made on the
+   * version it came from, and is sent as one, so the version that arrived is kept beside it.
    */
-  function keepLocal(
-    index: ItemIndex,
-    writes: FolderWrites,
-    item: SyncedItem,
-    ...heads: readonly string[]
-  ) {
+  function keepLocal(index: ItemIndex, writes: FolderWrites, item: SyncedItem, changed: boolean) {
     const { path, sha256, size, mtimeMs, metadata, entryId, objectId, dataKey } = item
-    const base = item.heads
-      .filter((head) => heads.includes(head.entryId))
-      .flatMap((head) => head.parents)
+    const made = parentsFor(item)
     return () => {
       forget(item)
       delete item.deletedAt
       if (path !== undefined && sha256 !== undefined) {
         Object.assign(item, { path, sha256, size, mtimeMs, metadata, entryId, objectId, dataKey })
-        item.base = base
+        if (changed) item.base = made
+        else item.made = made
         writes.restore(path)
       }
       index.update(item)
@@ -668,16 +658,26 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       const folded = foldSyncItems(item.heads).get(item.itemId)
       // Already the winner, with nothing beside it: nothing to read, write or stat. Every round
       // used to stat each file here, and to look for the item at its path among all items.
-      if (folded && isSettled(item, folded)) continue
-      // A local change not sent yet wins the file until it is sent and folded.
-      if (!folded || (await locallyModified(writes, item))) continue
+      if (folded && isSettled(item, folded)) {
+        delete item.made
+        continue
+      }
+      if (!folded) continue
+      const seen = item.path ? writes.onDisk(item.path) : undefined
+      // A local change not sent yet wins the file until it is sent and folded. One made since the
+      // fold is based on what the folder held, not on what just arrived.
+      if (await locallyModified(writes, item)) {
+        item.base ??= parentsFor(item)
+        continue
+      }
       try {
-        if (folded.current) await applyWinner(index, folder, writes, sync, item, folded.current)
+        if (folded.current)
+          await applyWinner(index, folder, writes, sync, item, folded.current, seen)
         else if (item.path || item.sha256) {
           if (item.path && writes.stat(item.path))
             writes.removeUnchanged(item.path, {
-              metadata: writes.onDisk(item.path),
-              onChanged: keepLocal(index, writes, item, ...headIds(item)),
+              metadata: seen,
+              onChanged: keepLocal(index, writes, item, true),
             })
           forget(item)
           index.update(item)
@@ -692,6 +692,19 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           resolutions.push({ item, winner: folded.current, mine, heads: headIds(item) })
       } catch (error) {
         log(codeOf(error))
+      }
+      // A losing version not in the folder yet (this device's own until it is settled below or in a
+      // later round, another's whose download failed): a change of the winner made before it is there
+      // must not replace it unseen.
+      if (item.path && !item.made) {
+        const placed = new Set([
+          ...(item.copies ?? []).map((copy) => copy.entryId),
+          ...(item.resolved ?? []),
+        ])
+        const unseen = new Set(
+          folded.conflicts.flatMap(({ entryId }) => (placed.has(entryId) ? [] : [entryId]))
+        )
+        if (unseen.size > 0) item.made = headIds(item).filter((entryId) => !unseen.has(entryId))
       }
       // A conflict that ended leaves its copy as an ordinary file.
       const live = new Set(folded.conflicts.map((version) => version.entryId))
@@ -753,6 +766,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
             })
           ).entryId
         } else item.sent = (await sync.deleteItem('files', item.itemId, { parents: heads })).entryId
+        delete item.made
         item.resolved = [...(item.resolved ?? []), ...mine.map((version) => version.entryId)]
         // A checkpoint names this step's files, so they are flushed first.
         if (performance.now() - savedAt >= PI_SYNC_CHECKPOINT_MS) {
@@ -830,6 +844,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
             sent = true
           }
           record(item, file, sha256)
+          delete item.made
         }
       } catch (error) {
         log(codeOf(error))
@@ -900,9 +915,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     await removeGone(current, folder, gone)
     // Each file the step writes is recorded in the state only once the whole batch is flushed;
     // a failed flush saves nothing of it, and the next round writes those files again.
-    const resolutions = await withWrites(current, folder, (writes) =>
+    const settled = await withWrites(current, folder, (writes) =>
       materialize(current, folder, writes, sync)
     )
+    // An item a person changed while the step ran is settled once their change is sent.
+    const resolutions = settled.filter(({ item }) => !item.base)
     await nextTurn()
     save()
     // With part of the log unread, this device's view is behind: write nothing on top of it.
@@ -1204,12 +1221,32 @@ function createPacer() {
 
 const headIds = (item: SyncedItem) => item.heads.map((head) => head.entryId)
 
-/** The heads a local change replaces: what the edit was based on, or this device's last send. */
+/** The heads a local change replaces: what the file it was made on came from. */
 const parentsFor = (item: SyncedItem) =>
   item.base ??
+  item.made ??
   (item.sent && !item.heads.some((head) => head.entryId === item.sent)
     ? [item.sent]
     : headIds(item))
+
+/**
+ * The heads a local change was made on, moved past this device's own writes among `entries`: each
+ * was read from the file as it was then, so what is in the folder now came after it. Without this,
+ * a file edited or deleted again while its last write was still on its way would be sent beside
+ * that write instead of after it, and the older version would come back as a conflict copy.
+ */
+function pastOwnWrites(base: string[], entries: readonly OpenedSyncEntry[], keyId: string) {
+  for (const entry of entries) {
+    if (entry.kind === 'rewrap' || entry.authorKeyId !== keyId) continue
+    const { parents } = entry
+    // A write that also replaced a version the person had not seen (a settled conflict) is not one
+    // their change was made on: it stays beside the change.
+    if (base.length === 0 ? parents.length > 0 : parents.length === 0) continue
+    if (!parents.every((id) => base.includes(id))) continue
+    base = [...base.filter((id) => !parents.includes(id)), entry.entryId]
+  }
+  return base
+}
 
 /**
  * Reads of the folder: directly, or through a step's pending writes. Hashing never holds the loop:

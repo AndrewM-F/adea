@@ -837,6 +837,48 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('a change that could not be saved is neither listed nor answered to a retry as done', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = seedRuntime(dataDir)
+      const create = () =>
+        provider(
+          runtime,
+          'dev.session.create'
+        )({
+          ...command({
+            projectId: project.id,
+            repoId: project.repoIds[0]!,
+            worktreeId: '00000000-0000-4000-8000-000000000051',
+          }),
+          idempotencyKey: 'chat-create-unsaved',
+        } as DevCommand) as RuntimeSession
+      const sessionIds = (from: ProjectSessionRuntime) =>
+        (provider(from, 'dev.session.list')(command({})) as { items: RuntimeSession[] }).items.map(
+          (entry) => entry.id
+        )
+
+      const db = new Database(authorityFile(dataDir))
+      db.run(
+        "CREATE TRIGGER refuse_saves BEFORE UPDATE ON durable_store_records BEGIN SELECT RAISE(ABORT, 'refused'); END"
+      )
+      expect(create).toThrow()
+      expect(sessionIds(runtime)).toEqual([session.id])
+      db.run('DROP TRIGGER refuse_saves')
+      db.close()
+
+      const created = create()
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      expect(sessionIds(restarted).toSorted()).toEqual([session.id, created.id].toSorted())
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('dev.session.create forgets a key after the seven-day replay window', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

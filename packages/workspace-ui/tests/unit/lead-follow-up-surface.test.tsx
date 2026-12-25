@@ -24,6 +24,7 @@ afterAll(async () => {
 })
 
 const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+const { until } = await import('./until')
 const settle = async () => {
   for (let index = 0; index < 20; index += 1) await wait()
 }
@@ -76,9 +77,11 @@ const running = (messageId: string) => ({
   dispatchId: `dispatch_${'a'.repeat(32)}`,
 })
 
-function workspace(steer: 'delivered' | 'refused', failPosts = 0) {
+function workspace(steer: 'delivered' | 'refused' | 'lost', failPosts = 0) {
   const messages: MessageSummary[] = [message('m-first', 1, 'Plan the launch')]
   let latest = running('m-first')
+  let mode = steer
+  let statusReads = 0
   let failing = failPosts
   const posted: { bodyText: string; leadTurn: boolean }[] = []
   const steered: Record<string, unknown>[] = []
@@ -105,20 +108,38 @@ function workspace(steer: 'delivered' | 'refused', failPosts = 0) {
     },
     messageLeadTurn: async (_workspaceId: string, request: Record<string, unknown>) => {
       steered.push(request)
-      if (steer === 'refused')
+      if (mode === 'lost') throw new Error('RELAY_UNAVAILABLE')
+      if (mode === 'refused')
         throw Object.assign(new Error('not running'), { code: 'PI_SESSION_NOT_RUNNING' })
       return { outcome: 'delivered', requestId: request.requestId }
     },
     getChannelLeadTurn: async () => ({ leadTurn: latest }),
-    getLeadTurnStatus: async () => ({ leadTurn: latest }),
+    getLeadTurnStatus: async () => {
+      statusReads += 1
+      return { leadTurn: latest }
+    },
     getLeadTurnProgress: async () => ({ events: [], cursor: 0 }),
     getModelSelectionFunding: async () => ({ funding: { state: 'unavailable' } }),
     localAgentPort: () => undefined,
   }
+  /** The machine answers again, once the run it was asked about is over. */
+  const recover = () => {
+    mode = 'delivered'
+    latest = { ...latest, state: 'completed' }
+  }
+  /** The run finished, but its answer could not be saved to the chat. */
+  const finishUnsaved = () => {
+    latest = {
+      ...latest,
+      state: 'completed',
+      reasonCode: 'PUBLICATION_WITHHELD',
+      observedAt: new Date().toISOString(),
+    } as typeof latest
+  }
   const endRun = () => {
     latest = { ...latest, state: 'completed' }
   }
-  return { client, posted, steered, endRun }
+  return { client, posted, steered, endRun, recover, finishUnsaved, reads: () => statusReads }
 }
 
 async function send() {
@@ -132,7 +153,7 @@ async function send() {
 }
 
 async function sendWhileRunning(
-  steer: 'delivered' | 'refused',
+  steer: 'delivered' | 'refused' | 'lost',
   failPosts = 0,
   opened: Accessor<boolean> = () => true
 ) {
@@ -194,6 +215,36 @@ test('a follow-up the run does not take goes as its own turn', async () => {
   const host = await sendWhileRunning('refused')
   expect(host.steered).toHaveLength(1)
   expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: true }])
+})
+
+test('a follow-up whose answer was lost keeps its draft, and sent again is not run twice', async () => {
+  const host = await sendWhileRunning('lost')
+  // The run may have it, so no second turn is started for it.
+  expect(host.posted).toEqual([])
+  expect(host.steered).toHaveLength(2)
+  host.recover()
+  document
+    .querySelector('form')!
+    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => host.posted.length > 0, 'the post')
+  expect(host.steered).toHaveLength(3)
+  expect(host.steered[2]).toEqual(host.steered[0])
+  expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
+})
+
+test('a finished turn whose answer is not in the chat yet is read again', async () => {
+  const host = await sendWhileRunning('delivered')
+  host.finishUnsaved()
+  // Showing the window again reads at once, as the poll's next tick does.
+  const again = async () => {
+    const before = host.reads()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await until(() => host.reads() > before, 'the turn to be read again')
+    await settle()
+    return host.reads() - before
+  }
+  expect(await again()).toBe(1)
+  expect(await again()).toBe(1)
 })
 
 test('a follow-up the run took, whose post failed, is not answered again when it is sent again', async () => {
@@ -307,7 +358,6 @@ test('voice mode stops waiting when the turn it asked for fails', async () => {
   state = 'failed'
   document.dispatchEvent(new Event('visibilitychange'))
   window.dispatchEvent(new Event('focus'))
-  const { until } = await import('./until')
   // An empty answer closes the spoken turn, so it listens again instead of thinking for minutes.
   await until(() => voice.answers.length > 0, 'the spoken turn to close', 9_000)
   expect(voice.answers).toEqual([''])
@@ -356,17 +406,19 @@ test('the answer of a turn replaced by a follow-up still reaches the conversatio
   const [receipt, setReceipt] = createSignal<unknown>(null)
   dispose = render(
     () => (
-      <LeadTurnControls
-        client={client as never}
-        workspaceId="w-steer"
-        channelId="c-lead"
-        audienceEpoch={0}
-        receipt={receipt() as never}
-        sent={Boolean(receipt())}
-        onTimelineChange={() => {
-          reads += 1
-        }}
-      />
+      <QueryClientProvider client={new QueryClient()}>
+        <LeadTurnControls
+          client={client as never}
+          workspaceId="w-steer"
+          channelId="c-lead"
+          audienceEpoch={0}
+          receipt={receipt() as never}
+          sent={Boolean(receipt())}
+          onTimelineChange={() => {
+            reads += 1
+          }}
+        />
+      </QueryClientProvider>
     ),
     document.body
   )

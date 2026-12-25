@@ -93,3 +93,14 @@ export function providerError(error: unknown): AuthProviderError {
     return new AuthProviderError(AUTH_ERROR_CODES.overRequestRateLimit)
   return new AuthProviderError(authErrorCode(error))
 }
+
+/**
+ * The session store could not answer. This says nothing about whether the person is signed in, so a
+ * caller must not treat it as signed out.
+ */
+export class AuthSessionUnavailableError extends Error {
+  override readonly name = 'AuthSessionUnavailableError'
+  constructor() {
+    super('Authentication session store is unavailable')
+  }
+}

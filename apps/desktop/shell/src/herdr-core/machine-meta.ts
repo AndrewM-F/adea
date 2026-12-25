@@ -11,10 +11,6 @@
 // (https://github.com/stablyai/orca, src/shared/remote-runtime/ssh/ssh-types.ts
 // at d219a087441e7bf0f339d558561082fb8d5cfa54), MIT License, Copyright (c) 2026
 // Lovecast Inc.; see NOTICE.
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-
-import { readStateFile } from '../state-file'
 import {
   MACHINE_DIRECTIONS,
   MACHINE_KINDS,
@@ -25,6 +21,7 @@ import {
 } from '../../../../../packages/types/src/dev-runtime'
 import { isAdeaHostKeySha256, isHerdrCoreId } from '../../../../../packages/types/src/machine-host'
 import { isExecutionMode } from '../../../../../packages/types/src/execution-mode'
+import { openStateFile } from '../state-file'
 
 /** Which store a machine belongs to: an SSH machine by its Core name, a paired one by its id. */
 type MachineRef = Readonly<{ ssh: string }> | Readonly<{ direct: string }>
@@ -97,68 +94,77 @@ function described(entry: StoredEntry | undefined): MachineDescription {
 
 export function createMachineMeta(input: { storePath: string; now?: () => number }): MachineMeta {
   const now = input.now ?? Date.now
-  const entries = new Map<string, StoredEntry>()
-  const linkedHostKeys = new Map<string, string>()
+  let entries = new Map<string, StoredEntry>()
+  let linkedHostKeys = new Map<string, string>()
   let removed: MachineTombstone[] = []
-  if (existsSync(input.storePath)) {
-    try {
-      const parsed = readStateFile(input.storePath, {}) as {
-        schemaVersion?: number
-        machines?: Record<string, unknown>
-        removed?: unknown[]
-        linkedHostKeys?: Record<string, unknown>
-      }
-      if (parsed.schemaVersion === 1) {
-        for (const [coreId, digest] of Object.entries(parsed.linkedHostKeys ?? {}))
-          if (isHerdrCoreId(coreId) && isAdeaHostKeySha256(digest))
-            linkedHostKeys.set(coreId, digest)
-        for (const [key, value] of Object.entries(parsed.machines ?? {})) {
-          const entry = cleanEntry(value)
-          if (entry && /^(ssh|direct):/.test(key)) entries.set(key, entry)
-        }
-        removed = (Array.isArray(parsed.removed) ? parsed.removed : []).flatMap((item) => {
-          const raw = item as Record<string, unknown> | null
-          if (
-            !raw ||
-            typeof raw.name !== 'string' ||
-            typeof raw.host !== 'string' ||
-            typeof raw.removedAt !== 'string'
-          )
-            return []
-          const nickname = sanitizeMachineLabel(raw.nickname)
-          return [
-            {
-              name: raw.name,
-              host: raw.host,
-              removedAt: raw.removedAt,
-              ...(nickname !== undefined ? { nickname } : {}),
-            },
-          ]
-        })
-      }
-    } catch {
-      // An unreadable file describes nothing; machines still work without it.
-    }
+  const file = openStateFile(input.storePath, {
+    label: 'What you set for your machines',
+    versionKey: 'schemaVersion',
+    newest: 1,
+  })
+  const record = (value: unknown): Record<string, unknown> => {
+    if (value === undefined) return {}
+    if (typeof value === 'object' && value !== null && !Array.isArray(value))
+      return value as Record<string, unknown>
+    file.markDamaged()
+    return {}
   }
-
-  function persist(): void {
-    mkdirSync(dirname(input.storePath), { recursive: true, mode: 0o700 })
-    const temporary = `${input.storePath}.${process.pid}.tmp`
-    writeFileSync(
-      temporary,
-      JSON.stringify(
+  if (file.value?.schemaVersion === 1) {
+    for (const [coreId, digest] of Object.entries(record(file.value.linkedHostKeys)))
+      if (isHerdrCoreId(coreId) && isAdeaHostKeySha256(digest)) linkedHostKeys.set(coreId, digest)
+    for (const [key, value] of Object.entries(record(file.value.machines))) {
+      const entry = cleanEntry(value)
+      if (entry && /^(ssh|direct):/.test(key)) entries.set(key, entry)
+    }
+    removed = (Array.isArray(file.value.removed) ? file.value.removed : []).flatMap((item) => {
+      const raw = item as Record<string, unknown> | null
+      if (
+        !raw ||
+        typeof raw.name !== 'string' ||
+        typeof raw.host !== 'string' ||
+        typeof raw.removedAt !== 'string'
+      )
+        return []
+      const nickname = sanitizeMachineLabel(raw.nickname)
+      return [
         {
-          schemaVersion: 1,
-          machines: Object.fromEntries(entries),
-          removed,
-          linkedHostKeys: Object.fromEntries(linkedHostKeys),
+          name: raw.name,
+          host: raw.host,
+          removedAt: raw.removedAt,
+          ...(nickname !== undefined ? { nickname } : {}),
         },
-        null,
-        2
-      ),
-      { mode: 0o600 }
-    )
-    renameSync(temporary, input.storePath)
+      ]
+    })
+  } else if (file.value) file.markDamaged()
+
+  /**
+   * Makes a change and saves it; one that could not be saved is undone. While the file refuses
+   * writes, upkeep that follows a machine being added, renamed or removed lasts for this run
+   * only: the machine change itself is already made and must not be reported as failed.
+   */
+  function change(apply: () => void, upkeep = true): void {
+    if (upkeep && file.refusal) return apply()
+    const before = { entries, linkedHostKeys, removed }
+    entries = new Map(entries)
+    linkedHostKeys = new Map(linkedHostKeys)
+    try {
+      apply()
+      file.write(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            machines: Object.fromEntries(entries),
+            removed,
+            linkedHostKeys: Object.fromEntries(linkedHostKeys),
+          },
+          null,
+          2
+        )
+      )
+    } catch (error) {
+      ;({ entries, linkedHostKeys, removed } = before)
+      throw error
+    }
   }
 
   return {
@@ -166,8 +172,7 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
     linkedHostKey: (coreId) => linkedHostKeys.get(coreId),
     linkHostKey(coreId, keySha256) {
       if (!isHerdrCoreId(coreId) || !isAdeaHostKeySha256(keySha256)) return
-      linkedHostKeys.set(coreId, keySha256)
-      persist()
+      change(() => linkedHostKeys.set(coreId, keySha256))
     },
 
     hostOf: (name) => entries.get(`ssh:${name}`)?.host,
@@ -192,43 +197,45 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
           ? { host: patch.host ?? previous.host }
           : {}),
       }
-      entries.set(key, next)
-      persist()
+      change(() => entries.set(key, next), false)
       return described(next)
     },
 
     rename(name, newName) {
       const entry = entries.get(`ssh:${name}`)
       if (!entry) return
-      entries.delete(`ssh:${name}`)
-      entries.set(`ssh:${newName}`, entry)
-      persist()
+      change(() => {
+        entries.delete(`ssh:${name}`)
+        entries.set(`ssh:${newName}`, entry)
+      })
     },
 
     forget(ref) {
       const key = keyOf(ref)
       const entry = entries.get(key)
-      entries.delete(key)
-      if ('ssh' in ref && entry?.host) {
-        removed = [
-          ...removed.filter((tombstone) => tombstone.host !== entry.host),
-          {
-            name: ref.ssh,
-            host: entry.host,
-            removedAt: new Date(now()).toISOString(),
-            ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
-          },
-        ].slice(-MAX_TOMBSTONES)
-      }
-      persist()
+      change(() => {
+        entries.delete(key)
+        if ('ssh' in ref && entry?.host) {
+          removed = [
+            ...removed.filter((tombstone) => tombstone.host !== entry.host),
+            {
+              name: ref.ssh,
+              host: entry.host,
+              removedAt: new Date(now()).toISOString(),
+              ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
+            },
+          ].slice(-MAX_TOMBSTONES)
+        }
+      })
     },
 
     tombstones: () => removed,
 
     revive(host) {
       if (!removed.some((tombstone) => tombstone.host === host)) return
-      removed = removed.filter((tombstone) => tombstone.host !== host)
-      persist()
+      change(() => {
+        removed = removed.filter((tombstone) => tombstone.host !== host)
+      })
     },
   }
 }

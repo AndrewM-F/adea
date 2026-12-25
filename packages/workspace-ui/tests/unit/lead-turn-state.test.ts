@@ -16,6 +16,7 @@ import {
   leadTurnFunding,
   leadTurnRefusalState,
   leadTurnHostUnanswered,
+  leadTurnAnswerOwed,
   leadTurnFollowed,
   leadTurnProviderUnreachable,
   leadTurnPrepareSkip,
@@ -396,6 +397,17 @@ test('interrupted prepared recovery stays read-only until one explicit confirmed
   expect(h.calls).toEqual(['latest', 'status', 'funding', 'funding', 'start'])
   expect(h.controller.view.turn?.state).toBe('running')
   expect(h.calls.filter((call) => call === 'start')).toHaveLength(1)
+})
+
+test('a turn left undecided can be stopped, so the next one does not wait for its deadline', async () => {
+  const undecided = { ...running(), state: 'unknown' as const }
+  const h = fixture(undecided)
+  h.overrides.cancel = async () => ({ leadTurn: { ...undecided, state: 'cancelling' } })
+  await h.controller.refresh()
+  expect(h.controller.canCancel()).toBe(true)
+  await h.controller.cancel()
+  expect(h.calls.at(-1)).toBe('cancel')
+  expect(h.controller.view.turn?.state).toBe('cancelling')
 })
 
 test('cancel keeps the acknowledged cancelling state until observed termination', async () => {
@@ -1086,6 +1098,10 @@ test("a machine that already holds a turn for the message reads as that state, n
     'lead_turn_message_conflict'
   )
   expect(leadTurnRefusalState({ code: 'RELAY_MESSAGE_INTENT_CONFLICT', status: 500 })).toBeNull()
+  // The desktop bridge passes the code as the message alone.
+  expect(leadTurnRefusalState(new Error('lead_turn_message_conflict'))).toBe(
+    'lead_turn_message_conflict'
+  )
 
   const blocked = fixture({
     ...admitted(),
@@ -1765,4 +1781,32 @@ test('the polls of a running turn read its payer every 30 s, and every other rea
   await read(scope, binding, 'dsp_4')
   await read(scope, binding, 'dsp_4')
   expect(reads).toBe(9)
+})
+
+test('a finished turn is re-read for a short while when its answer is not in the chat yet', () => {
+  const owed = {
+    ...running(),
+    state: 'completed' as const,
+    reasonCode: 'PUBLICATION_WITHHELD' as const,
+    observedAt: '2026-10-08T09:59:30Z',
+  }
+  expect(leadTurnAnswerOwed(owed, now)).toBe(true)
+  // It never polls for ever, for an answer that is in the chat, or for one refused for good.
+  expect(leadTurnAnswerOwed(owed, now + 10 * 60_000)).toBe(false)
+  expect(leadTurnAnswerOwed({ ...owed, observedAt: undefined }, now)).toBe(false)
+  expect(leadTurnAnswerOwed({ ...owed, publishedMessageId: 'message-2' }, now)).toBe(false)
+  expect(
+    leadTurnAnswerOwed(
+      {
+        ...owed,
+        publicationRefusal: {
+          code: 'PI_LEAD_PUBLICATION_REFUSED',
+          reasonCode: 'grant_revoked',
+          refusalId: 'refusal-1',
+        },
+      } as ApiLeadTurnStatus,
+      now
+    )
+  ).toBe(false)
+  expect(leadTurnAnswerOwed(running(), now)).toBe(false)
 })

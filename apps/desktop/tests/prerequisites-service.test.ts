@@ -11,6 +11,7 @@ import {
   type GitButlerState,
   type PrerequisiteId,
 } from '../../../packages/types/src/dev-runtime'
+import { whileUnreadable } from './fs-faults'
 import type { GitButlerHost } from '../shell/src/gitbutler/host'
 import { GitButlerInstallError, type RunProcess } from '../shell/src/gitbutler/install'
 import {
@@ -992,6 +993,22 @@ describe('prerequisite service', () => {
   test('an unknown prerequisite is not found', async () => {
     const { svc } = service(scripted('git', ready).provider)
     await expect(svc.install('gitbutler')).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  test('the file store is not written over while it cannot be read', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-prerequisites-'))
+    try {
+      const path = join(dir, 'desktop-state', 'prerequisites.json')
+      const store = fileDeferralStore(dir)
+      store.write(new Set(['gitbutler', 'docker-sandboxes']))
+      await whileUnreadable(path, () => {
+        const deferred = new Set(store.read()).add('git')
+        expect(() => store.write(deferred)).toThrow('EIO')
+      })
+      expect(store.read().size).toBe(2)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('the file store keeps deferrals across restarts', () => {

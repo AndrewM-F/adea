@@ -34,6 +34,7 @@ import {
   leadTurnCanCancel,
   leadTurnCanStop,
   leadTurnEnded,
+  leadTurnAnswerOwed,
   leadTurnFollowed,
   readLeadTurnStatus,
   leadTurnFunding,
@@ -369,7 +370,8 @@ export function LeadTurnControls(props: {
       workspaceId: props.workspaceId,
       turn: currentTurn(),
       funding: view().funding,
-      loading: view().loading,
+      // A payer read tried again keeps saying it is missing, instead of blinking at every try.
+      loading: view().loading && !view().payerUnanswered,
       busy: view().busy,
       payerUnread: view().payerUnread,
       now: now(),
@@ -551,10 +553,13 @@ export function LeadTurnControls(props: {
     setNow(Date.now())
     if (
       leadTurnFollowed(currentTurn()?.state) ||
+      leadTurnAnswerOwed(currentTurn(), Date.now()) ||
       settling() ||
       Date.now() < answerWaitUntil ||
       // A turn not started yet is not followed, so a failed read of it was never tried again.
       view().notice === LEAD_TURN_READ_FAILED_COPY ||
+      // Nor was a payer its machine gave no answer about, so the turn could not be started.
+      view().payerUnanswered ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
       view().machineQueuedUntil
     )

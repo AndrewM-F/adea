@@ -25,8 +25,9 @@ import { join } from 'node:path'
 
 import {
   DIRECT_PEER_HARNESS_TIMEOUT_MS,
-  directPeerUsesHarnessTimeout,
   PEER_DEV_MAX_ENVELOPE,
+  directPeerUsesHarnessTimeout,
+  isPeerDevRead,
   parsePeerDevRequest,
   peerAccessAllows,
   peerDevTier,
@@ -232,6 +233,8 @@ export function startPeerDevBridge(
 }
 
 const offline = { status: 503, body: { code: 'PEER_DEV_HOST_OFFLINE' } } as const
+/** The app had the request and its answer was lost: a change may have run there. */
+const outcomeUnknown = { status: 502, body: { code: 'RELAY_OUTCOME_UNKNOWN' } } as const
 
 /** Serve's side: hands one admitted request to the app, or says the app is not running. */
 export function createPeerDevBridgeClient(
@@ -282,7 +285,10 @@ export function createPeerDevBridgeClient(
       return offline
     }
     const text = JSON.stringify({ request, caller })
+    // From here the app may have run it, whatever comes back. A read changed nothing.
+    const lost = isPeerDevRead(request.operation) ? offline : outcomeUnknown
     let response: Response
+    let answer: string
     try {
       response = await fetchImpl(`${base}${BRIDGE_PATH}`, {
         method: 'POST',
@@ -295,10 +301,10 @@ export function createPeerDevBridgeClient(
         redirect: 'manual',
         signal,
       })
+      answer = await response.text()
     } catch {
-      return offline
+      return lost
     }
-    const answer = await response.text().catch(() => '')
     if (answer.length > PEER_DEV_MAX_ENVELOPE * 4)
       return { status: 507, body: { code: 'PEER_DEV_TOO_LARGE' } }
     // Only an answer made with the key is sealed and signed as this machine.

@@ -8,6 +8,7 @@ import {
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { absentUnlessTemporary } from '../../../../../../../../server/database-failure'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -39,14 +40,16 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
           findRuntimeNodeChallenge(database, {
             challengeId: parsed.challengeId,
             workspaceId,
-          }).catch(() => null)
+          }).catch(absentUnlessTemporary)
         )
         if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
         // The node proves liveness with the signing key it actually registered, not
         // with a key it presents on the spot.
         const signing = yield* Effect.promise(() =>
-          activeRuntimeNodeSigningKey(database, workspaceId, runtimeNodeId).catch(() => null)
+          activeRuntimeNodeSigningKey(database, workspaceId, runtimeNodeId).catch(
+            absentUnlessTemporary
+          )
         )
         if (!signing) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 

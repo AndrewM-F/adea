@@ -96,15 +96,14 @@ test('a task opened from Agent view is the same RuntimeSession in Dev chat and t
   await expect(dev).toHaveAttribute('data-runtime-session-id', lead)
   await expect(page.getByRole('heading', { name: 'Lead turn session' })).toBeVisible()
 
-  // Reading status and opening sessions started nothing: Agent view only read which turns wait,
-  // the conversation's turns, the lead's events, its child jobs and the child's own run, Dev only listed and
+  // Reading status and opening sessions started nothing: Agent view only read which turns
+  // are live, the conversation's turns, the lead's events, its child jobs and the child's own run, Dev only listed and
   // attached, and no hosted authority was asked for anything.
   snapshot = await report(page)
   expect(snapshot.refused).toEqual([])
   expect(new Set(snapshot.agentCalls)).toEqual(
     new Set([
-      'getAwaitingLeadTurns',
-      'getActiveLeadTurns',
+      'getFollowedLeadTurns',
       'getChannelLeadTurns',
       'leadTurnEvents',
       'getLeadTurnChildren',

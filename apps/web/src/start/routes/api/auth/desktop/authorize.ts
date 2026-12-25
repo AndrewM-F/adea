@@ -61,7 +61,10 @@ function getEffect(
         sessionEnded: endReadSession,
         // A desktop session outlives the browser one, so it is issued only from the durable session
         // row, never from the session-data cookie cache.
-      }).refreshSession()
+      })
+        .refreshSession()
+        // The sign-in page checks again and returns here, so an unread session may go there too.
+        .catch(() => null)
     )
     if (!authentication) {
       const signIn = createDesktopSignInUrl(new URL(request.url))

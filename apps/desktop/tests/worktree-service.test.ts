@@ -5,6 +5,7 @@
 // refresh.
 import { afterAll, describe, expect, test } from 'bun:test'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -34,6 +35,7 @@ import { INDEX_SETTLE_MS } from '../shell/src/dev-runtime/worktrees/prepared-poo
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { workflowDigest } from '../shell/src/dev-runtime/worktrees/bootstrap'
 import { createCleanupJournal } from '../shell/src/dev-runtime/worktrees/journal'
+import { quarantineWorktree } from '../shell/src/dev-runtime/worktrees/trash'
 import { createWorktreeService as createRestartedWorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { registerTaskFolderRuntime } from '../shell/src/dev-runtime/task-folders/register'
 import { until } from '../../../packages/dev-view/tests/until'
@@ -1485,6 +1487,227 @@ describe('bootstrap and failure retention', () => {
   })
 })
 
+test('a setup the app ended in the middle of has failed after a restart', async () => {
+  const f = fixture()
+  try {
+    const { worktree } = await cleanWorktree(f)
+    // The record as a kill during the setup leaves it.
+    const file = join(f.dataDir, 'dev-runtime', 'worktrees', 'worktrees.json')
+    const envelope = JSON.parse(readFileSync(file, 'utf8'))
+    const stored = envelope.records.find((entry: { id: string }) => entry.id === worktree.id)
+    stored.lifecycle = 'bootstrapping'
+    stored.bootstrap = { state: 'running', workflowId: 'setup', workflowDigest: 'digest' }
+    writeFileSync(file, JSON.stringify(envelope))
+
+    const restarted = createRestartedWorktreeService({
+      dataDir: f.dataDir,
+      runtimeNodeId: scope.runtimeNodeId,
+      roots: f.roots,
+      clock: () => new Date(),
+    })
+    expect(restarted.getWorktree(scope, worktree.id)).toMatchObject({
+      lifecycle: 'failed',
+      bootstrap: { state: 'failed', workflowId: 'setup' },
+      failure: 'Setup was interrupted when Adea stopped.',
+    })
+    expect(existsSync(join(worktree.canonicalRoot, 'README.md'))).toBe(true)
+  } finally {
+    f.cleanup()
+  }
+})
+
+/** Ends a process of its own in the middle of a create, once Git has written the checkout. */
+async function killedCreate(f: ReturnType<typeof fixture>, branchName: string): Promise<string> {
+  const repo = await f.registerRepo()
+  // The Git of that process: it makes the worktree, then ends the app before Git's answer counts.
+  const bin = join(f.root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\n"${Bun.which('git')}" "$@" || exit $?\ncase "$*" in *"worktree add"*) kill -9 "$PPID" ;; esac\n`
+  )
+  chmodSync(join(bin, 'git'), 0o755)
+  const source = (path: string) =>
+    JSON.stringify(new URL(`../shell/src/dev-runtime/${path}`, import.meta.url).pathname)
+  const child = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      '-e',
+      `import { createOwnerApprovalVerifier } from ${source('authority.ts')}
+       import { createRootBookmarkAuthority } from ${source('roots.ts')}
+       import { createWorktreeService } from ${source('worktrees/service.ts')}
+       const input = JSON.parse(process.argv.at(-1))
+       const roots = createRootBookmarkAuthority({
+         dataDir: input.dataDir,
+         approvalVerifier: createOwnerApprovalVerifier({ dataDir: input.dataDir }),
+       })
+       const service = createWorktreeService({
+         dataDir: input.dataDir, runtimeNodeId: input.create.scope.runtimeNodeId, roots, clock: () => new Date(),
+       })
+       await service.createWorktree(input.create)
+       console.log('made')`,
+      JSON.stringify({
+        dataDir: f.dataDir,
+        create: {
+          scope,
+          repoId: repo.id,
+          projectId: projectIdA,
+          baseRef: 'main',
+          worktreeBaseDir: f.workspace,
+          branchName,
+          destinationName: 'cut-off',
+        },
+      }),
+    ],
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    stderr: 'inherit',
+    timeout: 60_000,
+  })
+  expect({ out: child.stdout.toString(), signal: child.signalCode }).toEqual({
+    out: '',
+    signal: 'SIGKILL',
+  })
+  return repo.id
+}
+
+test('a worktree the app ended in the middle of making is listed after a restart', async () => {
+  const f = fixture()
+  try {
+    const repoId = await killedCreate(f, 'feature/cut-off')
+    const restarted = createRestartedWorktreeService({
+      dataDir: f.dataDir,
+      runtimeNodeId: scope.runtimeNodeId,
+      roots: f.roots,
+      clock: () => new Date(),
+    })
+    await restarted.interruptedCreates
+    const [record, ...others] = managedAndExternal(restarted.listWorktrees({ scope, repoId }))
+    expect(others).toEqual([])
+    expect(record).toMatchObject({
+      name: 'cut-off',
+      branchRef: 'refs/heads/feature/cut-off',
+      lifecycle: 'ready',
+    })
+    expect(git(record!.canonicalRoot, ['status', '--porcelain']).stdout).toBe('')
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('finishing an interrupted worktree adds its missing files and never replaces one', async () => {
+  const f = fixture()
+  try {
+    writeFileSync(join(f.repoPath, 'second.txt'), 'second\n')
+    git(f.repoPath, ['add', '.'])
+    git(f.repoPath, ['commit', '-m', 'second'])
+    const repoId = await killedCreate(f, 'feature/half')
+    const root = join(f.workspace, 'cut-off')
+    // As a Git that ended before its index leaves it, and a file changed by hand since.
+    rmSync(git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']).stdout.trim())
+    rmSync(join(root, 'second.txt'))
+    writeFileSync(join(root, 'README.md'), 'typed since\n')
+    writeFileSync(join(root, 'mine.txt'), 'mine\n')
+    const restarted = createRestartedWorktreeService({
+      dataDir: f.dataDir,
+      runtimeNodeId: scope.runtimeNodeId,
+      roots: f.roots,
+      clock: () => new Date(),
+    })
+    await restarted.interruptedCreates
+    const [record] = managedAndExternal(restarted.listWorktrees({ scope, repoId }))
+    expect(record).toMatchObject({
+      name: 'cut-off',
+      lifecycle: 'failed',
+      failure: 'Setup was interrupted when Adea stopped.',
+    })
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe('typed since\n')
+    expect(readFileSync(join(root, 'mine.txt'), 'utf8')).toBe('mine\n')
+    expect(readFileSync(join(root, 'second.txt'), 'utf8')).toBe('second\n')
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a setup can be run again after a restart, as it is approved now', async () => {
+  const f = fixture()
+  try {
+    const repo = await f.registerRepo()
+    const steps = (exit: number) => [
+      { id: 'step', argv: [process.execPath, '-e', `process.exit(${exit})`] },
+    ]
+    const setup = (exit: number) => {
+      const workflow = { id: 'setup', version: 1, steps: steps(exit) }
+      const approval = {
+        method: 'owner_setting' as const,
+        reference: 'project-actions:1',
+        approvedAt: new Date().toISOString(),
+        canonicalRepoRoot: repo.canonicalRoot,
+        workflowDigest: workflowDigest(workflow),
+        workflowVersion: 1,
+        scope,
+      }
+      return { workflow, approval }
+    }
+    const start = (resolveBootstrap: () => ReturnType<typeof setup> | undefined) =>
+      createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        clock: () => new Date(),
+        resolveBootstrap,
+      })
+    await expect(
+      start(() => setup(3)).createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: f.workspace,
+      })
+    ).rejects.toMatchObject({ code: 'bootstrap_failed' })
+    const [failed] = managedAndExternal(f.service.listWorktrees({ scope, repoId: repo.id }))
+    const retry = { scope, worktreeId: failed!.id }
+    // Not approved any more: nothing runs.
+    expect(await codeOf(() => start(() => undefined).retryBootstrap(retry))).toBe(
+      'bootstrap_denied'
+    )
+    expect(await start(() => setup(0)).retryBootstrap(retry)).toMatchObject({
+      lifecycle: 'ready',
+      bootstrap: { state: 'completed', workflowDigest: setup(0).approval.workflowDigest },
+    })
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('a worktree is not called failed because its audit line could not be written', async () => {
+  const f = fixture()
+  try {
+    const repo = await f.registerRepo()
+    const service = createRestartedWorktreeService({
+      dataDir: f.dataDir,
+      runtimeNodeId: scope.runtimeNodeId,
+      roots: f.roots,
+      clock: () => new Date(),
+      audit: {
+        append() {
+          throw new Error('ENOSPC')
+        },
+      },
+    })
+    const { worktree } = await service.createWorktree({
+      scope,
+      repoId: repo.id,
+      projectId: projectIdA,
+      baseRef: 'main',
+      worktreeBaseDir: f.workspace,
+    })
+    expect(worktree.lifecycle).toBe('ready')
+  } finally {
+    f.cleanup()
+  }
+})
+
 async function cleanWorktree(f: Awaited<ReturnType<typeof fixture>>) {
   const repo = await f.registerRepo()
   const created = await f.service.createWorktree({
@@ -1807,6 +2030,55 @@ describe('complete-and-clean', () => {
       expect(existsSync(join(worktree.canonicalRoot, 'README.md'))).toBe(true)
       expect(existsSync(moved.trashPath)).toBe(false)
       expect(existsSync(join(moved.trashRoot, `${moved.entryName}.record.json`))).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a checkout moved to the trash just before a crash is put back after a restart', async () => {
+    const f = fixture()
+    try {
+      const { worktree } = await cleanWorktree(f)
+      const plan = await f.service.planCleanup({
+        scope,
+        worktreeId: worktree.id,
+        expectedGeneration: worktree.generation,
+        selectedSteps: ['quarantine_worktree', 'unregister_worktree'],
+      })
+      // The process ended after the move and before the journal said where it went.
+      createCleanupJournal({
+        file: join(f.dataDir, 'dev-runtime', 'worktrees', 'journal', `${plan.planId}.jsonl`),
+      }).append({
+        jobId: plan.planId,
+        worktreeId: worktree.id,
+        seq: 1,
+        step: 'quarantine',
+        state: 'started',
+      })
+      const { identity } = directoryIdentity(worktree.canonicalRoot)
+      const moved = quarantineWorktree({
+        worktreeId: worktree.id,
+        worktreePath: worktree.canonicalRoot,
+        repoPath: f.repoPath,
+        expectedIdentity: { device: identity.device ?? '', inode: identity.inode ?? '' },
+      })
+      expect(existsSync(worktree.canonicalRoot)).toBe(false)
+
+      const restarted = createRestartedWorktreeService({
+        dataDir: f.dataDir,
+        runtimeNodeId: scope.runtimeNodeId,
+        roots: f.roots,
+        clock: () => new Date(),
+      })
+      const resumed = await restarted.resumeCleanup({
+        scope,
+        worktreeId: worktree.id,
+        jobId: plan.planId,
+      })
+      expect(resumed.state).toBe('partial')
+      expect(restarted.getWorktree(scope, worktree.id).lifecycle).toBe('ready')
+      expect(existsSync(join(worktree.canonicalRoot, 'README.md'))).toBe(true)
+      expect(existsSync(moved.trashPath)).toBe(false)
     } finally {
       f.cleanup()
     }

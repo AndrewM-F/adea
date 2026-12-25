@@ -17,6 +17,7 @@ import {
 import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
+import { writeFileDurably } from '../durable-file'
 import { FilePickerBusyError } from '../folder-picker'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 import type { CompletionSound, QuietHours } from '@adea-ai/types/notification-preferences'
@@ -226,8 +227,8 @@ export function createCompletionSoundPlayer(input: {
   function builtInFile(sound: BuiltInCompletionSound): string {
     const file = join(soundsDir, `${sound}.wav`)
     if (!existsSync(file)) {
-      mkdirSync(soundsDir, { recursive: true, mode: 0o700 })
-      writeFileSync(file, synthesizeCompletionSound(sound))
+      // Whole or not at all: a file that exists is never written again.
+      writeFileDurably(file, synthesizeCompletionSound(sound))
     }
     return file
   }

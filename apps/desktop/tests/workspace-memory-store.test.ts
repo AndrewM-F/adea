@@ -6,7 +6,15 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -97,6 +105,26 @@ describe('memory store', () => {
       expect(onDisk).not.toContain('uses bun')
       expect(onDisk).not.toContain('fridays')
       expect(onDisk).toContain('"contentType":"memory_entry"')
+    })
+  })
+
+  test('notes that cannot be read are counted, never shown as if there were none', () => {
+    withStore(({ dir, store }) => {
+      const cut = store.create(WORKSPACE_A, { text: 'cut short' })
+      const kept = store.create(WORKSPACE_A, { text: 'still fine' })
+      const folder = join(dir, 'memory')
+      const file = join(folder, `${cut.id}.json`)
+      const half = readFileSync(file, 'utf8').slice(0, 40)
+      writeFileSync(file, half)
+      const snapshot = store.list(WORKSPACE_A)
+      expect(snapshot.entries.map((entry) => entry.id)).toEqual([kept.id])
+      expect(snapshot.unreadable).toBe(1)
+      expect(readFileSync(file, 'utf8')).toBe(half)
+
+      // A file where the folder was: the notes are out of reach, not gone.
+      rmSync(folder, { recursive: true })
+      writeFileSync(folder, '')
+      expect(codeOf(() => store.list(WORKSPACE_A))).toBe('memory_unavailable')
     })
   })
 
@@ -356,6 +384,54 @@ describe('memory store', () => {
       // A fresh store over the same directory reads the persisted switch.
       const reopened = createMemoryStore({ contentDir: dir, key: () => randomBytes(32) })
       expect(reopened.injectionEnabled(WORKSPACE_A)).toBe(false)
+    })
+  })
+
+  test('a damaged switch file is kept, and reads as off until the person chooses again', () => {
+    const held = '{"version":1,"injection":{"'
+    withStore(({ dir, store }) => {
+      store.create(WORKSPACE_A, { text: 'note' })
+      writeFileSync(join(dir, 'memory-settings.json'), held)
+      expect(store.list(WORKSPACE_A)).toMatchObject({ injectionEnabled: false })
+      expect(store.preamble(WORKSPACE_A)).toBeUndefined()
+      // A choice in one workspace says nothing about another, which may have been off.
+      store.setInjectionEnabled(WORKSPACE_B, true)
+      expect(store.injectionEnabled(WORKSPACE_B)).toBe(true)
+      expect(store.preamble(WORKSPACE_A)).toBeUndefined()
+      const [aside, ...more] = readdirSync(dir).filter((name) => name.includes('.corrupt-'))
+      expect(more).toEqual([])
+      expect(readFileSync(join(dir, aside!), 'utf8')).toBe(held)
+      store.setInjectionEnabled(WORKSPACE_A, true)
+      expect(store.preamble(WORKSPACE_A)).toBeDefined()
+    })
+  })
+
+  test("a newer version's switch file stays where it is, and nothing is saved over it", () => {
+    const newer = JSON.stringify({ version: 2, workspaces: { [WORKSPACE_A]: 'off' } })
+    withStore(({ dir, store }) => {
+      writeFileSync(join(dir, 'memory-settings.json'), newer)
+      store.create(WORKSPACE_A, { text: 'note' })
+      expect(store.preamble(WORKSPACE_A)).toBeUndefined()
+      expect(store.list(WORKSPACE_A)).toMatchObject({ injectionEnabled: false })
+      expect(codeOf(() => store.setInjectionEnabled(WORKSPACE_B, false))).toBe('memory_unavailable')
+      expect(readdirSync(dir).filter((name) => name.includes('.corrupt-'))).toEqual([])
+      expect(readFileSync(join(dir, 'memory-settings.json'), 'utf8')).toBe(newer)
+    })
+  })
+
+  test('a switch file that cannot be read just now is never saved over', () => {
+    withStore(({ dir, store }) => {
+      store.setInjectionEnabled(WORKSPACE_B, false)
+      // A folder in the file's place fails to read, as a failing disk would.
+      const file = join(dir, 'memory-settings.json')
+      renameSync(file, `${file}.held`)
+      mkdirSync(file)
+      expect(codeOf(() => store.setInjectionEnabled(WORKSPACE_A, false))).toBe('memory_unavailable')
+      expect(store.injectionEnabled(WORKSPACE_A)).toBe(false)
+      rmSync(file, { recursive: true })
+      renameSync(`${file}.held`, file)
+      store.setInjectionEnabled(WORKSPACE_A, false)
+      expect(store.injectionEnabled(WORKSPACE_B)).toBe(false)
     })
   })
 })

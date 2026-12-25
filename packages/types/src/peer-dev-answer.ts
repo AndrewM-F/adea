@@ -9,6 +9,7 @@
  */
 import { decodeError } from './dev-runtime-decoding-common'
 import type { DevError } from './dev-runtime-errors'
+import { isPeerDevRead } from './peer-dev'
 
 /** A machine's answer to one Dev request, or why there was none. */
 export type PeerDevAnswer =
@@ -115,10 +116,18 @@ export function peerRefusalError(answer: PeerDevRefused, name: string): DevError
  * its own body; a Dev operation answers with the DevReply the machine's runtime produced.
  */
 export function unwrapPeerAnswer(answer: PeerDevAnswer, operation: string, name: string): unknown {
-  if (answer.kind === 'refused') throw peerRefusalError(answer, name)
+  if (answer.kind === 'refused') {
+    // A read whose answer was lost changed nothing there: it is asked again like any other.
+    if (answer.reason === 'outcome_unknown' && isPeerDevRead(operation))
+      throw peerRefusalError({ ...answer, reason: 'unreachable' }, name)
+    throw peerRefusalError(answer, name)
+  }
   const body = answer.body as Record<string, unknown> | null
   if (answer.status !== 200) {
     const code = typeof body?.code === 'string' ? body.code : 'refused'
+    // The machine passed the request on and lost the answer, so the work may have run there.
+    if (code === 'RELAY_OUTCOME_UNKNOWN')
+      throw peerRefusalError({ kind: 'refused', reason: 'outcome_unknown', code }, name)
     if (answer.status === 404 || code === 'not_found')
       throw devError('not_found', `${name} has no such terminal`)
     if (code === 'stale_generation') throw devError('stale_generation', 'the terminal was replaced')

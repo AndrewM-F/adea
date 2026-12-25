@@ -1780,6 +1780,29 @@ Unknown stored states are never coerced to success. Decoders return
 `unsupported_version` or `corrupt_state` and retain the unread record for
 export/recovery.
 
+A host store file with a newer schema version than the build knows is neither
+moved, read nor written (`unsupported_version`, on load and on save): the newer
+build finds it as it left it. A damaged file is renamed to `.corrupt-<time>`,
+byte for byte. A full disk, a lock another process holds or a refused file is
+`unavailable`, never `corrupt_state`, leaves the store as it was and makes no
+recovery copy.
+
+Stores read while the app starts load a newer file as empty instead, so an
+older app still opens. Grants, cleanup policies and ACP connections refuse
+every save until then. The sign-in binding, the selected workspace, cached
+memberships and steer outcomes are made again by signing in or by use: a save
+renames the newer file to `.newer-<time>` first. The device identity
+(`identity/local.json`) is used as it is while it names a valid scope.
+
+Every project made on a device is kept under its device identity, so a new one
+would hide them all. The identity is saved twice (`local.json` and
+`local-copy.json`); a damaged or missing file is made again from the copy. On a
+device without a copy yet, the ids still readable in the damaged file are used
+only when a project store named by the digest of exactly that scope exists.
+Otherwise a new identity is made and the damaged file is kept. The scope is never
+guessed from the project stores alone: they do not say which of them belongs to
+the signed-out device and which to a workspace that needs a membership proof.
+
 Project and repository records follow:
 
 ```text
@@ -2104,6 +2127,16 @@ cleanup_planned → quiescing → teardown → quarantined → unregistered
   → deleting → branch_cleanup → cleaned
 any cleanup state → blocked|partial|recovery_required
 ```
+
+A worktree still `bootstrapping` when the host starts, with no live process
+making it, is `failed` ("Setup was interrupted when Adea stopped."); its
+checkout stays as it is.
+
+A worktree Git was still making when the app ended is listed at the next start:
+its missing files are written, a file that is there is never replaced or
+removed, and it is `ready` when it is whole and has no setup to run, else
+`failed` as above. After a restart `retryBootstrap` runs the repository's own
+setup only if it is approved and on at that moment.
 
 `external` worktrees cannot transition to managed deletion unless the user runs
 a distinct adoption operation that proves repository, gitdir, path identity,
@@ -2715,7 +2748,10 @@ files stay byte-identical on disk and the v2 partition starts empty. A stored
 v2 record that carries `groups`, a project `name`, or `groupIds`, a scope
 mismatch, a malformed payload, or an unsupported format/schema version fails
 closed with `corrupt_state` and retains an unread database copy for recovery;
-the original database is never replaced by a recovery copy. Each partition has
+the original database is never replaced by a recovery copy. The app
+still starts then, without a Dev Runtime host: `desktop_dev_runtime_status`
+answers `corrupt_state` or `unsupported_version`, every Dev Runtime command is refused, and
+chats, tasks and settings keep working. Each partition has
 an owner-only sidecar ledger (`authority-v2-<sha256(scope)>.sqlite3.migration.json`)
 that records the database identity and survives SQLite loss: a first open
 creates a native-state ledger before accepting a save, and if the SQLite
@@ -5053,6 +5089,11 @@ trust are Adea's, and anything ssh has to ask while dialing is asked in Adea:
   `dev.machine.describe` with one of `name` (an SSH machine) or `directId` (a
   paired one) sets a listed machine's `nickname`, `kind` or default
   `executionMode`; an unknown machine is `not_found`.
+- `machines.json` and the approved roots beside it (`roots.json`) are replaced
+  whole. A damaged one is renamed to `<file>.damaged-<time>` before the next
+  save. One a newer Adea wrote, or that cannot be read, is never written over:
+  approving a root or describing a machine is refused. While approved roots are
+  missing for either reason, no project folder on a machine is dropped.
 - Host keys are approved by a person. `dev.machine.scanHostKeys` returns the
   fingerprints the host presents now; `dev.machine.trustHostKey` accepts only a
   fingerprint this process just showed (it expires after ten minutes) and a
@@ -5214,7 +5255,8 @@ then every peer but this machine's own keys is refused.
   `view` refuses work. A change (an `operate` operation) also carries `octyAsked: 1` beside the
   assertion, set only where the running agent host asks the person or matches a standing rule first
   (workspace-v10.19.0 or later); without it the machine that runs Octy sends nothing and the machine
-  asked refuses with `OCTY_APPROVAL_REQUIRED`. `dev.machine.octyGet` (`{ workspaceId }`, also a
+  asked refuses with `OCTY_APPROVAL_REQUIRED`. A change whose answer was lost is answered 502
+  `RELAY_OUTCOME_UNKNOWN` with a message to read the state there first, since it may have run. `dev.machine.octyGet` (`{ workspaceId }`, also a
   peer read) answers Octy's access here as `off`, `view` or `full` with the grant id; `dev.machine.octySet` (`{ workspaceId,
   access }`) sets it here, carrying Octy's grants on SSH machines onto the new grant (never wider)
   and revoking them with `off`. Octy reaches an SSH machine only through a target grant made from
@@ -5410,8 +5452,11 @@ own scope, `channel_unauthorized` otherwise).
   another action. New terminal opens a fresh shell on the selected host.
 - Refusals keep their meaning: a revoked grant, no grant or a view grant asked to start work is
   `permission_denied` (not retryable); a machine that cannot be reached, is busy or whose app is
-  closed ("Open Adea on …") is `remote_unavailable` (retryable). This app keeps up to six requests
-  open to one machine, over a direct pairing or the account relay alike, and leaves one of them for
+  closed ("Open Adea on …") is `remote_unavailable` (retryable). When the request went out and no
+  usable answer came back, over a direct pairing or the account relay, a change is
+  `remote_unavailable` and not retryable ("Check the session on … before retrying"), because the
+  machine may have run it. A read (`isPeerDevRead`) stays retryable. This app keeps up to six
+  requests open to one machine, over a direct pairing or the account relay alike, and leaves one of them for
   input and other requests while terminal reads wait (`packages/types/src/peer-dev-slots.ts`); the
   machine's listener holds eight per address. A request the machine refused as one too many ran
   nothing and is sealed again; its envelope is never posted twice.
@@ -5444,7 +5489,8 @@ own scope, `channel_unauthorized` otherwise).
   viewer nobody read for a minute is detached, and the terminal keeps running. At the limit, the
   longest unread viewer makes room once nobody has read it for four seconds. Input goes through
   the terminal's input authority and the session's checkpoint check, as local input does. Input
-  waiting for a viewer to open is refused if that viewer is detached before it opens.
+  waiting for a viewer to open is refused if that viewer is detached before it opens. When a read
+  replaces the viewer instead, the input goes through the new one.
   While a machine holds viewers, the app checks every second that its grant in serve's store is
   still live; once it is not, its viewers are detached and their buffered output dropped at once,
   and a read waiting on them ends `lost` with no data.
@@ -5494,6 +5540,11 @@ own scope, `channel_unauthorized` otherwise).
   machine is listed with `grant: 'pending'`. A machine whose Adea predates this answers 404, which
   reads as "Update Adea on {machine}". Refusals map as for direct machines
   (`packages/types/src/peer-dev-answer.ts`, shared by both routes).
+- A machine renews its relay socket every three minutes. It says so when it connects
+  (`x-adea-relay-handover: 1`, only while its last socket still works), and the relay then lets the
+  last socket finish the requests it already carried: it gets nothing new and ends once they are
+  answered or time out. Without the header the last socket ends at once and its open requests fail,
+  since a machine that lost its connection answers none of them. Revoking the machine ends both.
 - The Dev sidebar lists each such machine's projects as rows named "{project} on {machine}" with the
   machine's host mark, and their live sessions as leaves; a machine with no project keeps a bare
   row. While a machine does not answer, its rows stay as it last listed them, and nothing else in the
@@ -7129,8 +7180,11 @@ the set are not part of this feature.
   Empty folders the create made are removed; anything else stays. When all of
   that succeeds the record is dropped and the error ends "Nothing was left
   behind."; otherwise the record stays `failed` with what is left, and the
-  error is `rollback_failed`. A record still `creating` when the host starts
-  becomes `failed`, so it can be removed.
+  error is `rollback_failed`.
+- Interrupted create › A `creating` record that this process is not making was
+  left by a run of the app that ended. It reads as `failed`, with a member whose
+  worktree was made but not yet written down found at its planned path, so it
+  can be reviewed and removed under the same checks as any other.
 - `dev.taskFolder.list` (`dev.worktree.read`, optional `projectId`) returns the
   task folders newest first, each member with its worktree id and generation
   and a live `lifecycle` (`creating`, `ready`, `archived`, `failed`, `removed`,
@@ -13246,7 +13300,8 @@ folder; `skills/lifecycle.ts` implements both.
   (`skills-lock.json` v2 in the project, `.skill-lock.json` v3 globally) under their `.lock`
   mutex, keeping every other entry. Any failure or cancel rolls every step back and
   the receipt says `rolled-back`; a rollback only removes a folder whose digest is the one it
-  wrote. On start the runtime replays any journal left by a crash: it finishes a committed apply
+  wrote. A rollback that cannot finish keeps only the steps still to undo in the journal. A `.lock`
+  older than 5 seconds was left by a process that died, and is taken over as upstream does. On start the runtime replays any journal left by a crash: it finishes a committed apply
   or rolls back one that was not. Plans and staging folders expire after 10 minutes.
 - `adopt` takes `entryIds` of skills ADEA did not install and records each in the manifest as it
   is: its folder, the digest on disk and, when a lock entry vouches for those bytes, the lock's

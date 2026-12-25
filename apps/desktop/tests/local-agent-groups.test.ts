@@ -2,6 +2,7 @@
 // Grok Bot that lives with its provider). Only the agents a person's message addresses run, one
 // turn each, attributed to that agent and replying to the message. The Pi host is a fake session;
 // the relay and the Grok routine are fakes that keep what the real ones keep.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -92,7 +93,7 @@ function fakeRelay() {
   return { relay, cloud, answer }
 }
 
-function setup(options: { sessions?: boolean } = {}) {
+function setup(options: { sessions?: boolean; unanswered?: () => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'local-agent-groups-'))
   dirs.push(dir)
   const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
@@ -110,9 +111,11 @@ function setup(options: { sessions?: boolean } = {}) {
   // records every intent it is handed.
   const delivered: any[] = []
   const lead = {
-    device: async () => ({
-      features: { leadIntentConversationSession: options.sessions !== false },
-    }),
+    device: async () => {
+      if (options.unanswered?.())
+        throw Object.assign(new Error('RELAY_UNAVAILABLE'), { code: 'RELAY_UNAVAILABLE' })
+      return { features: { leadIntentConversationSession: options.sessions !== false } }
+    },
     collectPrepare: async () => null,
     deliverIntent: async (intent: unknown) => {
       delivered.push(intent)
@@ -520,6 +523,32 @@ describe('a group on this machine', () => {
     expect((await messagesOf(context, group.id)).map((message) => message.id)).toEqual(['msg-1'])
   })
 
+  test('a send repeated while the first still waits on the machine is the same message', async () => {
+    const context = setup()
+    const { octy, group } = await groupOfThree(context)
+    // The second leaves before the first is kept, once under the same message id and once anew.
+    for (const [first, second] of [
+      ['msg-1', 'msg-1'],
+      ['msg-2', 'msg-2b'],
+    ] as const) {
+      const groupAddressRequest = { schemaVersion: 'group-address/v1', agentIds: [octy.id] }
+      const seal = (id: string) => context.local.content.seal(id, 'body', 'Plan the launch.')
+      const sends = [
+        { messageId: first, bodySealed: await seal(first), groupAddressRequest },
+        { messageId: second, bodySealed: await seal(second), groupAddressRequest },
+      ]
+      const answers = await Promise.all(
+        sends.map((body) =>
+          context.call('POST', `/channels/${group.id}/messages`, body, { 'Idempotency-Key': first })
+        )
+      )
+      expect(answers.map((answer) => answer.status).toSorted()).toEqual([200, 201])
+      expect(answers[0]!.body.message.id).toBe(answers[1]!.body.message.id)
+      expect(context.store.messageLeadTurns(answers[0]!.body.message.id)).toHaveLength(1)
+    }
+    expect(await messagesOf(context, group.id)).toHaveLength(2)
+  })
+
   test("one agent's turns run one at a time; another agent's run beside them", async () => {
     const context = setup()
     const { octy, researcher, group } = await groupOfThree(context)
@@ -549,6 +578,43 @@ describe('a group on this machine', () => {
     })
     await context.local.invoke('turns', 'prepare', [octySecond!.intentId]).catch(() => null)
     expect(await context.local.invoke('turns', 'queued', [octySecond!.intentId])).toBe(false)
+  })
+
+  test("a host that does not answer keeps the turn waiting, never out of its conversation's session", async () => {
+    let unanswered = true
+    const context = setup({ unanswered: () => unanswered })
+    const { octy, group } = await groupOfThree(context)
+    await post(context, group.id, 'msg-1', 'First', [octy.id])
+    const [turn] = context.store.messageLeadTurns('msg-1')
+    const prepare = () =>
+      context.local.invoke('turns', 'prepare', [turn!.intentId]).catch((error) => error.code)
+    expect(await prepare()).toBe('RELAY_UNAVAILABLE')
+    expect(context.delivered).toEqual([])
+    unanswered = false
+    await prepare()
+    expect(context.store.leadTurn(turn!.intentId)!.delivery?.conversationRef).toStartWith('conv_')
+  })
+
+  test('a turn that ended any way, also out of time, holds no later turn', async () => {
+    const context = setup()
+    const { octy, group } = await groupOfThree(context)
+    for (const state of ['completed', 'failed', 'cancelled', 'timed_out']) {
+      await post(context, group.id, `${state}-1`, 'First', [octy.id])
+      await post(context, group.id, `${state}-2`, 'Second', [octy.id])
+      const [first] = context.store.messageLeadTurns(`${state}-1`)
+      const [second] = context.store.messageLeadTurns(`${state}-2`)
+      context.store.saveLeadTurnStatus(first!.intentId, {
+        ...first!.status,
+        state,
+        dispatchId: `dsp-${state}`,
+      })
+      await context.local.invoke('turns', 'prepare', [second!.intentId]).catch(() => null)
+      expect(context.delivered.at(-1)?.intentId).toBe(second!.intentId)
+      expect(context.store.openLeadTurns(group.id).map((turn) => turn.intentId)).toEqual([
+        second!.intentId,
+      ])
+      context.store.saveLeadTurnStatus(second!.intentId, { ...second!.status, state: 'completed' })
+    }
   })
 
   test("each agent's host session is its own, and is told the group and what was said, by whom", async () => {
@@ -710,6 +776,98 @@ describe('a group on this machine', () => {
     })
     // Its delivery is keyed by the message and the agent, and the relay was given that key.
     expect([...context.relay.deliveries.keys()].some((key) => key.startsWith('group:'))).toBe(true)
+  })
+
+  test('a direct message is kept with its turn or its delivery, or not at all, so a retry is answered', async () => {
+    const context = setup()
+    const { octy, grok, group } = await groupOfThree(context)
+    const send = async (channelId: string, id: string) =>
+      context.call(
+        'POST',
+        `/channels/${channelId}/messages`,
+        {
+          messageId: id,
+          bodySealed: await context.local.content.seal(id, 'prompt', 'hello'),
+          leadTurn: true,
+        },
+        { 'Idempotency-Key': id }
+      )
+    const failOnce = (method: 'insertLeadTurn' | 'insertExternalDelivery') => {
+      const store = context.store as Record<string, any>
+      const real = store[method]
+      store[method] = () => {
+        store[method] = real
+        throw new Error('database or disk is full')
+      }
+    }
+    for (const [agent, method, id] of [
+      [octy, 'insertLeadTurn', 'msg-lead'],
+      [grok, 'insertExternalDelivery', 'msg-grok'],
+    ] as const) {
+      const channel = (
+        await context.call('POST', '/channels', { kind: 'direct_agent', agentId: agent.id })
+      ).body.channel
+      failOnce(method)
+      await expect(send(channel.id, id)).rejects.toThrow('disk is full')
+      expect(context.store.message(id)).toBeUndefined()
+      const retried = await send(channel.id, id)
+      expect(retried.status).toBe(201)
+      expect(retried.body.leadTurn ?? retried.body.externalDelivery).toMatchObject({
+        messageId: id,
+      })
+      expect(await messagesOf(context, channel.id)).toHaveLength(1)
+    }
+    failOnce('insertExternalDelivery')
+    await expect(post(context, group.id, 'msg-group', 'hello', [grok.id])).rejects.toThrow(
+      'disk is full'
+    )
+    expect(context.store.message('msg-group')).toBeUndefined()
+    expect((await post(context, group.id, 'msg-group', 'hello', [grok.id])).status).toBe(201)
+    expect(context.store.externalDelivery('msg-group')).toBeUndefined()
+    expect(
+      context.store.channelExternalDeliveries(group.id, 5).map((delivery) => delivery.messageId)
+    ).toEqual(['msg-group'])
+  })
+
+  test('an answer the disk had no room for is asked for again, and a late older read never reopens the turn', async () => {
+    const context = setup()
+    const { octy } = await groupOfThree(context)
+    const channel = (
+      await context.call('POST', '/channels', { kind: 'direct_agent', agentId: octy.id })
+    ).body.channel
+    await context.call('POST', `/channels/${channel.id}/messages`, {
+      messageId: 'msg-full',
+      bodySealed: await context.local.content.seal('msg-full', 'prompt', 'hello'),
+      leadTurn: true,
+    })
+    const store = context.store as Record<string, any>
+    const append = store.appendMessage
+    store.appendMessage = () => {
+      store.appendMessage = append
+      // A store with no room left: SQLite's own refusal.
+      const full = new Database(':memory:')
+      full.run('CREATE TABLE messages (body)')
+      full.run('PRAGMA max_page_count = 2')
+      full.run('INSERT INTO messages VALUES (zeroblob(100000))')
+    }
+    await answerTurn(context, 'msg-full', 'Here it is.').catch(() => undefined)
+    // Still running to the chat, which reads it again: a completed turn is not asked again.
+    expect(context.store.leadTurn('msg-full')!.status.state).toBe('running')
+    await answerTurn(context, 'msg-full', 'Here it is.')
+    const done = context.store.leadTurn('msg-full')!.status
+    expect(done).toMatchObject({ state: 'completed', publishedMessageId: expect.any(String) })
+    expect(await messagesOf(context, channel.id)).toHaveLength(2)
+
+    // A read answered before the turn finished lands after it.
+    const late = {
+      operation: 'pi-durable.lead.status',
+      plaintext: Buffer.from(
+        JSON.stringify({ status: 200, body: { data: { status: { state: 'running' } } } })
+      ).toString('base64url'),
+      result: { targetDeviceId: 'dev' },
+    }
+    await context.call('POST', '/lead-turns/msg-full/relay/status', { answers: [late] })
+    expect(context.store.leadTurn('msg-full')!.status).toEqual(done)
   })
 
   test('cancelling a waiting turn withdraws it, and the members read as the owner alone', async () => {

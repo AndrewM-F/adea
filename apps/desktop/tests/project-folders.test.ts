@@ -74,6 +74,7 @@ function compose(
   dataDir: string,
   options: {
     roots?: Root[]
+    rootsIncomplete?: boolean
     remotes?: Record<string, { name: string; url: string }[]>
     bookmarks?: Record<string, string>
     releaseLocalRepo?: Parameters<typeof registerProjectFoldersRuntime>[0]['releaseLocalRepo']
@@ -99,6 +100,7 @@ function compose(
     },
     machineRoots: {
       roots: () => roots as never,
+      incomplete: () => options.rootsIncomplete ?? false,
       gitRemotes: async (rootId) => {
         const found = options.remotes?.[rootId]
         if (!found) throw new Error('not a git repository')
@@ -284,6 +286,25 @@ describe('project folder operations', () => {
         (await run<DevRuntimePage<ProjectFolder>>('dev.project.folderList', { projectId })).items
       ).toHaveLength(1)
       expect(roots).toHaveLength(1)
+    })
+  )
+
+  test(
+    'folders on machines stay while the approved roots cannot be read',
+    withDataDir(async (dataDir) => {
+      const root: Root = { id: 'root-1', machine: 'omarchy', path: '/home/me/adea' }
+      const first = compose(dataDir, { roots: [root] })
+      first.projects.upsertProject(imported)
+      await first.run('dev.project.folderAdd', { projectId, machineRootId: 'root-1' })
+
+      const hosts = (from: ReturnType<typeof compose>) =>
+        from.folders.folders(projectId).map((folder) => folder.hostId)
+      expect(hosts(compose(dataDir, { roots: [], rootsIncomplete: true }))).toEqual([
+        'local',
+        'ssh:omarchy',
+      ])
+      // Read in full, a root that is gone takes its folder with it.
+      expect(hosts(compose(dataDir, { roots: [] }))).toEqual(['local'])
     })
   )
 

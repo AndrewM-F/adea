@@ -8,8 +8,8 @@
 // own X25519 key; never an unwrapped key), owner-only beside its sync queue. They open its own queue
 // and index when the relay cannot or will not serve them (offline, or revoked before it could
 // re-send its queue), and never seal a write.
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, renameSync } from 'node:fs'
+import { basename, join } from 'node:path'
 
 import { unwrapSyncContentKeys, type SyncContentKey } from '@adea-ai/api-client/device-sync'
 import {
@@ -50,8 +50,8 @@ export function piSyncWrapsPath(dataDir: string, controlPlaneWorkspaceId: string
   return join(dataDir, 'components', 'pi-sync', `${controlPlaneWorkspaceId}.wraps.json`)
 }
 
-function readWraps(path: string | undefined): unknown[] {
-  if (!path) return []
+/** The wraps kept so far, to open with; none when the file cannot be used. */
+export function readContentKeyWraps(path: string): unknown[] {
   try {
     const kept = JSON.parse(readFileSync(path, 'utf8')) as { wraps?: unknown }
     return Array.isArray(kept.wraps) ? kept.wraps : []
@@ -60,12 +60,40 @@ function readWraps(path: string | undefined): unknown[] {
   }
 }
 
-function keepWraps(path: string, wraps: readonly unknown[]) {
-  const stored = readWraps(path)
+/** The wraps already kept, to add to; undefined when they are there but cannot be read now. */
+function storedWraps(path: string): unknown[] | undefined {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return []
+    console.warn(`[pi-device] kept content key wraps cannot be read: ${code ?? 'error'}`)
+    return undefined
+  }
+  try {
+    const kept = JSON.parse(text) as { wraps?: unknown } | null
+    if (Array.isArray(kept?.wraps)) return kept.wraps
+  } catch {
+    // Damaged: set aside below.
+  }
+  const aside = `${path}.corrupt-${Date.now()}`
+  renameSync(path, aside)
+  console.warn(`[pi-device] kept content key wraps are damaged; moved to ${basename(aside)}`)
+  return []
+}
+
+/**
+ * Adds wraps to the file, never dropping one: the relay serves only the newest versions, so this
+ * may be the only copy of an older one, which still opens the writes made under it. A file that
+ * cannot be read is left as it is, and a damaged one is set aside.
+ */
+export function keepContentKeyWraps(path: string, wraps: readonly unknown[]) {
+  const stored = storedWraps(path)
+  if (!stored) return
   const known = new Set(stored.map((wrap) => JSON.stringify(wrap)))
   const fresh = wraps.filter((wrap) => !known.has(JSON.stringify(wrap)))
   if (fresh.length === 0) return
-  // Every version this device was ever given stays: an old one still opens its own older writes.
   writeFileDurably(path, JSON.stringify({ wraps: [...stored, ...fresh] }))
 }
 
@@ -135,7 +163,8 @@ export function keptSyncContentKeys(
   const path = input.wrapsPath
   if (!path) return
   const derived = new Map<number, SyncContentKey>()
-  return async () => withDerived(input, (await unwrapAll(input, readWraps(path))).keys, derived)
+  return async () =>
+    withDerived(input, (await unwrapAll(input, readContentKeyWraps(path))).keys, derived)
 }
 
 async function fetchWraps(input: SyncContentKeysInput): Promise<readonly unknown[]> {
@@ -145,7 +174,9 @@ async function fetchWraps(input: SyncContentKeysInput): Promise<readonly unknown
   )
   if (!response.ok) throw new Error('SYNC_CONTENT_KEYS_UNAVAILABLE')
   const answer = (await response.json().catch(() => null)) as { wraps?: unknown } | null
-  return Array.isArray(answer?.wraps) ? answer.wraps : []
+  // A cut-off or foreign answer says nothing about which versions exist.
+  if (!Array.isArray(answer?.wraps)) throw new Error('SYNC_CONTENT_KEYS_UNAVAILABLE')
+  return answer.wraps
 }
 
 export function syncContentKeys(
@@ -154,7 +185,7 @@ export function syncContentKeys(
   const derived = new Map<number, SyncContentKey>()
   return async () => {
     const { keys, verified } = await unwrapAll(input, input.served ?? (await fetchWraps(input)))
-    if (input.wrapsPath) keepWraps(input.wrapsPath, verified)
+    if (input.wrapsPath) keepContentKeyWraps(input.wrapsPath, verified)
     return withDerived(input, keys, derived)
   }
 }

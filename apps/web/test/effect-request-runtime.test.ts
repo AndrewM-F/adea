@@ -162,6 +162,16 @@ describe('runRequest', () => {
     expect(response).toBe(answered)
   })
 
+  test('a temporary database failure answers 503 with Retry-After instead of a server error', async () => {
+    const lost = new Error('Failed query', {
+      cause: Object.assign(new Error('terminating connection'), { code: '57P01' }),
+    })
+    const response = await runWriteRequest(Effect.die(lost), { request: makeRequest(), mapping })
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).toBe('1')
+    expect(await response.json()).toMatchObject({ code: 'temporarily_unavailable' })
+  })
+
   test('inside a retained scope, resources outlive the handler until the stream releases', async () => {
     const { events, resource } = counter()
     const scope = openRequestScope()

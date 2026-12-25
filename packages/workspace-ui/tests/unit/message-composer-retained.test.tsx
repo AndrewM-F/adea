@@ -215,3 +215,67 @@ test('a draft rewritten from outside stays in the field when another of its prop
   flush()
   expect(field.value).toBe('Plan the launch for Friday')
 })
+
+/** One conversation's composer, opened afresh with the draft the workspace kept. */
+function openComposer(outcomes: ('lost' | 'ok')[], sent: ComposerSubmission[], text: string) {
+  dispose?.()
+  document.body.innerHTML = ''
+  const root = document.createElement('div')
+  document.body.append(root)
+  const [draft, setDraft] = createSignal(text)
+  dispose = render(
+    () => (
+      <MessageComposer
+        agents={[]}
+        artifacts={artifacts}
+        channelId="channel-lost"
+        draft={draft()}
+        onDraftChange={setDraft}
+        onSubmit={async (submission) => {
+          sent.push(submission)
+          if (outcomes.shift() === 'lost') throw new Error('response lost')
+        }}
+      />
+    ),
+    root
+  )
+  return { root, draft, setDraft }
+}
+
+test('a send whose answer was lost keeps its key after its composer closed', async () => {
+  const sent: ComposerSubmission[] = []
+  const outcomes: ('lost' | 'ok')[] = ['lost', 'ok']
+  const first = openComposer(outcomes, sent, 'Ship it')
+  await promisesSettled()
+  send(first.root)
+  await until(() => sent.length === 1, 'the first send')
+  await promisesSettled()
+
+  // The server may have taken it. Another view, or a new launch, must repeat it, not send a second.
+  const again = openComposer(outcomes, sent, 'Ship it')
+  await promisesSettled()
+  send(again.root)
+  await until(() => sent.length === 2, 'the retry')
+  await until(() => again.draft() === '', 'the retry to be taken')
+  expect(sent[1]!.idempotencyKey).toBe(sent[0]!.idempotencyKey)
+})
+
+test('the same words typed again after the field was emptied are a new message', async () => {
+  const sent: ComposerSubmission[] = []
+  const view = openComposer(['lost', 'ok'], sent, 'Yes')
+  await promisesSettled()
+  send(view.root)
+  await until(() => sent.length === 1, 'the first send')
+  await promisesSettled()
+
+  // Dropped as if it never went out: under the old key the server would drop the new one as well.
+  const field = view.root.querySelector('textarea')!
+  for (const text of ['', 'Yes']) {
+    field.value = text
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    flush()
+  }
+  send(view.root)
+  await until(() => sent.length === 2, 'the second send')
+  expect(sent[1]!.idempotencyKey).not.toBe(sent[0]!.idempotencyKey)
+})

@@ -189,7 +189,7 @@ describe('moving a worktree to the trash', () => {
     fs.mkdirSync(worktreePath, { recursive: true })
     fs.writeFileSync(join(worktreePath, 'work.txt'), 'work\n')
     const identity = identityOfPath(worktreePath)
-    const spy = spyOn(fs, 'writeFileSync').mockImplementation(() => {
+    const spy = spyOn(fs, 'fsyncSync').mockImplementation(() => {
       throw Object.assign(new Error('no space'), { code: 'ENOSPC' })
     })
     undo.push(() => spy.mockRestore())

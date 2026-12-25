@@ -13,12 +13,14 @@ import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import {
   formatHomeClock,
   homeReminderAt,
   homeReminderDue,
   homeReminderDueLabel,
   homeReminderTime,
+  readHomeRecord,
   HOME_REMINDER_TIMES,
   type HomeClock,
 } from '@adea-ai/workspace-ui/home-settings'
@@ -61,28 +63,22 @@ const drafts = new Map<string, Readonly<{ text: string; due?: string; dayPicked:
 
 const storage = () => (typeof window === 'undefined' ? undefined : window.localStorage)
 
-function readReminders(key: string): Reminder[] {
+const isReminder = (r: Partial<Reminder> | null): r is Reminder =>
+  typeof r?.id === 'string' &&
+  typeof r.text === 'string' &&
+  typeof r.done === 'boolean' &&
+  (r.due === undefined || typeof r.due === 'string')
+
+/** Every saved row, also the ones this version cannot show. */
+const savedRows = (key: string): readonly Partial<Reminder>[] =>
+  readHomeRecord(storage, key, (raw) => (Array.isArray(raw) ? raw : undefined)) ?? []
+
+/** The rows to show: none while they cannot be read. */
+function readRows(key: string): readonly Partial<Reminder>[] {
   try {
-    const raw = JSON.parse(storage()?.getItem(key) ?? '[]') as unknown
-    return Array.isArray(raw)
-      ? raw.filter(
-          (r): r is Reminder =>
-            typeof r?.id === 'string' &&
-            typeof r?.text === 'string' &&
-            typeof r?.done === 'boolean' &&
-            (r.due === undefined || typeof r.due === 'string')
-        )
-      : []
+    return savedRows(key)
   } catch {
     return []
-  }
-}
-
-function save(key: string, value: string) {
-  try {
-    storage()?.setItem(key, value)
-  } catch {
-    // Storage can be full or blocked; the value lasts for this session.
   }
 }
 
@@ -365,25 +361,40 @@ export function RemindersWidget() {
   const home = useHome()
   const frame = useWidgetFrame()
   const now = useNow()
+  const savedKey = () => remindersKey(home.storageScope)
   // A workspace switch reads that workspace's reminders; edits save to the current one.
-  const [reminders, setReminders] = createSignal<Reminder[]>(() =>
-    readReminders(remindersKey(home.storageScope))
-  )
-  createEffect(
-    () => ({ key: remindersKey(home.storageScope), value: JSON.stringify(reminders()) }),
-    ({ key, value }) => {
-      // What another window saved is not saved back: it may have saved again by now.
-      if (storage()?.getItem(key) !== value) save(key, value)
+  const [rows, setRows] = createSignal(() => readRows(savedKey()))
+  const reminders = createMemo(() => rows().filter(isReminder))
+  /** The key whose last save was refused: its rows are only here until one lands. */
+  let unsaved: string | undefined
+  /** Changes the rows as saved now, so another window's reminders stay. */
+  const edit = (change: (rows: readonly Partial<Reminder>[]) => readonly Partial<Reminder>[]) => {
+    const at = savedKey()
+    let before = rows()
+    let next: typeof before | undefined
+    try {
+      // Throws while a list that cannot be read has no copy yet: it is not saved over.
+      const saved = savedRows(at)
+      if (unsaved !== at) before = saved
+      next = change(before)
+      setRows(next)
+      storage()?.setItem(at, JSON.stringify(next))
+      unsaved = undefined
+    } catch {
+      if (!next) setRows(change(before))
+      unsaved = at
+      notifyError('Reminders not saved', {
+        key: 'home-reminders',
+        description: 'They stay until you close ADEA.',
+      })
     }
-  )
-  // The list is saved whole, so a reminder added or ticked in another window is read here first.
-  const follow = (event: StorageEvent) => {
-    const key = remindersKey(home.storageScope)
-    if (event.key === key || event.key === null) setReminders(readReminders(key))
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === savedKey() && unsaved !== savedKey()) setRows(readRows(savedKey()))
   }
   onSettled(() => {
-    window.addEventListener('storage', follow)
-    return () => window.removeEventListener('storage', follow)
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   })
   const [draft, setDraft] = createSignal<string>(
     () => drafts.get(remindersKey(home.storageScope))?.text ?? ''
@@ -417,7 +428,7 @@ export function RemindersWidget() {
     draftDue() ? `Due ${homeReminderDueLabel(draftDue()!, now(), clock())?.label ?? ''}` : 'Due'
   let reminderInput: HTMLInputElement | undefined
   const tick = (id: string, done: boolean) =>
-    setReminders((list) => list.map((r) => (r.id === id ? { ...r, done } : r)))
+    edit((list) => list.map((r) => (r.id === id ? { ...r, done } : r)))
   const [showingAll, setShowingAll] = createSignal(false)
   const remove = (id: string, event: MouseEvent) => {
     const pressed = event.currentTarget as HTMLElement
@@ -428,7 +439,7 @@ export function RemindersWidget() {
       )
     const at = buttons().indexOf(pressed)
     if (reminders().length <= 1) setShowingAll(false)
-    setReminders((all) => all.filter((r) => r.id !== id))
+    edit((all) => all.filter((r) => r.id !== id))
     // Pressed with the keyboard (detail 0), focus was on the row that went: the one that took its
     // place gets it, else the field.
     if (event.detail !== 0) return
@@ -441,7 +452,7 @@ export function RemindersWidget() {
     const text = draft().trim()
     if (!text) return
     const due = draftDue()
-    setReminders((list) => [
+    edit((list) => [
       ...list,
       { id: crypto.randomUUID(), text, done: false, ...(due ? { due } : {}) },
     ])

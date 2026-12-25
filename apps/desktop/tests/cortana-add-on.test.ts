@@ -744,6 +744,37 @@ describe('installing, running and removing the add-on', () => {
     })
     expect(existsSync(join(dataDir, 'addons'))).toBe(false)
   })
+
+  test('an export a damaged add-on cannot make stops the removal, memories kept', async () => {
+    for (const damaged of ['install.json', join('bin', 'cortana')]) {
+      const release = fakeRelease()
+      const dataDir = tempRoot()
+      const { host: cortana } = host(dataDir, release.key, { runExport: async () => '{}' })
+      cortana.install({ ...release, approvedPermissions: ALL_PERMISSIONS })
+      const root = join(dataDir, 'addons', 'cortana')
+      writeFileSync(join(root, 'store', 'memory.db'), 'memories')
+      writeFileSync(join(root, damaged), '')
+      expect(
+        await cortana.uninstall({ offerMemoryExport: async () => join(tempRoot(), 'out.json') })
+      ).toEqual({ ok: false, code: 'export_failed' })
+      expect(readFileSync(join(root, 'store', 'memory.db'), 'utf8')).toBe('memories')
+      expect((await cortana.uninstall()).ok).toBe(true)
+    }
+  })
+
+  test('mappings that cannot be read are kept beside the ones that replace them', async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, release.key)
+    cortana.install({ ...release, approvedPermissions: ALL_PERMISSIONS })
+    const state = join(dataDir, 'addons', 'cortana', 'state')
+    writeFileSync(join(state, 'lane.json'), '{"bindings":[{"mapping"')
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    const [kept] = readdirSync(state).filter((name) => name.startsWith('lane.json.corrupt-'))
+    expect(readFileSync(join(state, kept!), 'utf8')).toBe('{"bindings":[{"mapping"')
+    expect(cortana.mappedLanes()).toEqual([LANE])
+    await cortana.deactivate()
+  })
 })
 
 describe('updating the add-on in place', () => {

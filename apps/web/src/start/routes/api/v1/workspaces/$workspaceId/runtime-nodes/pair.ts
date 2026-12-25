@@ -12,6 +12,7 @@ import { Effect } from 'effect'
 
 import { runtimeNodeServiceIssuer } from '../../../../../../../server/runtime-node-service-issuer'
 import { provideRequestDatabase } from '../../../../../../../server/database'
+import { absentUnlessTemporary } from '../../../../../../../server/database-failure'
 import { RequestDatabase } from '../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../server/effect/boundary'
 import { admitMachineRoute } from '../../../../../../../server/group-member-machine-route'
@@ -106,7 +107,7 @@ function post(request: Request, workspaceId: string) {
           findRuntimeNodeChallenge(database, {
             challengeId: parsed.challengeId,
             workspaceId,
-          }).catch(() => null)
+          }).catch(absentUnlessTemporary)
         )
         if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 

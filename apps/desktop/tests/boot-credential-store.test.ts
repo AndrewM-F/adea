@@ -19,6 +19,7 @@ import {
   resolveBootCredentialStore,
   UNAVAILABLE_CREDENTIAL_STORE_REASON,
 } from '../shell/src/bun/boot-credential-store'
+import { localDataProblem } from '../shell/src/dev-runtime/channel/identity-commands'
 import type { BunSecretsApi, VaultKeyStore } from '../shell/src/dev-runtime/vault'
 
 /** A legacy store that retains what it is given. */
@@ -266,4 +267,12 @@ describe('an integrity fault is not the store being unable to answer', () => {
     expect((thrown as DevAuthorityError).message).toBe('vault key has an unexpected size')
     expect(isUnavailableCredentialStoreError(thrown)).toBe(false)
   })
+})
+
+test('a store the disk has no room to open does not stop the app from starting', () => {
+  const problem = (code: 'unavailable' | 'identity_mismatch' | 'auth_required') =>
+    localDataProblem(new DevAuthorityError(code, 'retained unread'))
+  expect(problem('unavailable')).toBe('corrupt_state')
+  expect(problem('identity_mismatch')).toBeUndefined()
+  expect(problem('auth_required')).toBeUndefined()
 })

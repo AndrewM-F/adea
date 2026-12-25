@@ -20,7 +20,14 @@ export type DesktopPreferencesRequest = (
   args?: Readonly<{ revision: string; preferences: WorkspacePreferences }>
 ) => Promise<unknown>
 
-type Snapshot = { revision: string; preferences: WorkspacePreferences }
+type Snapshot = {
+  revision: string
+  preferences: WorkspacePreferences
+  /** Settings a newer Adea saved: this one cannot use them, and writes them back untouched. */
+  unknown: Record<string, unknown>
+}
+/** Known settings that are absent until chosen. */
+const OPTIONAL_PREFERENCES = ['desktopClientOnly', 'roamRuntime']
 type Cancellation = { cancelled: boolean; dispatched: boolean; signal: Promise<void> }
 const cancelled = Symbol('cancelled preference operation')
 
@@ -105,10 +112,13 @@ function snapshot(value: unknown): Snapshot {
   const record = value as Record<string, unknown>
   if (typeof record.revision !== 'string' || !record.revision)
     throw new Error('Invalid desktop preferences revision')
-  return {
-    revision: record.revision,
-    preferences: normalizeWorkspacePreferences(record.preferences),
-  }
+  const preferences = normalizeWorkspacePreferences(record.preferences)
+  const unknown = Object.fromEntries(
+    Object.entries(record.preferences ?? {}).filter(
+      ([key]) => !Object.hasOwn(preferences, key) && !OPTIONAL_PREFERENCES.includes(key)
+    )
+  )
+  return { revision: record.revision, preferences, unknown }
 }
 
 /** Serialize preference intents and fence a write whose result becomes uncertain. */
@@ -225,7 +235,7 @@ export function createFencedDesktopSettingsProvider(
             cancellation.dispatched = true
             return request('desktop_preferences_compare_save', {
               revision: current.revision,
-              preferences: next,
+              preferences: { ...current.unknown, ...next },
             })
           }),
           cancellation

@@ -17,6 +17,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1129,4 +1130,45 @@ test('a superseded renderer in another window cannot clear the winning shell sel
   expect(await pending).toMatchObject({ ok: false, code: 'identity_mismatch' })
   expect(localFallbacks).toBe(0)
   expect(identity.currentScope().workspaceId).toBe(WORKSPACE_B)
+})
+
+describe('the device-local identity survives damage to its file', () => {
+  const open = (dataDir: string) =>
+    createDesktopIdentityAuthority({
+      dataDir,
+      verifier: scriptedCloud({}).verifier,
+      readSession: () => undefined,
+    }).currentScope()
+  const file = (dataDir: string, name = 'local.json') =>
+    join(dataDir, 'dev-runtime', 'identity', name)
+  function identityFolder() {
+    const dataDir = tempDir()
+    return { dataDir, scope: open(dataDir) }
+  }
+
+  for (const [damage, apply] of [
+    ['empty', (path: string) => writeFileSync(path, '')],
+    ['cut in half', (path: string) => writeFileSync(path, readFileSync(path, 'utf8').slice(0, 90))],
+    ['gone', (path: string) => rmSync(path)],
+  ] as const)
+    test(`${damage}: the same identity comes back from its copy`, () => {
+      const { dataDir, scope } = identityFolder()
+      apply(file(dataDir))
+      expect(open(dataDir)).toEqual(scope)
+      // The first file is whole again, so losing the copy next costs nothing either.
+      rmSync(file(dataDir, 'local-copy.json'))
+      expect(open(dataDir)).toEqual(scope)
+      expect(existsSync(file(dataDir, 'local-copy.json'))).toBe(true)
+    })
+
+  test('an identity without a copy gets one, and a damaged one is never replaced by a new one', () => {
+    const { dataDir, scope } = identityFolder()
+    rmSync(file(dataDir, 'local-copy.json'))
+    expect(open(dataDir)).toEqual(scope)
+    expect(existsSync(file(dataDir, 'local-copy.json'))).toBe(true)
+
+    rmSync(file(dataDir, 'local-copy.json'))
+    writeFileSync(file(dataDir), 'garbage')
+    expect(() => open(dataDir)).toThrow('retained unread')
+  })
 })

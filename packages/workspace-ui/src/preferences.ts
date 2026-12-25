@@ -7,6 +7,7 @@ import {
   isSandboxSource,
 } from '@adea-ai/types/sandbox-preferences'
 
+import { keepDamagedCopy } from './damaged-copy'
 import {
   defaultWorkspacePreferences,
   type WorkspacePreferences,
@@ -96,18 +97,35 @@ export function createBrowserSettingsProvider(
 ): WorkspaceSettingsProvider {
   const key = 'adea:workspace-preferences:v1'
   const resolveStorage = () => storage ?? window.localStorage
+  /** What is saved; text that does not read counts as nothing saved. */
+  const parsed = (): unknown => {
+    const raw = resolveStorage().getItem(key)
+    try {
+      return JSON.parse(raw ?? 'null')
+    } catch {
+      return undefined
+    }
+  }
+  const write = (preferences: unknown, saved: unknown) => {
+    // Settings that do not read are kept aside: this save replaces every one of them.
+    if (saved !== null && typeof saved !== 'object') keepDamagedCopy(resolveStorage(), key)
+    const normalized = normalizeWorkspacePreferences(preferences)
+    resolveStorage().setItem(key, JSON.stringify(normalized))
+    return normalized
+  }
   return Object.freeze({
     async load() {
       try {
-        return normalizeWorkspacePreferences(JSON.parse(resolveStorage().getItem(key) ?? 'null'))
+        return normalizeWorkspacePreferences(parsed())
       } catch {
         return defaultWorkspacePreferences
       }
     },
-    async save(preferences) {
-      const normalized = normalizeWorkspacePreferences(preferences)
-      resolveStorage().setItem(key, JSON.stringify(normalized))
-      return normalized
+    save: async (preferences) => write(preferences, parsed()),
+    // On top of what is saved now, so a choice made in another window since stays.
+    async update(patch) {
+      const saved = parsed()
+      return write({ ...normalizeWorkspacePreferences(saved), ...patch }, saved)
     },
   })
 }

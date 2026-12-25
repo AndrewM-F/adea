@@ -220,6 +220,8 @@ const agentPort = new Proxy({} as AgentTasksPort, {
         workspaceId === scope.workspaceId
       )
         return { leadTurns: [] }
+      if (name === 'getFollowedLeadTurns' && workspaceId === scope.workspaceId)
+        return { leadTurns: [], latest: [] }
       if (
         name === 'getChannelLeadTurns' &&
         workspaceId === scope.workspaceId &&

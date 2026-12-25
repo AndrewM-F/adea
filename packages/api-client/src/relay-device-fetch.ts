@@ -97,6 +97,9 @@ function relayCode(answered: unknown): string {
 /** The relay's code for a call sealed under a keyring that is no longer the newest; it was not sent. */
 const RELAY_KEYRING_STALE = 'RELAY_KEYRING_STALE'
 
+/** The machine's code for an envelope it already took once (HTTP 409). */
+const RELAY_ENVELOPE_REPLAYED = 'RELAY_ENVELOPE_REPLAYED'
+
 /** The relay's code for a call refused by its rate limit (HTTP 429). */
 const RELAY_RATE_LIMITED_CODE = 'RATE_LIMITED'
 /** The longest a relay call waits on its own for a rate limit before it returns the refusal. */
@@ -255,7 +258,8 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     sealed: Awaited<ReturnType<typeof sealRequest>>,
     keyringRevision?: number,
     attempt = 0,
-    onStale?: () => Promise<RelayDeviceAnswer>
+    onStale?: () => Promise<RelayDeviceAnswer>,
+    reseal?: (attempt: number) => Promise<RelayDeviceAnswer>
   ): Promise<RelayDeviceAnswer> => {
     const resend = () => send(sealed, keyringRevision)
     let answer: Response
@@ -272,6 +276,9 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     if (answer.status !== 200) {
       const code = relayCode(answered)
       if (onStale && code === RELAY_KEYRING_STALE) return onStale()
+      // A machine that answers as busy remembers the envelope it did not run, and refuses the copy
+      // sent after the wait as a repeat. Only busy answers came before, so nothing ran.
+      if (reseal && attempt > 0 && code === RELAY_ENVELOPE_REPLAYED) return reseal(attempt)
       if (options.singleAttempt)
         throw new RelayDeviceError(
           code,
@@ -287,7 +294,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
         const waitMs = relayRateLimitWaitMs(answer.headers, answered, attempt)
         if (attempt < RELAY_RATE_LIMIT_RETRIES && waitMs <= RELAY_RATE_LIMIT_MAX_WAIT_MS) {
           await sleep(waitMs)
-          return send(sealed, keyringRevision, attempt + 1)
+          return send(sealed, keyringRevision, attempt + 1, undefined, reseal)
         }
         // Timers clamp overflowing delays to a few milliseconds. For those waits the caller
         // must handle the refusal rather than accidentally retrying before the limit.
@@ -309,13 +316,20 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     }
   }
   const once = async (request: DeviceRequest): Promise<RelayDeviceAnswer> => {
-    const fresh = async () => send(await sealRequest(options, request, options.lifetimeMs))
+    const fresh = async (attempt = 0): Promise<RelayDeviceAnswer> =>
+      send(
+        await sealRequest(options, request, options.lifetimeMs),
+        undefined,
+        attempt,
+        undefined,
+        fresh
+      )
     const kept = await options.keptKeyring?.()
     if (!kept) return fresh()
     // Another window may have seen a newer keyring since: then this one no longer seals.
     const underKept = { ...options, keyring: () => kept }
     const sealed = await sealRequest(underKept, request, options.lifetimeMs).catch(() => null)
-    return sealed ? send(sealed, kept.revision, 0, fresh) : fresh()
+    return sealed ? send(sealed, kept.revision, 0, fresh, fresh) : fresh()
   }
   return (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
     once(request).catch((error: unknown) => askAgain(error, sleep))

@@ -11,7 +11,8 @@
 // answers without `delta`, keep the whole-store exchange. The first
 // system-webview build passes it to the window as a main-frame preload, which fills the keys the
 // new store does not have yet, once. The snapshot never travels over the loopback server, so no
-// other local process can read it there, and it is removed a week after it was first applied.
+// other local process can read it there, and it is removed a week after it was first applied, once
+// at least two starts have handed it to a window (the first may have ended before its page loaded).
 // IndexedDB (relay sessions, queued relay commands) is not carried: its keys are non-extractable,
 // and the relay pairs again.
 import { randomUUID } from 'node:crypto'
@@ -22,8 +23,14 @@ import { writeFileAtomicSync } from './atomic-file'
 import type { DesktopRenderer } from '@adea-ai/app-framework/renderer-profile'
 
 export const RENDERER_STORAGE_SNAPSHOT_FILE = 'renderer-local-storage.json'
-/** Set in the new store once the snapshot has been applied there. */
+/**
+ * Set in the new store once the snapshot has been applied there: `1`, or the names of the keys the
+ * store had no room for.
+ */
 export const RENDERER_STORAGE_CARRIED_KEY = 'adea.renderer-storage-carried-over'
+
+/** Whose account keys the store holds (packages/workspace-ui/src/account-storage.ts). */
+const ACCOUNT_STORAGE_OWNER_KEY = 'adea:account-storage-owner:v1'
 
 const MAX_ENTRIES = 2000
 /** Characters across keys and values: Chromium's per-origin `localStorage` quota. */
@@ -37,6 +44,8 @@ type Snapshot = Readonly<{
   origin: string
   entries: Readonly<Record<string, string>>
   appliedAt?: number
+  /** A later start handed it to a window again. */
+  offeredAgain?: true
   /** Names this content for the renderer's next delta; absent in files older shells wrote. */
   revision?: string
 }>
@@ -163,7 +172,7 @@ function scriptJson(value: unknown): string {
 /**
  * The window preload that applies a saved snapshot, or null when there is none to apply. Only a
  * system-webview window applies one; the first time it does, the snapshot is marked, and a week
- * later it is removed. It never throws. The script fills only keys the store lacks, only on the snapshot's origin
+ * later it is removed, unless only one start has offered it. It never throws. The script fills only keys the store lacks, only on the snapshot's origin
  * and top frame, and only until the carried marker is set.
  */
 export function rendererStorageCarryOverPreload(
@@ -175,12 +184,18 @@ export function rendererStorageCarryOverPreload(
   if (!snapshot) return null
   const now = input.now ?? Date.now()
   try {
-    if (snapshot.appliedAt !== undefined && now - snapshot.appliedAt > KEEP_AFTER_APPLY_MS) {
+    if (
+      snapshot.appliedAt !== undefined &&
+      snapshot.offeredAgain &&
+      now - snapshot.appliedAt > KEEP_AFTER_APPLY_MS
+    ) {
       rmSync(path, { force: true })
       return null
     }
     if (snapshot.appliedAt === undefined)
       writeFileAtomicSync(path, JSON.stringify({ ...snapshot, appliedAt: now }))
+    else if (!snapshot.offeredAgain)
+      writeFileAtomicSync(path, JSON.stringify({ ...snapshot, offeredAgain: true }))
   } catch {
     // The window still opens; the snapshot is applied again, and only once, on the next launch.
   }
@@ -188,10 +203,18 @@ export function rendererStorageCarryOverPreload(
     '(function(){try{' +
     `if(window.top!==window||location.origin!==${scriptJson(snapshot.origin)})return;` +
     `var s=window.localStorage,m=${scriptJson(RENDERER_STORAGE_CARRIED_KEY)};` +
-    'if(s.getItem(m)!==null)return;' +
-    `var e=${scriptJson(snapshot.entries)};` +
-    'for(var k in e)if(Object.prototype.hasOwnProperty.call(e,k)&&s.getItem(k)===null)s.setItem(k,e[k]);' +
-    "s.setItem(m,'1')}catch(_){}})()"
+    `var e=${scriptJson(snapshot.entries)},o=${scriptJson(ACCOUNT_STORAGE_OWNER_KEY)};` +
+    // Each key is carried at most once: signing out deletes the account's keys, and they must not
+    // come back for whoever signs in next. The marker names the keys still to carry.
+    'var v=s.getItem(m),t;' +
+    'if(v===null){t=Object.keys(e).filter(function(k){return s.getItem(k)===null});' +
+    's.setItem(m,JSON.stringify(t))}else{t=JSON.parse(v);if(!Array.isArray(t))return;' +
+    "if(s.getItem(o)!==(e[o]===undefined?null:e[o])){s.setItem(m,'1');return}}" +
+    // A value the new store refuses (its quota is smaller) must not hold back the others: it is
+    // tried again on later launches, while the store is still the same account's.
+    't=t.filter(function(k){if(typeof e[k]!=="string"||s.getItem(k)!==null)return false;' +
+    'try{s.setItem(k,e[k]);return false}catch(_){return true}});' +
+    "s.setItem(m,t.length?JSON.stringify(t):'1')}catch(_){}})()"
   )
 }
 

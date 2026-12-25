@@ -57,11 +57,15 @@ export type DevRuntimeStatus =
 
 export type LocalDataProblem = 'corrupt_state' | 'unsupported_version'
 
-/** Why the host could not read its own data, or undefined when that is not what failed. */
+/**
+ * Why the host could not read its own data, or undefined when that is not what failed. A store that
+ * cannot be opened just now (`unavailable`: a full disk) is kept unread the same way.
+ */
 export function localDataProblem(error: unknown): LocalDataProblem | undefined {
-  return error instanceof DevAuthorityError &&
-    (error.code === 'corrupt_state' || error.code === 'unsupported_version')
-    ? error.code
+  if (!(error instanceof DevAuthorityError)) return undefined
+  if (error.code === 'unsupported_version') return error.code
+  return error.code === 'corrupt_state' || error.code === 'unavailable'
+    ? 'corrupt_state'
     : undefined
 }
 

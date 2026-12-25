@@ -71,13 +71,17 @@ export function retainRecentWorkspaceCache(
  * observer moves on. The default (five minutes) kept every mark-read and send,
  * with the full response it carried, for five minutes of a busy conversation.
  * A pending or paused mutation is never collected, whatever its `gcTime`.
+ *
+ * A save runs whatever the browser says about the network. Query's default holds one made while the
+ * browser reports "offline" until it reports "online": the save neither fails nor finishes, nobody
+ * is told, and closing the window loses it. Sent at once, it fails where the person can see it.
  */
 export const WORKSPACE_QUERY_CLIENT_DEFAULTS = {
   queries: {
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   },
-  mutations: { gcTime: 0 },
+  mutations: { gcTime: 0, networkMode: 'always' },
 } as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
 
 /**

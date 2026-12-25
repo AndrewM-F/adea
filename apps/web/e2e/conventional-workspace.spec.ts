@@ -1068,7 +1068,8 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
     .locator('form[data-slot="composer-input-box"] > [data-slot="composer-status"]')
     .first()
   await expect(composerStatus).toBeAttached()
-  await expect(composerStatus).toHaveText(/Sending message|^$/)
+  // It says how many can be mentioned while the list is open, and nothing is being sent.
+  await expect(composerStatus).toHaveText('1 Agent to mention, use the arrow keys')
   await mentionOption.click()
   expect(await composerForm.getAttribute('data-submit-event-count')).toBe('0')
   expect(submissions).toHaveLength(0)

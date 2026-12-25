@@ -16,12 +16,10 @@
 // still win that race. The local worktree service has no such window because it
 // holds file descriptors; over ssh there is nothing to hold.
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
 
-import { readStateFile } from '../state-file'
 import { sshFolderHostId, type FolderHostId } from '../../../../../packages/types/src/machine-host'
 import { parseGitRemoteConfig } from '../../../../../packages/types/src/project-folders'
+import { openStateFile } from '../state-file'
 import type { Machines } from './machines'
 
 type MachineRoot = Readonly<{
@@ -80,6 +78,11 @@ type RemoteGitStatus = Readonly<{
 
 export type MachineRoots = {
   roots(machine?: string): readonly MachineRoot[]
+  /**
+   * Some approved roots could not be read, so a root id that is not listed may still be one a
+   * person approved: nothing that belongs to it may be dropped.
+   */
+  incomplete(): boolean
   add(machine: string, path: string, label?: string): Promise<MachineRoot>
   remove(rootId: string): MachineRoot
   /** The canonical absolute path of `relative` under the root, proven on the machine. */
@@ -165,44 +168,58 @@ function checkedRelative(relative: string): string {
   return parts.join('/')
 }
 
+/** One stored entry as an approved root, or undefined when a field it needs is missing. */
+function storedRoot(entry: unknown): MachineRoot | undefined {
+  if (typeof entry !== 'object' || entry === null) return undefined
+  const root = entry as Omit<MachineRoot, 'runtimeSessionId' | 'hostId'>
+  for (const key of ['id', 'machine', 'path', 'label', 'addedAt'] as const)
+    if (typeof root[key] !== 'string') return undefined
+  if (root.id === '' || root.machine === '' || !root.path.startsWith('/')) return undefined
+  return {
+    ...root,
+    runtimeSessionId: locationSessionId(root.id),
+    hostId: sshFolderHostId(root.machine),
+  }
+}
+
 export function createMachineRoots(input: { machines: Machines; storePath: string }): MachineRoots {
   const { machines } = input
-  let roots: MachineRoot[] = []
-  if (existsSync(input.storePath)) {
-    try {
-      const parsed = readStateFile(input.storePath, {}) as {
-        schemaVersion?: number
-        roots?: Omit<MachineRoot, 'runtimeSessionId' | 'hostId'>[]
-      }
-      if (parsed.schemaVersion === 1 && Array.isArray(parsed.roots))
-        roots = parsed.roots.map((root) => ({
-          ...root,
-          runtimeSessionId: locationSessionId(root.id),
-          hostId: sshFolderHostId(root.machine),
-        }))
-    } catch {
-      roots = []
+  let roots: readonly MachineRoot[] = []
+  /** Entries this build cannot use: never offered as approved, and written back as they were. */
+  const unusable: unknown[] = []
+  const file = openStateFile(input.storePath, {
+    label: 'The list of approved folders on other machines',
+    versionKey: 'schemaVersion',
+    newest: 1,
+  })
+  if (file.value?.schemaVersion === 1 && Array.isArray(file.value.roots)) {
+    const usable: MachineRoot[] = []
+    for (const entry of file.value.roots as unknown[]) {
+      const root = storedRoot(entry)
+      if (root) usable.push(root)
+      else unusable.push(entry)
     }
-  }
+    roots = usable
+  } else if (file.value) file.markDamaged()
 
-  function persist(): void {
-    mkdirSync(dirname(input.storePath), { recursive: true, mode: 0o700 })
-    const temporary = `${input.storePath}.${process.pid}.tmp`
-    writeFileSync(
-      temporary,
+  /** Saves `next` and then uses it, so a change that could not be saved is not in effect. */
+  function save(next: readonly MachineRoot[]): void {
+    file.write(
       JSON.stringify(
         {
           schemaVersion: 1,
-          roots: roots.map(
-            ({ runtimeSessionId: _derived, hostId: _derivedHost, ...stored }) => stored
-          ),
+          roots: [
+            ...next.map(
+              ({ runtimeSessionId: _derived, hostId: _derivedHost, ...stored }) => stored
+            ),
+            ...unusable,
+          ],
         },
         null,
         2
-      ),
-      { mode: 0o600 }
+      )
     )
-    renameSync(temporary, input.storePath)
+    roots = next
   }
 
   function rootFor(rootId: string): MachineRoot {
@@ -250,6 +267,7 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
 
   const store: MachineRoots = {
     gitRemotes: (rootId) => gitRemotes(rootId),
+    incomplete: () => unusable.length > 0 || file.lostRecords(),
     roots: (machine) => roots.filter((root) => machine === undefined || root.machine === machine),
 
     async add(machine, path, label) {
@@ -274,15 +292,13 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
         label: label ?? proven.canonicalRoot.split('/').pop() ?? proven.canonicalRoot,
         addedAt: new Date().toISOString(),
       }
-      roots = [...roots, root]
-      persist()
+      save([...roots, root])
       return root
     },
 
     remove(rootId) {
       const root = rootFor(rootId)
-      roots = roots.filter((candidate) => candidate.id !== rootId)
-      persist()
+      save(roots.filter((candidate) => candidate.id !== rootId))
       return root
     },
 

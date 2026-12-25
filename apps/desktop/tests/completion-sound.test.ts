@@ -133,6 +133,35 @@ describe('completion sound player', () => {
       ])
     }))
 
+  // A file size limit makes the system take part of a write and refuse the rest, like a full disk.
+  test.skipIf(process.platform === 'win32')(
+    'a built-in clip a full disk cut off is not kept, and plays once there is room',
+    () =>
+      withDir(async (dir) => {
+        const child = Bun.spawnSync(
+          [
+            'sh',
+            '-c',
+            `trap '' XFSZ; ulimit -f 4; exec "$0" -e "$1"`,
+            process.execPath,
+            `import { createCompletionSoundPlayer } from ${JSON.stringify(join(import.meta.dir, '../shell/src/notifications/completion-sound.ts'))}
+             const player = createCompletionSoundPlayer({ dataDir: ${JSON.stringify(dir)}, platform: 'darwin', spawn: async () => true })
+             console.log(await player.play('chime'))`,
+          ],
+          { stderr: 'inherit' }
+        )
+        expect(child.stdout.toString()).toBe('false\n')
+        const player = createCompletionSoundPlayer({
+          dataDir: dir,
+          platform: 'darwin',
+          spawn: async () => true,
+        })
+        expect(await player.play('chime')).toBe(true)
+        const clip = readFileSync(join(dir, 'desktop-state', 'sounds', 'chime.wav'))
+        expect(clip.equals(synthesizeCompletionSound('chime'))).toBe(true)
+      })
+  )
+
   test('a custom clip is copied, named, played, and replaced by the next one', () =>
     withDir(async (dir) => {
       const source = join(dir, 'ding.mp3')

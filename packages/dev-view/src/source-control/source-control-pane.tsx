@@ -115,6 +115,7 @@ import {
   editNote,
   effectiveAnchor,
   liveReviewTargets,
+  changeReviewNotes,
   loadReviewNotes,
   numberHunkLines,
   rangeOfLines,
@@ -228,9 +229,6 @@ const GITBUTLER_WORKSPACE = 'gitbutler/workspace'
 /** The most changes one status read returns. */
 const STATUS_PAGE = 500
 
-/** Commit messages typed and not yet committed, by worktree: the pane goes away with every look at
- *  Files, Home or another session, and a message must not go with it. */
-const commitDrafts = new Map<string, string>()
 /** The side of a file's diff to show: the wanted one, unless its changes are all on the other
  *  (staged or unstaged in full since). */
 function sideWithChanges(
@@ -276,6 +274,11 @@ function hunkButtonKey(position: DiffPosition): string {
   return `${position.group}:${position.hunk}`
 }
 
+/**
+ * Commit messages not yet committed, by worktree: selecting another session, or closing the pane,
+ * leaves each one to come back to. They last until the page goes.
+ */
+const unsentMessages = new Map<string, string>()
 /** The commit keys as the Commit button's tooltip spells them; empty while they are off. */
 function commitShortcut(): string {
   followShortcuts()
@@ -296,6 +299,24 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // Relative times are read against the moment the page loaded, so they never tick mid-read.
   const [historyNow, setHistoryNow] = createSignal(Date.now())
   const [message, setMessage] = createSignal('')
+  const messageKey = (worktreeId: string) => {
+    const at = scope()
+    return JSON.stringify([at?.accountId, at?.workspaceId, at?.runtimeNodeId, worktreeId])
+  }
+  const typeMessage = (text: string) => {
+    setMessage(text)
+    const context = worktree()
+    if (!context) return
+    if (text) unsentMessages.set(messageKey(context.worktreeId), text)
+    else unsentMessages.delete(messageKey(context.worktreeId))
+  }
+  /** Lets go of a message that was committed; text typed since, here or elsewhere, stays. */
+  const messageCommitted = (worktreeId: string, text: string) => {
+    const key = messageKey(worktreeId)
+    if (unsentMessages.get(key)?.trim() === text) unsentMessages.delete(key)
+    if (worktree()?.worktreeId === worktreeId)
+      setMessage((current) => (current.trim() === text ? '' : current))
+  }
   const [notice, setNotice] = createSignal<string | undefined>()
   createNoticeToast(
     () => {
@@ -486,11 +507,19 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const sessionTitle = (id: string) =>
     props.reviewSessions?.find((session) => session.id === id)?.title
 
+  let notesUnsaved = false
   /** Every draft change is written through to storage straight away. */
-  function setNotes(next: readonly ReviewNote[]): void {
-    setNotesSignal(next)
+  function setNotes(change: (notes: readonly ReviewNote[]) => readonly ReviewNote[]): void {
     const key = notesKey()
-    if (key && !saveReviewNotes(browserStorage(), key, next))
+    if (!key) {
+      setNotesSignal(change)
+      return
+    }
+    const held = { shown: notes(), unsaved: notesUnsaved }
+    const next = changeReviewNotes(browserStorage(), key, held, new Date(), change)
+    setNotesSignal(next.shown)
+    notesUnsaved = next.unsaved
+    if (next.unsaved)
       setReviewNotice('Notes could not be saved on this device; they last until the pane closes.')
   }
   const reviewStates = createMemo(() => {
@@ -545,6 +574,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const activeScope = scope()
     const key = activeScope ? reviewNotesStorageKey(activeScope, context.worktreeId) : undefined
     setNotesKey(key)
+    notesUnsaved = false
     setNotesSignal(key ? loadReviewNotes(browserStorage(), key, new Date()) : [])
   }
 
@@ -638,17 +668,17 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       setReviewNotice('A note can cover at most 200 lines.')
       return
     }
-    const next = addNote(notes(), {
-      id: `note-${crypto.randomUUID()}`,
-      body,
-      anchor,
-      now: new Date(),
+    const input = { id: `note-${crypto.randomUUID()}`, body, anchor, now: new Date() }
+    let full = false
+    setNotes((current) => {
+      const next = addNote(current, input)
+      full = !next
+      return next ?? current
     })
-    if (!next) {
+    if (full) {
       setReviewNotice('A review holds at most 50 notes. Send or remove some first.')
       return
     }
-    setNotes(next)
     closeComposer()
     setReviewNotice(undefined)
     // The new note is not readable until the write settles, so the read is forced.
@@ -801,7 +831,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       if (outcome.kind !== 'failed') {
         // Only the acknowledged revisions clear; the draft may have moved on
         // (new notes, edits) or the pane may now show another worktree.
-        if (notesKey() === key) setNotes(acknowledgeNotes(notes(), composed.sent))
+        if (notesKey() === key) setNotes((current) => acknowledgeNotes(current, composed.sent))
         else
           saveReviewNotes(
             browserStorage(),
@@ -853,9 +883,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       // A re-resolved context whose generation moved is a re-fence: the old
       // cache dies with its generation before the refresh re-proves state.
       setStatusCache((current) => refenceStatusCache(current, context.generation))
+      const unsent = unsentMessages.get(messageKey(context.worktreeId))
+      if (unsent) setMessage((current) => current || unsent)
       // Drafts load once per worktree; a re-fence of the same one keeps them.
       if (!notesKey()?.endsWith(`:${encodeURIComponent(context.worktreeId)}`)) loadNotesFor(context)
-      setMessage((typed) => typed || (commitDrafts.get(context.worktreeId) ?? ''))
       await Promise.all([refreshStatus(), loadHistory()])
     },
   })
@@ -865,12 +896,6 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     liveReviewTargets(props.reviewSessions ?? [], worktree()?.worktreeId)
   )
   const reviewResolution = createMemo(() => resolveReviewTarget(reviewTargets(), chosenTarget()))
-
-  function typeMessage(text: string): void {
-    setMessage(text)
-    const id = worktree()?.worktreeId
-    if (id) commitDrafts.set(id, text)
-  }
 
   /** The action `busy` names, until it settles or the pane moves to another worktree. */
   let inFlight: { name: string } | undefined
@@ -1100,11 +1125,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           expectedHeadRef: current.headRef ?? '',
         })
       }
-      // Hooks can take a while: the pane may show another worktree by now, or hold the next message.
-      if (commitDrafts.get(context.worktreeId)?.trim() === trimmed)
-        commitDrafts.delete(context.worktreeId)
+      messageCommitted(context.worktreeId, trimmed)
+      // Hooks can take a while: the pane may show another worktree by now.
       if (!sameWorktree(context)) return
-      setMessage((typed) => (typed.trim() === trimmed ? '' : typed))
       setNotice(undefined)
       await Promise.all([refreshStatus(), loadHistory()])
     } catch (reply) {
@@ -1691,16 +1714,18 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                 sending={reviewSending()}
                 onChoose={(target) => setChosenTarget(target)}
                 onSend={() => void openReviewDialog()}
-                onEdit={(id, body) => setNotes(editNote(notes(), id, body, new Date()))}
-                onRemove={(id) => setNotes(removeNote(notes(), id))}
+                onEdit={(id, body) =>
+                  setNotes((current) => editNote(current, id, body, new Date()))
+                }
+                onRemove={(id) => setNotes((current) => removeNote(current, id))}
                 onOpen={(note) => {
                   const anchor = effectiveAnchor(note, reviewStates().get(note.id))
                   void showDiff(anchor.path, anchor.mode)
                 }}
                 onDetach={(note) =>
-                  setNotes(
+                  setNotes((current) =>
                     replaceAnchor(
-                      notes(),
+                      current,
                       note.id,
                       anchorFile({
                         mode: note.anchor.mode,
@@ -1847,8 +1872,10 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                         <ReviewNoteCard
                           note={note}
                           state={reviewStates().get(note.id)}
-                          onEdit={(body) => setNotes(editNote(notes(), note.id, body, new Date()))}
-                          onRemove={() => setNotes(removeNote(notes(), note.id))}
+                          onEdit={(body) =>
+                            setNotes((current) => editNote(current, note.id, body, new Date()))
+                          }
+                          onRemove={() => setNotes((current) => removeNote(current, note.id))}
                         />
                       )}
                     </For>
@@ -1949,9 +1976,13 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       onDraft={setNoteDraft}
                                       onCancel={closeComposer}
                                       onEdit={(id, body) =>
-                                        setNotes(editNote(notes(), id, body, new Date()))
+                                        setNotes((current) =>
+                                          editNote(current, id, body, new Date())
+                                        )
                                       }
-                                      onRemove={(id) => setNotes(removeNote(notes(), id))}
+                                      onRemove={(id) =>
+                                        setNotes((current) => removeNote(current, id))
+                                      }
                                       attribution={attribution().get(
                                         `${entry.index}:${lineIndex()}`
                                       )}

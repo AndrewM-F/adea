@@ -42,6 +42,7 @@
 // takes as the attempt handed back (it waits for a worker again without using up an attempt). The
 // claim is also written to the settings file while it runs, so when the app was killed before that
 // report went out, the next start hands it back the same way instead of leaving it to its lease.
+// A step that ended keeps its result there too, and a host that did not answer is told it again.
 // An agent outlives the app in its terminal, so handing a step back stops its agent first: the
 // next attempt would work in the same checkout beside it.
 //
@@ -72,6 +73,7 @@ import {
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
 import { HARNESS_FAMILY_ORDER } from '../../../../../packages/types/src/harness-catalog'
 import { writeFileDurably } from '../durable-file'
+import { isNewerFormat, readSaved, setAsideUnusable } from '../set-aside'
 import { runBuiltInStep } from './built-in-steps'
 import { readBriefSources, type BriefRead } from './morning-brief'
 import { isRecord, type PiDeviceLocalHost } from './local-credentials'
@@ -96,6 +98,8 @@ const RUN_CHECK_EVERY_MS = 5_000
 /** A stop refused because the session moved on meanwhile is tried again on what it is now. */
 const STOP_TRIES = 10
 const STOP_RETRY_MS = 1_000
+/** How long a result is still offered once its lease lapsed to a ready host that does not take it. */
+const LAPSED_RESULT_MS = 10 * 60_000
 const ENDED_STATES: ReadonlySet<unknown> = new Set([
   'completed',
   'failed',
@@ -340,25 +344,41 @@ function decodeSettings(value: unknown): Settings {
   return { v: 1, workspaces, ...(held ? { held } : {}) }
 }
 
-function readJsonFile(at: string): unknown {
+type SettingsFile = Readonly<{ value?: unknown; problem?: 'damaged' | 'unavailable' }>
+
+/** A settings file's value, or why it has none: damaged, or a newer version's or unreadable now. */
+function readSettingsFile(at: string): SettingsFile {
+  let text: string | undefined
   try {
-    return JSON.parse(readFileSync(at, 'utf8'))
+    text = readSaved(at)
   } catch {
-    return undefined
+    return { problem: 'unavailable' }
+  }
+  if (text === undefined) return {}
+  try {
+    const value: unknown = JSON.parse(text)
+    if (!isRecord(value)) return { problem: 'damaged' }
+    if (isNewerFormat(value.v, 1)) return { problem: 'unavailable' }
+    return value.v === 1 ? { value } : { problem: 'damaged' }
+  } catch {
+    return { problem: 'damaged' }
   }
 }
 
 /**
  * The worker's choices kept in one owner-only file. A file still at `legacyPath` (its name before
  * adea#445) is read once, written to `path` and removed, so the chosen checkout and any attempt
- * still held survive the rename.
+ * still held survive the rename. A damaged file is set aside before the next save; one that
+ * could not be read or is a newer version's is never saved over, since its choices were not seen.
  */
 export function automationStepWorkerFile(path: string, legacyPath?: string) {
+  let problem: SettingsFile['problem']
   return {
     load(): unknown {
-      const value = readJsonFile(path)
-      if (value !== undefined || !legacyPath) return value
-      const legacy = readJsonFile(legacyPath)
+      const current = readSettingsFile(path)
+      problem = current.problem
+      if (current.value !== undefined || problem || !legacyPath) return current.value
+      const legacy = readSettingsFile(legacyPath).value
       if (legacy === undefined) return undefined
       try {
         writeFileDurably(path, `${JSON.stringify(legacy)}\n`, { mode: 0o600 })
@@ -369,6 +389,9 @@ export function automationStepWorkerFile(path: string, legacyPath?: string) {
       return legacy
     },
     save(value: unknown) {
+      if (problem === 'unavailable') throw new Error('AUTOMATION_SETTINGS_UNAVAILABLE')
+      if (problem === 'damaged') setAsideUnusable(path)
+      problem = undefined
       writeFileDurably(path, `${JSON.stringify(value)}\n`, { mode: 0o600 })
     },
   }
@@ -976,6 +999,10 @@ export function createAutomationStepWorker(options: {
     }
   }
 
+  /** When a ready host first did not take a lapsed attempt's result. */
+  let untakenSince: number | undefined
+  /** Whether a result still waits for its host, for a limited time so it never stops later steps. */
+  const waitsForHost = () => now() - (untakenSince ??= now()) < LAPSED_RESULT_MS
   /**
    * An attempt held and never reported. One that ended while the host was away is reported as it
    * ended; one the app was killed in is handed back, so the step waits for a worker again. Answers
@@ -992,8 +1019,12 @@ export function createAutomationStepWorker(options: {
       const { agent: _stopped, ...rest } = held
       hold(rest)
     }
-    // A lapsed lease, or another workspace's attempt, is the Control Plane's to settle.
-    if (held.leaseExpiresAt <= now() || held.workspaceId !== workspaceId) {
+    // Another workspace is open: a step that ended there is told when that workspace is back.
+    if (held.workspaceId !== workspaceId && held.result && waitsForHost()) return false
+    // A lapsed lease, or another workspace's attempt, is the Control Plane's to settle. A step that
+    // ended is still told: the host refuses it when it has moved on.
+    if ((held.leaseExpiresAt <= now() && !held.result) || held.workspaceId !== workspaceId) {
+      untakenSince = undefined
       hold(undefined)
       return true
     }
@@ -1011,8 +1042,13 @@ export function createAutomationStepWorker(options: {
     } catch (error) {
       // The host is not there yet: try again on the next pass. A refusal (the run moved on, was
       // cancelled or settled) means there is nothing left to hand back.
-      if (!isHostRefusal(error)) return false
+      if (!isHostRefusal(error)) {
+        if (held.leaseExpiresAt > now()) return false
+        // The attempt is no longer this machine's: it never holds up later steps for good.
+        if (waitsForHost()) return false
+      }
     }
+    untakenSince = undefined
     hold(undefined)
     return true
   }
@@ -1066,9 +1102,9 @@ export function createAutomationStepWorker(options: {
       }
       result = settled
       // The step is over: what its session does from here on is the person's.
-      if (settings.held?.agent) {
+      if (settings.held) {
         const { agent: _done, ...held } = settings.held
-        hold(held)
+        hold({ ...held, result })
       }
       if (result.outcome === 'failed')
         log(
@@ -1142,8 +1178,10 @@ export function createAutomationStepWorker(options: {
         if (!known) throw new AutomationRefusal('invalid_request')
         workspaces[workspaceId] = { worktreeId: input.worktreeId }
       }
-      settings = { ...settings, workspaces }
-      options.settings.save(settings)
+      // Saved first: a choice that could not be kept is refused, never served until a restart.
+      const next = { ...settings, workspaces }
+      options.settings.save(next)
+      settings = next
       return control.status(workspaceId)
     },
     async checkouts(workspaceId) {

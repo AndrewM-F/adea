@@ -6,6 +6,9 @@ import {
   type WorkspaceState,
 } from '@adea-ai/state'
 
+import { isComposerKeepKey } from './composer-keep'
+import { keepDamagedCopy } from './damaged-copy'
+
 export type PersistedWorkspaceState = Pick<
   WorkspaceState,
   | 'activeSurface'
@@ -196,6 +199,23 @@ function validDraftVersion(value: unknown): value is DraftVersion {
   )
 }
 
+/**
+ * The parts of a record's state that read, when the state as a whole does not: a value this version
+ * does not know (a newer version's surface or grouping) must not take the drafts beside it away.
+ */
+function readablePersistedState(parsed: unknown): Partial<PersistedWorkspaceState> | undefined {
+  if (!isRecord(parsed)) return undefined
+  let restored: Partial<PersistedWorkspaceState> = {}
+  for (const [field, value] of Object.entries(parsed)) {
+    const readable =
+      field === 'drafts' && isRecord(value)
+        ? Object.fromEntries(Object.entries(value).filter(([, text]) => typeof text === 'string'))
+        : value
+    restored = { ...restored, ...validatePersistedState({ [field]: readable }) }
+  }
+  return restored
+}
+
 function validateDraftVersions(value: unknown): Readonly<Record<string, DraftVersion>> | undefined {
   if (!isRecord(value)) return undefined
   const versions: Record<string, DraftVersion> = {}
@@ -229,7 +249,7 @@ function validateDraftConflicts(value: unknown): WorkspaceDraftConflicts | undef
 function validateStoredRecord(
   parsed: unknown,
   expectedOwner: WorkspacePersistenceOwner
-): StoredWorkspaceRecord | undefined {
+): Readonly<{ record: StoredWorkspaceRecord; whole: boolean }> | undefined {
   if (!isRecord(parsed) || parsed.schemaVersion !== 1 || !isRecord(parsed.owner)) return undefined
   if (
     parsed.owner.kind !== expectedOwner.kind ||
@@ -241,19 +261,24 @@ function validateStoredRecord(
     !Number.isFinite(parsed.updatedAt)
   )
     return undefined
-  const state = validatePersistedState(parsed.state)
+  const wholeState = validatePersistedState(parsed.state)
+  const state = wholeState ?? readablePersistedState(parsed.state)
+  if (!state) return undefined
+  // Without its version a draft counts as written when its record was.
   const draftVersions = validateDraftVersions(parsed.draftVersions)
   const draftConflicts = validateDraftConflicts(parsed.draftConflicts)
-  if (!state || !draftVersions || !draftConflicts) return undefined
   return {
-    schemaVersion: 1,
-    owner: expectedOwner,
-    writerId: parsed.writerId,
-    revision: parsed.revision as number,
-    updatedAt: parsed.updatedAt as number,
-    state: { ...EMPTY_PERSISTED_STATE, ...state },
-    draftVersions,
-    draftConflicts,
+    whole: Boolean(wholeState && draftVersions && draftConflicts),
+    record: {
+      schemaVersion: 1,
+      owner: expectedOwner,
+      writerId: parsed.writerId,
+      revision: parsed.revision as number,
+      updatedAt: parsed.updatedAt as number,
+      state: { ...EMPTY_PERSISTED_STATE, ...state },
+      draftVersions: draftVersions ?? {},
+      draftConflicts: draftConflicts ?? {},
+    },
   }
 }
 
@@ -360,6 +385,7 @@ export function conflictsInvolving(
 ): WorkspaceDraftConflicts {
   const involved = Object.entries(conflicts).filter(
     ([key, candidates]) =>
+      !isComposerKeepKey(key) &&
       !key.startsWith(ROAM_BESIDE_DRAFT) &&
       candidates.some(({ version }) => version.writerId === writerId)
   )
@@ -426,7 +452,10 @@ export function readWorkspacePersistenceSnapshot(
   for (const key of listed.keys) {
     if (!key.startsWith(prefix)) continue
     const result = readPersisted(observed, key, (parsed) => validateStoredRecord(parsed, owner))
-    if (result.value) records.push({ key, value: result.value })
+    if (!result.value) continue
+    records.push({ key, value: result.value.record })
+    // The next save prunes the records it read, so what this one could not take is copied first.
+    if (!result.value.whole) keepDamagedCopy(storage, key)
   }
 
   const latest = records.toSorted((left, right) => compareRecord(left.value, right.value)).at(-1)

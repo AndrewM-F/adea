@@ -212,6 +212,34 @@ test('switchWorkspace starts a fresh workspace context', () => {
   })
 })
 
+test('an unsent message is still there after looking at another workspace', () => {
+  current().setSelectedWorkspaceId('workspace-work')
+  current().setDraft('channel-work', 'unsent reply')
+  current().setDraft('new-conversation', 'unsent for work')
+  current().setDraft('attachments:new-conversation', '["work-file"]')
+
+  current().switchWorkspace('workspace-home')
+  flush()
+  // Text typed for one workspace is never offered as another's new conversation.
+  expect(current().drafts['new-conversation'] ?? '').toBe('')
+  expect(current().drafts['attachments:new-conversation'] ?? '').toBe('')
+  current().setDraft('new-conversation', 'unsent for home')
+
+  current().switchWorkspace('workspace-work')
+  flush()
+  expect(current().drafts['channel-work']).toBe('unsent reply')
+  expect(current().drafts['new-conversation']).toBe('unsent for work')
+  expect(current().drafts['attachments:new-conversation']).toBe('["work-file"]')
+
+  // The workspace's own summary arriving again changes nothing.
+  current().switchWorkspace('workspace-work', { preserveDevSelection: true })
+  flush()
+  expect(current().drafts['new-conversation']).toBe('unsent for work')
+  current().switchWorkspace('workspace-home')
+  flush()
+  expect(current().drafts['new-conversation']).toBe('unsent for home')
+})
+
 test('attachments leave with the drafts they belong to', () => {
   const attach = () => {
     current().changeDraftAttachments('channel-work', (ids) => [...ids, 'artifact-a'])

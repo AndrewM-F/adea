@@ -77,29 +77,27 @@ export async function createProject(
   const name = input.name.trim()
   const iconKey = input.iconKey.trim()
   const sourceKind = input.sourceKind ?? 'none'
+  /** The project a repeated create already made, or undefined when the id is free. */
+  const made = async (transaction: AgentHqTransaction, id: string) => {
+    const [existing] = await transaction.select().from(projects).where(eq(projects.id, id)).limit(1)
+    if (!existing) return undefined
+    // Never reveal that an id is taken in another workspace.
+    if (existing.workspaceId !== workspaceId || existing.deletedAt) {
+      throw new Error('Project unavailable')
+    }
+    if (
+      existing.name !== name ||
+      existing.iconKey !== iconKey ||
+      existing.sourceKind !== sourceKind
+    ) {
+      throw new Error('Project id conflict')
+    }
+    return projectSummary(existing)
+  }
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
-    if (input.id) {
-      const [existing] = await transaction
-        .select()
-        .from(projects)
-        .where(eq(projects.id, input.id))
-        .limit(1)
-      if (existing) {
-        // Never reveal that an id is taken in another workspace.
-        if (existing.workspaceId !== workspaceId || existing.deletedAt) {
-          throw new Error('Project unavailable')
-        }
-        if (
-          existing.name !== name ||
-          existing.iconKey !== iconKey ||
-          existing.sourceKind !== sourceKind
-        ) {
-          throw new Error('Project id conflict')
-        }
-        return projectSummary(existing)
-      }
-    }
+    const existing = input.id ? await made(transaction, input.id) : undefined
+    if (existing) return existing
     const [position] = await transaction
       .select({ value: max(projects.sortOrder) })
       .from(projects)
@@ -115,8 +113,14 @@ export async function createProject(
         sourceKind,
         workspaceId,
       })
+      .onConflictDoNothing({ target: projects.id })
       .returning()
-    if (!created) throw new Error('Project creation failed')
+    if (!created) {
+      // The same create, sent twice, committed first.
+      const repeated = input.id ? await made(transaction, input.id) : undefined
+      if (!repeated) throw new Error('Project creation failed')
+      return repeated
+    }
     await provisionPrimaryProjectChannelInTransaction(
       transaction,
       workspaceId,

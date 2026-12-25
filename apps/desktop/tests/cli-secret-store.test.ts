@@ -12,6 +12,7 @@ import {
   type CliSecretStoreError,
 } from '../shell/src/cli/secret-store'
 import { createInMemoryVaultKeyStore, type VaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { loadPiDeviceSeed } from '../shell/src/pi-device/identity'
 
 const directories: string[] = []
 afterEach(() => {
@@ -58,6 +59,37 @@ describe.if(unix)('file secret store reads', () => {
     expect(() => store.get('svc', 'acct')).toThrow(/mode 600/)
     // Absent stays absent.
     expect(store.get('svc', 'other')).toBeUndefined()
+  })
+
+  test('two processes that both find no device seed end up with one', () => {
+    const directory = join(scratch(), 'secrets')
+    const other = createFileSecretStore(directory)
+    const own = createFileSecretStore(directory)
+    // The other process mints between this one's read and its write.
+    let theirs: Buffer | undefined
+    const raced = cachedSecretStore({
+      ...own,
+      get(service, account) {
+        const found = own.get(service, account)
+        theirs ??= loadPiDeviceSeed(other)
+        return found
+      },
+    })
+    expect(loadPiDeviceSeed(raced)).toEqual(theirs!)
+    expect(loadPiDeviceSeed(createFileSecretStore(directory))).toEqual(theirs!)
+    // One owner-only secret file, and nothing left beside it.
+    expect(readdirSync(directory)).toHaveLength(1)
+  })
+
+  test('only a missing directory reads as empty; one that cannot be read never mints a new seed', () => {
+    const missing = createFileSecretStore(join(scratch(), 'secrets'))
+    expect(missing.get('svc', 'acct')).toBeUndefined()
+    // A file where the data directory was: the same class of failure as a directory whose owner
+    // or disk refuses the read.
+    const file = join(scratch(), 'data')
+    writeFileSync(file, '')
+    const unreadable = createFileSecretStore(join(file, 'secrets'))
+    expect(() => unreadable.get('svc', 'acct')).toThrow(/ENOTDIR/)
   })
 })
 

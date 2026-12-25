@@ -231,6 +231,7 @@ export function createCleanupPolicyAuthority(
     file: join(input.dataDir, POLICY_STORE_FILE),
     schemaVersion: POLICY_SCHEMA_VERSION,
     label: 'cleanup policy',
+    onNewer: 'empty',
   })
   const storeFile = join(input.dataDir, POLICY_STORE_FILE)
   let policies: StoredPolicy[] = existsSync(storeFile)

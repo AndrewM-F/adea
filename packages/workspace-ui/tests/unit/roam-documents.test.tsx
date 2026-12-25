@@ -23,6 +23,7 @@ let dispose: (() => void) | undefined
 beforeEach(() => clearRecordedToasts())
 afterEach(() => {
   forgetRoamLeft()
+  localStorage.clear()
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
@@ -313,6 +314,53 @@ test('a comment sent again after no answer is the same request', async () => {
   const [first, second, third] = fake.asked('documents.comment').map(({ requestId }) => requestId)
   expect(second).toBe(first)
   expect(third).not.toBe(first)
+})
+
+test('comments that were not sent are there after a reload, at their text', async () => {
+  let lost = true
+  const answers = {
+    'documents.comment': () => {
+      if (lost) throw new RoamError('unavailable')
+      return null
+    },
+  }
+  const reload = async (markdown: string) => {
+    dispose?.()
+    document.body.innerHTML = ''
+    forgetRoamLeft()
+    const fake = roam(answers)
+    await show(fake)
+    await open(fake, markdown)
+    return fake
+  }
+  const before = await reload('One')
+  button('Comment to the agent').click()
+  await settle()
+  await write('Shorter')
+  button('Send comment').click()
+  await settle()
+  await write('half a')
+  const after = await reload('One')
+  expect(text()).toContain('Shorter')
+  expect(document.querySelector('textarea')!.value).toBe('half a')
+  await write('')
+  lost = false
+  button('Send comment').click()
+  await settle()
+  // The first may have arrived, so this is the same one.
+  expect(after.asked('documents.comment')).toEqual(before.asked('documents.comment'))
+  await reload('One')
+  expect(text()).not.toContain('Shorter')
+})
+
+test('a kept comment is placed at the nearest text like its own', () => {
+  const kept = { id: 'c', text: 'Why?', quote: 'two', about: 'two' }
+  const place = (from: number, now: string) => model.placeKept([{ ...kept, from }], now)
+  expect(place(4, 'zero one two two')[0]).toMatchObject({ from: 9, to: 12 })
+  expect(place(14, 'zero one two two')[0]).toMatchObject({ from: 13, to: 16 })
+  expect(place(4, 'gone')).toEqual([{ id: 'c', text: 'Why?', quote: 'two' }])
+  expect(model.readKeptComments({ drafts: [7, { id: 'c', text: 'Why?' }] })?.drafts).toHaveLength(1)
+  expect(model.readKeptComments('x')).toBeUndefined()
 })
 
 test('a Pi Roam that cannot open documents says so instead of loading for ever', async () => {

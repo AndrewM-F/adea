@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import * as fs from 'node:fs'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { whileUnreadable } from './fs-faults'
 import { createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import {
   claudePlanName,
@@ -265,6 +266,23 @@ describe('the host', () => {
       keychainReads: () => keychainReads,
     }
   }
+
+  test('a choice is refused, not saved over the others, while they cannot be read', async () => {
+    const { home, host } = setup()
+    const path = join(home, 'data', 'usage', 'limits.json')
+    await host().connect('codex', false)
+    await host().connect('claude', false)
+    const saved = readFileSync(path, 'utf8')
+    await whileUnreadable(path, () => expect(host().connect('cursor', true)).rejects.toThrow('EIO'))
+    expect(readFileSync(path, 'utf8')).toBe(saved)
+  })
+
+  test('a choice that could not be saved is reported', async () => {
+    const { home, host } = setup()
+    mkdirSync(join(home, 'data'), { recursive: true })
+    writeFileSync(join(home, 'data', 'usage'), 'a file where the folder goes')
+    await expect(host().connect('codex', false)).rejects.toThrow()
+  })
 
   test('nothing signed in: every provider says how to connect, and nothing is requested', async () => {
     const { host, requests } = setup()

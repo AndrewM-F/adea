@@ -12,6 +12,7 @@ import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
+import { storeRefusal } from '../../../../../../../../server/effect/error-catalogue'
 import {
   admitWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
@@ -52,7 +53,7 @@ function post(
             revoke.scope
               ? findGroupSharingGrant(db, workspaceId, channelId, revoke.participant, revoke.scope)
               : findGroupParticipationGrant(db, workspaceId, channelId, revoke.participant),
-          catch: () => new WorkspaceRouteUnavailable(),
+          catch: storeRefusal(() => new WorkspaceRouteUnavailable()),
         })
         if (!target) return yield* Effect.fail(new WorkspaceRouteUnavailable())
         const outcome = yield* Effect.promise(() =>

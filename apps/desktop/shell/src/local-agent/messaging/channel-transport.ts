@@ -56,9 +56,14 @@ export type ChannelTransport = Readonly<{
   verify(signal: AbortSignal): Promise<ChannelAccount>
   /**
    * Holds one realtime connection. Each event is handed over before the provider is told it
-   * arrived. Resolves when the provider closes the connection and asks for a new one.
+   * arrived. `onReady` is told once new messages reach this connection. Resolves when the provider
+   * closes the connection and asks for a new one.
    */
-  listen(onEvent: (event: ChannelEvent) => void, signal: AbortSignal): Promise<void>
+  listen(
+    onEvent: (event: ChannelEvent) => void,
+    signal: AbortSignal,
+    onReady: () => void
+  ): Promise<void>
   /** Messages in one conversation after `after`, oldest first: catch-up after a restart. */
   history(conversationId: string, after: string, signal: AbortSignal): Promise<ChannelEvent[]>
   /** Posts one plain-text reply correlated to the message it answers; returns its message ID. */

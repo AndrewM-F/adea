@@ -324,18 +324,16 @@ export function agentProfilePreviewDigest(
     .digest('hex')
 }
 
-/** Stored settings as read back; anything malformed reads as the defaults, never as a widening. */
+/**
+ * Stored settings as read back; a part that is malformed, or that only a newer version knows, reads
+ * as its default, never as a widening. The other parts stay, so the next save does not drop them.
+ */
 export function parseStoredAgentProfile(text: string | undefined): ApiAgentProfileSettings {
   if (!text) return DEFAULT_AGENT_PROFILE
   try {
     const value = JSON.parse(text) as Record<string, unknown>
-    const draft = parseAgentProfileDraft({
-      instructions: value.instructions,
-      skillIds: [],
-      model: value.model,
-      effort: value.effort,
-      runsOn: value.runsOn,
-    })
+    const part = <Name extends 'instructions' | 'model' | 'effort' | 'runsOn'>(name: Name) =>
+      (parseAgentProfileDraft({ [name]: value[name] }) ?? DEFAULT_AGENT_PROFILE)[name]
     const skills = Array.isArray(value.skills)
       ? value.skills.filter(
           (skill): skill is ApiAgentSkillPick =>
@@ -345,13 +343,12 @@ export function parseStoredAgentProfile(text: string | undefined): ApiAgentProfi
             typeof skill.digest === 'string'
         )
       : []
-    if (!draft) return DEFAULT_AGENT_PROFILE
     return {
-      instructions: draft.instructions,
+      instructions: part('instructions'),
       skills: skills.map(({ id, name, digest }) => ({ id, name, digest })),
-      model: draft.model,
-      effort: draft.effort,
-      runsOn: draft.runsOn,
+      model: part('model'),
+      effort: part('effort'),
+      runsOn: part('runsOn'),
     }
   } catch {
     return DEFAULT_AGENT_PROFILE

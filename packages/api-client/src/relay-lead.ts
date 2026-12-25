@@ -1301,13 +1301,19 @@ export function createRelayLeadClient(
       intentDecisions.delete(intentDecisions.keys().next().value!)
     return extras
   }
-  /** What the machine takes; a read that fails, or none while it is offline, counts as nothing. */
+  /**
+   * What the machine takes; a refused read, or none while it is offline, counts as nothing. A read
+   * whose answer was lost says nothing, so it fails: the turn would run outside its conversation.
+   */
   async function takes(mayRead: boolean): Promise<RelayDeviceFeatures> {
     const none = { leadIntentConversationProject: false, leadIntentConversationSession: false }
     if (!mayRead && !deviceRead) return none
     return device().then(
       (info) => info.features,
-      () => none
+      (error: unknown) => {
+        if (isRecord(error) && error.code === 'RELAY_UNAVAILABLE') throw error
+        return none
+      }
     )
   }
   /** The extras the machine takes from what Adea handed beside the intent. */

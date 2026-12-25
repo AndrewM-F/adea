@@ -1,13 +1,16 @@
 // The Linux sign-in callback handler (shell/src/url-scheme.ts): the desktop entry, the
 // default-application line, and the forwarder that hands the URL to the running shell.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -130,6 +133,45 @@ describe('registration', () => {
     )
     expect(statSync(join(dataDir, 'open-url-handler.mjs')).mode & 0o777).toBe(0o600)
     expect(registerLinuxUrlScheme(input).changed).toBe(false)
+  })
+
+  test('the default applications a person chose are flushed before they replace the old list, through a link', () => {
+    const home = tempRoot()
+    const config = join(home, 'config')
+    const dotfile = join(home, 'dotfiles-mimeapps.list')
+    mkdirSync(config)
+    writeFileSync(dotfile, '[Default Applications]\ntext/html=firefox.desktop\n')
+    symlinkSync(dotfile, join(config, 'mimeapps.list'))
+    const steps: string[] = []
+    const [flush, rename] = [fs.fsyncSync, fs.renameSync]
+    const spies = [
+      spyOn(fs, 'fsyncSync').mockImplementation((fd) => {
+        steps.push('flush')
+        flush(fd)
+      }),
+      spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        steps.push(String(to))
+        rename(from, to)
+      }),
+    ]
+    try {
+      registerLinuxUrlScheme({
+        scheme: 'adea',
+        identifier: 'dev.adea.desktop',
+        name: 'ADEA',
+        dataDir: join(home, 'data'),
+        socketPath: join(home, 'data', INSTANCE_SOCKET_FILE),
+        bunPath: '/app/bin/bun',
+        env: { XDG_DATA_HOME: join(home, 'share'), XDG_CONFIG_HOME: config },
+        home,
+      })
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+    expect(lstatSync(join(config, 'mimeapps.list')).isSymbolicLink()).toBe(true)
+    expect(readFileSync(dotfile, 'utf8')).toContain('text/html=firefox.desktop')
+    expect(readFileSync(dotfile, 'utf8')).toContain('x-scheme-handler/adea=')
+    expect(steps[steps.indexOf(fs.realpathSync(dotfile)) - 1]).toBe('flush')
   })
 
   test('the registered command reads no Bun config from the folder it is opened in', async () => {

@@ -1,5 +1,5 @@
 import type { AuthCredentials, AuthDriver, AuthRegistration } from './adapter'
-import { providerError } from './errors'
+import { AuthSessionUnavailableError, providerError } from './errors'
 import type { ProviderSessionInput } from './session'
 
 type AuthResponse<T> = Promise<{ data: T | null; error: unknown }>
@@ -40,12 +40,13 @@ export function createBetterAuthDriver(api: BetterAuthServerApi): AuthDriver {
   // Bypassing Better Auth's signed session-data cookie cache makes this lookup
   // read the durable session row, so expiry and remote revocation fail closed
   // instead of being served from a stale cookie.
-  const getFreshSession = async () =>
-    requireData(
-      await api.getSession({
-        disableCookieCache: true,
-      })
-    )
+  const getFreshSession = async () => {
+    const result = await api.getSession({ disableCookieCache: true })
+    // Better Auth answers a refused session with null or a 401, and a failed read with a 500.
+    if ((result.error as { statusCode?: unknown } | null)?.statusCode === 500)
+      throw new AuthSessionUnavailableError()
+    return requireData(result)
+  }
 
   return {
     async getSession() {

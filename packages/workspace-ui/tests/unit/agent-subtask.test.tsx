@@ -287,6 +287,19 @@ test('a refused reply says why, keeps the draft, and a retry repeats the same re
   expect(ids[1]).toBe(ids[0]!)
 })
 
+test('text typed while a reply is on its way stays for the next one', async () => {
+  const answer = Promise.withResolvers<unknown>()
+  const calls = harness('running', () => answer.promise)
+  await openTab('reviewer')
+  await typeReply('Ship it')
+  submit()
+  await until(() => replyIds(calls).length === 1, 'the reply on its way')
+  type('Ship it, and tell the team')
+  answer.resolve({ outcome: 'delivered' })
+  await promisesSettled()
+  expect(draft()).toBe('Ship it, and tell the team')
+})
+
 test('a finished child keeps its thread but takes no reply and offers no cancel', async () => {
   harness('completed')
   await openTab('reviewer')

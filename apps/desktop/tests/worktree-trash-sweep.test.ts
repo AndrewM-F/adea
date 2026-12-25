@@ -110,6 +110,35 @@ describe('quarantine rename', () => {
     }
   })
 
+  test.skipIf(process.platform === 'win32')(
+    'a disk that cannot record the move leaves the checkout where it was',
+    () => {
+      const dir = scratch()
+      const { repo, worktree, identity } = quarantinable(dir, 'feature')
+      const module = new URL('../shell/src/dev-runtime/worktrees/trash.ts', import.meta.url)
+      const input = {
+        worktreeId: 'wt-1',
+        worktreePath: worktree,
+        repoPath: repo,
+        expectedIdentity: { device: identity.device ?? '', inode: identity.inode ?? '' },
+      }
+      const child = Bun.spawnSync({
+        cmd: [
+          'sh',
+          '-c',
+          `trap '' XFSZ; ulimit -f 0; exec "$0" -e "$1"`,
+          process.execPath,
+          `import { quarantineWorktree } from ${JSON.stringify(module.pathname)}
+           try { quarantineWorktree(${JSON.stringify(input)}) } catch (error) { console.log(error.code) }`,
+        ],
+        stderr: 'inherit',
+      })
+      expect(child.stdout.toString().trim()).toBe('EFBIG')
+      expect(existsSync(join(worktree, 'file.txt'))).toBe(true)
+      expect(readdirSync(join(dir, 'worktrees', WORKTREE_TRASH_DIR_NAME))).toEqual([])
+    }
+  )
+
   test('refuses an identity that changed before the rename', () => {
     const dir = scratch()
     try {

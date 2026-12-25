@@ -117,6 +117,7 @@ function slackFake(scopes = 'chat:write,im:history') {
   const posts: Record<string, any>[] = []
   let history: Record<string, any>[] = []
   let failPost: 'lost' | undefined
+  let trouble: string | undefined
   let tick = 0
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -125,6 +126,7 @@ function slackFake(scopes = 'chat:write,im:history') {
     expect(url.search).not.toContain(SLACK_TOKEN.slice(0, 4))
     const auth = new Headers(init?.headers).get('authorization')
     const method = url.pathname.replace('/api/', '')
+    if (trouble) return Response.json({ ok: false, error: trouble })
     if (method === 'apps.connections.open') {
       expect(auth).toBe(`Bearer ${SLACK_APP_TOKEN}`)
       return Response.json({ ok: true, url: 'wss://wss-primary.slack.test/link' })
@@ -159,6 +161,7 @@ function slackFake(scopes = 'chat:write,im:history') {
     posts,
     setHistory: (messages: Record<string, any>[]) => (history = messages),
     losePosts: () => (failPost = 'lost'),
+    haveTrouble: (error: string) => (trouble = error),
   }
 }
 
@@ -287,6 +290,41 @@ describe('Slack through the shared gateway', () => {
       '1700000000.000020',
     ])
     expect(turns).toEqual([first.ts, rootA.ts, rootB.ts])
+  })
+
+  test('trouble at Slack is tried again; it never stops the connection for good', async () => {
+    const slack = slackFake()
+    const api = createSlackTransport(
+      { token: SLACK_TOKEN, appToken: SLACK_APP_TOKEN },
+      slack.fetchImpl
+    )
+    const failure = (error: string) => {
+      slack.haveTrouble(error)
+      return api
+        .history('D1', '1700000000.000001', AbortSignal.timeout(1000))
+        .catch((thrown: unknown) => (thrown as { code?: string }).code)
+    }
+    for (const error of [
+      'internal_error',
+      'fatal_error',
+      'service_unavailable',
+      'request_timeout',
+      'team_added_to_org',
+      'org_login_required',
+    ])
+      expect(await failure(error)).toBe('unavailable')
+    // A token that no longer works, or a bot that is not allowed, still stops with its reason.
+    for (const error of [
+      'invalid_auth',
+      'not_authed',
+      'account_inactive',
+      'token_revoked',
+      'token_expired',
+      'not_allowed_token_type',
+    ])
+      expect(await failure(error)).toBe('token_rejected')
+    expect(await failure('missing_scope')).toBe('missing_scopes')
+    expect(await failure('access_denied')).toBe('refused')
   })
 
   test('the agent reads what the person typed, not Slack’s escaped markup', async () => {
@@ -488,6 +526,36 @@ describe('Discord through the shared gateway', () => {
     })
     expect(h.turns).toEqual([hello.id])
     await until(() => h.connector.list('agent-octy')[0]!.activity === 'ready')
+  })
+
+  test('a message sent while the connection is being made again is answered once', async () => {
+    const network = sockets()
+    const discord = discordFake()
+    const h = harness(discord.fetchImpl, network)
+    const pairing = await h.connector.connectChannel(
+      'agent-octy',
+      'discord',
+      { token: DISCORD_TOKEN },
+      () => true
+    )
+    const socket = await discordGateway(network)
+    socket.push(dispatch(discordMessage(pairing.code)))
+    await until(() => h.connector.list('agent-octy')[0]!.paired)
+    socket.push({ op: 7 })
+    const again = await discordGateway(network, 1)
+    // The history was read before this connection opened, and Discord sends only what comes later.
+    const between = discordMessage('sent in between')
+    discord.setHistory([between])
+    again.push({ op: 0, s: ++sequence, t: 'READY', d: {} })
+    await until(() => discord.posts.length === 1)
+    again.push(dispatch(between))
+    const after = discordMessage('sent later')
+    again.push(dispatch(after))
+    await until(() => discord.posts.length === 2)
+    expect(discord.posts.map((post) => post.body.message_reference.message_id)).toEqual([
+      between.id,
+      after.id,
+    ])
   })
 
   test('after power loss it reads back missed messages once and never resends an unknown send', async () => {

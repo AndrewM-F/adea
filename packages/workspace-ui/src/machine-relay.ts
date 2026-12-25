@@ -599,6 +599,16 @@ export async function readMachineSessions(input: {
 const ACCOUNT_PEERS_TTL_MS = 15_000
 
 /**
+ * Whether a failed read says only that Adea is out of reach: not that this window may no longer read
+ * it (a 4xx), nor that the workspace key changed (`RelaySessionError`).
+ */
+function outOfReach(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'RelaySessionError') return false
+  const status = (error as { status?: unknown } | null)?.status
+  return typeof status !== 'number' || status === 0 || status >= 500
+}
+
+/**
  * Dev work on the workspace's other machines through the relay (adea#315): each request is sealed
  * by this window's approved session to one machine and opened there by its app's Dev Runtime
  * (`PEER_DEV_RELAY_SCHEMA_VERSION`), never by its Pi host. That machine checks its own grant for
@@ -657,7 +667,11 @@ export async function createAccountPeerLink(input: {
           if (!keyring) throw new RelayDeviceError('RELAY_SESSION_NOT_APPROVED', 0)
           return keyring
         },
-        post: (path: string, envelope: unknown) => input.client.relayEnvelope(path, envelope),
+        // A post that got no answer may have reached the machine, which may have run it.
+        post: (path: string, envelope: unknown) =>
+          input.client.relayEnvelope(path, envelope).catch(() => {
+            throw new RelayDeviceError('RELAY_OUTCOME_UNKNOWN', 0)
+          }),
         workspaceId: input.workspaceId,
         runtimeNodeId: machine.runtimeNodeId,
         deviceId: machine.deviceId,
@@ -685,7 +699,12 @@ export async function createAccountPeerLink(input: {
   }
   return {
     async machines() {
-      return ((await knownMachines()) ?? [])
+      // While Adea is out of reach the machines listed last stay: one lost read is no reason to
+      // take every session on them off the page. A send still reads the list again first.
+      const shown = await relayMachines().catch((error: unknown) =>
+        outOfReach(error) ? (listed?.machines ?? []) : []
+      )
+      return shown
         .filter((machine) => machine.state === 'online' || machine.state === 'offline')
         .map((machine) => ({
           machineId: `${ACCOUNT_PEER_PREFIX}${machine.runtimeNodeId}`,
@@ -712,6 +731,10 @@ export async function createAccountPeerLink(input: {
           if (error instanceof RelayDeviceError) {
             // The machine may have dropped off since the list: read it again next time.
             if (error.code === 'RELAY_DEVICE_OFFLINE' && listed) listed = { ...listed, at: 0 }
+            // Sent, and no usable answer came back: that machine may have run it. A 503 is a
+            // refusal from before it ran.
+            if (error.code === 'RELAY_UNAVAILABLE' && error.status >= 500 && error.status !== 503)
+              return peerRefusalFromRelay('RELAY_OUTCOME_UNKNOWN', error.status)
             return peerRefusalFromRelay(error.code, error.status)
           }
           return { kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' }

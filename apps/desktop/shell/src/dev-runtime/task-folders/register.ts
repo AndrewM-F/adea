@@ -252,6 +252,7 @@ export function registerTaskFolderRuntime(input: {
 
   const load = (): StoredTaskFolder[] =>
     store.load().records.filter((entry) => sameScope(entry.scope, input.scope))
+
   function put(next: StoredTaskFolder): void {
     const all = store.load().records.filter((entry) => entry.id !== next.id)
     store.save([...all, next])

@@ -26,10 +26,13 @@ const {
 /** Clears storage and the shared in-memory copy the store keeps between reads. */
 const resetStore = () => {
   localStorage.clear()
-  const state = (globalThis as Record<symbol, { value: unknown }>)[
+  const state = (globalThis as Record<symbol, { value: unknown; unsaved?: boolean }>)[
     Symbol.for('adea.workspace-ui.prompt-templates')
   ]
-  if (state) state.value = undefined
+  if (state) {
+    state.value = undefined
+    state.unsaved = false
+  }
 }
 
 let dispose: (() => void) | undefined
@@ -80,6 +83,48 @@ describe('the template store', () => {
     expect(stored.map((template: { title: string }) => template.title)).toEqual(['Triage', 'Daily'])
     removePromptTemplate(first!.id)
     expect(titles()).toEqual(['Triage'])
+  })
+
+  test('a change here keeps the templates another window saved since', () => {
+    addPromptTemplate({ title: 'Standup', prompt: 'What changed?' })
+    // The other window's save, before this one heard of it.
+    const saved = JSON.parse(localStorage.getItem(PROMPT_TEMPLATES_STORAGE_KEY)!)
+    localStorage.setItem(
+      PROMPT_TEMPLATES_STORAGE_KEY,
+      JSON.stringify([...saved, { id: 'other', title: 'Triage', prompt: 'Triage new issues' }])
+    )
+    addPromptTemplate({ title: 'Review', prompt: 'Review my pull requests' })
+    expect(titles()).toEqual(['Standup', 'Triage', 'Review'])
+  })
+
+  test('templates last for the session when the browser gives no storage', () => {
+    const real = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new Error('SecurityError')
+      },
+    })
+    try {
+      addPromptTemplate({ title: 'One', prompt: 'first' })
+      addPromptTemplate({ title: 'Two', prompt: 'second' })
+      expect(titles()).toEqual(['One', 'Two'])
+    } finally {
+      if (real) Object.defineProperty(window, 'localStorage', real)
+      else Reflect.deleteProperty(window, 'localStorage')
+    }
+  })
+
+  test('templates that do not read whole are kept beside the list that replaces them', () => {
+    const copy = `${PROMPT_TEMPLATES_STORAGE_KEY}:quarantine:v1`
+    const long = JSON.stringify([{ id: 'a', title: 'A', prompt: 'p'.repeat(5000) }])
+    for (const damaged of ['[{"id":"a","title":"Standup","pro', long]) {
+      resetStore()
+      localStorage.setItem(PROMPT_TEMPLATES_STORAGE_KEY, damaged)
+      addPromptTemplate({ title: 'Review', prompt: 'Review my pull requests' })
+      expect(titles()).toContain('Review')
+      expect(localStorage.getItem(copy)).toBe(damaged)
+    }
   })
 
   test('refuses empty fields, clips long titles and stops at the limit', () => {

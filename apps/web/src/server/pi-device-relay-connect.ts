@@ -1,4 +1,7 @@
-import { PI_DEVICE_RELAY_AUDIENCE } from '@adea-ai/types/pi-device-relay'
+import {
+  PI_DEVICE_RELAY_AUDIENCE,
+  PI_DEVICE_RELAY_HANDOVER_HEADER,
+} from '@adea-ai/types/pi-device-relay'
 import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
 import {
   createLeadProductServiceVerifierEffect,
@@ -59,6 +62,9 @@ export function handlePiDeviceRelayConnectEffect(
             upgrade: 'websocket',
             'x-pi-relay-node': runtimeNodeRefId,
             'x-pi-relay-expires': expiresAt,
+            ...(request.headers.get(PI_DEVICE_RELAY_HANDOVER_HEADER) === '1'
+              ? { 'x-pi-relay-handover': '1' }
+              : {}),
           },
         })
       )

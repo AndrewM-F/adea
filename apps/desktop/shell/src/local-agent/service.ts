@@ -25,6 +25,7 @@ import {
   type createBoundRoamPilotPort,
 } from './roam-pilot'
 import { createRoamRoutes } from './roam-routes'
+import { SQLiteError } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 
 import type { ActivityEvent, ActivityKind } from '@adea-ai/dev-view/chat/notifications'
@@ -669,19 +670,25 @@ export function createLocalAgent(options: LocalAgentOptions) {
         },
       })
     : undefined
-  external?.start()
+  /** A store that cannot be read must not stop the app: its links rest until the next start. */
+  const linksReady = <Links extends { start(): void }>(open: () => Links | undefined) => {
+    try {
+      const links = open()
+      links?.start()
+      return links
+    } catch (error) {
+      options.log?.(`local agent: linked agents could not start (${errorCode(error)})`)
+      return undefined
+    }
+  }
+  linksReady(() => external)
   // The same, for links made from this machine in a signed-in workspace.
-  const signedInExternal = options.externalAgents
-    ? createSignedInExternalAgents({
-        ...options.externalAgents,
-        // Read on use: the device store opens then, so one that cannot open never stops the app.
-        tables: new Proxy({} as LocalAgentStore['signedIn'], {
-          get: (_target, key) => Reflect.get(store.signedIn, key),
-        }),
-        now,
-      })
-    : undefined
-  signedInExternal?.start()
+  const { externalAgents } = options
+  const signedInExternal = linksReady(() =>
+    externalAgents
+      ? createSignedInExternalAgents({ ...externalAgents, tables: store.signedIn, now })
+      : undefined
+  )
 
   // Ciphertext retained by a renderer must not bypass the project route boundary.
   // Admission is repeated after crypto awaits, before returning any plaintext.
@@ -1446,14 +1453,19 @@ export function createLocalAgent(options: LocalAgentOptions) {
     // In a group the agent is one of several, and the person addressed this message to some of them.
     const group =
       channel.kind === 'group' ? groupOf(channel, store.messageAddress(message.id)) : undefined
-    // A host that does not answer what it takes is read as an older one.
+    // A host that refuses to say what it takes is an older one. One that did not answer may keep the
+    // conversation, and this choice is kept: the turn waits for its answer, or the chat's session
+    // would never have this message.
     const keepsSessions = await Promise.resolve()
       .then(() => host.lead.device())
       .then(
         (info) =>
           'leadIntentConversationSession' in info.features &&
           info.features.leadIntentConversationSession === true,
-        () => false
+        (error: unknown) => {
+          if (isRecord(error) && HOST_UNANSWERED.has(String(error.code))) throw error
+          return false
+        }
       )
     let kept: StoredLeadTurn | undefined
     if (keepsSessions) {
@@ -1927,21 +1939,27 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (publishing) {
       try {
         status = { ...status, publishedMessageId: await publishing }
-      } catch {
+      } catch (error) {
+        // The answer could not be saved (a full disk, say). Nothing is recorded, so the turn still
+        // runs to the chat, which reads it again and saves the answer then.
+        if (error instanceof SQLiteError) throw error
         const { publishedMessageId: _pending, ...rest } = status
         status = { ...rest, availability: 'unavailable', reasonCode: 'PUBLICATION_WITHHELD' }
       }
     }
-    saveTurnStatus(intentId, status)
     // The memory the lead proposed waits for the person's review once its turn has finished; it is
     // filed on the read that first sees the turn completed, so a proposal the person rejected is
-    // never filed again. No turn is given a proposal: only accepted facts reach a prompt.
+    // never filed again. No turn is given a proposal: only accepted facts reach a prompt. Filed
+    // before the turn reads completed: stopped in between, the next read files it (once, by key).
+    // One that cannot be written never keeps the turn from completing; it is tried again when the
+    // agent's memory is read.
     if (
       step === 'status' &&
       (turn.status as Json).state !== 'completed' &&
       (status as Json).state === 'completed'
     )
-      await fileMemoryProposals(turn, answers, source)
+      await fileMemoryProposals(turn, answers, source).catch(() => undefined)
+    saveTurnStatus(intentId, status)
     switch (step) {
       case 'progress':
         return {
@@ -1994,12 +2012,26 @@ export function createLocalAgent(options: LocalAgentOptions) {
       .openField(hostMessageId(turn), 'memory-proposals', seal)
       .catch(() => undefined)
     if (plaintext === undefined) return
-    for (const proposal of memoryProposalsOf(plaintext)) {
-      const filed = await proposeAgentMemory({
-        intentId: turn.intentId,
-        text: proposal.text,
-        key: proposal.key,
-      })
+    await fileProposals(turn.intentId, memoryProposalsOf(plaintext))
+  }
+
+  /** Proposals of finished turns that could not be written yet, by turn. */
+  const unfiledProposals = new Map<string, readonly Readonly<{ key: string; text: string }>[]>()
+
+  /** Files a turn's proposals in order; when one cannot be written, it and the rest are kept. */
+  async function fileProposals(
+    intentId: string,
+    proposals: readonly Readonly<{ key: string; text: string }>[]
+  ) {
+    unfiledProposals.delete(intentId)
+    for (const [index, proposal] of proposals.entries()) {
+      let filed: Awaited<ReturnType<typeof proposeAgentMemory>>
+      try {
+        filed = await proposeAgentMemory({ intentId, text: proposal.text, key: proposal.key })
+      } catch (error) {
+        unfiledProposals.set(intentId, proposals.slice(index))
+        throw error
+      }
       // A full review list or a chat without memory takes no more.
       if (filed.status === 409 || filed.status === 404) return
     }
@@ -2043,6 +2075,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
   // ---- agents ---------------------------------------------------------------------------------
   /** The agent's facts and the proposals waiting for review, as its owner reads them. */
   async function agentMemoryView(agentId: string) {
+    // A copy: what still cannot be written is put back while this runs.
+    const waiting = [...unfiledProposals]
+    for (const [intentId, proposals] of waiting)
+      await fileProposals(intentId, proposals).catch(() => undefined)
     const memory: AgentMemoryEntryView[] = []
     const proposals: AgentMemoryEntryView[] = []
     const lookup = memorySourceLookup(agentId)
@@ -2660,6 +2696,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
     // stray request cannot clear it.
     if (segments.length === 4 && fourth === 'reset' && method === 'POST') {
       if (input.scope !== 'agent') return ok(400, { code: 'invalid_request' })
+      for (const intentId of unfiledProposals.keys()) {
+        const turn = store.leadTurn(intentId)
+        const channel = turn && store.channel(turn.channelId)
+        if (channel && agentOfTurn(turn, channel).id === agentId) unfiledProposals.delete(intentId)
+      }
       const forgotten = store.resetAgentMemory(agentId)
       return ok(200, { ...(await agentMemoryView(agentId)), forgotten })
     }
@@ -3622,7 +3663,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (channel.kind === 'group')
       return leadTurn
         ? [400, { code: 'invalid_request' }]
-        : postGroupMessage(workspaceId, channel, input, messageId, key)
+        : ((await postGroupMessage(workspaceId, channel, input, messageId, key)) ??
+            postMessage(workspaceId, channel, request))
     if (leadTurn && channel.kind !== 'direct_agent') return [400, { code: 'invalid_request' }]
     // A chat with an agent that lives with a provider: the message goes to the provider through
     // Adea's relay, never to this machine's host, and no lead turn is taken.
@@ -3633,21 +3675,29 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (externalLink) {
       if (externalLink.state === 'revoked') return [409, { code: 'external_agent_revoked' }]
       const stamp = iso()
-      const message = store.appendMessage({
-        id: messageId,
-        channelId: channel.id,
-        sender: { kind: 'user', userId: userId() },
-        bodySealed: input.bodySealed,
-        bodyStatus: null,
-        mentions: [],
-        replyToMessageId:
-          typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
-        threadRootMessageId: null,
-        createdAt: stamp,
-        updatedAt: stamp,
-        idempotencyKey: key,
+      const bodySealed = input.bodySealed
+      // Kept with its delivery or not at all: a message alone would never reach the provider, and a
+      // retry with its key would answer that it was sent.
+      const { message, delivery } = store.transaction(() => {
+        const appended = store.appendMessage({
+          id: messageId,
+          channelId: channel.id,
+          sender: { kind: 'user', userId: userId() },
+          bodySealed,
+          bodyStatus: null,
+          mentions: [],
+          replyToMessageId:
+            typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
+          threadRootMessageId: null,
+          createdAt: stamp,
+          updatedAt: stamp,
+          idempotencyKey: key,
+        })
+        return {
+          message: appended,
+          delivery: external!.deliver(externalLink.agentId, channel.id, appended.id),
+        }
       })
-      const delivery = external!.deliver(externalLink.agentId, channel.id, message.id)
       return [201, { message: messageSummary(workspaceId, message), externalDelivery: delivery }]
     }
     // The turn is bound to the host chosen now (or the agent's own machine) and to the agent's
@@ -3665,7 +3715,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
       admitted = admission.requested
     }
     if (choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
-    // The admission waited on the machine: a retry or a twin that got here first wins.
+    // The admission waited on the machine: a retry or a twin that got here first wins. Under this
+    // send's own key it is this send, so it is answered as a retry, not refused.
+    if (key && store.messageByKey(channel.id, key))
+      return postMessage(workspaceId, channel, request)
     if (store.message(messageId)) return [409, { code: 'conversation_conflict' }]
     const stamp = iso()
     // One commit: a message kept without its turn would never run, and a retry of it would answer
@@ -3687,7 +3740,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
         updatedAt: stamp,
         idempotencyKey: key,
       })
-      if (!leadTurn) return { message: sent, turn: undefined }
+      if (!leadTurn) {
+        reopenLocalTasksForMessage(store, workspaceId, channel.id, stamp)
+        return { message: sent, turn: undefined }
+      }
       const taskWorkspace = bindTaskWorkspace(workspaceId)
       const status = {
         schemaVersion: 'adea-lead-turn/v1',
@@ -3720,7 +3776,6 @@ export function createLocalAgent(options: LocalAgentOptions) {
       })
       return { message: sent, turn: admission }
     })
-    if (!leadTurn) reopenLocalTasksForMessage(store, workspaceId, channel.id, stamp)
     return [201, { message: messageSummary(workspaceId, message), ...leadAdmission(turn) }]
   }
 
@@ -3728,6 +3783,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
    * A person's message in a group. Only the agents it addresses (its address request and its
    * @mentions, each one of the group's agents) take a turn, one each; a message that addresses
    * nobody runs nobody. An agent's answer is never a person's message, so it never starts a turn.
+   * Undefined when the same send was kept while this one waited on the machine.
    */
   async function postGroupMessage(
     workspaceId: string,
@@ -3735,7 +3791,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     input: Json,
     messageId: string,
     key: string | null
-  ): Promise<[number, unknown]> {
+  ): Promise<[number, unknown] | undefined> {
     const requested = isRecord(input.groupAddressRequest) ? input.groupAddressRequest : undefined
     if (
       input.groupAddressRequest !== undefined &&
@@ -3770,6 +3826,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (admission.choice.kind === 'unavailable') return [503, { code: 'local_agent_unavailable' }]
       admissions.set(agentId, admission)
     }
+    if (key && store.messageByKey(channel.id, key)) return undefined
     if (store.message(messageId)) return [409, { code: 'conversation_conflict' }]
     const stamp = iso()
     const message = store.transaction(() => {
@@ -3811,12 +3868,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
           admittedAt: stamp,
         })
       }
+      // Recorded with the message, once per (message, agent), and handed to each provider after.
+      for (const [agentId, link] of links)
+        if (link && link.state !== 'revoked')
+          external!.deliver(
+            agentId,
+            channel.id,
+            appended.id,
+            groupDeliveryKey(appended.id, agentId)
+          )
       return appended
     })
-    // Handed to each provider after the message is kept, once per (message, agent).
-    for (const [agentId, link] of links)
-      if (link && link.state !== 'revoked')
-        external!.deliver(agentId, channel.id, message.id, groupDeliveryKey(message.id, agentId))
     return [
       201,
       {

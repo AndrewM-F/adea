@@ -116,6 +116,7 @@ import {
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
+import { createRetainedCommands } from '@adea-ai/workspace-ui/retained-command'
 import { signOutAccountStorage } from '@adea-ai/workspace-ui/account-storage'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import type { DevSessionChatHost } from './dev-session-chat'
@@ -389,6 +390,7 @@ export function DesktopWorkspaceEntry(props: {
   // `keepLocalOnFailure`: a saved sign-in restored behind the local startup workspace. If the
   // cloud workspace cannot open, the local workspace comes back as it was at startup, never as an
   // offline state the person did not ask for.
+  const retainedCreate = createRetainedCommands(() => crypto.randomUUID())
   const openWorkspace = async (activeSession?: DesktopSession, keepLocalOnFailure = false) => {
     setPendingRestoredSession(undefined)
     const requestIsCurrent = workspaceRequestGuard.begin()
@@ -855,7 +857,10 @@ export function DesktopWorkspaceEntry(props: {
           >
             <WorkspaceEmpty
               onCreate={async (name) => {
-                await client()!.createWorkspace({ idempotencyKey: crypto.randomUUID(), name })
+                // Trying again after a lost answer keeps the key, so it makes one workspace.
+                await retainedCreate('workspace', name, (idempotencyKey) =>
+                  client()!.createWorkspace({ idempotencyKey, name })
+                )
                 await openWorkspace(session())
               }}
               // The bootstrap account label is the only creator identity

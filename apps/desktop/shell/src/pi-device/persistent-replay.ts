@@ -16,6 +16,7 @@ import { writeFileDurably } from '../durable-file'
 /** The most reservations kept at once; a request beyond it is refused until older ones expire. */
 export const PERSISTENT_REPLAY_MAX = 20_000
 
+/** The reservation could not be kept: too many are, or the disk refused it. Nothing ran. */
 export class PersistentReplayFullError extends Error {
   constructor() {
     super('PEER_DEV_REPLAY_FULL')
@@ -64,11 +65,17 @@ export function createPersistentReplayStore(path: string): RelayReplayStore {
         return 'duplicate'
       }
       if (live.length >= PERSISTENT_REPLAY_MAX) throw new PersistentReplayFullError()
-      entries = [...live, { id: key, expiresAt: Date.parse(reservation.expiresAt) }]
-      writeFileDurably(path, `${JSON.stringify({ v: 1, entries })}\n`, {
-        mode: 0o600,
-        directoryMode: 0o700,
-      })
+      const next = [...live, { id: key, expiresAt: Date.parse(reservation.expiresAt) }]
+      try {
+        writeFileDurably(path, `${JSON.stringify({ v: 1, entries: next })}\n`, {
+          mode: 0o600,
+          directoryMode: 0o700,
+        })
+      } catch {
+        // The request is refused, so it is not remembered as one that ran.
+        throw new PersistentReplayFullError()
+      }
+      entries = next
       return 'first'
     },
   }

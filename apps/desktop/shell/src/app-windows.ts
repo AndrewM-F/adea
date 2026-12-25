@@ -15,9 +15,8 @@
 //   unplugged or rearranged) is moved onto the primary display and shrunk to fit.
 // - A scope change (sign-in, sign-out, another workspace) reloads every pop-out, so each handshakes
 //   again under the new scope (channel/identity-commands.ts revokes every channel).
-import { existsSync, readFileSync } from 'node:fs'
-
 import { writeFileDurably } from './durable-file'
+import { readJsonStateForUpdate } from './json-state-file'
 
 const APP_WINDOW_QUERY = 'adeaWindow'
 export const MAX_APP_WINDOWS = 6
@@ -76,6 +75,8 @@ const MIN_SIZE = { width: 480, height: 360 }
 /** How much of a remembered frame must still be on a display for it to stay where it was. */
 const MIN_VISIBLE = 64
 const MAX_REMEMBERED_FRAMES = 32
+/** Across every workspace; one workspace reopens at most MAX_APP_WINDOWS. */
+const MAX_REMEMBERED_WINDOWS = 32
 const FRAME_WRITE_DELAY_MS = 400
 
 type AppWindowRefusal =
@@ -201,34 +202,35 @@ function isFrame(value: unknown): value is AppWindowFrame {
   return ['x', 'y', 'width', 'height'].every((key) => typeof frame[key] === 'number')
 }
 
+/**
+ * The remembered windows. Throws when the file cannot be read, or a newer Adea wrote it: it must
+ * not be written over. A damaged file is kept aside and reads as empty.
+ */
 function readState(path: string): StoredState {
   const empty: StoredState = { version: 1, open: [], frames: {} }
-  if (!existsSync(path)) return empty
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<StoredState>
-    if (parsed.version !== 1) return empty
-    const open: StoredWindow[] = []
-    for (const entry of Array.isArray(parsed.open) ? parsed.open : []) {
-      try {
-        if (typeof entry?.workspaceId !== 'string' || !ID_PATTERN.test(entry.workspaceId)) continue
-        if (!isFrame(entry.frame)) continue
-        open.push({
-          target: parseAppWindowTarget(entry.target),
-          workspaceId: entry.workspaceId,
-          frame: entry.frame,
-        })
-      } catch {
-        // A malformed record is dropped; the others still restore.
-      }
+  const parsed = readJsonStateForUpdate(path) as Partial<StoredState> | undefined
+  if (typeof parsed?.version === 'number' && parsed.version > 1)
+    throw new Error('app_windows_newer_version')
+  if (parsed?.version !== 1) return empty
+  const open: StoredWindow[] = []
+  for (const entry of Array.isArray(parsed.open) ? parsed.open : []) {
+    try {
+      if (typeof entry?.workspaceId !== 'string' || !ID_PATTERN.test(entry.workspaceId)) continue
+      if (!isFrame(entry.frame)) continue
+      open.push({
+        target: parseAppWindowTarget(entry.target),
+        workspaceId: entry.workspaceId,
+        frame: entry.frame,
+      })
+    } catch {
+      // A malformed record is dropped; the others still restore.
     }
-    const frames: Record<string, AppWindowFrame> = {}
-    if (parsed.frames && typeof parsed.frames === 'object')
-      for (const [key, frame] of Object.entries(parsed.frames))
-        if (isFrame(frame)) frames[key] = frame
-    return { version: 1, open: open.slice(0, MAX_APP_WINDOWS), frames }
-  } catch {
-    return empty
   }
+  const frames: Record<string, AppWindowFrame> = {}
+  if (parsed.frames && typeof parsed.frames === 'object')
+    for (const [key, frame] of Object.entries(parsed.frames))
+      if (isFrame(frame)) frames[key] = frame
+  return { version: 1, open: open.slice(0, MAX_REMEMBERED_WINDOWS), frames }
 }
 
 export function createAppWindows(input: {
@@ -248,13 +250,35 @@ export function createAppWindows(input: {
   frameWriteDelayMs?: number
 }) {
   const windows = new Map<string, OpenWindow>()
-  let state = readState(input.stateFile)
+  let state: StoredState = { version: 1, open: [], frames: {} }
+  /** Whether the saved windows were read; until then the file is not written. */
+  let loaded = false
+  let loadFailureLogged = false
+  /** Windows remembered for a workspace not restored in this run. */
+  let waiting: readonly StoredWindow[] = []
   let quitting = false
   let frameTimer: ReturnType<typeof setTimeout> | undefined
   const randomId = input.randomId ?? (() => crypto.randomUUID().replaceAll('-', ''))
   const frameDelay = input.frameWriteDelayMs ?? FRAME_WRITE_DELAY_MS
 
+  function load(): boolean {
+    if (loaded) return true
+    try {
+      const saved = readState(input.stateFile)
+      state = { ...saved, frames: { ...saved.frames, ...state.frames } }
+      waiting = saved.open
+      loaded = true
+    } catch {
+      if (!loadFailureLogged)
+        input.log?.('desktop shell: could not read the saved windows; they are left as they are')
+      loadFailureLogged = true
+    }
+    return loaded
+  }
+  load()
+
   function persist(): void {
+    if (!load()) return
     const frames: Record<string, AppWindowFrame> = { ...state.frames }
     for (const window of windows.values()) frames[window.key] = window.frame
     const keys = Object.keys(frames)
@@ -262,11 +286,14 @@ export function createAppWindows(input: {
       delete frames[key]
     state = {
       version: 1,
-      open: [...windows.values()].map((window) => ({
-        target: window.target,
-        workspaceId: window.workspaceId,
-        frame: window.frame,
-      })),
+      open: [
+        ...[...windows.values()].map((window) => ({
+          target: window.target,
+          workspaceId: window.workspaceId,
+          frame: window.frame,
+        })),
+        ...waiting,
+      ].slice(0, MAX_REMEMBERED_WINDOWS),
       frames,
     }
     try {
@@ -312,6 +339,9 @@ export function createAppWindows(input: {
         }
       if (windows.size >= MAX_APP_WINDOWS) refuse('app_window_limit')
       const windowId = construct(target, workspaceId, state.frames[key])
+      waiting = waiting.filter(
+        (entry) => entry.workspaceId !== workspaceId || targetKey(entry.target) !== key
+      )
       persist()
       return { windowId, reused: false }
     },
@@ -400,8 +430,9 @@ export function createAppWindows(input: {
     /** Reopens the pop-outs open at the last quit in this workspace. Returns how many opened. */
     restore(): number {
       const workspaceId = input.workspaceId()
-      if (!workspaceId) return 0
-      const restorable = state.open.filter((entry) => entry.workspaceId === workspaceId)
+      if (!workspaceId || !load()) return 0
+      const restorable = waiting.filter((entry) => entry.workspaceId === workspaceId)
+      waiting = waiting.filter((entry) => entry.workspaceId !== workspaceId)
       let opened = 0
       for (const entry of restorable) {
         if (windows.size >= MAX_APP_WINDOWS) break

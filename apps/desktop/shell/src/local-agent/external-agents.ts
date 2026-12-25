@@ -151,6 +151,9 @@ export type ExternalAgentDeliveryView = Readonly<{
 const ANSWER_WITHIN_SECONDS = 30 * 60
 const WEBHOOK_TIMEOUT_MS = 15_000
 const MAX_ATTEMPTS = 5
+/** While Adea's relay is out of reach nothing was sent, so a message waits this long for it. */
+const RELAY_WAIT_MS = 30 * 60_000
+const RELAY_RETRY_MS = 15_000
 /** Grok's routine body has no documented cap; this keeps every message well under MCP Events' 256 KiB. */
 const PAYLOAD_MAX_BYTES = 200 * 1024
 const HISTORY_MAX = 20
@@ -215,6 +218,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const log = options.log ?? (() => {})
   /** When a delivery that could not be sent may be tried again. */
   const retryAt = new Map<string, number>()
+  /** Since when the relay could not take a delivery. */
+  const relayDownSince = new Map<string, number>()
   /** When each waiting dot was last looked for a subscription. */
   const subscriptionCheckedAt = new Map<string, number>()
   /** When each link's answers were last asked for. */
@@ -267,6 +272,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
   async function fail(delivery: StoredExternalDelivery, failureCode: string) {
     retryAt.delete(delivery.deliveryKey)
+    relayDownSince.delete(delivery.deliveryKey)
     settleLocal(delivery, { state: 'failed', failureCode })
     await settleRemote(delivery, { state: 'failed', failureCode })
   }
@@ -277,6 +283,15 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     if (attempts >= MAX_ATTEMPTS) return fail({ ...delivery, attempts }, failureCode)
     store.updateExternalDelivery(delivery.deliveryKey, { attempts }, iso())
     retryAt.set(delivery.deliveryKey, now().getTime() + 2 ** attempts * 1000)
+  }
+
+  /** The provider was not asked yet: a short outage never fails the message. */
+  async function awaitRelay(delivery: StoredExternalDelivery) {
+    const at = now().getTime()
+    const since = relayDownSince.get(delivery.deliveryKey) ?? at
+    if (at - since >= RELAY_WAIT_MS) return fail(delivery, 'RELAY_UNAVAILABLE')
+    relayDownSince.set(delivery.deliveryKey, since)
+    retryAt.set(delivery.deliveryKey, at + RELAY_RETRY_MS)
   }
 
   async function payloadOf(
@@ -353,16 +368,25 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         }
       )
     } catch {
-      return later(delivery, 'RELAY_UNAVAILABLE')
+      return awaitRelay(delivery)
     }
     if (recorded.status === 404) return fail(delivery, 'LINK_REVOKED')
-    if (recorded.status !== 200) return later(delivery, 'RELAY_UNAVAILABLE')
+    if (recorded.status !== 200) return awaitRelay(delivery)
+    // An earlier try reached the provider although its answer was lost (a timeout): the agent has
+    // answered since, so handing the message over again would only run it a second time.
+    const known = isRecord(recorded.body) ? recorded.body.delivery : undefined
+    if (isRecord(known) && known.state === 'answered') {
+      retryAt.delete(delivery.deliveryKey)
+      relayDownSince.delete(delivery.deliveryKey)
+      settleLocal(delivery, { state: 'sent' })
+      return
+    }
     const payload = await payloadOf(delivery, conversationRef, group)
     if (typeof payload !== 'string') return fail(delivery, payload.failureCode)
     let request: Readonly<{ url: string; headers: Record<string, string>; body: string }>
     if (link.provider === 'openai_dot') {
       const subscription = await currentSubscription(link, cloud)
-      if (subscription === 'unavailable') return later(delivery, 'RELAY_UNAVAILABLE')
+      if (subscription === 'unavailable') return awaitRelay(delivery)
       if (!subscription) return fail(delivery, 'SUBSCRIPTION_MISSING')
       // One event per request; the same event id on every retry, as MCP Events asks.
       const eventId = `evt_${(await sha256Hex(delivery.deliveryKey)).slice(0, 32)}`
@@ -395,6 +419,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         body: payload,
       }
     }
+    relayDownSince.delete(delivery.deliveryKey)
     let response: Response
     try {
       response = await doFetch(request.url, {
@@ -599,6 +624,20 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     secrets.delete(webhookAccount(link.connectionId))
   }
 
+  /** Links being made right now, by connection. */
+  const connecting = new Set<string>()
+
+  /** Takes back a link that got no agent: nobody can chat with it, and it counts to the limit. */
+  async function takeBack(connectionId: string, cloud: ExternalAgentCloud) {
+    const answer = await cloud('DELETE', `/api/v1/account/external-agents/${connectionId}`).catch(
+      () => undefined
+    )
+    // Kept until Adea says so, for the next pass.
+    if (!answer || (answer.status !== 200 && answer.status !== 404)) return
+    secrets.delete(replyKeyAccount(connectionId))
+    store.forgetUnfinishedExternalLink(connectionId)
+  }
+
   async function tickOnce() {
     const open = store.openExternalDeliveries()
     const due = now().getTime()
@@ -613,6 +652,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         )
     const cloud = options.cloud()
     if (!cloud) return
+    for (const { connectionId } of store.unfinishedExternalLinks())
+      if (!connecting.has(connectionId))
+        await takeBack(connectionId, cloud).catch((error: unknown) =>
+          log(`external agent: taking back an unfinished link failed: ${String(error)}`)
+        )
     for (const link of store.externalLinks())
       if (link.provider === 'openai_dot' && link.state === 'pending' && !link.webhookSet)
         await watchSubscription(link, cloud).catch((error: unknown) =>
@@ -684,7 +728,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
   function queue(link: StoredExternalLink, input: Parameters<typeof record>[1]) {
     const delivery = record(link, input)
-    sendNow()
+    // After the caller's own commit, which may hold this row with the message it carries.
+    queueMicrotask(sendNow)
     return delivery
   }
 
@@ -733,35 +778,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       }
       const answer = created.body as ApiExternalAgentConnectionCreated
       const connectionId = answer.connection.id
-      let agentId: string
-      try {
-        await keepSecret(replyKeyAccount(connectionId), keys.privateKey)
-        agentId = await options.createAgent({
-          provider: input.provider,
-          label: input.label,
-          connectionId,
-          ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-        })
-      } catch (error) {
-        options.log?.(
-          `external agents: linking a ${input.provider} failed (${error instanceof ExternalAgentRefusal ? error.code : 'unexpected'})`
-        )
-        // No agent to chat with: the link is taken back, so the person can simply try again.
-        await cloud('DELETE', `/api/v1/account/external-agents/${connectionId}`).catch(
-          () => undefined
-        )
-        try {
-          secrets.delete(replyKeyAccount(connectionId))
-        } catch {
-          // The store that refused the key has none to remove.
-        }
-        throw error instanceof ExternalAgentRefusal
-          ? error
-          : new ExternalAgentRefusal(503, 'relay_unavailable')
-      }
       const stamp = iso()
-      const link = store.insertExternalLink({
-        agentId,
+      const unlinked = {
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
         connectionId,
         provider: input.provider,
@@ -769,7 +787,33 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         webhookSet: false,
         createdAt: stamp,
         updatedAt: stamp,
-      })
+      } as const
+      let agentId: string
+      connecting.add(connectionId)
+      try {
+        store.beginExternalLink(unlinked)
+        await keepSecret(replyKeyAccount(connectionId), keys.privateKey)
+        agentId = await store.finishExternalLink(unlinked, () =>
+          options.createAgent({
+            provider: input.provider,
+            label: input.label,
+            connectionId,
+            ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+          })
+        )
+      } catch (error) {
+        options.log?.(
+          `external agents: linking a ${input.provider} failed (${error instanceof ExternalAgentRefusal ? error.code : 'unexpected'})`
+        )
+        // No agent to chat with: the link is taken back, so the person can simply try again.
+        await takeBack(connectionId, cloud).catch(() => undefined)
+        throw error instanceof ExternalAgentRefusal
+          ? error
+          : new ExternalAgentRefusal(503, 'relay_unavailable')
+      } finally {
+        connecting.delete(connectionId)
+      }
+      const link = store.externalLink(agentId)!
       return { agentId, token: answer.token, mcpUrl: answer.mcpUrl, link: view(link) }
     },
 

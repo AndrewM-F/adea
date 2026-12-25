@@ -239,6 +239,15 @@ export function peerDevTier(operation: unknown): PeerAccessTier | undefined {
   return isPeerDevOperation(operation) ? PEER_DEV_OPERATIONS[operation] : undefined
 }
 
+/** Whether an operation only reads, so one whose answer was lost may be asked again as it is. */
+export function isPeerDevRead(operation: string): boolean {
+  return (
+    peerDevTier(operation) === 'read' ||
+    isPeerRepositoryRead(operation) ||
+    isPeerSessionResourceRead(operation)
+  )
+}
+
 /**
  * Set beside Octy's assertion on a change (an `operate` operation) by the machine that runs Octy,
  * when its agent host asked the person or matched their standing rule first (adea#448). A machine

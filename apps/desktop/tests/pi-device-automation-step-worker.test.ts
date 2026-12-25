@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -80,6 +81,8 @@ function harness(
     promptUnsent?: (sinceMs: number) => boolean
     /** What each report answers with: undefined accepts it. */
     reportErrors?: (Error | undefined)[]
+    /** What saving the settings file fails with, as a full disk would. */
+    saveError?: Error
   } = {}
 ) {
   let clock = T0
@@ -120,7 +123,10 @@ function harness(
               ...(options.held ? { held: options.held } : {}),
             }
           : {},
-      save: (value) => saved.push(value),
+      save: (value) => {
+        if (options.saveError) throw options.saveError
+        saved.push(value)
+      },
     },
     lane: {
       claim: async () => claims.shift() as Record<string, unknown> | undefined,
@@ -442,6 +448,15 @@ describe('the automation step worker', () => {
     expect(reports[0]).toMatchObject({ outcome: 'succeeded' })
   })
 
+  test('a checkout that could not be saved is refused, and nothing is claimed for it', async () => {
+    const h = harness({ saveError: new Error('ENOSPC') })
+    await expect(h.worker.control.configure(WORKSPACE, { worktreeId: 'wt_1' })).rejects.toThrow()
+    expect(await h.worker.control.status(WORKSPACE)).toMatchObject({ enabled: false })
+    h.commands.length = 0
+    await h.worker.tick()
+    expect(h.commands).toEqual([])
+  })
+
   test('a step whose prompt never reached its agent fails, and the agent is stopped', async () => {
     // Told at the launch, or only after the agent waited a while to become ready.
     for (const since of [0, 60_000]) {
@@ -519,6 +534,68 @@ describe('the automation step worker', () => {
     await lapsed.worker.tick()
     expect(lapsed.reports).toEqual([])
     expect(lapsed.saved.at(-1)).not.toHaveProperty('held')
+  })
+
+  test('a finished step the host did not hear about is told again, never run twice', async () => {
+    const lost = harness({
+      chosen: 'wt_1',
+      claims: [claim()],
+      reportErrors: [new AutomationRefusal('pi_device_unavailable')],
+    })
+    await lost.worker.tick()
+    expect(lost.reports).toEqual([])
+    const launches = () =>
+      lost.commands.filter((command) => command.operation === 'dev.session.launchDefault').length
+    expect(launches()).toBe(1)
+    const kept = (lost.saved.at(-1) as { held?: unknown }).held
+    await lost.worker.tick()
+    const finished = {
+      runId: RUN,
+      stepId: 'build',
+      attempt: 1,
+      outcome: 'succeeded',
+      outputReference: 'dev-session:ses_1',
+    }
+    expect(lost.reports).toEqual([expect.objectContaining(finished)])
+    expect(lost.saved.at(-1)).not.toHaveProperty('held')
+    expect(launches()).toBe(1)
+
+    // The app was killed before the host answered, and came back after the lease had lapsed.
+    const restarted = harness({
+      chosen: 'wt_1',
+      held: { ...(kept as object), leaseExpiresAt: T0 - 1 },
+      claims: [],
+    })
+    await restarted.worker.tick()
+    expect(restarted.reports).toEqual([expect.objectContaining(finished)])
+    expect(restarted.saved.at(-1)).not.toHaveProperty('held')
+
+    // A host that never takes a lapsed attempt's result does not hold up the next step for good.
+    const refusing = harness({
+      chosen: 'wt_1',
+      held: { ...(kept as object), leaseExpiresAt: T0 - 1 },
+      claims: [],
+      reportErrors: Array.from({ length: 3 }, () => new AutomationRefusal('pi_device_unavailable')),
+    })
+    await refusing.worker.tick()
+    await refusing.worker.tick()
+    expect(refusing.saved).toEqual([])
+    refusing.advance(10 * 60_000)
+    await refusing.worker.tick()
+    expect(refusing.saved.at(-1)).not.toHaveProperty('held')
+
+    // Another workspace is open meanwhile: the result waits for its own, for the same time at most.
+    const elsewhere = harness({
+      chosen: 'wt_1',
+      held: { ...(kept as object), workspaceId: 'wsp_other' },
+      claims: [],
+    })
+    await elsewhere.worker.tick()
+    expect(elsewhere.saved).toEqual([])
+    expect(elsewhere.reports).toEqual([])
+    elsewhere.advance(10 * 60_000)
+    await elsewhere.worker.tick()
+    expect(elsewhere.saved.at(-1)).not.toHaveProperty('held')
   })
 
   test('the window lists checkouts and picks only one that exists here', async () => {
@@ -663,6 +740,45 @@ describe('the step worker file across the rename (adea#445)', () => {
     expect(automationStepWorkerFile(path, legacy).load()).toEqual(stored)
     file.save({ v: 1, workspaces: {} })
     expect(automationStepWorkerFile(path, legacy).load()).toEqual({ v: 1, workspaces: {} })
+  })
+
+  test("a newer version's file stays where it is, and nothing is saved over it", () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-automation-file-'))
+    const path = join(root, 'a.json')
+    const newer = JSON.stringify({ v: 2, checkouts: ['wt'] })
+    writeFileSync(path, newer)
+    const file = automationStepWorkerFile(path)
+    expect(file.load()).toBeUndefined()
+    expect(() => file.save({ v: 1, workspaces: {} })).toThrow('AUTOMATION_SETTINGS_UNAVAILABLE')
+    expect(readdirSync(root)).toEqual(['a.json'])
+    expect(readFileSync(path, 'utf8')).toBe(newer)
+  })
+
+  test('a damaged file is kept beside the next save', () => {
+    for (const held of ['{"v":1,"workspaces":{"w":', JSON.stringify({ checkouts: ['wt'] })]) {
+      const root = mkdtempSync(join(tmpdir(), 'adea-automation-file-'))
+      const path = join(root, 'a.json')
+      writeFileSync(path, held)
+      const file = automationStepWorkerFile(path)
+      expect(file.load()).toBeUndefined()
+      const next = { v: 1, workspaces: { w: { worktreeId: 'wt_2' } } }
+      file.save(next)
+      file.save(next)
+      expect(automationStepWorkerFile(path).load()).toEqual(next)
+      const [aside, ...more] = readdirSync(root).filter((name) => name.includes('.corrupt-'))
+      expect(more).toEqual([])
+      expect(readFileSync(join(root, aside!), 'utf8')).toBe(held)
+    }
+  })
+
+  test('a file that cannot be read is never saved over', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'adea-automation-file-')), 'a.json')
+    // A folder in the file's place fails to read, as a failing disk would.
+    mkdirSync(path)
+    const file = automationStepWorkerFile(path)
+    expect(file.load()).toBeUndefined()
+    expect(() => file.save({ v: 1, workspaces: {} })).toThrow('AUTOMATION_SETTINGS_UNAVAILABLE')
+    expect(readdirSync(join(path, '..'))).toEqual(['a.json'])
   })
 
   test('nothing at either name reads as no file', () => {

@@ -156,6 +156,26 @@ describe('renderer storage carry-over', () => {
     })
   })
 
+  test('a send refused later in the session is made again with the next change', async () => {
+    let full = false
+    const fake = fakeWindow(() => {
+      if (full) throw new Error('ENOSPC')
+      return { wanted: true, revision: 'r1', delta: 1 }
+    })
+    globalThis.window = fake.target as unknown as Window & typeof globalThis
+    startRendererStorageCarryOver(fake.target as unknown as Window)
+    await settle()
+    full = true
+    fake.values.set('rail', 'narrow')
+    fake.listeners.get('pagehide')?.()
+    await settle()
+    full = false
+    fake.listeners.get('pagehide')?.()
+    await settle()
+    expect(fake.calls).toHaveLength(3)
+    expect(fake.calls.at(-1)).toMatchObject({ delta: { set: { rail: 'narrow' } } })
+  })
+
   test('a shell that does not want snapshots, or cannot answer, gets one call only', async () => {
     for (const answer of [() => ({ wanted: false }), () => Promise.reject(new Error('unknown'))]) {
       const fake = fakeWindow(answer)

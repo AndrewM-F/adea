@@ -44,6 +44,7 @@ import {
   type DesktopIdentityVerifier,
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
+import { authorityStoreFile } from '../shell/src/dev-runtime/project-session/store-file'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import type { CoreHost } from '../shell/src/herdr-core'
 import { startTestCore } from './fixtures/real-core'
@@ -163,9 +164,11 @@ async function boot(
     allowLocalCloneRemotes?: boolean
     /** The prepared worktree pool size the shipped shell sets. */
     preparedWorktrees?: number
+    /** The data directory of an earlier start, for a restart. */
+    dataDir?: string
   } = {}
 ): Promise<Boot> {
-  const dataDir = mkdtempSync(join(tmpdir(), 'adea-composition-'))
+  const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-composition-'))
   // The signed-in session (the Keychain-backed loader, injected below) is what
   // lets the shell re-prove node eligibility.
   const stateDir = join(dataDir, 'desktop-state')
@@ -353,6 +356,94 @@ function scriptedSupervisionAdapter(): SupervisionAdapter {
 }
 
 describe('dev runtime composition', () => {
+  test('state a newer app saved never stops an older app from starting', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-composition-'))
+    try {
+      const newer = (record: unknown) => JSON.stringify({ schemaVersion: 9, records: [record] })
+      const files: Record<string, string> = {
+        'identity/local.json': newer({ scope: OTHER_SCOPE, later: true }),
+        'identity/binding.json': newer({ later: true }),
+        'identity/device-scope.json': newer({ later: true }),
+        'harness/acp-connections.json': newer({ later: true }),
+        'grants/grants.json': newer({ later: true }),
+        'resources/cleanup-policies.json': newer({ later: true }),
+      }
+      for (const [name, content] of Object.entries(files)) {
+        mkdirSync(join(dataDir, 'dev-runtime', name, '..'), { recursive: true, mode: 0o700 })
+        writeFileSync(join(dataDir, 'dev-runtime', name), content, { mode: 0o600 })
+      }
+      // The device keeps the identity its projects are under, at every start.
+      for (let start = 0; start < 2; start += 1) {
+        const shell = await boot({ dataDir, unbound: true })
+        expect(shell.identity.currentScope()).toEqual(OTHER_SCOPE)
+        shell.currentHost().dispose()
+      }
+      for (const [name, content] of Object.entries(files))
+        expect(readFileSync(join(dataDir, 'dev-runtime', name), 'utf8')).toBe(content)
+      // Signing in again replaces the binding and keeps the newer one aside.
+      const signedIn = await boot({ dataDir })
+      expect(signedIn.identity.currentScope()).toEqual(SCOPE_A)
+      signedIn.currentHost().dispose()
+      const kept = readdirSync(join(dataDir, 'dev-runtime', 'identity')).find((name) =>
+        name.startsWith('binding.json.newer-')
+      )
+      expect(readFileSync(join(dataDir, 'dev-runtime', 'identity', kept!), 'utf8')).toBe(
+        files['identity/binding.json']!
+      )
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a damaged or lost device identity comes back, so the projects under it stay in view', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-composition-'))
+    const identityFile = join(dataDir, 'dev-runtime', 'identity', 'local.json')
+    const start = async () => {
+      const shell = await boot({ dataDir, unbound: true })
+      const scope = shell.identity.currentScope()
+      shell.currentHost().dispose()
+      return scope
+    }
+    try {
+      const scope = await start()
+      const saved = readFileSync(identityFile, 'utf8')
+      for (const damage of ['', saved.slice(0, 40), '\0'.repeat(200), '{"schemaVersion":1}']) {
+        writeFileSync(identityFile, damage, { mode: 0o600 })
+        expect(await start()).toEqual(scope)
+        expect(JSON.parse(readFileSync(identityFile, 'utf8')).records[0].scope).toEqual(scope)
+      }
+      rmSync(identityFile)
+      expect(await start()).toEqual(scope)
+      const kept = readdirSync(join(identityFile, '..')).filter((name) =>
+        name.startsWith('local.json.corrupt-')
+      )
+      expect(kept.length).toBeGreaterThan(0)
+
+      // A device from before the second copy: the ids left in the damaged file, proven by the
+      // project store that is named after them.
+      const copy = join(identityFile, '..', 'local-copy.json')
+      rmSync(copy)
+      const store = authorityStoreFile(dataDir, scope)
+      mkdirSync(join(store, '..'), { recursive: true, mode: 0o700 })
+      if (!existsSync(store)) writeFileSync(store, '', { mode: 0o600 })
+      writeFileSync(identityFile, saved.slice(0, -30), { mode: 0o600 })
+      expect(await start()).toEqual(scope)
+
+      // Ids that name no store here are not believed, and nothing new quietly takes their place.
+      rmSync(copy)
+      for (const name of kept) rmSync(join(identityFile, '..', name), { force: true })
+      for (const name of readdirSync(join(identityFile, '..')))
+        if (name.startsWith('local.json.corrupt-')) rmSync(join(identityFile, '..', name))
+      const flipped = scope.accountId.replace(/^./, (digit) => (digit === '0' ? '1' : '0'))
+      writeFileSync(identityFile, saved.replace(scope.accountId, flipped).slice(0, -30), {
+        mode: 0o600,
+      })
+      await expect(start()).rejects.toThrow('retained unread')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('enumerates a total operation/provider matrix over the real graph', async () => {
     const shell = await boot()
     try {

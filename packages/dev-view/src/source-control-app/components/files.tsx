@@ -324,10 +324,13 @@ export function FilesChanged(props: {
     }
   )
 
-  const updateDraft = (change: (current: ReviewDraft) => ReviewDraft) => {
-    const next = change(draft())
-    setDraft(next)
-    props.storage.saveDraft(props.pr.id, next)
+  // The saved draft, not the one shown: another window may have added to it, or sent it.
+  const savedDraft = (id: string): ReviewDraft =>
+    props.storage.loadDraft(id) ?? { ...draft(), body: '', comments: [] }
+  const updateDraft = (change: (current: ReviewDraft) => ReviewDraft, id = props.pr.id) => {
+    const next = change(savedDraft(id))
+    if (props.pr.id === id) setDraft(next)
+    props.storage.saveDraft(id, next)
   }
   const toggleViewed = (path: string, value: boolean) => {
     const next = new Set(viewed())
@@ -389,10 +392,17 @@ export function FilesChanged(props: {
     }))
 
   const submit = async () => {
-    const current = draft()
-    // Read now: by the time the review lands, another pull request or none can be open.
     const { id, headSha } = props.pr
-    const storage = props.storage
+    const shown = draft()
+    const current = savedDraft(id)
+    setDraft(current)
+    // Another window sent this review already.
+    if (
+      (shown.comments.length > 0 || shown.body.length > 0) &&
+      current.comments.length === 0 &&
+      current.body.length === 0
+    )
+      return
     setSubmitting(true)
     try {
       const item = await props.client.submitReview(
@@ -408,18 +418,19 @@ export function FilesChanged(props: {
           body: comment.body,
         }))
       )
-      // Only what was sent goes: the diff stays open for comments while a review is on its way.
+      // Only what was sent goes: a comment added since stays, and another pull request shown by
+      // now keeps its own draft.
       const sent = new Set(current.comments.map((comment) => comment.id))
-      const left = draft()
-      const next: ReviewDraft = {
-        headSha,
-        body: left.body === current.body ? '' : left.body,
-        verdict: 'comment',
-        comments: left.comments.filter((comment) => !sent.has(comment.id)),
-      }
-      setDraft(next)
-      storage.saveDraft(id, next)
-      setReviewOpen(false)
+      updateDraft(
+        (latest) => ({
+          ...latest,
+          body: latest.body === current.body ? '' : latest.body,
+          verdict: 'comment',
+          comments: latest.comments.filter((comment) => !sent.has(comment.id)),
+        }),
+        id
+      )
+      if (props.pr.id === id) setReviewOpen(false)
       props.actions.notify('Review submitted.', 'success')
       props.onSubmitted(item)
     } catch (error) {

@@ -450,8 +450,10 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     removing.add(id)
     try {
       await signOutHome(profile)
-      save(load().filter((entry) => entry.id !== id))
+      // The home first: stopped in between, or refused (a file still open on Windows), the account
+      // stays listed and can be removed again. The other way round its sign-in stays here unseen.
       deleteHome(id)
+      save(load().filter((entry) => entry.id !== id))
     } finally {
       removing.delete(id)
     }

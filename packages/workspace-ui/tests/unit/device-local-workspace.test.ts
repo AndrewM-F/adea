@@ -55,6 +55,29 @@ describe('device-local workspace identity', () => {
     expect(createDeviceLocalIdentity(memoryStorage('{not json')).apply(home).name).toBe('Home')
   })
 
+  test('two windows each keep the look the other one saved', async () => {
+    const storage = memoryStorage()
+    const first = createDeviceLocalIdentity(storage)
+    const second = createDeviceLocalIdentity(storage)
+    await first.update('home-1', { name: 'My Mac' })
+    await second.update('home-2', { name: 'Studio' })
+    await second.update('home-1', { scene: 'work' })
+    expect(createDeviceLocalIdentity(storage).apply(home)).toMatchObject({
+      name: 'My Mac',
+      scene: 'work',
+    })
+  })
+
+  test('a saved look that does not read is kept beside the one that replaces it', async () => {
+    const copy = `${deviceLocalWorkspaceStorageKey}:quarantine:v1`
+    const newer = JSON.stringify({ 'home-1': { name: 'My Mac', logo: { kind: 'video' } } })
+    for (const damaged of ['{"home-1":{"name":"My M', newer]) {
+      const storage = memoryStorage(damaged)
+      await createDeviceLocalIdentity(storage).update('home-1', { scene: 'work' })
+      expect(storage.getItem(copy)).toBe(damaged)
+    }
+  })
+
   test('Home draws the house when an older default (box or monogram) was saved', () => {
     for (const kind of ['box', 'monogram'] as const) {
       const stored = JSON.stringify({ 'home-1': { logo: { kind } } })

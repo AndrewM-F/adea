@@ -38,8 +38,9 @@ const POLL_MS = 5_000
  * Whether this browser may open the workspace's history: the workspace key reaches a session only
  * once the owner's main machine approves it. Re-reads while it is not approved and the page is
  * attended (a forgotten tab must not poll the hosted database all day), and stops once it is, once
- * the workspace turns out to seal nothing, or once a read fails (the relay is out of reach, and the
- * conversation says so where it matters).
+ * the workspace turns out to seal nothing, or once the first read fails (the relay is out of reach,
+ * and the conversation says so where it matters). A browser already shown as waiting keeps asking
+ * after a failed read: the approval may come while its network is away.
  */
 export function useRelayAccess(
   read: Accessor<(() => Promise<RelayAccessState | null>) | undefined>
@@ -50,16 +51,18 @@ export function useRelayAccess(
     if (!current) return
     let active = true
     let reading = false
+    let waiting = false
     const check = async () => {
       if (!active || reading) return
       reading = true
       try {
         const next = await current()
         if (!active) return
+        waiting = next !== null
         setState(next ?? undefined)
         if (next === null || next === 'approved') stop()
       } catch {
-        stop()
+        if (!waiting) stop()
       } finally {
         reading = false
       }

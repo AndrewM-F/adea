@@ -2,7 +2,8 @@
 // per-repo lock, a killed owner is proven gone and recovered, and the
 // idempotency ledger prevents duplicate work across timeout/retry — including
 // across processes.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   existsSync,
   mkdtempSync,
@@ -15,6 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createCleanupJournal } from '../shell/src/dev-runtime/worktrees/journal'
 import { createRepoMutationOwner } from '../shell/src/dev-runtime/worktrees/mutation-owner'
 import { until } from '../../../packages/dev-view/tests/until'
 
@@ -217,6 +219,104 @@ describe('cross-process repository mutation lock', () => {
     finish.resolve()
     await Promise.all([first, second])
     expect(order).toEqual(['first starts', 'first ends', 'second starts', 'second ends'])
+  })
+})
+
+describe('a lock whose owner never wrote its name', () => {
+  // A process killed between creating the lock and writing it leaves an empty file.
+  async function emptyLock(dir: string, commonDir: string): Promise<string> {
+    const owner = createRepoMutationOwner({ dataDir: dir, runtimeNodeId })
+    const release = await owner.holdLock(commonDir, 'worktree-create')
+    const lockDir = join(dir, 'dev-runtime', 'worktrees', 'locks')
+    const file = join(lockDir, readdirSync(lockDir)[0]!)
+    release()
+    writeFileSync(file, '')
+    return file
+  }
+
+  test('is waited for while it may still be written, and taken over once it is old', async () => {
+    const dir = scratch()
+    const commonDir = join(dir, 'repo')
+    const file = await emptyLock(dir, commonDir)
+    // In its own process: a wait that never yields would stop this one with it.
+    const attempt = () =>
+      Bun.spawnSync({
+        cmd: [
+          process.execPath,
+          '-e',
+          `import { createRepoMutationOwner } from ${JSON.stringify(new URL('../shell/src/dev-runtime/worktrees/mutation-owner.ts', import.meta.url).pathname)}
+           const owner = createRepoMutationOwner({ dataDir: ${JSON.stringify(dir)}, runtimeNodeId: ${JSON.stringify(runtimeNodeId)}, pollIntervalMs: 5 })
+           try {
+             (await owner.holdLock(${JSON.stringify(commonDir)}, 'worktree-create', 50))()
+             console.log('held')
+           } catch (error) { console.log(error.code) }`,
+        ],
+        timeout: 5_000,
+        stderr: 'inherit',
+      })
+        .stdout.toString()
+        .trim()
+    expect(attempt()).toBe('lock_timeout')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(file, old, old)
+    expect(attempt()).toBe('held')
+    expect(existsSync(file)).toBe(false)
+  })
+
+  test('is never there without the name of its owner', async () => {
+    const dir = scratch()
+    const owner = createRepoMutationOwner({ dataDir: dir, runtimeNodeId })
+    const lockDir = join(dir, 'dev-runtime', 'worktrees', 'locks')
+    const { writeSync } = fs
+    const atWrite: string[][] = []
+    // Where a process that ends now stops: before the record is written.
+    const write = spyOn(fs, 'writeSync').mockImplementation(((
+      ...args: Parameters<typeof writeSync>
+    ) => {
+      atWrite.push(readdirSync(lockDir).filter((name) => name.endsWith('.lock')))
+      return writeSync(...args)
+    }) as typeof writeSync)
+    try {
+      ;(await owner.holdLock(join(dir, 'repo'), 'follow-up delivery'))()
+    } finally {
+      write.mockRestore()
+    }
+    expect(atWrite.length).toBeGreaterThan(0)
+    expect(atWrite.flat()).toEqual([])
+    expect(readdirSync(lockDir)).toEqual([])
+  })
+
+  test('is not left behind by a disk that cannot take it', () => {
+    const dir = scratch()
+    const child = Bun.spawnSync({
+      cmd: [
+        'sh',
+        '-c',
+        `trap '' XFSZ; ulimit -f 0; exec "$0" -e "$1"`,
+        process.execPath,
+        `import { createRepoMutationOwner } from ${JSON.stringify(new URL('../shell/src/dev-runtime/worktrees/mutation-owner.ts', import.meta.url).pathname)}
+         const owner = createRepoMutationOwner({ dataDir: ${JSON.stringify(dir)}, runtimeNodeId: 'node' })
+         try { await owner.holdLock('/repo', 'worktree-create', 50) } catch (error) { console.log(error.code) }`,
+      ],
+      timeout: 5_000,
+      stderr: 'inherit',
+    })
+    expect(child.stdout.toString().trim()).toBe('EFBIG')
+    expect(readdirSync(join(dir, 'dev-runtime', 'worktrees', 'locks'))).toEqual([])
+  })
+})
+
+describe('cleanup journal', () => {
+  test('an entry written after a torn last line is kept', () => {
+    const file = join(scratch(), 'journal', 'plan.jsonl')
+    const journal = createCleanupJournal({ file })
+    const entry = { jobId: 'job', worktreeId: 'wt', step: 'quarantine' }
+    journal.append({ ...entry, seq: 1, state: 'started' })
+    const whole = readFileSync(file, 'utf8')
+    writeFileSync(file, whole + whole.slice(0, 20))
+    journal.append({ ...entry, seq: 2, state: 'completed', result: { trashRoot: '/trash' } })
+    expect(journal.completedSteps('job').get('quarantine')?.result).toEqual({ trashRoot: '/trash' })
+    expect(journal.replay().map(({ seq }) => seq)).toEqual([1, 2])
   })
 })
 

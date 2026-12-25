@@ -136,7 +136,8 @@ export function AgentSubtask(props: {
         text,
       })
       attempt = undefined
-      setDraft('')
+      // What was typed while it was sent is the next reply.
+      if (draft().trim() === text) setDraft('')
     } catch (failure) {
       setError(replyErrorMessage(role(), failure))
     }

@@ -91,6 +91,8 @@ async function setup(
     /** Whether the running host asks before a change; the pinned one does. */
     asksBeforeChanges?: boolean
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
+    /** What Adea's relay makes of the target's answer; unchanged when omitted. */
+    relay?: (answer: Response) => Promise<Response>
   } = {}
 ) {
   const runner = await machine(51, 'rnr_host')
@@ -184,7 +186,8 @@ async function setup(
       if (runtimeNodeId !== 'node-target')
         return Response.json({ code: 'RELAY_DEVICE_OFFLINE' }, { status: 409 })
       const answer = await handler(envelope)
-      return Response.json(answer.body, { status: answer.status })
+      const response = Response.json(answer.body, { status: answer.status })
+      return options.relay ? options.relay(response) : response
     },
     asksBeforeChanges: options.asksBeforeChanges ?? true,
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
@@ -245,6 +248,47 @@ describe('Octy’s machines tool', () => {
         .status
     ).toBe(200)
     expect(callers.at(-1)).toMatchObject({ peerId: `octy:${WORKSPACE}`, access: 'full' })
+  })
+
+  test('a change whose answer was lost reads as unknown, so Octy does not make it twice', async () => {
+    const unknown = { status: 504, body: { code: 'OCTY_MACHINES_OUTCOME_UNKNOWN' } }
+    const lost: [string, () => Promise<Response>, string][] = [
+      ['timed out', () => Promise.reject(new Error('TimeoutError')), 'RELAY_UNAVAILABLE'],
+      [
+        'the machine dropped off',
+        async () => Response.json({ code: 'RELAY_UNAVAILABLE' }, { status: 502 }),
+        'RELAY_UNAVAILABLE',
+      ],
+      ['no code', async () => new Response('gateway', { status: 524 }), 'RELAY_UNAVAILABLE'],
+      ['unreadable', async () => new Response('{"cut'), 'RELAY_RESULT_INVALID'],
+    ]
+    for (const [name, relay, code] of lost) {
+      const { machines, grantOcty, requests } = await setup({ relay })
+      grantOcty('full')
+      const run = (operation: string) =>
+        machines.run({ machineId: 'rnr_target', operation, body: {} })
+      expect(await run('dev.session.create'), name).toEqual(unknown)
+      // The machine did run it; only its answer was lost.
+      expect(requests, name).toHaveLength(1)
+      // A read is safe to repeat, so it still says why it failed.
+      expect(await run('dev.session.list'), name).toEqual({ status: 502, body: { code } })
+    }
+  })
+
+  test('a change the machine never ran is still refused', async () => {
+    for (const [status, code] of [
+      [409, 'RELAY_DEVICE_OFFLINE'],
+      [503, 'RELAY_DEVICE_BUSY'],
+      [503, 'CONTROL_GRANTS_UNAVAILABLE'],
+    ] as const) {
+      const { machines, grantOcty } = await setup({
+        relay: async () => Response.json({ code }, { status }),
+      })
+      grantOcty('full')
+      expect(
+        await machines.run({ machineId: 'rnr_target', operation: 'dev.session.create', body: {} })
+      ).toEqual({ status, body: { code } })
+    }
   })
 
   test('a host that cannot ask sends none of Octy’s changes, only its reads (adea#448)', async () => {

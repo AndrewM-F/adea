@@ -156,7 +156,8 @@ function isLeadTurnListRead(entry: { method: string; url: string }): boolean {
   return (
     entry.method === 'GET' &&
     /^\/api\/v1\/workspaces\/[^/]+\/lead-turns$/.test(url.pathname) &&
-    (url.search === '?state=awaiting_input' || url.search === '?state=active')
+    (url.search === '?state=awaiting_input' ||
+      /^\?state=active(&channelIds=[^&]*)?$/.test(url.search))
   )
 }
 

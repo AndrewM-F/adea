@@ -23,6 +23,7 @@ import {
 import { planIncludeCopy } from '../shell/src/dev-runtime/worktrees/include-copy'
 import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
+import { whileUnreadable } from './fs-faults'
 import { writeFakeBut } from './gitbutler-fake-but'
 import { git, initRepo } from './worktree-fixtures'
 
@@ -184,6 +185,20 @@ describe('GitButler host', () => {
     expect(JSON.parse(readFileSync(join(dir, 'gitbutler', 'state.json'), 'utf8'))).toEqual({
       consent: 'skipped',
     })
+  })
+
+  test('an answer is not replaced while it cannot be read, and Install is not left running', async () => {
+    const { h, dir } = host({ found: false })
+    const path = join(dir, 'gitbutler', 'state.json')
+    mkdirSync(join(dir, 'gitbutler'), { recursive: true })
+    const saved = '{"consent":"skipped","metrics":"off"}'
+    writeFileSync(path, saved)
+    await whileUnreadable(path, async () => {
+      await expect(h.setConsent('accepted')).rejects.toThrow('EIO')
+      await expect(h.install()).rejects.toThrow('EIO')
+      expect((await h.status()).install).toEqual({ state: 'idle' })
+    })
+    expect(readFileSync(path, 'utf8')).toBe(saved)
   })
 
   test('the metrics question is asked once: Turn off runs `but config metrics disable` (#319)', async () => {

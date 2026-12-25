@@ -170,6 +170,28 @@ test('a refused send keeps the draft and says why', async () => {
   expect(textarea().value).toBe('go')
 })
 
+test('text typed while a message is on its way stays for the next one', async () => {
+  publishMachineSelection('ws-typing', {
+    machines: [machine('online')],
+    choice: { machine: machine('online'), reason: 'last_used' },
+  })
+  flush()
+  const answer = Promise.withResolvers<unknown>()
+  const { sent } = mount('ws-typing', () => answer.promise)
+  button('Message Octy')!.click()
+  await settle()
+  textarea().value = 'go'
+  textarea().dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
+  await submit()
+  textarea().value = 'go, then write the notes'
+  textarea().dispatchEvent(new Event('input', { bubbles: true }))
+  answer.resolve({ message: { id: 'm-1' } })
+  await settle()
+  expect(sent).toEqual(['c-octy'])
+  expect(document.querySelector('textarea')?.value).toBe('go, then write the notes')
+})
+
 test('error copy', () => {
   expect(dispatchErrorMessage(new MachineNotConnectedError())).toBe(
     'Connect one of your machines to message Octy.'

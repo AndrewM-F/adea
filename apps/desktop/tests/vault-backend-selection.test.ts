@@ -65,7 +65,8 @@ function onPlatform(platform: string, body: string): Record<string, unknown> {
     let sets = 0;
     const keyring = (fail) => ({
       get: async ({ service, name }) => { if (fail === 'get') throw new Error('Object does not exist'); return slot.get(service + name) ?? null },
-      set: async ({ service, name, value }) => { if (fail === 'set') throw new Error('locked'); sets++; slot.set(service + name, value) },
+      set: async ({ service, name, value }) => { if (fail === 'set') throw new Error('locked'); if (!name.endsWith('.unlock-check')) sets++; slot.set(service + name, value) },
+      delete: async ({ service, name }) => slot.delete(service + name),
     });
     const read = (resolved, service = 'com.adea.desktop.dev-runtime', account = 'master-key-v1') => { try { return resolved.store.get(service, account)?.length ?? null } catch (error) { return error.code } };
     const out = {};
@@ -91,6 +92,7 @@ for (const platform of ['linux', 'win32'])
     out.seed = [read(first, 'com.adea.desktop.pi-device', 'node-seed-v1'), read(second, 'com.adea.desktop.pi-device', 'node-seed-v1')];
     out.sameKey = first.store.get('com.adea.desktop.dev-runtime', 'master-key-v1').equals(second.store.get('com.adea.desktop.dev-runtime', 'master-key-v1'));
     out.sets = sets;
+    out.left = [...slot.keys()].filter((name) => name.endsWith('.unlock-check'));
   `
       )
     ).toEqual({
@@ -99,6 +101,7 @@ for (const platform of ['linux', 'win32'])
       seed: [32, 32],
       sameKey: true,
       sets: 2,
+      left: [],
     })
   })
 

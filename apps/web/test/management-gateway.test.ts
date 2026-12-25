@@ -134,6 +134,20 @@ describe('shared management gateway (#1215)', () => {
     expect(JSON.stringify(outcome)).not.toContain('secret')
   })
 
+  test('a lost database connection is thrown on, never answered as a missing row', async () => {
+    const harness = dependencies()
+    const lost = Object.assign(new Error('write CONNECTION_CLOSED'), { code: 'CONNECTION_CLOSED' })
+    await expect(
+      gatewayFor(harness).run(
+        'project.update',
+        { principal: PRINCIPAL, workspaceId: MANAGEMENT_WORKSPACE },
+        async () => {
+          throw lost
+        }
+      )
+    ).rejects.toBe(lost)
+  })
+
   test('denied authorization never executes', async () => {
     const harness = dependencies({ allowed: false })
     const outcome = await gatewayFor(harness).run(

@@ -322,7 +322,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
   const { cliDataDir, readCliConfig, writeCliConfig } = await import('./state')
   const dataDir = resolvePath(cliDataDir(io.environment))
-  const config = readCliConfig(dataDir)
   try {
     // Windows has no mode bits: a data directory made outside the user profile would inherit
     // grants to every user. One this CLI makes gets an owner-only access list, and one that
@@ -331,6 +330,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       const { windowsOwnerAcl } = await import('../windows-owner-acl')
       windowsOwnerAcl().ensureDirectory(dataDir)
     }
+    const config = readCliConfig(dataDir)
     const { CliSecretStoreError, openCliSecretStore, parseSecretStoreKind } =
       await import('./secret-store')
     secretStoreError = CliSecretStoreError

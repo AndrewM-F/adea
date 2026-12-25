@@ -44,6 +44,8 @@ import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { HomeBackupError } from './local-agent/home-backup-format'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
+import { removeDeadTemporaries } from './dead-temporaries'
+import { readJsonStateForUpdate } from './json-state-file'
 import { readStateFile } from './state-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { desktopRendererFor } from './desktop-renderer'
@@ -703,6 +705,7 @@ export function createCommandSurface(
   const contentDir = join(dataDir, 'local-content')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   mkdirSync(contentDir, { recursive: true, mode: 0o700 })
+  removeDeadTemporaries(dataDir)
 
   const desktopPreferences = createDesktopPreferencesStore(stateDir)
 
@@ -813,10 +816,7 @@ export function createCommandSurface(
     id: string | null
     byExtension: Record<string, string>
   } {
-    const stored = readJson('default-editor.json') as {
-      id?: unknown
-      byExtension?: unknown
-    } | null
+    const stored = readJsonStateForUpdate(join(stateDir, 'default-editor.json'))
     const byExtension: Record<string, string> = {}
     if (stored?.byExtension && typeof stored.byExtension === 'object')
       for (const [extension, id] of Object.entries(stored.byExtension))
@@ -847,9 +847,8 @@ export function createCommandSurface(
     workspaceId: string
   }
   function contentIndex(): Record<string, ContentRef> {
-    const stored = readStateFile(contentIndexFile, {})
-    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
-    const index = stored as Record<string, ContentRef>
+    // An index that cannot be read throws: read as empty, the next write would drop every record.
+    const index = (readJsonStateForUpdate(contentIndexFile) ?? {}) as Record<string, ContentRef>
     // Refs written before the rename say `agent_hq_e2ee_sync`; they read as `adea_e2ee_sync`.
     for (const ref of Object.values(index)) {
       const policy = normalizeContentSynchronizationPolicy(ref?.synchronizationPolicy)
@@ -1336,7 +1335,13 @@ export function createCommandSurface(
       }
       createFileAtomicSync(join(contentDir, `${id}.sealed`), seal(String(input.plaintext ?? '')))
       index[id] = ref
-      writeContentIndex(index)
+      try {
+        writeContentIndex(index)
+      } catch (error) {
+        // Without its record the new file only blocks the retry of this content ID.
+        rmSync(join(contentDir, `${id}.sealed`), { force: true })
+        throw error
+      }
       return ref
     },
     local_content_read: (args) => {
@@ -1377,9 +1382,10 @@ export function createCommandSurface(
       if (!ref) throw new Error('local_content_revision_conflict')
       localContentRefInWorkspace(ref, workspaceId)
       requireContentRevision(ref, input.expectedRevision)
+      // The file first: stopped in between, its record still names it and the delete can be repeated.
+      rmSync(join(contentDir, `${id}.sealed`), { force: true })
       delete index[id]
       writeContentIndex(index)
-      rmSync(join(contentDir, `${id}.sealed`), { force: true })
       return null
     },
     local_content_search: (args) => {
@@ -1391,7 +1397,7 @@ export function createCommandSurface(
       for (const ref of Object.values(contentIndex())) {
         // Stop decrypting once the page is full.
         if (results.length >= limit) break
-        if (ref.workspaceId !== workspaceId) continue
+        if (ref?.workspaceId !== workspaceId) continue
         try {
           const plaintext = open(readFileSync(join(contentDir, `${ref.id}.sealed`), 'utf8'))
           if (!query || plaintext.toLowerCase().includes(query)) {

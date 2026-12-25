@@ -507,6 +507,28 @@ export function createRelayLeadTurn(options: {
     return prepareOn(intentId, handover)
   }
 
+  /**
+   * Asks the machine for a turn's dispatch receipt and relays its answer. A machine that answers it
+   * holds none never got the start (the connection dropped, or the app stopped, before it arrived):
+   * the turn then reads as prepared, so the person can start it again instead of waiting for a
+   * receipt that never comes. Starting again repeats the same command, so it cannot run twice.
+   */
+  async function receipt(intentId: string): Promise<ApiLeadTurnResponse> {
+    let none = false
+    const answers = await answered([
+      async () => {
+        const reply = await options.lead.lookup(intentId)
+        none = reply.data.receipt === null
+        return reply
+      },
+    ])
+    const recorded = await record<ApiLeadTurnResponse>(intentId, 'status', answers)
+    const { leadTurn } = recorded
+    return none && leadTurn.state === 'dispatch_pending' && !leadTurn.dispatchId
+      ? { ...recorded, leadTurn: { ...leadTurn, state: 'prepared' } }
+      : recorded
+  }
+
   /** Collects the turn's queued prepare, if this browser keeps one. */
   async function collect(intentId: string): Promise<ApiLeadTurnResponse | null> {
     let queued: RelayQueuedPrepare | null
@@ -620,18 +642,14 @@ export function createRelayLeadTurn(options: {
         // live. An offline machine leaves Adea's record, which says its live status is unknown.
         if (current.state === 'prepared') {
           try {
-            return await record(
-              intentId,
-              'status',
-              await answered([() => options.lead.lookup(intentId)])
-            )
+            return await receipt(intentId)
           } catch (error) {
             if (offline(error)) return { leadTurn: current }
             throw error
           }
         }
         if (current.state !== 'dispatch_pending') return { leadTurn: current }
-        return record(intentId, 'status', await answered([() => options.lead.lookup(intentId)]))
+        return receipt(intentId)
       }
       const dispatchId = current.dispatchId
       let completed = false

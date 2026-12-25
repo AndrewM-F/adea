@@ -477,24 +477,70 @@ export function balanceHomeLayout(
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 
+/**
+ * A saved Home record as `use` reads it. One it cannot use (damaged, or from a newer ADEA) is
+ * copied to the key's quarantine first, since the next save replaces it. Throws when the copy could
+ * not be made (storage is full): nothing may be saved over the record then.
+ */
+export function readHomeRecord<T>(
+  storage: () => StorageLike | undefined,
+  key: string,
+  use: (parsed: unknown) => T | undefined
+): T | undefined {
+  const raw = storage()?.getItem(key)
+  if (!raw) return undefined
+  let value: T | undefined
+  try {
+    value = use(JSON.parse(raw))
+  } catch {
+    value = undefined
+  }
+  if (value === undefined) storage()?.setItem(`${key}:quarantine:v1`, raw)
+  return value
+}
+
+const savedHomeSettings = (storage: () => StorageLike | undefined) =>
+  readHomeRecord(storage, HOME_SETTINGS_STORAGE_KEY, (parsed) =>
+    (parsed as { version?: unknown } | null)?.version === 1
+      ? normalizeHomeSettings(parsed)
+      : undefined
+  )
+
 export function readHomeSettings(storage: () => StorageLike | undefined): HomeSettingsV1 {
   try {
-    const raw = storage()?.getItem(HOME_SETTINGS_STORAGE_KEY)
-    return raw ? normalizeHomeSettings(JSON.parse(raw)) : defaultHomeSettings
+    return savedHomeSettings(storage) ?? defaultHomeSettings
   } catch {
     return defaultHomeSettings
   }
 }
 
+/** Whether the settings were saved. Saved settings that do not read are kept beside the new ones. */
 export function writeHomeSettings(
   storage: () => StorageLike | undefined,
   settings: HomeSettingsV1
-): void {
+): boolean {
   try {
-    storage()?.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+    // Throws while a record Home cannot use has no copy yet.
+    savedHomeSettings(storage)
+    const saved = storage()
+    saved?.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+    return saved !== undefined
   } catch {
     // Storage can be full or blocked; Home keeps working with the in-memory value.
+    return false
   }
+}
+
+/** `shown` changed to `next`, on top of the settings another window may have saved since. */
+export function mergeHomeSettings(
+  saved: HomeSettingsV1,
+  shown: HomeSettingsV1,
+  next: HomeSettingsV1
+): HomeSettingsV1 {
+  const changed = Object.entries(next).filter(
+    ([key, value]) => shown[key as keyof HomeSettingsV1] !== value
+  )
+  return { ...saved, ...Object.fromEntries(changed) }
 }
 
 /** Whether the app should open on Home: read once at launch, before the first route settles. */

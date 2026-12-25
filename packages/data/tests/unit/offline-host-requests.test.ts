@@ -72,11 +72,11 @@ test('a host that answers without a network is asked while the window is offline
   }
 })
 
-test('the web app still holds its requests until the browser is back online', async () => {
+test('the web app holds its reads until the browser is back online, and never a save', async () => {
   const { all, dispose } = clients(false)
   try {
     expect(all).toHaveLength(2)
-    for (const client of all) expect(await askOffline(client)).toEqual([])
+    for (const client of all) expect(await askOffline(client)).toEqual(['write'])
   } finally {
     dispose()
   }

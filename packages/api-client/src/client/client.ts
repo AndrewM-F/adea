@@ -64,6 +64,7 @@ import {
   type ApiRuntimeNodesResponse,
 } from '../runtime-connections'
 import { createRoamConnection, roamAnswer, type RoamRequestKind } from '../roam'
+import { answeredWithin, answerLimitMs } from './answer-deadline'
 import { createBusyBackoff, waitUnlessAborted } from './busy-backoff'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
 import type {
@@ -3096,8 +3097,10 @@ export class AgentHqApiClient {
 
   /** Sends one authenticated request and returns the raw response, whatever its status. */
   private async send(path: string, init: RequestInit = {}, accept = 'application/json') {
-    const local = await this.askLocalAgent(path, init)
-    if (local) return local
+    return (await this.askLocalAgent(path, init)) ?? this.sendToAdea(path, init, accept)
+  }
+
+  private async sendToAdea(path: string, init: RequestInit, accept = 'application/json') {
     const headers = this.authHeaders(new Headers(init.headers))
     headers.set('Accept', accept)
     const held = init.priority !== 'high' && /^(?:GET|HEAD)$/i.test(init.method ?? 'GET')
@@ -3157,7 +3160,7 @@ export class AgentHqApiClient {
   }
 
   relayEnvelope(path: string, envelope: unknown): Promise<Response> {
-    return this.send(path, {
+    return this.relayResponse(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(envelope),
@@ -3165,19 +3168,30 @@ export class AgentHqApiClient {
   }
 
   /** One raw relay route answer, for a queued command the session collects or withdraws. */
-  relayResponse(path: string, init: RequestInit): Promise<Response> {
-    return this.send(path, init)
+  async relayResponse(path: string, init: RequestInit): Promise<Response> {
+    const local = await this.askLocalAgent(path, init)
+    if (local) return local
+    return answeredWithin(answerLimitMs(init), init.signal, (signal) =>
+      this.sendToAdea(path, { ...init, signal })
+    )
   }
 
   protected async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const signal = init.signal
     throwIfAborted(signal)
-    const response = await this.send(path, init)
-    // A transport may resolve a raced response after cancellation arrived; the
-    // caller's cancellation still wins over that answer.
-    throwIfAborted(signal)
-    if (!response.ok) throw await this.failure(response)
-    return (await response.json()) as T
+    const read = async (response: Response): Promise<T> => {
+      // A transport may resolve a raced response after cancellation arrived; the
+      // caller's cancellation still wins over that answer.
+      throwIfAborted(signal)
+      if (!response.ok) throw await this.failure(response)
+      return (await response.json()) as T
+    }
+    // This machine's own answer has no deadline: its work (a run, a sign-in) takes what it takes.
+    const local = await this.askLocalAgent(path, init)
+    if (local) return read(local)
+    return answeredWithin(answerLimitMs(init), signal, async (deadline) =>
+      read(await this.sendToAdea(path, { ...init, signal: deadline }))
+    )
   }
 }
 

@@ -19,60 +19,65 @@ export type MessagingTokenStore = Readonly<{
   flushed: () => Promise<void>
 }>
 
-/** The stored map, or an empty one when the item is missing or not a map of strings. */
-function parseTokens(raw: string | undefined): Map<string, string> {
-  const tokens = new Map<string, string>()
-  if (!raw) return tokens
-  let parsed: unknown
+/** The stored map, empty when the item is missing; undefined when what is there is damaged. */
+function parseItem(raw: string | undefined): Record<string, unknown> | undefined {
+  if (!raw) return {}
   try {
-    parsed = JSON.parse(raw)
+    const parsed: unknown = JSON.parse(raw)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined
   } catch {
-    return tokens
+    return undefined
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return tokens
-  for (const [id, token] of Object.entries(parsed))
-    if (typeof token === 'string' && token.length > 0) tokens.set(id, token)
-  return tokens
 }
 
 /**
  * The messaging connector's token store over one credential-store account. `port` must already
  * hold the account (read at boot): it is read once here, never again, so a write still pending in
  * the port never blocks a read. Reads answer from memory; `flushed` tells whether the store took the
- * writes.
+ * writes. A damaged item reads as no tokens and is never written
+ * over, and an entry that is not a token is kept: either may hold what the other links still need.
  */
 export function createMessagingTokenStore(
   port: DesktopAuthKeychainPort,
   account: string = MESSAGING_TOKENS_ACCOUNT
 ): MessagingTokenStore {
-  let tokens = parseTokens(port.get(account))
+  const item = parseItem(port.get(account))
+  let tokens = new Map<string, string>()
+  const kept: Record<string, unknown> = {}
+  for (const [id, token] of Object.entries(item ?? {}))
+    if (typeof token === 'string' && token.length > 0) tokens.set(id, token)
+    else kept[id] = token
   /** What the credential store is known to hold. */
-  let kept = tokens
+  let held = new Map(tokens)
   // The port takes the whole map first; memory follows only once the port has accepted it.
-  const save = (next: Map<string, string>) => {
+  const save = (change: (entries: Map<string, unknown>) => void) => {
+    if (!item) throw new Error('the credential store item is damaged')
+    const next = new Map<string, unknown>([...Object.entries(kept), ...tokens])
+    change(next)
     if (next.size === 0) port.delete(account)
     else port.set(account, JSON.stringify(Object.fromEntries(next)))
-    tokens = next
   }
   return {
     get: (id) => tokens.get(id),
     set(id, token) {
       if (token.length === 0) throw new Error('a messaging token cannot be empty')
-      save(new Map(tokens).set(id, token))
+      save((entries) => entries.set(id, token))
+      tokens.set(id, token)
     },
     delete(id) {
       if (!tokens.has(id)) return
-      const next = new Map(tokens)
-      next.delete(id)
-      save(next)
+      save((entries) => entries.delete(id))
+      tokens.delete(id)
     },
     async flushed() {
-      const written = tokens
+      const written = new Map(tokens)
       try {
         await port.flushed?.()
-        kept = written
+        held = written
       } catch (error) {
-        tokens = kept
+        tokens = new Map(held)
         throw error
       }
     },

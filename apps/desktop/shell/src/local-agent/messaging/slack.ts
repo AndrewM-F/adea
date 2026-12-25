@@ -30,6 +30,20 @@ const tokenRejected = new Set([
   'not_allowed_token_type',
 ])
 
+/**
+ * Slack's own trouble, which it answers with status 200: worth another try, not a refusal. The last
+ * two are a workspace that is moving to Enterprise, unavailable until that is done.
+ * https://docs.slack.dev/reference/methods/apps.connections.open
+ */
+const slackTrouble = new Set([
+  'internal_error',
+  'fatal_error',
+  'service_unavailable',
+  'request_timeout',
+  'team_added_to_org',
+  'org_login_required',
+])
+
 const ts = (value: unknown): value is string =>
   typeof value === 'string' && /^\d{1,12}\.\d{6}$/.test(value)
 
@@ -154,7 +168,8 @@ export function createSlackTransport(
     if (response.status === 401 || tokenRejected.has(error))
       throw new ChannelError('token_rejected')
     if (error === 'missing_scope') throw new ChannelError('missing_scopes')
-    if (response.status >= 500 || !envelope) throw new ChannelError('unavailable')
+    if (response.status >= 500 || !envelope || slackTrouble.has(error))
+      throw new ChannelError('unavailable')
     throw new ChannelError('refused')
   }
 
@@ -189,7 +204,7 @@ export function createSlackTransport(
         invite: null,
       }
     },
-    async listen(onEvent, signal) {
+    async listen(onEvent, signal, onReady) {
       const url = await connectionUrl(signal)
       const frames = socketFrames(open(url), signal)
       for (;;) {
@@ -203,6 +218,7 @@ export function createSlackTransport(
           frames.close()
           return
         }
+        if (frame.type === 'hello') onReady()
         const envelopeId = frame.envelope_id
         if (!nonEmpty(envelopeId)) continue
         if (frame.type === 'events_api') {

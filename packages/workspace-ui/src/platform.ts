@@ -632,6 +632,8 @@ export type WorkspaceHomeBackupService = Readonly<{
       file: string
       /** Pi Roam chats that could not be read, so are not in the file. */
       omittedChats?: number
+      /** Messages that no longer open here, so are blank in the file. */
+      unreadableMessages?: number
     }>
   >
   restore(

@@ -47,6 +47,8 @@ import type {
   UserPrincipalRef,
 } from '@adea-ai/types'
 
+import { temporaryDatabaseFailure } from './database-failure'
+
 /** The store operations these commands wrap, typed by the store's own exports. */
 export type GroupGrantOperations = Readonly<{
   revokeGroupGrant: typeof revokeGroupGrant
@@ -222,7 +224,9 @@ export async function revokeGroupGrantCommand(
       }
     )
     return Object.freeze({ ok: true, revoked: revoked.revoked })
-  } catch {
+  } catch (error) {
+    // A database that could not answer refused nothing: a grant left in force must not read as gone.
+    if (temporaryDatabaseFailure(error)) throw error
     // A refusal never says which part was wrong.
     return UNAVAILABLE
   }
@@ -280,7 +284,9 @@ export async function shareGroupHistoryCommand(
       grant
     )
     return Object.freeze({ ok: true })
-  } catch {
+  } catch (error) {
+    // A database that could not answer refused nothing: a grant left in force must not read as gone.
+    if (temporaryDatabaseFailure(error)) throw error
     // A refusal never says which part was wrong.
     return UNAVAILABLE
   }

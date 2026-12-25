@@ -20,6 +20,7 @@ import {
   type RemoteStartAgent,
 } from '../../../lib/remote-dev'
 import { remoteDevSessionHref } from '../../../lib/remote-dev-link'
+import { createRemoteDraft } from '../../../lib/remote-draft'
 import { useRemoteDev } from '../../../lib/remote-dev-watch'
 import { RemoteSignedOutError } from '../../../lib/remote-machines'
 import { refusalText, useAction } from '../dev-session-status'
@@ -45,13 +46,20 @@ export function NewSessionPage(props: {
 }) {
   const navigate = useNavigate()
   const { dev, refetch } = useRemoteDev()
+  // A machine offered here stays while it does not answer: what was chosen and typed for it is on
+  // this page, and starting says it did not answer.
+  const offered = new Set<string>()
+  const offers = (workspaceId: string, machine: RemoteDevMachine) => {
+    const key = `${workspaceId} ${machine.machineId}`
+    if (machine.state !== 'online' || machine.unavailable) return offered.has(key)
+    if (machine.access !== 'full') return false
+    offered.add(key)
+    return true
+  }
   const hosts = createMemo((): Host[] =>
     (dev.latest?.workspaces ?? []).flatMap((workspace) =>
       workspace.machines
-        .filter(
-          (machine) =>
-            machine.state === 'online' && !machine.unavailable && machine.access === 'full'
-        )
+        .filter((machine) => offers(workspace.workspaceId, machine))
         .map((machine) => ({
           workspaceId: workspace.workspaceId,
           workspaceName: workspace.workspaceName,
@@ -159,7 +167,9 @@ function StartOn(props: { host: Host; onStarted: (sessionId: string) => void }) 
   const [query, setQuery] = createSignal('')
   const [agent, setAgent] = createSignal<AgentChoice>('default')
   const [worktree, setWorktree] = createSignal(false)
-  const [prompt, setPrompt] = createSignal('')
+  const [prompt, setPrompt, clearSent] = createRemoteDraft(
+    () => `prompt:${workspaceId}:${machine.machineId}`
+  )
   createEffect(
     () => checkouts.latest,
     (list) => {
@@ -179,6 +189,7 @@ function StartOn(props: { host: Host; onStarted: (sessionId: string) => void }) 
     const checkout = chosen()
     if (!checkout) return
     const wanted = agent()
+    const written = prompt()
     const runs: RemoteStartAgent =
       wanted === 'default' || wanted === 'shell' ? wanted : { installationId: wanted }
     void run(async () => {
@@ -186,8 +197,9 @@ function StartOn(props: { host: Host; onStarted: (sessionId: string) => void }) 
         checkout,
         agent: runs,
         newWorktree: worktree() && canWorktree(),
-        ...(wanted === 'shell' ? {} : { prompt: prompt() }),
+        ...(wanted === 'shell' ? {} : { prompt: written }),
       })
+      clearSent(written)
       props.onStarted(started.runtimeSessionId)
     })
   }

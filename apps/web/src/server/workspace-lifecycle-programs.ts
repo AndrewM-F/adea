@@ -38,7 +38,7 @@ import {
 } from './workspace-lifecycle-request'
 import { workspaceJsonResponse } from './workspace-response'
 import { readJsonRequest } from './bounded-request-body'
-import { WorkspaceRouteRefusal } from './effect/error-catalogue'
+import { storeRefusal, WorkspaceRouteRefusal } from './effect/error-catalogue'
 import { requestManagementOperations } from './management-composition'
 import { parseWorkspaceUpdate, parseWorkspaceOrder } from './workspace-request'
 import { digestTemporaryCredential, parseTemporaryCredential } from './temporary-session'
@@ -321,7 +321,7 @@ export function workspaceClaimProgram(
     const credential = parseTemporaryCredential(request.headers.get('x-adea-temporary-session'))
     if (!credential) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 
-    // Any failure of the claim, its digest included, answers the same 404.
+    // A refused claim, its digest included, answers the same 404.
     const database = yield* RequestDatabase
     const client = yield* database.client
     yield* Effect.tryPromise({
@@ -331,7 +331,7 @@ export function workspaceClaimProgram(
           target: resolution.principal,
         })
       },
-      catch: () => new WorkspaceRouteUnavailable(),
+      catch: storeRefusal(() => new WorkspaceRouteUnavailable()),
     })
     const payload: ApiWorkspaceClaimResponse = { claimed: true }
     return workspaceJsonResponse(payload, resolution, request, {

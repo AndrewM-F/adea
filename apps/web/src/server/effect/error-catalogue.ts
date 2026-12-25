@@ -1,6 +1,7 @@
 import type { PortableImportError } from '@adea-ai/db'
 import { Data } from 'effect'
 
+import { databaseUnavailableResponse, temporaryDatabaseFailure } from '../database-failure'
 import { withDesktopWorkspaceCors } from '../desktop-workspace'
 import type { WorkspacePrincipalResolution } from '../workspace-principal'
 import {
@@ -59,6 +60,12 @@ export class WorkspaceRouteCommandFailed extends Data.TaggedError('WorkspaceRout
   readonly cause: unknown
   readonly resolution: WorkspacePrincipalResolution
 }> {}
+/** The database could not finish the step for now: 503 with `Retry-After`. */
+export class WorkspaceRouteDatabaseUnavailable extends Data.TaggedError(
+  'WorkspaceRouteDatabaseUnavailable'
+)<{
+  readonly code: string
+}> {}
 /** A project already exists with different fields: 409 project_conflict. */
 export class WorkspaceRouteProjectConflict extends Data.TaggedError(
   'WorkspaceRouteProjectConflict'
@@ -98,10 +105,22 @@ export type WorkspaceRouteFailure =
   | WorkspaceRouteRefusal
   | WorkspaceRouteJsonFailure
   | WorkspaceRouteCommandFailed
+  | WorkspaceRouteDatabaseUnavailable
   | WorkspaceRouteProjectConflict
   | WorkspaceRouteAgentRevisionConflict
   | WorkspaceRoutePortableImportRefused
   | WorkspaceRoutePortableTooLarge
+
+/**
+ * A `tryPromise` catch for a step whose failures the route answers itself: `refusal` names the
+ * answer, and a temporary database failure stays one.
+ */
+export const storeRefusal =
+  <E>(refusal: (cause: unknown) => E) =>
+  (cause: unknown): E | WorkspaceRouteDatabaseUnavailable => {
+    const code = temporaryDatabaseFailure(cause)
+    return code ? new WorkspaceRouteDatabaseUnavailable({ code }) : refusal(cause)
+  }
 
 /** The portable routes' private, no-store JSON answer (the bytes match `Response.json`). */
 const PORTABLE_HEADERS = {
@@ -175,9 +194,15 @@ export function routeFailureResponse(
       })
     case 'WorkspaceRouteJsonFailure':
       return failureJson(request, error.body, error.status, error.headers, error.cors)
-    case 'WorkspaceRouteCommandFailed':
+    case 'WorkspaceRouteCommandFailed': {
       if (!commandFailed) throw error.cause
+      // A family's table knows its store's refusals. A lost connection or a deadlock is none of them.
+      const temporary = temporaryDatabaseFailure(error.cause)
+      if (temporary) return databaseUnavailableResponse(request, temporary)
       return commandFailed(error.cause, error.resolution, request)
+    }
+    case 'WorkspaceRouteDatabaseUnavailable':
+      return databaseUnavailableResponse(request, error.code)
     case 'WorkspaceRouteProjectConflict':
       return projectConflictResponse(request)
     case 'WorkspaceRouteAgentRevisionConflict':

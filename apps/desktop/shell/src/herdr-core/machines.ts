@@ -24,11 +24,12 @@
 // handed to ssh must be free of whitespace; that is checked, not assumed.
 import { isHerdrCoreId } from '../../../../../packages/types/src/machine-host'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
+import { writeFileDurably } from '../durable-file'
 import type { SshAskpass } from './askpass'
 import { CoreError } from './connection'
 import type { CoreHost } from './host'
@@ -831,11 +832,7 @@ export function createMachines(input: {
         invalid('the host key does not belong to this host')
       const current = entries()
       if (current.includes(line)) return
-      mkdirSync(dirname(input.knownHostsPath), { recursive: true, mode: 0o700 })
-      const temporary = `${input.knownHostsPath}.${process.pid}.tmp`
-      writeFileSync(temporary, `${[...current, line].join('\n')}\n`, { mode: 0o600 })
-      renameSync(temporary, input.knownHostsPath)
-      chmodSync(input.knownHostsPath, 0o600)
+      writeFileDurably(input.knownHostsPath, `${[...current, line].join('\n')}\n`)
     },
 
     async trustKnownHost(target) {

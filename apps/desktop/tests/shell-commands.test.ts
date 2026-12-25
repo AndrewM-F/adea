@@ -2,7 +2,8 @@
 // calls but this registry does not know fails at runtime. The per-command
 // contract tests live in `scripts/desktop-*.test.ts`; this keeps the registry
 // exercised from the desktop lane it belongs to.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   existsSync,
   mkdirSync,
@@ -13,8 +14,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
+import { whileUnreadable } from './fs-faults'
 import { createCommandSurface } from '../shell/src/commands'
 import {
   resetTerminalAppearance,
@@ -433,6 +435,35 @@ describe('desktop shell command surface', () => {
       ).toEqual({ ok: true, value: { updated: false, revision: fenced.value.revision } })
       expect(storedPreferences(dataDir)).toEqual({ windowOpacity: 'glassy' })
     } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('preferences and their revision are flushed before each replaces the saved one', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    const steps: string[] = []
+    const [flush, rename] = [fs.fsyncSync, fs.renameSync]
+    const spies = [
+      spyOn(fs, 'fsyncSync').mockImplementation((fd) => {
+        steps.push('flush')
+        flush(fd)
+      }),
+      spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        steps.push(basename(String(to)))
+        rename(from, to)
+      }),
+    ]
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const { value } = invoke('desktop_preferences_snapshot') as { value: { revision: string } }
+      steps.length = 0
+      invoke('desktop_preferences_compare_save', {
+        revision: value.revision,
+        preferences: { windowOpacity: 'glassy' },
+      })
+      expect(steps).toEqual(['flush', 'preferences-revision.json', 'flush', 'preferences.json'])
+    } finally {
+      for (const spy of spies) spy.mockRestore()
       rmSync(dataDir, { force: true, recursive: true })
     }
   })
@@ -906,6 +937,24 @@ describe('desktop shell command surface', () => {
       expect(terminalAppearanceEnv()).toEqual({ COLORFGBG: '15;0' })
     } finally {
       resetTerminalAppearance()
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('a file type choice is refused, not saved over the others, while they cannot be read', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const installed = [{ id: 'zed', label: 'Zed' }]
+      const invoke = createCommandSurface(dataDir, { externalEditors: () => installed })
+      await invoke('file_opener_set', { extension: 'md', id: 'zed' })
+      const path = join(dataDir, 'desktop-state', 'default-editor.json')
+      expect(
+        await whileUnreadable(path, () => invoke('file_opener_set', { extension: 'ts', id: 'zed' }))
+      ).toMatchObject({ ok: false })
+      expect(await invoke('default_editor_get')).toMatchObject({
+        value: { byExtension: { md: 'zed' } },
+      })
+    } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }
   })

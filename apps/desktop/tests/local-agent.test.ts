@@ -185,6 +185,126 @@ describe('the local conversation store', () => {
   })
 })
 
+describe('one damaged record in the store', () => {
+  /** Two conversations with a turn each, and one JSON column of one row cut short or `left`. */
+  async function damaged(table: string, column: string, where = '1', left?: string) {
+    const dataDir = tempDir()
+    const scope = { accountId: 'owner', workspaceId: WORKSPACE, runtimeNodeId: 'node' }
+    const local = createDeviceLocalAgent({
+      dataDir,
+      credentialStore: createInMemoryVaultKeyStore(),
+      host: () => undefined,
+      authorizeProjects: async () => () => {},
+      authorizeProjectConversations: async () => ({ scope, assertCurrent() {} }),
+    })
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    for (const name of ['First', 'Second'])
+      await call(local, 'POST', '/projects', { name, iconKey: 'folder' })
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    for (const id of ['one', 'two', 'three'])
+      await call(local, 'POST', `/channels/${channel.id}/messages`, {
+        messageId: id,
+        bodySealed: await local.content.seal(id, 'prompt', `say ${id}`),
+        leadTurn: true,
+      })
+    await call(local, 'GET', '/channels')
+    const db = new Database(localAgentStorePath(dataDir))
+    const { value } = db
+      .query(`SELECT ${column} AS value FROM ${table} WHERE ${where} ORDER BY rowid`)
+      .get() as { value: string }
+    const cut = left ?? value.slice(0, -1)
+    db.query(
+      `UPDATE ${table} SET ${column} = ? WHERE rowid = (SELECT rowid FROM ${table} WHERE ${where} ORDER BY rowid LIMIT 1)`
+    ).run(cut)
+    return {
+      get: async (path: string) => {
+        const answer = await call(local, 'GET', path)
+        expect(answer.status).toBe(200)
+        return answer.body
+      },
+      channel,
+      /** The row is as it was found: nothing wrote over it. */
+      kept: () => {
+        const found = db
+          .query(`SELECT ${column} AS value FROM ${table} WHERE ${column} = ?`)
+          .all(cut)
+        db.close()
+        expect(found).toHaveLength(1)
+      },
+    }
+  }
+
+  test.each(['body_sealed', 'sender', 'mentions'])(
+    "a message's %s never hides the conversation around it",
+    async (column) => {
+      const { get, channel, kept } = await damaged('messages', column, "id = 'two'")
+      const { messages } = await get(`/channels/${channel.id}/messages`)
+      expect(messages.map((message: any) => message.id)).toEqual(['one', 'two', 'three'])
+      expect(messages.map((message: any) => Boolean(message.bodySealed))).toEqual([
+        true,
+        column !== 'body_sealed',
+        true,
+      ])
+      expect((await get('/read-state')).readState).toHaveLength(3)
+      kept()
+    }
+  )
+
+  test('a turn stays listed as one whose outcome is unknown, beside the others', async () => {
+    const { get, channel, kept } = await damaged('lead_turns', 'status', "message_id = 'two'")
+    const { leadTurns } = await get(`/channels/${channel.id}/lead-turns`)
+    expect(leadTurns.map((turn: any) => [turn.messageId, turn.state])).toEqual([
+      ['three', 'blocked'],
+      ['two', 'unknown'],
+      ['one', 'blocked'],
+    ])
+    kept()
+  })
+
+  test.each(['{}', '7', 'null', '{"scope":null}'])(
+    'a record that parses as something else, %s, is as harmless as one that does not',
+    async (left) => {
+      for (const [table, column] of [
+        ['projects', 'summary'],
+        ['project_channel_bindings', 'binding'],
+        ['messages', 'sender'],
+      ] as const) {
+        const { get, channel, kept } = await damaged(table, column, '1', left)
+        expect(await get('/projects')).toHaveLength(2)
+        expect(await get('/channels')).toHaveLength(table === 'project_channel_bindings' ? 2 : 3)
+        const { messages } = await get(`/channels/${channel.id}/messages`)
+        expect(messages.map((message: any) => typeof message.sender.kind)).toEqual([
+          'string',
+          'string',
+          'string',
+        ])
+        kept()
+      }
+    }
+  )
+
+  test('a project keeps its place and its conversations, and the others keep their names', async () => {
+    const { get, kept } = await damaged('projects', 'summary')
+    const names = (await get('/projects')).map((project: any) => project.name)
+    expect(names).toHaveLength(2)
+    expect(names).toContain('Second')
+    expect(names.join()).toContain('Local project ')
+    expect(await get('/channels')).toHaveLength(3)
+    kept()
+  })
+
+  test('a project conversation whose owner cannot be read opens for nobody, and alone', async () => {
+    const { get, kept } = await damaged('project_channel_bindings', 'binding')
+    expect((await get('/channels')).map((channel: any) => channel.kind).toSorted()).toEqual([
+      'direct_agent',
+      'project',
+    ])
+    kept()
+  })
+})
+
 test('every Roam request is answered on this machine, as off while Roam is not in use', async () => {
   const local = agent()
   for (const path of [
@@ -689,6 +809,35 @@ describe('the local agent routes', () => {
     expect(topic.body.code).toBe('project_topic_unavailable')
   })
 
+  test('a lead turn sent again while the first send still waits is the same message and turn', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const seal = (messageId: string) => local.content.seal(messageId, 'prompt', 'plan the launch')
+    for (const [first, second] of [
+      ['turn-a', 'turn-a'],
+      ['turn-b', 'turn-b2'],
+    ] as const) {
+      const sends = [
+        { messageId: first, bodySealed: await seal(first), leadTurn: true },
+        { messageId: second, bodySealed: await seal(second), leadTurn: true },
+      ]
+      const answers = await Promise.all(
+        sends.map((body) =>
+          call(local, 'POST', `/channels/${channel.id}/messages`, body, {
+            'idempotency-key': first,
+          })
+        )
+      )
+      expect(answers.map((answer) => answer.status).toSorted()).toEqual([200, 201])
+      expect(answers[0]!.body.leadTurn.intentId).toBe(answers[1]!.body.leadTurn.intentId)
+    }
+    const listed = await call(local, 'GET', `/channels/${channel.id}/messages`)
+    expect(listed.body.messages).toHaveLength(2)
+  })
+
   test('a lead turn retried with the same key but a changed or omitted payer is a conflict', async () => {
     const local = agent()
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
@@ -787,6 +936,39 @@ describe('the local agent routes', () => {
     expect(second.body.message.id).toBe(first.body.message.id)
     const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
     expect(listed.body.messages).toHaveLength(1)
+  })
+
+  test('a send that stops half way keeps neither the message nor its turn, and a retry sends both', async () => {
+    const dataDir = tempDir()
+    const local = agent(dataDir)
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const post = async () =>
+      call(
+        local,
+        'POST',
+        `/channels/${channel.id}/messages`,
+        {
+          messageId: 'ask-1',
+          bodySealed: await local.content.seal('ask-1', 'prompt', 'hello'),
+          leadTurn: true,
+        },
+        { 'idempotency-key': 'ask' }
+      )
+    const disk = new Database(localAgentStorePath(dataDir))
+    disk.exec(
+      "CREATE TRIGGER full BEFORE INSERT ON lead_turns BEGIN SELECT RAISE(FAIL, 'disk is full'); END"
+    )
+    await expect(post()).rejects.toThrow('disk is full')
+    expect(disk.query('SELECT id FROM messages').all()).toEqual([])
+    disk.exec('DROP TRIGGER full')
+    disk.close()
+    expect(await post()).toMatchObject({
+      status: 201,
+      body: { message: { id: 'ask-1' }, leadTurn: { messageId: 'ask-1' } },
+    })
   })
 
   test("Octy's brief and suggestions (adea#446): one product message per occurrence, never twice", async () => {

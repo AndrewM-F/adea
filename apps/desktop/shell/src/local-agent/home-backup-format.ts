@@ -6,8 +6,6 @@ const VERSION = 1
 const MAX_TEXT_BYTES = 4 * 1024 * 1024
 const HOME_BACKUP_MAX_BYTES = 6 * 1024 * 1024
 export const HOME_BACKUP_MAX_ROWS = 10_000
-/** One text may fill the file: its whole size is what is bounded. */
-export const HOME_BACKUP_TEXT_LIMIT = MAX_TEXT_BYTES
 const deriveKey = promisify(scrypt)
 const B64 = /^[A-Za-z0-9_-]+$/
 

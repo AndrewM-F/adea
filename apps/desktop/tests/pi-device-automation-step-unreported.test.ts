@@ -156,7 +156,7 @@ describe('a step that ended while the host was away', () => {
     ])
   })
 
-  test('is left to the host once the lease has lapsed', async () => {
+  test('is still reported once the lease has lapsed, for the host to take or refuse', async () => {
     const host = machine()
     const worker = host.startApp()
     host.setReachable(false)
@@ -164,7 +164,7 @@ describe('a step that ended while the host was away', () => {
     host.advance(LEASE_MS)
     host.setReachable(true)
     await worker.tick()
-    expect(host.reports).toEqual([])
+    expect(host.reports).toEqual([expect.objectContaining({ attempt: 1, outcome: 'succeeded' })])
     expect(host.held()).toBeUndefined()
   })
 })

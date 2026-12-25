@@ -1,9 +1,9 @@
 // Control grants (adea#313): the store a controlled machine keeps of who may control it, and the
 // gate that refuses a command whose sender holds no live grant with full access.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import {
   generateRelayEncryptionKeyPair,
@@ -172,6 +172,39 @@ describe('control grant store', () => {
     expect(grants.migrateTargets([later], ['ssh:new'])).toBe(0)
     expect(grants.findOn('key:spk_1', 'ssh:new')).toBeUndefined()
     expect(grants.findOn('key:spk_new', 'ssh:build')).toBeUndefined()
+  })
+
+  test('the app and adea serve changing it at once lose no revocation', async () => {
+    const grants = store()
+    for (let index = 0; index < 40; index += 1) grants.grant({ ...peer, peerId: `key:${index}` })
+    // Two processes, each revoking its own half once both are up. The pause lets the other in: a
+    // change waits a second at most for its turn, and a loaded runner needs longer for a tight loop.
+    const source = join(import.meta.dir, '../shell/src/pi-device/control-grants.ts')
+    const revoke = `
+        const { createControlGrantStore } = await import(${JSON.stringify(source)})
+        const store = createControlGrantStore({ path: ${JSON.stringify(grants.path)} })
+        const mine = store.list().filter((_, index) => index % 2 === Number(process.env.HALF))
+        console.log('ready')
+        for await (const _ of console) break
+        for (const grant of mine) {
+          store.revoke(grant.id)
+          await Bun.sleep(5)
+        }`
+    const children = ['0', '1'].map((half) =>
+      Bun.spawn([process.execPath, '-e', revoke], {
+        env: { ...process.env, HALF: half },
+        stdin: 'pipe',
+        stdout: 'pipe',
+      })
+    )
+    await Promise.all(children.map((child) => child.stdout.getReader().read()))
+    for (const child of children) {
+      child.stdin.write('go\n')
+      void child.stdin.end()
+    }
+    expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0])
+    expect(grants.list().filter((grant) => grant.revokedAt === undefined)).toEqual([])
+    expect(readdirSync(dirname(grants.path))).toEqual([basename(grants.path)])
   })
 
   test('a file that does not parse is refused, never replaced', () => {
@@ -403,6 +436,58 @@ describe('control gate', () => {
     expect(await gate(command(k.own.keyId))).toBeUndefined()
     expect(await gate(command(k.fresh.keyId, 'result'))).toBeUndefined()
     expect(await gate(command('spk_unknown'))).toBeUndefined()
+  })
+
+  test('through the account relay a denied key never has access, and an approval that did not save is asked again', async () => {
+    const k = await keyring()
+    const grants = store()
+    const full = () => {
+      throw new Error('ENOSPC')
+    }
+    const answers: Array<(decision: true | 'denied') => void> = []
+    let failing = true
+    const second = await generateRelaySigningKeyPair('session')
+    const signed = await signer(() => new Date())
+    let current = k.value
+    const gate = createAccountControlGate({
+      // The disk fills as the first answer is saved.
+      store: {
+        ...grants,
+        revoke: full,
+        grant: (input) => (failing ? full() : grants.grant(input)),
+      },
+      workspaceId: 'ws',
+      deviceId: 'dev',
+      keyring: async () => current,
+      own: async () => new Set([k.own.keyId]),
+      ask: () => new Promise((resolve) => answers.push(resolve)),
+    })
+    const settle = async (decision: true | 'denied') => {
+      answers.shift()!(decision)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    // The keys approved before the first command are carried in; the two after it are asked about.
+    expect(await gate(command(k.full.keyId))).toBeUndefined()
+    current = {
+      ...k.value,
+      entries: [
+        ...k.value.entries,
+        k.entry(k.fresh.keyId, k.fresh.publicKey),
+        k.entry(second.keyId, second.publicKey),
+      ],
+    } as AuthorizedSenderKeyring
+    const approved = await signed(k.fresh)
+    expect(await gate(approved)).toEqual({ status: 403, code: 'CONTROL_GRANT_PENDING' })
+    await settle(true)
+    failing = false
+    expect(await gate(approved)).toEqual({ status: 403, code: 'CONTROL_GRANT_PENDING' })
+    await settle(true)
+    expect(await gate(approved)).toBeUndefined()
+    const denied = await signed(second)
+    expect(await gate(denied)).toEqual({ status: 403, code: 'CONTROL_GRANT_PENDING' })
+    await settle('denied')
+    expect(grants.find(`key:${second.keyId}`, 'ws')?.revokedAt).toBeDefined()
+    expect(await gate(denied)).toEqual({ status: 403, code: 'CONTROL_GRANT_REVOKED' })
   })
 
   test("only the person's own session whose key the window named is this app's window", async () => {

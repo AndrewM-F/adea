@@ -343,8 +343,10 @@ desktop sessions share one path, and the cursor travels explicitly.
 - A connect without a cursor starts at the server's head, so an event committed
   between a list read and the connect is never delivered. After such a connect
   the client refreshes, once, the active event-covered workspace queries whose
-  data predates the connect; the `workspace.position` frame then gives later
+  data predates the connect or is still being read; the `workspace.position` frame then gives later
   reconnects a cursor.
+- A change that arrives while a query is still on its first read has that query
+  read once more when the answer lands: the answer may be from before the change.
 - Each event family maps to the query groups it changes, narrowed by the
   payload's ids when it carries them; without them a family keeps its broad
   mapping, and an unknown family refreshes the workspace rather than being
@@ -417,7 +419,11 @@ desktop sessions share one path, and the cursor travels explicitly.
   (diagnostic `stopped`) instead of retrying a credential that cannot succeed. A
   revoked membership also refreshes the workspace list. The document becoming
   visible again or an explicit `reconnect()` makes one new attempt, since the
-  credential may have been refreshed. `draining` reconnects with normal backoff.
+  credential may have been refreshed. `draining` reconnects with normal backoff. A 401, 403 or
+  404 that is a web page comes from a proxy or a network's sign-in page, not from Adea, and
+  retries with backoff.
+- A connection silent for 60 seconds (four missed heartbeats, or no answer to the connect) is
+  dropped and reconnects with its cursor: one that died without closing never ends by itself.
 - A sequence gap or `resync_required` refetches authoritative current state
   while still advancing the cursor. A server resync resets the local sequence
   baseline so live events after an ahead-of-head cursor are not ignored. The

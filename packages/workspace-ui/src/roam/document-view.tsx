@@ -33,10 +33,13 @@ import {
   endedForGood,
   isStale,
   mapDrafts,
+  placeKept,
+  readKeptComments,
   toComment,
   type CommentDraft,
   type RoamDocumentsConnection,
 } from './documents-model'
+import { roamTyped } from './left'
 
 /** How often a moving cursor is told to the others. */
 const SELECT_MS = 120
@@ -63,6 +66,30 @@ export function RoamDocumentView(props: {
   const [cursors, setCursors] = createSignal<readonly PeerCursor[]>([])
   const [commenting, setCommenting] = createSignal(false)
   const [drafts, setDrafts] = createSignal<readonly CommentDraft[]>([])
+
+  // Kept until they are sent; put at their text once the document is there.
+  const typed = untrack(() =>
+    roamTyped(`document-comments:${at.workspace ?? ''}:${at.document}`, readKeptComments)
+  )
+  const [said, setSaid] = createSignal(typed.get()?.said ?? '')
+  const keep = () => {
+    const now = untrack(drafts).map((draft) => ({
+      ...draft,
+      ...(draft.from === undefined ? {} : { about: text.text.sliceString(draft.from, draft.to) }),
+    }))
+    const words = untrack(said)
+    typed.set(
+      now.length > 0 || words
+        ? { drafts: now, said: words, ...(request ? { request } : {}) }
+        : undefined
+    )
+  }
+  createEffect(
+    () => [ready(), drafts(), said()] as const,
+    ([open]) => {
+      if (open) keep()
+    }
+  )
 
   createNoticeToast(ended, { key: 'roam-document-ended', tone: 'warning', persistent: true })
 
@@ -117,7 +144,14 @@ export function RoamDocumentView(props: {
     stop = connection.watch('documents.open', at, {
       onEvent: (event) => {
         text.receive(event)
-        if (event.kind === 'opened') setReady(true)
+        if (event.kind !== 'opened') return
+        const kept = untrack(ready) ? undefined : typed.get()
+        if (kept) {
+          request = kept.request
+          setDrafts(placeKept(kept.drafts, text.text.toString()))
+          setCommenting(true)
+        }
+        setReady(true)
       },
       onEnd: (error) => {
         if (over) return left?.(error !== undefined)
@@ -332,11 +366,13 @@ export function RoamDocumentView(props: {
       <Show when={commenting() && ready() && writable()}>
         <CommentPanel
           drafts={drafts()}
+          said={said()}
+          onSay={setSaid}
           quote={selectedRange()?.quote}
-          onAdd={(said) =>
+          onAdd={(words) =>
             setDrafts((last) => [
               ...last,
-              { id: crypto.randomUUID(), text: said, ...selectedRange() },
+              { id: crypto.randomUUID(), text: words, ...selectedRange() },
             ])
           }
           onRemove={(id) => setDrafts((last) => last.filter((draft) => draft.id !== id))}
@@ -349,6 +385,7 @@ export function RoamDocumentView(props: {
               // The same id for every try, by hand too, so the agent never gets a comment twice.
               const which = sending.map(({ id }) => id).join(' ')
               if (request?.drafts !== which) request = { id: crypto.randomUUID(), drafts: which }
+              keep()
               try {
                 await connection.call('documents.comment', {
                   ...where,
@@ -390,6 +427,9 @@ function EditorSurface(props: {
 /** Comments are collected here and sent together, so the agent starts once for all of them. */
 function CommentPanel(props: {
   drafts: readonly CommentDraft[]
+  /** The comment being written. */
+  said: string
+  onSay: (text: string) => void
   /** The selected text the next comment is about; none for the whole document. */
   quote: string | undefined
   onAdd: (text: string) => void
@@ -397,15 +437,14 @@ function CommentPanel(props: {
   send: () => Promise<boolean>
   onSent: () => void
 }): JSX.Element {
-  const [said, setSaid] = createSignal('')
   const [sending, setSending] = createSignal(false)
   const full = () => props.drafts.length >= ROAM_COMMENTS_MAX
-  const count = () => props.drafts.length + (said().trim() && !full() ? 1 : 0)
+  const count = () => props.drafts.length + (props.said.trim() && !full() ? 1 : 0)
   const add = () => {
-    const text = said().trim()
+    const text = props.said.trim()
     if (!text || full()) return
     props.onAdd(text)
-    setSaid('')
+    props.onSay('')
   }
   return (
     <div class="flex max-h-1/2 min-h-0 flex-col gap-2 border-t p-3" data-roam-document-comments="">
@@ -453,16 +492,16 @@ function CommentPanel(props: {
         placeholder="Tell the agent what to change"
         rows={2}
         maxlength={ROAM_COMMENT_MAX}
-        value={said()}
+        value={props.said}
         disabled={sending() || full()}
-        onInput={(event) => setSaid(event.currentTarget.value)}
+        onInput={(event) => props.onSay(event.currentTarget.value)}
       />
       <div class="flex justify-end gap-2">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          disabled={!said().trim() || sending() || full()}
+          disabled={!props.said.trim() || sending() || full()}
           onClick={add}
         >
           Add another

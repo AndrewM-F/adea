@@ -148,6 +148,35 @@ describe('home settings', () => {
     expect(readHomeSettings(() => storage)).toBe(defaultHomeSettings)
     expect(readHomeSettings(() => undefined)).toBe(defaultHomeSettings)
   })
+
+  for (const saved of ['{"version":1,"layout":[["usa', JSON.stringify({ version: 2, dim: 35 })])
+    test(`settings Home cannot use (${saved.slice(0, 14)}) are kept beside the next save`, () => {
+      const values = new Map([[HOME_SETTINGS_STORAGE_KEY, saved]])
+      const storage = {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => void values.set(key, value),
+      }
+      const read = readHomeSettings(() => storage)
+      expect(read).toBe(defaultHomeSettings)
+      writeHomeSettings(() => storage, { ...read, dim: 0 })
+      expect(readHomeSettings(() => storage).dim).toBe(0)
+      expect(values.get(`${HOME_SETTINGS_STORAGE_KEY}:quarantine:v1`)).toBe(saved)
+    })
+
+  test('settings Home cannot use are not saved over while there is no room for a copy', () => {
+    const values = new Map([[HOME_SETTINGS_STORAGE_KEY, '{"version":1,"layout":[["usa']])
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.includes('quarantine')) throw new Error('full')
+        values.set(key, value)
+      },
+    }
+    const read = readHomeSettings(() => storage)
+    expect(read).toBe(defaultHomeSettings)
+    writeHomeSettings(() => storage, { ...read, dim: 0 })
+    expect(values.get(HOME_SETTINGS_STORAGE_KEY)).toBe('{"version":1,"layout":[["usa')
+  })
 })
 
 const all = () => true

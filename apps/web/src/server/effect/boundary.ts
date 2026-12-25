@@ -8,7 +8,8 @@
  * - success: the program's `Response`;
  * - expected failure: `mapping(error)`, the route family's single HTTP mapping;
  * - interruption (the client went away, `request.signal`): an empty 499 response;
- * - defect: the original thrown value is rethrown, so the Worker entry's existing fail-closed
+ * - a temporary database failure (a lost connection, a deadlock, a timeout): 503 with `Retry-After`;
+ * - any other defect: the original thrown value is rethrown, so the Worker entry's existing fail-closed
  *   handling and logging still apply. A legacy `RequestAnsweredError` defect answers with its own
  *   response, as the Promise request scope did.
  *
@@ -24,6 +25,7 @@ import {
   recordRequestFailure,
   type RequestScope,
 } from '../request-scope'
+import { databaseUnavailableResponse, temporaryDatabaseFailure } from '../database-failure'
 import { workerBindings } from '../worker-bindings'
 import { ControlPlaneClient, productionControlPlaneClient } from './control-plane-port'
 import { RuntimeConfig, runtimeEnvironment } from './runtime-config'
@@ -177,11 +179,14 @@ async function runInScope<E>(
     program.pipe(Effect.provideContext(services)),
     interruptOnAbort ? { signal: options.request.signal } : undefined
   )
-  return responseFromExit(exit, options.mapping)
+  return responseFromExit(exit, options)
 }
 
 /** Classifies one request's `Exit`. */
-function responseFromExit<E>(exit: Exit.Exit<Response, E>, mapping: HttpMapping<E>): Response {
+function responseFromExit<E>(
+  exit: Exit.Exit<Response, E>,
+  { mapping, request }: RunRequestOptions<E>
+): Response {
   if (Exit.isSuccess(exit)) return exit.value
   const expected = Cause.findErrorOption(exit.cause)
   if (Option.isSome(expected)) return mapping(expected.value)
@@ -190,6 +195,8 @@ function responseFromExit<E>(exit: Exit.Exit<Response, E>, mapping: HttpMapping<
   const defect = Cause.findDefect(exit.cause)
   if (Result.isSuccess(defect)) {
     if (defect.success instanceof RequestAnsweredError) return defect.success.response
+    const temporary = temporaryDatabaseFailure(defect.success)
+    if (temporary) return databaseUnavailableResponse(request, temporary)
     throw defect.success
   }
   throw Cause.squash(exit.cause)

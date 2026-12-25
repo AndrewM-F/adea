@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { createAuthAdapter } from '../../src/adapter'
 import { createBetterAuthDriver, type BetterAuthServerApi } from '../../src/better-auth-driver'
+import { AuthSessionUnavailableError } from '../../src/errors'
 
 const providerSession = {
   session: { expiresAt: new Date('2030-01-01T00:00:00.000Z'), id: 'session-1' },
@@ -125,6 +126,19 @@ describe('Better Auth server driver', () => {
     await expect(driver.refreshSession()).rejects.toMatchObject({
       message: 'Authentication provider request failed',
     })
+  })
+
+  test('a session store that cannot answer is not a signed-out person', async () => {
+    let statusCode = 500
+    const adapter = createAuthAdapter(
+      createBetterAuthDriver(
+        apiFixture({ getSession: async () => ({ data: null, error: { statusCode } }) })
+      ),
+      { provider: 'better-auth' }
+    )
+    await expect(adapter.refreshSession()).rejects.toBeInstanceOf(AuthSessionUnavailableError)
+    statusCode = 401
+    expect(await adapter.refreshSession()).toBeNull()
   })
 
   test('never revokes a different session when the requested id is absent or listing fails', async () => {

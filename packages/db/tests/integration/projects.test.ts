@@ -25,6 +25,7 @@ import {
 import { setProjectVisibility } from '../../src/project-sharing'
 import { archiveProjectChannels, restoreProjectChannels } from '../../src/project-state-policy'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { overlappingWrites } from '../fixtures/database-waits'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -57,6 +58,34 @@ describe.skipIf(!connectionUrl)('project persistence and isolation', () => {
 
   afterAll(async () => {
     await connection.close()
+  })
+
+  test('a create repeated while the first is still saving answers the same project', async () => {
+    const { principal: owner } = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `project-repeat-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'repeat',
+      name: 'Repeat',
+      owner,
+    })
+    const input = { iconKey: 'box', id: crypto.randomUUID(), name: 'Once' }
+    const create = (database: DatabaseConnection['db']) =>
+      createProject(database, workspace.id, owner, input)
+    const [first, second] = await overlappingWrites(connection.db, create, create)
+    expect(first.id).toBe(input.id)
+    expect(second).toEqual({ status: 'fulfilled', value: first })
+    const events = await connection.db
+      .select()
+      .from(workspaceEvents)
+      .where(
+        and(
+          eq(workspaceEvents.workspaceId, workspace.id),
+          eq(workspaceEvents.eventType, 'project.created')
+        )
+      )
+    expect(events).toHaveLength(1)
   })
 
   test('persists, reorders, updates, archives, and isolates projects', async () => {

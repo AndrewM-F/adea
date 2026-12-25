@@ -34,7 +34,7 @@ const now = () => Date.parse('2027-01-15T08:00:00.000Z')
  * A machine that answers `GET /v1/device` with `features` (left out when undefined) and keeps each
  * intent the way the Pi host does: a repeat must match the first one, or it is a conflict.
  */
-function machine(state: { features?: unknown; offline?: boolean }) {
+function machine(state: { features?: unknown; offline?: boolean; silent?: boolean }) {
   const deviceReads: number[] = []
   const delivered: Record<string, unknown>[] = []
   const stored = new Map<string, string>()
@@ -47,6 +47,7 @@ function machine(state: { features?: unknown; offline?: boolean }) {
     const attestation = { result: {}, plaintext: 'p' }
     if (request.method === 'GET' && request.path === '/v1/device') {
       deviceReads.push(deviceReads.length)
+      if (state.silent) throw Object.assign(new Error('silent'), { code: 'RELAY_UNAVAILABLE' })
       return {
         status: 200,
         body: {
@@ -335,4 +336,18 @@ test('a session’s lead context is sealed once per intent and rides only with t
     leadContext,
   })
   expect(keyless.delivered).toEqual([{ ...intent, conversationRef }])
+})
+
+test('a machine whose features did not come back is asked again, never sent a turn of its own', async () => {
+  const state = { features: { leadIntentConversationSession: true }, silent: true }
+  const device = machine(state)
+  const lead = createRelayLeadClient({ call: device.call, workspaceId, now })
+  const beside = { conversationRef: `conv_${'a'.repeat(64)}` }
+  await expect(lead.deliverIntent(intent, beside)).rejects.toMatchObject({
+    code: 'RELAY_UNAVAILABLE',
+  })
+  expect(device.delivered).toEqual([])
+  state.silent = false
+  await lead.deliverIntent(intent, beside)
+  expect(device.delivered).toEqual([{ ...intent, ...beside }])
 })

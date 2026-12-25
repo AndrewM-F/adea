@@ -21,7 +21,11 @@ import { withAgentProfileAvailability } from './agent-profile-availability'
 import { readJsonRequest } from './bounded-request-body'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
-import { WorkspaceRouteRefusal, type WorkspaceRouteFailure } from './effect/error-catalogue'
+import {
+  storeRefusal,
+  WorkspaceRouteRefusal,
+  type WorkspaceRouteFailure,
+} from './effect/error-catalogue'
 import type { RequestAuthority } from './effect/request-authority'
 import {
   admitPathId,
@@ -96,15 +100,20 @@ const refuse = (resolution: WorkspacePrincipalResolution, code: string, message:
     headers: noStore.headers,
   })
 
-const failure = (resolution: WorkspacePrincipalResolution) => (error: unknown) => {
-  if (error instanceof AgentModelProfileNameTakenError)
-    return refuse(resolution, 'AGENT_MODEL_PROFILE_NAME_TAKEN', 'Another profile has this name')
-  if (error instanceof AgentModelProfileConflictError)
-    return refuse(resolution, 'AGENT_MODEL_PROFILE_CONFLICT', 'Profile changed; refresh and retry')
-  if (error instanceof AgentModelProfileLimitError)
-    return refuse(resolution, 'AGENT_MODEL_PROFILE_LIMIT', 'Too many profiles')
-  return new WorkspaceRouteUnavailable()
-}
+const failure = (resolution: WorkspacePrincipalResolution) =>
+  storeRefusal((error) => {
+    if (error instanceof AgentModelProfileNameTakenError)
+      return refuse(resolution, 'AGENT_MODEL_PROFILE_NAME_TAKEN', 'Another profile has this name')
+    if (error instanceof AgentModelProfileConflictError)
+      return refuse(
+        resolution,
+        'AGENT_MODEL_PROFILE_CONFLICT',
+        'Profile changed; refresh and retry'
+      )
+    if (error instanceof AgentModelProfileLimitError)
+      return refuse(resolution, 'AGENT_MODEL_PROFILE_LIMIT', 'Too many profiles')
+    return new WorkspaceRouteUnavailable()
+  })
 
 const body = <A>(request: Request, parse: (value: unknown) => A | undefined) =>
   Effect.tryPromise({

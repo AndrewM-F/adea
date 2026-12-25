@@ -99,6 +99,8 @@ function fixture(
      *  the test-only opt-in, since fixtures clone a local origin). */
     production?: boolean
     runGit?: typeof runGit
+    /** The audit action whose write fails, as on a full disk. */
+    failAudit?: string
   } = {}
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'adea-managed-clone-')))
@@ -143,7 +145,13 @@ function fixture(
     dataDir,
     scope,
     worktreeService: service,
-    audit: { append: (entry: AuditEntry) => void audits.push(entry) },
+    audit: {
+      append: (entry: AuditEntry) => {
+        if (entry.action === options.failAudit)
+          throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        audits.push(entry)
+      },
+    },
     ...(options.limits ? { limits: options.limits } : {}),
     ...(options.production ? {} : { allowLocalRemotes: true }),
     ...(options.runGit ? { runGit: options.runGit } : {}),
@@ -412,6 +420,38 @@ describe('dev.project.clone (remote-only projects)', () => {
       const left = readdirSync(f.managedRoot)
       expect(left.filter((name) => name !== '.adea-worktree-trash')).toEqual([])
       expect(readdirSync(join(f.managedRoot, '.adea-worktree-trash'))).toEqual([])
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a clone the app ended while unbinding is back after a restart', async () => {
+    const f = fixture()
+    try {
+      const project = await cloneProject(f)
+      const repo = managedRepo(f)
+      const authority = () =>
+        createManagedCloneAuthority({ dataDir: f.dataDir, scope, worktreeService: f.service })
+      // The first half of an unbind: the clone is moved aside, the binding still stands.
+      await authority().prepareUnbind(project)
+      expect(existsSync(repo.canonicalRoot)).toBe(false)
+
+      authority()
+      expect(existsSync(join(repo.canonicalRoot, 'HEAD'))).toBe(true)
+      const resource = { kind: 'project', id: projectId, generation: project.version } as const
+      await f.run('dev.project.unbind', { projectId, expectedVersion: project.version }, resource)
+      expect(f.registry.load()).toHaveLength(0)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('a log that cannot be written never deletes the clone of a project just bound', async () => {
+    const f = fixture({ failAudit: 'repo.managed_cloned' })
+    try {
+      expect(await codeOf(() => cloneProject(f))).toBe('ENOSPC')
+      expect(await f.run('dev.project.list', {})).toMatchObject({ items: [{ id: projectId }] })
+      expect(existsSync(join(managedRepo(f).canonicalRoot, 'HEAD'))).toBe(true)
     } finally {
       f.cleanup()
     }

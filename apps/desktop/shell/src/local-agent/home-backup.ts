@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
+
 import { messageStatusText } from '@adea-ai/api-client'
-import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
+import { ContentKeyError, type ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 
 import type { LeadTurnRuntimeState } from '../../../../../packages/api-client/src/lead-turns'
 import type {
@@ -8,14 +10,17 @@ import type {
   RuntimeSession,
   Scope,
 } from '../../../../../packages/types/src/dev-runtime'
-import type { MessageSenderRef, SealedMessageBody } from '../../../../../packages/types/src/index'
+import {
+  isSealedMessageBody,
+  type MessageSenderRef,
+  type SealedMessageBody,
+} from '../../../../../packages/types/src/index'
 import { filteredTranscriptText } from '../dev-runtime/harness/transcript-content'
 import {
   decryptHomeBackup,
   encryptHomeBackup,
   HomeBackupError,
   HOME_BACKUP_MAX_ROWS,
-  HOME_BACKUP_TEXT_LIMIT,
   invalid,
   object,
   oneOf,
@@ -27,6 +32,9 @@ import { projectChannelKey, type ProjectConversationAuthorization } from './proj
 import type { LocalAgentStore, StoredChannel, StoredMessage } from './store'
 
 const HISTORY_ID = 'home-backup-history'
+/** Below a seal's one MiB, whatever the characters. */
+const HISTORY_PART = 256 * 1024
+const historyField = (part: number) => (part === 0 ? 'history' : `history.${part}`)
 const ID = /^[A-Za-z0-9._:-]{1,128}$/
 const LEAD_STATES = ['completed', 'failed', 'cancelled', 'timed_out', 'unknown'] as const
 
@@ -63,14 +71,32 @@ function bool(value: unknown): boolean {
   return value
 }
 
-function portableText(value: unknown, limit: number): string {
-  const raw = text(value, limit)
-  return filteredTranscriptText(raw)
+/**
+ * Text without secrets or private paths, cut to `limit` after them: what stands in for one can be
+ * longer than it was, and a file that holds more than its own limit could never be restored.
+ */
+function portableText(value: unknown, limit = Number.POSITIVE_INFINITY): string {
+  return filteredTranscriptText(text(value, Number.POSITIVE_INFINITY))
     .replace(/\b(?:gh[pousr]_|github_pat_|glpat-)[A-Za-z0-9_-]{8,}/gi, '[secret redacted]')
     .replace(/file:\/\/[^\s`"'<>]+/gi, '[private path]')
     .replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\s`"'<>]+/g, '[private path]')
     .replace(/(?<![\w:/])\/(?!\/)[^\s`"'<>]+/g, '[private path]')
+    .slice(0, limit)
 }
+
+/** What a damaged field of a stored row is in the file: one such field never stops the backup. */
+function sound<T>(read: () => T, instead: T): T {
+  try {
+    return read()
+  } catch {
+    return instead
+  }
+}
+const isId = (value: unknown): value is string => typeof value === 'string' && ID.test(value)
+const soundDate = (value: unknown) => sound(() => date(value), new Date(0).toISOString())
+const soundState = (value: unknown) =>
+  sound(() => oneOf(value, ['active', 'archived']), 'active' as const)
+const soundOrder = (value: unknown) => sound(() => number(value, 0), 0)
 
 function projectFrom(value: unknown) {
   const row = object(value)
@@ -113,7 +139,8 @@ function messageFrom(value: unknown) {
     channelId: id(row.channelId),
     sequence: number(row.sequence, 1),
     sender: oneOf(row.sender, ['user', 'agent', 'system']),
-    body: row.body === null ? null : portableText(row.body, HOME_BACKUP_TEXT_LIMIT),
+    // Files written before long text was split can hold more than one part's worth.
+    body: row.body === null ? null : portableText(row.body),
     field: oneOf(row.field, ['body', 'prompt']),
     replyToMessageId: nullableId(row.replyToMessageId),
     threadRootMessageId: nullableId(row.threadRootMessageId),
@@ -147,7 +174,7 @@ function sessionFrom(value: unknown) {
       const item = object(entry)
       return {
         role: oneOf(item.role, ['user', 'assistant']),
-        text: portableText(item.text, HOME_BACKUP_TEXT_LIMIT),
+        text: portableText(item.text),
       }
     }),
   }
@@ -232,7 +259,6 @@ function transcript(events: readonly RuntimeEvent[]) {
     if (typeof value !== 'string' || !value) continue
     if (event.kind === 'turn.assistant_delta') {
       delta += value
-      if (delta.length > HOME_BACKUP_TEXT_LIMIT) throw new HomeBackupError('too_large')
     } else if (event.kind === 'turn.assistant_message') {
       delta = ''
       lines.push({ role: 'assistant', text: value })
@@ -242,20 +268,34 @@ function transcript(events: readonly RuntimeEvent[]) {
     }
   }
   flush()
-  return lines
+  const parts = lines.flatMap(({ role, text: whole }) =>
+    textParts(whole).map((part) => ({ role, text: part }))
+  )
+  if (parts.length > HOME_BACKUP_MAX_ROWS) throw new HomeBackupError('too_large')
+  return parts
 }
 
 const CHAT_TEXT_PART = 64 * 1024
 
 /** A long answer becomes several messages. Redacted first: a cut must never split a secret. */
 function textParts(whole: string): string[] {
-  const safe = portableText(whole, Number.POSITIVE_INFINITY)
+  return cut(portableText(whole), CHAT_TEXT_PART)
+}
+
+/** A message stays whole unless it no longer fits one seal, which redaction can cause. */
+function messageParts(whole: string): string[] {
+  const said = portableText(whole)
+  return Buffer.byteLength(said) > 1024 * 1024 ? cut(said, HISTORY_PART) : [said]
+}
+
+/** Pieces of at most `size`, never inside a character. */
+function cut(whole: string, size: number): string[] {
   const parts: string[] = []
-  for (let from = 0; from < safe.length;) {
-    let to = Math.min(from + CHAT_TEXT_PART, safe.length)
-    const last = safe.charCodeAt(to - 1)
-    if (to < safe.length && last >= 0xd800 && last <= 0xdbff) to -= 1
-    parts.push(safe.slice(from, to))
+  for (let from = 0; from < whole.length;) {
+    let to = Math.min(from + size, whole.length)
+    const last = whole.charCodeAt(to - 1)
+    if (to < whole.length && last >= 0xd800 && last <= 0xdbff) to -= 1
+    parts.push(whole.slice(from, to))
     from = to
   }
   return parts
@@ -298,7 +338,7 @@ async function chatRows(roam: RoamHistoryAccess, chat: RoamChat) {
     channel: {
       id: chat.id,
       kind: 'direct_agent',
-      title: chat.title.slice(0, 512),
+      title: chat.title,
       lifecycleState: 'active',
       visibility: 'participants',
       sortOrder: 0,
@@ -333,9 +373,18 @@ export function createHomeBackup(options: HomeBackupOptions) {
   async function history(workspaceId: string): Promise<RestoredDevHistory> {
     const encoded = store.restoredHomeHistory(workspaceId)
     if (!encoded) return { projects: [], sessions: [] }
-    return JSON.parse(
-      await options.openField(HISTORY_ID, 'history', JSON.parse(encoded))
-    ) as RestoredDevHistory
+    const seals = [JSON.parse(encoded) as ContentSeal | ContentSeal[]].flat()
+    const parts = await Promise.all(
+      seals.map((seal, part) => options.openField(HISTORY_ID, historyField(part), seal))
+    )
+    return JSON.parse(parts.join('')) as RestoredDevHistory
+  }
+  /** The restored transcripts, in as many seals as they need: one seal holds a bounded text. */
+  async function sealedHistory(data: RestoredDevHistory): Promise<ContentSeal | ContentSeal[]> {
+    const seals: ContentSeal[] = []
+    for (const part of cut(JSON.stringify(data), HISTORY_PART))
+      seals.push(await options.sealField(HISTORY_ID, historyField(seals.length), part))
+    return seals.length === 1 ? seals[0]! : seals
   }
   return async (input: unknown): Promise<unknown> => {
     if (busy) throw new HomeBackupError('unavailable')
@@ -365,39 +414,92 @@ export function createHomeBackup(options: HomeBackupOptions) {
             .map((row) => [row.id, row.repoIds])
         )
         const previous = new Map(saved.projects.map((row) => [row.id, row.repoIds]))
-        const projects = store.listProjects(workspaceId).map((row) => ({
+        const listed = store.listProjects(workspaceId).filter((row) => isId(row.id))
+        const projects = listed.map((row) => ({
           ...row,
+          name: typeof row.name === 'string' ? row.name : 'Local project',
+          createdAt: soundDate(row.createdAt),
+          updatedAt: soundDate(row.updatedAt),
+          sortOrder: soundOrder(row.sortOrder),
+          lifecycleState: soundState(row.lifecycleState),
           repoIds: bindings.get(row.id) ?? previous.get(row.id) ?? [],
         }))
         const projectIds = new Set(projects.map((row) => row.id))
+        const primaries = new Set<string>()
         const channels: unknown[] = stored.channels.flatMap((row) => {
-          const binding = row.kind === 'project' ? store.projectChannelBinding(row.id) : undefined
+          const binding = store.projectChannelBinding(row.id)
           if (
-            row.kind === 'project' &&
+            (binding || row.kind === 'project') &&
             (!binding || !withinScope(access.scope, binding) || !projectIds.has(binding.projectId))
           )
             return []
+          const primary = binding?.primary === true && !primaries.has(binding.projectId)
+          if (primary) primaries.add(binding.projectId)
           return [
-            { ...row, projectId: binding?.projectId ?? null, primary: binding?.primary ?? false },
+            {
+              ...row,
+              kind: binding ? 'project' : row.kind === 'group' ? 'group' : 'direct_agent',
+              title: typeof row.title === 'string' ? row.title : 'Conversation',
+              lifecycleState: soundState(row.lifecycleState),
+              visibility: row.visibility === 'workspace' ? 'workspace' : 'participants',
+              sortOrder: soundOrder(row.sortOrder),
+              createdAt: soundDate(row.createdAt),
+              updatedAt: soundDate(row.updatedAt),
+              projectId: binding?.projectId ?? null,
+              primary,
+            },
           ]
         })
         const channelIds = new Set((channels as { id: string }[]).map((row) => row.id))
         const messages: unknown[] = []
+        const channelOfMessage = new Map(stored.messages.map((row) => [row.id, row.channelId]))
+        const sequences = new Map<string, number>()
+        // A message that does not open is kept blank and counted, never silently missing.
+        let unreadableMessages = 0
+        let refused: ContentKeyError | undefined
+        let opened = false
         for (const row of stored.messages) {
           if (!channelIds.has(row.channelId)) continue
-          messages.push({
-            ...row,
-            sender: row.sender.kind,
-            // An answer has a seal of its own kind. The copy is sealed again as ordinary text.
-            field: row.bodySealed?.field === 'prompt' ? 'prompt' : 'body',
-            // A recorded status has no sealed body; the copy keeps it in the words it is shown in.
-            body: row.deleted
-              ? null
-              : row.bodySealed
-                ? await options.open(row.bodySealed)
-                : row.bodyStatus && messageStatusText(row.bodyStatus),
-          })
+          let body: string | null = null
+          if (isSealedMessageBody(row.bodySealed) && !row.deleted)
+            try {
+              body = await options.open(row.bodySealed)
+              opened = true
+            } catch (error) {
+              if (!(error instanceof ContentKeyError)) throw error
+              refused = error
+            }
+          if (body === null && !row.deleted && !row.bodyStatus) unreadableMessages += 1
+          // A recorded status has no sealed body; the copy keeps it in the words it is shown in.
+          if (!row.deleted && !row.bodySealed && row.bodyStatus) {
+            const { bodyStatus } = row
+            body = sound(() => messageStatusText(bodyStatus), null)
+          }
+          const inChannel = (reference: unknown) =>
+            isId(reference) && channelOfMessage.get(reference) === row.channelId ? reference : null
+          const messageId = isId(row.id) ? row.id : randomUUID()
+          for (const [part, said] of (body ? messageParts(body) : [body]).entries()) {
+            const sequence = (sequences.get(row.channelId) ?? 0) + 1
+            sequences.set(row.channelId, sequence)
+            messages.push({
+              ...row,
+              id: `${messageId}${part === 0 ? '' : `.${part}`}`,
+              sequence,
+              sender: sound(() => oneOf(row.sender.kind, ['user', 'agent', 'system']), 'system'),
+              // An answer is sealed for its question; in the file it is the text of its own message.
+              field: row.bodySealed?.field === 'prompt' ? 'prompt' : 'body',
+              body: said,
+              replyToMessageId: inChannel(row.replyToMessageId),
+              threadRootMessageId: inChannel(row.threadRootMessageId),
+              deletedAt: row.deletedAt === null ? null : soundDate(row.deletedAt),
+              editedAt: row.editedAt === null ? null : soundDate(row.editedAt),
+              createdAt: soundDate(row.createdAt),
+              updatedAt: soundDate(row.updatedAt),
+            })
+          }
         }
+        // Nothing opened at all: this is the wrong key, not a damaged message.
+        if (refused && !opened) throw refused
         // A chat Roam can't read now is left out and counted, never silently missing.
         let omittedChats = 0
         const roam = options.roamHistory?.()
@@ -412,14 +514,24 @@ export function createHomeBackup(options: HomeBackupOptions) {
             omittedChats += 1
           }
         }
+        if (messages.length > HOME_BACKUP_MAX_ROWS) throw new HomeBackupError('too_large')
         const turns = stored.turns
-          .filter((row) => channelIds.has(row.channelId))
+          .filter(
+            (row) =>
+              isId(row.intentId) &&
+              isId(row.messageId) &&
+              channelIds.has(row.channelId) &&
+              channelOfMessage.get(row.messageId) === row.channelId
+          )
           .map((row) => ({
             id: row.intentId,
             channelId: row.channelId,
             messageId: row.messageId,
-            admittedAt: row.admittedAt,
-            publishedMessageId: row.status.publishedMessageId ?? null,
+            admittedAt: soundDate(row.admittedAt),
+            publishedMessageId:
+              channelOfMessage.get(row.status.publishedMessageId as string) === row.channelId
+                ? row.status.publishedMessageId
+                : null,
             state: LEAD_STATES.includes(
               row.status.state as LeadTurnRuntimeState & (typeof LEAD_STATES)[number]
             )
@@ -448,7 +560,11 @@ export function createHomeBackup(options: HomeBackupOptions) {
           request.passphrase
         )
         access.assertCurrent()
-        return { file, ...(omittedChats > 0 ? { omittedChats } : {}) }
+        return {
+          file,
+          ...(omittedChats > 0 ? { omittedChats } : {}),
+          ...(unreadableMessages > 0 ? { unreadableMessages } : {}),
+        }
       }
       if (
         store.hasHomeBackupData(workspaceId) ||
@@ -476,14 +592,7 @@ export function createHomeBackup(options: HomeBackupOptions) {
           idempotencyKey: null,
         })
       }
-      const sealed = await options.sealField(
-        HISTORY_ID,
-        'history',
-        JSON.stringify({
-          projects: data.projects,
-          sessions: data.sessions,
-        })
-      )
+      const sealed = await sealedHistory({ projects: data.projects, sessions: data.sessions })
       store.transaction(() => {
         access.assertCurrent()
         const current = options.deviceHistory?.(access.scope)

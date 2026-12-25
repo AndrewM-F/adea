@@ -1,4 +1,5 @@
 import { afterAll, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   chmodSync,
   existsSync,
@@ -10,6 +11,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { whileUnreadable } from './fs-faults'
 import { createFileAtomicSync, writeFileAtomicSync } from '../shell/src/atomic-file'
 import { createCommandSurface, localContentSearchLimit } from '../shell/src/commands'
 import { readStateFile } from '../shell/src/state-file'
@@ -43,6 +45,45 @@ test('atomic create refuses an existing file and keeps it', () => {
   expect(readdirSync(root)).toEqual(['item.sealed'])
 })
 
+// A file size limit makes the system take part of a write and refuse the rest, like a full disk.
+test.skipIf(process.platform === 'win32')(
+  'a disk that takes only part of a write never leaves a cut-off file',
+  () => {
+    const root = scratch()
+    writeFileAtomicSync(join(root, 'state.json'), 'the saved state')
+    const script = `
+      import { createFileAtomicSync, writeFileAtomicSync } from ${JSON.stringify(join(import.meta.dir, '../shell/src/atomic-file.ts'))}
+      const [root] = process.argv.slice(-1)
+      const outcome = []
+      for (const write of [
+        () => writeFileAtomicSync(root + '/state.json', 'x'.repeat(100_000)),
+        () => createFileAtomicSync(root + '/new.json', 'x'.repeat(100_000)),
+      ]) {
+        try {
+          write()
+          outcome.push('saved')
+        } catch (error) {
+          outcome.push(error.code)
+        }
+      }
+      console.log(JSON.stringify(outcome))`
+    const child = Bun.spawnSync({
+      cmd: [
+        'sh',
+        '-c',
+        `trap '' XFSZ; ulimit -f 16; exec "$0" -e "$1" "$2"`,
+        process.execPath,
+        script,
+        root,
+      ],
+      stderr: 'inherit',
+    })
+    expect(JSON.parse(child.stdout.toString())).toEqual(['EFBIG', 'EFBIG'])
+    expect(readFileSync(join(root, 'state.json'), 'utf8')).toBe('the saved state')
+    expect(readdirSync(root)).toEqual(['state.json'])
+  }
+)
+
 test('a malformed state file is logged and moved aside, never silently dropped', () => {
   const root = scratch()
   const path = join(root, 'index.json')
@@ -61,6 +102,75 @@ test('a malformed state file is logged and moved aside, never silently dropped',
   expect(readFileSync(join(root, aside!), 'utf8')).toBe('{"truncated":')
   // Absent is the ordinary first-run state: no log.
   expect(readStateFile(join(root, 'absent.json'), null)).toBeNull()
+})
+
+test('local content is not dropped while its index cannot be read, and a failed create can be retried', async () => {
+  const root = scratch()
+  const invoke = createCommandSurface(root, { authorizedWorkspaceId: () => 'workspace-a' })
+  const create = (contentId: string) =>
+    invoke('local_content_create', {
+      input: { contentId, workspaceId: 'workspace-a', plaintext: `note ${contentId[0]}` },
+    })
+  const read = (contentId: string) =>
+    invoke('local_content_read', { input: { contentId, workspaceId: 'workspace-a' } })
+  const [first, second] = ['a'.repeat(32), 'b'.repeat(32)]
+  const index = join(root, 'local-content', 'index.json')
+  expect(await create(first)).toMatchObject({ ok: true })
+  await whileUnreadable(index, async () => {
+    expect(await create(second)).toMatchObject({ ok: false })
+    expect(await read(first)).toMatchObject({ ok: false })
+  })
+  expect(await read(first)).toMatchObject({ value: { plaintext: 'note a' } })
+
+  const rename = fs.renameSync
+  const full = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === index) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+    rename(from, to)
+  })
+  try {
+    expect(await create(second)).toMatchObject({ ok: false })
+  } finally {
+    full.mockRestore()
+  }
+  expect(await create(second)).toMatchObject({ ok: true })
+  expect(await read(second)).toMatchObject({ value: { plaintext: 'note b' } })
+})
+
+test('a start removes only old temporary files of its own saves', () => {
+  const root = scratch()
+  const uuid = '0f8b7a52-1111-4222-8333-444455556666'
+  const old = new Date(Date.now() - 2 * 60 * 60_000)
+  const put = (folder: string, name: string, at?: Date) => {
+    const path = join(root, folder, name)
+    fs.mkdirSync(join(root, folder), { recursive: true })
+    writeFileSync(path, 'x')
+    if (at) fs.utimesSync(path, at, at)
+    return path
+  }
+  const dead = [
+    put('local-content', `.adea-tmp-${uuid}`, old),
+    put('local-content', `index.json.tmp-${uuid}`, old),
+    put('desktop-state', 'device-sync.json.0123456789ab.tmp', old),
+    put('desktop-state', 'device-sync.json.4242.tmp', old),
+    put('desktop-state', `.preferences.json.4242.${'a'.repeat(32)}.tmp`, old),
+    put('desktop-state/sounds', 'chime.wav.0123456789ab.tmp', old),
+    put('desktop-state/sounds', `incoming-${uuid}.mp3`, old),
+    put('provider-profiles', `.adea-tmp-${uuid}`, old),
+  ]
+  const kept = [
+    // Another process may be saving this one now.
+    put('desktop-state', `.adea-tmp-${uuid}`),
+    put('desktop-state', 'device.key.0123456789ab.tmp', old),
+    put('desktop-state', 'device-sync.json.corrupt-1', old),
+    put('desktop-state', 'window-capture.json', old),
+    put('desktop-state/sounds', 'custom.mp3', old),
+    put('local-content', `${'d'.repeat(32)}.sealed`, old),
+    put('local-content', 'notes.tmp', old),
+    put('elsewhere', `.adea-tmp-${uuid}`, old),
+  ]
+  createCommandSurface(root)
+  expect(dead.filter((path) => existsSync(path))).toEqual([])
+  expect(kept.filter((path) => !existsSync(path))).toEqual([])
 })
 
 test('local-content search honours the requested page and caps an absent one', async () => {
@@ -124,3 +234,35 @@ test.skipIf(process.platform === 'win32')(
     expect(await probeRipgrep(missing, start + 31_000)).toBe(true)
   }
 )
+
+test('a delete of local content stopped at its index can be repeated and leaves no sealed file', async () => {
+  const root = scratch()
+  const invoke = createCommandSurface(root, { authorizedWorkspaceId: () => 'workspace-a' })
+  const contentId = 'c'.repeat(32)
+  const input = { contentId, workspaceId: 'workspace-a', expectedRevision: 1, plaintext: 'note' }
+  await invoke('local_content_create', { input })
+  const index = join(root, 'local-content', 'index.json')
+  // Killed at the step after the first of the two: nothing later runs.
+  const [rename, remove] = [fs.renameSync, fs.rmSync]
+  let steps = 0
+  const step = (run: () => void) => {
+    steps += 1
+    if (steps > 1) throw new Error('killed')
+    run()
+  }
+  const spies = [
+    spyOn(fs, 'renameSync').mockImplementation((from, to) =>
+      to === index ? step(() => rename(from, to)) : rename(from, to)
+    ),
+    spyOn(fs, 'rmSync').mockImplementation((path, options) => step(() => remove(path, options))),
+  ]
+  try {
+    expect(await invoke('local_content_delete', { input })).toMatchObject({ ok: false })
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+  }
+  expect(await invoke('local_content_delete', { input })).toMatchObject({ ok: true })
+  expect(readdirSync(join(root, 'local-content')).some((name) => name.endsWith('.sealed'))).toBe(
+    false
+  )
+})

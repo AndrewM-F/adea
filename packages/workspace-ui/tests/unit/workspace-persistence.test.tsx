@@ -929,6 +929,37 @@ test('a draft left by an earlier session is replaced when this session edits it,
   expect(snapshot.state.drafts.channel).toBe('hi')
 })
 
+test('a record with one part this version cannot read still gives back its drafts', () => {
+  const owner: WorkspacePersistenceOwner = { kind: 'principal', id: 'principal-newer' }
+  const damage: ((record: any) => void)[] = [
+    (record) => (record.state.activeSurface = 'a-newer-surface'),
+    (record) => (record.state.sidebarGroupBy = { workspace: 'a-newer-grouping' }),
+    (record) => (record.state.drafts.other = { text: 'rich' }),
+    (record) => (record.draftVersions = null),
+    (record) => (record.draftConflicts = { channel: [{ value: 'one copy' }] }),
+  ]
+  for (const change of damage) {
+    const storage = new MemoryStorage()
+    const earlier = createWorkspacePersistenceWriter(storage, owner, 'newer-app', {})
+    earlier(recordState({ drafts: { channel: 'typed' }, selectedChannelId: 'channel' }))
+    const [key] = storage.values.keys()
+    const record = JSON.parse(storage.values.get(key!)!)
+    change(record)
+    const raw = JSON.stringify(record)
+    storage.values.set(key!, raw)
+
+    const restored = readWorkspacePersistenceSnapshot(storage, owner)
+    expect(restored.state.drafts).toEqual({ channel: 'typed' })
+    expect(restored.state.selectedChannelId).toBe('channel')
+
+    // Saving prunes the record; what could not be read is kept beside it.
+    const write = createWorkspacePersistenceWriter(storage, owner, 'this', restored.state.drafts)
+    expect(write(restored.state).saved).toBe(true)
+    expect(storage.values.get(`${key}:quarantine:v1`)).toBe(raw)
+    expect(readWorkspacePersistenceSnapshot(storage, owner).state.drafts.channel).toBe('typed')
+  }
+})
+
 test('a New conversation draft of one workspace does not open in another after a reload', async () => {
   const storage = new MemoryStorage()
   const browser = installBrowserStorage(storage)
