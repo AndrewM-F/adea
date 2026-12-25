@@ -36,6 +36,8 @@ import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { isRecord } from '../../is-record'
+
 /**
  * How chat follows a family's terminal sessions: an append-only log it reads (Claude Code, Pi), or
  * the harness's own local server its TUI is a client of (Codex, OpenCode; native-session.ts).
@@ -76,9 +78,6 @@ export type NativeTranscriptItem =
   | Readonly<{ kind: 'settings'; modelId?: string; effort?: string }>
 
 type Json = Record<string, unknown>
-
-const isRecord = (value: unknown): value is Json =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 /** The log format of a family whose terminal sessions chat can follow, by its log. */
 export function nativeTranscriptFormat(

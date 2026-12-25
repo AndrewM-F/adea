@@ -25,6 +25,8 @@ import {
   type ApiModelThinkingLevel,
 } from '@adea-ai/api-client/model-connections'
 
+import { isRecord } from '../is-record'
+
 /** The longest set of personal instructions one agent keeps. */
 const AGENT_INSTRUCTIONS_MAX = 2_000
 /** The most skills one agent can have turned on. */
@@ -60,9 +62,6 @@ export class AgentProfileRefusal extends Error {
     this.name = 'AgentProfileRefusal'
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const isLevel = (value: unknown): value is ApiModelThinkingLevel =>
   typeof value === 'string' && (API_MODEL_THINKING_LEVELS as readonly string[]).includes(value)

@@ -80,7 +80,6 @@ import {
   blocker,
   bounded,
   defaultRunGlab,
-  devError,
   digestOf,
   displayTitle,
   encodeCursor,
@@ -108,6 +107,7 @@ import type {
   Plan,
   ProjectSettings,
 } from './register-support'
+import { devError } from '../dev-error'
 export { parseGitLabRemote, pipelineState, displayTitle } from './register-support'
 export type { GlabRunner, GitLabRegistrarInput } from './register-support'
 

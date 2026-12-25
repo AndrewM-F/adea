@@ -22,7 +22,6 @@ import type {
   DevCommand,
   DevError,
   DevOperation,
-  DevRuntimePage,
   JanitorCommitResult,
   JanitorMeasurePage,
   JanitorPlan,
@@ -51,6 +50,8 @@ import { createMetricsHistory, type MetricsHistory, type ResourceSample } from '
 import { createMemoryResourcePreferenceStore, type ResourcePreferenceStore } from './preferences'
 import type { TerminalProcessObservation } from './terminal-processes'
 import type { WorktreeStorage } from './worktree-storage'
+import { page, paginate } from '../listing-page'
+import { devError } from '../dev-error'
 
 const PLAN_TTL_MS = 10 * 60_000
 /** Exited launch records stay visible (as `exited`) for this window. */
@@ -175,10 +176,6 @@ type StopPlanEntry = {
   expiresAt: number
 }
 
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
-
 const SUPERVISION_ERROR_CODES: ReadonlyMap<string, DevError['code']> = new Map([
   ['not_found', 'not_found'],
   ['invalid_state', 'invalid_state'],
@@ -201,32 +198,6 @@ const SUPERVISION_ERROR_CODES: ReadonlyMap<string, DevError['code']> = new Map([
 function mapSupervisionError(failure: { code: string; message: string }): DevError {
   const code = SUPERVISION_ERROR_CODES.get(failure.code) ?? 'invalid_state'
   return devError(code, failure.message, code === 'timeout')
-}
-
-function page<T>(items: readonly T[], nextCursor?: string): DevRuntimePage<T> {
-  return {
-    items: [...items],
-    ...(nextCursor !== undefined ? { nextCursor } : {}),
-    observedAt: new Date().toISOString(),
-  }
-}
-
-function paginate<T>(items: readonly T[], cursor: string | undefined, limit: number | undefined) {
-  const pageSize = limit ?? 100
-  let start = 0
-  if (cursor !== undefined) {
-    const decoded = Number(Buffer.from(cursor, 'base64url').toString('utf8'))
-    if (!Number.isSafeInteger(decoded) || decoded < 0) {
-      throw devError('not_found', 'unknown listing cursor')
-    }
-    start = decoded
-  }
-  const slice = items.slice(start, start + pageSize)
-  const nextCursor =
-    start + pageSize < items.length
-      ? Buffer.from(String(start + pageSize)).toString('base64url')
-      : undefined
-  return { slice, nextCursor }
 }
 
 function sameIdentity(a: ProcessIdentity, b: ProcessIdentity): boolean {

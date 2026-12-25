@@ -29,11 +29,9 @@ import { join } from 'node:path'
 
 import type { NativeTranscriptItem } from './native-transcript'
 import { connectLocalWebSocket, type LocalWebSocket } from './ws-unix'
+import { isRecord } from '../../is-record'
 
 type Json = Record<string, unknown>
-
-const isRecord = (value: unknown): value is Json =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined

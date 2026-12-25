@@ -55,6 +55,7 @@ import { isPreparedPath } from '../worktrees/prepared-pool'
 import { runGit } from '../worktrees/git-run'
 import { homeWorktreesRoot } from '../worktrees/location'
 import type { WorktreeRecord, WorktreeService } from '../worktrees/service'
+import { devError } from '../dev-error'
 
 const REF_READ_TIMEOUT_MS = 10_000
 const REMOVE_PLAN_TTL_MS = 10 * 60_000
@@ -86,10 +87,6 @@ type StoredTaskFolder = Readonly<{
   createdAt: string
   updatedAt: string
 }>
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
 
 function asDevError(error: unknown, fallback: string): DevError {
   const candidate = error as { code?: unknown; message?: unknown }

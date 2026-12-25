@@ -33,6 +33,7 @@ import {
   harnessAccountFamilies,
 } from '../../../../../../packages/types/src/dev-runtime-registry-dto'
 import { createDurableJsonStore } from '../host-store'
+import { isRecord } from '../../is-record'
 
 const CONNECTIONS_STORE_DIRECTORY = join('dev-runtime', 'connections')
 const SCHEMA_VERSION = 1
@@ -64,10 +65,6 @@ export function sameScope(left: Scope, right: Scope): boolean {
     left.workspaceId === right.workspaceId &&
     left.runtimeNodeId === right.runtimeNodeId
   )
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {

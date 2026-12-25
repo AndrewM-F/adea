@@ -74,6 +74,8 @@ import { linuxEditorLaunch, linuxTerminalLaunch } from '../../linux-apps'
 import type { ChannelAuthority } from '../channel/authority'
 import { directoryIdentity, sameIdentity, type FileIdentityValue } from '../worktrees/identity'
 import { analyzeBytes, applyEolPolicy } from './content-analysis'
+import { sha256Text } from '../sha256-text'
+import { devError } from '../dev-error'
 
 export { analyzeBytes } from './content-analysis'
 
@@ -169,16 +171,8 @@ const SEARCH_PREVIEW_MAX = 2000
 
 const ABSENT_IDENTITY: FileIdentity = { mtimeNs: '0', size: '0' }
 
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
-
 function nowIso(now: () => number): string {
   return new Date(now()).toISOString()
-}
-
-function sha256Text(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
 /** Compact mtime/size fact line for plan factVersions (identity facts only —

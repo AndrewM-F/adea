@@ -4,6 +4,7 @@
 // docs/specs/app-packages.md describes the format.
 
 import { SIDECAR_CONFIG_GRANTS, SIDECAR_SOCKET_GRANTS } from './sidecar-sandbox'
+import { isRecord } from '../is-record'
 
 export const APP_MANIFEST_FILE = 'adea-app.json'
 const APP_MANIFEST_SCHEMA = 'adea.app/v1'
@@ -215,10 +216,6 @@ export function isPermissionGrant(value: unknown): value is AppPermissionGrant {
   if (value.startsWith('config:')) return Object.hasOwn(SIDECAR_CONFIG_GRANTS, value.slice(7))
   if (value.startsWith('socket:')) return Object.hasOwn(SIDECAR_SOCKET_GRANTS, value.slice(7))
   return false
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {

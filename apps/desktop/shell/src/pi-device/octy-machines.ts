@@ -38,6 +38,7 @@ import {
 import type { ControlAccess } from './control-grants'
 import type { OctyHost } from './octy-gate'
 import { certifyOctyKey, signOctyDevRequest, type OctyIdentityStore } from './octy-identity'
+import { isRecord } from '../is-record'
 
 /** Octy's access on one machine: its grant there, or why it could not be read. */
 export type OctyMachineAccess = 'off' | ControlAccess | 'pending' | 'unknown'
@@ -83,9 +84,6 @@ const refused = (
 })
 const CODE = /^[A-Z_]{1,64}$/
 const PROBE = 'dev.machine.octyGet'
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Octy's access on a machine from its answer to `dev.machine.octyGet`. */
 export function octyAccessFromAnswer(answer: OctyMachinesAnswer): OctyMachineAccess {

@@ -57,6 +57,7 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime-activity'
 import type { SessionEventLog } from './events'
 import { isProviderFailure, redactProviderText } from './provider-failure'
+import { isRecord } from '../../is-record'
 
 type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
 
@@ -104,10 +105,6 @@ const PLAN_ENTRY_STATUS: Readonly<Record<string, RuntimeWorkItem['status']>> = {
 }
 const PLAN_ENTRIES_MAX = 128
 const PLAN_ENTRY_TEXT_MAX = 512
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 /** Stable text for the identical-retry key, whatever order the harness listed keys in. */
 export function canonical(value: unknown): string {

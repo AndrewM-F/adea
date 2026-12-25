@@ -25,9 +25,10 @@ import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
-import type { DevError, HarnessUpdatePlan } from '../../../../../../packages/types/src/dev-runtime'
+import type { HarnessUpdatePlan } from '../../../../../../packages/types/src/dev-runtime'
 import { compareVersions, interpreterDirs, prependPath } from '../discovery/probe'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { devError } from '../dev-error'
 
 export type HarnessUpdateSpec = Readonly<{
   /** The npm package that ships this harness, when it has one. */
@@ -86,10 +87,6 @@ const DISTRO_PACKAGE = /^[a-z0-9][a-z0-9@._+-]*$/
 // Where a GUI launch finds `brew`, `mise`, `volta`, `pacman` and the shell tools they call.
 const SYSTEM_BINS = ['/usr/bin', '/usr/sbin', '/bin', '/sbin']
 const HOMEBREW_BINS = ['/opt/homebrew/bin', '/usr/local/bin']
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
 
 /** Classify locally and return only app-owned messages, never text from a tool. */
 export function failureDetail(stderr: string): string | undefined {

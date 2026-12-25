@@ -15,7 +15,6 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import type {
   DevCommand,
-  DevError,
   ForeignStopResult,
   MutationPlan,
   Scope,
@@ -26,6 +25,7 @@ import {
   type ForeignMember,
   type MachineInventory,
 } from './machine-inventory'
+import { devError } from '../dev-error'
 
 const FOREIGN_PLAN_TTL_MS = 60_000
 const FOREIGN_GRACEFUL_WINDOW_MS = 10_000
@@ -86,10 +86,6 @@ type PlanEntry = {
   members: readonly ForeignMember[]
   force: boolean
   expiresAt: number
-}
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
 }
 
 function digest(facts: Record<string, unknown>): string {

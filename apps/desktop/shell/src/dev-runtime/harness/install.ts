@@ -30,6 +30,7 @@ import type { DevScope } from '../authority'
 import { installLane, machineInstallerLanes, type InstallerLanes } from './installer-lanes'
 import { prependPath } from '../discovery/probe'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { devError } from '../dev-error'
 
 /** An installer downloads the harness and maybe its runtime; ten minutes covers a slow link. */
 const INSTALL_TIMEOUT_MS = 10 * 60_000
@@ -46,10 +47,6 @@ const POSIX_SYSTEM_DIRS = [
 ]
 
 export type HarnessInstallRunner = (harnessId: InstallableHarnessId) => Promise<void>
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
 
 function isDevError(value: unknown): value is DevError {
   return (

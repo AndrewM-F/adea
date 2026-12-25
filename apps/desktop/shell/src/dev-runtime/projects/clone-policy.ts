@@ -2,8 +2,8 @@
 // the authorized-destination working checkout (#1061) and the managed bare
 // clone (remote-only projects) — admit, build, and run their remote through
 // these helpers, so the transport rules cannot drift between them.
-import type { DevError } from '../../../../../../packages/types/src/dev-runtime'
 import type { WorktreeErrorCode } from '../worktrees/errors'
+import { devError } from '../dev-error'
 
 export type CloneProtocol = 'https' | 'ssh' | 'file'
 
@@ -14,10 +14,6 @@ export type CloneRemoteInput = Readonly<{
   ownerPath: string
   repository: string
 }>
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
 
 // oxlint-disable-next-line no-control-regex -- remote URLs reject control characters by design
 const CONTROL_OR_SPACE = /[\u0000- \u007f]/

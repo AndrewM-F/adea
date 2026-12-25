@@ -30,6 +30,7 @@ import { canonical } from './acp-event-producer'
 import type { AcpLane } from './acp-lane'
 import type { SessionEventLog } from './events'
 import { RUN_TERMINAL_STATES } from './status'
+import { isRecord } from '../../is-record'
 
 /** How long a harness's permission request waits for the person before it is refused. */
 export const HARNESS_APPROVAL_TIMEOUT_MS = 10 * 60_000
@@ -39,10 +40,6 @@ const SETTLED_MEMORY = 512
 const PROMPT_DETAIL_MAX = 160
 
 type Json = Record<string, unknown>
-
-function isRecord(value: unknown): value is Json {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 /** One line of the harness's own text: no control characters, collapsed spaces, bounded. */
 function oneLine(value: unknown, max = PROMPT_DETAIL_MAX): string | undefined {

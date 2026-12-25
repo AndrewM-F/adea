@@ -22,7 +22,6 @@ import { isPathInside } from '../../path-contains'
 
 import type {
   DevCommand,
-  DevError,
   DevOperation,
   Repo,
   RepoInspection,
@@ -41,6 +40,7 @@ import {
   toRepoDto,
   type RepoRegistryRecord,
 } from './registry-store'
+import { devError } from '../dev-error'
 
 export { redactRemoteUrl } from './registry-store'
 
@@ -65,10 +65,6 @@ const LS_REMOTE_TIMEOUT_MS = 10_000
  *  `GIT_OPTIONAL_LOCKS=0` (no prompts, no index lock on read paths). */
 const GIT_READ_TIMEOUT_MS = 10_000
 const GIT_READ_MAX_OUTPUT_BYTES = 1024 * 1024
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
 
 function isRealDirectory(path: string): boolean {
   const presented = lstatSync(path, { throwIfNoEntry: false })

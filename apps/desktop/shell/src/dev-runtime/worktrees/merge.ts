@@ -15,7 +15,6 @@
 // Copyright (c) 2026 Michael Yong. Hardened: durable recovery retention
 // replaces the donor's `finally` removal, typed plans/digests, and registered
 // temp-worktree cleanup.
-import { createHash } from 'node:crypto'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -25,6 +24,7 @@ import { runGit, runGitChecked } from './git-run'
 import { WorktreeError } from './errors'
 import { proveWorktreeRegistration } from './identity'
 import { parseWorktreeList } from './discovery'
+import { sha256Text } from '../sha256-text'
 
 export type MergeStrategy = 'squash'
 
@@ -93,10 +93,6 @@ async function deleteBranchIfUnchanged(input: {
     })
   }
   return { deleted: true }
-}
-
-function sha256Text(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
 }
 
 function planDigestOf(plan: Omit<MergePlan, 'digest' | 'createdAt'>): string {

@@ -13,6 +13,8 @@
 // "Test contract": host unit tests with injected clocks).
 import { versionLessThan } from '@adea-ai/app-framework/release-version'
 
+import { isRecord } from '../is-record'
+
 const COMPONENT_MANIFEST_VERSION = 1
 
 export type ComponentId = string
@@ -97,10 +99,6 @@ const PLATFORMS = ['darwin', 'linux', 'win32', 'universal'] as const
 const ARCHES = ['arm64', 'x64', 'universal'] as const
 const PROBE_KINDS = ['process', 'endpoint'] as const
 const INSTALL_KINDS = ['bundled', 'managed-data-dir'] as const
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0

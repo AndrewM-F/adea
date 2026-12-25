@@ -10,7 +10,6 @@
 // one a session or worktree still uses); its root bookmark stays authorized.
 import type {
   DevCommand,
-  DevError,
   DevOperation,
   DevRuntimePage,
   Project,
@@ -27,12 +26,9 @@ import type { MachineRoots } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
 import { ProjectFolderStoreError, type ProjectFolderStore } from './project-folders'
 import type { ProjectInstanceStore } from './project-instances'
+import { devError } from '../dev-error'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
 
 function sameScope(left: Scope, right: Scope): boolean {
   return (

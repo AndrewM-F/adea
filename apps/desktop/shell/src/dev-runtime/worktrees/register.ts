@@ -13,7 +13,6 @@ import type {
   DevCommand,
   DevError,
   DevOperation,
-  DevRuntimePage,
   MutationPlan,
   Scope,
   Worktree,
@@ -36,6 +35,8 @@ import { ensureManagedWorktreeBase } from '../repos/managed'
 import { ensureWorktreeBaseDir } from './base-dir'
 import type { WorktreeLocationPreference } from './location'
 import { browseFolders } from '../projects/browse'
+import { page, paginate } from '../listing-page'
+import { devError } from '../dev-error'
 
 const PLAN_TTL_MS = 10 * 60_000
 
@@ -88,10 +89,6 @@ type RegistrarInput = {
   now?: () => number
 }
 
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
-
 const KNOWN_CODES: ReadonlySet<string> = new Set([
   'not_found',
   'invalid_state',
@@ -140,32 +137,6 @@ function mapWorktreeError(error: unknown): unknown {
     return devError(code, candidate.message, code === 'timeout' || code === 'lock_timeout')
   }
   return error instanceof Error ? error : devError('invalid_state', 'worktree operation failed')
-}
-
-function page<T>(items: readonly T[], nextCursor?: string): DevRuntimePage<T> {
-  return {
-    items: [...items],
-    ...(nextCursor !== undefined ? { nextCursor } : {}),
-    observedAt: new Date().toISOString(),
-  }
-}
-
-function paginate<T>(items: readonly T[], cursor: string | undefined, limit: number | undefined) {
-  const pageSize = limit ?? 100
-  let start = 0
-  if (cursor !== undefined) {
-    const decoded = Number(Buffer.from(cursor, 'base64url').toString('utf8'))
-    if (!Number.isSafeInteger(decoded) || decoded < 0) {
-      throw devError('not_found', 'unknown listing cursor')
-    }
-    start = decoded
-  }
-  const slice = items.slice(start, start + pageSize)
-  const nextCursor =
-    start + pageSize < items.length
-      ? Buffer.from(String(start + pageSize)).toString('base64url')
-      : undefined
-  return { slice, nextCursor }
 }
 
 function toWorktreeDto(record: WorktreeRecord): WorktreeDto {

@@ -97,6 +97,7 @@ import {
   type CleanupResult,
   type CleanupStepKind,
 } from './cleanup-plan'
+import { sha256Text } from '../sha256-text'
 
 type WorktreeLifecycle =
   | 'discovered'
@@ -337,10 +338,6 @@ function resolveBaseDir(input: { worktreeBaseDir: string; repoCanonicalRoot: str
     throw new WorktreeError('dangerous_path', 'worktree base directory is a dangerous location')
   }
   return real
-}
-
-function sha256Text(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
 }
 
 /** Index/worktree status pairs that `git status --porcelain` reports for an

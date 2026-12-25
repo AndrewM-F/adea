@@ -21,6 +21,7 @@ import {
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { LanBrowser } from '../../lan/lan-discovery'
 import type { ChannelAuthority } from '../channel/authority'
+import { devError } from '../dev-error'
 
 const ERROR_CODE: Record<DirectMachineErrorCode, DevError['code']> = {
   invite_invalid: 'invalid_state',
@@ -31,10 +32,6 @@ const ERROR_CODE: Record<DirectMachineErrorCode, DevError['code']> = {
   wrong_code: 'permission_denied',
   refused: 'permission_denied',
   store_corrupt: 'corrupt_state',
-}
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
 }
 
 function toDevError(error: unknown): unknown {

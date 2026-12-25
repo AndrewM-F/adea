@@ -73,6 +73,7 @@ import {
   shellKindOf,
   type ShellDetectionDeps,
 } from './shells'
+import { devError } from '../dev-error'
 
 export type RegisterTerminalRuntimeInput = {
   /** The app log: input ownership changes and foreground reports, for a device run to read. */
@@ -334,10 +335,6 @@ type TerminalCensusEntry = {
   worktreeId: string
   generation: number
   state: TerminalState
-}
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
 }
 
 function isDevError(value: unknown): value is DevError {

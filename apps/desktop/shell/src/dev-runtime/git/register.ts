@@ -14,7 +14,7 @@
 // namespaced refs under `refs/adea/checkpoints/<worktreeId>/` built through a
 // temporary index — they never dirty the branch or the real index — and
 // restore is an explicit plan/commit pair, never automatic.
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,6 +47,8 @@ import {
   type StatusWatcherSnapshot,
   type WorktreeStatusWatcher,
 } from './status-watcher'
+import { sha256Text } from '../sha256-text'
+import { devError } from '../dev-error'
 
 const NUL = '\u0000'
 const RECORD = '\u001e'
@@ -123,18 +125,10 @@ export type GitStatusWatcherView = Readonly<{
   stopAll(): void
 }>
 
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
-
 /** Remote URLs are redacted before any error message enters a DTO or log;
  *  embedded user-info is removed, namespace paths are preserved. */
 function redactCredentials(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, '$1<redacted>@')
-}
-
-function sha256Text(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
 function cursorOf(offset: number): string {

@@ -85,7 +85,6 @@ import {
   TITLE_MAX,
   decodeJsonList,
   defaultRunGh,
-  devError,
   isOpenMembershipOrganization,
   iso,
   mapCheck,
@@ -95,7 +94,6 @@ import {
   pullRequestIdOf,
   redactCredentials,
   reviewDecisionOf,
-  sha256Text,
 } from './register-support'
 import type {
   CacheEntry,
@@ -139,6 +137,8 @@ export type {
   GithubRepoContext,
   GithubRegistrarInput,
 } from './register-support'
+import { devError } from '../dev-error'
+import { sha256Text } from '../sha256-text'
 
 export function registerGithubRuntime(input: GithubRegistrarInput): {
   commands: readonly DevOperation[]

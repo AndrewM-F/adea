@@ -9,8 +9,8 @@ import { envPath, joinPathList, withPath } from '../../env-path'
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
 
-import type { DevError } from '../../../../../../packages/types/src/dev-runtime'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { devError } from '../dev-error'
 
 /** The fixed sign-in argv per harness; nothing a caller sends reaches the command line. */
 export const HARNESS_SIGN_IN_ARGS = Object.freeze({
@@ -20,10 +20,6 @@ export const HARNESS_SIGN_IN_ARGS = Object.freeze({
 
 /** How long a sign-in may stay open in the browser before Adea gives up on it. */
 const HARNESS_SIGN_IN_TIMEOUT_MS = 10 * 60_000
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
 
 export function runHarnessCliSignIn(
   executable: string,

@@ -28,6 +28,7 @@ import type {
   RuntimeProviderFailure,
   RuntimeProviderFailureClass,
 } from '../../../../../../packages/types/src/dev-runtime-assistant'
+import { isRecord } from '../../is-record'
 
 type Json = Record<string, unknown>
 
@@ -52,10 +53,6 @@ const CLASSES = new Set<string>(Object.keys(DEV_ERROR_CODES))
  */
 export const HARNESS_PROCESS_ENDED_ERROR: Readonly<{ code: number; message: string }> =
   Object.freeze({ code: -32000, message: 'the harness process ended' })
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function redactUrl(match: string): string {
   const trailing = /[),.;!?]+$/u.exec(match)?.[0] ?? ''
