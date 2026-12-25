@@ -60,6 +60,7 @@ export type BrowserPaneHarnessControls = {
   resolveCookieCommit(requestId: number): void
   switchSession(): void
   closeFixtureLane(): void
+  reopenFixtureLane(): void
   unmount(): void
 }
 

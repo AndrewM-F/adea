@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 
-import { visibleInterval } from '../src/visible-interval'
+import { onAttentionChange, pageIdle, visibleInterval } from '../src/visible-interval'
 
 type Listener = () => void
 const listeners = new Set<Listener>()
@@ -26,6 +26,22 @@ afterEach(() => {
   ;(globalThis as { document?: unknown }).document = original
   listeners.clear()
   visibility = 'visible'
+})
+
+test('a server, which has no page, never listens for input', () => {
+  // As a Cloudflare Worker answers a capturing listener.
+  const scope = globalThis as { addEventListener?: unknown }
+  const own = Object.getOwnPropertyDescriptor(scope, 'addEventListener')
+  scope.addEventListener = () => {
+    throw new TypeError('addEventListener(): options.capture must be false.')
+  }
+  try {
+    expect(pageIdle()).toBe(false)
+    onAttentionChange(() => undefined)()
+  } finally {
+    if (own) Object.defineProperty(scope, 'addEventListener', own)
+    else delete scope.addEventListener
+  }
 })
 
 test('ticks while visible, skips while hidden, and catches up once when shown again', async () => {

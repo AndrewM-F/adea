@@ -20,7 +20,7 @@
 //   - the structural lead stays setup-blocked until an eligible funding source exists,
 //     and the backend never fabricates a readiness or placement claim.
 
-import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test'
 import { and, eq, inArray } from 'drizzle-orm'
 
 import {
@@ -269,6 +269,33 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     })
     fixtureUsers.push(created.principal.userId)
     return { credential, label, principal: created.principal }
+  }
+
+  /**
+   * How many guests `run` had stored, by the credentials made while it ran. The test files beside
+   * this one store users in the same database, so a count of every user moves with theirs.
+   */
+  async function guestsStoredBy(run: () => Promise<unknown>): Promise<number> {
+    const made: Buffer[] = []
+    const random = crypto.getRandomValues.bind(crypto)
+    const spy = spyOn(crypto, 'getRandomValues').mockImplementation(((bytes: Uint8Array) => {
+      random(bytes)
+      made.push(Buffer.from(bytes))
+      return bytes
+    }) as typeof crypto.getRandomValues)
+    try {
+      await run()
+    } finally {
+      spy.mockRestore()
+    }
+    const digests = await Promise.all(
+      made.map((bytes) => digestTemporaryCredential(`adea_tmp_${bytes.toString('base64url')}`))
+    )
+    if (!digests.length) return 0
+    return connection.db.$count(
+      temporaryUserSessions,
+      inArray(temporaryUserSessions.credentialDigest, digests)
+    )
   }
 
   /** Bootstraps and records the provisioned workspaces so the fixture can be disposed. */
@@ -577,27 +604,31 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     for (let created = 0; created < 30; created += 1) {
       // An existing guest between the new ones draws nothing from the budget.
       if (created < 3) expect((await bootstrapFromAddress(caller.credential)).status).toBe(200)
-      const response = await bootstrapFromAddress()
-      expect(response.status).toBe(200)
+      let response!: Response
+      const stored = await guestsStoredBy(async () => {
+        response = await bootstrapFromAddress()
+      })
+      expect([response.status, stored]).toEqual([200, 1])
       const body = (await response.json()) as BootstrapResponse
       fixtureUsers.push(body.principal.userId!)
       for (const workspace of body.workspaces) fixtureWorkspaces.push(workspace.id)
     }
 
-    const before = await connection.db.$count(users)
-    // A credential the store does not know would create a guest too, so it draws as well.
-    for (const credential of [undefined, createTemporaryCredential()]) {
-      const refused = await bootstrapFromAddress(credential)
-      expect(refused.status).toBe(429)
-      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
-      expect(refused.headers.get('cache-control')).toBe('no-store')
-      expect(refused.headers.get('set-cookie')).toBeNull()
-      expect(await refused.json()).toEqual({
-        code: 'too_many_requests',
-        message: 'Too many requests',
-      })
+    const refusals = async () => {
+      // A credential the store does not know would create a guest too, so it draws as well.
+      for (const credential of [undefined, createTemporaryCredential()]) {
+        const refused = await bootstrapFromAddress(credential)
+        expect(refused.status).toBe(429)
+        expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
+        expect(refused.headers.get('cache-control')).toBe('no-store')
+        expect(refused.headers.get('set-cookie')).toBeNull()
+        expect(await refused.json()).toEqual({
+          code: 'too_many_requests',
+          message: 'Too many requests',
+        })
+      }
     }
-    expect(await connection.db.$count(users)).toBe(before)
+    expect(await guestsStoredBy(refusals)).toBe(0)
 
     // The existing guest behind the same address still opens its workspace.
     expect((await bootstrapFromAddress(caller.credential)).status).toBe(200)
@@ -608,7 +639,6 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     const caller = await session('marketplace-guest')
     const outsider = await session('marketplace-outsider')
     const home = (await bootstrapHome(caller.credential)).workspaces[0]!
-    const before = await connection.db.$count(users)
     const installation = {
       installationId: 'ins_0123456789abcdef0123456789',
       workspaceId: home.id,
@@ -626,32 +656,34 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
       'installations/uninstall': installation,
     }
 
-    for (const [name, route] of Object.entries(marketplaceRoutes)) {
-      const call = (credential?: string) => {
-        const url = `https://adea.test/api/marketplace/${name}`
-        const init = {
-          body: JSON.stringify(bodies[name] ?? { workspaceId: home.id }),
-          headers: { 'content-type': 'application/json' },
-          method: 'POST',
+    const callAll = async () => {
+      for (const [name, route] of Object.entries(marketplaceRoutes)) {
+        const call = (credential?: string) => {
+          const url = `https://adea.test/api/marketplace/${name}`
+          const init = {
+            body: JSON.stringify(bodies[name] ?? { workspaceId: home.id }),
+            headers: { 'content-type': 'application/json' },
+            method: 'POST',
+          }
+          return route.server.handlers.POST!({
+            request: credential ? authorized(credential, url, init) : new Request(url, init),
+            params: {},
+          })
         }
-        return route.server.handlers.POST!({
-          request: credential ? authorized(credential, url, init) : new Request(url, init),
-          params: {},
-        })
+        // No session, or one the store does not know: the signed-out answer, and no new session.
+        for (const credential of [undefined, createTemporaryCredential()]) {
+          const signedOut = await call(credential)
+          expect([name, signedOut.status]).toEqual([name, 401])
+          expect(signedOut.headers.get('set-cookie')).toBeNull()
+          expect(await signedOut.json()).toMatchObject({ code: 'workspace_unavailable' })
+        }
+        // A guest that already exists is still recognized: past both refusals in its own
+        // workspace, and refused only by authorization in another's.
+        expect([400, 401, 403]).not.toContain((await call(caller.credential)).status)
+        expect([name, (await call(outsider.credential)).status]).toEqual([name, 403])
       }
-      // No session, or one the store does not know: the signed-out answer, and no new session.
-      for (const credential of [undefined, createTemporaryCredential()]) {
-        const signedOut = await call(credential)
-        expect([name, signedOut.status]).toEqual([name, 401])
-        expect(signedOut.headers.get('set-cookie')).toBeNull()
-        expect(await signedOut.json()).toMatchObject({ code: 'workspace_unavailable' })
-      }
-      // A guest that already exists is still recognized: past both refusals in its own
-      // workspace, and refused only by authorization in another's.
-      expect([400, 401, 403]).not.toContain((await call(caller.credential)).status)
-      expect([name, (await call(outsider.credential)).status]).toEqual([name, 403])
     }
-    expect(await connection.db.$count(users)).toBe(before)
+    expect(await guestsStoredBy(callAll)).toBe(0)
   })
 
   test('the bootstrap fails closed when the reserved root key is held by a row that is not a root', async () => {

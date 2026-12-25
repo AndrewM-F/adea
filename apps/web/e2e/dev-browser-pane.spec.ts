@@ -1310,6 +1310,9 @@ test('BrowserPane does not show a late cookie commit after the lane generation c
     )
     .toBe(1)
 
+  // The held response keeps the closed lane it was made with. The pane drops a closed lane, so the
+  // lane is open again for the change of generation.
+  await page.evaluate(() => window.browserPaneHarness.reopenFixtureLane())
   await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
   await expect(pane.locator('[data-lane-generation="8"]')).toBeVisible()
