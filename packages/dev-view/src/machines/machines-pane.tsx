@@ -589,24 +589,32 @@ export function MachinesPane(props: {
                     <span role="status" class="sr-only">
                       {gitSummary(props.gitStatus(root().id)) ?? ''}
                     </span>
+                    {/* One button in both states, so it keeps focus when the folder is allowed. */}
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      aria-label={`Git status of ${root().label}`}
-                      onClick={() => props.onCheckGit(root().id)}
+                      disabled={
+                        root().needsApproval && (props.busy || machine().state !== 'connected')
+                      }
+                      aria-label={`${root().needsApproval ? 'Allow again' : 'Git status of'} ${root().label}`}
+                      onClick={() =>
+                        root().needsApproval
+                          ? props.onAddRoot(root().machine, root().path)
+                          : props.onCheckGit(root().id)
+                      }
                     >
-                      Git status
+                      {root().needsApproval ? 'Allow again' : 'Git status'}
                     </Button>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       disabled={props.busy}
-                      aria-label={`Stop allowing ${root().label}`}
+                      aria-label={`${root().needsApproval ? 'Remove' : 'Stop allowing'} ${root().label}`}
                       onClick={() => props.onRemoveRoot(root().id)}
                     >
-                      Stop allowing
+                      {root().needsApproval ? 'Remove' : 'Stop allowing'}
                     </Button>
                   </span>
                 }

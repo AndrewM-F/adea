@@ -770,6 +770,41 @@ suite('dev.machine.* operations', () => {
     })
   }, 120_000)
 
+  test('a machine added back under its name asks again for the folders approved before', async () => {
+    await approveHost()
+    expect(await call('dev.machine.add', addBody({ install: true }))).toMatchObject({ ok: true })
+    const proj = join(realpathSync(sshd.remoteHome), 'askagain')
+    mkdirSync(proj, { recursive: true })
+    writeFileSync(join(proj, 'a.txt'), 'hello\n')
+    const added = (await call('dev.machine.rootAdd', { machine: 'box', path: proj })) as any
+    const rootId = added.value.id as string
+    const first = () => call('dev.machine.fileRead', { rootId, path: 'a.txt' })
+    expect(await first()).toMatchObject({ ok: true })
+
+    // A second add of a name in use is refused and closes nothing.
+    expect(await call('dev.machine.add', addBody())).toMatchObject({ ok: false })
+    expect(await first()).toMatchObject({ ok: true })
+
+    expect(await call('dev.machine.remove', { name: 'box' })).toMatchObject({ ok: true })
+    expect(await call('dev.machine.add', addBody({ install: true }))).toMatchObject({ ok: true })
+    // The folder is kept and says it needs approval; files, git and terminals are refused.
+    const listed = (await call('dev.machine.roots', { machine: 'box' })) as any
+    expect(listed.value.items).toMatchObject([{ id: rootId, path: proj, needsApproval: true }])
+    const refused = { ok: false, error: { code: 'permission_denied' } }
+    expect(await first()).toMatchObject(refused)
+    expect(await call('dev.machine.gitStatus', { rootId })).toMatchObject(refused)
+    expect(await call('dev.machine.terminalCreate', { rootId, cols: 90, rows: 30 })).toMatchObject(
+      refused
+    )
+    const targets = machineTerminalTargets({ machines, roots })
+    expect(targets.isLocationSession(added.value.runtimeSessionId)).toBe(false)
+
+    // Approving the same folder opens the same root again, so what belongs to it works again.
+    expect(await call('dev.machine.rootAdd', { machine: 'box', path: proj })).toEqual(added)
+    expect(await first()).toMatchObject({ ok: true })
+    expect(targets.isLocationSession(added.value.runtimeSessionId)).toBe(true)
+  }, 120_000)
+
   test('an invalid target is refused as invalid state, not passed to ssh', async () => {
     expect(await call('dev.machine.add', addBody({ host: '-oProxyCommand=x' }))).toMatchObject({
       ok: false,

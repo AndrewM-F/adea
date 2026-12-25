@@ -185,6 +185,8 @@ type DevNavLocationRoot = Readonly<{
   path: string
   /** The location session its terminals belong to. */
   runtimeSessionId: string
+  /** Its machine was removed since: it is not offered until it is allowed again. */
+  needsApproval?: true
   /** From what the programs in its terminals reported, never from their output. */
   status: LeafStatus
   /** What a blocked program asks for, said on hover. */

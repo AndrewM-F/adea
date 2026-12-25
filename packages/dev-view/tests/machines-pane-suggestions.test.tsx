@@ -615,6 +615,34 @@ test('Allow a folder and Edit take focus and give it back, and a folder’s butt
   done()
 })
 
+test('a folder approved before its machine was removed offers Allow again and Remove', async () => {
+  const root = { id: 'r1', machine: 'devbox', label: 'adea', path: '/home/dev/adea' } as MachineRoot
+  const [roots, setRoots] = createSignal<readonly MachineRoot[]>([{ ...root, needsApproval: true }])
+  const allowed: string[][] = []
+  const checked: string[] = []
+  const { container, done } = renderPane({
+    variant: 'settings',
+    machines: [{ name: 'devbox', hostname: '10.0.0.4', state: 'connected' } as Machine],
+    get roots() {
+      return roots()
+    },
+    onAddRoot: (machine: string, path: string) => allowed.push([machine, path]),
+    onCheckGit: (id: string) => checked.push(id),
+  })
+  const named = (name: string) => container.querySelector<HTMLElement>(`[aria-label="${name}"]`)
+  expect(named('Git status of adea')).toBeNull()
+  expect(named('Remove adea')).not.toBeNull()
+  await press(named('Allow again adea')!)
+  expect(allowed).toEqual([['devbox', '/home/dev/adea']])
+  expect(checked).toEqual([])
+
+  setRoots([root])
+  await drawn()
+  expect(document.activeElement).toBe(named('Git status of adea'))
+  expect(named('Stop allowing adea')).not.toBeNull()
+  done()
+})
+
 test('the name typed for a nearby machine stays while the network is read again', async () => {
   // Nearby is read every 3 seconds while it is on screen, each read with objects of its own.
   const [nearby, setNearby] = createSignal(structuredClone(NEARBY))

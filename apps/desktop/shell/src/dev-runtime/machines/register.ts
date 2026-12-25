@@ -67,6 +67,7 @@ const ERROR_CODE: Record<MachineErrorCode, DevError['code']> = {
 
 const ROOT_ERROR_CODE: Record<RootErrorCode, DevError['code']> = {
   unknown_root: 'not_found',
+  needs_approval: 'permission_denied',
   root_missing: 'not_found',
   root_changed: 'identity_mismatch',
   path_escape: 'path_escape',
@@ -182,7 +183,9 @@ export function machineTerminalTargets(input: {
     machineOfRoot: (rootId: string) =>
       input.roots.roots().find((root) => root.id === rootId)?.machine,
     isLocationSession: (runtimeSessionId: string) =>
-      input.roots.roots().some((root) => root.runtimeSessionId === runtimeSessionId),
+      input.roots
+        .roots()
+        .some((root) => root.runtimeSessionId === runtimeSessionId && !root.needsApproval),
     resolveMachineRoot: async (rootId: string, path: string) => {
       try {
         const resolved = await input.roots.resolve(rootId, path)
@@ -280,6 +283,10 @@ export function registerMachinesRuntime(input: {
       }
       throw await machineRefusal(error, name, input)
     }
+  }
+  /** Folders approved on the machine that had this name are asked about again, never handed on. */
+  const askAgainOn = (machine: string) => {
+    if (input.roots.roots(machine).length > 0) input.roots.askAgain(machine)
   }
   const machineOfRoot = (rootId: unknown) => () =>
     typeof rootId === 'string'
@@ -379,9 +386,13 @@ export function registerMachinesRuntime(input: {
       if (body.nickname !== undefined && sanitizeMachineLabel(body.nickname) === undefined)
         throw devError('invalid_state', 'the nickname has nothing to show')
       return guarded(async () => {
+        // Also when the machine went another way than Remove, or before folders were asked again.
+        const name = body.name as string
+        if (!(await input.machines.list()).some((machine) => machine.name === name))
+          askAgainOn(name)
         const added = await input.machines.add(
           {
-            name: body.name as string,
+            name,
             host: body.host as string,
             ...(body.port !== undefined ? { port: body.port as number } : {}),
             ...(body.user !== undefined ? { user: body.user as string } : {}),
@@ -467,6 +478,7 @@ export function registerMachinesRuntime(input: {
         } catch (error) {
           if (!(error instanceof ControlGrantStoreError)) throw error
         }
+        askAgainOn(name)
         await input.machines.remove(name)
         const description = meta?.describe({ ssh: name }) ?? {}
         meta?.forget({ ssh: name })

@@ -230,6 +230,8 @@ export function registerProjectFoldersRuntime(input: {
         throw devError('capability_unavailable', 'folders on other machines cannot be added here')
       const root = roots.roots().find((candidate) => candidate.id === rootId)
       if (!root) throw devError('not_found', 'that folder is not approved on any machine')
+      if (root.needsApproval)
+        throw devError('permission_denied', 'that folder must be allowed again in Your machines')
       const attached = existing.find((folder) => folder.rootId === root.id)
       if (attached) {
         if (attached.projectId === projectId) return attached
