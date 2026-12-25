@@ -52,6 +52,7 @@ import {
   packagedPiHostBundlePath,
   readPiHostBundlePin,
   releaseAsksForOcty,
+  releaseHasEngineSwitch,
   resolvePiHostBundle,
 } from '../shell/src/pi-device/index'
 import {
@@ -1918,6 +1919,47 @@ describe('Pi device manager', () => {
     }
   })
 
+  test('the Pi engine is left off only when asked, and only on a bundle that can', async () => {
+    let engineOff = false
+    const { instance, hostInputs, stopped } = manager({
+      engineOff: () => engineOff,
+      fetchImpl: (async () => {
+        throw new TypeError('offline')
+      }) as typeof fetch,
+    })
+    try {
+      await instance.reconcile()
+      expect(hostInputs[0]!.engineOff).toBeUndefined()
+      engineOff = true
+      await instance.reconcile()
+      await instance.reconcile()
+      expect(hostInputs).toHaveLength(2)
+      expect(stopped).toEqual(['host'])
+      expect(hostInputs[1]!.engineOff).toBe(true)
+    } finally {
+      instance.stop()
+    }
+    const engine = (off: boolean, engineSwitch?: 1) =>
+      piHostEnvironment({
+        dataDir: '/data/pi',
+        port: 3210,
+        pairing,
+        localServicePublicKey: identity.localServicePublicKey,
+        bundle: {
+          path: '/b.js',
+          sha256: 'a'.repeat(64),
+          ...(engineSwitch ? { engineSwitch } : {}),
+        },
+        engineOff: off,
+        inherited: {},
+      }).PI_HOST_ENGINE
+    expect(engine(true, 1)).toBe('off')
+    expect(engine(false, 1)).toBeUndefined()
+    expect(engine(true)).toBeUndefined()
+    expect(releaseHasEngineSwitch('workspace-v10.28.1')).toBe(false)
+    expect(releaseHasEngineSwitch('workspace-v10.29.0')).toBe(true)
+  })
+
   test('a headless machine starts its host as a vps, and the desktop is the default', async () => {
     const seeded = () => {
       const store = createInMemoryVaultKeyStore()
@@ -2443,6 +2485,7 @@ describe('Pi device manager', () => {
             ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
             // One that asks before Octy changes a machine says so.
             ...(releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release) ? { octyApprovals: 1 } : {}),
+            ...(releaseHasEngineSwitch(PI_HOST_BUNDLE_PIN.release) ? { engineSwitch: 1 } : {}),
             // And the Pi runtime it embeds, recorded before it opens a store.
             ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
           }

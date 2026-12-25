@@ -100,6 +100,11 @@ export type PiHostBundle = Readonly<{
    * rule). Without it this machine sends none of Octy's changes, only its reads.
    */
   octyApprovals?: 1
+  /**
+   * The bundle can serve automations, standing rules and keys with its Pi engine off. One without
+   * it would ignore the setting and start the engine, so it is never told.
+   */
+  engineSwitch?: 1
   /** The Pi durable runtime the bundle embeds (pi-runtime.ts), recorded before it opens a store. */
   piRuntime?: string
 }>
@@ -432,6 +437,8 @@ export function piHostEnvironment(
     workspaceFoldersFile?: string
     /** Octy's machines bridge, for a bundle that takes it (`PiHostBundle.octyMachines`). */
     octyMachines?: PiHostOctyMachines
+    /** Leaves the Pi engine off, on a bundle that can (`PiHostBundle.engineSwitch`). */
+    engineOff?: boolean
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
@@ -472,6 +479,8 @@ export function piHostEnvironment(
     ...(input.octyMachines && input.bundle?.octyMachines === 1
       ? { PI_HOST_OCTY_MACHINES_URL: input.octyMachines.url }
       : {}),
+    // Automations, webhooks, standing rules and keys are served; Octy's lead is not.
+    ...(input.engineOff && input.bundle?.engineSwitch === 1 ? { PI_HOST_ENGINE: 'off' } : {}),
     // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
     ...(input.bundle
       ? {
@@ -821,6 +830,8 @@ export function startPiHost(
     cortana?: CortanaWorkspaceAccess
     /** Octy's machines bridge; sent only to a bundle that takes it (`PiHostBundle.octyMachines`). */
     octyMachines?: PiHostOctyMachines
+    /** Leaves the Pi engine off, on a bundle that can (`PiHostBundle.engineSwitch`). */
+    engineOff?: boolean
     /** The workspace's spend cap from Settings › Octy, in dollars (spend-cap.ts). */
     spendCapUsd?: OctySpendCapUsd
     /** The executable that runs the bundle; the shell's own Bun by default. */

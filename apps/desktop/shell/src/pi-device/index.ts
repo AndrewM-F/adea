@@ -173,14 +173,26 @@ export function readPiHostBundlePin(value: unknown): Readonly<{
 /** The first Control Plane release whose host asks before Octy changes a machine (adea#448). */
 const OCTY_APPROVALS_SINCE = [10, 19, 0] as const
 
+/** The first Control Plane release whose host can run with its Pi engine off (adea#460). */
+const ENGINE_SWITCH_SINCE = [10, 29, 0] as const
+
 /** Whether a workspace release asks before Octy changes a machine; an unreadable one does not. */
 export function releaseAsksForOcty(release: string | undefined): boolean {
+  return releaseSince(release, OCTY_APPROVALS_SINCE)
+}
+
+/** Whether a workspace release can leave its Pi engine off; an unreadable one cannot. */
+export function releaseHasEngineSwitch(release: string | undefined): boolean {
+  return releaseSince(release, ENGINE_SWITCH_SINCE)
+}
+
+function releaseSince(release: string | undefined, since: readonly number[]): boolean {
   const parts = /^workspace-v(\d+)\.(\d+)\.(\d+)$/
     .exec(release ?? '')
     ?.slice(1)
     .map(Number)
   if (!parts) return false
-  for (const [index, least] of OCTY_APPROVALS_SINCE.entries())
+  for (const [index, least] of since.entries())
     if (parts[index] !== least) return parts[index]! > least
   return true
 }
@@ -349,6 +361,11 @@ export function createPiDeviceManager(
      * every reconcile; a change restarts the host with the new cap, as a new Cortana lane does.
      */
     spendCapUsd?: (workspaceId: string) => OctySpendCapUsd | undefined
+    /**
+     * Whether the Pi host leaves its Pi engine off and serves only automations, standing rules and
+     * keys. Read on every reconcile; a change restarts the host. Absent, the engine runs.
+     */
+    engineOff?: () => boolean
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
     runtime?: string
     /**
@@ -656,6 +673,7 @@ export function createPiDeviceManager(
         : undefined
     const spendCapUsd = workspaceId ? options.spendCapUsd?.(workspaceId) : undefined
     const localSpendCapUsd = localWorkspaceId ? options.spendCapUsd?.(localWorkspaceId) : undefined
+    const engineOff = options.engineOff?.() === true
     // The session's id, not its credential: a refresh rotates the credential of the same session.
     const scope = [session?.sessionId, workspaceId, localWorkspaceId]
     const key = JSON.stringify([
@@ -663,6 +681,7 @@ export function createPiDeviceManager(
       cortana?.contextEndpoint,
       cortana?.agentToken,
       spendCapUsd,
+      engineOff,
     ])
     const localKey = JSON.stringify([
       'device-local',
@@ -670,6 +689,7 @@ export function createPiDeviceManager(
       localCortana?.contextEndpoint,
       localCortana?.agentToken,
       localSpendCapUsd,
+      engineOff,
     ])
     return {
       session,
@@ -679,6 +699,7 @@ export function createPiDeviceManager(
       localCortana,
       spendCapUsd,
       localSpendCapUsd,
+      engineOff,
       key,
       localKey,
     }
@@ -722,7 +743,7 @@ export function createPiDeviceManager(
       if (managerStopped || capturedGeneration !== generation) return 'idle'
       return stopped ? 'credential_store_unavailable' : 'host_not_ready'
     }
-    const { session, workspaceId, cortana, spendCapUsd, key } = target
+    const { session, workspaceId, cortana, spendCapUsd, engineOff, key } = target
     if (relayUpdateRequiredFor !== key) relayUpdateRequiredFor = undefined
     if (relayRevokedFor !== key) relayRevokedFor = undefined
     if (running?.state === 'store_held') {
@@ -896,6 +917,7 @@ export function createPiDeviceManager(
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(spendCapUsd ? { spendCapUsd } : {}),
+      ...(engineOff ? { engineOff } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
         if (running?.host === host || running === undefined) spendAlert = alert
@@ -1342,6 +1364,7 @@ export function createPiDeviceManager(
       localKey: key,
       localCortana: cortana,
       localSpendCapUsd: spendCapUsd,
+      engineOff,
     } = target
     if (running?.key === key && running.state !== 'store_held') return hostStatus(running)
     if (!(await stopRunning())) return 'host_not_ready'
@@ -1373,6 +1396,7 @@ export function createPiDeviceManager(
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(spendCapUsd ? { spendCapUsd } : {}),
+      ...(engineOff ? { engineOff } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
         if (running?.host === host || running === undefined) spendAlert = alert
@@ -1655,6 +1679,10 @@ export function resolvePiHostBundle(
       (sha256 === PI_HOST_BUNDLE_PIN?.sha256 && releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release))
         ? { octyApprovals: 1 }
         : {}),
+      ...(environment.ADEA_PI_HOST_BUNDLE_ENGINE_SWITCH === '1' ||
+      (sha256 === PI_HOST_BUNDLE_PIN?.sha256 && releaseHasEngineSwitch(PI_HOST_BUNDLE_PIN.release))
+        ? { engineSwitch: 1 }
+        : {}),
     }
   if (packagedPath && PI_HOST_BUNDLE_PIN)
     return {
@@ -1664,6 +1692,7 @@ export function resolvePiHostBundle(
       ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
       ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
       ...(releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release) ? { octyApprovals: 1 } : {}),
+      ...(releaseHasEngineSwitch(PI_HOST_BUNDLE_PIN.release) ? { engineSwitch: 1 } : {}),
       ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
     }
   return undefined
