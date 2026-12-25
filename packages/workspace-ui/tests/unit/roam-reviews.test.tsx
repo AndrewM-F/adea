@@ -278,6 +278,7 @@ test('a half-written comment and reply are there again after another session was
   comments = [comment({ comment: 'c1', state: 'open' })]
   await show()
   await press('Comment on a.txt line 3')
+  expect(document.activeElement).toBe(field())
   await write('almost done')
   await press('Reply')
   const reply = document.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply"]')!
@@ -287,6 +288,7 @@ test('a half-written comment and reply are there again after another session was
   document.body.innerHTML = ''
   await show()
   expect(texts().toSorted()).toEqual(['almost done', 'me too'])
+  expect(document.activeElement).toBe(document.body)
   for (const cancel of ['Cancel', 'Cancel']) await press(cancel)
   dispose?.()
   document.body.innerHTML = ''

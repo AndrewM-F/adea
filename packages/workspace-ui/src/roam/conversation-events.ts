@@ -109,6 +109,13 @@ function failureText(stop: string, error: string | undefined): string | undefine
   return undefined
 }
 
+/** A tool's text ends with what Roam says about the call itself; the model reads it in this form. */
+const ABOUT_CALL = /<harness>\n(\[(?:error|warn)\] [\s\S]*)\n<\/harness>\s*$/
+const resultText = (text: string) =>
+  text.replace(ABOUT_CALL, (_, about: string) =>
+    about.replace(/^\[(?:error|warn)\] /gm, '').replace(/^Tool \S+ was aborted$/m, 'Stopped.')
+  )
+
 type Place = {
   /** The entry that began the turn; 0 before the first one held. */
   turn: number
@@ -236,7 +243,7 @@ const entryEvents = (entry: RoamEntry, place: Place, calls: Map<string, string>)
       const callId = calls.get(entry.call) ?? `call-${place.turn}.${id}`
       const pictures = entry.images.length
       const text = [
-        entry.text,
+        resultText(entry.text),
         pictures ? `${pictures} ${pictures === 1 ? 'image' : 'images'}` : '',
         entry.truncated ? '(cut short)' : '',
       ]
@@ -335,7 +342,7 @@ export function createRoamTranscript(
     const calls = new Map<string, string>()
     const done = new Set<string>()
     let at = 0
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
       at = entry.at ?? at
       if (entry.type === 'input' || entry.type === 'chat') {
         place.turn = entry.id
@@ -350,11 +357,16 @@ export function createRoamTranscript(
         held = { sign, events: eventsOf(entryEvents(entry, place, calls), entry.id, at) }
         known.set(entry, held)
       } else if (entry.type === 'answer')
-        entry.parts.forEach((part, index) => {
+        entry.parts.forEach((part, partIndex) => {
           if (part.type === 'call')
-            calls.set(part.call, `call-${place.turn}.${place.step}.${index}`)
+            calls.set(part.call, `call-${place.turn}.${place.step}.${partIndex}`)
         })
-      events.push(...held.events)
+      // Roam asked the model again by itself: only how the last try ended is news.
+      const retried =
+        entry.type === 'answer' && entry.stop === 'error' && entries[index + 1]?.type === 'answer'
+      events.push(
+        ...(retried ? held.events.filter(({ kind }) => kind !== 'turn.result') : held.events)
+      )
       if (entry.type === 'answer') place.step += 1
     }
     if (live && (live.working || live.tools.length || live.parts.length))

@@ -74,7 +74,15 @@ const snapshot = {
   may: { send: true, stop: true, compact: true },
   returned: [],
 }
-const row = (id: string) => ({ id, name: id, main: '1', status: 'idle', touchedAt: 1, madeAt: 1 })
+const row = (id: string, answeredAt = 0) => ({
+  id,
+  name: id,
+  main: '1',
+  status: 'idle',
+  answeredAt,
+  touchedAt: 1,
+  madeAt: 1,
+})
 
 const question = {
   request: 'r1',
@@ -159,6 +167,23 @@ test('an answer being written stays when the same session is told again', async 
   expect(root.querySelector('textarea[aria-label="Your answer"]')).toBe(field)
   expect(field.value).toBe('The second')
   expect(watches.length).toBe(started)
+})
+
+test('the open session is read up to its newest answer, also the first time', async () => {
+  const { roam, made } = connect()
+  const { host, setSessions } = hostWith(roam, { kind: 'session', session: 's1' })
+  show(() => <RoamPane host={host} client={{} as never} workspaceId="w1" />)
+  await settle()
+  setSessions([row('s1'), row('s2', 4)])
+  flush()
+  await settle()
+  setSessions([row('s1', 9), row('s2', 4)])
+  flush()
+  await settle()
+  expect(made.filter(({ op }) => op === 'sessions.markRead').map(({ input }) => input)).toEqual([
+    { session: 's1', answeredAt: 0 },
+    { session: 's1', answeredAt: 9 },
+  ])
 })
 
 const scrolledTo: (string | null)[] = []

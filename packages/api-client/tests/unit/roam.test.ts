@@ -177,6 +177,34 @@ test('a watch opened after a time without any does not reuse the old stream', as
   expect(seen).toEqual(['first', 'again'])
 })
 
+test('a watch waits while a Roam it had goes off and on, and ends where Roam is off', async () => {
+  let off = true
+  const { roam, next, of } = machine({
+    watch: () => (off ? { error: { code: 'off' } } : { ok: true }),
+  })
+  const told: string[] = []
+  const handlers = {
+    onEvent: (event: string) => told.push(event),
+    onWaiting: () => told.push('waiting'),
+    onEnd: (error?: RoamError) => told.push(`ended ${error?.code}`),
+  }
+  roam.watch('a.watch', { n: 1 }, handlers)
+  await until(() => told.length === 1)
+  off = false
+  roam.watch('a.watch', { n: 1 }, handlers)
+  await until(() => of('next').length === 1)
+  next({ frames: [{ seq: 1, id: of('watch').at(-1)?.body.id, event: 'first' }] })
+  await until(() => of('next').length === 2)
+  off = true
+  next({ error: { code: 'off' } })
+  await until(() => of('watch').length > 4)
+  off = false
+  await until(() => of('next').length === 3)
+  next({ frames: [{ seq: 1, id: of('watch').at(-1)?.body.id, event: 'again' }] })
+  await until(() => told.length === 4)
+  expect(told).toEqual(['ended off', 'first', 'waiting', 'again'])
+})
+
 test('a refused or finished watch ends once', async () => {
   const refused = machine({ watch: () => ({ error: { code: 'forbidden' } }) })
   const ends: (string | undefined)[] = []

@@ -443,7 +443,13 @@ export function WorkspaceSearchDialog(props: {
       open={props.open}
       onClose={props.onClose}
       title={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
-      description={props.scopeChannelId ? 'Messages in this conversation.' : 'Search everything.'}
+      description={
+        props.scopeChannelId
+          ? 'Messages in this conversation.'
+          : props.roam
+            ? 'Projects, conversations, messages, Agents, and Tasks. Not documents or files.'
+            : 'Search everything.'
+      }
     >
       {/* The host owns ranking across quick destinations, local private hits,
           and remote hits; cmdk only owns selection and keyboard behavior. */}

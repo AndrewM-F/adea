@@ -32,6 +32,8 @@ export type NavMenuItemId =
   /** Move a session to another project. */
   | 'move'
   | 'fork'
+  /** Let someone outside follow a conversation. */
+  | 'invite'
   /** Archive every session in a project. */
   | 'archive-sessions'
   /** Remove a project from the workspace. */

@@ -109,6 +109,10 @@ test('older pages join, a page of a replaced conversation is dropped, and an end
   const store = createRoamConversationStore({ roam: fake.roam, target, onChange: () => {} })
   const watch = fake.watches[0]!
   watch.handlers.onEvent(snapshot([said(50, 'x')], 50))
+  watch.handlers.onWaiting?.()
+  expect(store.state()).toMatchObject({ status: 'waiting', before: 50 })
+  watch.handlers.onEvent({ type: 'change' })
+  expect(store.state().status).toBe('live')
   const first = store.loadOlder()
   void store.loadOlder()
   expect(pages).toHaveLength(1)
@@ -131,6 +135,19 @@ test('older pages join, a page of a replaced conversation is dropped, and an end
   store.dispose()
 })
 
+test('a conversation says so while Roam is away, and is live again with the next event', () => {
+  const fake = fakeRoam<RoamConversationOps>({})
+  const store = createRoamConversationStore({ roam: fake.roam, target, onChange: () => {} })
+  const { handlers } = fake.watches[0]!
+  handlers.onEvent(snapshot([said(50, 'x')], 50))
+  handlers.onWaiting?.()
+  expect(store.state().status).toBe('waiting')
+  expect(ids(store.state())).toEqual([50])
+  handlers.onEvent(snapshot([said(50, 'x')], 50))
+  expect(store.state().status).toBe('live')
+  store.dispose()
+})
+
 const decoded = (events: readonly RuntimeEvent[]) => {
   for (const event of events) decodeRuntimeEvent(event, { source: event.source })
   expect(new Set(events.map(({ eventId }) => eventId)).size).toBe(events.length)
@@ -150,6 +167,53 @@ const resultOf = (stop: 'aborted' | 'error') =>
 test('a stopped answer is not shown as an error, a failed one is', () => {
   expect(resultOf('aborted')).toMatchObject([{ summary: 'Stopped.', isError: false }])
   expect(resultOf('error')).toMatchObject([{ summary: 'The model failed.', isError: true }])
+})
+
+/** What the transcript gets for the text of a tool that failed. */
+const failedWith = (text: string) =>
+  (
+    decoded(
+      createRoamTranscript(target)({
+        entries: [
+          { id: 1, type: 'result', call: 'c', name: 'bash', text, images: [], failed: true },
+        ],
+        live: quiet,
+      })
+    )[0]!.payload as { output: { value: string } }
+  ).output.value
+const aboutCall = (...lines: string[]) => ['<harness>', ...lines, '</harness>'].join('\n')
+
+test('a failed tool says why in words, not in the form the model reads', () => {
+  expect(failedWith(`oops\n\n${aboutCall('[error] Command exited with code 3')}`)).toBe(
+    'oops\n\nCommand exited with code 3'
+  )
+  expect(failedWith(aboutCall('[warn] Output truncated', '[error] No such file'))).toBe(
+    'Output truncated\nNo such file'
+  )
+  expect(failedWith(aboutCall('[error] Tool bash was aborted'))).toBe('Stopped.')
+  const quoted = `${aboutCall('[error] quoted')}\nmore`
+  expect(failedWith(quoted)).toBe(quoted)
+})
+
+test('a model that failed several times in a row says so once', () => {
+  const draw = createRoamTranscript(target)
+  const failed = (id: number) =>
+    ({ ...answered(id, ''), parts: [], stop: 'error', error: `try ${id}` }) as RoamEntry
+  const drawn = (...entries: RoamEntry[]) =>
+    decoded(draw({ entries: [said(1, 'go'), ...entries], live: quiet }))
+      .slice(1)
+      .map(({ payload }) => {
+        const { summary, text } = payload as { summary?: string; text?: string }
+        return summary ?? text
+      })
+  expect(drawn(failed(2))).toEqual(['The model failed: try 2'])
+  expect(drawn(failed(2), failed(3))).toEqual(['The model failed: try 3'])
+  expect(drawn(failed(2), failed(3), answered(4, 'Here'))).toEqual(['Here'])
+  expect(drawn(failed(2), said(5, 'again'), failed(6))).toEqual([
+    'The model failed: try 2',
+    'again',
+    'The model failed: try 6',
+  ])
 })
 
 test('an answer keeps its names from the first word to its entry', () => {

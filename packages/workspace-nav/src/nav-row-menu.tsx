@@ -40,6 +40,7 @@ import {
   SquareTerminal,
   Sun,
   Trash2,
+  UserPlus,
   type LucideIcon,
   EyeOff,
 } from '@lucide/solid'
@@ -90,6 +91,7 @@ export const NAV_MENU_ICONS: Readonly<Record<NavMenuItemId, LucideIcon>> = {
   'mark-all-read': CheckCheck,
   move: FolderInput,
   fork: GitFork,
+  invite: UserPlus,
   'archive-sessions': Archive,
   remove: Trash2,
   hide: EyeOff,

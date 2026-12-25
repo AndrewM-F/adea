@@ -107,6 +107,26 @@ describe('Pi Roam chats in the Home backup', () => {
     ).toEqual(['plan the walrus trip', 'Booked with [secret redacted]', 'Goal: pack the bags'])
   })
 
+  test('a conversation of before that the agent answered is copied with its answer', async () => {
+    const source = home()
+    await source.run('restore', (await home(roam({ old: SAID }).access).run('export')).file)
+    const fresh = home()
+    const { channels, messages } = source.store.homeBackupRows(WORKSPACE, 100)
+    fresh.store.insertChannel(channels[0]!)
+    for (const [index, field] of ['prompt', 'answer', 'conclusion:job'].entries())
+      fresh.store.insertRestoredMessage({
+        ...messages[index]!,
+        bodySealed: { field, value: `said as ${field}` } as never,
+      })
+    const target = home()
+    await target.run('restore', (await fresh.run('export')).file)
+    expect(
+      target.store
+        .homeBackupRows(WORKSPACE, 100)
+        .messages.map(({ bodySealed }) => (bodySealed as unknown as { value: string }).value)
+    ).toEqual(['said as prompt', 'said as answer', 'said as conclusion:job'])
+  })
+
   test('a long answer is kept whole, and a secret across the cut is still redacted', async () => {
     const long = `${'word '.repeat(13_105)}sk-live_abcdefgh1234 ${'tail '.repeat(20_000)}end`
     const source = roam({ a: [{ entry: 1, role: 'assistant', text: long, at: AT }] }, 1)

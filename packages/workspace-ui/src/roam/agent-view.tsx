@@ -219,7 +219,8 @@ export function RoamAgentView(props: {
         filled()
           ? 'md:grid-cols-1 lg:grid-cols-1 md:[&>*:not(:last-child)]:invisible'
           : side()
-            ? 'md:grid-cols-2 lg:grid-cols-2'
+            ? // With room for one only, the view is over the conversation, as it is on a phone.
+              'md:grid-cols-2 lg:grid-cols-2 @max-2xl/roam-view:grid-cols-1 @max-2xl/roam-view:[&>*:not(:last-child)]:invisible'
             : undefined
       }
       header={
@@ -336,7 +337,11 @@ export function RoamAgentView(props: {
             <DetailPanel
               label={view.title}
               data-roam-side-view={view.id}
-              class={filled() ? 'md:absolute md:inset-0' : undefined}
+              class={
+                filled()
+                  ? 'md:absolute md:inset-0'
+                  : '@max-2xl/roam-view:absolute @max-2xl/roam-view:inset-0'
+              }
             >
               <DetailPanelHeader
                 title={view.title}
@@ -346,7 +351,7 @@ export function RoamAgentView(props: {
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      class="max-md:hidden"
+                      class="@max-2xl/roam-view:hidden max-md:hidden"
                       aria-label={
                         filled() ? 'Show the conversation' : `Expand ${view.title.toLowerCase()}`
                       }

@@ -39,6 +39,19 @@ export function RoamSessionList(props: {
   const { roam, sessions, opened } = untrack(() => props.host)
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set())
   const [archive, setArchive] = createSignal(false)
+  // What this machine serves is not read from a signal, so a change of it asks again.
+  const [served, setServed] = createSignal(0)
+  createEffect(
+    () => props.client,
+    (client) => client.onLocalAgentChange(() => setServed((count) => count + 1))
+  )
+  const sections = createMemo(() => {
+    served()
+    const { client, workspaceId } = props
+    return (props.sections ?? ROAM_LIST_SECTIONS).filter(
+      ({ shown }) => shown?.({ client, workspaceId }) ?? true
+    )
+  })
   const rows = createMemo(() =>
     byActivity((sessions.value()?.sessions ?? []).filter(({ id }) => !hidden().has(id)))
   )
@@ -147,7 +160,7 @@ export function RoamSessionList(props: {
           <RoamArchivedDialog roam={connection()} onClose={() => setArchive(false)} />
         )}
       </Show>
-      <For each={props.sections ?? ROAM_LIST_SECTIONS}>
+      <For each={sections()}>
         {(section) => (
           <SidebarNavSection
             label={section.title}

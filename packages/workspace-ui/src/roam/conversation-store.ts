@@ -113,6 +113,9 @@ export function createRoamConversationStore(
       onEvent: (event) => {
         if (mine === round) set(applyRoamEvent(state, event))
       },
+      onWaiting: () => {
+        if (mine === round) set(applyRoamEvent(state, { type: 'waiting' }))
+      },
       onEnd: (error) => {
         if (mine === round)
           set({ ...state, status: 'ended', error: error ?? new RoamError('unavailable') })

@@ -164,6 +164,8 @@ type InWorkspace = Readonly<{ client: AgentHqApiClient; workspaceId: string }>
 export type RoamListSection = Readonly<{
   id: string
   title: string
+  /** Left out, the section is always there. */
+  shown?: (at: InWorkspace) => boolean
   list: Component<
     InWorkspace & Readonly<{ selected: string | undefined; onOpen: (item: RoamListItem) => void }>
   >
@@ -174,6 +176,9 @@ export const ROAM_LIST_SECTIONS: readonly RoamListSection[] = [
   {
     id: 'earlier',
     title: 'Earlier conversations',
+    // They belong to this computer's own workspace. An account keeps its own in the list above, and
+    // never sees these.
+    shown: ({ client, workspaceId }) => client.localAgentPort(workspaceId) !== undefined,
     list: lazy(() =>
       import('./earlier-list').then((module) => ({ default: module.EarlierConversationsList }))
     ),

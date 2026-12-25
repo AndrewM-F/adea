@@ -62,6 +62,15 @@ export function failureText(error: unknown, doing: string): string {
   const code = error instanceof RoamError ? error.code : 'failed'
   const reason = error instanceof RoamError ? error.reason : undefined
   if (reason === 'publication_unavailable') return 'Invites aren’t available on Pi Roam yet.'
+  if (reason === 'own_account_needed')
+    return `Couldn’t ${doing}. Invites work only on chats that run on your own provider keys.`
+  if (reason === 'this_computer_only')
+    return `Couldn’t ${doing}. Do this on the computer Pi Roam runs on.`
+  if (reason === 'guests_only_follow') return 'Guests can only follow a conversation.'
+  if (reason === 'guests_open')
+    return `Couldn’t ${doing}. Pi Roam didn’t confirm that every machine is closed to guests.`
+  if (reason === 'machine_in_chat')
+    return `Couldn’t ${doing}. This conversation has a machine of its own, which can’t be closed to a guest beforehand.`
   if (reason === 'workspace_spend_unavailable')
     return `Couldn’t ${doing}. People can’t run chats on this workspace’s account yet.`
   if (reason === 'spend_limit_reached')

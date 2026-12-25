@@ -294,6 +294,13 @@ const inSession = (calls: Record<string, (input: any) => unknown>) => {
   return { ...fake, root, go }
 }
 
+const addFile = async (root: HTMLElement) => {
+  const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
+  Object.defineProperty(input, 'files', { value: [new File(['x'], 'private.md')] })
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await until(() => root.innerHTML.includes('private.md'))
+}
+
 describe('going from one conversation to another', () => {
   test('a message taken after the person left is no longer a draft', async () => {
     let take!: () => void
@@ -334,18 +341,50 @@ describe('going from one conversation to another', () => {
     expect(ids[1]).toBe(ids[0]!)
   })
 
-  test('files added in one conversation do not go with a message in another', async () => {
+  test('files added in one conversation wait there and do not go with a message in another', async () => {
     const view = inSession({
       'files.attach': () => new Promise(() => {}),
       'conversation.send': () => ({}),
     })
     await settle()
-    const input = view.root.querySelector<HTMLInputElement>('input[type="file"]')!
-    Object.defineProperty(input, 'files', { value: [new File(['x'], 'private.md')] })
-    input.dispatchEvent(new Event('change', { bubbles: true }))
-    await until(() => view.root.innerHTML.includes('private.md'))
+    await addFile(view.root)
     await view.go('b')
     expect(view.root.innerHTML).not.toContain('private.md')
+    await view.go('a')
+    expect(view.root.innerHTML).toContain('private.md')
+    expect(view.root.textContent).toContain('Not finished')
+    button(view.root, 'Remove private.md')!.click()
+    await settle()
+    expect(view.root.innerHTML).not.toContain('private.md')
+    await view.go('b')
+    await view.go('a')
+    expect(view.root.innerHTML).not.toContain('private.md')
+  })
+
+  test('a file comes back only when its message was not taken', async () => {
+    const answers: ((taken: boolean) => void)[] = []
+    const view = inSession({
+      'files.attach': () => ({ upload: 'u', path: '/up/private.md', chunk: 1000 }),
+      'files.uploadChunk': () => ({ sent: 1 }),
+      'files.uploadFinish': () => ({ kind: 'saved', path: '/up/private.md', size: 1 }),
+      'conversation.send': () =>
+        new Promise((done, fail) =>
+          answers.push((taken) => (taken ? done({}) : fail(new RoamError('unavailable'))))
+        ),
+    })
+    await settle()
+    for (const taken of [false, true]) {
+      if (!taken) await addFile(view.root)
+      button(view.root, 'Send message')!.click()
+      await until(() => answers.length === (taken ? 2 : 1), 'a send that waits')
+      await view.go('b')
+      answers.at(-1)!(taken)
+      await settle()
+      await view.go('a')
+      expect(view.root.innerHTML.includes('private.md')).toBe(!taken)
+    }
+    const sent = view.made.filter(({ op }) => op === 'conversation.send')
+    expect((sent[1]!.input as any).requestId).toBe((sent[0]!.input as any).requestId)
   })
 })
 

@@ -21,6 +21,8 @@ export function ReviewComposer(props: {
   placeholder: string
   action: string
   initial?: string
+  /** Left half-written before: it is shown again without taking the focus. */
+  resumed?: boolean
   /** Each change of the text, for an owner that outlives this field. */
   onText?(text: string): void
   /** Resolves true once the text is saved. */
@@ -42,7 +44,9 @@ export function ReviewComposer(props: {
       <Textarea
         rows={3}
         class="w-full"
-        autofocus
+        ref={(field: HTMLTextAreaElement) => {
+          if (!props.resumed) queueMicrotask(() => field.focus())
+        }}
         maxlength={COMMENT_MAX}
         placeholder={props.placeholder}
         aria-label={props.label}
@@ -209,6 +213,7 @@ export function ReviewThreadCard(props: {
                 placeholder="Say what should change"
                 action="Save"
                 initial={edit.get()?.text ?? comment().body}
+                resumed={edit.get() !== undefined}
                 onText={(text) => edit.set({ comment: comment().comment, text })}
                 onCancel={edited}
                 onSave={async (body) => {
@@ -264,6 +269,7 @@ export function ReviewThreadCard(props: {
           placeholder="Reply"
           action="Add reply"
           initial={reply.get()}
+          resumed={reply.get() !== undefined}
           onText={(text) => reply.set(text)}
           onCancel={replied}
           onSave={async (body) => {

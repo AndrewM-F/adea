@@ -387,7 +387,8 @@ export function createHomeBackup(options: HomeBackupOptions) {
           messages.push({
             ...row,
             sender: row.sender.kind,
-            field: row.bodySealed?.field ?? 'body',
+            // An answer has a seal of its own kind. The copy is sealed again as ordinary text.
+            field: row.bodySealed?.field === 'prompt' ? 'prompt' : 'body',
             body: row.bodySealed && !row.deleted ? await options.open(row.bodySealed) : null,
           })
         }

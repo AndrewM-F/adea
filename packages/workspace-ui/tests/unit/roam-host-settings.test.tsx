@@ -101,6 +101,15 @@ test('a failed start says what helps and offers both ways out', async () => {
   expect(page.log).toEqual(['retry', 'reinstall'])
 })
 
+test('a workspace whose place is gone says how to get it back, and offers no reinstall', async () => {
+  const page = await show({ on: true, state: 'failed', code: 'place_gone' })
+  expect(page.text()).toContain('Restore it there, then try again')
+  expect(page.button('Reinstall')).toBeUndefined()
+  page.button('Try again')!.click()
+  await page.settle()
+  expect(page.log).toEqual(['retry'])
+})
+
 test('a system without Roam offers no retry', async () => {
   const page = await show({ on: true, state: 'failed', code: 'unsupported' })
   expect(page.text()).toContain('isn’t available for this computer')

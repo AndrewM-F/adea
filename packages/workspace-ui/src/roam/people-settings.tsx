@@ -238,14 +238,17 @@ export function RoamPeopleSettings(props: {
                 </SettingsRow>
               </Show>
               <Show when={shown().share}>
-                <SettingsRow label="You can’t invite new people yet" />
+                <SettingsRow
+                  label="Invite someone new"
+                  description="Choose Invite to follow in a conversation’s menu. They can only read it."
+                />
               </Show>
             </SettingsSection>
 
             <Show when={shown().share}>
               {(sharing) => (
                 <>
-                  {/* Links made in Pi Roam itself: they can only be taken back here. */}
+                  {/* Links to this place are made in Pi Roam itself: they can only be taken back here. */}
                   <Show when={sharing().invites.length > 0}>
                     <SettingsSection title="Invite links">
                       <For each={sharing().invites} keyed={(invite) => invite.id}>
@@ -398,7 +401,7 @@ function RoamEveryoneSection(props: {
                         props.onConfirm({
                           title: `Sign ${person().name} out?`,
                           description:
-                            'Work they started is stopped. They can’t come back without a new invite link, and you can’t make one yet.',
+                            'Work they started is stopped. They can’t come back without a new invite link.',
                           action: 'Sign out',
                           run: () =>
                             void end('sign them out', () =>

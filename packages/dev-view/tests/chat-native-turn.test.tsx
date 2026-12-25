@@ -97,9 +97,9 @@ describe('a native Claude Code turn', () => {
     try {
       await settle()
       expect(view.host.querySelectorAll('[data-turn-fold]').length).toBeGreaterThan(0)
-      expect(view.host.querySelector('[data-call-failure]')?.textContent).toContain(
-        'File does not exist.'
-      )
+      const failure = view.host.querySelector('[data-call-failure]')?.textContent
+      expect(failure).toMatch(/^Read [^`]+ · failed/)
+      expect(failure).toContain('File does not exist.')
     } finally {
       view.dispose()
     }
