@@ -475,8 +475,11 @@ On Windows the task is registered from a task XML (UTF-16), not `/SC ONLOGON`, w
 user's logon and needs an administrator: its logon trigger and principal both use the current
 access token's user SID from System32's `whoami.exe`. The CLI refuses installation if it cannot
 read that SID. The task uses `LeastPrivilege` and has no time limit, so a standard user can install
-it. The script path is the XML's whole `Command` element, so a space in it (the default
-`Adea CLI` data directory) needs no quoting. `schtasks.exe` is run by its absolute path under
+it. It runs the script through `conhost.exe --headless`, so serve has a console and no window: a
+script run bare opens a terminal window that ends serve when it is closed and adds about a second to
+every start. It asks for priority 5, an ordinary process; Task Scheduler's default runs serve, its Pi
+host and its terminals below normal. An installed service takes both at its next `adea service
+install`. `schtasks.exe` is run by its absolute path under
 `%SystemRoot%\System32`, never from PATH. `uninstall` removes the XML with the script. When
 `--listen` is set on Windows, `install` also opens an inbound Windows Defender Firewall rule
 (`Adea CLI Direct`) for TCP 3290 via `%SystemRoot%\System32\netsh.exe` (or prints the exact
