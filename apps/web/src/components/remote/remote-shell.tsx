@@ -72,6 +72,12 @@ export function RemoteShell(props: { children: JSX.Element }) {
   const navigate = useNavigate()
   const [promptLink, setPromptLink] = createSignal<PromptLinkResult>()
   onSettled(() => watchPromptLinks(window, (result) => setPromptLink(() => result)))
+  // Styles read this on <html>, which also holds the dialogs and messages drawn outside this frame.
+  onSettled(() => {
+    const page = document.documentElement
+    page.dataset['octyPage'] = ''
+    return () => delete page.dataset['octyPage']
+  })
 
   const [conversations, { refetch }] = createAsyncResource(loadRemoteConversations)
   const [profile, { refetch: refetchProfile }] = createAsyncResource(readRemoteProfile)

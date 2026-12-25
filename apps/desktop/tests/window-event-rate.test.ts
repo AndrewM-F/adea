@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import {
   createWindowEventRate,
   electrobunWindowEventTimer,
@@ -7,9 +7,12 @@ import {
   UNFOCUSED_WINDOW_EVENTS_MS,
 } from '../shell/src/window-event-rate'
 
-const settle = () => Bun.sleep(UNFOCUSED_AFTER_MS + 50)
+beforeEach(() => jest.useFakeTimers())
+afterEach(() => jest.useRealTimers())
 
-test('window events slow down once no window has the focus, and speed up with the next focus', async () => {
+const settle = () => jest.advanceTimersByTime(UNFOCUSED_AFTER_MS)
+
+test('window events slow down once no window has the focus, and speed up with the next focus', () => {
   const set: number[] = []
   const rate = createWindowEventRate((ms) => set.push(ms) > 0)
   rate.setFocused(true)
@@ -17,21 +20,23 @@ test('window events slow down once no window has the focus, and speed up with th
   // Focus moving to another Adea window: blur, then focus.
   rate.setFocused(false)
   rate.setFocused(true)
-  await settle()
+  settle()
   expect(set).toEqual([])
   rate.setFocused(false)
-  await settle()
+  jest.advanceTimersByTime(UNFOCUSED_AFTER_MS - 1)
+  expect(set).toEqual([])
+  jest.advanceTimersByTime(1)
   rate.setFocused(true)
   expect(set).toEqual([UNFOCUSED_WINDOW_EVENTS_MS, FOCUSED_WINDOW_EVENTS_MS])
 })
 
-test('a timer that could not be changed is tried again, and no timer is a no-op', async () => {
+test('a timer that could not be changed is tried again, and no timer is a no-op', () => {
   const set: number[] = []
   const rate = createWindowEventRate((ms) => set.push(ms) > 1)
   rate.setFocused(false)
-  await settle()
+  settle()
   rate.setFocused(false)
-  await settle()
+  settle()
   expect(set).toEqual([UNFOCUSED_WINDOW_EVENTS_MS, UNFOCUSED_WINDOW_EVENTS_MS])
   createWindowEventRate(undefined).setFocused(false)
 })

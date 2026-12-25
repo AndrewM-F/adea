@@ -88,6 +88,12 @@ async function show(fake: ReturnType<typeof roam>, list = LIST) {
   fake.list(list)
   await settle()
 }
+/** Switches to a view with the editor, which loads on its first use. */
+async function edit(view: 'Edit' | 'Source') {
+  button(view).click()
+  for (let turn = 0; turn < 100 && !document.querySelector('.cm-content'); turn += 1)
+    await settle(10)
+}
 async function open(fake: ReturnType<typeof roam>, markdown: string, writable = true) {
   button('Plan').click()
   for (let turn = 0; turn < 100 && !document.querySelector('[data-roam-document]'); turn += 1)
@@ -148,7 +154,7 @@ test('someone else’s edit shows at once, in Read and in Edit', async () => {
   fake.say({ kind: 'changes', version: 1, changes: [3, [0, ' two']] })
   await settle()
   expect(document.querySelector('[data-roam-document-rendered]')!.textContent).toBe('One two')
-  button('Edit').click()
+  await edit('Edit')
   await settle()
   expect(document.querySelector('.cm-content')!.textContent).toBe('One two')
   fake.say({ kind: 'changes', version: 2, changes: [[0, 'Zero '], 7] })
@@ -167,7 +173,7 @@ test('a person who may only read gets no editing and no comments', async () => {
   await show(fake, { ...LIST, mayMake: false, mayRename: false, mayRemove: false })
   await open(fake, 'One', false)
   expect(text()).toContain('View only')
-  button('Source').click()
+  await edit('Source')
   await settle()
   expect(document.querySelector('.cm-content')!.getAttribute('contenteditable')).toBe('false')
   expect(document.querySelector('[aria-label="Comment to the agent"]')).toBeNull()
@@ -252,7 +258,7 @@ test('leaving waits until Roam has the last edits', async () => {
   const fake = roam({ 'documents.push': () => ({ accepted: true, version: 1 }) })
   await show(fake)
   await open(fake, 'One')
-  button('Edit').click()
+  await edit('Edit')
   await settle()
   editor().dispatch({ changes: { from: 3, insert: ' two' } })
   await settle()
@@ -272,7 +278,7 @@ test('a comment names the text selected now, not the first letters of it', async
   const fake = roam()
   await show(fake)
   await open(fake, 'One two three')
-  button('Edit').click()
+  await edit('Edit')
   await settle()
   button('Comment to the agent').click()
   await settle()

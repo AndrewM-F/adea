@@ -320,6 +320,16 @@ A version is also rotated after 30 days.
 The genesis machine re-derives the versions it made from its seed before managers,
 up to `derivedThrough`.
 
+Adea checks every wrap before it keeps it, against the keyring it stores: signed by
+a device that manages that keyring now, for a live key it lists, sealed to that
+key's current encryption key. One wrap that is not refuses the whole publication
+with 403 `RELAY_CONTENT_KEY_WRAPS_REFUSED`; the manager records nothing and
+publishes again on its next round. So a workspace owner's or admin's sign-in, without
+a manager key, can neither replace a member's wrap nor take a version number. Wraps
+stored before this check are still handed out, but one that no manager signed takes
+no number, and goes at the next publication when it is newer than every real version.
+The check runs in the relay's Durable Object, beside the stored keyring.
+
 Cloud API requests from pairing, the keyring, content keys and device sync go
 through `shell/src/cloud-fetch.ts`: each credentialed request has a 15-second
 deadline (`CLOUD_FETCH_TIMEOUT_MS`) and refuses redirects; a presigned object

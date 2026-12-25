@@ -26,7 +26,10 @@ const HERE = { workspace: 'session-1', machine: 'machine-1' }
 const file = (name: string, text: string, type = '') => new File([text], name, { type })
 
 /** A machine that keeps what was uploaded. */
-function uploads(refuse: (name: string) => boolean = () => false) {
+function uploads(
+  refuse: (name: string) => boolean = () => false,
+  arrives: () => Promise<void> = settle
+) {
   const open = new Map<string, { name: string; machine: string; data: string }>()
   const landed = new Map<string, string>()
   const asked = new Map<string, number>()
@@ -40,7 +43,7 @@ function uploads(refuse: (name: string) => boolean = () => false) {
       return { upload, path: `/uploads/${upload}-${name}`, chunk: 4 }
     },
     'files.uploadChunk': async ({ upload, offset, data }) => {
-      await settle()
+      await arrives()
       const at = open.get(upload)!
       if (refuse(at.name)) throw new RoamError('unavailable')
       expect(offset).toBe(at.data.length)
@@ -124,15 +127,17 @@ test('a failed upload holds the message until it is tried again or taken off', a
 })
 
 test('a removed file stops uploading and is not sent', async () => {
-  const machine = uploads()
+  const arrival = Promise.withResolvers<void>()
+  const machine = uploads(undefined, () => arrival.promise)
   const staged = attachments(machine.roam)
+  const pieces = () => machine.made.filter(({ op }) => op === 'files.uploadChunk').length
   staged.add([file('long.txt', 'x'.repeat(400))])
-  await settle(20)
-  expect(machine.open.size).toBe(1)
+  while (pieces() === 0) await settle()
   staged.remove(staged.items()[0]!.id)
-  // The piece on its way ends first; how long that takes depends on the machine.
+  arrival.resolve()
+  // The piece on its way still arrives; the upload then ends, cancelled or (wrongly) landed.
   while (machine.open.size > 0) await settle()
-  await settle()
+  expect(pieces()).toBe(1)
   expect(staged.items()).toEqual([])
   expect(await staged.ready()).toEqual([])
   expect(machine.open.size).toBe(0)

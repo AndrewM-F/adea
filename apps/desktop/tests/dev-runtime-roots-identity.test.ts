@@ -49,28 +49,41 @@ function projectFolder(path: string): string {
   return path
 }
 
-/** `rm -rf <dir> && mkdir <dir>`, then filled like a fresh checkout. Returns whether the
- *  recreated folder got the old inode back. */
-function deleteThenRecreate(path: string): boolean {
-  const inode = inodeOf(path)
+/** `rm -rf <dir> && mkdir <dir>`, then filled like a fresh checkout. */
+function deleteThenRecreate(path: string): void {
   rmSync(path, { recursive: true, force: true })
   mkdirSync(path)
-  const reused = inodeOf(path) === inode
   tick()
   writeFileSync(join(path, 'README.md'), 'a different folder\n')
-  return reused
+}
+
+/**
+ * The same, ending with the recreated folder on the inode the bookmark names. ext4 usually hands
+ * the freed inode straight back, but not always, and APFS never does: the stored bookmark then
+ * names the inode the new folder got, which leaves the two exactly as a reuse would. Only the
+ * creation time still tells them apart.
+ */
+function recreateOnSameInode(dataDir: string, folder: string): void {
+  deleteThenRecreate(folder)
+  rewriteStore(dataDir, (record) => {
+    record.rootIdentity = { ...(record.rootIdentity as object), inode: inodeOf(folder) }
+  })
+  const { dev } = statSync(folder, { bigint: true })
+  expect(storedRecord(dataDir).rootIdentity).toMatchObject({
+    device: String(dev),
+    inode: inodeOf(folder),
+  })
 }
 
 const inodeOf = (path: string) => String(statSync(path, { bigint: true }).ino)
 
-/** What this machine's temp file system does, probed the same way the tests replace folders. */
+/** What this machine's temp file system reports. */
 const platform = (() => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-roots-probe-')))
   try {
     const folder = projectFolder(join(dir, 'probe'))
     const before = statSync(folder, { bigint: true })
     return {
-      reusesInodes: deleteThenRecreate(folder),
       hasBirthtime: before.birthtimeNs > 0n && before.birthtimeNs < before.ctimeNs,
     }
   } finally {
@@ -115,28 +128,8 @@ function refusalOf(run: () => unknown): unknown {
   throw new Error('expected a refusal')
 }
 
-/**
- * Runs a delete-and-recreate scenario until the file system hands the old inode back, at most
- * five times, each in a fresh data dir; every attempt asserts its refusal. ext4 gives a new
- * directory the first free inode of the block group it picks, which is the one just freed unless
- * a lower slot in that group came free in between, so the reuse is usual, not certain. Where the
- * probe saw reuse, one of the attempts must reproduce it.
- */
-function untilInodeReused(scenario: (dataDir: string) => boolean): void {
-  let reused = false
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    reused = withDataDir(scenario)
-    if (reused) break
-  }
-  if (platform.reusesInodes) expect(reused).toBe(true)
-}
-
 function withDataDir<T>(run: (dataDir: string) => T): T {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-roots-identity-')))
-  // The stores' folders exist before the project folder, as on a running app. A directory made
-  // between the project folder and its replacement could shift which block group ext4 picks.
-  mkdirSync(join(dataDir, 'dev-runtime', 'roots'), { recursive: true, mode: 0o700 })
-  mkdirSync(join(dataDir, 'dev-runtime', 'approvals'), { recursive: true, mode: 0o700 })
   try {
     return run(dataDir)
   } finally {
@@ -144,15 +137,20 @@ function withDataDir<T>(run: (dataDir: string) => T): T {
   }
 }
 
-/** Strips the creation-time field, as every bookmark minted before it existed is stored. */
-function downgradeStore(dataDir: string): void {
+function rewriteStore(dataDir: string, change: (record: Record<string, unknown>) => void): void {
   const file = join(dataDir, 'dev-runtime', 'roots', 'bookmarks.json')
   const envelope = JSON.parse(readFileSync(file, 'utf8')) as {
     records: Array<Record<string, unknown>>
   }
-  for (const record of envelope.records) delete record.rootBirthtimeNs
+  for (const record of envelope.records) change(record)
   writeFileSync(file, JSON.stringify(envelope), { mode: 0o600 })
 }
+
+/** Strips the creation-time field, as every bookmark minted before it existed is stored. */
+const downgradeStore = (dataDir: string) =>
+  rewriteStore(dataDir, (record) => {
+    delete record.rootBirthtimeNs
+  })
 
 function storedRecord(dataDir: string): Record<string, unknown> {
   const file = join(dataDir, 'dev-runtime', 'roots', 'bookmarks.json')
@@ -170,7 +168,7 @@ describe('root bookmark identity survives inode reuse', () => {
   })
 
   test('rm -rf then mkdir at the same path refuses with "Project folder was replaced"', () => {
-    untilInodeReused((dataDir) => {
+    withDataDir((dataDir) => {
       const folder = projectFolder(join(dataDir, 'app'))
       const roots = authority(dataDir)
       const bookmark = roots.authorize({ scope, absolutePath: folder })
@@ -181,12 +179,9 @@ describe('root bookmark identity survives inode reuse', () => {
       }
       const check = sessionCheck(roots, folder, bookmark.id)
       check()
-      const reused = deleteThenRecreate(folder)
-      // The gap itself: on ext4 the recreated folder usually has the old device and inode.
-      if (reused) {
-        expect(inodeOf(folder)).toBe(bookmark.rootIdentity.inode)
-        expect(String(statSync(folder, { bigint: true }).dev)).toBe(bookmark.rootIdentity.device!)
-      }
+      // The gap itself: the recreated folder has the device and inode the bookmark names.
+      if (platform.hasBirthtime) recreateOnSameInode(dataDir, folder)
+      else deleteThenRecreate(folder)
 
       expectReplaced(roots, bookmark.id)
       expect(refusalOf(check)).toEqual({
@@ -204,7 +199,6 @@ describe('root bookmark identity survives inode reuse', () => {
       expect(reauthorized.state).toBe('active')
       expect(reauthorized.rootBirthtimeNs).not.toBe(bookmark.rootBirthtimeNs)
       check()
-      return reused
     })
   })
 
@@ -259,7 +253,7 @@ describe('root bookmark identity survives inode reuse', () => {
   })
 
   test('a bookmark minted before creation times were recorded upgrades on its next validate', () => {
-    untilInodeReused((dataDir) => {
+    withDataDir((dataDir) => {
       const folder = projectFolder(join(dataDir, 'app'))
       const minted = authority(dataDir).authorize({ scope, absolutePath: folder })
       downgradeStore(dataDir)
@@ -276,16 +270,13 @@ describe('root bookmark identity survives inode reuse', () => {
       if (platform.hasBirthtime) {
         expect(storedRecord(dataDir).rootBirthtimeNs).toBe(minted.rootBirthtimeNs)
         // Upgraded, it now catches the same-inode replacement.
-        const reused = deleteThenRecreate(folder)
-        if (reused) expect(inodeOf(folder)).toBe(minted.rootIdentity.inode)
+        recreateOnSameInode(dataDir, folder)
         expectReplaced(roots, minted.id)
         expect(refusalOf(check)).toMatchObject({
           code: 'unauthorized_root',
           message: `Project folder was replaced: ${folder}`,
         })
-        return reused
       }
-      return true
     })
   })
 

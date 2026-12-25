@@ -1,7 +1,7 @@
 // Direct pairing end to end on loopback: the CLI's listener and pairing state in front of a stand-in
 // Pi host that verifies every envelope against the keyring it was handed, exactly as the packaged
 // host does, and Adea's client pairing with the code and then sending sealed commands.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -756,6 +756,9 @@ describe('hardening', () => {
       keyring: () => readDirectKeyring(m.keyringInput),
       barrier: async () => undefined,
     })
+    // The seconds an upload may stay quiet pass on a fake clock.
+    jest.useFakeTimers()
+    cleanups.push(() => jest.useRealTimers())
     // Each stalling request sends 1 MiB and then nothing.
     const stalled: Array<ReadableStreamDefaultController<Uint8Array>> = []
     const stall = (address: string) =>
@@ -774,7 +777,7 @@ describe('hardening', () => {
         address
       )
     const held = ['a', 'a', 'a', 'a', 'b', 'b', 'b', 'b'].map(stall)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await jest.advanceTimersByTimeAsync(50)
     // A small envelope and a hello from a third address are still read at once.
     const envelope = await handler(
       new Request('http://x/v1/relay/envelopes', { method: 'POST', body: '{}' }),
@@ -788,6 +791,7 @@ describe('hardening', () => {
     )
     expect(hello.status).toBe(400)
     // The stalled uploads are dropped once they go quiet, not answered as too large.
+    await jest.advanceTimersByTimeAsync(2_000)
     const answers = await Promise.all(held)
     for (const answer of answers) expect([400, 503]).toContain(answer.status)
     for (const controller of stalled) {

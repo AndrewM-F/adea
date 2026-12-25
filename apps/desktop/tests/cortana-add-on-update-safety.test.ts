@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -114,6 +114,21 @@ function fakeAdapter() {
   }
 }
 
+/** Runs `work` on a fake clock, so the seconds a stop is given to be confirmed pass at once. */
+async function waitedOut<T>(work: () => Promise<T>): Promise<T> {
+  jest.useFakeTimers()
+  try {
+    const state = { settled: false }
+    const result = work().finally(() => {
+      state.settled = true
+    })
+    while (!state.settled) await jest.advanceTimersByTimeAsync(100)
+    return await result
+  } finally {
+    jest.useRealTimers()
+  }
+}
+
 const LANE: CortanaWorkspaceLane = {
   workspaceId: 'ws-1',
   projectId: 'proj-1',
@@ -175,10 +190,9 @@ describe('Cortana update failure safety', () => {
       const access = cortana.access(LANE.workspaceId)
       const record = readFileSync(cortana.paths.install)
       writeFileSync(join(cortana.paths.store, 'memory.db'), 'live memories')
-      expect(await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })).toEqual({
-        ok: false,
-        code: 'stop_failed',
-      })
+      expect(
+        await waitedOut(() => cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS }))
+      ).toEqual({ ok: false, code: 'stop_failed' })
       expect(existsSync(cortana.paths.update)).toBe(false)
       expect(readFileSync(cortana.paths.executable)).toEqual(readFileSync(current.artifactPath))
       expect(readFileSync(cortana.paths.install)).toEqual(record)

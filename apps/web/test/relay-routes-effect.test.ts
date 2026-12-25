@@ -1117,6 +1117,16 @@ describe('relay content keys', () => {
       params,
     })
     expect(await snapshot(refused)).toMatchObject({ body: invalid, status: 400 })
+    // Wraps no manager signed get an answer of their own; a desktop publishes again on its next round.
+    objectReply = () => text(403, '')
+    const unsigned = await contentKeysRoute.PUT!({
+      request: send('PUT', path, { body: '{}' }),
+      params,
+    })
+    expect(await snapshot(unsigned)).toMatchObject({
+      body: { code: 'RELAY_CONTENT_KEY_WRAPS_REFUSED' },
+      status: 403,
+    })
     objectReply = () => text(200, '')
     const other = await contentKeysRoute.PUT!({
       request: send('PUT', path, { body: '{}' }),

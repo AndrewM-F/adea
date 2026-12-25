@@ -8,6 +8,7 @@ import * as fs from 'node:fs'
 import {
   appendFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -179,6 +180,8 @@ describe('harness run journal', () => {
     })
     other.append(run('run-x', OTHER))
     store.append(run('run-a'))
+    // A second name keeps the first file's inode taken: freed, a later compaction could get it back.
+    linkSync(journalOf(directory), join(directory, 'first-journal'))
     const ino = statSync(journalOf(directory)).ino
     for (let index = 0; index < 40; index += 1)
       observe(store, 'run-a', index % 2 === 0 ? 'working' : 'awaiting_input')

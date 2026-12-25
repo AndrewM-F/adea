@@ -46,7 +46,8 @@ class Owner {
   }
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+/** Lets every answer already on its way arrive: they are promises, and no timer is involved. */
+const tick = () => new Promise((resolve) => setImmediate(resolve))
 const insert = (shared: SharedText, at: number, text: string) =>
   shared.edit(ChangeSet.of({ from: at, insert: text }, shared.text.length))
 

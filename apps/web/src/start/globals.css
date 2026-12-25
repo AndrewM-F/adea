@@ -324,11 +324,11 @@ html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
    places itself or draws its own ::before keeps it. */
 @layer base {
   @media (any-pointer: coarse) {
-    html:has([data-octy-shell]) :where(button, [role='button'], a[data-slot]) {
+    html[data-octy-page] :where(button, [role='button'], a[data-slot]) {
       position: relative;
     }
 
-    html:has([data-octy-shell]) :where(button, [role='button'], a[data-slot])::before {
+    html[data-octy-page] :where(button, [role='button'], a[data-slot])::before {
       position: absolute;
       inset: min(0px, calc((100% - var(--spacing) * 11) / 2));
       content: '';
@@ -382,6 +382,6 @@ html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
 }
 
 /* Octy's top bar is taller by the notch, so its toasts start lower by as much. */
-html:has([data-octy-shell]) [data-slot='toast-list'] {
+html[data-octy-page] [data-slot='toast-list'] {
   margin-top: env(safe-area-inset-top, 0px);
 }
