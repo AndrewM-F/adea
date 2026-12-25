@@ -8,6 +8,8 @@ import { readWorkspaceEntryAccessEffect } from '../../../server/workspace-entry-
 // This route has no expected failure: its only errors are defects, which runRequest rethrows.
 const noExpectedFailure = (error: never): Response => error
 
+const ENTRY_STATUS = { allowed: 200, 'sign-in': 401, denied: 403, unavailable: 503 } as const
+
 // Never turn this per-request allowlist decision into a public/static cache.
 const entryAccess = Effect.gen(function* () {
   const { environment } = yield* RuntimeConfig
@@ -17,7 +19,7 @@ const entryAccess = Effect.gen(function* () {
   return Response.json(
     { access },
     {
-      status: access === 'allowed' ? 200 : access === 'sign-in' ? 401 : 403,
+      status: ENTRY_STATUS[access],
       headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' },
     }
   )

@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 import type { AuthResult } from '@adea-ai/auth'
-import { AuthSessionUnavailableError, DesktopSessionRefusedError } from '@adea-ai/auth/server'
+import { DesktopSessionRefusedError, isAuthSessionUnavailable } from '@adea-ai/auth/server'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   claimTemporaryUserSession,
@@ -304,7 +304,7 @@ function resolvePrincipalEffect(
           Effect.catchDefect((error) =>
             // An unread session is not a signed-out one: reading it so would answer 401, or start a
             // signed-in person as a new guest.
-            error instanceof AuthSessionUnavailableError || temporaryDatabaseFailure(error)
+            isAuthSessionUnavailable(error) || temporaryDatabaseFailure(error)
               ? Effect.die(error)
               : Effect.succeed(null)
           )

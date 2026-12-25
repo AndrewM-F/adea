@@ -24,6 +24,26 @@ export function failure(status: number, message: string, allow?: string): Respon
 }
 
 /**
+ * The page shown when the session could not be read: a 503 that says so, never the sign-in page,
+ * which would tell a signed-in person that they were signed out. Plain and self-contained.
+ */
+export function sessionUnavailableDocument(
+  request: Request,
+  cookies: readonly string[] = []
+): Response {
+  const headers = new Headers({
+    ...PRIVATE_HEADERS,
+    'Content-Security-Policy':
+      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+    'Content-Type': 'text/html; charset=utf-8',
+    'Retry-After': '30',
+  })
+  for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Temporarily unavailable</title><style>:root{color-scheme:light dark}body{font:16px system-ui,sans-serif;display:grid;place-content:center;gap:12px;min-height:100dvh;margin:0;padding:0 24px;box-sizing:border-box;text-align:center}h1{font-size:18px;margin:0}p{margin:0}a{min-height:44px;line-height:44px}</style></head><body><h1>Your sign-in can't be checked right now</h1><p>This doesn't sign you out. Try again in a few minutes.</p><a href="">Try again</a></body></html>`
+  return new Response(request.method === 'HEAD' ? null : body, { status: 503, headers })
+}
+
+/**
  * Unsupported root PHP scripts have no application route and return a small 404 before SSR.
  * The root document keeps its migration-era HTTP contract: GET/HEAD only.
  * Returns a failure response, or null when the request may proceed.

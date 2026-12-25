@@ -962,6 +962,31 @@ describe('a turn found in the conversation', () => {
     expect(service.task('t1').lifecycleState).toBe('in_review')
   })
 
+  test('is taken up as soon as the conversation moves, not at the end of its wait', async () => {
+    const service = adea([makeTask({ id: 't1' })])
+    const [sequence, setSequence] = createSignal(1)
+    const window = openWindow(service, {
+      confirmPayer: async () => false,
+      conversationSequence: () => sequence(),
+    })
+    await window.look()
+    for (let index = 0; index < 5; index += 1) {
+      service.pass(11 * MINUTE)
+      await window.look()
+    }
+    service.resend('i1')
+    service.pass(1000)
+    await window.look()
+    expect(service.task('t1').lifecycleState).toBe('queued')
+    setSequence(2)
+    flush()
+    await breathe()
+    expect(service.task('t1').lifecycleState).toBe('in_progress')
+    service.finish('resent')
+    await window.poll()
+    expect(service.task('t1').lifecycleState).toBe('in_review')
+  })
+
   test('is looked for in one read while a declined task waits', async () => {
     const service = adea([makeTask({ id: 't1' })])
     let reads = 0

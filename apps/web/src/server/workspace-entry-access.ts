@@ -19,6 +19,12 @@ export type EntryAccessDependencies = Readonly<{
 }>
 
 /**
+ * `unavailable`: the session could not be read, which says nothing about whether the person is
+ * signed in. They are not let in, and not sent to sign in either: the page is tried again.
+ */
+export type EntryAccess = 'allowed' | 'sign-in' | 'denied' | 'unavailable'
+
+/**
  * Reads the account-allowlist decision for the current request.
  *
  * Called both from the Worker entry (before Start's request storage exists) and
@@ -29,7 +35,7 @@ export type EntryAccessDependencies = Readonly<{
 export function readWorkspaceEntryAccessEffect(
   dependencies: EntryAccessDependencies,
   resolveEmail: () => Promise<string | null | undefined> = () => readSessionEmail(dependencies)
-): Effect.Effect<'allowed' | 'sign-in' | 'denied'> {
+): Effect.Effect<EntryAccess> {
   return Effect.suspend(() =>
     entryAccessEffect(emailAllowlistConfiguredIn(dependencies.environment), resolveEmail, (email) =>
       isAllowedEmailIn(email, dependencies.environment)
@@ -41,7 +47,7 @@ export function readWorkspaceEntryAccessEffect(
 export function readRemoteEntryAccessEffect(
   dependencies: EntryAccessDependencies,
   resolveEmail: () => Promise<string | null | undefined> = () => readSessionEmail(dependencies)
-): Effect.Effect<'allowed' | 'sign-in' | 'denied'> {
+): Effect.Effect<EntryAccess> {
   return Effect.suspend(() => {
     const allowlisted = emailAllowlistConfiguredIn(dependencies.environment)
     return entryAccessEffect(
@@ -56,11 +62,21 @@ function entryAccessEffect(
   configured: boolean,
   resolveEmail: () => Promise<string | null | undefined>,
   isAllowed: (email: string) => boolean
-): Effect.Effect<'allowed' | 'sign-in' | 'denied'> {
+): Effect.Effect<EntryAccess> {
   if (!configured) return Effect.succeed('allowed')
-  return Effect.tryPromise({ try: resolveEmail, catch: () => null }).pipe(
-    Effect.catch(() => Effect.succeed(null)),
-    Effect.map((email) => entryAccessResult(email, isAllowed))
+  return Effect.tryPromise({ try: resolveEmail, catch: (error) => error }).pipe(
+    Effect.map((email): EntryAccess => entryAccessResult(email, isAllowed)),
+    Effect.catch((error) =>
+      Effect.sync((): EntryAccess => {
+        console.error(
+          JSON.stringify({
+            event: 'entry_session_unavailable',
+            message: error instanceof Error ? error.message : 'unknown error',
+          })
+        )
+        return 'unavailable'
+      })
+    )
   )
 }
 

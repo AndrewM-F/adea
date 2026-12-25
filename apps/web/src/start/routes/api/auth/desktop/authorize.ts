@@ -12,7 +12,12 @@ import {
 } from '../../../../../server/effect/auth-request-context'
 import { createFileRoute } from '@tanstack/solid-router'
 import { registerRequestCleanup } from '../../../../../server/request-scope'
-import { createAuthServerAdapter, parseDesktopAuthorizationRequest } from '@adea-ai/auth/server'
+import {
+  createAuthServerAdapter,
+  isAuthSessionUnavailable,
+  parseDesktopAuthorizationRequest,
+} from '@adea-ai/auth/server'
+import { sessionUnavailableDocument } from '../../../../http-policy'
 
 import { endReadSession } from '../../../../../server/auth-service'
 import { isAllowedEmailIn } from '../../../../../server/allowed-emails'
@@ -120,9 +125,11 @@ function getEffect(
       },
     })
   }).pipe(
-    Effect.catchDefect(() =>
+    Effect.catchDefect((error) =>
       Effect.succeed(
-        Response.json({ error: 'Invalid desktop authorization request' }, { status: 400 })
+        isAuthSessionUnavailable(error)
+          ? sessionUnavailableDocument(request)
+          : Response.json({ error: 'Invalid desktop authorization request' }, { status: 400 })
       )
     )
   )

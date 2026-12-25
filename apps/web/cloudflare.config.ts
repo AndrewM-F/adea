@@ -186,6 +186,9 @@ export function productionEnv() {
     // The database the auth schema lives in. It is a separate schema on the
     // same Railway-managed PostgreSQL, with its own runtime role.
     AUTH_DATABASE_URL: bindings.secret(),
+    // Signs notifications to browsers (src/server/push/send.ts): a P-256 private key as a JWK. The
+    // public half goes to each browser that subscribes, so a new key ends every subscription.
+    PUSH_VAPID_KEY: bindings.secret(),
     // Browser-auth trusted origins (Better Auth and the same-origin check on browser routes). The
     // desktop lane is separate: `DESKTOP_AUTH_TRUSTED_ORIGINS`, or its fixed loopback shell origin.
     AUTH_TRUSTED_ORIGINS: bindings.text('https://octy.ink,https://adea.dev'),

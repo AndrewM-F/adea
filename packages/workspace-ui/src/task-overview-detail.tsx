@@ -55,7 +55,7 @@ import type { OctyRuleProposal } from './octy-rules-model'
 import { keepFocus } from './keep-focus'
 import { leadChildJobRows, leadChildStateLabel } from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
-import { eventsBesideApprovals, useLeadTurnEvents } from './lead-turn-events'
+import { eventsBesideApprovals, typedQuestionAnswer, useLeadTurnEvents } from './lead-turn-events'
 import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
 import { leadTurnCanCancel, leadTurnEnded } from './lead-turn-state'
 import {
@@ -81,6 +81,7 @@ import {
   questionWaiting,
   taskSteps,
   type TaskStep,
+  WAITING_ON_YOU_STEP,
 } from './task-steps-model'
 import { useViewActive } from './view-active'
 import { visibleInterval } from './visible-interval'
@@ -301,6 +302,9 @@ export function TaskOverviewDetail(props: {
     progressSource() ? (turn()?.dispatchId ?? undefined) : undefined
   )
   const progress = useLeadTurnEvents({ dispatchId: progressDispatch, source: progressSource })
+  // A cancelled turn's feed never says it is over, but its record does: it is not still working.
+  const workState = () =>
+    progress.state() === 'live' && leadTurnEnded(turn()) ? 'complete' : progress.state()
   // The turn's events, with each machine change naming its machine.
   const events = useMachineNamedEvents({
     client: () => props.client,
@@ -366,8 +370,24 @@ export function TaskOverviewDetail(props: {
           return handoff ? { handoff } : {}
         })(),
       })),
-      waitingOnYou: waitingOnYou(),
+      // A message that has not started waits in its conversation: there is nothing to answer here.
+      waitingOnYou: waitingOnYou() && (!turn() || Boolean(turn()!.dispatchId)),
     })
+  )
+  const notStarted = () => (
+    <>
+      Not started yet.{' '}
+      <Show
+        when={props.onOpenConversation && channelId()}
+        fallback="Open its conversation to start it."
+      >
+        {(channel) => (
+          <Button size="sm" variant="ghost" onClick={() => props.onOpenConversation?.(channel())}>
+            Open conversation
+          </Button>
+        )}
+      </Show>
+    </>
   )
   const [showEarlier, setShowEarlier] = createSignal(false)
   const fold = createMemo(() => foldTaskSteps(steps()))
@@ -398,10 +418,28 @@ export function TaskOverviewDetail(props: {
   onCleanup(() => {
     closed = true
   })
+  let answering = false
   const send = async () => {
     const text = props.draft.trim()
     if (!text || props.sending) return
     setFailure(null)
+    // A reply to a turn that waits on a question is its answer: as a message of its own it would
+    // wait behind that turn.
+    const typed = waitingOnYou() ? typedQuestionAnswer(progress.events(), text) : undefined
+    if (typed) {
+      if (answering) return
+      answering = true
+      try {
+        await answerQuestion(typed.question.requestId, typed.answers, typed.question)
+        props.onDraft('')
+        if (!closed) void refresh()
+      } catch (error) {
+        setFailure(error instanceof Error ? error.message : 'Your answer could not be sent.')
+      } finally {
+        answering = false
+      }
+      return
+    }
     try {
       await props.onReply(props.item, text)
       if (!closed) void refresh()
@@ -782,16 +820,23 @@ export function TaskOverviewDetail(props: {
                     fallback={
                       <EmptyDescription>
                         <Show
-                          when={turn()}
+                          when={turn()?.dispatchId}
                           fallback={
                             (props.item.task.lifecycleState === 'queued' &&
                               props.item.note?.text) ||
                             (props.item.status === 'resolved'
                               ? 'This task ended without any steps.'
-                              : 'No steps yet. They appear once the agent starts.')
+                              : turn()
+                                ? notStarted()
+                                : 'No steps yet. They appear once the agent starts.')
                           }
                         >
-                          The agent has not shared its steps yet.
+                          {/* The turn's own work follows below once there is some. */}
+                          <Show when={transcriptEvents().length === 0}>
+                            {leadTurnEnded(turn())
+                              ? 'The agent stopped before it shared any steps.'
+                              : 'The agent has not shared its steps yet.'}
+                          </Show>
                         </Show>
                       </EmptyDescription>
                     }
@@ -818,7 +863,7 @@ export function TaskOverviewDetail(props: {
                                 />
                                 <LeadTurnTranscript
                                   events={transcriptEvents()}
-                                  state={progress.state()}
+                                  state={workState()}
                                   onAnswerQuestion={onAnswerQuestion()}
                                   clampProse
                                 />
@@ -830,10 +875,16 @@ export function TaskOverviewDetail(props: {
                     </ol>
                   </Show>
                   {/* No step to hang the work under: the turn's work follows the checklist. */}
-                  <Show when={!focusStepId() && turn()?.dispatchId}>
+                  <Show
+                    when={
+                      !focusStepId() &&
+                      turn()?.dispatchId &&
+                      (!leadTurnEnded(turn()) || transcriptEvents().length > 0)
+                    }
+                  >
                     <LeadTurnTranscript
                       events={transcriptEvents()}
-                      state={progress.state()}
+                      state={workState()}
                       onAnswerQuestion={onAnswerQuestion()}
                       clampProse
                     />
@@ -876,7 +927,7 @@ export function TaskOverviewDetail(props: {
                               }
                               size="sm"
                             />
-                            <span class="min-w-0 flex-1 truncate text-sm">
+                            <span class="min-w-0 flex-1 truncate text-left text-sm">
                               {childHandoff(progress.events(), entry().row.delegationId) ??
                                 entry().row.role}
                             </span>
@@ -1077,7 +1128,9 @@ function TaskStepRow(props: { step: TaskStep; children?: JSX.Element }) {
             </span>
           }
         >
-          <span class="text-sm text-warning">waiting on you</span>
+          <Show when={props.step.title !== WAITING_ON_YOU_STEP}>
+            <span class="text-sm text-warning">waiting on you</span>
+          </Show>
         </Show>
         <Show when={props.step.detail}>{(detail) => <StepDetail text={detail()} />}</Show>
         {props.children}

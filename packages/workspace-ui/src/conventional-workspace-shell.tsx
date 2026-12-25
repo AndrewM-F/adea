@@ -257,6 +257,8 @@ export function ConventionalWorkspaceShell(props: {
       const channel = controller.channels.find(({ id }) => id === channelId)
       return channel && channel.kind === 'direct_agent'
     },
+    conversationSequence: (channelId) =>
+      controller.readState.find((entry) => entry.channelId === channelId)?.latestTopLevelSequence,
     userId: () => sessionIdentity(),
     refresh: controller.refreshTasks,
     settle: settleTask,

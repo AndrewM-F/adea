@@ -48,13 +48,14 @@ function ConnectedTask(props: TaskPanelProps) {
   const client = remoteClient()
   const navigate = useNavigate()
   const workspaceId = () => props.item.task.workspaceId
-  const [access] = createAsyncResource(
-    // One string, so a new list alone does not connect again; the server coming back does.
-    () => props.workspace && `${props.workspace.id}:${reconnectCount()}`,
-    () =>
-      props.workspace
-        ? connectRemoteWorkspace(props.workspace).catch(() => 'no_machine' as const)
-        : Promise.resolve('no_machine' as const)
+  // A memo, so a new list alone does not connect again; the server coming back does.
+  const connection = createMemo(
+    () => props.workspace && `${props.workspace.id}:${reconnectCount()}`
+  )
+  const [access] = createAsyncResource(connection, () =>
+    props.workspace
+      ? connectRemoteWorkspace(props.workspace).catch(() => 'no_machine' as const)
+      : Promise.resolve('no_machine' as const)
   )
   const [userId] = createAsyncResource(remoteUserId)
   const isOwner = useViewerOwnsWorkspace({ client, workspaceId, userId })
@@ -74,6 +75,8 @@ function ConnectedTask(props: TaskPanelProps) {
       notice = toast.show({
         title: 'Approve this browser to follow and reply',
         tone: 'info',
+        // It is the only way to ask from here, so it stays while the browser waits.
+        persistent: true,
         action: () => (
           <Link to="/approvals" class="text-primary text-sm font-medium">
             Ask your devices
@@ -137,7 +140,8 @@ function ConnectedTask(props: TaskPanelProps) {
 
   return (
     <Show
-      when={access.state === 'ready' || !props.workspace}
+      // Shown through a reconnect too, so a reply being typed keeps its place.
+      when={access() !== undefined || !props.workspace}
       fallback={
         <div class="px-4 pt-safe">
           <LoadingSkeleton class="mt-16" label="Loading task" count={4} />

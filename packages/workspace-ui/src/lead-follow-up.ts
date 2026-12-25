@@ -1,6 +1,8 @@
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { leadMessageRequestIdFor } from '@adea-ai/api-client/relay-lead'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 
+import { typedQuestionAnswer } from './lead-turn-events'
 import { leadRefusalCode } from './lead-turn-state'
 
 /** The longest follow-up the machine takes into a running turn, in characters. */
@@ -70,4 +72,52 @@ export async function steerLeadFollowUp(
       }
     )
   return send().catch(send)
+}
+
+/** The machine refused the answer itself, so the message goes on as a turn of its own. */
+const ANSWER_REFUSED: ReadonlySet<string> = new Set([
+  'PI_LEAD_COMMAND_CONFLICT',
+  'PI_QUESTION_NOT_PENDING',
+  'PI_LEAD_DEADLINE_EXPIRED',
+  'PI_QUESTION_ANSWER_INVALID',
+])
+
+/**
+ * Answers the question the chat's lead turn waits on with a typed message. As a turn of its own the
+ * message would wait behind the very turn that waits for it. Resolves false when the message is not
+ * an answer (see `typedQuestionAnswer`) or the question closed meanwhile. A lost answer is asked once
+ * more, as the same request, and then rejects, so the message stays in the composer.
+ */
+export async function answerLeadFollowUp(
+  client: Pick<AgentHqApiClient, 'leadTurnEvents' | 'answerLeadQuestion'>,
+  workspaceId: string,
+  shown: ApiLeadTurnStatus | null | undefined,
+  submission: Readonly<{ bodyText: string; artifactIds: readonly string[] }>
+): Promise<boolean> {
+  if (shown?.state !== 'awaiting_input' || !shown.dispatchId || !shown.messageId) return false
+  if (!submission.bodyText.trim() || submission.artifactIds.length) return false
+  const turn = { dispatchId: shown.dispatchId, messageId: shown.messageId }
+  const source = client.leadTurnEvents(workspaceId, turn)
+  if (!source) return false
+  const events: RuntimeEvent[] = []
+  for (let afterSeq = 0; ;) {
+    const page = await source.events(afterSeq, 0)
+    events.push(...page.events)
+    if (!page.events.length || page.complete || page.nextSeq <= afterSeq) break
+    afterSeq = page.nextSeq
+  }
+  const typed = typedQuestionAnswer(events, submission.bodyText)
+  if (!typed) return false
+  const request = { ...turn, requestId: typed.question.requestId, ...typed }
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await client.answerLeadQuestion(workspaceId, request)
+      return true
+    } catch (error) {
+      const code = leadRefusalCode(error)
+      if (code && ANSWER_REFUSED.has(code)) return false
+      if (attempt === 0 && code && OUTCOME_UNKNOWN.has(code)) continue
+      throw error
+    }
+  }
 }

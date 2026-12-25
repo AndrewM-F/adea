@@ -10,7 +10,7 @@ mock.module('@tanstack/solid-router', () => ({
   createFileRoute: (path: string) => (options: unknown) => ({ path, options }),
 }))
 
-type Access = 'allowed' | 'sign-in' | 'denied'
+type Access = 'allowed' | 'sign-in' | 'denied' | 'unavailable'
 let next: () => Promise<Access> = async () => 'allowed'
 let reads = 0
 
@@ -34,6 +34,7 @@ describe('web-entry route', () => {
     ['allowed', 200],
     ['sign-in', 401],
     ['denied', 403],
+    ['unavailable', 503],
   ] as const)(
     '%s answers %i with the JSON decision and no-store headers',
     async (access, status) => {

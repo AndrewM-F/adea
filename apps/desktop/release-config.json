@@ -84,7 +84,7 @@
       "name": "adea",
       "base": "https://adea.dev/releases/arch/adea/",
       "publicKey": "https://adea.dev/releases/arch/adea/x86_64/adea.gpg",
-      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659"
+      "keyFingerprint": "DCB961F7A39F5F13706C17E4ECDD460AC398F332"
     }
   },
   "commandArtifacts": {

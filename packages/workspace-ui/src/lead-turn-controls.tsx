@@ -48,6 +48,7 @@ import { blockedFundingMessage } from './lead-model-state'
 import {
   LEAD_TURN_NEW_ADMISSION_COPY,
   LEAD_TURN_SETTLE_MS,
+  LEAD_TURN_EXPIRED_COPY,
   LEAD_TURN_HELD_REASON,
   leadTurnPresentation,
   type LeadTurnTone,
@@ -793,7 +794,8 @@ export function LeadTurnControls(props: {
           <Show
             when={
               props.onSendAgain &&
-              presentation().notice?.kind === 'readiness' &&
+              (presentation().notice?.kind === 'readiness' ||
+                presentation().detail === LEAD_TURN_EXPIRED_COPY) &&
               !currentTurn()?.dispatchId
                 ? currentTurn()?.messageId
                 : undefined
@@ -1134,9 +1136,7 @@ function EarlierTurnRequests(props: {
         <LeadTurnTranscript
           events={questions()}
           state={turnEvents.state()}
-          onAnswerQuestion={
-            props.client.hasLocalAgent(props.workspaceId) ? answerQuestion : undefined
-          }
+          onAnswerQuestion={answerQuestion}
           inline
         />
       </Show>

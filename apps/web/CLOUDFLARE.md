@@ -125,9 +125,10 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    and all Drizzle transactions work unchanged.
 4. **Hosted values** (never committed):
    `cloudflare.config.ts` declares every binding because `cf deploy --prebuilt`
-   replaces the binding set. Production uses five script-scoped secrets:
+   replaces the binding set. Production uses six script-scoped secrets:
    `DATABASE_URL`, `AUTH_DATABASE_URL`, `AUTH_SECRET`,
-   `CONTROL_PLANE_SIGNING_KEY`, and `AUTH_RESEND_API_KEY`. Provision them through
+   `CONTROL_PLANE_SIGNING_KEY`, `AUTH_RESEND_API_KEY`, and `PUSH_VAPID_KEY` (a
+   P-256 private key as a JWK, for browser notifications). Provision them through
    Wrangler's protected stdin/secret upload flow before deploying. Their
    `bindings.secret()` declarations retain them on subsequent cf deployments.
    Public origins, provider, signer key ID and issuer are text bindings, mirrored
