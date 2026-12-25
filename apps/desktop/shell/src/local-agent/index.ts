@@ -27,7 +27,7 @@ import {
 } from './service'
 import type { LocalProjectAuthorization } from './projects'
 import type { ProjectConversationAuthorization } from './project-conversations'
-import { openLocalAgentStore, type LocalAgentStore } from './store'
+import { localAgentStorePath, openLocalAgentStore, type LocalAgentStore } from './store'
 
 /** How long one read of the installed skills is reused. */
 const AGENT_SKILLS_CACHE_MS = 30_000
@@ -88,10 +88,6 @@ function deviceAgentSkills(
   }
 }
 
-/** Where the personal workspace's conversations live on this machine. */
-const localAgentStorePath = (dataDir: string) =>
-  join(dataDir, 'local-agent', 'conversations.sqlite')
-
 /**
  * The conversation store of this machine's Agent view. The seal scope comes from the device seed
  * alone, so conversations open the same whether the Pi host runs on the device-local pairing or on
@@ -103,7 +99,7 @@ export function createDeviceLocalAgent(
     credentialStore: VaultKeyStore
     messagingSecrets?: DesktopAuthKeychainPort
     trustedTaskWorkspaceId?: () => string | undefined
-    /** Explicit historical read source; normal startup does not install one. */
+    /** Reads this machine's old conversations (archive-host.ts); without it they are unavailable. */
     legacyArchive?: LocalAgentOptions['legacyArchive']
     /** Backend-only disposable Roam pilot; normal startup does not install one. */
     roamPilot?: LocalAgentOptions['roamPilot']

@@ -40,18 +40,31 @@ Adea responsibilities where no native equivalent is qualified.
   selects the archive source using the local Agent dispatcher's reserved
   `/v1/workspaces/<original-workspace>/legacy-archive/<original-route>` namespace; the
   remainder of the historical URL, including query cursors, is unchanged. Only a host-injected
-  bound reader can serve it. Normal startup supplies no reader. The dispatcher rejects aliases,
+  bound reader can serve it. The desktop's reader is described below. The dispatcher rejects aliases,
   mutations and unavailable sources locally; it never retries them through the live or native
-  service. No renderer, public hosted API, archive creation or custody is enabled by this seam.
+  service. No renderer or public hosted API is enabled by this seam.
   A later consumer must not retry an unavailable local archive via the network.
 - The per-channel archive-export route returns bounded pages including replies and tombstones.
   Original seals retain AAD and IDs. Export never includes dispatch state or idempotency keys.
-  Snapshot custody and original key retention remain an operational prerequisite; no key is
-  copied or decrypted. Hidden messaging and foreign/deleted project records remain inaccessible.
-- Candidate limits: closed snapshots at most 64 MiB, 1,000 channels and 100 messages per page.
-  Larger or unsupported historical schemas fail closed; no automatic schema migration or
-  compatibility claim is made.
+  No key is copied or exported. Hidden messaging and foreign/deleted project records remain inaccessible.
+- Limits: 1,000 channels and 100 messages per page. A store of any size can be read. A copy whose
+  layout can't be brought up to date fails closed.
 - Rollback is retention of the original verified copy and existing live code, not old-writer
-  reactivation or native session replay. Production consumer routing, archive creation/custody, accountless
-  identity wiring and native lifecycle/ordering/edit/delete/archive parity require separate
-  qualification before #464 can close.
+  reactivation or native session replay.
+
+## On the desktop
+
+`archive-host.ts` makes the archive and serves it to this machine's owner, with no account, network
+or agent host:
+
+- The first read after a start takes a closed copy of the conversation store into
+  `<data folder>/local-agent/archive`, owner-only and read-only, and records its digest. It is copied
+  again only when the store has changed, and one copy is kept. The store itself is never written,
+  moved or deleted. A store from an older layout is brought up to date in the copy alone.
+- Message bodies are opened on the device, with the key it already holds. Each message is served with
+  `text`: what it says, or null when it was deleted or was sealed for another device. The export
+  route keeps the original seals.
+- Each message also carries `senderName`, the name its agent had, and `replies`, the number of
+  messages in its thread.
+- Project conversations stay hidden from anyone but their owner, and a workspace that is being
+  removed closes at once.

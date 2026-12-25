@@ -117,18 +117,20 @@ function messageProjection(
 ) {
   const { idempotencyKey: _key, ...summary } = message
   const seal = message.bodySealed
-  // Agent answers retain the original prompt's AAD tuple; the visible answer has its own ID.
+  // A body is bound to its own message, whatever its field: a person's prompt to an agent, or an
+  // answer restored from a backup. Other agent answers retain the original prompt's AAD tuple.
   const prompt =
-    isSealedMessageBody(seal) && seal.field !== 'body' ? store.message(seal.messageId) : undefined
+    isSealedMessageBody(seal) && seal.messageId !== message.id
+      ? store.message(seal.messageId)
+      : undefined
   const validBinding =
     isSealedMessageBody(seal) &&
-    (seal.field === 'body'
-      ? seal.messageId === message.id
-      : message.sender.kind === 'agent' &&
+    (seal.messageId === message.id ||
+      (message.sender.kind === 'agent' &&
         (seal.field === 'answer' || seal.field.startsWith('conclusion:')) &&
         prompt?.sender.kind === 'user' &&
         prompt.channelId === message.channelId &&
-        prompt.sequence < message.sequence)
+        prompt.sequence < message.sequence))
   if (
     (seal &&
       (!isSealedMessageBody(seal) || seal.workspaceId !== contentWorkspaceId || !validBinding)) ||
@@ -143,7 +145,18 @@ function messageProjection(
     )
   )
     throw new Error('legacy_archive_unavailable')
-  return { ...summary, addressedAgentIds: store.messageAddress(message.id) ?? [] }
+  const { sender } = message
+  const senderName =
+    sender.kind === 'agent' && sender.agentId
+      ? // The lead has no agent record of its own.
+        (store.agentName(sender.agentId) ?? 'Octy')
+      : undefined
+  return {
+    ...summary,
+    addressedAgentIds: store.messageAddress(message.id) ?? [],
+    ...(senderName ? { senderName } : {}),
+    replies: message.threadRootMessageId ? 0 : store.threadReplies(message.channelId, message.id),
+  }
 }
 
 /**
