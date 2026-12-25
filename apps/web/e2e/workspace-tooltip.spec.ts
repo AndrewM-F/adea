@@ -80,9 +80,9 @@ test('an icon tooltip repeats the trigger glyph in a single icon+label row', asy
   await expect(icon).toHaveCount(1)
   await expect(icon.locator('svg')).toHaveCount(1)
   await expect(icon).toHaveAttribute('aria-hidden', 'true')
-  // One row that reads as a unit: icon and label on a single line.
+  // One row that reads as a unit: a long label wraps in its own column, never under the icon.
   expect(await tooltip.evaluate((node) => getComputedStyle(node).display)).toBe('flex')
-  expect(await tooltip.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe('nowrap')
+  expect(await tooltip.evaluate((node) => getComputedStyle(node).flexWrap)).toBe('nowrap')
 })
 
 test('an ActionButton tooltipIcon repeats the trigger glyph like the raw tooltip', async ({
@@ -115,7 +115,7 @@ test('an ActionButton tooltipIcon repeats the trigger glyph like the raw tooltip
   await expect(icon.locator('svg')).toHaveCount(1)
   await expect(icon).toHaveAttribute('aria-hidden', 'true')
   expect(await tooltip.evaluate((node) => getComputedStyle(node).display)).toBe('flex')
-  expect(await tooltip.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe('nowrap')
+  expect(await tooltip.evaluate((node) => getComputedStyle(node).flexWrap)).toBe('nowrap')
 })
 
 test('autofocus from a sheet never opens the tooltip, a real hover still does', async ({

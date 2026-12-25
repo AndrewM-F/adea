@@ -230,7 +230,12 @@ for (const width of [1280, 390]) {
         if (dismiss === 'Cancel')
           await popup.getByRole('button', { name: 'Cancel', exact: true }).click()
         else if (dismiss === 'Escape') await page.keyboard.press('Escape')
-        else await page.mouse.click(2, 842)
+        else {
+          // For half a second after it opens, a press outside counts as part of the double click that
+          // opened it.
+          await page.waitForTimeout(600)
+          await page.mouse.click(2, 842)
+        }
         await expect(popup).toBeHidden()
         await expect(trigger).toBeFocused()
         await expect(page.locator('html')).toHaveAttribute('data-theme', before!)
