@@ -130,6 +130,21 @@ test('a keyboard can leave the terminal, and is told how', async ({ page }) => {
   await expect(grid).toBeFocused()
 })
 
+test('Tab passes a terminal that is only shown', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, sessionPath('session-1'), { access: 'view' })
+  await expect(page.locator('.dev-remote-terminal')).toContainText('Running the tests')
+  const grid = page.locator('.dev-remote-terminal textarea')
+  await grid.focus()
+  await page.keyboard.press('Tab')
+  await expect(grid).not.toBeFocused()
+  await expect(page.getByRole('button', { name: 'Select' })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(grid).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(grid).not.toBeFocused()
+})
+
 test('a dropped connection reads on from the same place', async ({ page }) => {
   await open(page, sessionPath('session-1'))
   const terminal = page.locator('.dev-remote-terminal')

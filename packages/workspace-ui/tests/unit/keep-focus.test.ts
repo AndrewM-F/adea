@@ -61,3 +61,12 @@ test('focus the person moved or let go of is not taken', async () => {
   await settle()
   expect(document.activeElement).toBe(document.body)
 })
+
+test('leaving a control that changes the page as it loses focus is not undone', async () => {
+  button('save').addEventListener('blur', () => button('save').append('left'))
+  button('save').focus()
+  // Between two controls a browser reports the change while nothing has focus yet.
+  button('save').blur()
+  await settle()
+  expect(document.activeElement).toBe(document.body)
+})
