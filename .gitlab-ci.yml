@@ -1571,6 +1571,71 @@ desktop-stable:
       - desktop-lane/
       - package-channels/
 
+# The signed APT and DNF repositories for the Stable release the feed serves (adea#291), built and
+# published by scripts/release/linux-package-feeds.sh. It runs in Fedora, which has rpmbuild,
+# createrepo_c and dpkg-deb together. A repository uploads only once its channel is live in
+# channel-rollout.json with ADEA_CHANNELS_PUBLISH=1; until then the job builds, signs and checks it.
+# It follows a release merge by itself, after the Stable promotion when the pipeline has one; any
+# other main pipeline offers it as a manual run. It never holds back a release.
+linux-package-feeds:
+  extends: .adea-linux
+  stage: static
+  tags: [linux-x64, size-medium-plus]
+  timeout: 45m
+  interruptible: false
+  allow_failure: true
+  resource_group: adea-desktop-release
+  environment:
+    name: github-public-installers
+    action: prepare
+  image:
+    # The image scripts/release/package-channel-proof.ts proves the same RPM build in.
+    name: registry.fedoraproject.org/fedora:44@sha256:ce6443be3796094b617f566ca7e94c1e11b29e9ebc9942c60b269d31d87fef5b
+    docker:
+      platform: $ADEA_RUNNER_PLATFORM
+  variables:
+    ADEA_RUNNER_SIZE: size-medium-plus
+    MISE_DISABLE_TOOLS: java
+    MISE_VERSION: v2026.11.5
+    MISE_INSTALL_PATH: $CI_BUILDS_DIR/.fedora-tools/bin/mise
+    MISE_DATA_DIR: $CI_BUILDS_DIR/.fedora-tools/mise
+    MISE_CACHE_DIR: $CI_BUILDS_DIR/.fedora-tools/mise-cache
+    BUN_INSTALL_CACHE_DIR: $CI_BUILDS_DIR/.fedora-tools/bun-cache
+  needs: []
+  rules:
+    - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1" || $STABLE_PROMOTION_HELD == "true"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null && $CI_COMMIT_MESSAGE =~ /^Merge branch 'release-please--/
+      when: on_success
+      needs:
+        - job: desktop-github-stable
+          artifacts: false
+          optional: true
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null
+      when: manual
+    - when: never
+  before_script:
+    - !reference [.adea-linux-tmp, script]
+    - dnf -y -q install awscli2 createrepo_c dpkg git-core gnupg2 rpm-build rpm-sign tar unzip xz zstd
+    - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
+    - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
+    - mise install --yes node bun
+    - eval "$(mise env -s bash)"
+    - bun install --frozen-lockfile
+  script:
+    - !reference [.adea-qualification-guard, script]
+    - rm -rf "$CI_PROJECT_DIR/linux-package-feeds"
+    - bash scripts/release/linux-package-feeds.sh "$CI_PROJECT_DIR/linux-package-feeds"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    # The signed metadata, never the packages: those are the release's own bytes.
+    paths:
+      - linux-package-feeds/upload-plan-*.json
+      - linux-package-feeds/rpmbuild.log
+      - linux-package-feeds/apt/adea/dists/
+      - linux-package-feeds/rpm/adea/stable/x86_64/repodata/
+
 # Health probe for the shared Mac runner (not part of any release: it only runs when a pipeline
 # passes MACOS_RUNNER_PROBE=1, which no schedule or project variable sets). Its one job is to say
 # whether the runner has the release toolchain, before a release tag discovers it does not.

@@ -57,6 +57,7 @@ test('a live channel must pin the key its commands verify, and then shows it', a
   const apt = policies.rollout.channels.find((channel) => channel.id === 'apt')!
   apt.state = 'live'
   apt.waitingOn = []
+  apt.keyFingerprint = null
   expect(checkPolicies(policies)).toContain(
     'apt: a live channel must pin the key fingerprint its commands verify'
   )
@@ -244,7 +245,7 @@ test('stage generates the cask from the exact Stable release and reports every o
     apt: 'skipped',
     pacman: 'skipped',
     aur: 'skipped',
-    rpm: 'deferred',
+    rpm: 'skipped',
     flatpak: 'deferred',
     scoop: 'skipped',
   })
@@ -467,8 +468,9 @@ test('the dry-run publisher lists every channel with its files and leaves closed
   const rpm = closed.channels.find((row) => row.id === 'rpm')!
   expect(rpm.source).toBe('plan')
   expect(rpm.files.map((file) => file.path)).toEqual(['adea.spec'])
-  expect(rpm.blockedBy[0]).toStartWith('channel is deferred: ')
+  expect(rpm.blockedBy[0]).toStartWith('channel is staged: ')
   expect(rpm.blockedBy).toContain('not staged (absent)')
+  expect(rpm.blockedBy).toContain('published by the linux-package-feeds job, not this script')
   const winget = closed.channels.find((row) => row.id === 'winget')!
   expect(winget.publisher).toContain('wingetFork')
   expect(winget.blockedBy).toContain('the catalog takes only a published Stable')
