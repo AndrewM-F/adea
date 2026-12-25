@@ -395,19 +395,28 @@ export async function answerRelaySessionApprovals(
   for (const approval of approvals) {
     const kind = approval.deviceId === undefined ? 'session' : 'device'
     const senderKeyId = await relaySigningKeyId(kind, approval.signingPublicKey)
+    const isSelf = approval.principalId === input.pairing.relay.principalId
+    const member = members.get(approval.principalId)
+    const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
+    // A session approved for reading while its person was a plain member, who may run work now:
+    // approving it again, by a person here, lifts that limit from the same key.
+    const widens = (entry: AuthorizedSenderKey) =>
+      access === 'commands' &&
+      kind === 'session' &&
+      entry.senderKeyId === senderKeyId &&
+      entry.principalId === approval.principalId &&
+      entry.scope === 'content' &&
+      entry.revokedAt === undefined
     const known = (keyring: AuthorizedSenderKeyring) =>
       // A revoked key is never listed again, and a machine still listed, this one above all, is
       // never listed twice under a new key.
       keyring.entries.some(
         (entry) =>
-          entry.senderKeyId === senderKeyId ||
+          (entry.senderKeyId === senderKeyId && !widens(entry)) ||
           (approval.deviceId !== undefined &&
             entry.deviceId === approval.deviceId &&
             entry.revokedAt === undefined)
       )
-    const isSelf = approval.principalId === input.pairing.relay.principalId
-    const member = members.get(approval.principalId)
-    const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
     const wasKnown = known(current.keyring)
     // The protocol limits only a session's key to content, so the machine of a member who may not
     // run work has no entry this device could sign. It is denied without a prompt: approving it
@@ -448,7 +457,7 @@ export async function answerRelaySessionApprovals(
           ...(access === 'content' ? { scope: 'content' as const } : {}),
         }
         // Approving never makes a manager: only a manager's explicit choice does.
-        return { entries: [...keyring.entries, entry] }
+        return { entries: [...keyring.entries.filter((old) => !widens(old)), entry] }
       })
       if (committed === 'refused' || committed === 'not_manager')
         return refusedAt(input, `commit_${committed}`)

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 
 import type { UserPrincipalRef } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
@@ -818,6 +818,32 @@ async function supersedeAddressedTurnsInTransaction(
     )
     .returning({ id: addressedAgentTurns.id })
   return flipped.length
+}
+
+/**
+ * Ends the live turns of people who were just taken out of a group. The caller holds the channel
+ * lock (channel before claims) or nothing at all. Their run is theirs, on their own machine, and is
+ * not stopped here: the removed person no longer holds the authority that stops it, and its answer
+ * is refused.
+ */
+export async function cancelTurnsOfRemovedMembers(
+  database: AgentHqDatabase | AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  userIds: readonly string[]
+): Promise<void> {
+  if (userIds.length === 0) return
+  await asStore(database)
+    .update(addressedAgentTurns)
+    .set({ state: 'cancelled' })
+    .where(
+      and(
+        eq(addressedAgentTurns.workspaceId, workspaceId),
+        eq(addressedAgentTurns.channelId, channelId),
+        inArray(addressedAgentTurns.addresserUserId, [...userIds]),
+        sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
+      )
+    )
 }
 
 /**

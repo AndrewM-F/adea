@@ -76,6 +76,7 @@ import {
   type SecretToolRun,
 } from '../shell/src/cli/secret-store'
 import {
+  approvalRoundLog,
   cliDeviceSync,
   createOperatorApproval,
   keepRelaySessions,
@@ -707,6 +708,24 @@ describe('adea serve', () => {
       await handle.stop()
     }
     expect(readServeStatus(dataDir)?.status).toBe('stopped')
+  })
+
+  test('says once when approval requests cannot be answered, and once when they can again', () => {
+    const logged: string[] = []
+    const round = approvalRoundLog((line) => logged.push(line))
+    round('answered')
+    round('not_manager')
+    expect(logged).toEqual([])
+    round('refused', 'commit_refused')
+    round('refused', 'commit_refused')
+    round('failed')
+    round('answered')
+    round('answered')
+    expect(logged).toEqual([
+      'answering approval requests refused (commit_refused); retrying',
+      'answering approval requests failed; retrying',
+      'answering approval requests again',
+    ])
   })
 
   test('serves one device-local host without an account or any hosted calls', async () => {

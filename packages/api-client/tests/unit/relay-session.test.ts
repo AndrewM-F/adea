@@ -243,6 +243,46 @@ test('after pinning, a session refuses another primary device, an older keyring 
   ).rejects.toThrow('RELAY_SESSION_NOT_APPROVED')
 })
 
+test('a removed browser asks with a new key, and works again only once someone approves it', async () => {
+  const primary = await primaryDevice()
+  const server = adea()
+  const store = memoryStore()
+  const session = createRelaySession({
+    request: server.request,
+    workspaceId: adeaWorkspaceId,
+    store,
+    now,
+  })
+  const first = await session.identity()
+  const entry = sessionEntry(first.keyId, first.publicKey)
+  server.state.keyring = await primary.keyring(2, [entry])
+  const asked = await session.approval()
+  if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  await session.trustPrimary(asked.keyring)
+
+  // Asking while approved keeps the key.
+  await session.requestApproval('Laptop browser')
+  expect((await session.identity()).keyId).toBe(first.keyId)
+
+  const removed = { ...entry, revokedAt: approvedAt }
+  server.state.keyring = await primary.keyring(3, [removed])
+  expect(await session.approval()).toEqual({ state: 'revoked' })
+  expect((await session.identity()).keyId).toBe(first.keyId)
+  await session.requestApproval('Laptop browser')
+  const second = await session.identity()
+  expect(second.keyId).not.toBe(first.keyId)
+  expect(server.state.asked.at(-1)).toMatchObject({ signingPublicKey: second.publicKey })
+  expect((await session.approval()).state).toBe('pending')
+  // The workspace key stays pinned, so another device cannot take its place on the way back.
+  expect(store.record?.primary?.revision).toBe(3)
+
+  server.state.keyring = await primary.keyring(4, [
+    removed,
+    sessionEntry(second.keyId, second.publicKey),
+  ])
+  expect((await session.approval()).state).toBe('approved')
+})
+
 test('the SDK fetch reaches the machine sealed, and only its own answer comes back', async () => {
   const primary = await primaryDevice()
   const server = adea()

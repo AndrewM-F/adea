@@ -46,6 +46,19 @@ export function subscribeMachineChoice(listener: (workspaceId: string) => void):
   return () => choiceListeners.delete(listener)
 }
 
+const accessListeners = new Set<(workspaceId: string) => void>()
+
+/** Hears when this browser's own approval in the workspace changed while the page was open. */
+export function subscribeRelayAccess(listener: (workspaceId: string) => void): () => void {
+  accessListeners.add(listener)
+  return () => accessListeners.delete(listener)
+}
+
+/** This browser was just approved, or given more access: the workspace connects again at once. */
+export function relayAccessChanged(workspaceId: string): void {
+  for (const listener of accessListeners) listener(workspaceId)
+}
+
 /**
  * The Octy host this page last chose for the workspace: a machine's relay id, `off`, or null for
  * the workspace's default. Connections read Adea's choice, which wins; this is what they fall back

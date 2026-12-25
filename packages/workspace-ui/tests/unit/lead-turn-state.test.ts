@@ -575,6 +575,35 @@ test('an undecided turn stays followed, so its timeout shows within one refresh'
   expect(leadTurnFollowed(h.controller.view.turn?.state)).toBe(false)
 })
 
+test('a turn that just started says nothing about its payer until that is read', async () => {
+  const h = fixture()
+  await h.controller.refresh()
+  expect(h.controller.view.payerUnread).toBe(false)
+  // The start's own answer can still read as ready, before the turn is seen running.
+  h.overrides.start = async () => ({ leadTurn: admitted() })
+  await h.controller.start(funded())
+  const line = () =>
+    leadTurnFunding({
+      workspaceId: 'workspace',
+      turn: h.controller.view.turn!,
+      funding: h.controller.view.funding,
+      loading: false,
+      busy: false,
+      payerUnread: h.controller.view.payerUnread,
+      now,
+    })
+  expect(h.controller.view.payerUnread).toBe(true)
+  expect(line()).toBeNull()
+  await h.controller.refresh()
+  expect(line()).toMatchObject({ state: 'ready' })
+  // A read that failed is reported, not hidden.
+  h.overrides.funding = async () => {
+    throw new Error('offline')
+  }
+  await h.controller.refresh()
+  expect(line()).toMatchObject({ state: 'blocked', reasonCode: 'READINESS_UNAVAILABLE' })
+})
+
 test('an ended turn shows no payer, while a turn waiting on its payer still says why', () => {
   // Row 2 of the 2026-11-27 Mac cert: every completed or cancelled turn read "Payer authorization
   // unavailable". The ended turn's payer is no longer read, but it keeps its execution, attempt and

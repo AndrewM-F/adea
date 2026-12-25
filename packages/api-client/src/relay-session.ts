@@ -127,6 +127,14 @@ function primaryEntry(keyring: unknown) {
   return entry && typeof value?.workspaceId === 'string' ? { keyring: value, entry } : undefined
 }
 
+async function freshRecord(): Promise<RelaySessionRecord> {
+  const pair = await generateRelaySigningKeyPair('session')
+  return {
+    key: { keyId: pair.keyId, publicKey: pair.publicKey, privateKey: pair.privateKey },
+    encryption: await generateRelayEncryptionKeyPair(),
+  }
+}
+
 /**
  * One signed-in session's end of the device relay. The session signs every command with its own
  * key, which one of the workspace's manager devices approved; Adea only carries the sealed
@@ -154,13 +162,19 @@ export function createRelaySession(options: {
   async function create(): Promise<RelaySessionRecord> {
     const stored = await options.store.load()
     if (stored) return stored
-    const pair = await generateRelaySigningKeyPair('session')
-    const created = {
-      key: { keyId: pair.keyId, publicKey: pair.publicKey, privateKey: pair.privateKey },
-      encryption: await generateRelayEncryptionKeyPair(),
-    }
+    const created = await freshRecord()
     await options.store.save(created)
     return created
+  }
+
+  /**
+   * A new key for a session whose key was removed: a removed key is never listed again, so asking
+   * with it could not succeed. The workspace key the person confirmed here stays pinned.
+   */
+  async function renewed(removed: RelaySessionRecord): Promise<RelaySessionRecord> {
+    const next = { ...(await freshRecord()), primary: removed.primary }
+    await options.store.save(next)
+    return next
   }
 
   async function record(): Promise<RelaySessionRecord> {
@@ -269,9 +283,15 @@ export function createRelaySession(options: {
       return (await options.store.load())?.primary !== undefined
     },
 
-    /** Asks the workspace's manager devices to approve this session's key. */
+    /**
+     * Asks the workspace's manager devices to approve this session's key, or a new one when this
+     * key was removed. Someone still has to approve it there, so a removal holds until they do.
+     */
     async requestApproval(label: string): Promise<PiRelaySessionApproval> {
-      const { key, encryption } = await record()
+      let asking = await record()
+      if (asking.primary && (await session.approval(true).catch(() => null))?.state === 'revoked')
+        asking = await renewed(asking)
+      const { key, encryption } = asking
       const signature = new Uint8Array(
         await crypto.subtle.sign(
           'Ed25519',

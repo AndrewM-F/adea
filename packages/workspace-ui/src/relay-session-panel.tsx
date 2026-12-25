@@ -8,6 +8,7 @@ import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
 import { piRelayApproversLine, type PiRelayApprover } from '@adea-ai/types/pi-device-relay'
 import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
+import { memberCanInvoke, relayAccessChanged } from './machine-selection'
 import { visibleInterval } from './visible-interval'
 
 const POLL_MS = 5_000
@@ -42,19 +43,43 @@ export function RelaySessionPanel(props: {
   onCleanup(() => dismissNotice('relay-session-error'))
   const [busy, setBusy] = createSignal(false)
   const [unreachable, setUnreachable] = createSignal(false)
+  // Approved for reading only, as a plain member's browser is; `askable` once their role allows more.
+  const [readOnly, setReadOnly] = createSignal<false | 'member' | 'askable'>(false)
+  // What this browser could do at the last read, to tell the open pages when it gains access.
+  let access: string | undefined
   const [approvers, setApprovers] = createSignal<readonly PiRelayApprover[]>([])
   let session:
     | (Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'> &
         Partial<Pick<MachineRelaySession, 'approvers'>>)
     | undefined
 
+  async function limitOf(keyId: string, current: RelaySessionApprovalState) {
+    if (current.state !== 'approved') return false
+    const own = current.keyring.entries.find((entry) => entry.senderKeyId === keyId)
+    if (own?.scope !== 'content') return false
+    const members = await props.client
+      .listWorkspaceMembers(props.workspaceId)
+      .then((read) => read.members)
+      .catch(() => [])
+    return memberCanInvoke(members, own.principalId.replace(/^user:/, '')) ? 'askable' : 'member'
+  }
+
   async function refresh() {
     try {
       session ??= await (props.session?.() ?? machineRelaySession(props.client, props.workspaceId))
-      setFingerprint((await session.identity()).fingerprint)
+      const { fingerprint: code, keyId } = await session.identity()
+      setFingerprint(code)
       const current = await session.approval()
+      const limit = await limitOf(keyId, current)
       setState(current)
-      if (current.state === 'pending' || current.state === 'revoked')
+      setReadOnly(limit)
+      const next = `${current.state}${limit ? ':read' : ''}`
+      if (access !== undefined && access !== next && current.state === 'approved') {
+        setAsked(false)
+        relayAccessChanged(props.workspaceId)
+      }
+      access = next
+      if (current.state === 'pending' || current.state === 'revoked' || limit === 'askable')
         setApprovers((await session.approvers?.().catch(() => [])) ?? [])
       setNotice(null)
       setUnreachable(false)
@@ -72,7 +97,7 @@ export function RelaySessionPanel(props: {
     void refresh()
     // Only while this browser waits on an approval it asked for, so the pane stays quiet otherwise.
     return visibleInterval(() => {
-      if (asked() && state()?.state === 'pending') void refresh()
+      if (asked() && (state()?.state === 'pending' || readOnly() === 'askable')) void refresh()
     }, POLL_MS)
   })
 
@@ -92,7 +117,7 @@ export function RelaySessionPanel(props: {
   const statusLabel = () => {
     switch (state()?.state) {
       case 'approved':
-        return 'Approved'
+        return readOnly() ? 'Read only' : 'Approved'
       case 'confirm_primary':
         return 'Confirm code'
       case 'revoked':
@@ -113,7 +138,11 @@ export function RelaySessionPanel(props: {
       >
         <SettingsRow
           label="Relay approval"
-          description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}
+          description={
+            unreachable()
+              ? undefined
+              : relayApprovalCopy(readOnly() ? 'read_only' : (state()?.state ?? 'unknown'))
+          }
         >
           <Show
             when={statusLabel()}
@@ -121,7 +150,7 @@ export function RelaySessionPanel(props: {
           >
             {(label) => (
               <Badge
-                variant={state()?.state === 'approved' ? 'secondary' : 'outline'}
+                variant={state()?.state === 'approved' && !readOnly() ? 'secondary' : 'outline'}
                 role="status"
               >
                 {label()}
@@ -141,7 +170,11 @@ export function RelaySessionPanel(props: {
             </SettingsRow>
           )}
         </Show>
-        <Show when={state()?.state === 'pending' || state()?.state === 'revoked'}>
+        <Show
+          when={
+            state()?.state === 'pending' || state()?.state === 'revoked' || readOnly() === 'askable'
+          }
+        >
           <SettingsRow
             label="Approval"
             description={

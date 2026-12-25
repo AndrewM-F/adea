@@ -271,6 +271,23 @@ export function stampServeLine(line: string, now: () => number = Date.now): stri
   return `${new Date(now()).toISOString()} adea: ${line}`
 }
 
+/**
+ * Says when this machine cannot answer approval requests, once per change: a round that keeps
+ * failing would otherwise leave every browser that asks it waiting with no trace of why.
+ */
+export function approvalRoundLog(log: (line: string) => void) {
+  let trouble: string | undefined
+  return (outcome: string, step?: string) => {
+    const now =
+      outcome === 'refused' || outcome === 'failed'
+        ? `${outcome}${step ? ` (${step})` : ''}`
+        : undefined
+    if (now === trouble) return
+    trouble = now
+    log(now ? `answering approval requests ${now}; retrying` : 'answering approval requests again')
+  }
+}
+
 /** Composes the Pi device and keeps it reconciled until stopped. */
 export function startServe(options: ServeOptions): ServeHandle {
   const now = options.now ?? Date.now
@@ -388,6 +405,7 @@ export function startServe(options: ServeOptions): ServeHandle {
           : `waiting for approval of this machine (code ${enrollment.code}, expires ${enrollment.expiresAt}). ${piRelayApproversLine(enrollment.approvers, { recovery: false })} On a machine running ADEA Server, run adea sessions approve ${enrollment.code} there.`
       ),
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
+    onApprovalRound: approvalRoundLog(log),
     fetchImpl: options.fetchImpl,
     start: {
       ...options.start,

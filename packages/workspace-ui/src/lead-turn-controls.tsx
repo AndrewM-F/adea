@@ -371,6 +371,7 @@ export function LeadTurnControls(props: {
       funding: view().funding,
       loading: view().loading,
       busy: view().busy,
+      payerUnread: view().payerUnread,
       now: now(),
     })
   )
