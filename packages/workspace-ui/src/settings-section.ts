@@ -1,5 +1,6 @@
 import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
 
+import { takeRoamPlaceHash } from './roam/place-link'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
 /**
@@ -120,10 +121,15 @@ export const retiredSettingsSections: Readonly<Record<string, SettingsSection>> 
   'workspace-connections': 'machine-connections',
 }
 
-/** The section a `#settings/<id>` link means today, with a retired link rewritten. */
+/**
+ * The section a `#settings/<id>` link means today, with a retired link rewritten. A link to one
+ * Roam place opens Overrides on that place.
+ */
 export function currentSettingsHash(hash: string): string {
   const prefix = '#settings/'
   if (!hash.startsWith(prefix)) return hash
+  const roamPlace = takeRoamPlaceHash(hash)
+  if (roamPlace) return roamPlace
   const replacement = retiredSettingsSections[hash.slice(prefix.length)]
   return replacement ? `${prefix}${replacement}` : hash
 }

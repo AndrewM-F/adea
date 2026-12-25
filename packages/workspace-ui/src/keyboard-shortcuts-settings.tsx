@@ -4,7 +4,8 @@
 // the reason, Turn off frees the keys, and Reset puts a shortcut (or all of them) back. A row that
 // stands for a group (the pane-move arrows, Go to tab 1–9) takes the new modifiers and each
 // shortcut in it keeps its key. Keys the operating system or the desktop takes first (Omarchy's
-// Super chords, GNOME's workspace keys) are named on the row. Changes stay on this device.
+// Super chords, GNOME's workspace keys) are named on the row. Changes stay on this device, or
+// follow the person to their other computers when Roam is in use (roam/commands/shortcut-sync.ts).
 import {
   chordOfEvent,
   effectiveShortcuts,
@@ -25,6 +26,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { shortcutsSynced } from './roam/commands/shortcut-sync'
 
 const scopes: readonly ShortcutScope[] = ['app', 'agent', 'dev', 'focus']
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
@@ -108,7 +110,11 @@ export function KeyboardShortcutsSettings() {
           return (
             <SettingsSection
               title={shortcutScopeLabels[section().scope]}
-              help="Saved on this computer only. Press Escape to cancel a change."
+              help={`${
+                shortcutsSynced()
+                  ? 'Saved for you on every computer with this system.'
+                  : 'Saved on this computer only.'
+              } Press Escape to cancel a change.`}
               action={
                 section().scope === sections()[0]?.scope && anyChanged() ? (
                   <Button

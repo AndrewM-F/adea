@@ -159,6 +159,16 @@ function windowsPowerShell(systemRoot = process.env.SystemRoot): string {
   )
 }
 
+/**
+ * The environment without PSModulePath. An app started from PowerShell 7 inherits its module folders,
+ * and Windows PowerShell then finds a Get-Acl it cannot load; without them it uses its own.
+ */
+export function withoutModulePath(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => name.toLowerCase() !== 'psmodulepath')
+  )
+}
+
 function runAclCommand(
   command: string,
   args: readonly string[],
@@ -169,7 +179,7 @@ function runAclCommand(
     encoding: 'utf8',
     windowsHide: true,
     timeout: 15_000,
-    ...(env ? { env: { ...process.env, ...env } } : {}),
+    ...(env ? { env: { ...withoutModulePath(process.env), ...env } } : {}),
   })
   return {
     status: result.error ? null : result.status,

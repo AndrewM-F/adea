@@ -73,6 +73,11 @@ const WorkspaceMachinesPane = lazy(() =>
   }))
 )
 
+// Pi Roam's settings for a project (adea#466): drawn only where the host serves a Roam.
+const RoamPlaceSettingsPanel = lazy(() =>
+  import('./roam/place-settings').then((module) => ({ default: module.RoamPlaceSettingsPanel }))
+)
+
 /** The Machines pages a workspace's Overrides send the person to. */
 export type MachineSetupSection = 'machine-agents' | 'machine-providers' | 'machine-connections'
 
@@ -191,6 +196,13 @@ export function WorkspaceSettingsSectionBody(props: {
         </Loading>
       </Show>
       <Show when={props.open && props.section === 'overrides'}>
+        <Show when={props.services?.roam}>
+          {(roam) => (
+            <Loading fallback={<LoadingSkeleton label="Loading project settings" count={3} />}>
+              <RoamPlaceSettingsPanel roam={roam()} />
+            </Loading>
+          )}
+        </Show>
         <Loading fallback={<LoadingBar label="Loading provider keys" />}>
           <ProvidersPane client={deviceClient()} workspaceId={props.workspace.id} overrides />
         </Loading>

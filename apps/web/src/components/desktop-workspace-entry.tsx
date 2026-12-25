@@ -176,6 +176,11 @@ const RemoteChildDevView = lazyComponent(() =>
   import('./remote-child-dev-view').then((module) => module.RemoteChildDevView)
 )
 
+// Follows the person's Pi Roam preferences; loaded only where this device serves a Roam.
+const RoamPreferenceSync = lazyComponent(() =>
+  import('./roam-preference-sync').then((module) => module.RoamPreferenceSync)
+)
+
 // Not Solid `lazy()`: nothing above it has a Suspense boundary, so suspending
 // here blanked the window while the chunk loaded.
 const WorkspaceEmpty = lazyComponent(
@@ -1276,6 +1281,7 @@ function DesktopWorkspace(props: {
 
   return (
     <>
+      <Show when={services().roam}>{(roam) => <RoamPreferenceSync roam={roam()} />}</Show>
       <WorkspaceNavigation
         account={{
           authenticated: signedIn(),

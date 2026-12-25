@@ -14,6 +14,7 @@ import {
   parseSddlDacl,
   sddlFromIcaclsSave,
   windowsSystemTool,
+  withoutModulePath,
   type AclCommandRunner,
 } from '../shell/src/windows-owner-acl'
 
@@ -73,6 +74,14 @@ function simulated(acls: Map<string, string>, calls: string[][] = []): AclComman
     return { status: 5, stdout: '', stderr: 'unexpected' }
   }
 }
+
+test('Windows PowerShell never inherits the module folders of PowerShell 7', () => {
+  expect(withoutModulePath({ PSModulePath: 'C:\\7', PSMODULEPATH: 'C:\\7', Path: 'C:\\' })).toEqual(
+    {
+      Path: 'C:\\',
+    }
+  )
+})
 
 describe('reading an access list', () => {
   test('names every principal besides the user, SYSTEM and Administrators that holds a grant', () => {

@@ -772,6 +772,8 @@ type Props = Readonly<{
   onOpenAgents: () => void
   /** Opens the Synced section; Agent view only, so Virtual view leaves it out. */
   onOpenSynced?: () => void
+  /** Conversations of another kind, listed below the workspace's own. `close` shuts the sheet. */
+  moreConversations?: (close: () => void) => JSX.Element
   onRenameChannel: (channel: ChannelSummary, title: string) => Promise<void>
   onSelectChannel: (channelId: string) => void
   onToggleMobile: (open: boolean) => void
@@ -1030,6 +1032,7 @@ export function AgentSidebar(props: Props) {
           tooltips={rowTooltips}
           touchTarget={rowTouchTarget}
         />
+        {props.moreConversations?.(closeSheet)}
       </nav>
     )
   }

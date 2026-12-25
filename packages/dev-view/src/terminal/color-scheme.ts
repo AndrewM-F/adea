@@ -249,3 +249,40 @@ export function installColorSchemeReports(
     },
   }
 }
+
+const taken = () => true
+const asked = (data: string) => data.split(';').some((part) => part.trim() === '?')
+
+/**
+ * For a terminal whose host keeps its own copy of the screen and answers the program there: takes
+ * every query the renderer would answer too, so the program hears one reply and not two.
+ */
+export function installHostAnswers(terminal: ParserHost): IDisposable {
+  const { parser } = terminal
+  const disposables = [
+    // Device attributes, status and cursor position, and mode reports.
+    parser.registerCsiHandler({ final: 'c' }, taken),
+    parser.registerCsiHandler({ prefix: '>', final: 'c' }, taken),
+    parser.registerCsiHandler({ final: 'n' }, taken),
+    parser.registerCsiHandler({ prefix: '?', final: 'n' }, taken),
+    parser.registerCsiHandler({ intermediates: '$', final: 'p' }, taken),
+    parser.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, taken),
+    parser.registerDcsHandler({ intermediates: '$', final: 'q' }, taken),
+    // Colours: a program may also set these, which stays the renderer's work.
+    ...[4, 10, 11, 12].map((code) => parser.registerOscHandler(code, asked)),
+  ]
+  return {
+    dispose() {
+      for (const disposable of disposables) disposable.dispose()
+    },
+  }
+}
+
+const byte = (part: number) => Math.round(Math.min(255, Math.max(0, part)))
+
+/** A resolved CSS colour as 0xRRGGBB. */
+export function packedColor(value: string | undefined): number | undefined {
+  const color = parseCssColor(value)
+  if (!color) return undefined
+  return byte(color.r) * 0x10000 + byte(color.g) * 0x100 + byte(color.b)
+}

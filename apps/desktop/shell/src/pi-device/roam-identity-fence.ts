@@ -1,8 +1,9 @@
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 import { writeFileAtomicSync } from '../atomic-file'
 import { validRoamHandoffAttempt } from './roam-identity-binding'
+import { roamDirectoryPort, type RoamDirectoryPort } from './roam-private-directory'
 
 export type RoamHandoffState =
   | Readonly<{ kind: 'pending' | 'committed'; attempt: string }>
@@ -36,43 +37,26 @@ function decode(raw: string): RoamHandoffState {
  * credential. This is not a credential fallback or a native identity proof.
  * The selected host's owner serializes the profile; each file replace is atomic.
  */
-export function createRoamHandoffFence(dataDir: string): RoamHandoffFence {
-  // Windows needs the existing native owner-ACL qualification first; POSIX
-  // mode bits cannot establish private Windows storage.
-  if (
-    !isAbsolute(dataDir) ||
-    (process.platform !== 'darwin' && process.platform !== 'linux') ||
-    !process.getuid
-  ) {
-    throw new Error('Roam handoff directory unavailable')
-  }
+export function createRoamHandoffFence(
+  dataDir: string,
+  directories: RoamDirectoryPort | undefined = roamDirectoryPort()
+): RoamHandoffFence {
+  if (!isAbsolute(dataDir) || !directories) throw new Error('Roam handoff directory unavailable')
   const root = realpathSync(dataDir)
-  const uid = process.getuid()
-  const ownedDirectory = (path: string, forbiddenMode: number): string => {
-    const stat = lstatSync(path, { bigint: true })
-    if (
-      !stat.isDirectory() ||
-      Number(stat.uid) !== uid ||
-      (Number(stat.mode) & forbiddenMode) !== 0 ||
-      realpathSync(path) !== path
-    ) {
-      throw new Error('Roam handoff directory unavailable')
-    }
-    return `${stat.dev}:${stat.ino}`
-  }
-  const rootIdentity = ownedDirectory(root, 0o022)
+  const rootIdentity = directories.identity(root, 'profile')
   const directory = join(root, 'roam-identity')
+  let directoryIdentity: string
   try {
-    mkdirSync(directory, { mode: 0o700 })
+    directoryIdentity = directories.create(directory)
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code !== 'EEXIST') throw error
+    directoryIdentity = directories.identity(directory, 'private')
   }
-  const directoryIdentity = ownedDirectory(directory, 0o077)
   const path = join(directory, 'handoff-v1.json')
   const ensureDirectory = () => {
     if (
-      ownedDirectory(root, 0o022) !== rootIdentity ||
-      ownedDirectory(directory, 0o077) !== directoryIdentity
+      directories.identity(root, 'profile') !== rootIdentity ||
+      directories.identity(directory, 'private') !== directoryIdentity
     ) {
       throw new Error('Roam handoff directory replaced')
     }
@@ -81,15 +65,10 @@ export function createRoamHandoffFence(dataDir: string): RoamHandoffFence {
     ensureDirectory()
     try {
       const stat = lstatSync(path)
-      if (
-        !stat.isFile() ||
-        stat.uid !== uid ||
-        (stat.mode & 0o077) !== 0 ||
-        stat.nlink !== 1 ||
-        stat.size > 256
-      ) {
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256) {
         throw new Error('Roam handoff marker unavailable')
       }
+      directories.assertPrivateFile(path)
       return true
     } catch (error) {
       if (missing(error)) return false

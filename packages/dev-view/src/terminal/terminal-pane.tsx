@@ -106,7 +106,7 @@ import {
   CommandInput,
 } from './adea-view'
 import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
-import { installColorSchemeReports } from './color-scheme'
+import { installColorSchemeReports, installHostAnswers, packedColor } from './color-scheme'
 import { createGuestStartWait } from './guest-start-wait'
 import { SandboxWait } from './terminal-attaching'
 import { withTerminalSelectionPreserved } from './selection-preserver'
@@ -154,6 +154,16 @@ export type TerminalPaneProps = {
   heartbeatMode?: 'bidirectional' | 'server_only'
   /** Automatic fitting may resize the PTY only with manage capability. */
   resizeEnabled?: boolean
+  /**
+   * The terminal's own size while another view sets it: the grid takes it and scrolls in its box
+   * instead of fitting, and the size reported stays the one this box would fit. Absent = fit.
+   */
+  hostGrid?: Readonly<{ cols: number; rows: number }>
+  /**
+   * For a host that answers the program's queries itself: the renderer stays silent, and the host
+   * is told the colours to answer with (0xRRGGBB) each time the theme changes.
+   */
+  onHostColors?: (colors: Readonly<{ foreground: number; background: number }>) => void
   /**
    * The permissioned clipboard seam (#471 substrate). When absent the pane
    * degrades to the browser clipboard with typed denial handling.
@@ -482,7 +492,8 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [passwordPrompt, setPasswordPrompt] = createSignal<
     { prompt: string; lineY: number } | undefined
   >(undefined)
-  const [passwordDraft, setPasswordDraft] = createSignal('')
+  // `ownedWrite`: the cleanup below empties it while the pane is being removed.
+  const [passwordDraft, setPasswordDraft] = createSignal('', { ownedWrite: true })
   let passwordInputElement: HTMLInputElement | undefined
   let dismissedPasswordLine: { lineY: number; raw: string } | undefined
   onCleanup(() => setPasswordDraft(''))
@@ -1418,6 +1429,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const cellFit = createCellFitWatch({ read: () => readCellSize(terminal), refit: scheduleFit })
 
   let resizeReported = false
+  let reportedSize: Readonly<{ cols: number; rows: number }> | undefined
   /** The surface was on screen at the last fit; false until the first. */
   let surfaceWasShown = false
   // A drag of a split resizes the surface every frame. The refit runs at most
@@ -1460,33 +1472,36 @@ export function TerminalPane(props: TerminalPaneProps) {
       surfaceWasShown = true
       repaint.request()
     }
-    const cols = terminal.cols
-    const rows = terminal.rows
+    const hostGrid = untrack(() => props.hostGrid)
+    const { cols, rows } = reportedSize ?? terminal
     withTerminalSelectionPreserved(terminal, () => {
       updateFont?.()
       cellFit.fitting()
-      fit.fit()
+      if (hostGrid) terminal.resize(hostGrid.cols, hostGrid.rows)
+      else fit.fit()
     })
+    const box = (hostGrid && fit.proposeDimensions()) ?? terminal
     // xterm clears the selection when the row count changes and announces it, but a restore of
     // the same range is not announced (it matches the last range xterm reported), so read it again.
     setHasSelection(terminal.hasSelection())
     if (
       // Effects and observers call this; whether resizing is on is read as it is now.
       untrack(() => props.resizeEnabled) !== false &&
-      (!resizeReported || terminal.cols !== cols || terminal.rows !== rows)
+      (!resizeReported || box.cols !== cols || box.rows !== rows)
     ) {
       resizeReported = true
+      reportedSize = { cols: box.cols, rows: box.rows }
       // The transport retains the latest dimensions until an authenticated
       // current-generation connection can send the resize control frame.
       if (ptyResizeTimer !== undefined) clearTimeout(ptyResizeTimer)
       ptyResizeTimer = undefined
       if (!options.settle) {
-        transport.resize(terminal.cols, terminal.rows)
+        transport.resize(box.cols, box.rows)
         return
       }
       ptyResizeTimer = setTimeout(() => {
         ptyResizeTimer = undefined
-        if (!terminalDisposed) transport.resize(terminal.cols, terminal.rows)
+        if (!terminalDisposed) transport.resize(box.cols, box.rows)
       }, PTY_RESIZE_SETTLE_MS)
     }
   }
@@ -1519,13 +1534,25 @@ export function TerminalPane(props: TerminalPaneProps) {
     cleanups.push(() => fontBinding.dispose())
     // Agent TUIs theme themselves from the terminal: dark/light queries and switch notifications
     // (mode 2031), and the real background while the window is layered (color-scheme.ts).
-    const colorReports = installColorSchemeReports(terminal, (data) => terminal.input(data, false))
-    cleanups.push(() => colorReports.dispose())
+    const hostColors = props.onHostColors
+    const colorReports = hostColors
+      ? undefined
+      : installColorSchemeReports(terminal, (data) => terminal.input(data, false))
+    cleanups.push(() => colorReports?.dispose())
+    if (hostColors) {
+      const hostAnswers = installHostAnswers(terminal)
+      cleanups.push(() => hostAnswers.dispose())
+    }
     cleanups.push(
       observeTerminalTheme(element, (theme, styles) => {
         terminal.options.theme = theme
         // Programs asking for the colours (OSC 11, light/dark) hear the theme xterm paints.
-        colorReports.update(theme)
+        colorReports?.update(theme)
+        const foreground = hostColors && packedColor(theme.foreground)
+        const background = hostColors && packedColor(theme.background)
+        if (foreground !== undefined && background !== undefined) {
+          hostColors?.({ foreground, background })
+        }
         fontBinding.update(styles)
         const currentSearch = search()
         const searchAddon = lazySearch.current()
@@ -1802,6 +1829,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
   )
   createEffect(
+    () => (opened() ? { grid: props.hostGrid } : undefined),
+    (state) => {
+      if (state) fitAndReportResize()
+    }
+  )
+  createEffect(
     () => (opened() ? view() === 'adea' : undefined),
     (framesVisible) => {
       if (framesVisible !== undefined) blockTracker.setFramesVisible(framesVisible)
@@ -2025,7 +2058,11 @@ export function TerminalPane(props: TerminalPaneProps) {
       }}
     >
       <div class="dev-terminal-surface-anchor">
-        <div class="dev-terminal-surface" data-terminal-surface="" ref={setSurface} />
+        <div
+          class={cn('dev-terminal-surface', { 'dev-terminal-surface--host-grid': props.hostGrid })}
+          data-terminal-surface=""
+          ref={setSurface}
+        />
         {/* No top bar: the connection state is for assistive technology, drawn only when it is a problem. */}
         <span
           class={cn('dev-terminal-pane-status', {

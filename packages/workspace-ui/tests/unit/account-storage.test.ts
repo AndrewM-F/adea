@@ -354,7 +354,10 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea:rail-new-apps:v1',
   'adea:rail-preferences:quarantine:v1',
   'adea:rail-preferences:v1',
+  'adea:roam-preferences:v1',
   'adea:scene-profile',
+  // Whose the device's shortcut changes are: kept with them, so they are never sent as another's.
+  'adea:shortcut-sync:v1',
   'adea:terminal-session-tips:v1',
   'adea:thread-title:v1',
   'adea:voice-legacy-dictation-migrated:v1',

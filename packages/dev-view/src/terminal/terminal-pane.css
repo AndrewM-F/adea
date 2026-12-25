@@ -149,6 +149,17 @@
   font-size: var(--dev-terminal-font-size);
 }
 
+/* Another view sets the terminal's size: the grid keeps it, and a smaller box scrolls over it. */
+.dev-terminal-surface--host-grid {
+  justify-content: flex-start;
+  overflow: auto;
+}
+
+.dev-terminal-surface--host-grid > .xterm {
+  flex: none;
+  width: max-content;
+}
+
 .dev-terminal-surface:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;

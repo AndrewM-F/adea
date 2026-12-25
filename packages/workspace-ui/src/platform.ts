@@ -24,6 +24,9 @@ import type {
   WorkspaceMemorySnapshot,
 } from '@adea-ai/types'
 import type { ExecutionMode } from '@adea-ai/types/execution-mode'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamPlaceOps } from '@adea-ai/types/roam/places'
+import type { RoamPreferenceOps } from '@adea-ai/types/roam/preferences'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { HarnessInstallPort } from '@adea-ai/dev-view/harness-install'
 import type {
@@ -725,6 +728,11 @@ export type WorkspacePlatformServices = Readonly<{
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
   /** Desktop-only workspace memory; omitted on the web. */
   memory?: WorkspaceMemoryService
+  /**
+   * This workspace's Pi Roam. Present only while Roam is in use here (the `roamRuntime` device
+   * preference, off by default); without it nothing of Roam is shown.
+   */
+  roam?: RoamConnection<RoamPlaceOps & RoamPreferenceOps>
   privateContent?: PrivateContentResolver
   /** Desktop-only: the main machine's approvals of members' sessions. */
   relayApprovals?: RelayApprovalService

@@ -942,6 +942,47 @@ export function resetShortcuts(id?: string): void {
   persist()
 }
 
+/** The person's changes on this device as text: a chord, or `null` for a shortcut turned off. */
+export type ShortcutBindings = Readonly<Record<string, string | null>>
+
+export function shortcutBindings(): ShortcutBindings {
+  load()
+  return Object.fromEntries(
+    [...state.overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
+  )
+}
+
+/**
+ * Replaces every change with `bindings`, chosen on another of the person's devices. An id this
+ * version does not have, or keys it cannot use, are left out. Listeners hear only a real change.
+ */
+export function replaceShortcutBindings(bindings: ShortcutBindings): void {
+  load()
+  const next = new Map<string, Chord | null>()
+  for (const [id, text] of Object.entries(bindings)) {
+    const definition = definitionOf(id)
+    if (!definition) continue
+    if (text === null) {
+      next.set(id, null)
+      continue
+    }
+    try {
+      const chord = parseChord(text)
+      if (chordProblem(chord, definition) === undefined) next.set(id, chord)
+    } catch {
+      // Unreadable keys mean the default.
+    }
+  }
+  const same =
+    next.size === state.overrides.size &&
+    [...next].every(
+      ([id, chord]) => state.overrides.has(id) && sameChord(state.overrides.get(id)!, chord)
+    )
+  if (same) return
+  state.overrides = next
+  persist()
+}
+
 /** Calls `listener` after any change; returns the way to stop. */
 export function subscribeShortcuts(listener: () => void): () => void {
   state.listeners.add(listener)

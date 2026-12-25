@@ -4,7 +4,10 @@
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { CornerBadge, cornerBadgeLabel } from '@adea-ai/ui/components/ui/badge'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
 import type { HomeApproval } from '@adea-ai/workspace-ui/home-view'
+import { createRoamWaiting } from '@adea-ai/workspace-ui/roam/waiting'
 import { Bell } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
 import lazyComponent from './lazy-component'
@@ -29,6 +32,10 @@ export function NotificationsControl(props: {
   onOpenItem(itemId: string): void
   /** Told while the sheet is open, so the host can read its sources more often. */
   onOpenChange?(open: boolean): void
+  /** This workspace's Pi Roam, while it is in use. */
+  roam?: RoamConnection<RoamInboxOps>
+  /** Opens the conversation a Pi Roam request came from; the sheet closes first. */
+  onOpenRequest?(from: RoamRequestSource): void
 }) {
   const [open, setOpen] = createSignal(false)
   const setOpenState = (next: boolean) => {
@@ -53,7 +60,8 @@ export function NotificationsControl(props: {
   }
   // One side sheet at a time: Appearance, Runtime resources and Customize Home close this one.
   exclusiveSideSheet(open, () => setOpenState(false))
-  const count = () => props.items.length
+  const requests = createRoamWaiting(() => props.roam)
+  const count = () => props.items.length + (requests() ?? 0)
   return (
     <span class="relative inline-flex">
       <ActionButton
@@ -91,6 +99,11 @@ export function NotificationsControl(props: {
           onOpenItem={(itemId) => {
             setOpenState(false)
             props.onOpenItem(itemId)
+          }}
+          roam={props.roam}
+          onOpenRequest={(from) => {
+            setOpenState(false)
+            props.onOpenRequest?.(from)
           }}
           restoreFocusTo={returnFocus()}
         />

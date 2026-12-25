@@ -54,6 +54,12 @@
       "development": "./src/source-control-app/index.ts",
       "import": "./dist/source-control-app/index.js"
     },
+    "./diff-view": {
+      "types": "./dist/source-control-app/diff-view.d.ts",
+      "solid": "./src/source-control-app/diff-view.ts",
+      "development": "./src/source-control-app/diff-view.ts",
+      "import": "./dist/source-control-app/diff-view.js"
+    },
     "./prerequisites": {
       "types": "./dist/prerequisites/index.d.ts",
       "solid": "./src/prerequisites/index.ts",
@@ -96,6 +102,12 @@
       "development": "./src/skills-client.ts",
       "import": "./dist/skills-client.js"
     },
+    "./shared-document": {
+      "types": "./dist/editor/shared-document.d.ts",
+      "solid": "./src/editor/shared-document.ts",
+      "development": "./src/editor/shared-document.ts",
+      "import": "./dist/editor/shared-document.js"
+    },
     "./editor": {
       "types": "./dist/editor/code-editor.d.ts",
       "solid": "./src/editor/code-editor.tsx",
@@ -131,6 +143,24 @@
       "solid": "./src/chat/chat-input.tsx",
       "development": "./src/chat/chat-input.tsx",
       "import": "./dist/chat/chat-input.js"
+    },
+    "./history/event-reveal": {
+      "types": "./dist/history/event-reveal.d.ts",
+      "solid": "./src/history/event-reveal.ts",
+      "development": "./src/history/event-reveal.ts",
+      "import": "./dist/history/event-reveal.js"
+    },
+    "./chat/chat-transcript": {
+      "types": "./dist/chat/chat-transcript.d.ts",
+      "solid": "./src/chat/chat-transcript.tsx",
+      "development": "./src/chat/chat-transcript.tsx",
+      "import": "./dist/chat/chat-transcript.js"
+    },
+    "./chat/output-detail": {
+      "types": "./dist/chat/output-detail.d.ts",
+      "solid": "./src/chat/output-detail.ts",
+      "development": "./src/chat/output-detail.ts",
+      "import": "./dist/chat/output-detail.js"
     },
     "./chat/composer-controls": {
       "types": "./dist/chat/composer-controls.d.ts",
@@ -210,6 +240,12 @@
       "import": "./dist/terminal/terminal-preferences.js",
       "default": "./dist/terminal/terminal-preferences.js"
     },
+    "./terminal-title": {
+      "types": "./dist/terminal/window-title.d.ts",
+      "solid": "./src/terminal/window-title.ts",
+      "development": "./src/terminal/window-title.ts",
+      "import": "./dist/terminal/window-title.js"
+    },
     "./terminal-color-scheme": {
       "types": "./dist/terminal/color-scheme.d.ts",
       "solid": "./src/terminal/color-scheme.ts",
@@ -275,6 +311,12 @@
       "solid": "./src/archived-sessions.ts",
       "development": "./src/archived-sessions.ts",
       "import": "./dist/archived-sessions.js"
+    },
+    "./file-preview": {
+      "types": "./dist/file-preview.d.ts",
+      "solid": "./src/file-preview.ts",
+      "development": "./src/file-preview.ts",
+      "import": "./dist/file-preview.js"
     },
     "./path-picker": {
       "types": "./dist/path-picker.d.ts",
