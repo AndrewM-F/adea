@@ -93,6 +93,7 @@ import { registerTuiBridge } from './tui-bridge'
 import { readTuiScreen } from './tui-screen'
 import {
   blockMarkdown,
+  commandPayload,
   createBlockTracker,
   parseShellEvent,
   type BlockSnapshot,
@@ -802,7 +803,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     }
     if (observation.kind === 'precmd') {
       setBlocks(
-        applyObservation(blocks(), { kind: 'precmd', exitCode: observation.exitCode, at, sequence })
+        applyObservation(blocks(), {
+          kind: 'precmd',
+          exitCode: observation.exitCode,
+          at,
+          sequence,
+        })
       )
       return
     }
@@ -1081,8 +1087,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       transport.write(ENCODER.encode('\r'))
       return
     }
-    // A multi-line command goes in as one bracketed paste so the shell runs it as typed.
-    const payload = draft.includes('\n') ? `\x1b[200~${draft}\x1b[201~\r` : `${draft}\r`
+    const payload = commandPayload(draft, blockTracker.shell()?.inserts === true)
     if (!gridBlocks()) rememberRun(typed)
     if (gridBlocks() && currentBlock()?.state === 'done') {
       heldCommand = payload
