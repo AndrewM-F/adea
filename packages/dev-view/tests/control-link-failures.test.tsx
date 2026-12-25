@@ -150,7 +150,7 @@ test('a Revoke that Adea Server has not applied yet says so', async () => {
   revoke()!.click()
   await until(() => failed.mock.calls.length > 0, 'the message')
   expect(failed.mock.calls[0]![0]).toBe(
-    "Adea Server hasn't revoked that access yet. Check that it is running."
+    "ADEA Server hasn't revoked that access yet. Check that it is running."
   )
   failed.mockRestore()
 })

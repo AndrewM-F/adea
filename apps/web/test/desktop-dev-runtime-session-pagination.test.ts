@@ -131,7 +131,7 @@ test('a request the shell never received is refused in words a person can read',
     } as DevCommand)
     expect(answer.ok ? undefined : answer.error).toMatchObject({
       code: 'channel_unauthenticated',
-      message: "Adea isn't answering. Try again.",
+      message: "ADEA isn't answering. Try again.",
       retryable: true,
     })
   }

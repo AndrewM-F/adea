@@ -384,11 +384,11 @@
 
 /* Hints and the responsive button start on the line their headings start on. */
 .dev-devices__list > .dev-terminal-muted {
-  margin-inline: 0.5rem;
+  margin-inline: calc(var(--spacing) * 2);
 }
 
 .dev-devices__list > .dev-browser__actions {
-  padding-inline: 0.5rem;
+  padding-inline: calc(var(--spacing) * 2);
 }
 
 /* A described device row anchors its content to the top of the row, which left
