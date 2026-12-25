@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test'
 
 import { commandEnvelope, postControlPlane, readEnvelope } from '../src/server/control-plane-client'
 import { captureWorkerBindings } from '../src/server/worker-bindings'
@@ -290,9 +290,18 @@ describe('published SDK administration boundary', () => {
           reject(init.signal?.reason)
         })
       })) as typeof fetch
-    await expect(
-      postControlPlane(credential, path, request(), dependencies, operation)
-    ).rejects.toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE', status: 503 })
-    expect(aborted).toBe(true)
-  }, 10_000)
+    jest.useFakeTimers()
+    try {
+      const outcome = postControlPlane(credential, path, request(), dependencies, operation).catch(
+        (error: unknown) => error
+      )
+      await jest.advanceTimersByTimeAsync(4_999)
+      expect(aborted).toBe(false)
+      await jest.advanceTimersByTimeAsync(1)
+      expect(await outcome).toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE', status: 503 })
+      expect(aborted).toBe(true)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })

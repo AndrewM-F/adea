@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 
 import type { ApiProviderKey } from '@adea-ai/api-client'
 import type {
@@ -138,6 +138,12 @@ function key(provider: string, revision = 1, id = `${provider}:crd_0001`): ApiPr
 
 const active = (state: ReturnType<typeof machine>['state']) =>
   state.connections.filter((item) => item.status === 'active').map((item) => item.connectionRef)
+
+/** Lets the waits between setup's inventory reads (400 ms, then 800 ms) pass on the fake clock. */
+async function throughBackoff<T>(setup: Promise<T>): Promise<T> {
+  await jest.advanceTimersByTimeAsync(1_200)
+  return setup
+}
 
 describe('provider model setup', () => {
   test('switching back to a key whose connection was revoked registers a fresh one', async () => {
@@ -393,39 +399,53 @@ describe('provider model setup', () => {
   })
 
   test('a missed inventory read after registering is read again, and the lead is chosen', async () => {
-    const { state, port } = machine()
-    let reads = 0
-    const result = await setUpProviderModels(
-      {
-        ...port,
-        inventory: async () => {
-          reads += 1
-          if (reads === 2) throw new Error('inventory unavailable')
-          return port.inventory()
-        },
-      },
-      key('openai')
-    )
-    expect(result).toMatchObject({ kind: 'ready', leadModel: 'gpt-5.5' })
-    expect(state.defaults.lead?.providerModel).toBe('gpt-5.5')
+    jest.useFakeTimers()
+    try {
+      const { state, port } = machine()
+      let reads = 0
+      const result = await throughBackoff(
+        setUpProviderModels(
+          {
+            ...port,
+            inventory: async () => {
+              reads += 1
+              if (reads === 2) throw new Error('inventory unavailable')
+              return port.inventory()
+            },
+          },
+          key('openai')
+        )
+      )
+      expect(result).toMatchObject({ kind: 'ready', leadModel: 'gpt-5.5' })
+      expect(state.defaults.lead?.providerModel).toBe('gpt-5.5')
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   test('a lead pick that fails after registering says the connection exists', async () => {
-    const { state, port } = machine()
-    let reads = 0
-    const failure = await setUpProviderModels(
-      {
-        ...port,
-        inventory: async () => {
-          reads += 1
-          if (reads > 1) throw new Error('inventory unavailable')
-          return port.inventory()
-        },
-      },
-      key('openai')
-    ).catch((error) => error)
-    expect(failure).toMatchObject({ stage: 'inventory' })
-    expect(failure.connection?.connectionRef).toBe(state.connections[0]!.connectionRef)
+    jest.useFakeTimers()
+    try {
+      const { state, port } = machine()
+      let reads = 0
+      const failure = await throughBackoff(
+        setUpProviderModels(
+          {
+            ...port,
+            inventory: async () => {
+              reads += 1
+              if (reads > 1) throw new Error('inventory unavailable')
+              return port.inventory()
+            },
+          },
+          key('openai')
+        ).catch((error) => error)
+      )
+      expect(failure).toMatchObject({ stage: 'inventory' })
+      expect(failure.connection?.connectionRef).toBe(state.connections[0]!.connectionRef)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })
 

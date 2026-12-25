@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -12,6 +12,14 @@ const { AccountMenu } = await import('@adea-ai/ui/components/composites/account-
 const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcuts')
 const { shortcutTooltip } = await import('@adea-ai/dev-view/shortcut-tooltip')
 const { globalWorkspaceRailSlots, RailHomeMark } = await import('../../src/global-workspace-rail')
+
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 /*
  * The guard for "every button in the shell explains itself": the rail's rows, the rail's mark and
@@ -32,7 +40,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => jest.advanceTimersByTimeAsync(ms)
 const pointer = (target: Element, type: string) =>
   target.dispatchEvent(
     new PointerEvent(type, {

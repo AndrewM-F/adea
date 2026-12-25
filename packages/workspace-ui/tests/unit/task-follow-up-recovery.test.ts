@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import { ApiClientError, MachineNotConnectedError } from '@adea-ai/api-client'
 import {
   applyTaskFollowUp,
@@ -140,6 +140,7 @@ const running = new Set<() => void>()
 afterEach(() => {
   for (const stop of running) stop()
   running.clear()
+  jest.useRealTimers()
   if (storageBefore) Object.defineProperty(globalThis, 'localStorage', storageBefore)
   else Reflect.deleteProperty(globalThis, 'localStorage')
 })
@@ -489,21 +490,26 @@ describe('follow-ups while background work is paused (adea#442)', () => {
 
 describe('when a due check starts', () => {
   test('at its time, not at the runner’s next look at the board', async () => {
+    // On a fake clock that moves a millisecond at a time, so how late a check starts is exact.
+    jest.useFakeTimers()
     const late: number[] = []
     for (let sample = 0; sample < 20; sample += 1) {
       const due = Date.now() + 60
       const service = adea([check('f1', { dueAt: new Date(due).toISOString() })])
-      const fired = Promise.withResolvers<number>()
+      const fired: number[] = []
       const machine = host(service, browser(), {
         now: Date.now,
         client: {
           setTaskFollowUp: async (...args: never[]) => {
-            fired.resolve(Date.now())
+            fired.push(Date.now())
             return (service.client.setTaskFollowUp as (...a: never[]) => Promise<unknown>)(...args)
           },
         },
       })
-      const at = await fired.promise
+      for (let ms = 0; ms < 2_000 && fired.length === 0; ms += 1)
+        await jest.advanceTimersByTimeAsync(1)
+      expect(fired).not.toEqual([])
+      const at = fired[0]!
       expect(at).toBeGreaterThanOrEqual(due)
       late.push(at - due)
       machine.quit()

@@ -1,7 +1,7 @@
 // Appearance › Global "Agent view" (Andrew, Dec 4): Agent TUI (the default) or Chat UI decides how
 // every agent session shows its agent. It is its own setting, apart from Terminal view, and a pick
 // brings every session back to it.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -17,6 +17,7 @@ afterEach(() => {
   dispose?.()
   document.body.innerHTML = ''
   setDefaultSessionSurface('terminal')
+  jest.useRealTimers()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -65,9 +66,11 @@ test('an info icon beside Agent view names the agents Chat UI shows and says the
   const info = document.querySelector<HTMLButtonElement>('[data-agent-view-info]')!
   expect(info.getAttribute('aria-label')).toBe('Which agents Chat UI shows')
   expect(info.closest('section')?.textContent).toContain('Agent view')
+  // The tip opens after a rest: a fake clock passes it.
+  jest.useFakeTimers()
   info.focus()
   info.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }))
-  await new Promise((resolve) => setTimeout(resolve, 800))
+  await jest.advanceTimersByTimeAsync(800)
   expect(document.body.textContent).toContain(
     'Chat UI shows Claude Code, Codex, Pi, OpenCode, and Gemini CLI sessions.'
   )

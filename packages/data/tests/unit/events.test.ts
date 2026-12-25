@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { QueryClient, QueryObserver } from '@tanstack/solid-query'
 
 import { addressedTurnQueryKeys } from '../../src/addressed-turns'
@@ -25,6 +25,14 @@ import {
 } from '../../src/query-keys'
 import { workspaceMutationOptions } from '../../src'
 import { sharingQueryKeys } from '../../src/sharing'
+
+// Timers run on a fake clock the tests move, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
 const url = `https://workspace.test/api/v1/workspaces/${workspaceId}/events`
@@ -110,7 +118,7 @@ function manualScheduler() {
       const run = pending.shift()
       if (!run) return
       run()
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
     },
     pendingCount: () => pending.length,
   }
@@ -194,12 +202,12 @@ describe('workspace event client', () => {
         return () => undefined
       },
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     expect(subscription.appliedSequence()).toBe(1)
     expect(cancelled).toBe(true)
     expect(delays).toEqual([500])
     retry?.()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     expect(requests[1]).toBe(`${url}?cursor=first.cursor`)
     expect(delays).toEqual([500, 1000])
     subscription.stop()
@@ -220,7 +228,7 @@ describe('workspace event client', () => {
       workspaceId,
       schedule: immediateScheduler([]),
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     expect(subscription.appliedSequence()).toBe(501)
     expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('last.cursor')
     subscription.stop()
@@ -249,7 +257,7 @@ describe('workspace event client', () => {
       schedule: immediateScheduler([]),
     })
     try {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
       expect(subscription.appliedSequence()).toBe(500)
       expect(largest).toBeLessThanOrEqual(16_384)
     } finally {
@@ -291,7 +299,7 @@ describe('workspace event client', () => {
       schedule: immediateScheduler([]),
     })
     try {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
       expect(subscription.appliedSequence()).toBe(1)
       expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('first.cursor')
       expect(cancelled).toBe(true)
@@ -328,7 +336,7 @@ describe('workspace event client', () => {
       schedule: immediateScheduler([]),
     })
     try {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
       expect(subscription.appliedSequence()).toBe(1)
       expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('unicode.😀')
     } finally {
@@ -352,7 +360,7 @@ describe('workspace event client', () => {
       schedule: immediateScheduler([]),
     })
     try {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
       expect(subscription.appliedSequence()).toBe(1)
       expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('unicode.😀')
     } finally {
@@ -645,7 +653,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     expect(subscription.appliedSequence()).toBe(2)
@@ -681,7 +689,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     expect(subscription.appliedSequence()).toBe(1)
     expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('first.cursor')
     await scheduler.fire()
@@ -716,7 +724,7 @@ describe('workspace event client', () => {
         url,
         workspaceId,
       })
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
       expect(subscription.appliedSequence()).toBe(1)
       expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('first.cursor')
       await scheduler.fire()
@@ -740,7 +748,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     expect(invalidated).toContain(JSON.stringify(accountQueryKeys.directoryAll))
@@ -832,7 +840,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     expect(requestedUrl).toContain(`cursor=${encodeURIComponent('QUJD.SEFG')}`)
@@ -858,7 +866,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     // The cursor still advances so the stream can resume, but the client asks
@@ -891,7 +899,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     // Sequence 4 belonged to a project this subscriber cannot see: it is
@@ -959,7 +967,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     // Drive the reconnect so the re-presented cursor is observable.
     await scheduler.fire()
     subscription.stop()
@@ -993,7 +1001,7 @@ describe('workspace event client', () => {
       url,
       workspaceId,
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
     expect(subscription.appliedSequence()).toBe(11)
     expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('next.cursor')
@@ -1020,7 +1028,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     expect(requested[0]).toBe(`/api/v1/workspaces/${workspaceId}/events?cursor=QUJD.SEFH`)
@@ -1061,7 +1069,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     // Drive the reconnect the stream ending scheduled.
     await scheduler.fire()
     subscription.stop()
@@ -1095,7 +1103,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     for (const target of requested) expect(target).not.toContain('cursor=9')
@@ -1128,7 +1136,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     // The refused connection scheduled a retry rather than giving up.
@@ -1161,7 +1169,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     expect(scheduled[0]).toBeGreaterThanOrEqual(5_000)
@@ -1191,7 +1199,7 @@ describe('workspace event client', () => {
       workspaceId,
     })
 
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await jest.advanceTimersByTimeAsync(20)
     subscription.stop()
 
     expect(scheduled[0]).toBeGreaterThanOrEqual(5_000)
@@ -1207,7 +1215,7 @@ describe('workspace event client', () => {
       url,
       workspaceId,
     })
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await jest.advanceTimersByTimeAsync(10)
     subscription.stop()
     expect(subscription.stop).toBeDefined()
   })
@@ -1235,7 +1243,7 @@ describe('an archived workspace on its own stream', () => {
     })
     const stopAgents = agents.subscribe(() => {})
     const stopList = list.subscribe(() => {})
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await jest.advanceTimersByTimeAsync(0)
     agentReads = 0
     listReads = 0
     // The owner confirms the archive; its answer has not arrived yet.
@@ -1255,7 +1263,7 @@ describe('an archived workspace on its own stream', () => {
       schedule: immediateScheduler([]),
     })
     try {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await jest.advanceTimersByTimeAsync(20)
       expect(subscription.appliedSequence()).toBe(2)
       expect(agentReads).toBe(0)
       expect(listReads).toBeGreaterThan(0)

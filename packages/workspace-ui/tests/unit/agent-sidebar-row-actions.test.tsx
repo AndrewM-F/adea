@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { ChannelSummary } from '@adea-ai/types'
 
@@ -16,6 +16,7 @@ afterEach(() => {
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
+  jest.useRealTimers()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -293,10 +294,11 @@ test('the delete button names the conversation, and its tooltip says Delete conv
   await settle()
   const real = control('Delete conversation Topic 0')
   expect(real.hasAttribute('data-row-action-placeholder')).toBe(false)
+  jest.useFakeTimers()
   real.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }))
   real.dispatchEvent(new FocusEvent('focus'))
-  await new Promise((resolve) => setTimeout(resolve, 900))
-  await settle()
+  // The tooltip opens after a rest: a fake clock passes it.
+  await jest.advanceTimersByTimeAsync(900)
   const tip = document.querySelector('[role="tooltip"]')
   expect(tip?.textContent).toBe('Delete conversation')
 })
