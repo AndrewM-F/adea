@@ -61,6 +61,11 @@
       "development": "./src/machine-harness.ts",
       "import": "./dist/machine-harness.js"
     },
+    "./locked-review": {
+      "types": "./dist/locked-review.d.ts",
+      "development": "./src/locked-review.ts",
+      "import": "./dist/locked-review.js"
+    },
     "./machine-host": {
       "types": "./dist/machine-host.d.ts",
       "development": "./src/machine-host.ts",

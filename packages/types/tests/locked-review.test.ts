@@ -26,13 +26,16 @@ import {
   LOCKED_REVIEW_LABEL,
   LOCKED_REVIEW_QUALIFICATIONS,
   LOCKED_SOURCE_TARGET,
+  lockedNetworkDenies,
   lockedReviewActionOf,
   lockedReviewCapability,
   LockedReviewError,
   proveLockedMounts,
+  proveLockedNetwork,
   readLockedGuestProbe,
   type LockedReviewHostFacts,
   type LockedReviewQualification,
+  type RunnerNetworkRule,
 } from '../src/locked-review'
 import {
   LOCKED_REVIEW_TOOLS,
@@ -351,5 +354,63 @@ describe('launch proof', () => {
     expect(readLockedGuestProbe(4, 'ADEA_LOCK=credential_present\n')).toBe('credential_present')
     expect(readLockedGuestProbe(0, '')).toBe('probe_failed')
     expect(readLockedGuestProbe(125, 'ADEA_LOCK=ok\n')).toBe('probe_failed')
+  })
+})
+
+const allow = (resource: string, sandbox?: string): RunnerNetworkRule => ({
+  decision: 'allow',
+  resource,
+  ...(sandbox ? { sandbox } : {}),
+})
+
+describe('the network lock', () => {
+  const policy = [
+    allow('api.anthropic.com:443'),
+    allow('platform.claude.com:443'),
+    allow('mcp-proxy.anthropic.com:443'),
+    allow('**.github.com:443'),
+    allow('**.googleapis.com:443'),
+    allow('10.0.0.0/8'),
+    allow('claude.ai:443', 'review'),
+    allow('internal.example:443', 'another-sandbox'),
+  ]
+
+  test('denies every other host the sandbox could reach, its own rules included', () => {
+    expect(lockedNetworkDenies(policy, 'review')).toEqual({
+      denies: [
+        '**.github.com:443',
+        '**.googleapis.com:443',
+        '10.0.0.0/8',
+        'claude.ai:443',
+        'mcp-proxy.anthropic.com:443',
+      ],
+    })
+  })
+
+  test('a rule that opens the whole network, or an unread policy, is no lock', () => {
+    for (const resource of ['**', '*', '**.anthropic.com:443', '*.com', 'all', '**:443'])
+      expect(lockedNetworkDenies([...policy, allow(resource)], 'review')).toEqual({
+        failure: 'network_open',
+      })
+    expect(lockedNetworkDenies(undefined, 'review')).toEqual({ failure: 'network_unknown' })
+    expect(proveLockedNetwork(undefined, 'review')).toBe('network_unknown')
+  })
+
+  test('is proven only when every deny is in the policy, for this sandbox', () => {
+    const wanted = lockedNetworkDenies(policy, 'review')
+    if ('failure' in wanted) throw new Error(wanted.failure)
+    const denied = (sandbox: string, resources = wanted.denies): RunnerNetworkRule[] => [
+      ...policy,
+      ...resources.map((resource) => ({ decision: 'deny' as const, resource, sandbox })),
+    ]
+    expect(proveLockedNetwork(denied('review'), 'review')).toBeUndefined()
+    expect(proveLockedNetwork(denied('another-sandbox'), 'review')).toBe('network_open')
+    expect(proveLockedNetwork(denied('review', wanted.denies.slice(1)), 'review')).toBe(
+      'network_open'
+    )
+    // A host the machine opens later is open until it is denied too.
+    expect(proveLockedNetwork([...denied('review'), allow('new.example:443')], 'review')).toBe(
+      'network_open'
+    )
   })
 })

@@ -317,21 +317,36 @@ Remote is a location, not a mode. The shared contract is
   (`unsupported_capability`, nothing recorded) unless `lockedReviewCapability`
   is ready: this computer, Sandbox, Docker Sandboxes ready, and an entry in
   `LOCKED_REVIEW_QUALIFICATIONS` for its platform, architecture and `sbx`
-  version that proves every guarantee. The table ships empty, so every host is
-  unsupported until a device run qualifies it. A locked session is always a
+  version that proves every guarantee. A host no device run qualified is
+  unsupported. A locked session is always a
   fresh `--clone` (the source is sbx's read-only mount), never a warm sandbox,
-  never the shared Claude Code folder. Before it is used, `sbx ls --json` must
-  list every mount read-only with `/run/sandbox/source` among them, and the
-  guest's read-only lock check must find the source unwritable and no
-  credential variable or git credential; otherwise the sandbox is removed and
-  the start fails with `lock_unproven`. The access is recorded on the session
+  never the shared Claude Code folder, with Claude Code's kit alone and an empty
+  `GH_TOKEN` (sbx puts a placeholder in every guest) and `--static-mcp none`
+  (sbx's MCP gateway otherwise lets the guest attach any server registered on
+  this computer, outside its network policy). Before it is used, ADEA
+  reads sbx's network policy and denies, for this sandbox only, every host it
+  allows other than `LOCKED_REVIEW_HOSTS` (Claude Code's model API and sign-in):
+  forges, package registries, other model providers and the relay behind a
+  person's claude.ai connectors. Then `sbx ls --json` must list every mount
+  read-only with `/run/sandbox/source` among them, the policy read again must
+  hold every deny, and the guest's read-only lock check must find the source
+  unwritable, no credential variable or git credential, and a set of forge,
+  connector, registry and unlisted hosts refused; otherwise the sandbox is
+  removed and the start fails with `lock_unproven`. A policy that cannot be
+  read, or a rule so broad that denying it would cut off the model provider,
+  fails the same way. A restart repeats the lock and its proof, and a sandbox
+  that no longer passes is stopped again. The access is recorded on the session
   and the sandbox record and bound with the host and mode: a context or
   reconnect with other access is refused, a second prepare with other access
   is refused, and a child launch inherits it (`childLaunchAccess`). Routing
   offers only `LOCKED_REVIEW_TOOLS` (reads, Source control, the agent itself);
   every other tool reads "Locked review", distinct from a view grant's "View
   only". Saves, index changes, ports and previews are refused with their own
-  reasons, and delete fetches nothing into the project.
+  reasons, and delete fetches nothing into the project. The New session menu
+  offers Locked review under the modes, on this computer only, disabled with
+  the capability's reason where it cannot start; it is never a default, and its
+  row and tab carry a lock in place of the mode's folder. Its first terminal
+  runs Claude Code, whatever the default harness is.
 - `dev.sandbox.status` reports the session's sandbox (`preparing`, `ready`
   with its id and guest folder, `stopped` with `stoppedBy` and the `restart`
   action, `failed` with the provider's code and line). A sandbox still

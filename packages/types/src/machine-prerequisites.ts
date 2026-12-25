@@ -41,6 +41,8 @@ export type MachinePrerequisite = Readonly<{
 export type MachinePrerequisiteSnapshot = Readonly<{
   /** The stable machine id (a folder host id) this snapshot is for. */
   machineId: string
+  /** The machine's own platform and architecture, which decide whether it can lock a review. */
+  host?: Readonly<{ platform: string; arch: string }>
   items: readonly MachinePrerequisite[]
   observedAt: string
 }>

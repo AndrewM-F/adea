@@ -1205,6 +1205,7 @@ export function toProjection(
         : {}),
       ...(typeof raw.hasActivity === 'boolean' ? { hasActivity: raw.hasActivity } : {}),
       ...(isExecutionMode(raw.executionMode) ? { executionMode: raw.executionMode } : {}),
+      ...(raw.access === 'locked_read_only' ? { access: raw.access } : {}),
       ...(projectedSleep(raw.sleep) ? { sleep: projectedSleep(raw.sleep)! } : {}),
     })
     sessionsByProject.set(projectId, sessions)

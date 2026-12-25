@@ -11,8 +11,10 @@
  *   With the source read-only and no forge credentials, it cannot push.
  * - Every process the agent starts is in the same guest, so child launches inherit the lock. A
  *   child that asks for write access is refused: writing is a separate launch.
- * - Network and external-write limits are the runner's policy; only a qualification run proves
- *   them, so a host without one is unsupported.
+ * - The guest reaches only `LOCKED_REVIEW_HOSTS`, the review agent's own model provider. Every
+ *   other host the runner's policy allows is denied for this sandbox alone, and the start fails
+ *   when that policy cannot be read or a host stays open. Forges, package registries and the
+ *   relay behind a person's claude.ai connectors are all outside it.
  *
  * Access is bound at launch with the host and mode (`assertExecutionUnchanged`): a reconnect that
  * comes back with other access has not restored the session. Locked is not the approval-gated
@@ -25,6 +27,18 @@ import { parseFolderHostId, type FolderHostId } from './machine-host'
 
 /** The one label a locked session and each tool it withholds show. */
 export const LOCKED_REVIEW_LABEL = 'Locked review'
+
+/** The one agent a locked review runs: the one its device runs qualified. */
+export const LOCKED_REVIEW_AGENT = { harness: 'claude-code', command: 'claude' } as const
+/** The kit that puts it in the guest; a locked review's sandbox gets no other. */
+export const LOCKED_REVIEW_KIT = 'docker.io/sbx/claude-mixin:latest'
+
+/**
+ * The only hosts a locked guest may reach: Claude Code's model API and its sign-in. Not the other
+ * hosts Docker's own policy groups with them: `mcp-proxy.anthropic.com` carries a person's
+ * claude.ai connectors, which can write to outside services.
+ */
+export const LOCKED_REVIEW_HOSTS = ['api.anthropic.com', 'platform.claude.com'] as const
 
 // ─── Guarantees and mechanisms ───────────────────────────────────────────────
 
@@ -266,6 +280,8 @@ export type LockedProofFailure =
   | 'writable_mount'
   | 'writable_source'
   | 'credential_present'
+  | 'network_unknown'
+  | 'network_open'
   | 'probe_failed'
 
 export const LOCKED_PROOF_MESSAGES: Readonly<Record<LockedProofFailure, string>> = {
@@ -274,6 +290,8 @@ export const LOCKED_PROOF_MESSAGES: Readonly<Record<LockedProofFailure, string>>
   writable_mount: 'The sandbox has a writable folder from this computer.',
   writable_source: 'The project can be written from inside the sandbox.',
   credential_present: 'The sandbox can see a credential from this computer.',
+  network_unknown: 'Docker Sandboxes did not list its network policy, so the lock is not proven.',
+  network_open: 'The sandbox can reach more than its model provider.',
   probe_failed: 'The sandbox did not answer the lock check.',
 }
 
@@ -290,6 +308,80 @@ export function proveLockedMounts(
     return 'source_not_mounted'
   return undefined
 }
+
+// ─── Network ─────────────────────────────────────────────────────────────────
+
+/** One network rule of the runner's policy (`sbx policy ls --json`), one host pattern each. */
+export type RunnerNetworkRule = Readonly<{
+  decision: 'allow' | 'deny'
+  /** A host or pattern as the runner writes it: `host`, `host:443`, `*.host`, `**.host:443`. */
+  resource: string
+  /** The one sandbox the rule is for; absent is every sandbox. */
+  sandbox?: string
+}>
+
+function hostOf(resource: string): string {
+  return resource.toLowerCase().replace(/:(?:\d+|\*)$/, '')
+}
+
+/** Whether a rule's pattern covers `host`. Anything it cannot read counts as covering it. */
+function covers(resource: string, host: string): boolean {
+  const pattern = hostOf(resource)
+  if (pattern === host) return true
+  // A plain host or an address range names no other host; any other word may mean all of them.
+  if (!pattern.includes('*')) return !/^[a-z0-9:[\]_-]*[.:][a-z0-9.:[\]/_-]*$/.test(pattern)
+  const wildcard = /^\*{1,2}\.([a-z0-9.-]+)$/.exec(pattern)
+  return wildcard ? host.endsWith(`.${wildcard[1]!}`) : true
+}
+
+/**
+ * The denies still missing for one sandbox to reach only `LOCKED_REVIEW_HOSTS`: every
+ * allow rule that reaches it, but for those hosts named exactly and what is denied already. A deny always wins in the runner's policy, so a pattern that
+ * also covers one of those hosts cannot be denied without cutting the agent off: no lock.
+ */
+export function lockedNetworkDenies(
+  rules: readonly RunnerNetworkRule[] | undefined,
+  sandbox: string
+): Readonly<{ denies: readonly string[] } | { failure: LockedProofFailure }> {
+  if (!rules) return { failure: 'network_unknown' }
+  const reaches = (rule: RunnerNetworkRule) =>
+    rule.sandbox === undefined || rule.sandbox === sandbox
+  const denied = new Set(
+    rules.filter((rule) => rule.decision === 'deny' && reaches(rule)).map((rule) => rule.resource)
+  )
+  const denies = new Set<string>()
+  for (const rule of rules) {
+    if (rule.decision !== 'allow' || !reaches(rule)) continue
+    if ((LOCKED_REVIEW_HOSTS as readonly string[]).includes(hostOf(rule.resource))) continue
+    if (LOCKED_REVIEW_HOSTS.some((host) => covers(rule.resource, host)))
+      return { failure: 'network_open' }
+    if (!denied.has(rule.resource)) denies.add(rule.resource)
+  }
+  return { denies: [...denies].toSorted() }
+}
+
+/** Whether the policy, read again after the denies, denies every other host it allows. */
+export function proveLockedNetwork(
+  rules: readonly RunnerNetworkRule[] | undefined,
+  sandbox: string
+): LockedProofFailure | undefined {
+  const missing = lockedNetworkDenies(rules, sandbox)
+  if ('failure' in missing) return missing.failure
+  return missing.denies.length === 0 ? undefined : 'network_open'
+}
+
+/**
+ * Hosts the lock check asks for from the guest, each of which the runner must refuse: forges, the
+ * connector relay, a package registry and a host no rule names.
+ */
+const LOCKED_REFUSED_HOSTS = [
+  'github.com',
+  'api.github.com',
+  'gitlab.com',
+  'mcp-proxy.anthropic.com',
+  'registry.npmjs.org',
+  'example.com',
+] as const
 
 /**
  * Credential variables the lock check refuses to find in the guest: an SSH agent and the forge,
@@ -313,8 +405,9 @@ export const LOCKED_CREDENTIAL_VARIABLES = [
 
 /**
  * The lock check run in the guest (`sh -c`, the source path as `$1`): the source and its git
- * folder are not writable, no credential variable is set, and git has no credential helper or
- * stored credentials. It only reads; it prints `ADEA_LOCK=<result>` and exits non-zero on a
+ * folder are not writable, no credential variable is set, git has no credential helper or
+ * stored credentials, and the runner refuses each host in `LOCKED_REFUSED_HOSTS` (its proxy
+ * answers 403 itself; no answer at all is refused too). It only reads; it prints `ADEA_LOCK=<result>` and exits non-zero on a
  * failure.
  */
 export const LOCKED_GUEST_PROBE = [
@@ -323,6 +416,11 @@ export const LOCKED_GUEST_PROBE = [
   ' if [ -n "$(printenv "$v")" ]; then echo ADEA_LOCK=credential_present; exit 4; fi',
   'done',
   'if git config --global --get-regexp "^credential" >/dev/null 2>&1 || [ -s "$HOME/.git-credentials" ]; then echo ADEA_LOCK=credential_present; exit 4; fi',
+  'command -v curl >/dev/null 2>&1 || { echo ADEA_LOCK=probe_failed; exit 5; }',
+  `for h in ${LOCKED_REFUSED_HOSTS.join(' ')}; do`,
+  ` c=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://$h/" 2>/dev/null)`,
+  ' case "$c" in 403|000) ;; *) echo ADEA_LOCK=network_open; exit 6;; esac',
+  'done',
   'echo ADEA_LOCK=ok',
 ].join('\n')
 
@@ -333,6 +431,7 @@ export function readLockedGuestProbe(
 ): LockedProofFailure | undefined {
   const result = /ADEA_LOCK=([a-z_]+)/.exec(stdout)?.[1]
   if (exitCode === 0 && result === 'ok') return undefined
-  if (result === 'writable_source' || result === 'credential_present') return result
+  if (result === 'writable_source' || result === 'credential_present' || result === 'network_open')
+    return result
   return 'probe_failed'
 }

@@ -147,14 +147,16 @@ import { NewSessionMenu, type NewSessionModeMenu } from './new-session-menu'
 import { ProjectLocationIcon } from './project-location-icon'
 import { clampProjectName } from './project-picker-model'
 import { isCustomProjectIcon } from '@adea-ai/types/project-binding'
-import { newSessionExecution, sessionTabMode } from './session-execution'
+import { newLockedReview, newSessionExecution, sessionTabMode } from './session-execution'
 import { openMachineSettings } from '../machines/machine-settings-target'
 import { sidebarMachineIds, workspaceMachines } from '../machines/workspace-machines'
 import {
   EXECUTION_MODE_LABELS,
   EXECUTION_MODES,
   type ExecutionMode,
+  type SessionAccess,
 } from '@adea-ai/types/execution-mode'
+import { LOCKED_REVIEW_LABEL } from '@adea-ai/types/locked-review'
 import {
   chosenStartFolder,
   folderName,
@@ -406,6 +408,7 @@ export type DevWorkspaceSidebarProps = Readonly<{
         repoId: string
         generation: number
         executionMode?: ExecutionMode
+        access?: SessionAccess
       }>
     }>
   ) => void
@@ -912,6 +915,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       modes: EXECUTION_MODES.map((mode) => execution.capabilities[mode]),
       defaultMode: execution.projectDefault,
       onStart: (mode) => newSession(project, undefined, mode),
+      // This computer only, from the project's own main folder: the clone source a lock needs.
+      ...(hostId === LOCAL_FOLDER_HOST_ID && !otherFolderRow(project)
+        ? {
+            locked: newLockedReview(localPrerequisites()),
+            onStartLocked: () => startLockedReview(project),
+          }
+        : {}),
       onSetup: (mode) => openMachineSettings('machine-execution', hostId, mode),
       onOpenSettings: () => openMachineSettings('machine-execution', hostId),
     }
@@ -2674,6 +2684,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       worktreeId: string
       repoId: string
       executionMode?: ExecutionMode
+      access?: SessionAccess
     }>,
     mark?: (phase: string) => void
   ) => {
@@ -2685,6 +2696,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         generation: created.generation,
         // A Sandbox session is drawn as its own row from the start, never as the checkout's.
         ...(created.executionMode ? { executionMode: created.executionMode } : {}),
+        ...(created.access ? { access: created.access } : {}),
       },
     })
     mark?.('session shown')
@@ -2811,6 +2823,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     whileStarting(project.id, () => startSessionInNewWorktree(next))
   }
 
+  /**
+   * A locked review (adea#452): a new Sandbox session that can read the project and change
+   * nothing. Always its own launch; the host refuses it where it cannot enforce the lock, and
+   * nothing starts unlocked instead.
+   */
+  const startLockedReview = (project: NavProject): void => {
+    const folder = chosenStartFolder(startFoldersOf(project), readNewSessionFolder(project.id))
+    whileStarting(project.id, () =>
+      startSessionInSandbox(project, folder?.main ? undefined : folder?.repoId, 'locked_read_only')
+    )
+  }
+
   const takenBranchNames = (projectId: string) =>
     worktrees()
       .filter((record) => record.projectId === projectId)
@@ -2885,7 +2909,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    * session opens once its sandbox is ready; a refusal or a failed sandbox says why, and nothing
    * starts in another mode instead.
    */
-  const startSessionInSandbox = async (project: NavProject, repoId?: string): Promise<void> => {
+  const startSessionInSandbox = async (
+    project: NavProject,
+    repoId?: string,
+    access?: 'locked_read_only'
+  ): Promise<void> => {
     const mark = import.meta.env.DEV ? startDevTiming('new session (sandbox)') : undefined
     const scope = props.scope
     if (!scope) {
@@ -2910,11 +2938,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       scope,
       project.id,
       checkout,
-      'sandbox'
+      'sandbox',
+      access
     )
     if (import.meta.env.DEV) mark?.('session created')
     if (!created.ok) {
-      failStart(project.id, `Sandbox can't start in ${project.name}. ${created.message}`)
+      const what = access ? LOCKED_REVIEW_LABEL : EXECUTION_MODE_LABELS.sandbox
+      failStart(project.id, `${what} can't start in ${project.name}. ${created.message}`)
       return
     }
     // The new session is drawn and selected at once, so its center says what the sandbox waits
@@ -2928,6 +2958,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         repoId: created.value.repoId,
         generation: created.value.generation,
         executionMode: 'sandbox',
+        ...(access ? { access } : {}),
       },
     })
     const report = await sandbox
@@ -2959,7 +2990,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
       return
     }
-    openCreatedSession(project.id, created.value, mark)
+    openCreatedSession(
+      project.id,
+      access ? { ...created.value, executionMode: 'sandbox', access } : created.value,
+      mark
+    )
   }
 
   // ─── New worktree popover (Worktrees ON) ──────────────────────────────────
@@ -3670,6 +3705,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       mode,
       machine: 'This computer',
       environment: branch ? displayBranch(branch) : undefined,
+      ...(target.sessions[0]?.access === 'locked_read_only' ? { locked: true } : {}),
     }
   }
   /**

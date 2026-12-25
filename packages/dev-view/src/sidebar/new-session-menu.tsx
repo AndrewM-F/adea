@@ -20,9 +20,10 @@ import {
   type ExecutionMode,
   type ExecutionModeCapability,
 } from '@adea-ai/types/execution-mode'
+import { LOCKED_REVIEW_LABEL, type LockedReviewCapability } from '@adea-ai/types/locked-review'
 import type { NavMenuChoice } from '@adea-ai/workspace-nav/adapters'
 import { HostKindIcon } from '@adea-ai/workspace-nav/host-mark'
-import { Check, ChevronDown, Settings2 } from '@lucide/solid'
+import { Check, ChevronDown, Lock, Settings2 } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
@@ -35,6 +36,10 @@ export type NewSessionModeMenu = Readonly<{
   defaultMode: ExecutionMode
   /** Starts a session in this mode, for this session only. */
   onStart: (mode: ExecutionMode) => void
+  /** Whether a locked review (adea#452) can start here; absent where none is offered. */
+  locked?: LockedReviewCapability | undefined
+  /** Starts a locked review: a new Sandbox session that cannot change the project. */
+  onStartLocked?: () => void
   /** Opens the setup a mode needs (its prerequisites on Settings › Machines › Execution). */
   onSetup?: (mode: ExecutionMode) => void
   /** Opens Settings › Machines › Execution on the project's machine. */
@@ -45,6 +50,11 @@ export type NewSessionModeMenu = Readonly<{
 
 /** The row's trailing words: why a mode cannot start now, in one line. */
 export function modeChoiceDetail(capability: ExecutionModeCapability): string | undefined {
+  return capability.state === 'ready' ? undefined : capability.hint
+}
+
+/** Why a locked review cannot start now, in one line. */
+export function lockedChoiceDetail(capability: LockedReviewCapability): string | undefined {
   return capability.state === 'ready' ? undefined : capability.hint
 }
 
@@ -118,6 +128,28 @@ export function NewSessionMenu(props: {
                   </DropdownMenuItem>
                 )}
               </For>
+              <Show when={menu().onStartLocked ? menu().locked : undefined}>
+                {(locked) => (
+                  <DropdownMenuItem
+                    data-dev-new-session-locked=""
+                    data-state={locked().state}
+                    disabled={locked().state !== 'ready'}
+                    onSelect={() => {
+                      if (locked().state === 'ready') menu().onStartLocked?.()
+                    }}
+                  >
+                    <Lock aria-hidden="true" />
+                    <span class="truncate">{LOCKED_REVIEW_LABEL}</span>
+                    <Show when={lockedChoiceDetail(locked())}>
+                      {(detail) => (
+                        <span class="max-w-56 truncate ps-2 text-xs text-muted-foreground">
+                          {detail()}
+                        </span>
+                      )}
+                    </Show>
+                  </DropdownMenuItem>
+                )}
+              </Show>
               <For
                 each={menu().onSetup ? setupModes(menu().modes) : []}
                 keyed={(capability) => capability.mode}

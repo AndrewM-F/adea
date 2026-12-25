@@ -82,6 +82,7 @@ export function machinePrerequisiteSnapshot(
 ): MachinePrerequisiteSnapshot {
   return {
     machineId,
+    host: { platform: report.host.platform, arch: report.host.arch },
     observedAt: report.observedAt,
     items: report.prerequisites.map((status): MachinePrerequisite => {
       const recommended = modesWhere(status.id, 'recommended')
