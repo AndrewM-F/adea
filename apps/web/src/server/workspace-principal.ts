@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
 
 import type { AuthResult } from '@adea-ai/auth'
-import { DesktopSessionRefusedError } from '@adea-ai/auth/server'
+import { AuthSessionUnavailableError, DesktopSessionRefusedError } from '@adea-ai/auth/server'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import {
   claimTemporaryUserSession,
@@ -23,6 +23,7 @@ import {
   resolveDesktopSessionPrincipal,
   type DesktopSessionRead,
 } from './desktop-auth'
+import { temporaryDatabaseFailure } from './database-failure'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { resolveOrProvisionDesktopPrincipalEffect } from './desktop-principal'
 import { requestAuthAdapter } from './auth-service'
@@ -299,7 +300,15 @@ function resolvePrincipalEffect(
           confirmFresh = () => account.refreshSession()
           // Durable session authority ends immediately at sign-out, even while a cookie cache survives.
           return yield* settledStep(() => account.refreshSession())
-        }).pipe(Effect.catchDefect(() => Effect.succeed(null)))
+        }).pipe(
+          Effect.catchDefect((error) =>
+            // An unread session is not a signed-out one: reading it so would answer 401, or start a
+            // signed-in person as a new guest.
+            error instanceof AuthSessionUnavailableError || temporaryDatabaseFailure(error)
+              ? Effect.die(error)
+              : Effect.succeed(null)
+          )
+        )
 
     if (authentication) {
       if (!allowed(authentication.profile.email)) return null
@@ -315,7 +324,13 @@ function resolvePrincipalEffect(
                 : {}),
             })
           )
-        }).pipe(Effect.catchDefect(() => Effect.succeed(null)))
+        }).pipe(
+          Effect.catchDefect((error) =>
+            // The answer below drops the guest credential, the only way back to the guest's work,
+            // so a claim the database could not finish is asked for again.
+            temporaryDatabaseFailure(error) ? Effect.die(error) : Effect.succeed(null)
+          )
+        )
         // Claimed, expired or foreign temporary credentials must not block an otherwise valid account.
         if (claimed)
           return Object.freeze({

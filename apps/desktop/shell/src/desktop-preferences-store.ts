@@ -1,6 +1,14 @@
 import { Database } from 'bun:sqlite'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 type RevisionState = Readonly<{ revision: string; versioned: boolean }>
@@ -140,6 +148,8 @@ export function createDesktopPreferencesStore(
       descriptor = openSync(temporary, 'wx', 0o600)
       owned = true
       writeFileSync(descriptor, JSON.stringify(value ?? null))
+      // Before the rename: an empty file after a power loss is refused on every later start.
+      fsyncSync(descriptor)
       closeSync(descriptor)
       descriptor = undefined
       renameSync(temporary, path)

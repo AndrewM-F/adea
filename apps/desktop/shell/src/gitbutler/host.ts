@@ -8,8 +8,8 @@
 // and Adea's own commit and merge-back in that checkout are refused (gitWriteGuard). Worktrees
 // stay available: a session can still choose one.
 import { spawn } from 'node:child_process'
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { lstatSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type {
   GitButlerConsent,
@@ -23,6 +23,8 @@ import {
   legacyWorktreesFor,
   type ExecutionMode,
 } from '../../../../../packages/types/src/execution-mode'
+import { writeFileDurably } from '../durable-file'
+import { readJsonStateForUpdate } from '../json-state-file'
 import { createButCli, type ButCli } from './cli'
 import compat from './compat.json'
 import { detectGitButler, type GitButlerDetection } from './detect'
@@ -181,6 +183,13 @@ export type GitButlerHostInput = Readonly<{
 
 type Persisted = { consent: GitButlerConsent; metrics: GitButlerMetricsChoice }
 
+function persistedOf(raw: Record<string, unknown> | undefined): Persisted {
+  return {
+    consent: raw?.consent === 'skipped' || raw?.consent === 'accepted' ? raw.consent : 'pending',
+    metrics: raw?.metrics === 'off' || raw?.metrics === 'kept' ? raw.metrics : 'pending',
+  }
+}
+
 export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
   const platform = input.platform ?? process.platform
   const root = join(input.dataDir, 'tools', 'gitbutler')
@@ -238,26 +247,19 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
 
   function readPersisted(): Persisted {
     try {
-      const raw = JSON.parse(readFileSync(statePath, 'utf8')) as {
-        consent?: unknown
-        metrics?: unknown
-      }
-      return {
-        consent: raw.consent === 'skipped' || raw.consent === 'accepted' ? raw.consent : 'pending',
-        metrics: raw.metrics === 'off' || raw.metrics === 'kept' ? raw.metrics : 'pending',
-      }
+      return persistedOf(JSON.parse(readFileSync(statePath, 'utf8')))
     } catch {
       return { consent: 'pending', metrics: 'pending' }
     }
   }
   function writePersisted(change: Partial<Persisted>) {
-    const { consent, metrics } = { ...readPersisted(), ...change }
+    const { consent, metrics } = {
+      ...persistedOf(readJsonStateForUpdate(statePath)),
+      ...change,
+    }
     // An unanswered metrics question is not written, so the file stays as older hosts wrote it.
     const value = metrics === 'pending' ? { consent } : { consent, metrics }
-    mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 })
-    const temp = `${statePath}.${process.pid}.tmp`
-    writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 })
-    renameSync(temp, statePath)
+    writeFileDurably(statePath, `${JSON.stringify(value)}\n`)
   }
 
   async function refreshDetection(force: boolean): Promise<GitButlerDetection> {
@@ -333,10 +335,11 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
       if (found.state === 'installed' && found.supported) return snapshot()
       // Checked after the wait: a second ask during it must not replace the running install's Cancel.
       if (progress.state === 'installing') return snapshot()
+      // First: a refused save must not leave the install reported as running.
+      writePersisted({ consent: 'accepted' })
       const controller = new AbortController()
       abort = controller
       progress = { state: 'installing', phase: 'resolving', percent: 0 }
-      writePersisted({ consent: 'accepted' })
       running = installer
         .install({
           signal: controller.signal,

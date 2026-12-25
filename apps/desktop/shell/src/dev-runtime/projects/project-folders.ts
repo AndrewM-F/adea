@@ -12,14 +12,15 @@
 //   with one entry per binding, so a project imported before folders existed lists its folder.
 // - 1: the entries below. A file with a later version is refused, never rewritten.
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { ProjectFolder, Scope } from '../../../../../../packages/types/src/dev-runtime'
 import {
   isFolderHostId,
   PROJECT_FOLDER_LABEL_MAX,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { writeFileDurably } from '../../durable-file'
 
 const PROJECT_FOLDERS_SCHEMA_VERSION = 1
 
@@ -138,14 +139,10 @@ export function createProjectFolderStore(input: {
     return { entries: entries ?? [], stored: entries !== undefined }
   }
   const persist = (entries: readonly ProjectFolder[]) => {
-    mkdirSync(dirname(input.path), { recursive: true, mode: 0o700 })
-    const temporary = `${input.path}.${process.pid}.tmp`
-    writeFileSync(
-      temporary,
-      JSON.stringify({ schemaVersion: PROJECT_FOLDERS_SCHEMA_VERSION, folders: entries }, null, 2),
-      { mode: 0o600 }
+    writeFileDurably(
+      input.path,
+      JSON.stringify({ schemaVersion: PROJECT_FOLDERS_SCHEMA_VERSION, folders: entries }, null, 2)
     )
-    renameSync(temporary, input.path)
   }
 
   return {

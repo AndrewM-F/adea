@@ -133,14 +133,14 @@ export function createAccountControlGate(
       return
     }
     if (decision === 'denied') denied.add(entry.senderKeyId)
-    const grant = input.store.grant(
+    const record = decision === 'denied' ? input.store.deny : input.store.grant
+    record(
       await grantForEntry(entry, {
         workspaceId: input.workspaceId,
         via: 'account',
         peerId: accountControlPeerId,
       })
     )
-    if (decision === 'denied') input.store.revoke(grant.id)
   }
   return async (envelope) => {
     // Without a verified keyring here yet, the host's own keyring check is the only one.
@@ -186,11 +186,18 @@ export function createAccountControlGate(
     }
     if (!asking.has(entry.senderKeyId)) {
       asking.add(entry.senderKeyId)
+      let approved = false
       void input
         .ask(entry)
-        .then((decision) => answer(entry, decision))
-        // A prompt that failed is treated like one left unanswered.
-        .catch(() => quiet.set(entry.senderKeyId, clock() + ASK_AGAIN_AFTER_MS))
+        .then((decision) => {
+          approved = decision === true
+          return answer(entry, decision)
+        })
+        // A prompt that failed is treated like one left unanswered. An approval that could not be
+        // saved is asked for again at the next command, so the person sees it did not hold.
+        .catch(() => {
+          if (!approved) quiet.set(entry.senderKeyId, clock() + ASK_AGAIN_AFTER_MS)
+        })
         .finally(() => asking.delete(entry.senderKeyId))
     }
     return { status: 403, code: 'CONTROL_GRANT_PENDING' }

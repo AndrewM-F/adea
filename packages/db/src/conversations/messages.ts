@@ -415,6 +415,8 @@ async function createMessageWithBodyPolicy(
     if (input.taskId) await requireVisibleTask(transaction, workspaceId, input.taskId, principal)
     const normalized = { ...input, artifactIds, mentions }
     const payloadHash = hashPayload(normalized)
+    // No conflict arbiter: a repeat carries the sender's message id too, so while the first request
+    // is still committing either constraint may be the one that collides.
     const [created] = await transaction
       .insert(messages)
       .values({
@@ -436,7 +438,7 @@ async function createMessageWithBodyPolicy(
         threadRootMessageId: input.threadRootMessageId ?? null,
         workspaceId,
       })
-      .onConflictDoNothing({ target: [messages.channelId, messages.idempotencyKey] })
+      .onConflictDoNothing()
       .returning()
     if (!created) {
       const [existing] = await transaction

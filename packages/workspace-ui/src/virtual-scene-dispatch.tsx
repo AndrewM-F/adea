@@ -109,8 +109,11 @@ export function VirtualSceneDispatch(props: {
         leadTurn: true,
       })
       identity.reset()
-      setDraft('')
-      setOpen(false)
+      // What was typed while it was sent is the next message, so it stays open.
+      if (draft().trim() === bodyText) {
+        setDraft('')
+        setOpen(false)
+      }
       setSent(true)
       props.onSent(channel.id)
     } catch (failure) {

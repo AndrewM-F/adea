@@ -2,10 +2,11 @@
 // own single-use bootstrap and channel at the M10 gate.
 import { describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { whileUnreadable } from './fs-faults'
 import {
   appWindowIdOf,
   appWindowUrl,
@@ -262,6 +263,52 @@ describe('pop-out registry', () => {
       // Moved onto the laptop display and shrunk to fit it.
       expect(frame.x + frame.width).toBeLessThanOrEqual(1440)
       expect(frame.height).toBeLessThanOrEqual(900)
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('a start in another workspace keeps the windows remembered for this one', () => {
+    const h = harness()
+    try {
+      const windows = h.make()
+      windows.open({ kind: 'project', projectId: PROJECT, title: 'P' })
+      windows.closeAllForQuit()
+      for (const workspace of ['ws_2', undefined]) {
+        h.setWorkspace(workspace)
+        const elsewhere = h.make()
+        expect(elsewhere.restore()).toBe(0)
+        elsewhere.closeAllForQuit()
+      }
+      h.setWorkspace('ws_1')
+      expect(h.make().restore()).toBe(1)
+      // Opened by hand before any restore, the remembered copy does not open a second time.
+      h.make().open({ kind: 'project', projectId: PROJECT, title: 'P' })
+      expect(h.make().restore()).toBe(1)
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('saved windows that cannot be read, or that a newer Adea saved, are left as they are', async () => {
+    const h = harness()
+    try {
+      const target = { kind: 'project', projectId: PROJECT, title: 'P' }
+      h.make().open(target)
+      const saved = readFileSync(h.stateFile, 'utf8')
+      await whileUnreadable(h.stateFile, () => {
+        const windows = h.make()
+        expect(windows.restore()).toBe(0)
+        windows.open({ ...target, projectId: 'other' })
+      })
+      expect(readFileSync(h.stateFile, 'utf8')).toBe(saved)
+
+      const newer = JSON.stringify({ version: 2, open: [{ later: true }] })
+      writeFileSync(h.stateFile, newer)
+      const windows = h.make()
+      expect(windows.restore()).toBe(0)
+      windows.open(target)
+      expect(readFileSync(h.stateFile, 'utf8')).toBe(newer)
     } finally {
       h.cleanup()
     }

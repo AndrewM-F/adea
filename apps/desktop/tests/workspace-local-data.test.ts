@@ -1,7 +1,8 @@
 import { createChatAttachmentStore } from '../shell/src/dev-runtime/attachments/store'
 import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
+import * as fs from 'node:fs'
 import {
   existsSync,
   mkdirSync,
@@ -56,6 +57,45 @@ function fixture(
   }
 }
 describe('workspace device data ownership', () => {
+  test('a purge removes sealed text a killed save left behind', () =>
+    fixture(({ dir, cleanup }) => {
+      const stranded = join(dir, 'local-content', '.adea-tmp-0f8b7a52-1111-4222-8333-444455556666')
+      writeFileSync(stranded, 'own ciphertext')
+      cleanup.purge()
+      expect(existsSync(stranded)).toBe(false)
+      expect(existsSync(join(dir, 'local-content', `${sibling}.sealed`))).toBe(true)
+    }))
+
+  test('a purge stopped while it saved the index can be finished', () =>
+    fixture(({ dir, cleanup }) => {
+      const index = join(dir, 'local-content', 'index.json')
+      // Killed at the rename: the temporary file stays and nothing after it runs.
+      const [rename, unlink, remove] = [fs.renameSync, fs.unlinkSync, fs.rmSync]
+      let killed = false
+      const stop = () => {
+        throw new Error('killed')
+      }
+      const spies = [
+        spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+          if (to === index) killed = true
+          return killed ? stop() : rename(from, to)
+        }),
+        spyOn(fs, 'unlinkSync').mockImplementation((path) => (killed ? stop() : unlink(path))),
+        spyOn(fs, 'rmSync').mockImplementation((path, options) =>
+          killed ? stop() : remove(path, options)
+        ),
+      ]
+      try {
+        expect(() => cleanup.purge()).toThrow('killed')
+      } finally {
+        for (const spy of spies) spy.mockRestore()
+      }
+      expect(fs.readdirSync(join(dir, 'local-content')).length).toBeGreaterThan(2)
+      cleanup.purge()
+      expect(Object.keys(JSON.parse(readFileSync(index, 'utf8')))).toEqual([sibling])
+      expect(existsSync(join(dir, 'local-content', `${sibling}.sealed`))).toBe(true)
+    }))
+
   test('purges only the workspace and its registry records, leaves sibling and reusable data, and retries', () =>
     fixture(({ dir, memory, cleanup }) => {
       memory.create(a.workspaceId, { text: 'own note' })

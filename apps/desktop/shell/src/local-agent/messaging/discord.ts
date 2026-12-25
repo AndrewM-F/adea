@@ -131,7 +131,7 @@ export function createDiscordTransport(
         invite: `https://discord.com/oauth2/authorize?client_id=${application.id}&scope=bot&permissions=0`,
       }
     },
-    async listen(onEvent, signal) {
+    async listen(onEvent, signal, onReady) {
       const gateway = record(await call('/gateway/bot', signal))
       if (typeof gateway?.url !== 'string' || !gateway.url.startsWith('wss://'))
         throw new ChannelError('unavailable')
@@ -187,6 +187,7 @@ export function createDiscordTransport(
               frames.close(4000)
               return
             case 0: {
+              if (frame.t === 'READY') onReady()
               if (frame.t !== 'MESSAGE_CREATE') break
               const event = readMessage(frame.d)
               if (event) onEvent(event)

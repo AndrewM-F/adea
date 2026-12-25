@@ -31,6 +31,7 @@ import {
   win32,
 } from 'node:path'
 
+import { writeFileDurably } from '../durable-file'
 import type { PiDeviceRelayAdmission } from '../pi-device'
 import type { CliSecretStoreKind } from './secret-store'
 import type { CliUpdateChannel } from './update'
@@ -63,10 +64,7 @@ function readJson(path: string): unknown {
 }
 
 function writeJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-  renameSync(temporary, path)
+  writeFileDurably(path, `${JSON.stringify(value, null, 2)}\n`)
 }
 
 export type CliConfig = Readonly<{
@@ -87,23 +85,55 @@ function cliConfigPath(dataDir: string): string {
   return join(dataDir, 'cli', 'config.json')
 }
 
+/**
+ * The choices as stored. Only a missing file holds none: taking a damaged or unreadable one for
+ * "none" would open another secret store, make this machine a new identity there, and write over
+ * every other choice.
+ */
+function storedCliConfig(dataDir: string): Record<string, unknown> {
+  const path = cliConfigPath(dataDir)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') return {}
+    throw new Error(`cannot read ${path} (${code ?? 'error'})`, { cause: error })
+  }
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    value = undefined
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new Error(
+      `${path} is damaged. Move it away and choose again: adea workspace use, and --secret-store file if this machine keeps its keys in files.`
+    )
+  return value as Record<string, unknown>
+}
+
+/** The operator's choices. Throws when the file is there but cannot be used. */
 export function readCliConfig(dataDir: string): CliConfig {
-  const value = readJson(cliConfigPath(dataDir)) as Record<string, unknown> | undefined
+  return parseCliConfig(storedCliConfig(dataDir))
+}
+
+function parseCliConfig(value: Record<string, unknown>): CliConfig {
   const config: {
     secretStore?: CliSecretStoreKind
     workspaceId?: string
     updateChannel?: CliUpdateChannel
     syncFolder?: string
   } = {}
-  if (value?.secretStore === 'keychain' || value?.secretStore === 'file')
+  if (value.secretStore === 'keychain' || value.secretStore === 'file')
     config.secretStore = value.secretStore
-  if (typeof value?.workspaceId === 'string' && UUID.test(value.workspaceId))
+  if (typeof value.workspaceId === 'string' && UUID.test(value.workspaceId))
     config.workspaceId = value.workspaceId
-  if (value?.updateChannel === 'stable' || value?.updateChannel === 'daily')
+  if (value.updateChannel === 'stable' || value.updateChannel === 'daily')
     config.updateChannel = value.updateChannel
   // The dev channel is retired; a machine that chose it follows daily, the nearest channel that moves.
-  else if (value?.updateChannel === 'dev') config.updateChannel = 'daily'
-  if (typeof value?.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
+  else if (value.updateChannel === 'dev') config.updateChannel = 'daily'
+  if (typeof value.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
     config.syncFolder = value.syncFolder
   return config
 }
@@ -156,8 +186,11 @@ export function cliSyncFolderConflict(
   return undefined
 }
 
+/** Stores the choices, keeping any that this version does not know. */
 export function writeCliConfig(dataDir: string, config: CliConfig): void {
-  writeJson(cliConfigPath(dataDir), config)
+  const stored = storedCliConfig(dataDir)
+  for (const known of Object.keys(parseCliConfig(stored))) delete stored[known]
+  writeJson(cliConfigPath(dataDir), { ...stored, ...config })
 }
 
 /** What a running `adea serve` last reported, for `adea status`. */

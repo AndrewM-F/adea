@@ -319,6 +319,84 @@ describe('recovery key', () => {
     }
   })
 
+  /** `w`'s fetch, with one route's PUTs failing: before Adea keeps them, or only their answer. */
+  const failing = (
+    fetchImpl: typeof fetch,
+    route: string,
+    times: number,
+    lost: 'request' | 'answer'
+  ) =>
+    (async (url: string, init: RequestInit = {}) => {
+      if (init.method !== 'PUT' || !new URL(url).pathname.endsWith(route) || times === 0)
+        return fetchImpl(url, init)
+      times -= 1
+      if (lost === 'answer') await fetchImpl(url, init)
+      throw new TypeError('connection reset')
+    }) as unknown as typeof fetch
+
+  test('a new key whose answer is lost is still shown, since the old one stopped working', async () => {
+    const w = await world()
+    try {
+      const first = await createRelayRecoveryKey(w.genesis)
+      if (typeof first === 'string') throw new Error(first)
+      const fetchImpl = failing(w.cloud.fetchImpl, '/relay/keyring', 1, 'answer')
+      const second = await createRelayRecoveryKey({ ...w.genesis, fetchImpl })
+      if (typeof second === 'string') throw new Error(second)
+      expect(await useRelayRecoveryKey({ ...w.newMachine, code: first.code })).toBe('no_match')
+      expect(await useRelayRecoveryKey({ ...w.newMachine, code: second.code })).toBe('approved')
+      // One that never reached Adea made no key.
+      const before = w.cloud.stored()!.revision
+      const offline = failing(w.cloud.fetchImpl, '/relay/keyring', 1, 'request')
+      expect(await createRelayRecoveryKey({ ...w.genesis, fetchImpl: offline })).toBe('refused')
+      expect(w.cloud.stored()!.revision).toBe(before)
+    } finally {
+      w.cleanup()
+    }
+  })
+
+  test('a machine it approves gets the history keys though the connection drops', async () => {
+    const own = await relaySigningKeyPairFromSeed('device', newIdentity.relaySecrets.signingSeed)
+    const setUp = async () => {
+      const w = await world()
+      const created = await createRelayRecoveryKey(w.genesis)
+      if (typeof created === 'string') throw new Error(created)
+      const waits: number[] = []
+      const use = (route?: string, times = 0, lost: 'request' | 'answer' = 'request') =>
+        useRelayRecoveryKey({
+          ...w.newMachine,
+          code: created.code,
+          wait: async (ms) => waits.push(ms),
+          ...(route ? { fetchImpl: failing(w.cloud.fetchImpl, route, times, lost) } : {}),
+        })
+      const handed = () => w.cloud.wraps.some((wrap) => wrap.recipientKeyId === own.keyId)
+      return { w, use, handed, waits }
+    }
+    // The approval's answer is lost, or the first tries to hand over the key fail.
+    for (const [route, times, lost] of [
+      ['/relay/keyring', 1, 'answer'],
+      ['/relay/content-keys', 2, 'request'],
+    ] as const) {
+      const { w, use, handed } = await setUp()
+      try {
+        expect(await use(route, times, lost)).toBe('approved')
+        expect(handed()).toBe(true)
+      } finally {
+        w.cleanup()
+      }
+    }
+    // It stays down: the person is told, and typing the code again finishes the job.
+    const { w, use, handed, waits } = await setUp()
+    try {
+      expect(await use('/relay/content-keys', 9)).toBe('refused')
+      expect(waits).toHaveLength(2)
+      expect(handed()).toBe(false)
+      expect(await use()).toBe('manager')
+      expect(handed()).toBe(true)
+    } finally {
+      w.cleanup()
+    }
+  })
+
   test('waits while a machine runs a release that cannot read a version 2 keyring', async () => {
     const w = await world({ [LAPTOP_REF]: '0.140.0' })
     try {

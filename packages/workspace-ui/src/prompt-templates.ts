@@ -6,6 +6,7 @@
 import { browserStorage } from '@adea-ai/state/persisted-storage'
 
 import { onAccountStorageCleared } from './account-storage'
+import { keepDamagedCopy } from './damaged-copy'
 
 export type PromptTemplate = Readonly<{ id: string; title: string; prompt: string }>
 
@@ -24,6 +25,8 @@ type TemplatesState = {
   listeners: Set<() => void>
   /** Whether other windows' changes are followed: from the first read on. */
   following?: boolean
+  /** The last change was not saved, so this window's copy is the only one that has it. */
+  unsaved?: boolean
 }
 const STATE_KEY = Symbol.for('adea.workspace-ui.prompt-templates')
 const state: TemplatesState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
@@ -33,6 +36,7 @@ const state: TemplatesState = ((globalThis as Record<symbol, unknown>)[STATE_KEY
 
 onAccountStorageCleared(() => {
   state.value = undefined
+  state.unsaved = false
   for (const listener of state.listeners) listener()
 })
 
@@ -62,6 +66,17 @@ export function normalizePromptTemplates(raw: unknown): readonly PromptTemplate[
   return Object.freeze(templates)
 }
 
+function stored(): { templates: readonly PromptTemplate[]; whole: boolean } {
+  const raw = browserStorage()?.getItem(PROMPT_TEMPLATES_STORAGE_KEY)
+  if (!raw) return { templates: normalizePromptTemplates([]), whole: true }
+  try {
+    const templates = normalizePromptTemplates(JSON.parse(raw))
+    return { templates, whole: JSON.stringify(templates).length === raw.length }
+  } catch {
+    return { templates: normalizePromptTemplates([]), whole: false }
+  }
+}
+
 /**
  * Drops the copy in memory when another window saves, also while nothing here shows the templates:
  * the next change here is then made to that window's list and does not overwrite it.
@@ -72,6 +87,7 @@ function followOtherWindows(): void {
   window.addEventListener('storage', (event) => {
     if (event.key !== PROMPT_TEMPLATES_STORAGE_KEY) return
     state.value = undefined
+    state.unsaved = false
     for (const listener of state.listeners) listener()
   })
 }
@@ -80,24 +96,39 @@ function followOtherWindows(): void {
 export function promptTemplates(): readonly PromptTemplate[] {
   followOtherWindows()
   if (state.value === undefined) {
-    let raw: unknown = []
     try {
-      raw = JSON.parse(browserStorage()?.getItem(PROMPT_TEMPLATES_STORAGE_KEY) ?? '[]')
+      state.value = stored().templates
     } catch {
-      // Unreadable storage reads as no templates.
+      // Storage that does not answer reads as no templates.
+      state.value = normalizePromptTemplates([])
     }
-    state.value = normalizePromptTemplates(raw)
   }
   return state.value
+}
+
+/** The templates a change builds on: as saved now, since another window may have changed them. */
+function latest(): readonly PromptTemplate[] {
+  if (state.unsaved) return promptTemplates()
+  try {
+    state.value = stored().templates
+  } catch {
+    // Storage that does not answer: what this window last read stands.
+  }
+  return promptTemplates()
 }
 
 function save(templates: readonly PromptTemplate[]): void {
   state.value = Object.freeze([...templates])
   try {
+    // A list that does not read whole, or was cut to the limits, is kept beside this one.
+    if (!stored().whole) keepDamagedCopy(browserStorage(), PROMPT_TEMPLATES_STORAGE_KEY)
     if (templates.length === 0) browserStorage()?.removeItem(PROMPT_TEMPLATES_STORAGE_KEY)
     else browserStorage()?.setItem(PROMPT_TEMPLATES_STORAGE_KEY, JSON.stringify(templates))
+    // A browser that gives no storage saved nothing either.
+    state.unsaved = browserStorage() === undefined
   } catch {
     // The change still applies for this session.
+    state.unsaved = true
   }
   for (const listener of state.listeners) listener()
 }
@@ -113,7 +144,7 @@ function newTemplateId(): string {
 /** Saves a new template at the end of the list; `undefined` when it is empty or the list is full. */
 export function addPromptTemplate(input: PromptTemplateInput): PromptTemplate | undefined {
   const clean = cleanPromptTemplate(input)
-  const current = promptTemplates()
+  const current = latest()
   if (!clean || current.length >= PROMPT_TEMPLATE_LIMIT) return undefined
   const template = Object.freeze({ id: newTemplateId(), ...clean })
   save([...current, template])
@@ -124,20 +155,20 @@ export function addPromptTemplate(input: PromptTemplateInput): PromptTemplate | 
 export function updatePromptTemplate(id: string, input: PromptTemplateInput): void {
   const clean = cleanPromptTemplate(input)
   if (!clean) return
-  const current = promptTemplates()
+  const current = latest()
   if (!current.some((template) => template.id === id)) return
   save(current.map((template) => (template.id === id ? Object.freeze({ id, ...clean }) : template)))
 }
 
 export function removePromptTemplate(id: string): void {
-  const current = promptTemplates()
+  const current = latest()
   if (!current.some((template) => template.id === id)) return
   save(current.filter((template) => template.id !== id))
 }
 
 /** Moves a template one place up (-1) or down (1); the ends stay put. */
 export function movePromptTemplate(id: string, offset: -1 | 1): void {
-  const current = [...promptTemplates()]
+  const current = [...latest()]
   const from = current.findIndex((template) => template.id === id)
   const to = from + offset
   if (from < 0 || to < 0 || to >= current.length) return

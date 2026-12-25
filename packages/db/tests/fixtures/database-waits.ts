@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 
-import type { DatabaseConnection } from '../../src/connection'
+import type { AgentHqDatabase, DatabaseConnection } from '../../src/connection'
 
 /**
  * Waits until the database clock reads later than `instant` (plus `marginMs`), polling the
@@ -57,4 +57,24 @@ export async function waitsOnLock(
       throw new Error(`${what} neither waited on a lock nor settled`)
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
+}
+
+/**
+ * Runs `first` in a transaction that stays open, starts `second` on another connection, and commits
+ * once `second` waits on it (or settles without waiting). The two overlap on every run.
+ */
+export async function overlappingWrites<T>(
+  db: DatabaseConnection['db'],
+  first: (database: AgentHqDatabase) => Promise<T>,
+  second: (database: AgentHqDatabase) => Promise<T>
+): Promise<readonly [T, PromiseSettledResult<T>]> {
+  let started: Promise<T> | undefined
+  const one = await db.transaction(async (transaction) => {
+    const result = await first(transaction as unknown as AgentHqDatabase)
+    started = second(db)
+    await waitsOnLock(db, started, 'the overlapping write')
+    return result
+  })
+  const [two] = await Promise.allSettled([started!])
+  return [one, two]
 }

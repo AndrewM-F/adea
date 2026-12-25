@@ -59,7 +59,16 @@ export function ApprovalsPage() {
                   </ItemGroup>
                 </RemoteSection>
               </Show>
-              <Show when={read().approvals.length === 0 && connected()}>
+              <Show when={read().approvals.length === 0 && connected() && read().unread}>
+                <EmptyState
+                  announceAs="alert"
+                  title="Can’t load every approval"
+                  detail="A machine did not answer. Something may be waiting for you there."
+                  actionLabel="Try again"
+                  action={() => void refetch()}
+                />
+              </Show>
+              <Show when={read().approvals.length === 0 && connected() && !read().unread}>
                 <EmptyState
                   icon={<CircleCheck aria-hidden="true" />}
                   title="All caught up"

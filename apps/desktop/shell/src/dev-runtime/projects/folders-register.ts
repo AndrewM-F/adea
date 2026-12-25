@@ -71,7 +71,8 @@ export function registerProjectFoldersRuntime(input: {
   /** The roots authority's fail-closed bookmark check; absent, no folder on this computer is added. */
   resolveRoot?: (rootBookmarkId: string) => { canonicalRoot: string }
   /** The approved roots on SSH machines; absent, no folder on a machine is added or pruned. */
-  machineRoots?: Pick<MachineRoots, 'roots' | 'gitRemotes'>
+  machineRoots?: Pick<MachineRoots, 'roots' | 'gitRemotes'> &
+    Partial<Pick<MachineRoots, 'incomplete'>>
   /** The remotes of a checkout on this computer. */
   localRemotes?: (path: string) => Promise<readonly Remote[]>
   now?: () => number
@@ -105,9 +106,11 @@ export function registerProjectFoldersRuntime(input: {
           canonicalRoot: repo.canonicalRoot,
         })),
       }))
-      const liveRootIds = input.machineRoots
-        ? new Set(input.machineRoots.roots().map((root) => root.id))
-        : undefined
+      // While some approved roots cannot be read, a missing one says nothing about its folder.
+      const liveRootIds =
+        input.machineRoots && !input.machineRoots.incomplete?.()
+          ? new Set(input.machineRoots.roots().map((root) => root.id))
+          : undefined
       input.store.reconcile(bound, liveRootIds)
       const all = input.store.list()
       const instanceStore = input.instances

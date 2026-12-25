@@ -1168,6 +1168,72 @@ describe('persistence', () => {
     expect(app.loadViewed('gh:acme/widgets#7', 'b'.repeat(40)).size).toBe(0)
   })
 
+  test('a long review comes back whole after a reload', () => {
+    const memory = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => memory.get(key) ?? null,
+      setItem: (key: string, value: string) => void memory.set(key, value),
+      removeItem: (key: string) => void memory.delete(key),
+    }
+    const comments = Array.from({ length: 101 }, (_, index) => ({
+      id: `c${index}`,
+      path: 'src/a.ts',
+      line: index + 1,
+      side: 'right' as const,
+      body: 'note',
+    }))
+    const draft = { headSha: HEAD, body: 'x'.repeat(70_000), verdict: 'comment' as const, comments }
+    createAppStorage(storage, scope).saveDraft('pr', draft)
+    expect(createAppStorage(storage, scope).loadDraft('pr')).toEqual(draft)
+  })
+
+  test('a review draft that does not read whole is kept beside the one that replaces it', () => {
+    const memory = new Map<string, string>()
+    const app = createAppStorage(
+      {
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => void memory.set(key, value),
+        removeItem: (key: string) => void memory.delete(key),
+      },
+      scope
+    )
+    const draft = {
+      headSha: HEAD,
+      body: 'Looks good',
+      verdict: 'comment' as const,
+      comments: [{ id: 'c1', path: 'a', line: 4, side: 'right' as const, body: 'nit' }],
+    }
+    app.saveDraft('pr', draft)
+    const key = [...memory.keys()][0]!
+    const cut = memory.get(key)!.slice(0, -5)
+    const newer = JSON.stringify({
+      ...draft,
+      comments: [...draft.comments, { id: 'c2', path: 'a', file: true, body: 'on the file' }],
+    })
+    for (const raw of [cut, newer]) {
+      memory.set(key, raw)
+      app.loadDraft('pr')
+      app.saveDraft('pr', { ...draft, body: 'new' })
+      expect(memory.get(`${key}:quarantine:v1`)).toBe(raw)
+    }
+  })
+
+  test('a review draft the store refuses is still there on the way back to the pull request', () => {
+    const app = createAppStorage(
+      {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('quota')
+        },
+        removeItem: () => {},
+      },
+      scope
+    )
+    const draft = { headSha: HEAD, body: 'typed', verdict: 'comment' as const, comments: [] }
+    app.saveDraft('pr', draft)
+    expect(app.loadDraft('pr')).toEqual(draft)
+  })
+
   test('a throwing store never breaks the app', () => {
     const app = createAppStorage(
       {

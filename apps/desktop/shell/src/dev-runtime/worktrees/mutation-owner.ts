@@ -11,14 +11,17 @@
 // result instead of repeating side effects, so a timeout can never produce
 // duplicate worktrees.
 import {
+  constants,
+  copyFileSync,
+  linkSync,
   existsSync,
   mkdirSync,
   openSync,
   readFileSync,
   renameSync,
+  rmSync,
   closeSync,
   fsyncSync,
-  linkSync,
   statSync,
   unlinkSync,
 } from 'node:fs'
@@ -59,7 +62,7 @@ function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 
-function processAlive(pid: number): boolean {
+export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -107,12 +110,17 @@ function writeLockFile(file: string, record: MutationOwnerRecord & { commonDir: 
   const temporary = `${file}.tmp-${process.pid}-${Date.now()}`
   const handle = openSync(temporary, 'wx', 0o600)
   try {
-    writeFullySync(handle, Buffer.from(JSON.stringify(record)))
-    fsyncSync(handle)
-  } finally {
-    closeSync(handle)
+    try {
+      writeFullySync(handle, Buffer.from(JSON.stringify(record)))
+      fsyncSync(handle)
+    } finally {
+      closeSync(handle)
+    }
+    renameSync(temporary, file)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
   }
-  renameSync(temporary, file)
 }
 
 export function createRepoMutationOwner(options: {
@@ -188,26 +196,39 @@ export function createRepoMutationOwner(options: {
       heartbeatAt: at,
       commonDir: repoCommonDir,
     }
-    let handle: number
+    if (existsSync(file)) return null
+    // Written beside it and linked into place: a lock that does not say who holds it, left by a
+    // process that ended between the two, would keep everyone out.
+    const draft = `${file}.claim-${process.pid}-${record.nonce}`
     try {
-      handle = openSync(file, 'wx', 0o600)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null
-      throw error
-    }
-    try {
+      const handle = openSync(draft, 'wx', 0o600)
       try {
         writeFullySync(handle, Buffer.from(JSON.stringify(record)))
         fsyncSync(handle)
       } finally {
         closeSync(handle)
       }
+      try {
+        linkSync(draft, file)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'EEXIST') return null
+        // A file system without hard links: the exclusive copy is the next best.
+        try {
+          copyFileSync(draft, file, constants.COPYFILE_EXCL)
+        } catch (failure) {
+          if ((failure as NodeJS.ErrnoException).code === 'EEXIST') return null
+          rmSync(file, { force: true })
+          throw failure
+        }
+      }
+      return record.nonce
     } catch (error) {
-      // An unwritten lock names no owner, so nobody could prove it stale.
-      unlinkSync(file)
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return null
       throw error
+    } finally {
+      rmSync(draft, { force: true })
     }
-    return record.nonce
   }
 
   /** Whether a lock file that names no owner (a crash or a full disk between

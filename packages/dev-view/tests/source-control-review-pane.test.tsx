@@ -175,6 +175,8 @@ function mount(runtime: DevRuntimeService) {
 const button = (root: ParentNode, label: string) =>
   root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
 
+const commitField = (root: ParentNode) =>
+  root.querySelector<HTMLInputElement>('[aria-label="Commit message"]')
 const focusedLabel = () => document.activeElement?.getAttribute('aria-label') ?? ''
 
 async function addNoteOnHunk(container: HTMLElement, text: string) {
@@ -358,6 +360,33 @@ describe('review notes in the Source Control pane', () => {
     expect(
       Object.keys(localStorage).some((key) => key.startsWith('adea.dev-review-notes.v1:'))
     ).toBe(false)
+  })
+
+  test('a note added in one window keeps the note another window added', async () => {
+    const { runtime } = fakeRuntime()
+    const first = mount(runtime)
+    const second = mount(runtime)
+    await addNoteOnHunk(first.container, 'Name the magic number')
+    await addNoteOnHunk(second.container, 'Log the result')
+    first.dispose()
+    second.dispose()
+    document.body.innerHTML = ''
+    const { container } = mount(runtime)
+    await until(() => (container.textContent ?? '').includes('Log the result'), 'the second note')
+    expect(container.textContent).toContain('Name the magic number')
+  })
+
+  test('a commit message not committed yet is there when the pane opens again', async () => {
+    const { runtime } = fakeRuntime()
+    const first = mount(runtime)
+    await until(() => first.container.querySelector('[data-sc-row]') !== null, 'the changed file')
+    const typed = commitField(first.container)!
+    typed.value = 'Run twice'
+    typed.dispatchEvent(new Event('input', { bubbles: true }))
+    first.dispose()
+    document.body.innerHTML = ''
+    const { container } = mount(runtime)
+    await until(() => commitField(container)?.value === 'Run twice', 'the commit message')
   })
 
   // Omarchy device run (Dec 18): Send review to an idle Pi TUI, then a retry, said nothing at

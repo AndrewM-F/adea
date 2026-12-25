@@ -28,12 +28,15 @@ function withStateDir(body: (stateDir: string) => void) {
 /** Runs a preload against a fake window and returns its store. */
 function runPreload(
   preload: string,
-  options: { origin?: string; top?: boolean; store?: Record<string, string> } = {}
+  options: { origin?: string; top?: boolean; store?: Record<string, string>; quota?: number } = {}
 ) {
   const store = new Map(Object.entries(options.store ?? {}))
   const localStorage = {
     getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, String(value)),
+    setItem: (key: string, value: string) => {
+      if (value.length > (options.quota ?? Infinity)) throw new Error('QuotaExceededError')
+      store.set(key, String(value))
+    },
   }
   const window: Record<string, unknown> = { localStorage }
   window.top = options.top === false ? {} : window
@@ -102,6 +105,54 @@ describe('renderer storage carry-over', () => {
       )
     }))
 
+  test('a value the new store has no room for does not hold back the others', () =>
+    withStateDir((stateDir) => {
+      saveRendererStorageSnapshot({
+        stateDir,
+        platform: 'darwin',
+        renderer: 'cef',
+        origin: ORIGIN,
+        entries: { huge: 'x'.repeat(200), rail: 'wide', sound: '1' },
+      })
+      const preload = rendererStorageCarryOverPreload({ stateDir, renderer: 'native' })!
+      // The next launch tries only the missing one again.
+      const first = runPreload(preload, { quota: 150 })
+      expect(first).toEqual({
+        rail: 'wide',
+        sound: '1',
+        [RENDERER_STORAGE_CARRIED_KEY]: '["huge"]',
+      })
+      expect(runPreload(preload, { store: first })).toEqual({
+        huge: 'x'.repeat(200),
+        rail: 'wide',
+        sound: '1',
+        [RENDERER_STORAGE_CARRIED_KEY]: '1',
+      })
+    }))
+
+  test("a signed-out account's keys never come back for the next account", () =>
+    withStateDir((stateDir) => {
+      const owner = 'adea:account-storage-owner:v1'
+      saveRendererStorageSnapshot({
+        stateDir,
+        platform: 'darwin',
+        renderer: 'cef',
+        origin: ORIGIN,
+        entries: { huge: 'x'.repeat(200), draft: "A's draft", rail: 'wide', [owner]: 'A' },
+      })
+      const preload = rendererStorageCarryOverPreload({ stateDir, renderer: 'native' })!
+      const first = runPreload(preload, { quota: 200 })
+      expect(first).toMatchObject({ draft: "A's draft", [owner]: 'A' })
+      const { draft: _signedOut, ...rest } = first
+      // The same account again: only the value that never fitted is tried.
+      expect(runPreload(preload, { store: { ...rest } })).not.toHaveProperty('draft')
+      const next = { ...rest, [owner]: 'B' }
+      expect(runPreload(preload, { store: next })).toEqual({
+        ...next,
+        [RENDERER_STORAGE_CARRIED_KEY]: '1',
+      })
+    }))
+
   test('the preload applies nothing in a child frame or on another origin', () =>
     withStateDir((stateDir) => {
       saveRendererStorageSnapshot({
@@ -138,6 +189,28 @@ describe('renderer storage carry-over', () => {
         null
       )
       expect(existsSync(path)).toBe(false)
+    }))
+
+  test('a snapshot whose first start ended before its page loaded is still there after a week', () =>
+    withStateDir((stateDir) => {
+      saveRendererStorageSnapshot({
+        stateDir,
+        platform: 'darwin',
+        renderer: 'cef',
+        origin: ORIGIN,
+        entries: { rail: 'wide' },
+      })
+      const day = 24 * 60 * 60 * 1000
+      // Killed here: the window never ran it.
+      expect(
+        rendererStorageCarryOverPreload({ stateDir, renderer: 'native', now: 0 })
+      ).not.toBeNull()
+      const later = rendererStorageCarryOverPreload({ stateDir, renderer: 'native', now: 8 * day })
+      expect(runPreload(later ?? '')).toMatchObject({ rail: 'wide' })
+      expect(rendererStorageCarryOverPreload({ stateDir, renderer: 'native', now: 9 * day })).toBe(
+        null
+      )
+      expect(existsSync(join(stateDir, RENDERER_STORAGE_SNAPSHOT_FILE))).toBe(false)
     }))
 
   test('a damaged snapshot opens the window without a preload', () =>

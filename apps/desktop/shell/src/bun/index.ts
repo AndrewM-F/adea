@@ -982,6 +982,7 @@ async function createLegacyMessagingSecrets() {
       ? await createPlatformKeychainPort({
           service: messagingService,
           accounts: [MESSAGING_TOKENS_ACCOUNT],
+          keyringProblem: bootCredentialStore.problem,
           onWriteFailure: (problem) =>
             shellLog(`desktop shell: the OS keyring refused a messaging token write (${problem})`),
         }).then((port) => {
@@ -997,6 +998,7 @@ function openUsageLimitKeys() {
   return createPlatformKeychainPort({
     service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
     accounts: USAGE_LIMIT_PROVIDERS,
+    keyringProblem: bootCredentialStore.problem,
     onWriteFailure: (problem) =>
       shellLog(`desktop shell: the OS keyring refused a usage key write (${problem})`),
   })
@@ -1011,12 +1013,14 @@ const openingExternalAgentSecrets =
     ? undefined
     : createExternalAgentSecrets(
         isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
-        shellLog
+        shellLog,
+        bootCredentialStore.problem
       )
 const authKeychain =
   agentOwner === 'roam'
     ? accountlessQualificationKeychain()
     : await createPlatformKeychainPort({
+        keyringProblem: bootCredentialStore.problem,
         onWriteFailure: (problem) =>
           shellLog(`desktop shell: the OS keyring refused a sign-in write (${problem})`),
       })

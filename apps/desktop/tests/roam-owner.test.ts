@@ -1,6 +1,7 @@
 // The desktop's Pi Roam owner with a stand-in for Roam's command line, its sign-in and the bridge.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
 import {
   existsSync,
   mkdirSync,
@@ -633,6 +634,42 @@ test('places that cannot be read are never replaced by new ones', async () => {
   await reach('failed')
   expect(owner.status().code).toBe('places_unreadable')
   expect(ops()).toEqual([])
+})
+
+for (const text of ['[]', 'null', '{"w":""}', '{"w":7}'])
+  test(`places that read ${text} are damaged too, not empty`, async () => {
+    const { owner, reach, instance, ops } = setup()
+    const file = join(instance, 'adea-places.json')
+    writeFileSync(file, text)
+    await owner.apply()
+    await reach('failed')
+    expect(owner.status().code).toBe('places_unreadable')
+    expect(ops()).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe(text)
+  })
+
+test('a place that could not be written down is written later, not made again', async () => {
+  const { owner, ops, reach, instance } = setup()
+  const real = fs.renameSync
+  let refused = 0
+  const rename = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (String(to).endsWith('adea-places.json') && refused < 1) {
+      refused += 1
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    }
+    real(from, to)
+  })
+  try {
+    await owner.apply()
+    await reach('ready')
+  } finally {
+    rename.mockRestore()
+  }
+  expect(refused).toBe(1)
+  expect(ops().filter((op) => op === 'roam.makePlace')).toHaveLength(1)
+  expect(JSON.parse(readFileSync(join(instance, 'adea-places.json'), 'utf8'))).toEqual({
+    w: placeOf('w'),
+  })
 })
 
 test('Settings asks through the window route, also while no chat runs in Roam', async () => {

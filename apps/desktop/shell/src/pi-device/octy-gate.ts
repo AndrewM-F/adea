@@ -118,7 +118,8 @@ export function createOctyGate(
       quietUntil = clock() + OCTY_ASK_AGAIN_AFTER_MS
       return
     }
-    const grant = input.store.grant({
+    const record = decision === 'denied' ? input.store.deny : input.store.grant
+    record({
       peerId,
       peerLabel: OCTY_PEER_LABEL,
       peerCode: prompt.code,
@@ -128,7 +129,6 @@ export function createOctyGate(
       direction: 'it-controls-this',
       via: 'account',
     })
-    if (decision === 'denied') input.store.revoke(grant.id)
   }
   return async (request) => {
     const assertion = parsePeerDevOctyAssertion(request.assertion)
@@ -169,12 +169,18 @@ export function createOctyGate(
           code,
           host: request.sender,
         }
+        let approved = false
         void input
           .ask(prompt)
-          .then((decision) => answer(prompt, decision))
-          // A prompt that failed is treated like one left unanswered.
+          .then((decision) => {
+            approved = decision === true
+            answer(prompt, decision)
+          })
+          // A prompt that failed is treated like one left unanswered. An approval that could not be
+          // saved is asked for again at once: the person said yes, and nothing else would say why
+          // Octy is still refused.
           .catch(() => {
-            quietUntil = clock() + OCTY_ASK_AGAIN_AFTER_MS
+            if (!approved) quietUntil = clock() + OCTY_ASK_AGAIN_AFTER_MS
           })
           .finally(() => {
             asking = false
@@ -213,7 +219,7 @@ export function setOctyAccess(
   const peerId = octyPeerId(workspaceId)
   const current = store.find(peerId, workspaceId)
   if (access === 'off') {
-    if (current && current.revokedAt === undefined) store.revoke(current.id)
+    store.revokePeer(peerId, workspaceId)
     return { access: 'off' }
   }
   if (current && current.revokedAt === undefined && current.access === access)

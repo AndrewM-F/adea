@@ -7,9 +7,11 @@
 // credentials.yaml. The file holds approvals, never secrets. An entry the person already has is
 // theirs and is left exactly as it is. Verified on omarchy: with the anthropic entry the create
 // warning is gone and the proxy passes Claude's sign-in on.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+
+import { writeFileDurably } from '../../../durable-file'
 
 /** Where `sbx` keeps its credential approvals on this computer. */
 export function sbxCredentialsFile(
@@ -65,6 +67,16 @@ function entry(service: SignInService, indent: string): string[] {
   ]
 }
 
+/**
+ * Replaces the person's own file whole, so a full disk or a crash never leaves it cut off. It
+ * stays where a link points, keeps its mode, and a file they made read-only is refused.
+ */
+function replace(file: string, text: string): void {
+  const target = realpathSync(file)
+  accessSync(target, constants.W_OK)
+  writeFileDurably(target, text, { mode: statSync(target).mode & 0o777 })
+}
+
 export type BindingResult = 'added' | 'present' | 'skipped'
 
 /** Adds the anthropic approval to `file` when it has none (`ensureBinding`). */
@@ -79,8 +91,7 @@ export function ensureAnthropicBinding(file: string): BindingResult {
 export function ensureBinding(file: string, service: SignInService): BindingResult {
   try {
     if (!existsSync(file)) {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-      writeFileSync(file, ['bindings:', ...entry(service, '  '), ''].join('\n'), { mode: 0o600 })
+      writeFileDurably(file, ['bindings:', ...entry(service, '  '), ''].join('\n'))
       return 'added'
     }
     const text = readFileSync(file, 'utf8')
@@ -93,7 +104,7 @@ export function ensureBinding(file: string, service: SignInService): BindingResu
       const empty = /^\{\s*\}$/.test(text.trim())
       if (!empty && lines.some((line) => /^[{[]/.test(line))) return 'skipped'
       const head = empty || text === '' ? '' : text.endsWith('\n') ? text : `${text}\n`
-      writeFileSync(file, `${head}bindings:\n${entry(service, '  ').join('\n')}\n`)
+      replace(file, `${head}bindings:\n${entry(service, '  ').join('\n')}\n`)
       return 'added'
     }
     // The block's entries: the indented lines after `bindings:` up to the next top-level key.
@@ -115,7 +126,7 @@ export function ensureBinding(file: string, service: SignInService): BindingResu
       return 'present'
     if (indent.includes('\t')) return 'skipped'
     lines.splice(at + 1, 0, ...entry(service, indent))
-    writeFileSync(file, lines.join('\n'))
+    replace(file, lines.join('\n'))
     return 'added'
   } catch {
     return 'skipped'

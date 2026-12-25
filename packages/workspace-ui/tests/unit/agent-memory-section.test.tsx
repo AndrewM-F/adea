@@ -147,6 +147,35 @@ test('lists, saves and forgets an Agent’s facts, once per draft', async () => 
   expect(entries.map((entry) => entry.text)).toEqual(['Prefers short answers'])
 })
 
+test('text typed while a fact is saved stays for the next one', async () => {
+  const saved = Promise.withResolvers<ReturnType<typeof view>>()
+  const texts: string[] = []
+  const host = mount({
+    ...service({ memory: [], proposals: [] }),
+    save: (_agentId: string, text: string) => {
+      texts.push(text)
+      return saved.promise
+    },
+  })
+  await until(() => button('Remember something') !== undefined, 'the section')
+  button('Remember something')!.click()
+  await until(() => host.querySelector('textarea') !== null, 'draft field')
+  const typeFact = (text: string) => {
+    host.querySelector('textarea')!.value = text
+    host.querySelector('textarea')!.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  typeFact('Prefers short answers')
+  await until(() => button('Remember')?.disabled === false, 'Remember enabled')
+  button('Remember')!.click()
+  await until(() => texts.length === 1, 'the save on its way')
+  typeFact('Works in Lisbon')
+  saved.resolve(
+    view([{ id: 'm1', agentId: 'agent-ada', text: texts[0]!, createdAt: '2026-12-14' }])
+  )
+  await until(() => host.textContent?.includes('Prefers short answers') ?? false, 'new fact')
+  expect(host.querySelector('textarea')?.value).toBe('Works in Lisbon')
+})
+
 test('shows where each fact came from, and when its source no longer opens', async () => {
   const today = new Date().toISOString()
   const host = mount(

@@ -55,6 +55,7 @@ import { identityOfPath } from '../worktrees/identity'
 import type { WorktreeService } from '../worktrees/service'
 import {
   deleteQuarantinedWorktree,
+  findQuarantinedEntry,
   quarantineWorktree,
   restoreWorktreeFromTrash,
 } from '../worktrees/trash'
@@ -303,6 +304,7 @@ export function createManagedCloneAuthority(input: {
     const staging = join(managedRoot, `.staging-${repoId}.git`)
     mkdirSync(staging, { mode: 0o700 })
     let cloned = staging
+    let bound: Project
     try {
       await networkGit(
         [...transportArgs(request.protocol), 'clone', '--bare', '--', request.remoteUrl, staging],
@@ -395,8 +397,7 @@ export function createManagedCloneAuthority(input: {
         registry.remove(repoId)
         throw error
       }
-      log('repo.managed_cloned', repoId, 'granted', { protocol: request.protocol })
-      return project
+      bound = project
     } catch (error) {
       const cause =
         typeof (error as { code?: unknown })?.code === 'string'
@@ -427,6 +428,39 @@ export function createManagedCloneAuthority(input: {
           'owner-only in the managed root for the trash sweep'
       )
     }
+    // Outside the cleanup above: the project uses this clone now, whatever happens to the log.
+    log('repo.managed_cloned', repoId, 'granted', { protocol: request.protocol })
+    return bound
+  }
+
+  /**
+   * An unbind moves the clone aside before the binding goes. When the app ends between the two,
+   * the project is still bound and its clone, with every branch only it has, is in the trash:
+   * put back what its record proves, so the project works and can be unbound again.
+   */
+  function restoreInterruptedUnbinds(): void {
+    for (const record of registry.load()) {
+      if (record.layout !== 'bare_managed' || record.lifecycle !== 'ready') continue
+      if (lstatSync(record.canonicalRoot, { throwIfNoEntry: false })) continue
+      const { device, inode } = record.rootIdentity
+      if (!device || !inode) continue
+      const entry = findQuarantinedEntry({
+        worktreeId: record.id,
+        worktreePath: record.canonicalRoot,
+        identity: { device, inode },
+      })
+      if (!entry) continue
+      const restored = restoreWorktreeFromTrash(
+        join(entry.trashRoot, entry.entryName),
+        record.canonicalRoot
+      )
+      log('repo.managed_clone_restored', record.id, restored ? 'recovered' : 'failed')
+    }
+  }
+  try {
+    restoreInterruptedUnbinds()
+  } catch {
+    // A registry that cannot be read is reported by the operation that needs it.
   }
 
   /**

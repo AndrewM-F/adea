@@ -51,6 +51,7 @@ import {
   remoteMachineHref,
 } from '../../lib/remote-dev-link'
 import type { RemoteDevTarget } from '../../lib/remote-dev-link'
+import { createRemoteDraft } from '../../lib/remote-draft'
 import { refreshWhileVisible } from '../../lib/remote-dev-watch'
 import { isPlainClick, useRemoteBack } from '../../lib/remote-back'
 import { RemoteSignedOutError, seenAgo } from '../../lib/remote-machines'
@@ -197,7 +198,9 @@ function SessionView(props: {
   onChanged: () => void
 }) {
   const [panel, setPanel] = createSignal<Panel>(props.session.terminal ? 'terminal' : 'chat')
-  const [draft, setDraft] = createSignal('')
+  const [draft, setDraft] = createRemoteDraft(
+    () => `follow-up:${props.target.workspaceId}:${props.machine.machineId}:${props.session.id}`
+  )
   const [stopping, setStopping] = createSignal(false)
   const online = () => props.machine.state === 'online' && !props.machine.unavailable
   const canControl = createMemo(() => online() && !props.gone && props.machine.access === 'full')

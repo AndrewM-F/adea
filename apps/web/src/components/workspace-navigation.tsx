@@ -49,6 +49,7 @@ import {
   useWorkspaceEventStream,
   WorkspacePrincipalQueryProvider,
 } from '@adea-ai/data/provider'
+import { createRetainedCommands } from '@adea-ai/workspace-ui/retained-command'
 import { useAgentTasksSource } from '@adea-ai/workspace-ui/agent-tasks-source'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
@@ -2030,6 +2031,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   onCleanup(() => stopFrameRelease?.())
   const [creatingWorkspace, setCreatingWorkspace] = createSignal(false)
   const createWorkspace = useCreateWorkspaceMutation(props.client)
+  const retainedCreate = createRetainedCommands(() => globalThis.crypto.randomUUID())
   const reorderWorkspaces = useReorderWorkspacesMutation(props.client)
   // Opens the workspace a restore created; retired whenever Settings closes.
   const restoredWorkspaceOpener = createRestoredWorkspaceOpener<WorkspaceSummary>({
@@ -2059,7 +2061,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       if (!activeWorkspace) return
       // Reconcile the store with the server-authoritative active workspace. The
       // summary lands asynchronously, so this is a fill-in, not a user switch:
-      // `switchWorkspace` resets per-workspace context (drafts, panels, the Dev
+      // `switchWorkspace` resets per-workspace context (the selection, panels, the Dev
       // selection) and would wipe a deep-linked Dev selection seeded and
       // recovered before the summary arrived. User-initiated switches (rail
       // menu, `?workspace=`) go through `switchToWorkspace`, which performs the
@@ -3143,13 +3145,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // and the new workspace becomes the active one.
   const createNamedWorkspace = async (name: string) => {
     const authority = selectionAuthority()
-    const result = await createWorkspace.mutateAsync({
-      // A fresh key per attempt: a retry after a failure is a new request,
-      // while a network replay of this one stays a single create.
-      idempotencyKey: globalThis.crypto.randomUUID(),
-      name,
-      scene: 'home',
-    })
+    // A failure may only have lost the answer: trying the same name again keeps
+    // its key, so it cannot make the workspace twice.
+    const result = await retainedCreate('workspace', name, (idempotencyKey) =>
+      createWorkspace.mutateAsync({ idempotencyKey, name, scene: 'home' })
+    )
     if (!isCurrentSelectionAuthority(authority)) return
     await switchToWorkspace(result.workspace)
   }

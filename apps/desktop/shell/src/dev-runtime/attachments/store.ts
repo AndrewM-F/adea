@@ -318,9 +318,11 @@ export function createChatAttachmentStore(input: {
     try {
       paths(create)
       const existingFile = lstatSync(file, { throwIfNoEntry: false })
+      // An empty file is one the app ended in the middle of making: SQLite makes it with the
+      // person's own default mode, which is narrowed just below.
       if (
         existingFile &&
-        ((existingFile.mode & 0o077) !== 0 ||
+        ((existingFile.size > 0 && (existingFile.mode & 0o077) !== 0) ||
           (process.getuid && existingFile.uid !== process.getuid()))
       )
         throw new AttachmentError('ownership_unproven')
@@ -330,7 +332,7 @@ export function createChatAttachmentStore(input: {
           constants.SQLITE_OPEN_CREATE |
           constants.SQLITE_OPEN_NOFOLLOW
       )
-      if (!existingFile) chmodSync(file, 0o600)
+      if (!existingFile?.size) chmodSync(file, 0o600)
       initializeDatabase(db, secret)
       result = action(db, secret)
     } catch (error) {
@@ -907,6 +909,9 @@ export function createChatAttachmentStore(input: {
         if (stats && (!stats.isFile() || stats.isSymbolicLink() || stats.nlink !== 1))
           throw new AttachmentError('symlink_rejected')
       }
+      // Never written to: the app ended as it made the file, so it holds no one's attachments.
+      if (lstatSync(path).size === 0 && !names.some((other) => other.startsWith(`${name}-`)))
+        continue
       let sibling: Database | undefined
       let closeFailed = false
       try {

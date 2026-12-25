@@ -61,7 +61,7 @@ import {
   worktreeAdminEntryName,
   proveExternalWorktree,
 } from './discovery'
-import { createRepoMutationOwner } from './mutation-owner'
+import { createRepoMutationOwner, processAlive } from './mutation-owner'
 import { createLeaseStore, type LeaseOwnerKind, type LeaseRecord, type LeaseView } from './leases'
 import {
   addRetiredNames,
@@ -85,6 +85,7 @@ import { createCleanupJournal, runJournaledStep, type CleanupJournal } from './j
 import { createTrashSweeper } from './trash'
 import { createPreparedWorktreePool, isPreparedPath, type PoolRepo } from './prepared-pool'
 import {
+  findQuarantinedEntry,
   quarantineWorktree,
   worktreeTrashRoot,
   removeQuarantinedWorktree,
@@ -283,6 +284,20 @@ export type WorktreeServiceOptions = {
     worktreeRoot: string
   }) => { workflow: BootstrapWorkflow; approval: BootstrapApproval } | undefined
 }
+
+/** A worktree `git worktree add` was started for and that has no record yet. */
+type CreatingWorktree = Readonly<{
+  id: string
+  scope: DevScope
+  projectId: string
+  repoId: string
+  name: string
+  branchRef: string
+  path: string
+  baseRef: string
+  baseSha: string
+  createdAt: string
+}>
 
 const FETCH_DEFAULT_TIMEOUT_MS = 60_000
 /** A large checkout, or one whose files come through LFS, takes minutes. */
@@ -690,6 +705,13 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     label: 'worktree record',
     memoizeParsed: true,
   })
+  /** Worktrees Git is making right now. One still here at a start is finished by it. */
+  const creatingStore = createDurableJsonStore<CreatingWorktree>({
+    file: join(storesDir, 'creating.json'),
+    schemaVersion: 1,
+    label: 'worktrees being made',
+    onNewer: 'replace',
+  })
   const retiredStore = createDurableJsonStore<RetiredNameRegistry & { repoCommonDirHash: string }>({
     file: join(storesDir, 'retired-names.json'),
     schemaVersion: 1,
@@ -757,7 +779,12 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     outcome: 'granted' | 'denied' | 'revoked' | 'failed' | 'recovered',
     detail?: Record<string, string>
   ): void {
-    audit?.append({ action, subjectId, outcome, ...(detail ? { detail } : {}) })
+    try {
+      audit?.append({ action, subjectId, outcome, ...(detail ? { detail } : {}) })
+    } catch (error) {
+      // What it reports is already done and saved: calling that a failure would have it done again.
+      console.error(`[dev-runtime] ${action} could not be written to the audit log`, error)
+    }
   }
 
   function loadRepos(): RepoRecord[] {
@@ -1188,6 +1215,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   /** Create a managed worktree from an updated base. Serialized per repo
    *  common dir across processes; deduplicated by idempotency key. */
   async function createWorktree(input: CreateWorktreeInput): Promise<CreateWorktreeResult> {
+    await interruptedCreates
     const repo = findRepo(input.scope, input.repoId)
     if (repo.kind !== 'git') {
       // A folder workspace is a registration, not a filesystem create.
@@ -1464,6 +1492,43 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     // 5. Create the worktree with argv only, then prove toplevel/gitdir/identity.
     //    A prepared checkout, when one is ready, is moved into place instead;
     //    any miss runs the plain `git worktree add` exactly as before.
+    const creating: CreatingWorktree = {
+      id: newRecordId(),
+      scope: { ...input.scope },
+      projectId: input.projectId,
+      repoId: repo.id,
+      name,
+      branchRef,
+      path: worktreePath,
+      baseRef: input.baseRef,
+      baseSha,
+      createdAt: nowIso(clock),
+    }
+    creatingStore.save([...creatingStore.load().records, creating])
+    try {
+      return await makeWorktree(input, repo, creating, baseDir, baseFetchFailed)
+    } finally {
+      doneCreating(creating.id)
+    }
+  }
+
+  function doneCreating(id: string): void {
+    try {
+      creatingStore.save(creatingStore.load().records.filter((entry) => entry.id !== id))
+    } catch {
+      // The next start finds the worktree recorded, or not there, and drops the entry.
+    }
+  }
+
+  async function makeWorktree(
+    input: CreateWorktreeInput,
+    repo: RepoRecord,
+    creating: CreatingWorktree,
+    baseDir: string,
+    baseFetchFailed: string | undefined
+  ): Promise<CreateWorktreeResult> {
+    const { name, branchRef, baseSha, path: worktreePath } = creating
+    const branchName = branchRef.slice('refs/heads/'.length)
     const claimed = preparedPool
       ? await preparedPool.claim({
           repo: poolRepo(repo),
@@ -1514,20 +1579,13 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     const created = directoryIdentity(canonicalWorktree)
     // An explicit workflow wins; otherwise the repository's own approved worktree setup, read
     // from this checkout (the base it was made from), never from the primary checkout.
-    let resolvedBootstrap: { workflow: BootstrapWorkflow; approval: BootstrapApproval } | undefined
-    if (!input.bootstrapWorkflow && options.resolveBootstrap) {
-      try {
-        resolvedBootstrap = options.resolveBootstrap({
+    const resolvedBootstrap = input.bootstrapWorkflow
+      ? undefined
+      : approvedSetup(repo, {
           scope: input.scope,
           projectId: input.projectId,
-          repo: { id: repo.id, canonicalRoot: repo.canonicalRoot, rootIdentity: repo.rootIdentity },
-          worktreeRoot: created.path,
+          canonicalRoot: created.path,
         })
-      } catch {
-        // An unreadable manifest or approval store runs nothing; the worktree is still made.
-        resolvedBootstrap = undefined
-      }
-    }
     const bootstrapWorkflow = input.bootstrapWorkflow ?? resolvedBootstrap?.workflow
     const bootstrapApproval = input.bootstrapWorkflow
       ? input.bootstrapApproval
@@ -1946,6 +2004,24 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     return { retiredRepoIds: [...retiredRepoIds], retiredWorktreeIds }
   }
 
+  /** The repository's own setup, when the person approved it and it is on. An unreadable manifest
+   *  or approval store runs nothing; the worktree is still made. */
+  function approvedSetup(
+    repo: RepoRecord,
+    record: Pick<WorktreeRecord, 'scope' | 'projectId' | 'canonicalRoot'>
+  ) {
+    try {
+      return options.resolveBootstrap?.({
+        scope: record.scope,
+        projectId: record.projectId,
+        repo: { id: repo.id, canonicalRoot: repo.canonicalRoot, rootIdentity: repo.rootIdentity },
+        worktreeRoot: record.canonicalRoot,
+      })
+    } catch {
+      return undefined
+    }
+  }
+
   /** Retry a failed bootstrap from the durable workflow binding. */
   async function retryBootstrap(input: {
     scope: DevScope
@@ -1956,8 +2032,15 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     if (!record.bootstrap.workflowId || !record.bootstrap.workflowDigest) {
       throw new WorktreeError('invalid_state', 'no bootstrap workflow is bound to this worktree')
     }
-    const workflow = pendingWorkflows.get(record.id)
-    const approval = pendingApprovals.get(record.id)
+    // Both are only in memory: after a restart they are the repository's own setup again, as it is
+    // approved now. Without an approval nothing runs.
+    let workflow = pendingWorkflows.get(record.id)
+    let approval = pendingApprovals.get(record.id)
+    if (!workflow || !approval) {
+      const approved = approvedSetup(findRepo(input.scope, record.repoId), record)
+      workflow = approved?.workflow
+      approval = approved?.approval
+    }
     if (!workflow || !approval) {
       throw new WorktreeError(
         'bootstrap_denied',
@@ -1979,6 +2062,8 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       lifecycle: 'ready',
       bootstrap: {
         ...record.bootstrap,
+        workflowId: workflow.id,
+        workflowDigest: workflowDigest(workflow),
         state: 'completed',
         outcomes,
         failedStepId: undefined,
@@ -2724,18 +2809,31 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       })
 
     // The only automatic rollback is the narrow crash window after a proven
-    // quarantine rename and before the worktree record update. Later steps
+    // quarantine rename and before the worktree record update. The journal may
+    // not have the move yet; its trash record does. Later steps
     // may have changed Git registration or deleted the trash entry, so those
     // cases remain recovery_required for an explicit operator decision.
     const quarantine = latest.get('quarantine')
     const laterStepExists = [...latest.keys()].some((step) => step !== 'quarantine')
     if (
-      quarantine?.state === 'completed' &&
+      (quarantine?.state === 'completed' || quarantine?.state === 'started') &&
       !laterStepExists &&
       record.lifecycle !== 'quarantined' &&
       record.lifecycle !== 'cleaned'
     ) {
-      const result = quarantine.result
+      const rootIdentity = {
+        device: record.rootIdentity.device ?? '',
+        inode: record.rootIdentity.inode ?? '',
+      }
+      const moved =
+        quarantine.state === 'started' && rootIdentity.device && rootIdentity.inode
+          ? findQuarantinedEntry({
+              worktreeId: record.id,
+              worktreePath: record.canonicalRoot,
+              identity: rootIdentity,
+            })
+          : undefined
+      const result = moved ? { ...moved, identity: rootIdentity } : quarantine.result
       const trashRoot = typeof result?.trashRoot === 'string' ? result.trashRoot : undefined
       const entryName = typeof result?.entryName === 'string' ? result.entryName : undefined
       const identity = result?.identity
@@ -2863,7 +2961,132 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
     clear: (scope: DevScope, projectId: string) => templates.clear(scope, projectId),
   }
 
+  /**
+   * A worktree still in setup when the service starts was left by a process that ended: nothing
+   * finishes that setup, and its session would wait for it forever. It fails like any other
+   * interrupted setup, with the checkout as it is. One another live process is making is left.
+   */
+  function failInterruptedSetups(): void {
+    const all = loadWorktrees()
+    const interrupted = all.filter((record) => {
+      if (record.lifecycle !== 'bootstrapping') return false
+      const repo = loadRepos().find((entry) => entry.id === record.repoId)
+      const owner = repo && mutationOwner.lockOwner(repo.canonicalRoot)
+      return !owner || owner.pid === process.pid || !processAlive(owner.pid)
+    })
+    if (interrupted.length === 0) return
+    saveWorktrees(
+      all.map((record) =>
+        interrupted.includes(record)
+          ? {
+              ...record,
+              lifecycle: 'failed',
+              bootstrap: { ...record.bootstrap, state: 'failed' },
+              failure: 'Setup was interrupted when Adea stopped.',
+              version: record.version + 1,
+              updatedAt: nowIso(clock),
+            }
+          : record
+      )
+    )
+  }
+  try {
+    failInterruptedSetups()
+  } catch {
+    // Records that cannot be read or saved now are reported by the operation that needs them.
+  }
+
+  /**
+   * Lists every worktree Git was still making when the app ended. Its missing files are written;
+   * a file that is there is never replaced or removed, because the person may have used the folder
+   * since. What cannot be finished is listed as failed, so it can be seen and removed.
+   */
+  async function finishInterruptedCreates(): Promise<void> {
+    for (const entry of creatingStore.load().records) {
+      const repo = loadRepos().find((candidate) => candidate.id === entry.repoId)
+      if (!repo) {
+        doneCreating(entry.id)
+        continue
+      }
+      await mutationOwner.withMutation(
+        { repoCommonDir: repo.canonicalRoot, operation: 'worktree-create' },
+        async () => {
+          // Another process may have been making it, and be done now.
+          if (!creatingStore.load().records.some((candidate) => candidate.id === entry.id)) return
+          await finishInterruptedCreate(entry, repo)
+          doneCreating(entry.id)
+        }
+      )
+    }
+  }
+
+  async function finishInterruptedCreate(entry: CreatingWorktree, repo: RepoRecord) {
+    if (!lstatSync(entry.path, { throwIfNoEntry: false })?.isDirectory()) return
+    const { path: canonicalRoot, identity: rootIdentity } = directoryIdentity(entry.path)
+    if (loadWorktrees().some((record) => record.canonicalRoot === canonicalRoot)) return
+    if (!(await proveWorktreeRegistration(canonicalRoot))) return
+    if ((await currentBranchRef(canonicalRoot)) !== entry.branchRef) return
+    const git = (args: string[]) => runGitChecked(args, { cwd: canonicalRoot })
+    let whole = false
+    try {
+      // Git writes the index last: without one, build it and add only the files that are missing.
+      const { stdout: index } = await git([
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'index',
+      ])
+      if (!existsSync(index.trim())) {
+        await git(['read-tree', 'HEAD'])
+        await runGit(['checkout-index', '--all', '--quiet'], { cwd: canonicalRoot })
+      }
+      whole = (await git(['status', '--porcelain'])).stdout.trim() === ''
+    } catch {
+      // Listed as failed below.
+    }
+    const setup = approvedSetup(repo, { ...entry, canonicalRoot })
+    const at = nowIso(clock)
+    putWorktree({
+      id: entry.id,
+      scope: entry.scope,
+      kind: 'managed',
+      projectId: entry.projectId,
+      repoId: entry.repoId,
+      name: entry.name,
+      branchRef: entry.branchRef,
+      canonicalRoot,
+      rootIdentity,
+      provenance: 'adea',
+      baseRef: entry.baseRef,
+      baseSha: entry.baseSha,
+      headRef: entry.branchRef,
+      headSha: await gitRevParse(canonicalRoot, 'HEAD').catch(() => entry.baseSha),
+      lifecycle: whole && !setup ? 'ready' : 'failed',
+      bootstrap: setup
+        ? {
+            state: 'failed',
+            workflowId: setup.workflow.id,
+            workflowDigest: workflowDigest(setup.workflow),
+          }
+        : { state: 'not_started' },
+      ...(whole && !setup ? {} : { failure: 'Setup was interrupted when Adea stopped.' }),
+      archived: false,
+      generation: 1,
+      version: 1,
+      createdAt: entry.createdAt,
+      updatedAt: at,
+    })
+    log('worktree.created', entry.id, 'recovered', { kind: 'managed' })
+  }
+  const interruptedCreates = Promise.resolve()
+    .then(finishInterruptedCreates)
+    .catch((error: unknown) => {
+      console.error('[dev-runtime] an interrupted worktree could not be finished', error)
+    })
+
   return Object.freeze({
+    /** Settles once worktrees the app ended in the middle of making are listed. */
+    interruptedCreates,
     registerRepo,
     refreshRepo,
     listRepos: (scope: DevScope) => loadRepos().filter((entry) => sameScope(entry.scope, scope)),

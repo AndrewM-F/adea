@@ -446,6 +446,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     file: join(input.dataDir, 'dev-runtime', 'harness', 'acp-connections.json'),
     schemaVersion: 1,
     label: 'ACP lane connections',
+    onNewer: 'empty',
   })
   const limit = 500
   /** Connections whose harness ended before the lane recorded them ready. */

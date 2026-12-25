@@ -40,6 +40,7 @@ import { createClientRequestId } from './request-id'
 import { createVoiceModeFence } from './voice-mode-fence'
 import { createVoiceDictation } from './voice-dictation'
 import { useViewActive } from './view-active'
+import { attachmentsOf, changeAttachments, keptSubmissionKeys } from './composer-keep'
 import { createComposerSubmissionIdentity } from './composer-submission-identity'
 import { openMentionStart, parseAgentMentions } from './workspace-text-match'
 import { createNoticeToast, notifyWarning } from '@adea-ai/app-ui/lib/notify'
@@ -63,10 +64,14 @@ const MESSAGE_ARTIFACT_LIMIT = 64
 export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean; sent?: boolean }>
 
 /**
- * Retry keys by conversation, beyond any one composer: a composer goes away with its thread, or when
- * another page opens, and sending the kept draft again must still be the same message.
+ * Retry keys by conversation, kept with its draft, beyond any one composer: a composer goes away
+ * with its thread, when another page opens or when the app closes, and sending the kept draft again
+ * must still be the same message.
  */
-const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
+const submissionIdentity = createComposerSubmissionIdentity(
+  createClientRequestId,
+  keptSubmissionKeys
+)
 
 /**
  * Why a message was not sent, in plain words. A message needs this browser's connection to the
@@ -143,12 +148,9 @@ export function MessageComposer(props: {
   desktopVoiceMode?: boolean
 }) {
   // What is attached in each conversation: one composer follows the open conversation, so what was
-  // picked for one is never shown, or sent, in another. Kept beside the draft text, so leaving the
-  // page and coming back finds both.
-  const attachmentIds = createMemo((): readonly string[] => [
-    ...(workspaceStore.getState().draftAttachments[props.channelId] ?? []),
-  ])
-  const changeAttachments = workspaceStore.getState().changeDraftAttachments
+  // picked for one is never shown, or sent, in another. Kept with the draft text (composer-keep.ts),
+  // so leaving the page, or closing the app, and coming back finds both.
+  const attachmentIds = createMemo(() => attachmentsOf(workspaceStore.getState(), props.channelId))
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   // One composer stays while the person moves between conversations, so a send in flight and a
   // failed one belong to the conversation they started in, not to the one shown.

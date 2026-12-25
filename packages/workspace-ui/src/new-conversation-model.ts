@@ -4,7 +4,7 @@ import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import type { ComposerSubmission } from './message-composer'
 
 /** The composer's channel id until the conversation exists; it also names the draft. */
-export const NEW_CONVERSATION_DRAFT = 'new-conversation'
+export { NEW_CONVERSATION_DRAFT } from '@adea-ai/state'
 
 /** The prompts offered under an empty New conversation; choosing one fills the composer. */
 export const NEW_CONVERSATION_SUGGESTIONS = [

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -277,6 +278,20 @@ describe('Design store', () => {
     expect(createDesignStore({ path }).mcpServers()).toEqual([])
     writeFileSync(path, '{')
     expect(createDesignStore({ path }).state()).toEqual({ canvases: [], connections: [] })
+  })
+
+  test('a save keeps the damaged file it replaces', () => {
+    const home = tempHome()
+    const path = join(home, 'state.json')
+    // One connection this build cannot decode; the canvases beside it are a person's.
+    const damaged = JSON.stringify({ ...state, connections: [{ name: 'x' }] })
+    writeFileSync(path, damaged)
+    const store = createDesignStore({ path })
+    store.save({ ...state, connections: [] })
+    store.save(state)
+    const kept = readdirSync(home).filter((name) => name.startsWith('state.json.corrupt-'))
+    expect(kept.map((name) => readFileSync(join(home, name), 'utf8'))).toEqual([damaged])
+    expect(createDesignStore({ path }).state()).toEqual(state)
   })
 
   test('refuses a state that does not decode', () => {

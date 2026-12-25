@@ -129,6 +129,30 @@ test('a prepared turn is read on its machine, so Adea records it as live; offlin
   expect(server.recorded).toHaveLength(1)
 })
 
+test('a start its machine never got can be started again; a lost answer still waits', async () => {
+  const sent: ApiLeadTurnStatus = { ...base, state: 'dispatch_pending' }
+  let receipt: unknown = null
+  const lead = {
+    collectPrepare: async () => null,
+    lookup: async () => ({ data: { receipt }, answer: answer('pi-durable.lead.lookup') }),
+  }
+  const turn = createRelayLeadTurn({
+    request: async <T>() => ({ leadTurn: sent }) as T,
+    workspaceId,
+    lead: lead as never,
+  })
+  expect((await turn.status(intentId, sent)).leadTurn).toEqual({ ...sent, state: 'prepared' })
+  // The next read asks again, and Adea's own record still says the start is not settled.
+  expect((await turn.status(intentId, { ...sent, state: 'prepared' })).leadTurn.state).toBe(
+    'prepared'
+  )
+  // A receipt Adea could not bind yet, or an answer without one, proves nothing.
+  for (const unproven of [{ state: 'dispatching' }, undefined]) {
+    receipt = unproven
+    expect((await turn.status(intentId, sent)).leadTurn).toEqual(sent)
+  }
+})
+
 test('child jobs are read and cancelled on the machine, then recorded with what was asked', async () => {
   const bodies: { path: string; body: Record<string, unknown> }[] = []
   const asked: unknown[] = []

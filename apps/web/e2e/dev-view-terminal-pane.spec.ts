@@ -710,7 +710,9 @@ test.describe('terminal pane (real xterm surface)', () => {
     const status = pane.locator('.dev-terminal-pane-status')
     await expect(status).toHaveAttribute('data-state', 'open', { timeout: 15_000 })
     await expect(status).toHaveAttribute('data-error', 'stale_generation')
-    await expect(pane.locator('.dev-terminal-sr')).toContainText('Queued input was dropped')
+    await expect(pane.locator('.dev-terminal-sr[aria-live]')).toContainText(
+      'Queued input was dropped'
+    )
     await expect(pane.locator('.xterm-rows')).toContainText('generation 2)')
 
     await pane.locator('.xterm').click()
@@ -738,7 +740,9 @@ test.describe('terminal pane (real xterm surface)', () => {
     const status = pane.locator('.dev-terminal-pane-status')
     await expect(status).toHaveAttribute('data-state', 'closed')
     await expect(status).toHaveAttribute('data-error', 'delivery_ambiguous')
-    await expect(pane.locator('.dev-terminal-sr')).toContainText('Input may have been sent')
+    await expect(pane.locator('.dev-terminal-sr[aria-live]')).toContainText(
+      'Input may have been sent'
+    )
     const state = await report(page)
     expect(state.inputsByGeneration['1']).toEqual(['x'])
     expect(state.sockets).toBe(1)

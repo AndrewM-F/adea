@@ -8,12 +8,14 @@
  *
  * Device-local operations stay on their authorized local APIs; a cloud caller
  * receives `device_required` instead of an inferred grant. Every
- * authorization and upstream failure is projected to a bounded typed failure.
+ * authorization and upstream failure is projected to a bounded typed failure, except a temporary
+ * database failure: the request boundary answers that 503, never as a missing target.
  *
  * No `server-only` marker: Bun-run unit tests import this module directly.
  */
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 import { Effect } from 'effect'
+import { temporaryDatabaseFailure } from './database-failure'
 import { runEffectPromise, settledStep } from './effect/promise-boundary'
 import {
   managementOperationSupport,
@@ -223,9 +225,14 @@ export function createManagementGatewayEffect(
             })
           ),
           Effect.catchDefect((error) =>
-            Effect.succeed(
-              Object.freeze({ failure: managementFailure(operation, error), ok: false as const })
-            )
+            temporaryDatabaseFailure(error)
+              ? Effect.die(error)
+              : Effect.succeed(
+                  Object.freeze({
+                    failure: managementFailure(operation, error),
+                    ok: false as const,
+                  })
+                )
           )
         )
       })
@@ -267,15 +274,17 @@ function checkAuthorityEffect(
     })
   ).pipe(
     Effect.map((allowed) => Object.freeze({ allowed })),
-    Effect.catchDefect(() =>
-      Effect.succeed(
-        Object.freeze({
-          failed: Object.freeze({
-            code: 'unavailable' as const,
-            message: 'Management authorization is unavailable',
-          }),
-        })
-      )
+    Effect.catchDefect((error) =>
+      temporaryDatabaseFailure(error)
+        ? Effect.die(error)
+        : Effect.succeed(
+            Object.freeze({
+              failed: Object.freeze({
+                code: 'unavailable' as const,
+                message: 'Management authorization is unavailable',
+              }),
+            })
+          )
     )
   )
 }

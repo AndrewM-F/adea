@@ -84,6 +84,10 @@ function setup() {
       throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
     },
     status: (dispatchId: string) => host.status(dispatchId),
+    lookup: async () => ({
+      data: { receipt: null },
+      answer: answerOf('pi-durable.lead.lookup', 200, { data: { receipt: null } }),
+    }),
     progress: () => host.progress(),
     cancel: (dispatchId: string) => host.cancel(dispatchId),
     answerQuestion: (request: unknown) => host.answerQuestion(request),
@@ -412,6 +416,20 @@ describe('a transient refusal', () => {
     expect(context.delivered).toEqual([])
     expect(await context.local.invoke('turns', 'queued', [second.intentId])).toBe(true)
   })
+})
+
+test('a start the host never got can be started again, and releases the held follow-up', async () => {
+  const context = setup()
+  const { first, second } = await heldBehindQuestion(context)
+  const { dispatchId: _dispatch, runtimeSessionId: _session, ...unsent } = first.status
+  // The app or the host stopped after the start was sent and before it arrived.
+  context.store.saveLeadTurnStatus(first.intentId, { ...unsent, state: 'dispatch_pending' })
+  await pollFollowUp(context, second.intentId)
+  expect(context.store.leadTurn(first.intentId)!.status).toMatchObject({
+    state: 'prepared',
+    availability: 'available',
+  })
+  expect(context.delivered).toEqual([second.intentId])
 })
 
 describe('recording the host answer for a turn prepared under another lead profile', () => {

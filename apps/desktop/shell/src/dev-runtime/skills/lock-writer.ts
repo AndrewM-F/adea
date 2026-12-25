@@ -14,7 +14,7 @@
 // A lock that exists and cannot be read as that schema stops the operation before anything is
 // written; it is never repaired or migrated here.
 import { constants } from 'node:fs'
-import { mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises'
+import { link, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 
@@ -44,7 +44,10 @@ type LockJson = { version: number; skills: Record<string, Record<string, unknown
 export type LockSnapshot = Readonly<{ path: string; kind: LockKind; raw: string | undefined }>
 
 const LOCK_BYTES_MAX = 4 * 1024 * 1024
-const MUTEX_WAIT_MS = 2000
+// Upstream's limits. A mutex older than the stale limit was left by a process that died holding it;
+// the wait is longer, so ADEA started right after such a death still gets it.
+const MUTEX_WAIT_MS = 10_000
+const MUTEX_STALE_MS = 5000
 
 function parseLock(raw: string, kind: LockKind, path: string): LockJson {
   let parsed: unknown
@@ -166,23 +169,46 @@ export function lockTextWith(
   return JSON.stringify({ ...lock, skills }, null, 2)
 }
 
+/** A fresh temporary file name beside `path`. */
+export const temporaryFor = (path: string) =>
+  `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+
 /** Writes a file through a temporary file in the same folder and a rename. */
-export async function writeFileAtomic(path: string, content: string): Promise<void> {
+export async function writeFileAtomic(
+  path: string,
+  content: string,
+  temporary = temporaryFor(path)
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   const handle = await open(temporary, 'wx', 0o644)
   try {
-    await handle.writeFile(content, 'utf8')
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  try {
+    try {
+      await handle.writeFile(content, 'utf8')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
     await rename(temporary, path)
   } catch (error) {
     await unlink(temporary).catch(() => {})
     throw error
   }
+}
+
+/**
+ * Takes a dead process's mutex away as upstream does: renamed first, so only one waiter removes
+ * it, and put back when it turns out to be a newer one.
+ */
+async function breakStaleMutex(mutex: string, staleMtimeMs: number): Promise<void> {
+  const claimed = `${mutex}.${process.pid}.${randomBytes(6).toString('hex')}.stale`
+  try {
+    await rename(mutex, claimed)
+  } catch {
+    return
+  }
+  const moved = await stat(claimed).catch(() => undefined)
+  if (moved && moved.mtimeMs !== staleMtimeMs) await link(claimed, mutex).catch(() => {})
+  await unlink(claimed).catch(() => {})
 }
 
 /** Holds upstream's project-lock mutex (`<lock>.lock`, created exclusively) around `run`. */
@@ -196,6 +222,9 @@ export async function withLockMutex<T>(lockPath: string, run: () => Promise<T>):
       break
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const held = await stat(mutex).catch(() => undefined)
+      if (held && Date.now() - held.mtimeMs > MUTEX_STALE_MS)
+        await breakStaleMutex(mutex, held.mtimeMs)
       if (Date.now() >= deadline)
         throw new SkillError('conflict', `${lockPath} is in use by another skills command`)
       await new Promise((settle) => setTimeout(settle, 20))

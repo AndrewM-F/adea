@@ -60,6 +60,28 @@ function lossyClient() {
   }
 }
 
+type Command = Readonly<{ idempotencyKey: string }>
+function tasksSource(client: never) {
+  let source!: ReturnType<typeof useAgentTasksSource>
+  const Source = () => {
+    source = useAgentTasksSource(
+      client,
+      () => 'ws-lost',
+      () => false
+    )
+    return null
+  }
+  dispose = render(
+    () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <Source />
+      </QueryClientProvider>
+    ),
+    document.body
+  )
+  return source
+}
+
 test('Message Octy from a map area keeps its key after a lost answer, and a new message gets its own', async () => {
   const machine = {
     runtimeNodeId: 'node-1',
@@ -122,23 +144,7 @@ test('Message Octy from a map area keeps its key after a lost answer, and a new 
 
 test('a task reply keeps its key after a lost answer, and a new reply gets its own', async () => {
   const { bodies, client } = lossyClient()
-  let source!: ReturnType<typeof useAgentTasksSource>
-  const Source = () => {
-    source = useAgentTasksSource(
-      client,
-      () => 'ws-lost',
-      () => false
-    )
-    return null
-  }
-  dispose = render(
-    () => (
-      <QueryClientProvider client={new QueryClient()}>
-        <Source />
-      </QueryClientProvider>
-    ),
-    document.body
-  )
+  const source = tasksSource(client)
   const task = { id: 't-1', conversation: { channelId: 'c-task' } } as unknown as TaskSummary
   await expect(source.reply!(task, 'Go ahead')).rejects.toThrow('The connection closed')
   await source.reply!(task, 'Go ahead')
@@ -146,4 +152,35 @@ test('a task reply keeps its key after a lost answer, and a new reply gets its o
   expect(bodies).toHaveLength(3)
   expect(bodies[1]!.idempotencyKey).toBe(bodies[0]!.idempotencyKey)
   expect(bodies[2]!.idempotencyKey).not.toBe(bodies[0]!.idempotencyKey)
+})
+
+test('an agent task tried again after its answer was lost is made and queued once', async () => {
+  const made = new Map<string, TaskSummary>()
+  const queued: string[] = []
+  let lose: 'create' | 'queue' | undefined = 'create'
+  const client = {
+    createTask: async (_workspaceId: string, _task: unknown, sent: Command) => {
+      const task =
+        made.get(sent.idempotencyKey) ??
+        ({ id: `t-${made.size}`, lifecycleState: 'created', version: 1 } as never)
+      made.set(sent.idempotencyKey, task)
+      if (lose === 'create') throw new Error('The connection closed')
+      return { task }
+    },
+    queueTask: async (_workspaceId: string, _taskId: string, sent: Command) => {
+      queued.push(sent.idempotencyKey)
+      if (lose === 'queue') throw new Error('The connection closed')
+      return { task: { id: _taskId, version: 2 } }
+    },
+  } as never
+  const source = tasksSource(client)
+  const task = { title: 'Plan the trip' } as never
+  await expect(source.create!(task)).rejects.toThrow('The connection closed')
+  lose = 'queue'
+  await expect(source.create!(task)).rejects.toThrow('The connection closed')
+  lose = undefined
+  await source.create!(task)
+  expect(made.size).toBe(1)
+  expect(new Set(queued).size).toBe(1)
+  expect(queued[0]).not.toBe([...made.keys()][0]!)
 })

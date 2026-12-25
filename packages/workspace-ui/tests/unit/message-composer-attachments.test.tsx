@@ -17,6 +17,7 @@ afterEach(() => {
   document.body.innerHTML = ''
   // What is typed or attached belongs to one workspace: a switch clears it.
   workspaceStore.getState().switchWorkspace(null)
+  workspaceStore.setState({ drafts: {} })
   flush()
 })
 afterAll(async () => {
@@ -322,4 +323,14 @@ test('a message takes up to 64 Artifacts, and picking another says so', async ()
   attach('file-64.md')
   expect(chips()).toHaveLength(64)
   expect(chipNames()).toContain('file-64.md')
+})
+
+test('what was attached is still there after the app starts again', () => {
+  const view = mountFollowing(async () => undefined)
+  attach('launch-brief.md')
+  view.leave()
+  // Only the saved record comes back.
+  workspaceStore.setState({ draftAttachments: {} })
+  view.comeBack()
+  expect(chipNames()).toEqual(['launch-brief.md'])
 })

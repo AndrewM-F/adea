@@ -259,6 +259,8 @@ export async function runChannelBinding(
   }
   store.pruneChannelDeliveries(id, now() - RECEIPT_RETENTION_MS)
   let caughtUp = false
+  // Where the messages a connection may have missed start; kept until they were read back.
+  let missedFrom: string | null = null
   while (!signal.aborted) {
     const latest = binding(id)
     if (!latest?.read || !options.eligible(latest.agentId)) break
@@ -289,16 +291,37 @@ export async function runChannelBinding(
       next?.()
     }
     let listening: Promise<void> | undefined
+    let unread: unknown
+    const readBack = async (conversationId: string, after: string) => {
+      for (const event of await api.history(conversationId, after, work)) admit(event)
+    }
     try {
       if (!caughtUp && latest.conversationId && latest.cursor) {
         // Power loss or a dropped connection: read what arrived meanwhile, then dedupe it.
-        for (const event of await api.history(latest.conversationId, latest.cursor, work))
-          admit(event)
+        missedFrom ??= latest.cursor
+        await readBack(latest.conversationId, missedFrom)
       }
       caughtUp = true
-      listening = api.listen((event) => {
-        if (admit(event)) nudge()
-      }, work)
+      listening = api.listen(
+        (event) => {
+          if (admit(event)) nudge()
+        },
+        work,
+        () => {
+          // Sent after the read above but before this connection was up: nothing else brings it.
+          if (!latest.conversationId || missedFrom === null) return
+          readBack(latest.conversationId, missedFrom).then(
+            () => {
+              missedFrom = null
+              nudge()
+            },
+            (error: unknown) => {
+              unread = error
+              session.abort()
+            }
+          )
+        }
+      )
       const ended = listening.then(
         () => session.abort(),
         () => session.abort()
@@ -327,12 +350,13 @@ export async function runChannelBinding(
       caughtUp = false
       // The worker stops when the connection ends; the connection's own outcome is what counts.
       const error =
-        thrown instanceof Error && thrown.name === 'AbortError' && listening
+        unread ??
+        (thrown instanceof Error && thrown.name === 'AbortError' && listening
           ? await listening.then(
               () => undefined,
               (failure: unknown) => failure
             )
-          : thrown
+          : thrown)
       if (
         error === undefined ||
         (error instanceof Error && error.name === 'AbortError' && !timedOut)

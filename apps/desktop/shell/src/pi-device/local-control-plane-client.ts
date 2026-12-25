@@ -14,6 +14,7 @@ import {
   canonicalJson,
   isRecord,
   opaqueId,
+  parseJson,
   type PiDeviceLocalHost,
 } from './local-credentials'
 
@@ -85,19 +86,18 @@ export function createLocalControlPlaneClient(options: {
     const body = envelope(host, route, fields)
     const text = JSON.stringify(body)
     if (text.length > MAX_BODY_BYTES) throw options.refusal('request_too_large')
-    const { token } = signPiDeviceAssertion({
-      audience: CONTROL_PLANE_AUDIENCE,
-      keyId: PI_DEVICE_LOCAL_KEY_ID,
-      issuer: piHostAssertionIssuer(host.pairing),
-      controlPlaneWorkspaceId: host.pairing.controlPlaneWorkspaceId,
-      signingKey: host.identity.localServiceKey,
-      scopes: [route.scope],
-      now: now(),
-      lifetimeMs: CREDENTIAL_LIFETIME_MS,
-    })
-    let response: Response
-    try {
-      response = await doFetch(new URL(route.path, host.hostOrigin), {
+    const send = async () => {
+      const { token } = signPiDeviceAssertion({
+        audience: CONTROL_PLANE_AUDIENCE,
+        keyId: PI_DEVICE_LOCAL_KEY_ID,
+        issuer: piHostAssertionIssuer(host.pairing),
+        controlPlaneWorkspaceId: host.pairing.controlPlaneWorkspaceId,
+        signingKey: host.identity.localServiceKey,
+        scopes: [route.scope],
+        now: now(),
+        lifetimeMs: CREDENTIAL_LIFETIME_MS,
+      })
+      const response = await doFetch(new URL(route.path, host.hostOrigin), {
         method: 'POST',
         headers: {
           authorization: `Bearer ${token}`,
@@ -108,12 +108,23 @@ export function createLocalControlPlaneClient(options: {
         redirect: 'manual',
         signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
       })
+      return { response, text: await response.text() }
+    }
+    let answered: Awaited<ReturnType<typeof send>>
+    try {
+      answered = await send().catch((error: unknown) => {
+        // The connection dropped: the host may have done it. The same command, by its key, answers
+        // what became of it, where a person's second click would do it twice.
+        if (route.kind !== 'command' || (error as Error)?.name === 'TimeoutError') throw error
+        return send()
+      })
     } catch {
       host.recheck()
       throw options.refusal('pi_device_unavailable')
     }
+    const { response } = answered
     if (response.status >= 500) host.recheck()
-    const answer: unknown = await response.json().catch(() => null)
+    const answer = parseJson(answered.text)
     if (!isRecord(answer) || answer.requestId !== body.requestId) return { status: response.status }
     if (response.ok) return { status: response.status, data: answer.data }
     const code = isRecord(answer.error) ? answer.error.code : undefined

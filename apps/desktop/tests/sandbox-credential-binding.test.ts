@@ -1,7 +1,18 @@
 // sbx's anthropic approval, added by ADEA so `/login` works inside a sandbox (Dec 11 feedback:
 // HTTP 401 from the sandbox proxy, "no authorizing binding"). A person's own entry is kept.
 import { afterAll, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -125,3 +136,36 @@ test("Codex gets the openai approval beside Claude Code's; only agent kits ask f
   writeFileSync(own, 'bindings:\n  openai-compatible:\n    apiKey:\n      domains: [x.example]\n')
   expect(ensureBinding(own, 'openai')).toBe('added')
 })
+
+test.skipIf(process.platform === 'win32')(
+  'a full disk leaves the approvals a person has, and a linked file stays linked',
+  () => {
+    const home = join(dir, 'full')
+    mkdirSync(home)
+    const real = join(home, 'dotfiles.yaml')
+    const link = join(home, 'credentials.yaml')
+    const mine = `bindings:\n${Array.from({ length: 200 }, (_, i) => `  service-${i}:\n    apiKey: {}\n`).join('')}`
+    writeFileSync(real, mine)
+    chmodSync(real, 0o640)
+    symlinkSync(real, link)
+    const module = new URL(
+      '../shell/src/dev-runtime/execution/sandbox/credential-binding.ts',
+      import.meta.url
+    ).pathname
+    const script = `import { ensureAnthropicBinding } from ${JSON.stringify(module)}
+      console.log(ensureAnthropicBinding(${JSON.stringify(link)}))`
+    // The disk takes the first blocks of a write and refuses the rest.
+    const child = Bun.spawnSync({
+      cmd: ['sh', '-c', `trap '' XFSZ; ulimit -f 4; exec "$0" -e "$1"`, process.execPath, script],
+      stderr: 'inherit',
+    })
+    expect(child.stdout.toString().trim()).toBe('skipped')
+    expect(readFileSync(real, 'utf8')).toBe(mine)
+    expect(readdirSync(home).toSorted()).toEqual(['credentials.yaml', 'dotfiles.yaml'])
+
+    expect(ensureAnthropicBinding(link)).toBe('added')
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(readFileSync(real, 'utf8')).toContain('service-199:')
+    expect(statSync(real).mode & 0o777).toBe(0o640)
+  }
+)

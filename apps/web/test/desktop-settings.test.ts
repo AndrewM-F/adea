@@ -389,6 +389,13 @@ describe('desktop workspace preferences boundary', () => {
     expect(service.value()).toEqual(saved)
   })
 
+  test('writes back the settings a newer version saved', async () => {
+    const service = shell({ notifyErrors: true, laterSetting: { kept: true } })
+    const provider = createDesktopSettingsProvider(service.request)
+    expect(await provider.update!({ notifyErrors: false })).not.toHaveProperty('laterSetting')
+    expect(service.value()).toMatchObject({ notifyErrors: false, laterSetting: { kept: true } })
+  })
+
   test('rebases a settings patch after another write wins the revision', async () => {
     const service = shell()
     let conflict = true

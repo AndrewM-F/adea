@@ -211,9 +211,9 @@ function rendererStorageDelta(
  * so the first system-webview build can carry the device preferences over
  * (apps/desktop/shell/src/renderer-storage-carryover.ts). Sends now, every few minutes, and when
  * the window is hidden, but only when the store changed; stops as soon as the shell says it does
- * not want snapshots, or fails. The first send is the whole store. A shell that answers with a
- * `revision` and `delta: 1` then gets only the changed keys, and the whole store again when it
- * asks to `resync`; any other shell keeps getting the whole store.
+ * not want snapshots, or when it cannot take the first one. The first send is the whole store. A
+ * shell that answers with a `revision` and `delta: 1` then gets only the changed keys, and the
+ * whole store again when it asks to `resync`; any other shell keeps getting the whole store.
  */
 export function startRendererStorageCarryOver(target: Window = window): void {
   /** What the shell holds, as it last acknowledged, and the revision deltas build on. */
@@ -278,7 +278,8 @@ export function startRendererStorageCarryOver(target: Window = window): void {
       .then((answer) => {
         if (!answer?.wanted) stop()
       })
-      .catch(stop)
+      // A full disk passes: what changed since is sent again next time.
+      .catch(() => {})
   }
   void Promise.resolve()
     .then(send)

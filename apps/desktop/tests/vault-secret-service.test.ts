@@ -11,6 +11,11 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createSecretToolStore, openCliSecretStore } from '../shell/src/cli/secret-store'
+import { createPlatformKeychainPort } from '../shell/src/desktop-auth-store'
+import { createSecretServiceVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { loadPiDeviceSeed } from '../shell/src/pi-device/identity'
+
 const haveKeyring =
   process.platform === 'linux' &&
   Bun.which('dbus-run-session') !== null &&
@@ -83,6 +88,112 @@ function inSession(script: string, home: string, unlocked: boolean, bus: boolean
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
+// What gnome-keyring does (seen on a real one, below): a read of a locked keyring whose prompt is
+// closed answers "absent", and a write asks again.
+describe('a locked keyring', () => {
+  const VAULT = 'com.adea.desktop.dev-runtime'
+  const vaultSlot = [VAULT, 'master-key-v1'] as const
+  function keyring() {
+    const items = new Map<string, string>()
+    const state = { locked: false, acceptsPrompt: true, items }
+    const unlock = () => {
+      if (state.locked && !state.acceptsPrompt)
+        throw new Error('Cannot create an item in a locked collection')
+      state.locked = false
+    }
+    return Object.assign(state, {
+      secrets: {
+        get: async ({ service, name }: { service: string; name: string }) =>
+          state.locked ? null : (items.get(`${service}/${name}`) ?? null),
+        set: async (item: { service: string; name: string; value: string }) => {
+          unlock()
+          items.set(`${item.service}/${item.name}`, item.value)
+        },
+        delete: async ({ service, name }: { service: string; name: string }) =>
+          items.delete(`${service}/${name}`),
+      },
+    })
+  }
+
+  test('closing the first prompt and accepting the second never replaces the vault key', async () => {
+    const ring = keyring()
+    const { secrets } = ring
+    const key = (await createSecretServiceVaultKeyStore({ secrets })).get(...vaultSlot)!
+    expect([...ring.items.keys()]).toEqual([vaultSlot.join('/')])
+    ring.locked = true
+    ring.acceptsPrompt = false
+    await expect(createSecretServiceVaultKeyStore({ secrets })).rejects.toMatchObject({
+      problem: 'keyring_locked',
+    })
+    ring.acceptsPrompt = true
+    const again = await createSecretServiceVaultKeyStore({ secrets })
+    expect(again.get(...vaultSlot)).toEqual(key)
+    // Nothing but the key is left in the keyring.
+    expect([...ring.items.keys()]).toEqual([vaultSlot.join('/')])
+  })
+
+  test.skipIf(process.platform === 'darwin')(
+    'a start that found it locked takes nothing it holds for missing',
+    async () => {
+      const port = await createPlatformKeychainPort({
+        service: 'com.adea.test.locked',
+        keyringProblem: 'keyring_locked',
+      })
+      expect(port.problem).toBe('keyring_locked')
+      expect(() => port.get('user-session')).toThrow()
+      expect(() => port.set('user-session', 'x')).toThrow()
+    }
+  )
+
+  test('the CLI reads a secret a search still lists as locked, not as absent', () => {
+    const listing = '[/1]\nlabel = Adea\nschema = org.freedesktop.Secret.Generic\n'
+    const store = createSecretToolStore((args) =>
+      args[0] === 'search'
+        ? {
+            status: 0,
+            stdout: listing,
+            stderr: 'secret-tool: Cannot get secret of a locked object',
+          }
+        : { status: args[0] === 'lookup' ? 1 : 0, stdout: '', stderr: '' }
+    )
+    expect(() => store.get('svc', 'acct')).toThrow(/keyring is locked/)
+    expect(() => loadPiDeviceSeed(store)).toThrow(/keyring is locked/)
+  })
+
+  test('two commands that both find no seed keep the first one', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'adea-first-seed-'))
+    try {
+      let stored = ''
+      let other: Buffer | undefined
+      const open = (beforeAnswer: () => void) =>
+        openCliSecretStore({
+          kind: 'keychain',
+          dataDir: directory,
+          platform: 'linux',
+          secretTool: (args, input) => {
+            const seed = args.includes('node-seed-v1')
+            if (args[0] === 'store') stored = input!
+            if (args[0] !== 'lookup') return { status: 0, stdout: '', stderr: '' }
+            if (!seed) return { status: 1, stdout: '', stderr: '' }
+            const answer = stored
+            beforeAnswer()
+            return { status: answer ? 0 : 1, stdout: answer, stderr: '' }
+          },
+        })
+      const seed = loadPiDeviceSeed(
+        open(() => {
+          other ??= loadPiDeviceSeed(open(() => undefined))
+        })
+      )
+      expect(seed).toEqual(other!)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+const haveSecretTool = Bun.which('secret-tool') !== null && Bun.which('gdbus') !== null
+
 describe.skipIf(!haveKeyring)('the Linux vault key in a real Secret Service', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'adea-keyring-'))
   Bun.spawnSync(['mkdir', '-p', join(scratch, 'run')])
@@ -115,6 +226,30 @@ describe.skipIf(!haveKeyring)('the Linux vault key in a real Secret Service', ()
       { degraded: false, pinned: 'ok' },
       { degraded: false, pinned: 'PI_DEVICE_RELAY_PRIMARY_CHANGED' },
     ])
+  })
+
+  test.skipIf(!haveSecretTool)('a locked keyring is refused by the app and the CLI alike', () => {
+    const cliFile = join(scratch, 'cli-probe.ts')
+    writeFileSync(
+      cliFile,
+      `import { openCliSecretStore } from ${JSON.stringify(join(import.meta.dir, '../shell/src/cli/secret-store.ts'))}
+      try {
+        const value = openCliSecretStore({ kind: 'keychain', dataDir: process.env.HOME }).get('com.adea.desktop.pi-device', 'node-seed-v1')
+        console.log(JSON.stringify({ found: value !== undefined }))
+      } catch (error) { console.log(JSON.stringify({ refused: error.message })) }`
+    )
+    const cli = `${process.execPath} ${cliFile}`
+    const lock =
+      'gdbus call --session -d org.freedesktop.secrets -o /org/freedesktop/secrets -m org.freedesktop.Secret.Service.Lock "[\\"/org/freedesktop/secrets/collection/login\\"]" >/dev/null'
+    const [first, found, app, refused] = inSession(
+      `${script}; ${cli}; ${lock}; ${script}; ${cli}`,
+      scratch,
+      true
+    )
+    expect(first).toMatchObject({ degraded: false })
+    expect(found).toEqual({ found: true })
+    expect(app).toMatchObject({ degraded: true, problem: 'keyring_locked', digest: null })
+    expect(refused!.refused).toMatch(/keyring is locked/)
   })
 
   test('with no keyring to answer, the boot degrades and fails closed, writing nothing', () => {

@@ -41,6 +41,8 @@ export type RemoteWorkspaceStatus = Readonly<{
 export type RemoteApprovals = Readonly<{
   approvals: readonly RemoteApproval[]
   workspaces: readonly RemoteWorkspaceStatus[]
+  /** A machine could not be read, so a request may wait that is not listed here. */
+  unread: boolean
 }>
 
 type ApiLeadTurnStatus = Awaited<
@@ -130,6 +132,8 @@ type WorkspaceTurns = Readonly<{
   turns: readonly TurnEvents[]
   /** Why a list of what runs could not be read: something may wait that is not in `turns`. */
   failure?: unknown
+  /** A turn could not be read from its machine just now. */
+  unread?: boolean
 }>
 
 /** A workspace's live turns with their events, read from its machine. */
@@ -138,6 +142,7 @@ export async function workspaceTurns(
   client = remoteClient()
 ): Promise<WorkspaceTurns> {
   let failure: unknown
+  let unread = false
   const channels = (await client.listChannels(workspace.id)).filter(
     (channel) => channel.lifecycleState === 'active'
   )
@@ -170,11 +175,12 @@ export async function workspaceTurns(
             dispatchId: turn.dispatchId,
             messageId: turn.messageId,
           })
-          // A turn whose machine cannot be read right now shows nothing rather than failing the page.
+          // A turn whose machine cannot be read right now marks the read rather than failing the page.
           // One that answered with something this page cannot read is toasted: it may wait on them.
           const events = source
             ? await readTurnEvents(source).catch((error: unknown) => {
                 reportUnreadableLeadTurn(error, turn.dispatchId)
+                unread = true
                 return []
               })
             : []
@@ -185,9 +191,9 @@ export async function workspaceTurns(
   )
   const turns = perChannel.flat()
   if (!turns.some((turn) => pendingLeadApprovals(turn.events).some(approvalMachineId)))
-    return { turns, failure }
+    return { turns, failure, unread }
   const machineNames = await readMachineNames(client, workspace.id)
-  return { turns: turns.map((turn) => ({ ...turn, machineNames })), failure }
+  return { turns: turns.map((turn) => ({ ...turn, machineNames })), failure, unread }
 }
 
 /** Approvals are only ever shown as they are now, so without the server there are none to show. */
@@ -203,10 +209,12 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
     if (offlineNow()) throw new RemoteOfflineError('Offline')
     const read = await Promise.all(
       workspaces.map(async (workspace) => {
-        const access = await connectRemoteWorkspace(workspace).catch(
-          (): RemoteWorkspaceAccess => 'no_machine'
-        )
-        const { turns, failure }: WorkspaceTurns =
+        let unread = false
+        const access = await connectRemoteWorkspace(workspace).catch((): RemoteWorkspaceAccess => {
+          unread = true
+          return 'no_machine'
+        })
+        const { turns, failure, ...found }: WorkspaceTurns =
           access === 'connected'
             ? await workspaceTurns(workspace).catch((error: unknown) => ({
                 turns: [],
@@ -219,7 +227,7 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
           isPersonal: workspace.isPersonal === true,
           access,
         }
-        return { status, turns, failure }
+        return { status, turns, failure, unread: unread || found.unread === true }
       })
     )
     // The lists above may have come from what is kept here; an approval must not.
@@ -232,6 +240,7 @@ export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
     return {
       approvals,
       workspaces: sortWorkspaceStatuses(read.map((entry) => entry.status)),
+      unread: read.some((entry) => entry.unread),
     }
   } catch (error) {
     if (refused(error, 401)) throw new RemoteSignedOutError('Signed out')

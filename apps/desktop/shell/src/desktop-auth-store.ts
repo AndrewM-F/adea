@@ -384,6 +384,11 @@ export async function createPlatformKeychainPort(options?: {
   keychain?: string
   accounts?: readonly string[]
   onWriteFailure?: (problem: KeyringProblem) => void
+  /**
+   * What the vault's start found (Linux and Windows). A locked keyring answers "absent" for what it
+   * holds, so nothing is read from it: an entry taken for missing would be written over later.
+   */
+  keyringProblem?: KeyringProblem | null
 }): Promise<DesktopAuthKeychainPort & Readonly<{ problem: KeyringProblem | null }>> {
   if (process.platform === 'darwin') {
     return Object.assign(
@@ -395,6 +400,7 @@ export async function createPlatformKeychainPort(options?: {
     )
   }
   if (options?.keychain !== undefined) return unavailableSecretsPort('keyring_unknown')
+  if (options?.keyringProblem === 'keyring_locked') return unavailableSecretsPort('keyring_locked')
   const runtime = (globalThis as typeof globalThis & { Bun?: { secrets?: BunSecretsApi } }).Bun
   return createSecretsKeychainPort({
     secrets: runtime?.secrets,

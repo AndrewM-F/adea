@@ -57,6 +57,19 @@ function roam(said: Record<string, RoamExcerpt[]>, last = 9) {
   return { access, state, said }
 }
 
+/** A seal of the real shape that only carries its text. */
+const seal = (value: string, field = 'body') =>
+  ({
+    workspaceId: WORKSPACE,
+    messageId: 'm',
+    field,
+    ckv: 1,
+    nonce: 'A'.repeat(16),
+    ciphertext: Buffer.from(value).toString('base64url'),
+  }) as never
+const unsealed = (sealed: unknown) =>
+  Buffer.from((sealed as { ciphertext: string }).ciphertext, 'base64url').toString()
+
 function home(access?: RoamHistoryAccess) {
   const store = openLocalAgentStore(join(folder(), 'store.sqlite'))
   stores.push(store)
@@ -64,16 +77,15 @@ function home(access?: RoamHistoryAccess) {
     scope: { workspaceId: WORKSPACE, accountId: 'account', runtimeNodeId: 'node' },
     assertCurrent() {},
   })) as unknown as ProjectConversationAuthorization
-  const seal = (value: string) => ({ field: 'body', value }) as never
   const backup = createHomeBackup({
     store,
     authorize,
     roamHistory: () => access,
     userId: () => 'person',
     leadAgentId: () => 'octy',
-    open: async (sealed) => (sealed as unknown as { value: string }).value,
+    open: async (sealed) => unsealed(sealed),
     seal: async (_id, _field, value) => seal(value),
-    openField: async (_id, _field, sealed) => (sealed as unknown as { value: string }).value,
+    openField: async (_id, _field, sealed) => unsealed(sealed),
     sealField: async (_id, _field, value) => seal(value),
   })
   const run = (operation: string, file?: string) =>
@@ -106,9 +118,11 @@ describe('Pi Roam chats in the Home backup', () => {
     const restored = messages.filter(({ channelId }) => channelId === 'a')
     expect(restored.map(({ sender }) => sender.kind)).toEqual(['user', 'agent', 'agent'])
     expect(restored.map(({ createdAt }) => Date.parse(createdAt) - AT)).toEqual([0, 1000, 2000])
-    expect(
-      restored.map(({ bodySealed }) => (bodySealed as unknown as { value: string }).value)
-    ).toEqual(['plan the walrus trip', 'Booked with [secret redacted]', 'Goal: pack the bags'])
+    expect(restored.map(({ bodySealed }) => unsealed(bodySealed))).toEqual([
+      'plan the walrus trip',
+      'Booked with [secret redacted]',
+      'Goal: pack the bags',
+    ])
   })
 
   test('a conversation of before that the agent answered is copied with its answer', async () => {
@@ -117,18 +131,26 @@ describe('Pi Roam chats in the Home backup', () => {
     const fresh = home()
     const { channels, messages } = source.store.homeBackupRows(WORKSPACE, 100)
     fresh.store.insertChannel(channels[0]!)
-    for (const [index, field] of ['prompt', 'answer', 'conclusion:job'].entries())
+    for (const [index, field] of [
+      'prompt',
+      'answer',
+      'conclusion:dlg_00000000000000000000000000',
+    ].entries())
       fresh.store.insertRestoredMessage({
         ...messages[index]!,
-        bodySealed: { field, value: `said as ${field}` } as never,
+        bodySealed: seal(`said as ${field}`, field),
       })
     const target = home()
     await target.run('restore', (await fresh.run('export')).file)
     expect(
       target.store
         .homeBackupRows(WORKSPACE, 100)
-        .messages.map(({ bodySealed }) => (bodySealed as unknown as { value: string }).value)
-    ).toEqual(['said as prompt', 'said as answer', 'said as conclusion:job'])
+        .messages.map(({ bodySealed }) => unsealed(bodySealed))
+    ).toEqual([
+      'said as prompt',
+      'said as answer',
+      'said as conclusion:dlg_00000000000000000000000000',
+    ])
   })
 
   test('a message longer than most is copied whole', async () => {
@@ -141,14 +163,12 @@ describe('Pi Roam chats in the Home backup', () => {
     const long = 'see /a '.repeat(20_000)
     fresh.store.insertRestoredMessage({
       ...messages[0]!,
-      bodySealed: { field: 'body', value: long } as never,
+      bodySealed: seal(long),
     })
     const target = home()
     await target.run('restore', (await fresh.run('export')).file)
     const [kept] = target.store.homeBackupRows(WORKSPACE, 100).messages
-    expect((kept!.bodySealed as unknown as { value: string }).value).toBe(
-      long.replaceAll('/a', '[private path]')
-    )
+    expect(unsealed(kept!.bodySealed)).toBe(long.replaceAll('/a', '[private path]'))
   })
 
   test('more messages than a copy holds says so, not that a passphrase is wrong', async () => {
@@ -176,9 +196,7 @@ describe('Pi Roam chats in the Home backup', () => {
     const target = home()
     await target.run('restore', (await fresh.run('export')).file)
     const [kept] = target.store.homeBackupRows(WORKSPACE, 100).messages
-    expect((kept!.bodySealed as unknown as { value: string } | null)?.value).toBe(
-      'Child researcher completed.'
-    )
+    expect(unsealed(kept!.bodySealed)).toBe('Child researcher completed.')
   })
 
   test('a long answer is kept whole, and a secret across the cut is still redacted', async () => {
@@ -189,7 +207,7 @@ describe('Pi Roam chats in the Home backup', () => {
     await fresh.run('restore', file)
     const whole = fresh.store
       .homeBackupRows(WORKSPACE, 100)
-      .messages.map(({ bodySealed }) => (bodySealed as unknown as { value: string }).value)
+      .messages.map(({ bodySealed }) => unsealed(bodySealed))
     expect(whole.length).toBeGreaterThan(1)
     expect(whole.join('')).toBe(long.replace('sk-live_abcdefgh1234', '[secret redacted]'))
   })

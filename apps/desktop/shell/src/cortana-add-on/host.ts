@@ -1070,6 +1070,9 @@ export function createCortanaAddOnHost(
     if (!validLanes(lanes)) return { ok: false, code: 'lane_invalid' }
     const stopped = await stopProcess()
     if (!stopped.ok) return stopped
+    // Unreadable mappings are replaced below; a copy keeps the other workspaces' projects.
+    if (existsSync(paths.lane) && !provisionedLanes())
+      renameSync(paths.lane, `${paths.lane}.corrupt-${Date.now()}`)
     const provisioned = provision(lanes)
     const commands: Record<string, ComponentCommand> = {
       [CORTANA_COMPONENT_ID]: {
@@ -1189,17 +1192,20 @@ export function createCortanaAddOnHost(
       return { ok: true, value: { removed: false, exportedTo: null, residue: [] } }
     let exportedTo: string | null = null
     const record = readRecord()
-    if (request.offerMemoryExport && record && record !== 'corrupt' && installedRelease(record)) {
+    if (request.offerMemoryExport) {
       const destination = await request.offerMemoryExport()
       if (destination !== null) {
         if (isInside(paths.root, destination))
           return { ok: false, code: 'export_destination_invalid' }
+        // Only the signed release may run, so a damaged one cannot export: the memories stay.
+        if (!record || record === 'corrupt' || !installedRelease(record))
+          return { ok: false, code: 'export_failed' }
         try {
           const exported = await runExport(
             [paths.executable, '--config', paths.config, 'memory', 'export'],
             buildComponentEnv(process.env as Record<string, string | undefined>)
           )
-          writeFileSync(destination, exported, { mode: 0o600 })
+          writeFileDurably(destination, exported)
           exportedTo = destination
         } catch {
           return { ok: false, code: 'export_failed' }

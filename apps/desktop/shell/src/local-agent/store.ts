@@ -5,9 +5,18 @@
 // machine can later copy them to Adea without ever holding plaintext there.
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { closeSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync,
+  renameSync,
+} from 'node:fs'
 import { open } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import type {
   ChannelBinding,
   ChannelDelivery,
@@ -463,6 +472,46 @@ CREATE TABLE IF NOT EXISTS read_state (
 
 type Row = Record<string, unknown>
 
+// One damaged record never hides the ones beside it. It is read as what is left of it, or left out
+// of a list, and its row stays as it is.
+/** A JSON column, or `damaged` when it no longer parses. */
+function jsonOf<T>(value: unknown, damaged: T): T {
+  try {
+    return JSON.parse(value as string) as T
+  } catch {
+    return damaged
+  }
+}
+/** The object in a JSON column; nothing when it does not parse or is something else. */
+const recordOf = (value: unknown): Row | undefined => {
+  const parsed = jsonOf<unknown>(value, undefined)
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Row)
+    : undefined
+}
+/** The rows whose JSON column still parses. */
+const parsedRows = <T>(rows: Row[], column: string): T[] =>
+  rows.flatMap((row) => jsonOf<T | undefined>(row[column], undefined) ?? [])
+/** Stands for a seal that no longer parses: it names no workspace, so nothing ever opens it. */
+const UNREADABLE_SEAL = {} as SealedMessageBody
+/** Who sent a message whose sender no longer parses: its seal still tells an answer apart. */
+const unknownSender = (body: SealedMessageBody | null): MessageSenderRef =>
+  body && (body.field === 'answer' || body.field?.startsWith('conclusion:'))
+    ? { kind: 'agent', agentId: 'unreadable' }
+    : { kind: 'system', systemId: 'unreadable' }
+/** The rows' summaries. One that is damaged is left out, and stays stored; it never hides the rest. */
+const summariesOf = <Summary extends { id: string; createdAt: string }>(rows: Row[]): Summary[] =>
+  rows.flatMap((row) => {
+    try {
+      const summary = JSON.parse(row.summary as string) as Summary | null
+      return typeof summary?.id === 'string' && typeof summary.createdAt === 'string'
+        ? [summary]
+        : []
+    } catch {
+      return []
+    }
+  })
+
 const channelOf = (row: Row): StoredChannel => ({
   id: row.id as string,
   kind: row.kind as StoredChannel['kind'],
@@ -477,53 +526,48 @@ const channelOf = (row: Row): StoredChannel => ({
   idempotencyKey: (row.idempotency_key as string | null) ?? null,
 })
 
-const messageOf = (row: Row): StoredMessage => ({
-  id: row.id as string,
-  channelId: row.channel_id as string,
-  sequence: row.sequence as number,
-  sender: JSON.parse(row.sender as string) as MessageSenderRef,
-  bodySealed: row.body_sealed ? (JSON.parse(row.body_sealed as string) as SealedMessageBody) : null,
-  bodyStatus: row.body_status ? (JSON.parse(row.body_status as string) as MessageBodyStatus) : null,
-  mentions: JSON.parse(row.mentions as string) as ConversationParticipantRef[],
-  replyToMessageId: (row.reply_to_message_id as string | null) ?? null,
-  threadRootMessageId: (row.thread_root_message_id as string | null) ?? null,
-  version: row.version as number,
-  deleted: row.deleted === 1,
-  deletedAt: (row.deleted_at as string | null) ?? null,
-  editedAt: (row.edited_at as string | null) ?? null,
-  createdAt: row.created_at as string,
-  updatedAt: row.updated_at as string,
-  idempotencyKey: (row.idempotency_key as string | null) ?? null,
-})
-
-/** A stored part of a message, or `fallback` when what is stored there is damaged. */
-function partOf<T>(json: unknown, fallback: T): T {
-  if (!json) return fallback
-  try {
-    return JSON.parse(json as string) as T
-  } catch {
-    return fallback
+const messageOf = (row: Row): StoredMessage => {
+  const bodySealed = jsonOf<SealedMessageBody | null>(row.body_sealed, null)
+  const sender = recordOf(row.sender)
+  return {
+    id: row.id as string,
+    channelId: row.channel_id as string,
+    sequence: row.sequence as number,
+    sender:
+      typeof sender?.kind === 'string' ? (sender as MessageSenderRef) : unknownSender(bodySealed),
+    bodySealed,
+    bodyStatus: jsonOf<MessageBodyStatus | null>(row.body_status, null),
+    mentions: jsonOf<ConversationParticipantRef[]>(row.mentions, []),
+    replyToMessageId: (row.reply_to_message_id as string | null) ?? null,
+    threadRootMessageId: (row.thread_root_message_id as string | null) ?? null,
+    version: row.version as number,
+    deleted: row.deleted === 1,
+    deletedAt: (row.deleted_at as string | null) ?? null,
+    editedAt: (row.edited_at as string | null) ?? null,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+    idempotencyKey: (row.idempotency_key as string | null) ?? null,
   }
 }
 
-/**
- * A message as its conversation shows it. One damaged row reads as a message whose text does not
- * open, as a damaged seal does, so the rest of the conversation still opens. A backup and an
- * archive export read rows with `messageOf`, which refuses it, rather than keep a copy without it.
- */
-const shownMessageOf = (row: Row): StoredMessage => {
+const readableJson = (value: unknown, otherwise: string | null) => {
   try {
-    return messageOf(row)
+    if (typeof value === 'string' && JSON.parse(value) !== null) return value
   } catch {
-    return messageOf({
-      ...row,
-      sender: JSON.stringify(partOf(row.sender, { kind: 'system', systemId: 'unreadable' })),
-      body_sealed: JSON.stringify(partOf(row.body_sealed, null)),
-      body_status: JSON.stringify(partOf(row.body_status, null)),
-      mentions: JSON.stringify(partOf(row.mentions, [])),
-    })
+    // Damaged.
   }
+  return otherwise
 }
+
+/** A message of the archive: a part of it that is damaged is left out, and hides nothing else. */
+const archivedMessageOf = (row: Row): StoredMessage =>
+  messageOf({
+    ...row,
+    sender: readableJson(row.sender, '{}'),
+    body_sealed: readableJson(row.body_sealed, null),
+    body_status: readableJson(row.body_status, null),
+    mentions: readableJson(row.mentions, '[]'),
+  })
 
 const agentOf = (row: Row): StoredAgent => ({
   id: row.id as string,
@@ -549,7 +593,7 @@ const agentMemoryOf = (row: Row): StoredAgentMemory => {
   return {
     id: row.id as string,
     agentId: row.agent_id as string,
-    textSealed: JSON.parse(row.text_sealed as string) as SealedMessageBody,
+    textSealed: jsonOf(row.text_sealed, UNREADABLE_SEAL),
     sourceMessageId,
     createdAt: row.created_at as string,
     idempotencyKey: (row.idempotency_key as string | null) ?? null,
@@ -571,7 +615,7 @@ const agentMemoryOf = (row: Row): StoredAgentMemory => {
 const agentProfileOf = (row: Row): StoredAgentProfile => ({
   agentId: row.agent_id as string,
   revision: row.revision as number,
-  bodySealed: JSON.parse(row.body_sealed as string) as SealedMessageBody,
+  bodySealed: jsonOf(row.body_sealed, UNREADABLE_SEAL),
   createdAt: row.created_at as string,
 })
 
@@ -602,7 +646,7 @@ const externalDeliveryOf = (row: Row): StoredExternalDelivery => ({
   updatedAt: row.updated_at as string,
 })
 
-const turnOf = (row: Row): StoredLeadTurn => ({
+const wholeTurnOf = (row: Row): StoredLeadTurn => ({
   intentId: row.intent_id as string,
   channelId: row.channel_id as string,
   messageId: row.message_id as string,
@@ -619,6 +663,58 @@ const turnOf = (row: Row): StoredLeadTurn => ({
   admittedAt: row.admitted_at as string,
   ...(row.restored === 1 ? { restored: true } : {}),
 })
+/** A turn whose record is damaged stays in its conversation as one nobody can run or answer. */
+const turnOf = (row: Row): StoredLeadTurn => {
+  try {
+    return wholeTurnOf(row)
+  } catch {
+    return {
+      intentId: row.intent_id as string,
+      channelId: row.channel_id as string,
+      messageId: row.message_id as string,
+      status: {
+        schemaVersion: 'adea-lead-turn/v1',
+        intentId: row.intent_id,
+        messageId: row.message_id,
+        availability: 'unavailable',
+        state: 'unknown',
+      },
+      requested: null,
+      agentId: (row.agent_id as string | null | undefined) ?? null,
+      admittedAt: row.admitted_at as string,
+      restored: true,
+    }
+  }
+}
+
+/** A project whose record is damaged keeps its place, under the name an unnamed import gets. */
+const projectOf = (row: Row): ProjectSummary => ({
+  name: `Local project ${(row.id as string).slice(0, 8)}`,
+  iconKey: 'folder',
+  sourceKind: 'none',
+  accent: null,
+  lifecycleState: 'active',
+  visibility: 'workspace',
+  sortOrder: 0,
+  createdAt: new Date(0).toISOString(),
+  updatedAt: new Date(0).toISOString(),
+  version: 1,
+  ...recordOf(row.summary),
+  id: row.id as string,
+  workspaceId: row.workspace_id as string,
+})
+/** Who a project conversation belongs to; nothing when that cannot be read in full. */
+const bindingOf = (row: Row): ProjectChannelBinding | undefined => {
+  const binding = recordOf(row.binding)
+  const scope = binding?.scope as Partial<Scope> | null | undefined
+  return typeof binding?.projectId === 'string' &&
+    typeof scope?.accountId === 'string' &&
+    typeof scope.workspaceId === 'string' &&
+    typeof scope.runtimeNodeId === 'string'
+    ? (binding as ProjectChannelBinding)
+    : undefined
+}
+const UNKNOWN_OWNER = { accountId: '', runtimeNodeId: '' }
 
 export class LocalStoreConflict extends Error {
   constructor(readonly code: 'VERSION_CONFLICT' | 'NOT_FOUND') {
@@ -628,6 +724,8 @@ export class LocalStoreConflict extends Error {
 }
 
 type ExternalLinkTable = 'external_agent_links' | 'cloud_external_links'
+/** The agent id of a link still being made: it has no agent yet, so it is listed nowhere. */
+const unfinishedLink = (connectionId: string) => `unfinished:${connectionId}`
 type ExternalDeliveryTable = 'external_agent_deliveries' | 'cloud_external_deliveries'
 
 /** The link and delivery rows of one kind of external agent link, local or signed-in. */
@@ -677,7 +775,41 @@ function externalAgentTables(
   }
   return {
     externalLinks(): StoredExternalLink[] {
-      return all(`SELECT * FROM ${links} ORDER BY created_at`).map(externalLinkOf)
+      return all(`SELECT * FROM ${links} ORDER BY created_at`)
+        .map(externalLinkOf)
+        .filter((link) => link.agentId !== unfinishedLink(link.connectionId))
+    },
+    /** Links whose agent was never made: the app stopped, or the disk was full, in between. */
+    unfinishedExternalLinks(): StoredExternalLink[] {
+      return all(`SELECT * FROM ${links}`)
+        .map(externalLinkOf)
+        .filter((link) => link.agentId === unfinishedLink(link.connectionId))
+    },
+    /**
+     * Records a signed-in workspace's link before its agent is made there, so a stop in between is
+     * found again. A link of this machine's own needs none: it commits together with its agent.
+     */
+    beginExternalLink(link: Omit<StoredExternalLink, 'agentId'>): void {
+      if (signedIn) this.insertExternalLink({ ...link, agentId: unfinishedLink(link.connectionId) })
+    },
+    /** Links the agent `make` answers; one made on this machine commits with its link or not at all. */
+    finishExternalLink<T extends string | Promise<string>>(
+      link: Omit<StoredExternalLink, 'agentId'>,
+      make: () => T
+    ): T {
+      const finish = (agentId: string) =>
+        db.transaction(() => {
+          this.forgetUnfinishedExternalLink(link.connectionId)
+          this.insertExternalLink({ ...link, agentId })
+          return agentId
+        })()
+      return db.transaction(() => {
+        const made = make()
+        return typeof made === 'string' ? finish(made) : made.then(finish)
+      })() as T
+    },
+    forgetUnfinishedExternalLink(connectionId: string): void {
+      db.query(`DELETE FROM ${links} WHERE agent_id = ?`).run(unfinishedLink(connectionId))
     },
     externalLink,
     insertExternalLink(link: StoredExternalLink): StoredExternalLink {
@@ -833,54 +965,71 @@ type ArchiveOpen = Readonly<{ key: typeof ARCHIVE_OPEN; db: Database }>
 export const localAgentStorePath = (dataDir: string) =>
   join(dataDir, 'local-agent', 'conversations.sqlite')
 
+/** Sets up a store and brings one from an older Adea up to date. */
+/** A turn's status in SQL, or null when it no longer parses: one damaged turn never fails a query. */
+const STATUS = 'CASE WHEN json_valid(status) THEN status END'
+
+function prepareStore(db: Database): void {
+  // Another process (the CLI, a second window) may hold a write briefly: wait rather than fail.
+  db.exec('PRAGMA busy_timeout = 2000')
+  db.exec('PRAGMA journal_mode = WAL')
+  // With WAL, NORMAL syncs at checkpoints, not on every commit; a power loss can drop the last
+  // commits but never corrupts the file.
+  db.exec('PRAGMA synchronous = NORMAL')
+  db.exec('PRAGMA foreign_keys = ON')
+  // One at a time: two processes that open an older store together would both add a column.
+  db.transaction(() => {
+    db.exec(SCHEMA)
+    const addMissing = (table: 'lead_turns' | 'agent_memory', columns: Record<string, string>) => {
+      const rows = db.query(`PRAGMA table_info(${table})`).all() as Row[]
+      const present = new Set(rows.map((row) => row.name))
+      for (const [name, definition] of Object.entries(columns)) {
+        if (!present.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`)
+      }
+    }
+    addMissing('lead_turns', {
+      // Stores from before turns could run on a directly paired machine: their turns ran here.
+      host: 'TEXT',
+      restored: 'INTEGER NOT NULL DEFAULT 0',
+      prompt_sealed: 'TEXT',
+      delivery: 'TEXT',
+      // Stores from before group turns: every turn was its channel's agent's.
+      agent_id: 'TEXT',
+    })
+    // Stores from before memory was reviewed: every fact was active and the person's own.
+    addMissing('agent_memory', {
+      status: "TEXT NOT NULL DEFAULT 'active'",
+      revision: 'INTEGER NOT NULL DEFAULT 1',
+      source_kind: 'TEXT',
+      source_channel_id: 'TEXT',
+      source_task_id: 'TEXT',
+      updated_at: 'TEXT',
+    })
+    // Only the few turns still open are in the first; both match their query's own expressions.
+    db.exec(`CREATE INDEX IF NOT EXISTS lead_turns_open ON lead_turns (channel_id, created_seq)
+      WHERE restored = 0 AND json_extract(${STATUS}, '$.state') NOT IN ('completed', 'failed', 'cancelled')`)
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS lead_turns_by_dispatch ON lead_turns (json_extract(${STATUS}, '$.dispatchId'))`
+    )
+  }).immediate()
+}
+
 /** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
 export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
   const archiveDb = archive?.key === ARCHIVE_OPEN ? archive.db : undefined
   if (!archiveDb && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const db = archiveDb ?? new Database(path)
   if (!archiveDb) {
-    // Another process (the CLI, a second window) may hold a write briefly: wait rather than fail.
-    db.exec('PRAGMA busy_timeout = 2000')
-    db.exec('PRAGMA journal_mode = WAL')
-    // With WAL, NORMAL syncs at checkpoints, not on every commit; a power loss can drop the last
-    // commits but never corrupts the file.
-    db.exec('PRAGMA synchronous = NORMAL')
-    db.exec('PRAGMA foreign_keys = ON')
-    db.exec(SCHEMA)
-    // Stores from before turns could run on a directly paired machine: their turns ran here.
-    const columns = db.query('PRAGMA table_info(lead_turns)').all() as Row[]
-    if (!columns.some((column) => column.name === 'host'))
-      db.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
-    if (!columns.some((column) => column.name === 'restored'))
-      db.exec('ALTER TABLE lead_turns ADD COLUMN restored INTEGER NOT NULL DEFAULT 0')
-    if (!columns.some((column) => column.name === 'prompt_sealed'))
-      db.exec('ALTER TABLE lead_turns ADD COLUMN prompt_sealed TEXT')
-    if (!columns.some((column) => column.name === 'delivery'))
-      db.exec('ALTER TABLE lead_turns ADD COLUMN delivery TEXT')
-    // Stores from before group turns: every turn was its channel's agent's.
-    if (!columns.some((column) => column.name === 'agent_id'))
-      db.exec('ALTER TABLE lead_turns ADD COLUMN agent_id TEXT')
-    // Only the few turns still open are in the first; both match their query's own expressions.
-    // Stores already have the first with these three states, so a new end state goes in the query.
-    db.exec(`CREATE INDEX IF NOT EXISTS lead_turns_open ON lead_turns (channel_id, created_seq)
-      WHERE restored = 0 AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')`)
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS lead_turns_by_dispatch ON lead_turns (json_extract(status, '$.dispatchId'))"
-    )
-    // Stores from before memory was reviewed: every fact was active and the person's own.
-    const memoryColumns = db.query('PRAGMA table_info(agent_memory)').all() as Row[]
-    const memoryColumn = (name: string, definition: string) => {
-      if (!memoryColumns.some((column) => column.name === name))
-        db.exec(`ALTER TABLE agent_memory ADD COLUMN ${name} ${definition}`)
+    try {
+      prepareStore(db)
+    } catch (error) {
+      // Each request tries to open the store again: a damaged one must not use up the open files.
+      db.close()
+      throw error
     }
-    memoryColumn('status', "TEXT NOT NULL DEFAULT 'active'")
-    memoryColumn('revision', 'INTEGER NOT NULL DEFAULT 1')
-    memoryColumn('source_kind', 'TEXT')
-    memoryColumn('source_channel_id', 'TEXT')
-    memoryColumn('source_task_id', 'TEXT')
-    memoryColumn('updated_at', 'TEXT')
   }
 
+  const readMessage = archiveDb ? archivedMessageOf : messageOf
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
   const all = (sql: string, ...params: (string | number | null)[]) =>
@@ -938,8 +1087,11 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
 
     // Product metadata only. Core remains the authority for repository bindings and sessions.
     listProjects(workspaceId: string): ProjectSummary[] {
-      return all('SELECT summary FROM projects WHERE workspace_id = ? AND deleted = 0', workspaceId)
-        .map((row) => JSON.parse(row.summary as string) as ProjectSummary)
+      return all(
+        'SELECT workspace_id, id, summary FROM projects WHERE workspace_id = ? AND deleted = 0',
+        workspaceId
+      )
+        .map(projectOf)
         .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
     },
     project(
@@ -947,16 +1099,22 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       id: string
     ): { summary: ProjectSummary; deleted: boolean } | undefined {
       const row = one(
-        'SELECT summary, deleted FROM projects WHERE workspace_id = ? AND id = ?',
+        'SELECT workspace_id, id, summary, deleted FROM projects WHERE workspace_id = ? AND id = ?',
         workspaceId,
         id
       )
       return row
         ? {
-            summary: JSON.parse(row.summary as string) as ProjectSummary,
+            summary: projectOf(row),
             deleted: Boolean(row.deleted),
           }
         : undefined
+    },
+    /** Whether the project is kept here, deleted or not, readable or not. */
+    hasProject(workspaceId: string, id: string): boolean {
+      return Boolean(
+        one('SELECT 1 FROM projects WHERE workspace_id = ? AND id = ?', workspaceId, id)
+      )
     },
     insertProject(project: ProjectSummary): void {
       db.query('INSERT INTO projects (workspace_id, id, summary) VALUES (?, ?, ?)').run(
@@ -973,9 +1131,9 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
 
     // ---- tasks ----------------------------------------------------------------------------
     listTasks(workspaceId: string): TaskSummary[] {
-      return all('SELECT summary FROM tasks WHERE workspace_id = ?', workspaceId)
-        .map((row) => JSON.parse(row.summary as string) as TaskSummary)
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      return summariesOf<TaskSummary>(
+        all('SELECT summary FROM tasks WHERE workspace_id = ?', workspaceId)
+      ).toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
     },
     /** A task on this machine by id alone: this machine keeps one workspace's board. */
     taskById(id: string): TaskSummary | undefined {
@@ -984,9 +1142,9 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     },
     /** The task whose conversation a channel is, if any: never a job, which names the chat that asked. */
     taskOfChannel(channelId: string): TaskSummary | undefined {
-      return all('SELECT summary FROM tasks')
-        .map((row) => JSON.parse(row.summary as string) as TaskSummary)
-        .find((task) => !task.job && task.conversation.channelId === channelId)
+      return summariesOf<TaskSummary>(all('SELECT summary FROM tasks')).find(
+        (task) => !task.job && task.conversation?.channelId === channelId
+      )
     },
     task(workspaceId: string, id: string): TaskSummary | undefined {
       const row = one(
@@ -1059,15 +1217,18 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         'SELECT binding FROM project_channel_bindings WHERE channel_id = ?',
         channelId
       )
-      return row ? (JSON.parse(row.binding as string) as ProjectChannelBinding) : undefined
+      // A binding that cannot be read names no owner, so its conversation opens for nobody.
+      return row ? bindingOf(row) : undefined
     },
     projectChannelOwner(workspaceId: string, projectId: string): Scope | undefined {
-      const row = one(
-        'SELECT binding FROM project_channel_bindings WHERE workspace_id = ? AND project_id = ? LIMIT 1',
+      const rows = all(
+        'SELECT binding FROM project_channel_bindings WHERE workspace_id = ? AND project_id = ?',
         workspaceId,
         projectId
       )
-      return row ? (JSON.parse(row.binding as string) as ProjectChannelBinding).scope : undefined
+      const [bound] = rows.flatMap((row) => bindingOf(row) ?? [])
+      // Conversations whose owner cannot be read belong to somebody, never to whoever asks.
+      return bound?.scope ?? (rows.length ? { ...UNKNOWN_OWNER, workspaceId } : undefined)
     },
     insertProjectChannel(channel: StoredChannel, binding: ProjectChannelBinding): StoredChannel {
       return db.transaction(() => {
@@ -1087,9 +1248,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     },
 
     messagingBindings(): TelegramBinding[] {
-      return all('SELECT body FROM messaging_bindings').map(
-        (row) => JSON.parse(row.body as string) as TelegramBinding
-      )
+      return parsedRows(all('SELECT body FROM messaging_bindings'), 'body')
     },
     messagingBinding(id: string): TelegramBinding | undefined {
       const row = one('SELECT body FROM messaging_bindings WHERE id = ?', id)
@@ -1121,9 +1280,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       db.query('DELETE FROM messaging_channel_bindings WHERE id = ?').run(id)
     },
     messagingChannelBindings(): ChannelBinding[] {
-      return all('SELECT body FROM messaging_channel_bindings').map(
-        (row) => JSON.parse(row.body as string) as ChannelBinding
-      )
+      return parsedRows(all('SELECT body FROM messaging_channel_bindings'), 'body')
     },
     messagingChannelBinding(id: string): ChannelBinding | undefined {
       const row = one('SELECT body FROM messaging_channel_bindings WHERE id = ?', id)
@@ -1305,11 +1462,11 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         channelId,
         key
       )
-      return row ? messageOf(row) : undefined
+      return row ? readMessage(row) : undefined
     },
     message(id: string): StoredMessage | undefined {
       const row = one('SELECT * FROM messages WHERE id = ?', id)
-      return row ? shownMessageOf(row) : undefined
+      return row ? readMessage(row) : undefined
     },
     latestSequence(channelId: string): number {
       return (
@@ -1390,8 +1547,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
              SELECT deleted, sender FROM messages
              WHERE channel_id = ? AND thread_root_message_id IS NULL AND sequence > ?
              ORDER BY sequence ASC LIMIT ?
-           ) WHERE deleted = 0
-             AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user'`,
+           ) WHERE deleted = 0 AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.kind') END IS NOT 'user'`,
           channelId,
           afterSequence,
           limit
@@ -1439,7 +1595,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
           take
         )
         const more = rows.length > page.limit
-        return { messages: rows.slice(0, page.limit).toReversed().map(shownMessageOf), more }
+        return { messages: rows.slice(0, page.limit).toReversed().map(readMessage), more }
       }
       rows = all(
         `SELECT * FROM messages WHERE channel_id = ? ${threadSql} AND sequence > ?
@@ -1450,7 +1606,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         take
       )
       return {
-        messages: rows.slice(0, page.limit).map(shownMessageOf),
+        messages: rows.slice(0, page.limit).map(readMessage),
         more: rows.length > page.limit,
       }
     },
@@ -1459,12 +1615,12 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       // `+` keeps the lookup on the few replies: in sequence order SQLite reads the whole channel.
       const row = one(
         `SELECT * FROM messages WHERE +channel_id = ? AND reply_to_message_id = ?
-           AND json_extract(sender, '$.agentId') = ? ORDER BY sequence LIMIT 1`,
+           AND CASE WHEN json_valid(sender) THEN json_extract(sender, '$.agentId') END = ? ORDER BY sequence LIMIT 1`,
         channelId,
         replyToMessageId,
         agentId
       )
-      return row ? messageOf(row) : undefined
+      return row ? readMessage(row) : undefined
     },
     editMessage(
       id: string,
@@ -1502,9 +1658,9 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       return all(
         `SELECT t.* FROM lead_turns t JOIN channels c ON c.id = t.channel_id
          WHERE c.agent_id = ? AND c.idempotency_key GLOB 'messaging:*' AND t.intent_id <> ?
-         AND (json_extract(t.status, '$.dispatchId') IS NOT NULL
-           OR json_extract(t.status, '$.state') IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling'))
-         AND json_extract(t.status, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
+         AND (json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.dispatchId') IS NOT NULL
+           OR json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.state') IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling'))
+         AND json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.state') NOT IN ('completed', 'failed', 'cancelled', 'timed_out')
          ORDER BY t.created_seq`,
         agentId,
         except
@@ -1527,7 +1683,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
     /** The agents a group message addressed, in order; undefined for a message that named none. */
     messageAddress(messageId: string): string[] | undefined {
       const row = one('SELECT agent_ids FROM message_addresses WHERE message_id = ?', messageId)
-      return row ? (JSON.parse(row.agent_ids as string) as string[]) : undefined
+      return row ? jsonOf<string[]>(row.agent_ids, []) : undefined
     },
     insertMessageAddress(messageId: string, channelId: string, agentIds: readonly string[]): void {
       db.query(
@@ -1544,13 +1700,13 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         channelId
       ).map((row) => ({
         messageId: row.message_id as string,
-        agentIds: JSON.parse(row.agent_ids as string) as string[],
+        agentIds: jsonOf<string[]>(row.agent_ids, []),
       }))
     },
     /** The turn a host dispatched as `dispatchId`, as its status recorded it. */
     leadTurnForDispatch(dispatchId: string): StoredLeadTurn | undefined {
       const row = one(
-        "SELECT * FROM lead_turns WHERE json_extract(status, '$.dispatchId') = ?",
+        `SELECT * FROM lead_turns WHERE json_extract(${STATUS}, '$.dispatchId') = ?`,
         dispatchId
       )
       return row ? turnOf(row) : undefined
@@ -1604,8 +1760,8 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       // The first state condition is the lead_turns_open index's own, word for word, so SQLite uses it.
       return all(
         `SELECT * FROM lead_turns WHERE channel_id = ? AND restored = 0
-           AND json_extract(status, '$.state') NOT IN ('completed', 'failed', 'cancelled')
-           AND json_extract(status, '$.state') <> 'timed_out'
+           AND json_extract(${STATUS}, '$.state') NOT IN ('completed', 'failed', 'cancelled')
+           AND json_extract(${STATUS}, '$.state') <> 'timed_out'
            ${agentId === undefined ? '' : 'AND agent_id = ?'}
            ORDER BY created_seq`,
         ...(agentId === undefined ? [channelId] : [channelId, agentId])
@@ -1617,7 +1773,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         `SELECT t.intent_id FROM lead_turns t JOIN channels c ON c.id = t.channel_id
          WHERE t.restored = 0 AND c.lifecycle_state = 'active'
            AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
-           AND json_extract(t.status, '$.state') IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
+           AND json_extract(CASE WHEN json_valid(t.status) THEN t.status END, '$.state') IN ('dispatch_pending', 'starting', 'running', 'cancelling')`
       ).map((row) => String(row.intent_id))
     },
     /** The turns a host (null: this machine's own) was given since then that may still hold budget. */
@@ -1625,8 +1781,8 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       return all(
         `SELECT * FROM lead_turns
          WHERE restored = 0 AND host IS ? AND admitted_at > ?
-           AND json_extract(status, '$.dispatchId') IS NOT NULL
-           AND json_extract(status, '$.state') IN ('starting', 'running', 'unknown')
+           AND json_extract(${STATUS}, '$.dispatchId') IS NOT NULL
+           AND json_extract(${STATUS}, '$.state') IN ('starting', 'running', 'unknown')
          ORDER BY created_seq`,
         host,
         since
@@ -1638,8 +1794,8 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         one(
           `SELECT 1 AS found FROM lead_turns
            WHERE restored = 0 AND host IS NULL AND admitted_at > ?
-             AND json_extract(status, '$.runtimeNodeRefId') = ?
-             AND json_extract(status, '$.state')
+             AND json_extract(${STATUS}, '$.runtimeNodeRefId') = ?
+             AND json_extract(${STATUS}, '$.state')
                IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling')
            LIMIT 1`,
           since,
@@ -1877,6 +2033,28 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
 
 export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>
 
+/**
+ * Opens this machine's own store. One that SQLite says is damaged is moved aside whole, as
+ * `<name>.corrupt-<time>` with its journal beside it, and a new one is started: the damaged file
+ * would otherwise refuse every chat, project and task on every start. Any other failure (a full
+ * disk, a lock, no permission) says nothing about what is saved, so it is thrown.
+ */
+export function openDeviceAgentStore(path: string, log?: (line: string) => void): LocalAgentStore {
+  try {
+    return openLocalAgentStore(path)
+  } catch (error) {
+    const code = String((error as { code?: unknown }).code)
+    if (!/^SQLITE_(CORRUPT|NOTADB)/.test(code)) throw error
+    const kept = `${path}.corrupt-${Date.now()}`
+    renameSync(path, kept)
+    // The journal can hold the last changes, and must never be replayed into the new store.
+    for (const suffix of ['-wal', '-shm'])
+      if (existsSync(path + suffix)) renameSync(path + suffix, kept + suffix)
+    log?.(`local agent: the conversation store was damaged (${code}) and kept as ${basename(kept)}`)
+    return openLocalAgentStore(path)
+  }
+}
+
 // An archive is a closed, owner-provided copy with a verified digest, not a
 // second local writer or a live database path. None of the create/migrate/WAL
 // setup above runs here.
@@ -2012,7 +2190,7 @@ export function openLocalAgentArchiveSnapshot(file: string, expectedSha256: stri
               'SELECT * FROM messages WHERE channel_id = ? AND sequence > ? ORDER BY sequence LIMIT ?'
             )
             .all(channelId, afterSequence, limit) as Row[]
-        ).map(messageOf)
+        ).map(archivedMessageOf)
       },
     }
   } catch (error) {

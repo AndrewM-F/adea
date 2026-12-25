@@ -13,6 +13,7 @@ import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 import { runWriteRequest, runPromiseRequest } from '../../../../../../../../server/effect/boundary'
 import { channelRouteMapping } from '../../../../../../../../server/effect/channel-route'
+import { storeRefusal } from '../../../../../../../../server/effect/error-catalogue'
 import {
   admitWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
@@ -51,13 +52,13 @@ function post(
         // admission. A missing admission and a failed lookup answer the same refusal.
         const admission = yield* Effect.tryPromise({
           try: () => loadGroupAdmission(db, workspaceId, channelId, share.participant),
-          catch: () => new WorkspaceRouteUnavailable(),
+          catch: storeRefusal(() => new WorkspaceRouteUnavailable()),
         })
         if (!admission) return yield* Effect.fail(new WorkspaceRouteUnavailable())
         const stored = yield* Effect.tryPromise({
           try: () =>
             findGroupSharingGrant(db, workspaceId, channelId, share.participant, share.scope),
-          catch: () => new WorkspaceRouteUnavailable(),
+          catch: storeRefusal(() => new WorkspaceRouteUnavailable()),
         })
         const revision = (stored?.revision ?? 0) + 1
         const outcome = yield* Effect.promise(() =>

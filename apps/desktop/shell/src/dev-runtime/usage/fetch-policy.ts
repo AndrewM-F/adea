@@ -49,13 +49,10 @@ function inCidr(address: number, cidr: string, bits: number): boolean {
 
 /** The IPv4 address an IPv4-mapped IPv6 one carries, however it is spelled (dotted, hex, long). */
 function mappedIpv4(address: string): number | null {
-  let host: string
-  try {
-    host = new URL(`http://[${address}]/`).hostname
-  } catch {
-    return null
-  }
-  const groups = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host)
+  // Only spells the address one way; an address it cannot read leaves the name as it was.
+  const url = new URL('http://localhost')
+  url.hostname = `[${address}]`
+  const groups = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(url.hostname)
   if (!groups) return null
   return Number.parseInt(groups[1]!, 16) * 65_536 + Number.parseInt(groups[2]!, 16)
 }

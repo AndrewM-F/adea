@@ -27,6 +27,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { withChangeLock } from '../change-lock'
 import { writeFileDurably } from '../durable-file'
 
 /** What a grant lets its peer do: `full` runs work here, `view` only reads history. */
@@ -224,6 +225,13 @@ export type ControlGrantInput = Omit<ControlGrant, 'id' | 'grantedAt' | 'revoked
 export type ControlGrantStore = ReturnType<typeof createControlGrantStore>
 
 /**
+ * How long a change waits for another process's change, and when its lock is a crash's. The app and
+ * `adea serve` both change serve's grants, and one written over the other would bring back an
+ * access just revoked. A lock that stays held never stops the change itself.
+ */
+const CHANGE_LOCK = { waitMs: 1_000, staleMs: 10_000 } as const
+
+/**
  * The store over one file. Reads go to disk each time (the file is small and another process, the
  * CLI, may have changed it); every change is a full rewrite of what was just read.
  */
@@ -248,14 +256,19 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
 
   /**
    * Adds or renews a live grant for the peer, replacing any live one it had in that workspace on
-   * the same machine.
+   * the same machine. A denied one is written revoked, in the same single write.
    */
-  const put = (file: StoreFile, input: ControlGrantInput, migrated: boolean): ControlGrant => {
+  const put = (
+    file: StoreFile,
+    input: ControlGrantInput,
+    answer: 'granted' | 'denied'
+  ): ControlGrant => {
+    const at = now().toISOString()
     const grant: ControlGrant = {
       id: randomUUID(),
       ...input,
-      grantedAt: now().toISOString(),
-      ...(migrated ? { migrated: true as const } : {}),
+      grantedAt: at,
+      ...(answer === 'denied' ? { revokedAt: at } : {}),
     }
     const kept = file.grants.filter(
       (entry) =>
@@ -270,7 +283,7 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
     return grant
   }
 
-  return {
+  const store = {
     path: options.path,
     /** Every grant, live and revoked, oldest first. Throws when the file cannot be read. */
     list(): readonly ControlGrant[] {
@@ -296,7 +309,14 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
     },
     /** Records a grant approved on this machine. */
     grant(input: ControlGrantInput): ControlGrant {
-      return put(read(), input, false)
+      return put(read(), input, 'granted')
+    },
+    /**
+     * Records that this machine's person denied the peer: a grant that was never live. Written at
+     * once, so a crash or a full disk cannot leave a denied peer with access.
+     */
+    deny(input: ControlGrantInput): ControlGrant {
+      return put(read(), input, 'denied')
     },
     /** Revokes one grant by id; a grant already revoked stays as it was. */
     revoke(id: string): ControlGrant {
@@ -442,6 +462,22 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
       write({ ...file, grants: [...kept, grant] })
       return grant
     },
+  }
+  const alone =
+    <A extends unknown[], R>(change: (...input: A) => R) =>
+    (...input: A): R =>
+      withChangeLock(`${options.path}.lock`, () => change(...input), CHANGE_LOCK)
+  return {
+    ...store,
+    grant: alone(store.grant),
+    revoke: alone(store.revoke),
+    setDirection: alone(store.setDirection),
+    describe: alone(store.describe),
+    revokePeer: alone(store.revokePeer),
+    installedAt: alone(store.installedAt),
+    migrate: alone(store.migrate),
+    migrateTargets: alone(store.migrateTargets),
+    grantOn: alone(store.grantOn),
   }
 }
 

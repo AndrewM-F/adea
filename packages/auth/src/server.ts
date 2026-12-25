@@ -218,6 +218,7 @@ export {
   type AuthDelivery,
   type AuthDeliveryMessage,
 } from './delivery'
+export { AuthSessionUnavailableError } from './errors'
 export { normalizeProviderSession } from './session'
 export {
   assertTrustedOrigin,

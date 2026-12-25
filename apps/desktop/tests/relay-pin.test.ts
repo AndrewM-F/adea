@@ -73,6 +73,7 @@ function fakeKeyring(): { secrets: BunSecretsApi; items: Map<string, string> } {
     secrets: {
       get: async ({ service, name }) => items.get(`${service}\u0000${name}`) ?? null,
       set: async ({ service, name, value }) => void items.set(`${service}\u0000${name}`, value),
+      delete: async ({ service, name }) => items.delete(`${service}\u0000${name}`),
     },
   }
 }

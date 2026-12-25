@@ -33,6 +33,8 @@ function harness(
     ready?: boolean
     running?: boolean
     answer?: (call: HostCall) => { status: number; body?: unknown }
+    /** Whether the connection closes before the host's answer to this call arrives. */
+    drop?: (call: HostCall) => boolean
     worker?: Parameters<typeof createAutomationsHost>[0]['worker']
   } = {}
 ) {
@@ -52,6 +54,7 @@ function harness(
     const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString())
     const call = { path: new URL(url).pathname, scopes: claims.scopes, body }
     calls.push(call)
+    if (options.drop?.(call)) throw new TypeError('connection closed')
     const answer = options.answer?.(call) ?? {
       status: 200,
       body: { requestId: body.requestId, data: { workflows: [], ok: true } },
@@ -177,6 +180,24 @@ describe('automations on this machine’s Pi host', () => {
     expect(await refusal(host.call(WORKSPACE, 'list', {}))).toBe('automations_unsupported')
     // The answer is kept for a while rather than asked again on every call.
     expect(calls.length).toBe(1)
+  })
+
+  test('a command whose answer was lost is asked again as the same command', async () => {
+    let drops = 1
+    const { host, calls } = harness({
+      drop: (call) => call.path.endsWith('/save') && drops-- > 0,
+    })
+    await host.call(WORKSPACE, 'save', { spec: { name: 'Nightly', steps: [] } })
+    const saves = calls.filter((call) => call.path.endsWith('/save'))
+    expect(saves).toHaveLength(2)
+    expect(saves[1]!.body).toEqual(saves[0]!.body)
+
+    // Once only: a host that is down is reported at once.
+    const down = harness({ drop: (call) => call.path.endsWith('/save') })
+    expect(
+      await refusal(down.host.call(WORKSPACE, 'save', { spec: { name: 'Nightly', steps: [] } }))
+    ).toBe('pi_device_unavailable')
+    expect(down.calls.filter((call) => call.path.endsWith('/save'))).toHaveLength(2)
   })
 
   test('a refusal passes on its diagnostic code only; anything else is unavailable', async () => {

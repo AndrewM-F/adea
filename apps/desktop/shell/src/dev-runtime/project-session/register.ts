@@ -50,6 +50,7 @@ import {
 import type { NewProjectFolder } from '../projects/create-new'
 import type { ProjectRootRefs } from '../project-roots'
 import { worthArchiving } from './archive-policy'
+import { authorityStoreFile } from './store-file'
 import {
   deleteSessionGroup,
   orderedSessionGroups,
@@ -227,10 +228,6 @@ type SessionRestoreCommit = Readonly<{
   version: number
 }>
 
-const AUTHORITY_STORE_DIRECTORY = join('dev-runtime', 'project-session')
-/** v2 partitions carry the schema version in their file name, so a v1
- * `authority.sqlite3` / `authority-<digest>.sqlite3` file is never opened. */
-const AUTHORITY_STORE_PREFIX = 'authority-v2-'
 /**
  * 3: each runtime session is its own row beside the authority row, whose `sessions` is empty. A
  * version-2 row (every session inside it) is still read and moved to rows on first open, in one
@@ -497,23 +494,6 @@ function page<T>(items: readonly T[], nextCursor?: string): DevRuntimePage<T> {
 function requireScope(command: DevCommand, scope: Scope): void {
   if (!sameScope(command.scope, scope))
     throw new DevAuthorityError('unauthorized', 'project/session scope is not authorized')
-}
-
-function scopeKey(scope: Scope): string {
-  return JSON.stringify([scope.accountId, scope.workspaceId, scope.runtimeNodeId])
-}
-
-/**
- * One durable file belongs to one authority scope and schema version. The v2
- * name differs from every v1 file name, so opening v2 never reads, rewrites,
- * or deletes a v1 database; v1 rows are left on disk unread.
- */
-function authorityStoreFile(dataDir: string, scope: Scope): string {
-  return join(
-    dataDir,
-    AUTHORITY_STORE_DIRECTORY,
-    `${AUTHORITY_STORE_PREFIX}${sha256Text(scopeKey(scope))}.sqlite3`
-  )
 }
 
 /** The envelope resource for runtime_session operations must name this

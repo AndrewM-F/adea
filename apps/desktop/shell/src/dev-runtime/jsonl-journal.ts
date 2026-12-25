@@ -14,7 +14,8 @@
 //   ignored on read and cut off before the next append, so the line before it stays the last one.
 // - A complete line that is not JSON, a value `decode` refuses or a missing header is corruption:
 //   the file is retained under `.corrupt-<time>` and the read fails closed (`corrupt_state`), as the
-//   whole-file stores do. An unknown header version is retained as `unsupported_version`.
+//   whole-file stores do. A header version this build does not know is refused as
+//   `unsupported_version` and the file stays where it is, for the build that wrote it.
 // - A compaction that died before its rename leaves only a temporary file, which no read looks at;
 //   the next compaction removes temporaries older than a minute.
 //
@@ -111,7 +112,7 @@ export function createJsonlJournal<L>(options: {
     }
   }
 
-  function retain(code: 'corrupt_state' | 'unsupported_version'): never {
+  function retain(): never {
     known = undefined
     try {
       renameSync(file, `${file}.corrupt-${Date.now()}`)
@@ -119,7 +120,18 @@ export function createJsonlJournal<L>(options: {
     } catch {
       // Best-effort retention; the read still refuses below.
     }
-    throw new DevAuthorityError(code, `${label} store was retained unread (${code})`)
+    throw new DevAuthorityError(
+      'corrupt_state',
+      `${label} store was retained unread (corrupt_state)`
+    )
+  }
+
+  function refuseVersion(): never {
+    known = undefined
+    throw new DevAuthorityError(
+      'unsupported_version',
+      `${label} was saved by another version of Adea; update Adea to use it (unsupported_version)`
+    )
   }
 
   /** Parses the complete lines of `text`; `withHeader` when it starts at the file's beginning. */
@@ -224,7 +236,7 @@ export function createJsonlJournal<L>(options: {
       return { kind: 'tail', lines: [], bytes: [] }
     }
     const parsed = parse(appended.toString('utf8', 0, lastNewline + 1), false)
-    if (parsed === 'corrupt' || parsed === 'unsupported') retain('corrupt_state')
+    if (parsed === 'corrupt' || parsed === 'unsupported') retain()
     const end = from.end + lastNewline + 1
     remember(stats, end, guardOf(buffer, from.guard.length + lastNewline + 1))
     return { kind: 'tail', ...parsed }
@@ -243,10 +255,10 @@ export function createJsonlJournal<L>(options: {
       closeSync(handle)
     }
     const end = buffer.lastIndexOf(0x0a) + 1
-    if (end === 0) retain('corrupt_state')
+    if (end === 0) retain()
     const parsed = parse(buffer.toString('utf8', 0, end), true)
-    if (parsed === 'corrupt') retain('corrupt_state')
-    if (parsed === 'unsupported') retain('unsupported_version')
+    if (parsed === 'corrupt') retain()
+    if (parsed === 'unsupported') refuseVersion()
     remember(stats, end, guardOf(buffer, end))
     return { kind: 'reload', ...parsed }
   }

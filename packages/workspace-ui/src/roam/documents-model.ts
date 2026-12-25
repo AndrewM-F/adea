@@ -5,6 +5,8 @@
 import type { RoamConnection, RoamError } from '@adea-ai/types/roam/core'
 import type { RoamDocumentComment, RoamDocumentOps } from '@adea-ai/types/roam/documents'
 
+import { keptFields } from './left'
+
 export type RoamDocumentsConnection = RoamConnection<RoamDocumentOps>
 
 const codeOf = (error: unknown): Partial<Pick<RoamError, 'code' | 'reason'>> =>
@@ -86,6 +88,43 @@ export function mapDrafts(
     return rest
   })
 }
+
+/** What was written about a document and not sent, with the id of a send that got no answer. */
+export type KeptComments = Readonly<{
+  drafts: readonly (CommentDraft & Readonly<{ about?: string }>)[]
+  said?: string
+  request?: Readonly<{ id: string; drafts: string }>
+}>
+
+export function readKeptComments(kept: unknown): KeptComments | undefined {
+  const { drafts, said, request } = keptFields(kept)
+  if (!Array.isArray(drafts)) return undefined
+  const { id, drafts: which } = keptFields(request)
+  return {
+    drafts: drafts.filter((each) => {
+      const draft = keptFields(each)
+      return typeof draft['id'] === 'string' && typeof draft['text'] === 'string'
+    }),
+    ...(typeof said === 'string' ? { said } : {}),
+    ...(typeof id === 'string' && typeof which === 'string'
+      ? { request: { id, drafts: which } }
+      : {}),
+  }
+}
+
+/** Kept comments on the document as it reads now: each at its text, the nearest to where it was. */
+export const placeKept = (
+  drafts: KeptComments['drafts'],
+  document: string
+): readonly CommentDraft[] =>
+  drafts.map(({ id, text, quote, from, about }) => {
+    if (typeof quote !== 'string') return { id, text }
+    if (!about || typeof from !== 'number') return { id, text, quote }
+    const before = document.lastIndexOf(about, from)
+    const after = document.indexOf(about, from)
+    const at = before < 0 || (after >= 0 && after - from < from - before) ? after : before
+    return { id, text, quote, ...(at < 0 ? {} : { from: at, to: at + about.length }) }
+  })
 
 /** Roam tells the agent that the text of a comment without a place was deleted, so one about the
  * whole document names all of it. */

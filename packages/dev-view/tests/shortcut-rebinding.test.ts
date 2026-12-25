@@ -244,6 +244,24 @@ describe('rebinding shortcuts', () => {
     memory.set(KEY, 'not json')
     const broken = await reload('broken', 'linux')
     expect(broken.effectiveShortcuts()).toEqual(broken.defaultShortcuts('linux'))
+    // Choices that do not read are kept beside the ones that replace them.
+    expect(broken.setShortcutChord('app.search', null)).toEqual({ ok: true })
+    expect(memory.get(`${KEY}:quarantine:v1`)).toBe('not json')
+  })
+
+  test('a change keeps the shortcuts another window moved since', () => {
+    expect(setShortcutChord('dev.focus-mode', { meta: true, key: 'y' })).toEqual({ ok: true })
+    const saved = JSON.parse(memory.get(KEY)!)
+    memory.set(
+      KEY,
+      JSON.stringify({ ...saved, bindings: { ...saved.bindings, 'agent.mark-unread': null } })
+    )
+    expect(setShortcutChord('app.search', { meta: true, key: 'u' })).toEqual({ ok: true })
+    expect(Object.keys(JSON.parse(memory.get(KEY)!).bindings).toSorted()).toEqual([
+      'agent.mark-unread',
+      'app.search',
+      'dev.focus-mode',
+    ])
   })
 
   test('the first saved format is read once, for this platform, and replaced', async () => {

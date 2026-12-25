@@ -6,7 +6,8 @@
 // Adea's, Core's ssh is strict and never prompts), what may reach ssh
 // (validated structured fields only), and that failures are typed.
 // Skipped, loudly, where no sshd binary exists.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -50,6 +51,37 @@ import { sshdBinary, startTestSshd, type TestSshd } from './fixtures/real-sshd'
 const available = sshdBinary() !== undefined
 if (!available) console.warn('SKIPPED machines.test.ts: no sshd binary on this machine')
 const suite = available ? describe : describe.skip
+
+test('an approved host key is flushed before it replaces the saved keys', () => {
+  const home = mkdtempSync(join(tmpdir(), 'adea-known-hosts-'))
+  const steps: string[] = []
+  const { fsyncSync, renameSync } = fs
+  const flush = spyOn(fs, 'fsyncSync').mockImplementation((fd) => {
+    steps.push('flush')
+    fsyncSync(fd)
+  })
+  const rename = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    steps.push('rename')
+    renameSync(from, to)
+  })
+  try {
+    const knownHostsPath = join(home, 'known_hosts')
+    const entry = 'lab.example ssh-ed25519 AAAA'
+    createMachines({ core: {} as never, knownHostsPath }).trustHostKey({
+      host: 'lab.example',
+      port: 22,
+      keyType: 'ssh-ed25519',
+      fingerprint: 'SHA256:unused',
+      entry,
+    })
+    expect(steps.slice(0, 2)).toEqual(['flush', 'rename'])
+    expect(readFileSync(knownHostsPath, 'utf8')).toBe(`${entry}\n`)
+  } finally {
+    flush.mockRestore()
+    rename.mockRestore()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
 
 suite('ssh machines through Herdr Core', () => {
   let sshd: TestSshd

@@ -1,7 +1,7 @@
 // A machine's nickname, kind and direction, and the hosts a person removed: kept by Adea beside the
 // approved roots, never in Herdr Core. Core is replaced by a recording fake; nothing dials.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -94,6 +94,26 @@ describe('the description store', () => {
     const odd = createMachineMeta({ storePath: join(work, 'odd.json') })
     expect(odd.describe({ ssh: 'a' })).toEqual({})
     expect(odd.tombstones()).toEqual([])
+  })
+
+  test('a file of a newer version is never written over, and a damaged one is kept aside', () => {
+    mkdirSync(join(work, 'ssh'))
+    const newer = JSON.stringify({ schemaVersion: 2, machines: { 'ssh:a': { nickname: 'A' } } })
+    writeFileSync(storePath, newer)
+    const older = createMachineMeta({ storePath })
+    expect(() => older.set({ ssh: 'b' }, { nickname: 'B' })).toThrow(/newer version of Adea/)
+    expect(older.describe({ ssh: 'b' })).toEqual({})
+    // The machine itself is already removed by then: that must not be reported as failed.
+    older.forget({ ssh: 'a' })
+    expect(readFileSync(storePath, 'utf8')).toBe(newer)
+
+    writeFileSync(storePath, newer.slice(0, 30))
+    createMachineMeta({ storePath }).set({ ssh: 'b' }, { nickname: 'B' })
+    const kept = readdirSync(join(work, 'ssh')).filter((name) => name.includes('.corrupt-'))
+    expect(kept.map((name) => readFileSync(join(work, 'ssh', name), 'utf8'))).toEqual([
+      newer.slice(0, 30),
+    ])
+    expect(createMachineMeta({ storePath }).describe({ ssh: 'b' })).toEqual({ nickname: 'B' })
   })
 })
 

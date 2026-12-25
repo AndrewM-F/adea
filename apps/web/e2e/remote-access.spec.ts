@@ -954,7 +954,7 @@ test.describe('agents', () => {
       // The same ids as when they were first tried, so a lost answer could never post one twice.
       const ids = (sent: readonly Sent[]) => sent.map(({ messageId }) => messageId)
       expect(new Set(ids(stored)).size).toBe(count)
-      expect(ids(stored)).toEqual(ids(tried).slice(0, count))
+      expect(ids(stored)).toEqual([...new Set(ids(tried))].slice(0, count))
     })
 
   test('Agents opened by its own address goes back to the last conversation', async ({

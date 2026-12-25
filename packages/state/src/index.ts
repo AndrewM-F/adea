@@ -13,9 +13,6 @@ import {
 } from 'solid-js'
 import type { SidebarGroupMode, WorkspaceViewMode } from '@adea-ai/types'
 
-/** The draft key of a conversation not made yet; `workspace-ui` names it the same. */
-const NEW_CONVERSATION_DRAFT = 'new-conversation'
-
 /** The workspace sidebar's grouping of the active workspace (ADR 0011). */
 export type SidebarGroupBy = SidebarGroupMode
 
@@ -113,6 +110,33 @@ const wideViewportAtLoad =
 
 export { wideViewportAtLoad }
 
+/** The draft of a conversation not started yet; each workspace has its own. */
+export const NEW_CONVERSATION_DRAFT = 'new-conversation'
+
+/**
+ * Drafts across a workspace switch. A conversation's draft is keyed by its id and simply stays; the
+ * new-conversation draft goes aside for the workspace it was typed in, and the other one's returns.
+ */
+function draftsInWorkspace(
+  drafts: Readonly<Record<string, string>>,
+  from: string | null,
+  to: string | null
+): Readonly<Record<string, string>> {
+  if (from === null || from === to) return drafts
+  const next: Record<string, string> = { ...drafts }
+  // Its text, and what the composer keeps beside it under `<kind>:new-conversation`. Emptied rather
+  // than removed, so the saved record learns of it too.
+  for (const [key, value] of Object.entries(drafts)) {
+    if (key !== NEW_CONVERSATION_DRAFT && !key.endsWith(`:${NEW_CONVERSATION_DRAFT}`)) continue
+    next[`${key}:${from}`] = value
+    next[key] = ''
+  }
+  for (const [key, value] of Object.entries(drafts))
+    if (key.endsWith(`${NEW_CONVERSATION_DRAFT}:${to}`))
+      next[key.slice(0, -`:${to}`.length)] = value
+  return next
+}
+
 function initialState(): WorkspaceState {
   // `set` writes a shallow merge into the Solid store, matching the previous
   // store's set semantics for every action below. Solid 2 applies store writes
@@ -165,21 +189,17 @@ function initialState(): WorkspaceState {
     setSelectedWorkspaceId: (selectedWorkspaceId) => set({ selectedWorkspaceId }),
     switchWorkspace: (selectedWorkspaceId, options) =>
       setStore((draft) => {
-        // Unlike a conversation's draft, this one's key names no workspace: it is emptied, not only
-        // dropped, so the persisted record does not bring it back in the workspace opened next.
-        const left =
-          draft.selectedWorkspaceId !== null && draft.selectedWorkspaceId !== selectedWorkspaceId
-        const drafts: Record<string, string> =
-          left && draft.drafts[NEW_CONVERSATION_DRAFT] !== undefined
-            ? { [NEW_CONVERSATION_DRAFT]: '' }
-            : {}
         Object.assign(draft, {
           activeSurface: 'agents',
           newConversationOpen: false,
           cameraViewMode: 'orthographic',
           collapsedProjectIds: [],
           devFocusMode: false,
-          drafts,
+          drafts: draftsInWorkspace(
+            snapshot(draft.drafts),
+            draft.selectedWorkspaceId,
+            selectedWorkspaceId
+          ),
           draftAttachments: {},
           globalPanel: null,
           selectedAgentId: null,
@@ -199,7 +219,7 @@ function initialState(): WorkspaceState {
                 selectedDevPaneId: null,
               }),
           threadRootMessageId: null,
-        })
+        } satisfies Partial<WorkspaceState>)
       }),
     setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
     setSelectedChannelId: (selectedChannelId) =>

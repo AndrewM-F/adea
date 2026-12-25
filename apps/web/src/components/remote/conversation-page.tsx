@@ -102,6 +102,12 @@ function OwnerDecides(props: ConversationProps) {
   )
 }
 
+/** Keeps the reply being written in the open thread. */
+function KeptReply(props: Readonly<{ workspaceId: string; rootId: string }>) {
+  useKeptDraft({ workspaceId: props.workspaceId, channelId: `thread:${props.rootId}` })
+  return null
+}
+
 /** A conversation that no longer opens here, so Agents stops returning to it. */
 function ConversationNotFound() {
   const { forgetConversation, refetchConversations } = useRemoteShell()
@@ -276,7 +282,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
         <Match
           when={
             workspace.error ||
-            channels.isError ||
+            channels.isLoadingError ||
             (isOffline() && !channel() && channels.failureCount > 0)
           }
         >
@@ -379,6 +385,9 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
                   workspaceId={props.workspaceId}
                 />
               </div>
+              <Show when={threadRoot()} keyed>
+                {(rootId) => <KeptReply workspaceId={props.workspaceId} rootId={rootId} />}
+              </Show>
               <Show when={searching()}>
                 <ConversationSearch
                   open

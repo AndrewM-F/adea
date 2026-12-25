@@ -152,10 +152,12 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
       name: 'Change the shortcut for Toggle focus mode',
     })
     await change.click()
-    await expect(settings.getByText('Press the new keys, or Escape to cancel.')).toBeVisible()
+    await expect(settings.getByRole('status')).toHaveText(
+      'Press the new keys, or Escape to cancel.'
+    )
     // A chord another Dev view action uses is refused with its reason, and the row keeps listening.
     await page.keyboard.press(await paneMove(page, 'Right'))
-    await expect(settings.getByText(/Already used by/)).toBeVisible()
+    await expect(settings.getByRole('status')).toHaveText(/Already used by/)
     await page.keyboard.press('Control+y')
     await expect(
       settings.getByRole('button', { name: 'Reset the shortcut for Toggle focus mode' })

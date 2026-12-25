@@ -22,7 +22,7 @@ import {
 import { Effect } from 'effect'
 import { provideRequestDatabase } from './database'
 import { RequestDatabase } from './effect/database'
-import { WorkspaceRouteRefusal } from './effect/error-catalogue'
+import { storeRefusal, WorkspaceRouteRefusal } from './effect/error-catalogue'
 import type { RequestAuthority } from './effect/request-authority'
 import {
   admitPathId,
@@ -165,14 +165,16 @@ const refusal = (
   })
 
 /** The store's refusals in the family's words; anything else is unavailable. */
-const storeFailure = (resolution: WorkspacePrincipalResolution) => (error: unknown) =>
-  error instanceof AgentMemoryConflictError
-    ? refusal(resolution, 409, 'AGENT_MEMORY_CONFLICT', 'Memory changed; refresh and retry')
-    : error instanceof AgentMemoryLimitError
-      ? refusal(resolution, 409, 'AGENT_MEMORY_FULL', 'Memory is full')
-      : error instanceof AgentMemoryUnavailableError
-        ? new WorkspaceRouteUnavailable()
-        : new WorkspaceRouteUnavailable()
+const storeFailure = (resolution: WorkspacePrincipalResolution) =>
+  storeRefusal((error) =>
+    error instanceof AgentMemoryConflictError
+      ? refusal(resolution, 409, 'AGENT_MEMORY_CONFLICT', 'Memory changed; refresh and retry')
+      : error instanceof AgentMemoryLimitError
+        ? refusal(resolution, 409, 'AGENT_MEMORY_FULL', 'Memory is full')
+        : error instanceof AgentMemoryUnavailableError
+          ? new WorkspaceRouteUnavailable()
+          : new WorkspaceRouteUnavailable()
+  )
 
 type Operation = (
   database: Parameters<typeof readAgentMemory>[0],

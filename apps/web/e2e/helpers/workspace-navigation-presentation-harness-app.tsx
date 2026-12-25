@@ -337,6 +337,7 @@ const client = {
   canLinkExternalAgents: () => false,
   canImportAgentSetup: () => false,
   localAgentPort: () => undefined,
+  onLocalAgentChange: () => () => undefined,
   messagingConnections: () => undefined,
   eventStreamHeaders: () => ({}),
   workspaceEventStreamUrl: () => undefined,

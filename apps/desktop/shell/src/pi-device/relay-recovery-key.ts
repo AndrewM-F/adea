@@ -216,14 +216,31 @@ export async function createRelayRecoveryKey(
       }
     })
     if (refusal) return refusal
-    if (typeof committed === 'string') return committed
+    if (committed === 'not_manager') return committed
+    // Adea may have kept the revision and only its answer was lost: the old key is revoked then,
+    // so this code must be shown.
+    const made =
+      committed === 'refused'
+        ? await keptRevision(input, current.signer, recovery.signer.keyId)
+        : committed
+    if (!made) return 'refused'
     // The recovery key receives the content key like any device; a refusal here is retried by
     // the next wrap round every manager runs.
-    await publishContentKeys(input, committed).catch(() => 'refused')
+    await publishContentKeys(input, made).catch(() => 'refused')
     return { code: formatPiRelayRecoveryKey(bytes) }
   } finally {
     bytes.fill(0)
   }
+}
+
+/** After a publication without a clear answer: the keyring as Adea has it, if it lists the key. */
+async function keptRevision(
+  input: KeyringInput,
+  signer: RelaySigningKeyPair,
+  managerKeyId: string
+) {
+  const keyring = await verifiedRelayKeyring(input).catch(() => undefined)
+  return keyring && isKeyringManager(keyring, managerKeyId) ? { signer, keyring } : undefined
 }
 
 export type RelayRecoveryKeyUse =
@@ -239,10 +256,11 @@ export type RelayRecoveryKeyUse =
  * On a machine waiting for approval: approves it with the recovery key its person typed. Signs the
  * next keyring revision with the recovery key, adding this machine as a device and a manager, then
  * wraps the content key versions the recovery key holds to it, so it reads history at once.
- * `no_match`: the code is not this workspace's recovery key (or it was replaced).
+ * `no_match`: the code is not this workspace's recovery key (or it was replaced). `refused` also
+ * when the machine was approved but not yet handed the content key: typing the code again does.
  */
 export async function useRelayRecoveryKey(
-  input: KeyringInput & Readonly<{ code: string }>
+  input: KeyringInput & Readonly<{ code: string; wait?: (ms: number) => Promise<unknown> }>
 ): Promise<RelayRecoveryKeyUse> {
   const bytes = parsePiRelayRecoveryKey(input.code)
   if (!bytes) return 'invalid'
@@ -261,7 +279,11 @@ export async function useRelayRecoveryKey(
   }
   if (!isKeyringManager(keyring, recovery.signer.keyId)) return 'no_match'
   const own = await deviceSigningKey(input.identity)
-  if (isKeyringManager(keyring, own.keyId)) return 'manager'
+  if (isKeyringManager(keyring, own.keyId)) {
+    // An earlier try may have approved this machine and stopped before the content key.
+    await handContentKeys(input, recovery, keyring)
+    return 'manager'
+  }
   // Managers are the owner's own machines; another member's machine waits for a manager.
   if (!ownsKeyring(input, keyring)) return 'not_owner'
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
@@ -309,35 +331,55 @@ export async function useRelayRecoveryKey(
       }
     }
   )
-  if (committed === 'not_manager' || committed === 'refused') return 'refused'
-  if (!isKeyringManager(committed.keyring, own.keyId)) return 'no_match'
-  // Hand this machine the content key the recovery key holds. The round runs as the recovery key,
-  // on a state file of its own that is dropped afterwards; from now on this machine wraps as itself.
+  const approved =
+    committed === 'refused' ? await keptRevision(input, recovery.signer, own.keyId) : committed
+  if (!approved || approved === 'not_manager') return 'refused'
+  if (!isKeyringManager(approved.keyring, own.keyId)) return 'no_match'
+  return (await handContentKeys(input, recovery, approved.keyring)) ? 'approved' : 'refused'
+}
+
+/** Pauses before another try to hand over the content key. */
+const HANDOVER_RETRY_MS = [1_000, 3_000] as const
+
+/**
+ * Hands this machine the content key the recovery key holds. With every approving machine lost,
+ * nothing else ever could, so a failed round is tried again. It runs as the recovery key, on a
+ * state file of its own that is dropped afterwards; from then on this machine wraps as itself.
+ */
+async function handContentKeys(
+  input: Parameters<typeof useRelayRecoveryKey>[0],
+  recovery: RelayRecoveryKey,
+  keyring: AuthorizedSenderKeyring
+): Promise<boolean> {
   const statePath = `${contentKeyStatePath(input.statePath)}.recovery`
+  const wait = input.wait ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)))
+  const pinned = await pinnedGenesisKey(input.pairing)
   try {
-    await publishContentKeyWraps({
-      cloudOrigin: input.cloudOrigin,
-      workspaceId: input.workspaceId,
-      headers: desktopHeaders(input),
-      identity: {
-        relaySecrets: {
-          signingSeed: recovery.signingSeed,
-          encryptionPrivateKey: recovery.encryptionPrivateKey,
+    for (let attempt = 0; ; attempt += 1) {
+      const handed = await publishContentKeyWraps({
+        cloudOrigin: input.cloudOrigin,
+        workspaceId: input.workspaceId,
+        headers: desktopHeaders(input),
+        identity: {
+          relaySecrets: {
+            signingSeed: recovery.signingSeed,
+            encryptionPrivateKey: recovery.encryptionPrivateKey,
+          },
+          contentKeySeed: '',
         },
-        contentKeySeed: '',
-      },
-      keyring: committed.keyring,
-      signer: recovery.signer,
-      pinned: await pinnedGenesisKey(input.pairing),
-      statePath,
-      ...(input.now ? { now: input.now } : {}),
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
-    })
-  } catch {
-    // The keyring change stands: this machine is approved, and the next wrap round of any manager,
-    // this one included once it holds a version, hands it the rest.
+        keyring,
+        signer: recovery.signer,
+        pinned,
+        statePath,
+        ...(input.now ? { now: input.now } : {}),
+        ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      }).catch(() => 'refused' as const)
+      if (handed !== 'refused') return true
+      const pause = HANDOVER_RETRY_MS[attempt]
+      if (pause === undefined) return false
+      await wait(pause)
+    }
   } finally {
     rmSync(statePath, { force: true })
   }
-  return 'approved'
 }

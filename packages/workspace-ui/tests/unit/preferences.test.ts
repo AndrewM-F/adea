@@ -75,6 +75,30 @@ describe('workspace preferences boundary', () => {
     expect([...values.values()].join('')).not.toContain('credential')
   })
 
+  test('a setting changed in one window keeps what another window changed since', async () => {
+    const values = new Map<string, string>()
+    const provider = createBrowserSettingsProvider({
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => void values.set(key, value),
+    })
+    await provider.update!({ dictationLocale: 'es-PR' })
+    // Settings shown elsewhere before that saves its own change only.
+    await provider.update!({ worktrees: 'off' })
+    expect(await provider.load()).toMatchObject({ dictationLocale: 'es-PR', worktrees: 'off' })
+  })
+
+  test('settings that do not read are kept beside the ones that replace them', async () => {
+    const key = 'adea:workspace-preferences:v1'
+    const values = new Map([[key, '{"dictationLocale":"es-PR","quietHo']])
+    const provider = createBrowserSettingsProvider({
+      getItem: (name) => values.get(name) ?? null,
+      setItem: (name, value) => void values.set(name, value),
+    })
+    await provider.save({ ...(await provider.load()), worktrees: 'off' })
+    expect(await provider.load()).toMatchObject({ worktrees: 'off' })
+    expect(values.get(`${key}:quarantine:v1`)).toBe('{"dictationLocale":"es-PR","quietHo')
+  })
+
   test('sandbox code and agents keep known values and drop anything else', () => {
     expect(normalizeWorkspacePreferences({ sandboxSource: 'folder' }).sandboxSource).toBe('folder')
     expect(normalizeWorkspacePreferences({ sandboxSource: 'tmux' }).sandboxSource).toBe('clone')

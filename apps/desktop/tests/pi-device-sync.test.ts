@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   generateContentKey,
@@ -210,6 +210,16 @@ function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
   return { fetch: fetch as typeof globalThis.fetch, objects, log, released, requests }
 }
 
+/** Runs `then` after the server took each `action` and before its answer arrives. */
+function during(server: { fetch: typeof fetch }, action: string, then: () => void) {
+  const served = server.fetch
+  server.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const answer = await served(input, init)
+    if (new URL(String(input), 'https://octy.ink').pathname.endsWith(`/${action}`)) then()
+    return answer
+  }) as typeof fetch
+}
+
 async function world(
   extra: Partial<Record<'a' | 'b', Partial<Parameters<typeof createPiSyncEngine>[0]>>> = {}
 ) {
@@ -246,7 +256,8 @@ async function world(
   const directory = mkdtempSync(join(tmpdir(), 'pi-sync-'))
   const client = (key: RelaySigningKeyPair, held: () => readonly ContentKey[], hlc?: SyncHlc) =>
     createDeviceSync({
-      fetch: server.fetch,
+      // Read at each call, so a test can put something in front of the server later.
+      fetch: ((...args: Parameters<typeof fetch>) => server.fetch(...args)) as typeof fetch,
       authHeaders: () => ({ authorization: 'Desktop session-token' }),
       workspaceId: ADEA_WORKSPACE,
       controlPlaneWorkspaceId: CP_WORKSPACE,
@@ -392,6 +403,75 @@ describe('desktop synced folder', () => {
     await w.a.sync()
     await w.b.sync()
     expect(w.server.log.length).toBe(entries)
+  })
+
+  test('a file changed again while its last write is on its way never comes back beside itself', async () => {
+    const w = await world()
+    w.a.write('edited.txt', 'one')
+    w.a.write('deleted.txt', 'one')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.write('edited.txt', 'two')
+    w.a.write('deleted.txt', 'two')
+    let landed = 0
+    during(w.server, 'append', () => {
+      // Both second versions landed; the person goes on before the round reads them back.
+      if ((landed += 1) !== 2) return
+      w.a.write('edited.txt', 'three')
+      rmSync(w.a.file('deleted.txt'))
+    })
+    for (const device of [w.a, w.b, w.a, w.b]) await device.sync()
+    for (const device of [w.a, w.b]) {
+      expect(device.list()).toEqual(['edited.txt'])
+      expect(device.read('edited.txt')).toBe('three')
+    }
+  })
+
+  test('a file changed or deleted while its new version downloads is not overwritten', async () => {
+    const w = await world()
+    w.a.write('edited.txt', 'one')
+    w.a.write('gone.txt', 'one')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.write('edited.txt', 'from A')
+    rmSync(w.a.file('gone.txt'))
+    await w.a.sync()
+    let edited = false
+    during(w.server, 'downloads', () => {
+      if (edited) return
+      edited = true
+      // The round already looked at both files and found them unchanged.
+      w.b.write('edited.txt', 'from B, typed meanwhile')
+      w.b.write('gone.txt', 'still wanted on B')
+    })
+    for (const device of [w.b, w.a, w.b, w.a]) await device.sync()
+    for (const device of [w.a, w.b]) {
+      const texts = device.list().map((path) => device.read(path))
+      expect(texts.toSorted()).toEqual(['from A', 'from B, typed meanwhile', 'still wanted on B'])
+    }
+  })
+
+  test('a change made while a newer version could not be downloaded keeps that version too', async () => {
+    const w = await world()
+    w.a.write('note.txt', 'one')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.write('note.txt', 'from A')
+    await w.a.sync()
+    const served = w.server.fetch
+    w.server.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input).endsWith('/downloads') ? json({}, 503) : served(input, init)) as typeof fetch
+    // The entry arrives, its bytes do not: B's folder still holds the first version.
+    await w.b.sync()
+    expect(w.b.read('note.txt')).toBe('one')
+    w.b.write('note.txt', 'from B')
+    await w.b.sync()
+    w.server.fetch = served
+    for (const device of [w.b, w.a, w.b, w.a]) await device.sync()
+    for (const device of [w.a, w.b]) {
+      const texts = device.list().map((path) => device.read(path))
+      expect(texts.toSorted()).toEqual(['from A', 'from B'])
+    }
   })
 
   test('status reports the last round, when it ended, and the conflict copies kept', async () => {
@@ -1377,6 +1457,25 @@ describe('sync keys and codes', () => {
     const kept = await keptSyncContentKeys(otherInput)!()
     expect(kept.map((key) => key.ckv)).toEqual([2, 1])
     expect(kept.map((key) => key.existedAtRevision)).toEqual([keyring.revision, keyring.revision])
+    // A cut-off answer is not "no wraps": it fails, and nothing is sealed under an older version.
+    served = { error: 'upstream' }
+    expect(await syncContentKeys(otherInput)().catch((error: Error) => error.message)).toBe(
+      'SYNC_CONTENT_KEYS_UNAVAILABLE'
+    )
+    // The relay serves only its newest versions. A damaged file is set aside, not written over, as
+    // it may hold the only copy of an older one.
+    served = { wraps: [wraps[1]] }
+    writeFileSync(keptFile, keptText.slice(0, -2))
+    expect((await syncContentKeys(otherInput)()).map((key) => key.ckv)).toEqual([2])
+    const aside = readdirSync(dirname(keptFile)).filter((name) => name.includes('.corrupt-'))
+    expect(aside).toHaveLength(1)
+    expect(readFileSync(join(dirname(keptFile), aside[0]!), 'utf8')).toBe(keptText.slice(0, -2))
+    expect((await keptSyncContentKeys(otherInput)!()).map((key) => key.ckv)).toEqual([2])
+    // One that cannot be read (here a link loop) is left alone; the keys still open.
+    rmSync(keptFile)
+    symlinkSync(keptFile, keptFile)
+    expect((await syncContentKeys(otherInput)()).map((key) => key.ckv)).toEqual([2])
+    expect(lstatSync(keptFile).isSymbolicLink()).toBe(true)
     // The genesis device keeps wraps too (another manager may make the next version), and still
     // derives the versions from before managers that no wrap holds.
     const genesisKept = keptSyncContentKeys({

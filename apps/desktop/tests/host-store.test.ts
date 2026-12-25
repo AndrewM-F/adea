@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
 import {
   mkdirSync,
   mkdtempSync,
@@ -18,6 +19,7 @@ import { join } from 'node:path'
 import {
   createDurableJsonStore,
   createDurableSqliteStore,
+  writeOwnerOnlyAtomic,
 } from '../shell/src/dev-runtime/host-store'
 
 describe('durable host store permissions', () => {
@@ -263,6 +265,196 @@ describe('memoised durable JSON store', () => {
       store.save([{ value: 'x' }])
       expect(store.load()).not.toBe(store.load())
       expect(store.load().records).toEqual([{ value: 'x' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a durable store that cannot be written or read', () => {
+  const stateDir = (root: string) => join(root, 'state')
+  const jsonStore = (root: string, schemaVersion = 1) =>
+    createDurableJsonStore<{ value: string }>({
+      file: join(stateDir(root), 'records.json'),
+      schemaVersion,
+      label: 'json test',
+    })
+
+  // A file size limit makes the system take part of a write and refuse the rest, like a full disk.
+  test.skipIf(process.platform === 'win32')(
+    'a disk that takes only part of a save keeps the saved records',
+    () => {
+      const root = mkdtempSync(join(tmpdir(), 'adea-host-store-full-'))
+      try {
+        jsonStore(root).save([{ value: 'saved' }])
+        writeOwnerOnlyAtomic(join(stateDir(root), 'ledger.json'), 'saved ledger')
+        sqliteStore(root).save([{ value: 'saved' }])
+        const files = readdirSync(stateDir(root)).toSorted()
+        const script = `
+        import { createDurableJsonStore, createDurableSqliteStore, writeOwnerOnlyAtomic } from ${JSON.stringify(join(import.meta.dir, '../shell/src/dev-runtime/host-store.ts'))}
+        const [dir] = process.argv.slice(-1)
+        const big = 'x'.repeat(100_000)
+        const outcome = []
+        for (const write of [
+          () => createDurableJsonStore({ file: dir + '/records.json', schemaVersion: 1, label: 'json test' }).save([{ value: big }]),
+          () => writeOwnerOnlyAtomic(dir + '/ledger.json', big),
+          () => createDurableSqliteStore({ file: dir + '/records.sqlite3', schemaVersion: 1, label: 'test sqlite', scope: ${JSON.stringify(scope)} }).save([{ value: big }]),
+        ]) {
+          try {
+            write()
+            outcome.push('saved')
+          } catch (error) {
+            outcome.push(error.code)
+          }
+        }
+        console.log(JSON.stringify(outcome))`
+        const child = Bun.spawnSync({
+          cmd: [
+            'sh',
+            '-c',
+            `trap '' XFSZ; ulimit -f 80; exec "$0" -e "$1" "$2"`,
+            process.execPath,
+            script,
+            stateDir(root),
+          ],
+          stderr: 'inherit',
+        })
+        expect(JSON.parse(child.stdout.toString())).toEqual(['EFBIG', 'EFBIG', 'unavailable'])
+        expect(jsonStore(root).load().records).toEqual([{ value: 'saved' }])
+        expect(readFileSync(join(stateDir(root), 'ledger.json'), 'utf8')).toBe('saved ledger')
+        expect(sqliteStore(root).load().records).toEqual([{ value: 'saved' }])
+        // No half-written temporary, and no recovery copy of a database that is not damaged.
+        expect(
+          readdirSync(stateDir(root))
+            .filter((name) => !/-(?:wal|shm)$/.test(name))
+            .toSorted()
+        ).toEqual(files)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+  )
+
+  test('a store a newer version wrote stays in place and is never written over', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-newer-'))
+    try {
+      jsonStore(root, 2).save([{ value: 'from the newer app' }])
+      const older = jsonStore(root)
+      const code = (run: () => unknown) => {
+        try {
+          run()
+        } catch (error) {
+          return (error as { code?: string }).code
+        }
+      }
+      expect(code(() => older.load())).toBe('unsupported_version')
+      expect(code(() => older.load())).toBe('unsupported_version')
+      // A caller that gave up on the read and saves what it has is refused too.
+      expect(code(() => older.save([{ value: 'older' }]))).toBe('unsupported_version')
+      expect(readdirSync(stateDir(root))).toEqual(['records.json'])
+      expect(jsonStore(root, 2).load().records).toEqual([{ value: 'from the newer app' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a store read at start loads a newer version as empty, and never loses it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-start-'))
+    try {
+      const file = join(stateDir(root), 'records.json')
+      const open = (onNewer: 'empty' | 'replace') =>
+        createDurableJsonStore<{ value: string }>({
+          file,
+          schemaVersion: 1,
+          label: 'test',
+          onNewer,
+        })
+      jsonStore(root, 2).save([{ value: 'from the newer app' }])
+      const newer = readFileSync(file, 'utf8')
+      expect(open('empty').load().records).toEqual([])
+      expect(() => open('empty').save([{ value: 'older' }])).toThrow(/newer version of Adea/)
+      expect(readFileSync(file, 'utf8')).toBe(newer)
+
+      expect(open('replace').load().records).toEqual([])
+      open('replace').save([{ value: 'older' }])
+      expect(open('replace').load().records).toEqual([{ value: 'older' }])
+      const kept = readdirSync(stateDir(root)).filter((name) => name.includes('.newer-'))
+      expect(kept.map((name) => readFileSync(join(stateDir(root), name), 'utf8'))).toEqual([newer])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a damaged store that cannot be moved aside is copied before it is replaced', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-held-'))
+    const store = jsonStore(root)
+    store.save([{ value: 'saved' }])
+    const damaged = '{"schemaVersion":1,"records":[{"value":"precious'
+    writeFileSync(join(stateDir(root), 'records.json'), damaged)
+    // Windows refuses to rename a file another program (a virus scanner) has open.
+    const rename = fs.renameSync
+    const held = spyOn(fs, 'renameSync').mockImplementation(((from: string, to: string) => {
+      if (to.includes('.corrupt-')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+      rename(from, to)
+    }) as never)
+    try {
+      expect(() => store.load()).toThrow()
+      expect(() => store.load()).toThrow()
+      store.save([{ value: 'new' }])
+      const kept = readdirSync(stateDir(root)).filter((name) => name.includes('.corrupt-'))
+      expect(kept.map((name) => readFileSync(join(stateDir(root), name), 'utf8'))).toEqual([
+        damaged,
+      ])
+      expect(store.load().records).toEqual([{ value: 'new' }])
+    } finally {
+      held.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a damaged store keeps its exact bytes aside', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-damaged-'))
+    try {
+      const damaged = Buffer.from([0x7b, 0xff, 0xfe, 0x00, 0x80])
+      jsonStore(root).save([])
+      writeFileSync(join(stateDir(root), 'records.json'), damaged)
+      expect(() => jsonStore(root).load()).toThrow('corrupt_state')
+      const [kept, ...rest] = readdirSync(stateDir(root))
+      expect(rest).toEqual([])
+      expect(kept).toStartWith('records.json.corrupt-')
+      expect(readFileSync(join(stateDir(root), kept!)).equals(damaged)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a database another process holds is not called damaged', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-busy-'))
+    try {
+      sqliteStore(root).save([{ value: 'first' }])
+      const other = new Database(join(stateDir(root), 'records.sqlite3'))
+      other.exec('BEGIN IMMEDIATE')
+      expect(() => sqliteStore(root).save([{ value: 'second' }])).toThrow('SQLITE_BUSY')
+      other.exec('ROLLBACK')
+      other.close()
+      expect(readdirSync(stateDir(root)).some((name) => name.includes('.corrupt-'))).toBe(false)
+      sqliteStore(root).save([{ value: 'second' }])
+      expect(sqliteStore(root).load().records).toEqual([{ value: 'second' }])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a damaged database read again and again keeps one copy', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-host-store-copies-'))
+    try {
+      sqliteStore(root).save([{ value: 'x' }])
+      writeFileSync(join(stateDir(root), 'records.sqlite3'), 'not a database'.repeat(100))
+      for (let index = 0; index < 3; index += 1)
+        expect(() => sqliteStore(root).load()).toThrow('corrupt_state')
+      expect(readdirSync(stateDir(root)).filter((name) => name.includes('.corrupt-'))).toHaveLength(
+        1
+      )
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

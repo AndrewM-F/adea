@@ -1,3 +1,4 @@
+import { AuthSessionUnavailableError } from './errors'
 import {
   normalizeProviderSession,
   type AuthProviderName,
@@ -31,6 +32,7 @@ export interface AuthDriver {
 
 export interface AuthAdapter {
   getSession(): Promise<AuthResult | null>
+  /** Throws {@link AuthSessionUnavailableError} when the session store cannot answer. */
   refreshSession(): Promise<AuthResult | null>
   revokeSession(sessionId: string): Promise<void>
   signIn(credentials: AuthCredentials): Promise<AuthResult>
@@ -56,7 +58,8 @@ export function createAuthAdapter(
     async refreshSession() {
       try {
         return normalizeProviderSession(await driver.refreshSession(), { provider })
-      } catch {
+      } catch (error) {
+        if (error instanceof AuthSessionUnavailableError) throw error
         return null
       }
     },

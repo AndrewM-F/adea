@@ -1,6 +1,7 @@
 // One project per machine and folder (adea#326): the instance store, its migration from the
 // multi-folder projects of adea#316, rollback, offline machines and ambiguous bindings.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -172,6 +173,35 @@ describe('project instance migration', () => {
       rmSync(path)
       const again = await run<DevRuntimePage<ProjectFolder>>('dev.project.folderList', {})
       expect(instanceIds(again.items)).toEqual(instanceIds(first.items))
+    })
+  )
+
+  test(
+    'the saved folders and their projects are flushed before they replace the saved ones',
+    withDataDir(async (dataDir) => {
+      writeLegacyFolders(dataDir)
+      const folders = createProjectFolderStore({ path: projectFoldersPath(dataDir, scope) })
+      const instances = createProjectInstanceStore({ path: projectInstancesPath(dataDir, scope) })
+      const steps: string[] = []
+      const { fsyncSync, renameSync } = fs
+      const flush = spyOn(fs, 'fsyncSync').mockImplementation((fd) => {
+        steps.push('flush')
+        fsyncSync(fd)
+      })
+      const rename = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        steps.push('rename')
+        renameSync(from, to)
+      })
+      try {
+        instances.sync(folders.list())
+        expect(steps.slice(0, 2)).toEqual(['flush', 'rename'])
+        steps.length = 0
+        folders.remove(folders.list().at(-1)!.id)
+        expect(steps.slice(0, 2)).toEqual(['flush', 'rename'])
+      } finally {
+        flush.mockRestore()
+        rename.mockRestore()
+      }
     })
   )
 

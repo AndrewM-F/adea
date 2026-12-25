@@ -419,18 +419,22 @@ const agentIn = (session: string) => ({
   may: { configure: true, archive: true },
 })
 
-const inSession = (calls: Record<string, (input: any) => unknown>) => {
+const inSession = (
+  calls: Record<string, (input: any) => unknown>,
+  first = 'a',
+  returned?: RoamReturned[]
+) => {
   const fake = fakeRoam<RoamAgentOps>(calls, ({ op, handlers }) => {
     if (op === 'commands.scope') handlers.onEvent({ may: ['read', 'send', 'stop'], working: false })
     if (op === 'spend.watch') handlers.onEvent(spend())
   })
-  const [session, setSession] = createSignal('a')
+  const [session, setSession] = createSignal(first)
   const [quote, setQuote] = createSignal<{ text: string }>()
   const root = show(() => (
     <RoamSessionComposer
       roam={fake.roam}
       target={{ session: session(), conversation: '1' }}
-      state={live()}
+      state={{ ...live(), ...(returned ? { returned } : {}) }}
       agent={agentIn(session()) as never}
       self="me"
       quote={quote()}
@@ -675,6 +679,29 @@ describe('going from one conversation to another', () => {
     }
     const sent = view.made.filter(({ op }) => op === 'conversation.send')
     expect((sent[1]!.input as any).requestId).toBe((sent[0]!.input as any).requestId)
+  })
+
+  test('a message taken back without an answer is in the draft, once', async () => {
+    let tries = 0
+    const back = { item: 1, text: 'came back', mentions: [] } as unknown as RoamReturned
+    const view = inSession(
+      {
+        'conversation.take': () => {
+          tries += 1
+          if (tries === 1) throw new RoamError('unavailable')
+          return { taken: true }
+        },
+      },
+      'back',
+      [back]
+    )
+    await settle()
+    for (const count of [1, 2]) {
+      button(view.root, 'Edit')!.click()
+      await until(() => tries === count)
+      await settle()
+      expect(field(view.root).value).toBe('came back')
+    }
   })
 })
 

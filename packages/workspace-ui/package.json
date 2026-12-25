@@ -534,6 +534,13 @@
       "import": "./dist/conventional-workspace-shell.js",
       "default": "./dist/conventional-workspace-shell.js"
     },
+    "./retained-command": {
+      "types": "./dist/retained-command.d.ts",
+      "solid": "./src/retained-command.ts",
+      "development": "./src/retained-command.ts",
+      "import": "./dist/retained-command.js",
+      "default": "./dist/retained-command.js"
+    },
     "./create-workspace-dialogs": {
       "types": "./dist/create-workspace-dialogs.d.ts",
       "solid": "./src/create-workspace-dialogs.tsx",

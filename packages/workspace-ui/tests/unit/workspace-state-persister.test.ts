@@ -46,6 +46,21 @@ describe('workspace state persister', () => {
     expect(recorder.writes).toEqual([{ change: 1 }])
   })
 
+  test('steady typing is written while it goes on, not only after it stops', async () => {
+    const recorder = createRecorder()
+    const persister = createWorkspaceStatePersister(recorder.write, 300, 2_000)
+
+    for (let change = 1; change <= 50; change += 1) {
+      persister.save({ change })
+      await sleep(100)
+    }
+
+    // Five seconds without a pause: a crash now loses at most the last two.
+    expect(recorder.writes.length).toBeGreaterThanOrEqual(2)
+    expect(recorder.writes.length).toBeLessThanOrEqual(4)
+    expect(recorder.writes.at(-1)!.change).toBeGreaterThan(30)
+  })
+
   test('flush without pending state is a no-op', () => {
     const recorder = createRecorder()
     const persister = createWorkspaceStatePersister(recorder.write, 20)

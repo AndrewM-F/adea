@@ -210,6 +210,7 @@ export function createSteerCoordinator(input: {
         file: input.storageFile,
         schemaVersion: 1,
         label: 'steer outcomes',
+        onNewer: 'replace',
       })
     : undefined
 

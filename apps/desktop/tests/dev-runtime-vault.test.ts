@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -479,6 +480,29 @@ describe('credential vault', () => {
         audience: 'runtime_driver',
       })
       expect(resolved.reveal()).toBe(next)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('rotation never writes into the sealed credential it replaces', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-vault-'))
+    try {
+      const instance = vault(dataDir)
+      const ref = enroll(instance)
+      const vaultDir = join(dataDir, 'dev-runtime', 'vault')
+      const sealed = join(vaultDir, `${ref.id}.sealed`)
+      const before = readFileSync(sealed, 'utf8')
+      // A second name for the same file: a write in place, which a full disk cuts off, shows here.
+      linkSync(sealed, join(dataDir, 'old-credential'))
+      instance.rotate({
+        scope,
+        credentialRefId: ref.id,
+        secret: 'rotated-secret-value',
+        expectedVersion: ref.version,
+      })
+      expect(readFileSync(join(dataDir, 'old-credential'), 'utf8')).toBe(before)
+      expect(readFileSync(sealed, 'utf8')).not.toBe(before)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }

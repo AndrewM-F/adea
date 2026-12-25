@@ -13,6 +13,11 @@ export const PI_DEVICE_RELAY_AUDIENCE = 'adea-pi-relay'
 
 /** The worker route a machine opens its relay socket on. */
 export const PI_DEVICE_RELAY_CONNECT_PATH = '/api/v1/pi-relay/connect'
+/**
+ * Sent with `1` when a machine opens its next socket while the last one still works: the relay then
+ * lets the last one finish the requests it already carried. Without it the last one ends at once.
+ */
+export const PI_DEVICE_RELAY_HANDOVER_HEADER = 'x-adea-relay-handover'
 
 /**
  * End-to-end relay (device relay v2). A browser, phone or another of the user's devices seals each

@@ -7,6 +7,8 @@ const { render } = await import('@solidjs/web')
 const { createEffect, createRoot, createSignal, flush, Show } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 const { createPendingOpenings, openingRetryDraft } = await import('../../src/pending-openings')
+const { keptOpenings } = await import('../../src/composer-keep')
+const { workspaceStore } = await import('@adea-ai/state')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
 
 let dispose: (() => void) | undefined
@@ -184,4 +186,75 @@ test('a send that fails after switching away restores the text into its own draf
 test('a failed opening never overwrites text written in its conversation since', () => {
   expect(openingRetryDraft('Edited meanwhile', opening)).toBeUndefined()
   expect(openingRetryDraft('  ', opening)).toBe('Plan the launch')
+})
+
+const draftOf = (channelId: string) => workspaceStore.snapshot().drafts[channelId] ?? ''
+
+/** The workspace's opening messages over its drafts, as the shell wires them. */
+function launch() {
+  const openings = createRoot(() =>
+    createPendingOpenings({
+      saved: keptOpenings,
+      giveBack: ({ channelId, submission }) => {
+        const draft = openingRetryDraft(draftOf(channelId), submission)
+        if (draft === undefined) return draftOf(channelId) === submission.bodyText
+        workspaceStore.getState().setDraft(channelId, draft)
+        return true
+      },
+    })
+  )
+  const type = (channelId: string, value: string) => {
+    workspaceStore.getState().setDraft(channelId, value)
+    if (!value.trim()) openings.emptied(channelId)
+    flush()
+  }
+  return { openings, type }
+}
+
+test('an opening message still on its way when the app closed is back in its conversation', () => {
+  const before = launch()
+  before.openings.start({ channelId: 'crash', submission: opening })
+  before.openings.taken('crash')
+  flush()
+
+  const after = launch()
+  after.openings.restore()
+  flush()
+  expect(draftOf('crash')).toBe('Plan the launch')
+  // Sending it again repeats the message the server may already hold.
+  expect(after.openings.retained('crash')).toEqual(opening)
+
+  after.openings.settle('crash')
+  after.type('crash', '')
+  const later = launch()
+  later.openings.restore()
+  flush()
+  expect(draftOf('crash')).toBe('')
+})
+
+test('an opening message not sent before a workspace switch goes back to its draft', () => {
+  const { openings } = launch()
+  openings.start({ channelId: 'left', submission: opening })
+  openings.clear()
+  flush()
+  expect(openings.toSend('left')).toBeUndefined()
+  expect(draftOf('left')).toBe('Plan the launch')
+  expect(openings.retained('left')).toEqual(opening)
+})
+
+test('an opening message that failed while something else was typed comes back after it', () => {
+  const { openings, type } = launch()
+  openings.start({ channelId: 'busy', submission: opening })
+  openings.taken('busy')
+  type('busy', 'Also check the budget')
+  openings.failed('busy')
+  flush()
+  expect(draftOf('busy')).toBe('Also check the budget')
+
+  type('busy', '')
+  expect(draftOf('busy')).toBe('Plan the launch')
+  // Deleting it is the person's choice: it does not come back again.
+  type('busy', '')
+  expect(draftOf('busy')).toBe('')
+  expect(openings.retained('busy')).toBeUndefined()
 })

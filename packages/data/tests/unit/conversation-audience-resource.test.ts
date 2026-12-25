@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { messageQueryOptions, settledConversationPage, useQuery } from '../../src'
+import { messageQueryOptions, settledConversationPage, settledData, useQuery } from '../../src'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { QueryClient } from '@tanstack/solid-query'
 import { createEffect, createRoot, createSignal, flush } from 'solid-js'
@@ -28,7 +28,7 @@ if (isServer) {
     expect(child.error).toBeUndefined()
     expect(child.signal).toBeNull()
     expect(child.status, output).toBe(0)
-    expect(output).toContain('3 pass')
+    expect(output).toContain('5 pass')
     expect(output).toContain('0 fail')
   }, 12_000)
 } else {
@@ -118,6 +118,46 @@ if (isServer) {
       client.clear()
     }
   })
+
+  for (const [what, status, kept] of [
+    ['an outage', 502, true],
+    ['a refusal', 403, false],
+  ] as const)
+    test(`a later read that ends in ${what} ${kept ? 'keeps' : 'withdraws'} the list on screen`, async () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      let failing = false
+      const mounted = createRoot((dispose) => ({
+        dispose,
+        query: useQuery(
+          () => ({
+            queryKey: ['workspaces', workspaceId, 'tasks', 'list'],
+            queryFn: async () => {
+              if (failing) throw Object.assign(new Error('failed'), { status })
+              return Object.assign(['Write the report'], { conversationAudienceEpoch: 0 })
+            },
+            structuralSharing: false,
+          }),
+          () => client
+        ),
+      }))
+      try {
+        await tick()
+        await tick()
+        flush()
+        expect([...settledData(mounted.query)!]).toEqual(['Write the report'])
+        failing = true
+        await client.refetchQueries()
+        await tick()
+        flush()
+        expect(mounted.query.isError).toBe(true)
+        expect(settledData(mounted.query)?.length).toBe(kept ? 1 : undefined)
+        expect(settledConversationPage(mounted.query, 0)?.length).toBe(kept ? 1 : undefined)
+        expect(settledConversationPage(mounted.query, 1)).toBeUndefined()
+      } finally {
+        mounted.dispose()
+        client.clear()
+      }
+    })
 
   test('canonical page fetches retain their admission epoch even if the audience changes while awaiting the API', async () => {
     workspaceStore.setState({ conversationAudienceEpochs: { [workspaceId]: 0 } })

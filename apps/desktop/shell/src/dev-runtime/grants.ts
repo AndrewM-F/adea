@@ -76,6 +76,7 @@ export function createProjectGrantAuthority(options: {
     file: join(dataDir, 'dev-runtime', 'grants', 'grants.json'),
     schemaVersion: 1,
     label: 'project grant',
+    onNewer: 'empty',
   })
 
   function load(): ReadonlyArray<ProjectGrantRecord> {

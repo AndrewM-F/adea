@@ -92,7 +92,9 @@ export async function downloadPinnedFile(
         alive()
         received += chunk.byteLength
         if (received > bytes) throw new DownloadRefusedError(`${label} is larger than pinned`)
-        await file.write(chunk)
+        // A nearly full disk can take only part of a write without an error.
+        for (let written = 0; written < chunk.byteLength;)
+          written += (await file.write(chunk, written, chunk.byteLength - written)).bytesWritten
         if (received - reported >= REPORT_BYTES || received === bytes) {
           reported = received
           options.onReceived?.(received)

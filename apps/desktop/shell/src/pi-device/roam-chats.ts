@@ -21,6 +21,8 @@ const STARTS: Readonly<Record<string, string>> = {
   'widgets.send': 'workspace',
 }
 const LIST_MS = 15_000
+/** Beside the workspaces in a file that replaced a damaged one: what is not in it is not known. */
+const UNREAD = '*'
 /** Memory helps an answer, it never holds one up for longer than this. */
 const ATTACH_WAIT_MS = 10_000
 
@@ -75,19 +77,30 @@ export function createRoamChats(
   const attached = new Map<string, Promise<void>>()
 
   /** Throws on a file that cannot be read, because a copy must never pass for whole without its
-   * chats. A whole list from Roam replaces such a file. */
-  function kept(replacing = false): Kept {
+   * chats. A whole list from Roam replaces such a file, or what it held for that workspace. The
+   * other workspaces' chats went with a file replaced so, and stay unread until Roam lists them. */
+  function kept(workspaceId: string, replacing = false): { all: Kept; mine: readonly RoamChat[] } {
+    let all: Kept = { [UNREAD]: [] }
     try {
-      return record(JSON.parse(readFileSync(options.file, 'utf8'))) as Kept
+      const value: unknown = JSON.parse(readFileSync(options.file, 'utf8'))
+      if (value === null || typeof value !== 'object' || Array.isArray(value))
+        throw new Error('not a list of chats')
+      all = value as Kept
+      const mine: unknown = all[workspaceId]
+      if (mine === undefined && !(UNREAD in all)) return { all, mine: [] }
+      if (Array.isArray(mine) && mine.every((chat) => typeof record(chat).id === 'string'))
+        return { all, mine: mine as RoamChat[] }
+      throw new Error('unread')
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT' || replacing) return {}
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { all: {}, mine: [] }
+      if (replacing) return { all, mine: [] }
       throw new Error('ROAM_CHATS_UNREADABLE', { cause: error })
     }
   }
 
-  function keep(workspaceId: string, rows: readonly RoamChat[], whole = false): void {
-    const all = kept(whole)
-    if (JSON.stringify(all[workspaceId] ?? []) === JSON.stringify(rows)) return
+  function keep(workspaceId: string, all: Kept, rows: readonly RoamChat[]): void {
+    const known = all[workspaceId] ?? (UNREAD in all ? undefined : [])
+    if (JSON.stringify(known) === JSON.stringify(rows)) return
     writeFileDurably(options.file, `${JSON.stringify({ ...all, [workspaceId]: rows })}\n`)
   }
 
@@ -103,14 +116,15 @@ export function createRoamChats(
 
   /** `whole`: every chat there is, so one that is missing was deleted. */
   function learn(workspaceId: string, rows: readonly Row[], whole: boolean): readonly RoamChat[] {
-    const before = kept(whole)[workspaceId] ?? []
+    const { all, mine: before } = kept(workspaceId, whole)
     const found = new Map(whole ? [] : before.map((chat) => [chat.id, chat] as const))
     for (const row of rows) {
       const known = before.find(({ id }) => id === row.id)
       found.set(row.id as string, chatOf(row, known))
     }
     const next = [...found.values()]
-    keep(workspaceId, next, whole)
+    // A full disk does not make the list wrong: a copy goes on with it.
+    quietly(() => keep(workspaceId, all, next))
     return next
   }
 
@@ -125,7 +139,7 @@ export function createRoamChats(
   async function chats(workspaceId: string): Promise<readonly RoamChat[]> {
     const roam = options.session(workspaceId)
     const live = roam && (await listed(roam))
-    if (!roam || !live) return kept()[workspaceId] ?? []
+    if (!roam || !live) return kept(workspaceId).mine
     const signal = AbortSignal.timeout(LIST_MS)
     const archived = await roam.call('sessions.archived', {}, signal)
     return 'ok' in archived
@@ -170,12 +184,14 @@ export function createRoamChats(
         if (typeof removed === 'string') {
           options.memory.forget(removed)
           attached.delete(removed)
-          quietly(() =>
+          quietly(() => {
+            const { all, mine: before } = kept(workspaceId)
             keep(
               workspaceId,
-              (kept()[workspaceId] ?? []).filter(({ id }) => id !== removed)
+              all,
+              before.filter(({ id }) => id !== removed)
             )
-          )
+          })
         }
         return answer
       },

@@ -272,3 +272,45 @@ describe('the stored upload', () => {
     expect(await (await readHomeUpload())?.text()).toBe('x')
   })
 })
+
+test('an uploaded background counts as saved only once its transaction commits', async () => {
+  // A database that takes the write and then refuses the commit, as a full disk does.
+  const db = {
+    close: () => {},
+    transaction() {
+      const transaction = Object.assign(new EventTarget(), {
+        error: new DOMException('full', 'QuotaExceededError'),
+        objectStore: () => ({
+          put() {
+            const request = Object.assign(new EventTarget(), { result: 'upload', error: null })
+            queueMicrotask(() => {
+              request.dispatchEvent(new Event('success'))
+              queueMicrotask(() => transaction.dispatchEvent(new Event('abort')))
+            })
+            return request
+          },
+        }),
+      })
+      return transaction
+    },
+  }
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      open() {
+        const request = Object.assign(new EventTarget(), { result: db })
+        queueMicrotask(() => request.dispatchEvent(new Event('success')))
+        return request
+      },
+    },
+  })
+  try {
+    await expect(writeHomeUpload(new Blob(['webp']))).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    })
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'indexedDB', before)
+    else Reflect.deleteProperty(globalThis, 'indexedDB')
+  }
+})

@@ -101,3 +101,24 @@ test('a waiting browser reads again when its tab is shown, and never once it is 
     dispose()
   })
 })
+
+test('a browser that waits for approval keeps asking after one read fails', async () => {
+  await createRoot(async (dispose) => {
+    let reads = 0
+    const state = useRelayAccess(() => async () => {
+      reads++
+      if (reads === 2) throw new Error('relay unreachable')
+      return reads === 1 ? 'pending' : 'approved'
+    })
+    await settle()
+    expect(state()).toBe('pending')
+    await show('hidden')
+    await show('visible')
+    expect(reads).toBe(2)
+    expect(state()).toBe('pending')
+    await show('hidden')
+    await show('visible')
+    expect(state()).toBe('approved')
+    dispose()
+  })
+})

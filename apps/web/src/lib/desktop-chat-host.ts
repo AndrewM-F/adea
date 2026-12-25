@@ -395,11 +395,24 @@ export function createDesktopChatModelHost(
           blocks: mirrored.blocks,
         })
       }
-      // This window held a draft the other windows have not seen yet: share it. An entry left
-      // from an older generation goes.
-      if (held.text.length > 0 || mirrored)
-        writeMirror(scope, conversation.runtimeSessionId, conversation.generation, held)
-      return conversation
+      // This window is behind the session: the later generation's draft is not its to touch.
+      if (mirrored && mirrored.generation > conversation.generation) return conversation
+      // Typed before the session was resumed (each resume is a new generation, so the draft of an
+      // app that was closed is always from an earlier one): the unsent text moves along with it.
+      const kept =
+        held.text.length === 0 && mirrored
+          ? model.setDraft(conversation.runtimeSessionId, {
+              text: mirrored.text,
+              blocks: mirrored.blocks,
+            })
+          : conversation
+      // This window held a draft the other windows have not seen yet: share it.
+      if (kept.draft.length > 0 || mirrored)
+        writeMirror(scope, conversation.runtimeSessionId, conversation.generation, {
+          text: kept.draft,
+          blocks: kept.draftBlocks,
+        })
+      return kept
     },
     subscribeDrafts(listener) {
       draftListeners.add(listener)

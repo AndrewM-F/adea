@@ -36,6 +36,11 @@ export type SyncedItem = {
   /** The heads a local edit was based on, kept when a remote change arrived before it was sent. */
   base?: string[]
   /**
+   * The heads the file in the folder came from, while a version pulled since is not in place yet (its
+   * download failed, say): a change made meanwhile replaces these, never the version not seen.
+   */
+  made?: string[]
+  /**
    * Copies of other devices' losing concurrent versions this device wrote. `metadata` is the
    * copy's local stat identity when it last matched `sha256`, so an untouched copy is not re-hashed.
    */
@@ -107,6 +112,7 @@ export function leaveFolder(state: PiSyncState): void {
     delete item.objectId
     delete item.dataKey
     delete item.base
+    delete item.made
     delete item.copies
   }
 }

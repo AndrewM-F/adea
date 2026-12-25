@@ -82,13 +82,15 @@ function read(storage: KeyValueStorage | undefined, key: string): unknown {
   }
 }
 
-function write(storage: KeyValueStorage | undefined, key: string, value: unknown): void {
-  if (!storage) return
+/** Whether the write landed. A full or unavailable store keeps the in-memory value. */
+function write(storage: KeyValueStorage | undefined, key: string, value: unknown): boolean {
+  if (!storage) return false
   try {
     if (value === undefined) storage.removeItem(key)
     else storage.setItem(key, JSON.stringify(value))
+    return true
   } catch {
-    // A full or unavailable store keeps the in-memory value.
+    return false
   }
 }
 
@@ -140,8 +142,6 @@ export function decodePreferences(value: unknown): AppPreferences {
   }
 }
 
-const MAX_COMMENTS = 100
-
 export function decodeDraft(value: unknown): ReviewDraft | undefined {
   if (!isRecord(value) || !isString(value.headSha, 64) || typeof value.body !== 'string')
     return undefined
@@ -149,7 +149,7 @@ export function decodeDraft(value: unknown): ReviewDraft | undefined {
     value.verdict === 'approve' || value.verdict === 'request_changes' ? value.verdict : 'comment'
   const comments: PendingComment[] = []
   if (Array.isArray(value.comments))
-    for (const entry of value.comments.slice(0, MAX_COMMENTS)) {
+    for (const entry of value.comments) {
       if (
         !isRecord(entry) ||
         !isString(entry.id, 64) ||
@@ -171,27 +171,46 @@ export function decodeDraft(value: unknown): ReviewDraft | undefined {
         line: entry.line as number,
         side: entry.side,
         ...(startLine !== undefined ? { startLine } : {}),
-        body: entry.body.slice(0, 65_536),
+        body: entry.body,
       })
     }
-  return { headSha: value.headSha, body: value.body.slice(0, 65_536), verdict, comments }
+  return { headSha: value.headSha, body: value.body, verdict, comments }
 }
 
 export function createAppStorage(storage: KeyValueStorage | undefined, scope: Scope) {
   const base = `${PREFIX}:${scopeKey(scope)}`
+  // Drafts the store refused: kept here, so leaving the pull request does not lose them.
+  const unsaved = new Map<string, ReviewDraft | undefined>()
+  /** Keeps the stored text of a draft that does not read whole: the next save replaces it. */
+  const keepDamaged = (key: string, draft: ReviewDraft | undefined) => {
+    try {
+      const raw = storage?.getItem(key)
+      if (!raw) return
+      const stored = read(storage, key)
+      const comments = isRecord(stored) ? stored.comments : undefined
+      if (!draft || (Array.isArray(comments) && comments.length > draft.comments.length))
+        storage?.setItem(`${key}:quarantine:v1`, raw)
+    } catch {
+      // A store that refuses the copy still has the draft itself until the next save.
+    }
+  }
   const commentKey = (pullRequestId: string, threadId?: string) =>
     `${base}:comment:${pullRequestId}${threadId === undefined ? '' : `:${threadId}`}`
   return {
     loadPreferences: (): AppPreferences => decodePreferences(read(storage, `${base}:prefs`)),
     savePreferences: (value: AppPreferences) => write(storage, `${base}:prefs`, value),
-    loadDraft: (pullRequestId: string): ReviewDraft | undefined =>
-      decodeDraft(read(storage, `${base}:draft:${pullRequestId}`)),
-    saveDraft: (pullRequestId: string, draft: ReviewDraft | undefined) =>
-      write(
-        storage,
-        `${base}:draft:${pullRequestId}`,
-        draft && (draft.comments.length > 0 || draft.body.length > 0) ? draft : undefined
-      ),
+    loadDraft: (pullRequestId: string): ReviewDraft | undefined => {
+      if (unsaved.has(pullRequestId)) return unsaved.get(pullRequestId)
+      const key = `${base}:draft:${pullRequestId}`
+      const draft = decodeDraft(read(storage, key))
+      keepDamaged(key, draft)
+      return draft
+    },
+    saveDraft: (pullRequestId: string, draft: ReviewDraft | undefined) => {
+      const next = draft && (draft.comments.length > 0 || draft.body.length > 0) ? draft : undefined
+      if (write(storage, `${base}:draft:${pullRequestId}`, next)) unsaved.delete(pullRequestId)
+      else unsaved.set(pullRequestId, next)
+    },
     /** A comment being typed, or a reply to one of its threads; empty when there is none. */
     loadComment: (pullRequestId: string, threadId?: string): string => {
       const value = read(storage, commentKey(pullRequestId, threadId))

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '6c091ad2fb478898664d1da0df15c8e9e3f28b566eb852efe2e1512604c11dd9'
+export const SOURCE_SHA256 = '5ffa7d359dd79a1962912039544d4ca8ab8eea658a264519c1d5790f7ee49952'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -54,6 +54,7 @@ export function acceptanceEntryFrom(source: string): string {
   agentOwner === 'roam'
     ? accountlessQualificationKeychain()
     : await createPlatformKeychainPort({
+        keyringProblem: bootCredentialStore.problem,
         onWriteFailure: (problem) =>
           shellLog(\`desktop shell: the OS keyring refused a sign-in write (\${problem})\`),
       })`,
@@ -65,6 +66,7 @@ export function acceptanceEntryFrom(source: string): string {
   return createPlatformKeychainPort({
     service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
     accounts: USAGE_LIMIT_PROVIDERS,
+    keyringProblem: bootCredentialStore.problem,
     onWriteFailure: (problem) =>
       shellLog(\`desktop shell: the OS keyring refused a usage key write (\${problem})\`),
   })
@@ -82,6 +84,7 @@ export function acceptanceEntryFrom(source: string): string {
       ? await createPlatformKeychainPort({
           service: messagingService,
           accounts: [MESSAGING_TOKENS_ACCOUNT],
+          keyringProblem: bootCredentialStore.problem,
           onWriteFailure: (problem) =>
             shellLog(\`desktop shell: the OS keyring refused a messaging token write (\${problem})\`),
         }).then((port) => {
@@ -100,7 +103,8 @@ export function acceptanceEntryFrom(source: string): string {
     result,
     `createExternalAgentSecrets(
         isolatedCredentialServiceName('com.adea.desktop.external-agents', ACTIVE_DESKTOP_PROFILE),
-        shellLog
+        shellLog,
+        bootCredentialStore.problem
       )`,
     'Promise.resolve(createAcceptanceMemoryKeychainPort())'
   )

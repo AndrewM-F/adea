@@ -59,6 +59,8 @@ export type LeadTurnView = Readonly<{
    * `unknown` status with cause `provider_error`). Kept until a later status says otherwise.
    */
   providerUnreachable?: boolean
+  /** The machine gave no answer to the last payer read, so it is read again until it does. */
+  payerUnanswered?: boolean
   /**
    * Why the last prepare left the turn unprepared, as a bounded code: the machine's own refusal
    * (`machineRefusal`), or this window's failure to reach it (`MACHINE_NOT_CONNECTED`, a relay
@@ -170,7 +172,8 @@ export type LeadTurnRefusalState =
  * The state a refused step reads as: the machine can't run the lead's pinned profile (see
  * relay-lead-turn's pin check), or Adea refused a step from a machine other than the one the turn
  * is bound to (409 `LEAD_TURN_MACHINE_MISMATCH`), or the machine already holds another turn for the
- * same message (its 409 `RELAY_MESSAGE_INTENT_CONFLICT`). Null for any other failure.
+ * same message (its 409 `RELAY_MESSAGE_INTENT_CONFLICT`). The desktop bridge passes the code as the
+ * error's message alone. Null for any other failure.
  */
 export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | null {
   if (!isRecord(error)) return null
@@ -303,6 +306,21 @@ const followed = new Set([
 /** Whether a turn in `state` is still re-read on the view's poll. */
 export function leadTurnFollowed(state: ApiLeadTurnStatus['state'] | undefined): boolean {
   return followed.has(state ?? '')
+}
+
+/** How long a finished turn whose answer is not in the chat yet is still re-read. */
+const ANSWER_OWED_MS = 2 * 60_000
+
+/**
+ * Whether a completed turn still owes its answer to the chat: saving it failed (a dropped
+ * connection, say) and nothing refused it for good. Each read saves it again, so the view's poll
+ * goes on for a short while instead of leaving the answer out until the chat is reopened.
+ */
+export function leadTurnAnswerOwed(turn: ApiLeadTurnStatus | null, now: number): boolean {
+  if (turn?.state !== 'completed' || turn.publishedMessageId || turn.publicationRefusal)
+    return false
+  const since = now - Date.parse(turn.observedAt ?? '')
+  return since < ANSWER_OWED_MS
 }
 
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
@@ -595,6 +613,7 @@ export function createLeadTurnViewController(options: {
       lastRefusal: refusalOf(turn),
       hostUnreachable: false,
       providerUnreachable: false,
+      payerUnanswered: false,
       setupFailure: unprepared(turn) ? setupFailure : null,
     })
   /** Whether the host's silence is still what the turn reads as: only while nothing prepared it. */
@@ -754,7 +773,7 @@ export function createLeadTurnViewController(options: {
             { workspaceId: scope.workspaceId, ...binding },
             { current: true, now: now() }
           )
-          update({ funding, payerUnread: false })
+          update({ funding, payerUnread: false, payerUnanswered: false })
         } catch (error) {
           if (!current(scope)) return
           console.info('ADEA lead turn: funding read failed', {
@@ -762,9 +781,14 @@ export function createLeadTurnViewController(options: {
             workspaceId: scope.workspaceId,
             intentId: view.turn?.intentId ?? null,
           })
-          update({ funding: null, payerUnread: false })
+          update({
+            funding: null,
+            payerUnread: false,
+            payerUnanswered: machineUnanswered(error),
+          })
         }
-      } else if (view.funding) update({ funding: null })
+      } else if (view.funding || view.payerUnanswered)
+        update({ funding: null, payerUnanswered: false })
       readFailures = 0
       if (view.notice === LEAD_TURN_READ_FAILED_COPY) update({ notice: null })
     } catch (error) {

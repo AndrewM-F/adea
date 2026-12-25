@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   routeFailureResponse,
+  storeRefusal,
   WorkspaceRouteAgentRevisionConflict,
   WorkspaceRouteCommandFailed,
   WorkspaceRouteForbidden,
@@ -149,6 +150,36 @@ describe('shared error catalogue', () => {
       body: { seen: 'boom' },
       cacheControl: null,
     })
+  })
+
+  test('a temporary database failure is 503 with Retry-After, never a refusal', async () => {
+    const lost = Object.assign(new Error('write CONNECTION_CLOSED'), { code: 'CONNECTION_CLOSED' })
+    const deadlock = new Error('Failed query', {
+      cause: Object.assign(new Error('deadlock detected'), { code: '40P01' }),
+    })
+    for (const cause of [lost, deadlock]) {
+      const answer = routeFailureResponse(
+        new WorkspaceRouteCommandFailed({ cause, resolution }),
+        request,
+        () => Response.json({ code: 'invalid_request' }, { status: 400 })
+      )
+      expect(answer.headers.get('retry-after')).toBe('1')
+      expect(await json(answer)).toEqual({
+        status: 503,
+        body: {
+          code: 'temporarily_unavailable',
+          message: 'Adea is unreachable. Try again shortly.',
+        },
+        cacheControl: 'no-store',
+      })
+      const own = storeRefusal(() => new WorkspaceRouteUnavailable())(cause)
+      expect(routeFailureResponse(own, request).status).toBe(503)
+    }
+    // A constraint violation is the store's refusal, not an outage.
+    const refused = Object.assign(new Error('duplicate key'), { code: '23505' })
+    expect(storeRefusal(() => new WorkspaceRouteUnavailable())(refused)).toBeInstanceOf(
+      WorkspaceRouteUnavailable
+    )
   })
 
   test('without a classifier a command failure rethrows its cause as a defect', () => {

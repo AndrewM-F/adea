@@ -19,6 +19,7 @@ import {
 } from './artifact-backfill'
 import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-workspaces'
 import { audienceEpochNow } from './audience-epoch'
+import { keptData } from './conversation-audience'
 import {
   registerReadStateReader,
   sharedReadState,
@@ -80,13 +81,13 @@ export type { MaybeAccessor } from './accessor'
  * so the workspace disappears), and a read of a query that failed throws its
  * error at the reader. Going through this guard makes a pending or failed query
  * render as "no data" — the behavior the workspace was built against — instead
- * of tearing the workspace down.
+ * of tearing the workspace down. A query that has loaded once keeps its data while
+ * a later read fails (`keptData`), so an outage never empties what is on screen.
  */
-export function settledData<TData>(result: {
-  readonly isSuccess: boolean
-  readonly data: TData | undefined
-}): TData | undefined {
-  return result.isSuccess ? result.data : undefined
+export function settledData<TData>(
+  result: Parameters<typeof keptData<TData>>[0]
+): TData | undefined {
+  return keptData(result)
 }
 
 /** How often the account summary polls for workspaces without an open stream. */

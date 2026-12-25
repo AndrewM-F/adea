@@ -71,6 +71,14 @@ export function loadPiDeviceSeed(store: VaultKeyStore, now = () => performance.n
       return existing
     }
     const seed = randomBytes(32)
+    // Two processes may both find none (`adea serve` and another command on a new machine): with a
+    // store that can tell, the first one's seed is the machine's, and both use it.
+    if (store.create) {
+      store.create(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+      const kept = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
+      if (kept?.byteLength !== 32) throw new Error('PI_DEVICE_SEED_NOT_RETAINED')
+      return kept
+    }
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
     const written = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
     if (!written?.equals(seed)) throw new Error('PI_DEVICE_SEED_NOT_RETAINED')

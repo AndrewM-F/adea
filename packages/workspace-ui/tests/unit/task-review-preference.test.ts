@@ -3,8 +3,10 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 const { flush } = await import('solid-js')
-const { setTaskReviewRequired, taskReviewRequired } =
-  await import('../../src/task-review-preference')
+// A copy of its own: one loaded by an earlier file listens to that file's window.
+const { setTaskReviewRequired, taskReviewRequired } = (await import(
+  `../../src/task-review-preference?${import.meta.file}`
+)) as typeof import('../../src/task-review-preference')
 
 afterAll(async () => {
   setTaskReviewRequired(true)

@@ -29,12 +29,18 @@ import {
 import {
   controlGrantsPath,
   createControlGrantStore,
+  type ControlGrantStore,
   octyPeerId,
   type ControlGrant,
 } from '../shell/src/pi-device/control-grants'
 import { createDirectDevHandler, type PeerDevCaller } from '../shell/src/pi-device/direct-dev'
 import { derivePiDeviceIdentity, deriveOctyIdentityKey } from '../shell/src/pi-device/identity'
-import { createOctyGate, octyAccess, type OctyHost } from '../shell/src/pi-device/octy-gate'
+import {
+  createOctyGate,
+  octyAccess,
+  setOctyAccess,
+  type OctyHost,
+} from '../shell/src/pi-device/octy-gate'
 import {
   certifyOctyKey,
   createOctyIdentityStore,
@@ -331,6 +337,75 @@ describe('the controlled machine’s check of Octy', () => {
     })
     expect((await admit(asking, listRequest)).caller?.access).toBe('view')
     expect((await admit(asking, createRequest)).refusal?.code).toBe('CONTROL_GRANT_VIEW_ONLY')
+  })
+})
+
+describe('an answer about Octy that the disk does not take whole', () => {
+  async function answered(faults: (store: ControlGrantStore) => Partial<ControlGrantStore>) {
+    const runner = await machine(33, 'rnr_host')
+    const grants = createControlGrantStore({ path: controlGrantsPath(tempDir()) })
+    const { octy, cert } = await octyOn(runner)
+    const decisions: ((value: true | 'denied') => void)[] = []
+    const check = createOctyGate({
+      store: { ...grants, ...faults(grants) },
+      workspaceId: WORKSPACE,
+      relayWorkspaceId: RELAY_WORKSPACE,
+      host: async () => ({ deviceId: 'rnr_host' }),
+      ask: () => new Promise((resolve) => decisions.push(resolve)),
+    })
+    const admit = async () =>
+      check({
+        assertion: await signOctyDevRequest({
+          workspaceId: RELAY_WORKSPACE,
+          commandId: 'cmd_1',
+          request: createRequest,
+          octy,
+          cert,
+        }),
+        commandId: 'cmd_1',
+        request: createRequest,
+        tier: 'operate',
+        asked: 1,
+        sender: runner.entry,
+      })
+    expect((await admit()).refusal?.code).toBe('CONTROL_GRANT_PENDING')
+    return { admit, grants, decisions }
+  }
+  const full = () => {
+    throw new Error('ENOSPC')
+  }
+
+  test('a denied Octy never has access, even when nothing more can be written', async () => {
+    const { admit, grants, decisions } = await answered(() => ({ revoke: full }))
+    decisions[0]!('denied')
+    await Bun.sleep(0)
+    expect(octyAccess(grants, WORKSPACE).access).toBe('off')
+    expect((await admit()).refusal?.code).toBe('CONTROL_GRANT_REVOKED')
+  })
+
+  test('turning Octy off ends its SSH machines in the same write', () => {
+    const grants = createControlGrantStore({ path: controlGrantsPath(tempDir()) })
+    const { grantId } = setOctyAccess(grants, WORKSPACE, 'full')
+    const controller = grants.list().find((grant) => grant.id === grantId)!
+    grants.grantOn(controller, 'ssh:build', 'full')
+    // The app stops right after the first write: approved again later, Octy must not get back an
+    // SSH machine it was given before.
+    setOctyAccess(grants, WORKSPACE, 'off')
+    expect(grants.list().filter((grant) => grant.revokedAt === undefined)).toEqual([])
+  })
+
+  test('an approval that could not be saved is asked for again', async () => {
+    let failing = true
+    const { admit, decisions } = await answered((store) => ({
+      grant: (input) => (failing ? full() : store.grant(input)),
+    }))
+    decisions[0]!(true)
+    await Bun.sleep(0)
+    failing = false
+    expect((await admit()).refusal?.code).toBe('CONTROL_GRANT_PENDING')
+    decisions[1]!(true)
+    await Bun.sleep(0)
+    expect((await admit()).caller?.access).toBe('full')
   })
 })
 

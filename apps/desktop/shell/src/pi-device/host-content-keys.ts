@@ -7,15 +7,12 @@
 // The genesis device also wraps to itself, into that file only, the versions it derived from its
 // content-key root before managers, so its host still opens them once the relay keeps only the
 // newest versions.
-import { readFileSync } from 'node:fs'
-
 import { wrapContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   isKeyringManager,
   relaySigningKeyPairFromSeed,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
-import { writeFileDurably } from '../durable-file'
 import {
   contentKeyStatePath,
   derivedContentKey,
@@ -28,7 +25,12 @@ import {
   storedRelayKeyring,
   type KeyringInput,
 } from './relay-keyring'
-import { piSyncWrapsPath, syncContentKeys } from './sync/content-keys'
+import {
+  keepContentKeyWraps,
+  piSyncWrapsPath,
+  readContentKeyWraps,
+  syncContentKeys,
+} from './sync/content-keys'
 
 /** Where a machine keeps the wraps its Pi host opens. */
 export function hostContentKeyWrapsPath(dataDir: string, pairing: KeyringInput['pairing']): string {
@@ -75,15 +77,10 @@ async function keepDerivedWraps(
   const keyring = await storedRelayKeyring(input.statePath, input.pairing)
   // Only a manager signs a wrap others accept; a genesis that stopped managing has its wraps.
   if (!keyring || !isKeyringManager(keyring, signing.keyId)) return
-  let kept: unknown[] = []
-  try {
-    const parsed = JSON.parse(readFileSync(wrapsPath, 'utf8')) as { wraps?: unknown }
-    if (Array.isArray(parsed.wraps)) kept = parsed.wraps
-  } catch {
-    // No file yet.
-  }
   const have = new Set(
-    kept.map((wrap) => (wrap as { ckv?: unknown } | null)?.ckv).filter((ckv) => ckv !== undefined)
+    readContentKeyWraps(wrapsPath)
+      .map((wrap) => (wrap as { ckv?: unknown } | null)?.ckv)
+      .filter((ckv) => ckv !== undefined)
   )
   const fresh: unknown[] = []
   const now = input.now?.() ?? new Date()
@@ -104,5 +101,5 @@ async function keepDerivedWraps(
       contentKey.raw.fill(0)
     }
   }
-  if (fresh.length > 0) writeFileDurably(wrapsPath, JSON.stringify({ wraps: [...kept, ...fresh] }))
+  if (fresh.length > 0) keepContentKeyWraps(wrapsPath, fresh)
 }

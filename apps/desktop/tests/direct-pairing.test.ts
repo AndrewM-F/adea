@@ -505,6 +505,26 @@ describe('direct pairing on loopback', () => {
     )
   })
 
+  test('a lost keyring is not signed again from the start, even when its floor is damaged too', async () => {
+    const m = await machine()
+    await readDirectKeyring(m.keyringInput)
+    const floor = `${m.keyringInput.statePath}.floor`
+    const signed = readFileSync(floor, 'utf8')
+    // The keyring itself verifies, so a damaged floor alone locks nobody out.
+    writeFileSync(floor, '')
+    expect((await readDirectKeyring(m.keyringInput)).revision).toBe(3)
+    // Starting over would forget which paired sessions were revoked.
+    rmSync(m.keyringInput.statePath)
+    rmSync(`${m.keyringInput.statePath}.bak`, { force: true })
+    for (const damaged of [signed, '', 'garbage', '0']) {
+      writeFileSync(floor, damaged)
+      await expect(readDirectKeyring(m.keyringInput)).rejects.toMatchObject({
+        code: 'DIRECT_KEYRING_INVALID',
+      })
+    }
+    expect(existsSync(m.keyringInput.statePath)).toBe(false)
+  })
+
   test('a paired session seals under the machine content key, and a revocation starts a new version', async () => {
     const m = await machine()
     const pair = async (label: string) =>
@@ -858,12 +878,75 @@ describe('hardening', () => {
     expect(refusedAt).toEqual([3])
   })
 
+  test('a damaged keyring file loses no paired session and brings back no revoked one', async () => {
+    const m = await machine()
+    const path = m.keyringInput.statePath
+    const pair = async (label: string) => {
+      const { code } = m.state.issueCode()
+      await pairDirectMachine({ dialable: loopback, addresses: [m.address], code, label })
+    }
+    await pair('Mac')
+    await pair('Phone')
+    const older = readFileSync(path, 'utf8')
+    const [gone, kept] = await directKeyringSessions(
+      m.keyringInput,
+      await readDirectKeyring(m.keyringInput)
+    )
+    const { keyring: newest } = await revokeDirectSessions(
+      m.keyringInput,
+      new Set([gone!.fingerprint])
+    )
+    // Cut off, emptied, replaced by an older copy, or gone: the newest revision is what is read.
+    for (const damaged of [JSON.stringify(newest).slice(0, 200), '', older, undefined]) {
+      if (damaged === undefined) rmSync(path)
+      else writeFileSync(path, damaged)
+      expect(await readDirectKeyring(m.keyringInput)).toEqual(newest)
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(newest)
+    }
+    const sessions = await directKeyringSessions(
+      m.keyringInput,
+      await readDirectKeyring(m.keyringInput)
+    )
+    expect(
+      sessions.map(({ fingerprint, revokedAt }) => [fingerprint, revokedAt !== undefined])
+    ).toEqual([
+      [gone!.fingerprint, true],
+      [kept!.fingerprint, false],
+    ])
+  })
+
+  test('a last good copy older than the newest revision is refused, as is one no floor vouches for', async () => {
+    const m = await machine()
+    const path = m.keyringInput.statePath
+    const older = JSON.stringify(await readDirectKeyring(m.keyringInput))
+    const { code } = m.state.issueCode()
+    await pairDirectMachine({ dialable: loopback, addresses: [m.address], code, label: 'Mac' })
+    const newest = readFileSync(path, 'utf8')
+    writeFileSync(path, 'damaged')
+    writeFileSync(`${path}.bak`, older)
+    await expect(readDirectKeyring(m.keyringInput)).rejects.toThrow('DIRECT_KEYRING_INVALID')
+    writeFileSync(`${path}.bak`, newest)
+    writeFileSync(`${path}.floor`, '')
+    await expect(readDirectKeyring(m.keyringInput)).rejects.toThrow('DIRECT_KEYRING_INVALID')
+    expect(readFileSync(path, 'utf8')).toBe('damaged')
+  })
+
+  test('a machine paired before copies were kept has one from its next read', async () => {
+    const m = await machine()
+    const keyring = await readDirectKeyring(m.keyringInput)
+    rmSync(`${m.keyringInput.statePath}.bak`, { force: true })
+    await readDirectKeyring(m.keyringInput)
+    writeFileSync(m.keyringInput.statePath, '')
+    expect(await readDirectKeyring(m.keyringInput)).toEqual(keyring)
+  })
+
   test('a deleted or rolled-back keyring file is refused, not signed again from the start', async () => {
     const m = await machine()
     const { code } = m.state.issueCode()
     await pairDirectMachine({ dialable: loopback, addresses: [m.address], code, label: 'Mac' })
     const before = await readDirectKeyring(m.keyringInput)
     rmSync(m.keyringInput.statePath)
+    rmSync(`${m.keyringInput.statePath}.bak`, { force: true })
     await expect(readDirectKeyring(m.keyringInput)).rejects.toThrow('DIRECT_KEYRING_INVALID')
     writeFileSync(m.keyringInput.statePath, JSON.stringify({ ...before, revision: 3 }))
     await expect(readDirectKeyring(m.keyringInput)).rejects.toThrow('DIRECT_KEYRING_INVALID')

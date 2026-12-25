@@ -15,22 +15,36 @@ export type PendingOpening = Readonly<{
   submission: ComposerSubmission
 }>
 
-type Entry = Readonly<{ opening: PendingOpening; sent: boolean; returned?: boolean }>
-
 /**
  * Opening messages kept by the workspace, outside any conversation view, until the server
  * acknowledges them. A conversation view can unmount mid-send (opening Agents or New conversation),
  * so the whole submission (text, attachments and idempotency key) lives here, keyed by
- * conversation: a retry after a lost answer reuses the same key wherever it is sent from.
+ * conversation: a retry after a lost answer reuses the same key wherever it is sent from. `saved`
+ * keeps each one until then, so closing the app before the answer does not lose the message.
  *
  * - `toSend(channelId)` offers an opening once, to the view that sends it.
  * - `taken` records that the send started; it is no longer offered.
  * - `retained(channelId)` is the sent but unacknowledged submission, for the composer's retry.
- * - `returned` records that its text went back to the person, who decides whether to send it again.
+ * - `returned` records that a host gave its text back itself.
  * - `pending(channelId)` is true while it is on its way: messages written after it wait for that.
- * - `settle` forgets it once acknowledged; `clear` drops all (a workspace switch).
+ * - `settle` forgets it once acknowledged.
+ * - `failed` says its send did not go through, `clear` stops offering the ones never sent (a
+ *   workspace switch), and `restore` brings back what an earlier launch left unacknowledged. The
+ *   text of each goes back into its conversation's composer through `giveBack`, which answers
+ *   whether it did; a conversation with other text in it gets it once that text is gone.
+ * - `emptied` says the person's text in a conversation is gone: sent, or deleted.
  */
-export function createPendingOpenings() {
+export function createPendingOpenings(
+  options: Readonly<{
+    giveBack?: (opening: PendingOpening) => boolean
+    saved?: Readonly<{
+      read(): readonly PendingOpening[]
+      write(channelId: string, opening: PendingOpening | undefined): void
+    }>
+  }> = {}
+) {
+  type Entry = Readonly<{ opening: PendingOpening; state: 'waiting' | 'sent' | 'failed' | 'back' }>
+  const { giveBack, saved } = options
   const [openings, setOpenings] = createSignal<ReadonlyMap<string, Entry>>(new Map())
   // A conversation without an opening is left alone: writing an equal map would make every view
   // that reads it offer its message again.
@@ -41,41 +55,68 @@ export function createPendingOpenings() {
       change(next)
       return next
     })
+  const put = (opening: PendingOpening, state: Entry['state']) =>
+    setOpenings((current) => new Map(current).set(opening.channelId, { opening, state }))
+  /** As last written: a read outside a flush would miss this tick's writes. */
+  const latest = () => {
+    let entries: ReadonlyMap<string, Entry> = new Map()
+    setOpenings((current) => (entries = current))
+    return entries
+  }
+  const settle = (channelId: string) => {
+    update(channelId, (next) => next.delete(channelId))
+    saved?.write(channelId, undefined)
+  }
+  const back = (opening: PendingOpening) => {
+    const state = giveBack?.(opening) === false ? 'failed' : 'back'
+    put(opening, state)
+  }
   return {
     start(opening: PendingOpening) {
-      setOpenings((current) => new Map(current).set(opening.channelId, { opening, sent: false }))
+      put(opening, 'waiting')
+      saved?.write(opening.channelId, opening)
     },
     toSend(channelId: string | undefined): PendingOpening | undefined {
       const entry = channelId ? openings().get(channelId) : undefined
-      return entry && !entry.sent ? entry.opening : undefined
+      return entry?.state === 'waiting' ? entry.opening : undefined
     },
     taken(channelId: string) {
       update(channelId, (next) => {
         const entry = next.get(channelId)
-        if (entry) next.set(channelId, { ...entry, sent: true })
+        if (entry) next.set(channelId, { ...entry, state: 'sent' })
       })
     },
     retained(channelId: string | undefined): ComposerSubmission | undefined {
       const entry = channelId ? openings().get(channelId) : undefined
-      return entry?.sent ? entry.opening.submission : undefined
+      return entry && entry.state !== 'waiting' ? entry.opening.submission : undefined
     },
     /** The whole opening that `retained` belongs to, for a host that keeps it somewhere else. */
     unacknowledged(channelId: string): PendingOpening | undefined {
       const entry = openings().get(channelId)
-      return entry?.sent ? entry.opening : undefined
+      return entry && entry.state !== 'waiting' ? entry.opening : undefined
     },
     returned(channelId: string) {
-      update(channelId, (next) => next.set(channelId, { ...next.get(channelId)!, returned: true }))
+      update(channelId, (next) => next.set(channelId, { ...next.get(channelId)!, state: 'back' }))
     },
     pending(channelId: string): boolean {
-      const entry = openings().get(channelId)
-      return entry !== undefined && !entry.returned
+      const state = openings().get(channelId)?.state
+      return state === 'waiting' || state === 'sent'
     },
-    settle(channelId: string) {
-      update(channelId, (next) => next.delete(channelId))
+    settle,
+    failed(channelId: string) {
+      const entry = latest().get(channelId)
+      if (entry) back(entry.opening)
     },
     clear() {
-      setOpenings(new Map())
+      for (const { opening, state } of latest().values()) if (state === 'waiting') back(opening)
+    },
+    restore() {
+      saved?.read().forEach(back)
+    },
+    emptied(channelId: string) {
+      const entry = latest().get(channelId)
+      if (entry?.state === 'back') settle(channelId)
+      else if (entry?.state === 'failed') back(entry.opening)
     },
   }
 }

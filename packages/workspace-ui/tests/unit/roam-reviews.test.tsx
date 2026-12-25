@@ -67,6 +67,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   forgetRoamLeft()
+  localStorage.clear()
   dispose?.()
   document.body.innerHTML = ''
 })
@@ -289,7 +290,14 @@ test('a half-written comment and reply are there again after another session was
   await show()
   expect(texts().toSorted()).toEqual(['almost done', 'me too'])
   expect(document.activeElement).toBe(document.body)
+  // A reload forgets what the window held.
+  dispose?.()
+  document.body.innerHTML = ''
+  forgetRoamLeft()
+  await show()
+  expect(texts().toSorted()).toEqual(['almost done', 'me too'])
   for (const cancel of ['Cancel', 'Cancel']) await press(cancel)
+  forgetRoamLeft()
   dispose?.()
   document.body.innerHTML = ''
   await show()

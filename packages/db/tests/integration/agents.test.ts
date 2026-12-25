@@ -32,6 +32,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { overlappingWrites } from '../fixtures/database-waits'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -337,13 +338,18 @@ describe.skipIf(!connectionUrl)('persistent Agent identity', () => {
     // A repeated submit answers the same draft; the same key in another workspace is its own.
     const again = await createAgent(connection.db, a.workspace.id, owner.principal, input)
     expect(again.id).toBe(draft.id)
+    // Also when the second submit arrives while the first is still saving.
+    const submit = (database: DatabaseConnection['db']) =>
+      createAgent(database, a.workspace.id, owner.principal, { ...input, creationKey: 'setup-2' })
+    const [first, second] = await overlappingWrites(connection.db, submit, submit)
+    expect(second).toEqual({ status: 'fulfilled', value: first })
     const elsewhere = await createAgent(connection.db, b.workspace.id, owner.principal, input)
     expect(elsewhere.id).not.toBe(draft.id)
     const rows = await connection.db
       .select()
       .from(agents)
       .where(eq(agents.workspaceId, a.workspace.id))
-    expect(rows.filter((row) => row.name === 'Imported')).toHaveLength(1)
+    expect(rows.filter((row) => row.name === 'Imported')).toHaveLength(2)
 
     // Nothing that acts on active agents sees a draft; the roster asks for drafts by name.
     const active = await listAgentsForUser(connection.db, a.workspace.id, owner.principal)

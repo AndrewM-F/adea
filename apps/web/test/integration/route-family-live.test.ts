@@ -284,4 +284,91 @@ describe.skipIf(!connectionUrl)('route family bodies on the live database', () =
     expect(reopened.status).toBe(200)
     expect(familyProblems('workspaceReopen', await reopened.json())).toEqual([])
   })
+  // The database restarts or drops a connection while a write waits. Nothing was refused, so the
+  // answer must not read as "gone" or "invalid": a client gives those up and drops the change.
+  test('a write whose connection dies answers 503, changes nothing, and works when repeated', async () => {
+    const other = createDatabase(connectionUrl!, { maxConnections: 2 })
+    const sql = other.client
+    const attempt = async (
+      table: 'agents' | 'projects' | 'tasks',
+      id: string,
+      send: () => Promise<Response>
+    ) => {
+      const held = Promise.withResolvers<number>()
+      const release = Promise.withResolvers<void>()
+      const lock = sql.begin(async (tx) => {
+        await tx`select 1 from ${tx(`app.${table}`)} where id = ${id} for update`
+        const [row] = await tx`select pg_backend_pid() as pid`
+        held.resolve(row!.pid as number)
+        await release.promise
+      })
+      const holder = await held.promise
+      const answer = send()
+      for (;;) {
+        const killed = await sql`
+          select pg_terminate_backend(pid) from pg_stat_activity
+          where ${holder} = any(pg_blocking_pids(pid))`
+        if (killed.length > 0) break
+      }
+      const dead = await answer
+      release.resolve()
+      await lock
+      expect(dead.status).toBe(503)
+      expect(dead.headers.get('retry-after')).toBe('1')
+      expect(await dead.json()).toMatchObject({ code: 'temporarily_unavailable' })
+      return send()
+    }
+    const project = await createProject(connection!.db, workspaceId, owner, {
+      iconKey: 'box',
+      name: 'Before',
+    })
+    const agent = await createAgent(connection!.db, workspaceId, owner, {
+      name: 'Killed write',
+      profileId: 'profile_live',
+      profileVersion: '1',
+    })
+    const projectRoute = await load(`${ROUTES}/projects/$projectId`)
+    const renamed = await attempt('projects', project.id, () =>
+      projectRoute.Route.server.handlers.PATCH!({
+        request: as(`/api/v1/workspaces/${workspaceId}/projects/${project.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name: 'After' }),
+          headers: { 'content-type': 'application/json' },
+        }),
+        params: { workspaceId, projectId: project.id },
+      })
+    )
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toMatchObject({ project: { name: 'After' } })
+
+    const taskRoute = await load(`${ROUTES}/tasks/$taskId`)
+    const [{ version }] = (await sql`select version from app.tasks where id = ${taskId}`) as never
+    const editKey = randomUUID()
+    const edited = await attempt('tasks', taskId, () =>
+      taskRoute.Route.server.handlers.PATCH!({
+        request: as(`/api/v1/workspaces/${workspaceId}/tasks/${taskId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ title: 'After' }),
+          headers: {
+            'content-type': 'application/json',
+            'idempotency-key': editKey,
+            'if-match': String(version),
+            'x-request-id': editKey,
+          },
+        }),
+        params: { workspaceId, taskId },
+      })
+    )
+    expect(edited.status).toBe(200)
+
+    const agentRoute = await load(`${ROUTES}/agents/$agentId`)
+    const archived = await attempt('agents', agent.id, () =>
+      agentRoute.Route.server.handlers.DELETE!({
+        request: as(`/api/v1/workspaces/${workspaceId}/agents/${agent.id}`, { method: 'DELETE' }),
+        params: { workspaceId, agentId: agent.id },
+      })
+    )
+    expect(archived.status).toBe(200)
+    await other.close()
+  })
 })

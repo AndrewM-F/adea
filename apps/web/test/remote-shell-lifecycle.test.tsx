@@ -9,6 +9,65 @@ const { render } = await import('@solidjs/web')
 const { createEffect, createSignal } = await import('solid-js')
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } =
   await import('@tanstack/solid-router')
+const providerModule = await import('@adea-ai/data/provider')
+const chatModule = await import('../src/lib/remote-chat')
+const { workspaceStore } = await import('@adea-ai/state')
+// Octy's composer pages over a workspace that answers, with surfaces that only show their drafts,
+// and over the store that keeps drafts from one visit to the next.
+type SurfaceProps = Readonly<{
+  draft: string
+  onDraftChange: (value: string) => void
+  threadDraft: string
+  onThreadChange: (rootId: string | null) => void
+  onThreadDraftChange: (value: string) => void
+}>
+let surface: SurfaceProps | undefined
+const keptDrafts = new Map<string, string>()
+const listed = {
+  listWorkspaces: async () => [{ id: 'w-1' }],
+  listWorkspaceMembers: async () => ({ members: [] }),
+  listChannels: async () => [{ id: 'c-1', title: 'Launch' }],
+  listAgents: async () => [{ id: 'a-1', name: 'Octy' }],
+  listArtifacts: async () => [],
+  listProjects: async () => [],
+  listTasks: async () => [],
+}
+mock.module('../src/lib/remote-client', () => ({
+  remoteClient: () => listed,
+  remoteUserId: async () => 'user-remote',
+}))
+mock.module('../src/lib/remote-relay', () => ({
+  connectRemoteWorkspace: async () => 'connected',
+}))
+mock.module('../src/lib/remote-chat', () => ({
+  ...chatModule,
+  loadRemoteAgents: async () => [{ workspaceId: 'w-1', agent: { id: 'a-1', name: 'Octy' } }],
+}))
+mock.module('../src/lib/offline/current', () => ({
+  outboxChanges: () => 0,
+  offlineStore: () => ({
+    unsent: async () => [],
+    readDraft: async (key: string) => keptDrafts.get(key),
+    saveDraft: async (key: string, text: string) =>
+      void (text ? keptDrafts.set(key, text) : keptDrafts.delete(key)),
+  }),
+}))
+mock.module('@adea-ai/data/provider', () => ({
+  ...providerModule,
+  useWorkspaceEventStream: () => undefined,
+}))
+const Surface = (props: SurfaceProps) => {
+  surface = props
+  return <p>Conversation open</p>
+}
+mock.module('@adea-ai/workspace-ui/conversation-surface', () => ({
+  LeadApprovalAuthorityProvider: (props: { children: unknown }) => props.children,
+  ConversationSurface: Surface,
+}))
+mock.module('@adea-ai/workspace-ui/new-conversation', () => ({ NewConversationSurface: Surface }))
+const { ConversationPage } = await import('../src/components/remote/conversation-page')
+const { NewConversationPage } =
+  await import('../src/components/remote/agents/new-conversation-page')
 const { RemoteShell } = await import('../src/components/remote/remote-shell')
 const { ApprovalsPage } = await import('../src/components/remote/approvals-page')
 const { MachinesPage } = await import('../src/components/remote/machines-page')
@@ -101,6 +160,42 @@ test('the Machines page opens and stops its timers when it closes', async () => 
   dispose = undefined
   expect(stopped.mock.calls.length - before).toBeGreaterThanOrEqual(2)
   stopped.mockRestore()
+})
+
+/** Opens a composer page as after a reload: only what was kept in the browser is there. */
+async function visit(page: () => ReturnType<typeof MachinesPage>) {
+  dispose?.()
+  document.body.innerHTML = ''
+  surface = undefined
+  workspaceStore.setState({ drafts: {} })
+  await open(page)
+  await waitFor(() => surface !== undefined, 'the conversation did not open')
+  return surface!
+}
+
+const launch = () => <ConversationPage workspaceId="w-1" channelId="c-1" />
+const newConversation = () => <NewConversationPage />
+
+test('a reply typed in a thread stays with that thread, and is there on the next visit', async () => {
+  const first = await visit(launch)
+  first.onThreadChange('m-1')
+  await waitFor(() => surface!.threadDraft === '', 'the thread did not open')
+  surface!.onThreadDraftChange('Agreed')
+  await waitFor(() => surface!.threadDraft === 'Agreed', 'the reply was not taken')
+  surface!.onThreadChange('m-2')
+  await waitFor(() => surface!.threadDraft === '', 'the reply moved to another thread')
+
+  const next = await visit(launch)
+  next.onThreadChange('m-1')
+  await waitFor(() => surface!.threadDraft === 'Agreed', 'the reply was lost')
+})
+
+test('the message of a conversation not started yet is there on the next visit', async () => {
+  const first = await visit(newConversation)
+  first.onDraftChange('Plan the launch')
+  await waitFor(() => surface!.draft === 'Plan the launch', 'the message was not taken')
+  await visit(newConversation)
+  await waitFor(() => surface!.draft === 'Plan the launch', 'the message was lost')
 })
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111'

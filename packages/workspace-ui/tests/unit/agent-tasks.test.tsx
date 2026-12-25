@@ -748,6 +748,12 @@ for (const [label, error, words] of [
     new LeadQuestionAnswerError('PI_QUESTION_ANSWER_INVALID', 0),
     'Check your answer and try again.',
   ],
+  // The desktop bridge passes the refusal's code as the message alone.
+  [
+    'not pending, from this computer',
+    new Error('PI_QUESTION_NOT_PENDING'),
+    'This question was already answered or closed.',
+  ],
   ['no machine', new MachineNotConnectedError(), 'Connect one of your machines to answer.'],
   ['anything else', new Error('socket closed'), 'Your answer could not be sent. Try again.'],
 ] as const) {

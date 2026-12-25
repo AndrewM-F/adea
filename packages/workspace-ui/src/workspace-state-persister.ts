@@ -14,20 +14,24 @@ export type WorkspaceStatePersister<State extends PersistedWorkspaceState> = {
  * puts a JSON serialization plus a synchronous storage write on the main
  * thread each time. The persister keeps only the latest state and writes it
  * once the burst settles, and `flush` covers the moments the process may go
- * away before the timer fires (tab hidden, page hidden, unmount).
+ * away before the timer fires (tab hidden, page hidden, unmount). A burst that does not settle is
+ * still written every `maxWaitMs`, so a crash never takes more than that of steady typing.
  */
 export function createWorkspaceStatePersister<State extends PersistedWorkspaceState>(
   write: (state: State) => void | boolean,
-  delayMs = 300
+  delayMs = 300,
+  maxWaitMs = 2_000
 ): WorkspaceStatePersister<State> {
   let pendingState: State | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
+  let burstStartedAt: number | null = null
 
   const flush = () => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
+    burstStartedAt = null
     if (pendingState === null) return true
     const state = pendingState
     // Keep the latest snapshot queued when storage reports a failed write so
@@ -41,7 +45,9 @@ export function createWorkspaceStatePersister<State extends PersistedWorkspaceSt
     save: (state) => {
       pendingState = state
       if (timer !== null) clearTimeout(timer)
-      timer = setTimeout(flush, delayMs)
+      const now = Date.now()
+      burstStartedAt ??= now
+      timer = setTimeout(flush, Math.max(0, Math.min(delayMs, burstStartedAt + maxWaitMs - now)))
     },
     flush,
   }

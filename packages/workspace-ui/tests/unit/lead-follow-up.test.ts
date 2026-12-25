@@ -115,3 +115,27 @@ test('a steer whose answer was lost is asked again before it becomes a turn of i
   expect(await steerLeadFollowUp(ended, 'wsp_1', turn, submission)).toBe(false)
   expect(asked).toHaveLength(2)
 })
+
+test('a steer whose answer is lost twice is not known to be refused, so it fails', async () => {
+  const lost = {
+    messageLeadTurn: async () => {
+      throw new Error('RELAY_UNAVAILABLE')
+    },
+  }
+  // The run may have it: as a turn of its own it would be answered twice.
+  await expect(steerLeadFollowUp(lost, 'wsp_1', turn, submission)).rejects.toThrow(
+    'RELAY_UNAVAILABLE'
+  )
+})
+
+test('an answer lost without a code is not taken for a refusal', async () => {
+  let taken = 0
+  const client = {
+    messageLeadTurn: async () => {
+      taken += 1
+      throw new TypeError('Failed to fetch')
+    },
+  }
+  await expect(steerLeadFollowUp(client, 'wsp_1', turn, submission)).rejects.toThrow()
+  expect(taken).toBe(2)
+})

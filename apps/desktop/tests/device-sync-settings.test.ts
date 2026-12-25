@@ -3,10 +3,11 @@
 // reads the running engine's state, conflict count and storage (cached); the renderer never names
 // a path. Runs without the sync engine, which only loads once a folder is configured.
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { whileUnreadable } from './fs-faults'
 import { createCommandSurface } from '../shell/src/commands'
 import {
   createDeviceSyncSettings,
@@ -91,6 +92,29 @@ describe('device sync settings in the shell', () => {
         value: { enabled: false, folder: '~/Adea/Synced', state: 'off', conflicts: 0 },
       })
       expect(h.calls).toEqual([])
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('a choice that cannot be read is not replaced, and a damaged one is kept aside', async () => {
+    const h = harness()
+    try {
+      const path = join(h.stateDir, 'device-sync.json')
+      const chosen = JSON.stringify({ enabled: true, root: '/Users/me/Shared' })
+      writeFileSync(path, chosen)
+      expect(
+        await whileUnreadable(path, () => h.invoke('device_sync_set_enabled', { enabled: true }))
+      ).toMatchObject({ ok: false })
+      expect(readFileSync(path, 'utf8')).toBe(chosen)
+      expect(readDeviceSyncSetting(h.stateDir)).toEqual({ enabled: true, root: '/Users/me/Shared' })
+
+      writeFileSync(path, chosen.slice(0, -4))
+      expect(await h.invoke('device_sync_set_enabled', { enabled: false })).toMatchObject({
+        ok: true,
+      })
+      const aside = readdirSync(h.stateDir).find((name) => name.includes('.corrupt-'))
+      expect(readFileSync(join(h.stateDir, aside!), 'utf8')).toBe(chosen.slice(0, -4))
     } finally {
       h.cleanup()
     }

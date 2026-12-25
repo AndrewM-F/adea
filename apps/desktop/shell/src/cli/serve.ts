@@ -39,9 +39,11 @@ import { isLanAddress } from '../pi-device/direct-listener'
 import { startLanAdvertiser, type LanAdvert, type LanAdvertiser } from '../lan/lan-discovery'
 import type { HeadlessDevRuntime } from './dev-runtime'
 import { startDirectService, type DirectService } from './direct'
+import { uncachedSecretStore } from './secret-store'
 import {
   CLI_SHELL_ORIGIN,
   CliSessionNotSavedError,
+  cliSignInReplaced,
   createCliSessionBroker,
   liveCliSession,
   refreshCliSession,
@@ -51,6 +53,7 @@ import {
   cliSyncFolderConflict,
   isServeStopRequested,
   readCliConfig,
+  type CliConfig,
   readRelayApprovals,
   readRelayRevocations,
   writeApprovedRelaySessions,
@@ -310,7 +313,7 @@ export function startServe(options: ServeOptions): ServeHandle {
   // stored one is dead: serve runs on this one, and saves it again on each session check.
   let unsaved: DesktopSession | undefined
   const currentSession = (): DesktopSession | undefined =>
-    unsaved && Date.parse(unsaved.expiresAt) > now()
+    unsaved && Date.parse(unsaved.expiresAt) > now() && !cliSignInReplaced(options.store, unsaved)
       ? unsaved
       : liveCliSession(options.store, now())
   // A background step that fails is logged and retried on its next round; it never ends serve
@@ -324,10 +327,25 @@ export function startServe(options: ServeOptions): ServeHandle {
       log(`${what} failed: ${(error as Error)?.message}; retrying`)
     }
   }
+  // The operator's choices, read again each time so a change takes effect without a restart. A file
+  // that stops being readable never unpairs a running serve: the last choices stand.
+  let choices: CliConfig = {}
+  let choicesError: string | undefined
+  const readChoices = (): CliConfig => {
+    try {
+      choices = readCliConfig(options.dataDir)
+      choicesError = undefined
+    } catch (error) {
+      const message = (error as Error).message
+      if (message !== choicesError) log(`${message}; keeping the choices from before`)
+      choicesError = message
+    }
+    return choices
+  }
   // This tells status reporting which Pi host is expected, independently of direct Dev pairing.
   const wantsHostedPairing = () => {
     try {
-      const workspaceId = readCliConfig(options.dataDir).workspaceId
+      const workspaceId = readChoices().workspaceId
       return !!(currentSession() && workspaceId && WORKSPACE_UUID.test(workspaceId))
     } catch {
       return false
@@ -361,7 +379,7 @@ export function startServe(options: ServeOptions): ServeHandle {
         pid: process.pid,
         status,
         relayAdmission,
-        workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
+        workspaceId: readChoices().workspaceId ?? null,
         hostPort: hostPort(),
         hostWorkspaceId: hostWorkspaceId?.() ?? null,
         ...(reason ? { reason } : {}),
@@ -387,12 +405,12 @@ export function startServe(options: ServeOptions): ServeHandle {
     credentialStore: options.store,
     bundle: options.bundle,
     readSession: () => currentSession() ?? null,
-    currentWorkspaceId: () => readCliConfig(options.dataDir).workspaceId,
+    currentWorkspaceId: () => readChoices().workspaceId,
     displayName,
     // A headless machine is a VPS to the decision layer, whatever its operating system.
     machine: 'vps',
     // Read on each reconcile, so `adea sync use` or `adea sync off` takes effect without a restart.
-    deviceSync: () => cliDeviceSync(options.dataDir),
+    deviceSync: () => cliDeviceSync(options.dataDir, readChoices()),
     now,
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,
@@ -551,6 +569,9 @@ export function startServe(options: ServeOptions): ServeHandle {
   // from this process's start: a service restarted more often than that still refreshes, instead
   // of running the session out and signing itself out.
   const checkSession = async () => {
+    // `adea logout` or `adea login` since: the operator's own change is never written over.
+    if (unsaved && cliSignInReplaced(uncachedSecretStore(options.store), unsaved))
+      unsaved = undefined
     if (unsaved) {
       try {
         saveCliSession(options.store, unsaved)
@@ -694,8 +715,11 @@ export function serveStatusLine(
  * each read: a link created or changed after `adea sync use` could have made the folder an alias
  * of the data directory (or of /), and such a folder is not synced.
  */
-export function cliDeviceSync(dataDir: string): Readonly<{ root: string }> | undefined {
-  const root = readCliConfig(dataDir).syncFolder
+export function cliDeviceSync(
+  dataDir: string,
+  config: CliConfig = readCliConfig(dataDir)
+): Readonly<{ root: string }> | undefined {
+  const root = config.syncFolder
   if (root === undefined) return undefined
   try {
     if (cliSyncFolderConflict(root, dataDir) !== undefined) return undefined

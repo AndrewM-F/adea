@@ -32,6 +32,7 @@ import {
   type OwnerApprovalVerifier,
 } from './authority'
 import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from '../desktop-profile'
+import { writeFileDurably } from '../durable-file'
 import type { AuthorityAudit } from './audit'
 import { createDurableSqliteStore } from './host-store'
 
@@ -205,6 +206,8 @@ function findRef(
 export type VaultKeyStore = Readonly<{
   get(service: string, account: string): Buffer | undefined
   set(service: string, account: string, key: Buffer): void
+  /** Stores a secret only where none is; one another process stored first stays. */
+  create?(service: string, account: string, key: Buffer): void
   delete(service: string, account: string): void
 }>
 
@@ -410,6 +413,7 @@ export async function createSecretServiceVaultKeyStore(options: {
       if (error instanceof DevAuthorityError) throw error
       throw keyringFailure('read', error)
     }
+    if (!key) key = await hiddenByLock(options.secrets, slot)
     if (!key) {
       key = assertVaultKey(randomBytes(32), 'generated')
       try {
@@ -457,6 +461,34 @@ export async function createSecretServiceVaultKeyStore(options: {
         throw new DevAuthorityError('unauthorized', 'key deletion is refused')
       }
     },
+  }
+}
+
+/**
+ * A locked keyring whose unlock prompt was closed answers "absent" for a key it holds, and a new
+ * key would replace it as soon as the next prompt is accepted. Storing an item needs the keyring
+ * unlocked, so a throwaway one is stored first; refused, the start fails closed. Then the slot is
+ * read again: what it answers now is true.
+ */
+async function hiddenByLock(
+  secrets: BunSecretsApi,
+  slot: Readonly<{ service: string; name: string }>
+): Promise<Buffer | undefined> {
+  // Credential Manager has no separate lock: an empty answer there is an empty slot.
+  if (process.platform === 'win32') return undefined
+  const check = { service: slot.service, name: `${slot.name}.unlock-check` }
+  try {
+    await secrets.set({ ...check, value: 'unlocked' })
+  } catch (error) {
+    throw keyringFailure('write', error)
+  }
+  await secrets.delete?.(check).catch(() => false)
+  try {
+    const encoded = await secrets.get(slot)
+    return encoded === null ? undefined : decodeVaultKey(encoded, 'Secret Service')
+  } catch (error) {
+    if (error instanceof DevAuthorityError) throw error
+    throw keyringFailure('read', error)
   }
 }
 
@@ -976,7 +1008,8 @@ export function createCredentialVault(options: {
   }
 
   function writeSealed(refId: string, secret: string): void {
-    writeFileSync(sealedPath(refId), seal(refId, secret), { mode: 0o600 })
+    // Whole or not at all: rotating on a full disk must leave the credential that worked.
+    writeFileDurably(sealedPath(refId), seal(refId, secret))
   }
 
   function log(

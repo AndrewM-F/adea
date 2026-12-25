@@ -294,6 +294,10 @@ export function recordLeadStep(
               ? { runtimeSessionId: receipt.runtimeSessionId }
               : {}),
           })
+        // The host holds no receipt: the start never reached it. The turn is prepared as before, so
+        // it can be started again (the same command) and no longer holds back the follow-ups.
+        if (receipt === null && current.state === 'dispatch_pending')
+          return available({ ...current, state: 'prepared' })
         return current
       }
       const answer = answerFor(answers, 'pi-durable.lead.status')

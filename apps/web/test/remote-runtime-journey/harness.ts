@@ -19,6 +19,7 @@
 //
 // One clock drives everything. Timers the relay client schedules (reconnect backoff, assertion
 // rotation) fire only when a test advances the clock, so each run is the same run.
+import { PI_DEVICE_RELAY_HANDOVER_HEADER } from '@adea-ai/types/pi-device-relay'
 import {
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
@@ -212,7 +213,7 @@ export class MachineEndpoint {
   ready = true
   readonly runs: Run[] = []
   /** Called right after a run, before its answer leaves the machine. */
-  onRun: (() => void) | undefined
+  onRun: (() => void | Promise<void>) | undefined
   constructor(
     readonly name: string,
     readonly deviceId: string,
@@ -287,7 +288,7 @@ export class MachineEndpoint {
       path: request.path,
       body: request.body,
     })
-    this.onRun?.()
+    await this.onRun?.()
     const result = await sealAuthenticatedRelayResult({
       command: opened.header,
       payloadType: 'device_response',
@@ -360,7 +361,7 @@ export class Machine {
       hostReady: () => this.endpoint.ready,
       now: this.harness.clock.now,
       fetchImpl: this.endpoint.fetch,
-      open: () => this.#open(),
+      open: (_url, headers) => this.#open(headers),
       setTimer: this.harness.clock.setTimer,
       clearTimer: this.harness.clock.clearTimer,
     })
@@ -387,7 +388,7 @@ export class Machine {
     for (const link of this.links) link.drop()
   }
 
-  #open() {
+  #open(headers: Record<string, string>) {
     const link = new Link(this.harness.hub, this.harness.wire)
     this.links = [...this.links.filter((previous) => !previous.down), link]
     // The worker verifies the node's connect assertion; a revoked node or a dead network fails.
@@ -405,6 +406,9 @@ export class Machine {
             'x-pi-relay-expires': new Date(
               this.harness.clock.at + RELAY_ASSERTION_LIFETIME_MS
             ).toISOString(),
+            ...(headers[PI_DEVICE_RELAY_HANDOVER_HEADER] === '1'
+              ? { 'x-pi-relay-handover': '1' }
+              : {}),
           },
         }),
         () => ({ client: link.client, server: link.server })

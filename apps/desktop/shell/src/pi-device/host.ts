@@ -1061,6 +1061,15 @@ export function startPiHost(
     timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
   }
 
+  /** Nothing started: the disk or the system refused (full, out of processes), so it is tried again. */
+  const launchRefused = (error: unknown) => {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    notReadyReason = 'PI_HOST_START_FAILED'
+    errorLog(`${notReadyReason}: ${typeof code === 'string' ? code : 'unknown'}; retrying`)
+    report('exited')
+    retryLaunch()
+  }
+
   const retryLaunch = () => {
     const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!
     attempt += 1
@@ -1083,14 +1092,13 @@ export function startPiHost(
         holdOrRetry(`PI_HOST_DATA_DIRECTORY_NOT_PRIVATE: ${(error as Error).message}`)
         return
       }
-    } else {
-      mkdirSync(input.dataDir, { recursive: true, mode: 0o700 })
     }
     try {
+      if (process.platform !== 'win32') mkdirSync(input.dataDir, { recursive: true, mode: 0o700 })
       writeFileSync(guardPath, PI_HOST_PARENT_GUARD_SOURCE, { mode: 0o600 })
-    } catch {
+    } catch (error) {
       // Without its guard the host would outlive a shell that ends abruptly: do not start one.
-      report('unverified')
+      launchRefused(error)
       return
     }
     const started = Date.now()
@@ -1191,11 +1199,7 @@ export function startPiHost(
       // Nothing started, so the reservation is released and the start is tried again: a machine
       // out of processes, or an app being replaced by its update, is one for a moment only.
       clearPiHostOwner(input.dataDir, instanceId)
-      const code = (error as NodeJS.ErrnoException | undefined)?.code
-      notReadyReason = 'PI_HOST_START_FAILED'
-      errorLog(`${notReadyReason}: ${typeof code === 'string' ? code : 'unknown'}; retrying`)
-      report('exited')
-      retryLaunch()
+      launchRefused(error)
       return
     }
     child = current

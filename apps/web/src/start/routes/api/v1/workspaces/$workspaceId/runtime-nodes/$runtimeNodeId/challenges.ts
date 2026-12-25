@@ -4,6 +4,7 @@ import { createRuntimeNodeChallenge, readRuntimeNode } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { absentUnlessTemporary } from '../../../../../../../../server/database-failure'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -37,7 +38,7 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
         const requestDatabase = yield* RequestDatabase
         const database = yield* requestDatabase.client
         const node = yield* Effect.promise(() =>
-          readRuntimeNode(database, workspaceId, runtimeNodeId).catch(() => null)
+          readRuntimeNode(database, workspaceId, runtimeNodeId).catch(absentUnlessTemporary)
         )
         if (!node || node.pairingState === 'revoked')
           return yield* Effect.fail(new WorkspaceRouteUnavailable())

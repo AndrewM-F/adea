@@ -4,7 +4,15 @@
 import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test'
 import { Agent, createServer, get } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -34,6 +42,7 @@ import {
   type PeerAccess,
   type PeerDevRequest,
 } from '../../../packages/types/src/peer-dev'
+import { unwrapPeerAnswer } from '../../../packages/types/src/peer-dev-answer'
 import type {
   DevCommand,
   DevReply,
@@ -58,6 +67,7 @@ import {
 import {
   createPersistentReplayStore,
   PERSISTENT_REPLAY_MAX,
+  PersistentReplayFullError,
 } from '../shell/src/pi-device/persistent-replay'
 import { createDirectMachines, type PeerDevAnswer } from '../shell/src/pi-device/direct-machines'
 import { controlGrantsPath, createControlGrantStore } from '../shell/src/pi-device/control-grants'
@@ -866,6 +876,34 @@ describe('sealed Dev requests on the controlled machine (round-2 N3, N4)', () =>
   })
 })
 
+describe('when the replay file cannot be written', () => {
+  test('the request is refused as busy, runs nothing, and the same one runs once it can be', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-replay-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const path = join(dir, 'dev-replay.json')
+    const reservation = {
+      workspaceId: 'ws',
+      senderKeyId: 'spk_a',
+      nonce: 'n1',
+      commandId: 'cmd_1',
+      envelopeDigest: 'd',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    } as unknown as Parameters<ReturnType<typeof createPersistentReplayStore>['reserve']>[0]
+    const store = createPersistentReplayStore(path)
+    // A folder where the file goes refuses the write, as a full disk does.
+    mkdirSync(path)
+    await expect(store.reserve(reservation, new Date())).rejects.toBeInstanceOf(
+      PersistentReplayFullError
+    )
+    rmSync(path, { recursive: true })
+    expect(await store.reserve(reservation, new Date())).toBe('first')
+    expect(await store.reserve(reservation, new Date())).toBe('duplicate')
+    expect(await createPersistentReplayStore(path).reserve(reservation, new Date())).toBe(
+      'duplicate'
+    )
+  })
+})
+
 describe('the direct listener’s Dev route', () => {
   const handlerWith = (dev: (text: string) => Promise<{ status: number; body: unknown }>) =>
     createDirectListenerHandler({
@@ -987,6 +1025,35 @@ describe('the loopback bridge from serve to the app', () => {
       status: 503,
       body: { code: 'PEER_DEV_HOST_OFFLINE' },
     })
+  })
+
+  test('a change whose answer the app never gave is said to be unconfirmed, not refused', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-peer-bridge-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const ran: string[] = []
+    const bridge = startPeerDevBridge({
+      serveDataDir: dir,
+      // The app takes the request and dies before it answers.
+      host: async (request) => {
+        ran.push(request.operation)
+        bridge.stop()
+        return { status: 200, body: { ok: true } }
+      },
+    })
+    const file = readFileSync(peerDevBridgePath(dir), 'utf8')
+    const client = createPeerDevBridgeClient({ serveDataDir: dir })
+    const create: PeerDevRequest = { v: 1, operation: 'dev.session.create', body: {} }
+    const lost = await client(create, full)
+    expect(ran).toEqual(['dev.session.create'])
+    expect(() =>
+      unwrapPeerAnswer({ kind: 'answered', ...lost }, create.operation, 'Studio')
+    ).toThrow(expect.objectContaining({ retryable: false }))
+    expect(lost).toEqual({ status: 502, body: { code: 'RELAY_OUTCOME_UNKNOWN' } })
+
+    // Nothing was sent to an app that is gone, so that one may simply be tried again.
+    writeFileSync(peerDevBridgePath(dir), file)
+    expect(await client(create, full)).toMatchObject({ status: 503 })
+    expect(ran).toHaveLength(1)
   })
 
   test('work that takes long on the machine is waited for, and other requests are not', async () => {
@@ -1828,6 +1895,40 @@ describe('the machine’s Dev Runtime answering a paired machine', () => {
     await expect(input).rejects.toMatchObject({ code: 'invalid_state' })
     expect(written).toBe(0)
     expect(detached).toBe(1)
+  })
+
+  test('keys typed while a read replaces the opening viewer still reach the terminal, once', async () => {
+    const opened: Array<PromiseWithResolvers<void>> = []
+    const written: number[] = []
+    const pump = createPeerTerminalPump({
+      open: async () => {
+        const index = opened.push(Promise.withResolvers<void>()) - 1
+        await opened[index]!.promise
+        return { write: async () => void written.push(index), detach: () => undefined }
+      },
+      sleep: async () => undefined,
+    })
+    const at = { peerId: 'a', terminalId: 't', generation: 1 }
+    // The machine's app started again: the first key and the reader's next poll arrive together.
+    const input = pump.write({ ...at, bytes: new Uint8Array([42]) })
+    const read = pump.read({ ...at, from: 5_000n, waitMs: 0 })
+    for (const viewer of opened) viewer.resolve()
+    await input
+    await read
+    expect(written).toHaveLength(1)
+    // Not when the machine's grant ended meanwhile: nothing takes the viewer's place then.
+    const late = pump.write({
+      peerId: 'b',
+      terminalId: 't',
+      generation: 1,
+      bytes: new Uint8Array(),
+    })
+    const replaced = pump.read({ peerId: 'b', terminalId: 't', generation: 1, from: 9n, waitMs: 0 })
+    pump.detach('b')
+    for (const viewer of opened) viewer.resolve()
+    await expect(late).rejects.toMatchObject({ code: 'invalid_state' })
+    expect(await replaced).toMatchObject({ data: '', closed: 'lost' })
+    expect(written).toHaveLength(1)
   })
 
   test('a viewer nobody read for a minute is detached with no other terminal opened', async () => {

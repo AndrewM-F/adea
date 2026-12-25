@@ -233,8 +233,14 @@ export async function createAgent(
         projectId: input.projectId ?? null,
         workspaceId,
       })
+      .onConflictDoNothing()
       .returning()
-    if (!created) throw new Error('Agent creation failed')
+    if (!created) {
+      // The same submit, sent twice, committed first.
+      const repeated = await made(transaction)
+      if (!repeated) throw new Error('Agent creation failed')
+      return summary(repeated)
+    }
     await appendWorkspaceEvent(transaction, {
       eventType: 'agent.created',
       payload: { actorUserId: principal.userId, agentId: created.id },

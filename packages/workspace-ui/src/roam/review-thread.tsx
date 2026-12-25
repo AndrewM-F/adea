@@ -9,7 +9,7 @@ import type { RoamReviewComment, RoamReviewOps } from '@adea-ai/types/roam/revie
 import { Pencil, Trash2 } from '@lucide/solid'
 import { createSignal, For, Show, untrack } from 'solid-js'
 
-import { roamLeft } from './left'
+import { keptFields, roamTyped } from './left'
 import { roamActionFailed } from './roam-problem'
 import { linesLabel, type RoamReviewThread } from './reviews-model'
 
@@ -95,8 +95,11 @@ export function ReviewThreadCard(props: {
 }) {
   type Editing = Readonly<{ comment: string; text: string }>
   const at = untrack(() => `${props.session}:${props.thread.id}`)
-  const edit = roamLeft<Editing>(`edit:${at}`)
-  const reply = roamLeft<string>(`reply:${at}`)
+  const edit = roamTyped<Editing>(`edit:${at}`, (kept) => {
+    const { comment, text } = keptFields(kept)
+    return typeof comment === 'string' && typeof text === 'string' ? { comment, text } : undefined
+  })
+  const reply = roamTyped(`reply:${at}`, (kept) => (typeof kept === 'string' ? kept : undefined))
   const [editing, setEditing] = createSignal(edit.get()?.comment)
   const [replying, setReplying] = createSignal(reply.get() !== undefined)
   const edited = () => {

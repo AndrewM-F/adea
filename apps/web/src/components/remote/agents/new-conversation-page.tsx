@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Match, Switch } from 'solid-js'
+import { createMemo, createSignal, Match, onCleanup, Switch } from 'solid-js'
 import { useNavigate } from '@tanstack/solid-router'
 import { useAgentListQuery, useArtifactListQuery, useProjectListQuery } from '@adea-ai/data'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
@@ -21,6 +21,7 @@ import { onReconnect } from '../../../lib/offline/refetch'
 import { loadRemoteAgents, remoteOpenings } from '../../../lib/remote-chat'
 import { remoteClient } from '../../../lib/remote-client'
 import { RemoteSignedOutError } from '../../../lib/remote-machines'
+import { useKeptDraft } from '../offline/unsent-messages'
 import { RemotePage } from '../shell/remote-page'
 import { useRemoteShell } from '../shell/remote-shell-context'
 import { AgentPicker } from './agent-picker'
@@ -39,6 +40,12 @@ export function NewConversationPage(props: Chosen) {
       <NewConversation workspaceId={props.workspaceId} agentId={props.agentId} />
     </AgentHqQueryProvider>
   )
+}
+
+/** Files picked for the message are this workspace's: they never go along to another one. */
+function WorkspaceFiles() {
+  onCleanup(() => workspaceStore.getState().setDraft(`attachments:${NEW_CONVERSATION_DRAFT}`, ''))
+  return null
 }
 
 function NewConversation(props: Chosen) {
@@ -71,6 +78,8 @@ function NewConversation(props: Chosen) {
   const artifacts = useArtifactListQuery(client, workspaceId)
   const projects = useProjectListQuery(client, workspaceId)
   const draft = useWorkspaceState((state) => state.drafts[NEW_CONVERSATION_DRAFT] ?? '')
+  // One text, whoever it ends up going to: picking another agent keeps it.
+  useKeptDraft({ workspaceId: 'any', channelId: NEW_CONVERSATION_DRAFT })
 
   async function start(workspace: string, started: NewConversationStart) {
     const { submission } = started
@@ -160,6 +169,7 @@ function NewConversation(props: Chosen) {
         <Match when={workspaceId()} keyed>
           {(workspace) => (
             <div class="min-h-0 flex-1 overflow-y-auto">
+              <WorkspaceFiles />
               <NewConversationSurface
                 agents={agents.data ?? []}
                 artifacts={artifacts.data ?? []}

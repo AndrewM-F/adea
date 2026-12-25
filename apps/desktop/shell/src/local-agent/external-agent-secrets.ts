@@ -2,6 +2,7 @@
 // Bot, its routine's webhook. They are text of any length, so they never go through the vault's key
 // store, which holds 32-byte keys only and refuses everything else.
 import { createPlatformKeychainPort, type DesktopAuthKeychainPort } from '../desktop-auth-store'
+import type { KeyringProblem } from '../dev-runtime/vault'
 import type { ExternalAgentRelayOptions } from './external-agents'
 import { createMessagingTokenStore } from './messaging/token-store'
 
@@ -40,10 +41,12 @@ export function externalAgentKeysInOneItem(
  */
 export async function createExternalAgentSecrets(
   service: string,
-  log: (line: string) => void
+  log: (line: string) => void,
+  keyringProblem?: KeyringProblem | null
 ): Promise<ExternalAgentSecretStore> {
   const port = await createPlatformKeychainPort({
     service,
+    keyringProblem,
     accounts: [EXTERNAL_AGENT_KEYS_ACCOUNT],
     onWriteFailure: (problem) =>
       log(`external agents: the OS keyring refused a key write (${problem})`),

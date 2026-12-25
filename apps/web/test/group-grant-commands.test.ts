@@ -225,6 +225,26 @@ describe('group grant commands (#1178)', () => {
     expect(store.grants.find((grant) => grant.grantId === 'gra_member')?.revokedAt).toBeNull()
   })
 
+  test('a lost database connection is thrown on, so a live grant never reads as gone', async () => {
+    const store = createStore()
+    const lost = Object.assign(new Error('write CONNECTION_CLOSED'), { code: 'CONNECTION_CLOSED' })
+    const base = dependencies(store, ADMIN)
+    const operations: GroupGrantOperations = {
+      revokeGroupGrant: async () => {
+        throw lost
+      },
+      shareGroupHistory: async () => {
+        throw lost
+      },
+    }
+    await expect(
+      revokeGroupGrantCommand(
+        { grantId: 'gra_member', groupId: GROUP, kind: 'audience', workspaceId: WORKSPACE },
+        { ...base, operations }
+      )
+    ).rejects.toBe(lost)
+  })
+
   test('an outsider who claims another workspace is refused exactly the same way', async () => {
     const store = createStore()
     const outcome = await revokeGroupGrantCommand(

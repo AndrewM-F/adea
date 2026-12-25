@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -249,6 +249,29 @@ test('Alt+Arrow on a card moves it and Home keeps the layout', async () => {
     'running',
     'needs-you',
   ])
+})
+
+test('a change to Home keeps what another window changed, and a copy of settings that do not read', async () => {
+  const moveNeedsYou = async (key: string) => {
+    button('Move Needs you')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key, altKey: true, bubbles: true })
+    )
+    await settle()
+  }
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  localStorage.setItem(
+    HOME_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ ...sceneSettings, color: '#112233' })
+  )
+  await moveNeedsYou('ArrowLeft')
+  const saved = readHomeSettings(() => localStorage)
+  expect(saved.color).toBe('#112233')
+  expect(saved.layout[0]).toContain('needs-you')
+
+  localStorage.setItem(HOME_SETTINGS_STORAGE_KEY, '{"color":"#1122')
+  await moveNeedsYou('ArrowDown')
+  expect(localStorage.getItem(`${HOME_SETTINGS_STORAGE_KEY}:quarantine:v1`)).toBe('{"color":"#1122')
 })
 
 test('Customize draws each widget row with the icon its card header draws', async () => {
@@ -516,6 +539,129 @@ test('Needs you shows an item again when its answer failed', async () => {
   setApprovals([item])
   await settle()
   expect(text()).toContain('Merge the theme fix?')
+})
+
+const REMINDERS = 'adea:home-reminders:v1'
+const addReminder = async (words: string) => {
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Add a reminder"]')!
+  field.value = words
+  field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  await settle()
+  field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+}
+const savedReminders = () =>
+  (JSON.parse(localStorage.getItem(REMINDERS) ?? '[]') as { text: string }[]).map((r) => r.text)
+
+test('reminders that cannot be read are kept, not replaced by an empty list', async () => {
+  for (const saved of ['[{"id":"a","text":"Call the ba', '{"list":[]}']) {
+    localStorage.clear()
+    localStorage.setItem(REMINDERS, saved)
+    dispose = render(() => <Home />, document.body)
+    await settle()
+    expect(localStorage.getItem(REMINDERS)).toBe(saved)
+    await addReminder('Water plants')
+    expect(savedReminders()).toEqual(['Water plants'])
+    expect(localStorage.getItem(`${REMINDERS}:quarantine:v1`)).toBe(saved)
+    dispose()
+    document.body.innerHTML = ''
+  }
+})
+
+test('a reminder this version cannot show stays saved beside the others', async () => {
+  const later = { id: 'b', text: 'Later', done: false, due: { every: 'week' } }
+  localStorage.setItem(
+    REMINDERS,
+    JSON.stringify([{ id: 'a', text: 'Call', done: false, color: 'red' }, later])
+  )
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  await addReminder('Water plants')
+  const saved = JSON.parse(localStorage.getItem(REMINDERS)!)
+  expect(saved).toContainEqual(later)
+  expect(saved).toContainEqual({ id: 'a', text: 'Call', done: false, color: 'red' })
+  expect(saved).toHaveLength(3)
+})
+
+test('two windows adding reminders keep both, and each shows the other’s', async () => {
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  // The other window saves its own while this one is open.
+  localStorage.setItem(
+    REMINDERS,
+    JSON.stringify([{ id: 'w2', text: 'Second window', done: false }])
+  )
+  await addReminder('First window')
+  expect(savedReminders()).toEqual(['Second window', 'First window'])
+  localStorage.setItem(REMINDERS, JSON.stringify([{ id: 'w3', text: 'Third', done: false }]))
+  window.dispatchEvent(new StorageEvent('storage', { key: REMINDERS }))
+  await settle()
+  expect(text()).toContain('Third')
+})
+
+test('a reminder that could not be saved says so and stays on screen', async () => {
+  const { toast } = await import('@adea-ai/ui/components/ui/toast')
+  const shown = spyOn(toast, 'error')
+  dispose = render(() => <Home />, document.body)
+  await settle()
+  // happy-dom's storage is a proxy that a spy cannot reach, so the whole object is swapped.
+  const real = window.localStorage
+  let refused = 0
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => real.getItem(key),
+      setItem: () => {
+        refused += 1
+        throw new DOMException('full', 'QuotaExceededError')
+      },
+    },
+  })
+  try {
+    await addReminder('Water plants')
+    await addReminder('Feed cat')
+  } finally {
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: real })
+  }
+  expect(refused).toBe(2)
+  expect(text()).toContain('Water plants')
+  expect(text()).toContain('Feed cat')
+  expect(shown).toHaveBeenCalled()
+  // Room again: the next change saves them all.
+  await addReminder('Pay rent')
+  expect(savedReminders()).toEqual(['Water plants', 'Feed cat', 'Pay rent'])
+  shown.mockRestore()
+})
+
+test('damaged reminders with no room for a copy are not saved over', async () => {
+  const damaged = '[{"id":"a","text":"Call the ba'
+  localStorage.setItem(REMINDERS, damaged)
+  const real = window.localStorage
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => real.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key.includes('quarantine')) throw new DOMException('full', 'QuotaExceededError')
+        real.setItem(key, value)
+      },
+    },
+  })
+  try {
+    dispose = render(() => <Home />, document.body)
+    await settle()
+    await addReminder('Water plants')
+    await addReminder('Feed cat')
+  } finally {
+    Object.defineProperty(window, 'localStorage', { configurable: true, value: real })
+  }
+  expect(localStorage.getItem(REMINDERS)).toBe(damaged)
+  expect(text()).toContain('Water plants')
+  expect(text()).toContain('Feed cat')
+  // Room again: the damaged list is copied, then the new ones are saved.
+  await addReminder('Pay rent')
+  expect(localStorage.getItem(`${REMINDERS}:quarantine:v1`)).toBe(damaged)
+  expect(savedReminders()).toEqual(['Water plants', 'Feed cat', 'Pay rent'])
 })
 
 const reminders = (...texts: string[]) =>

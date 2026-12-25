@@ -2,11 +2,19 @@
 // timeline page reads only its own messages, and the redundant channel index an older store made
 // is dropped when it is opened.
 import { Database } from 'bun:sqlite'
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ProjectSummary, TaskSummary } from '../../../packages/types/src/index'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 
 const directories: string[] = []
@@ -29,6 +37,32 @@ const plan = (db: Database, sql: string) =>
     .join(' | ')
 
 describe('local agent store schema', () => {
+  test('one damaged task or project does not hide the others', () => {
+    const path = storePath()
+    const store = openLocalAgentStore(path)
+    const at = '2026-12-01T00:00:00.000Z'
+    for (const id of ['a', 'b', 'c', 'd']) {
+      const row = { id, workspaceId: 'w', createdAt: at, sortOrder: 0, conversation: {} }
+      store.insertTask(
+        { ...row, conversation: { channelId: `chat-${id}` } } as unknown as TaskSummary,
+        null
+      )
+      store.insertProject(row as unknown as ProjectSummary)
+    }
+    const db = new Database(path)
+    for (const table of ['tasks', 'projects']) {
+      db.exec(`UPDATE ${table} SET summary = '{"id":"b"' WHERE id = 'b'`)
+      db.exec(`UPDATE ${table} SET summary = 'null' WHERE id = 'c'`)
+    }
+    db.close()
+    expect(store.listTasks('w').map((task) => task.id)).toEqual(['a', 'd'])
+    // What is left of a damaged project is still listed, so its chats stay in reach.
+    expect(store.listProjects('w').map((project) => project.id)).toEqual(['a', 'b', 'c', 'd'])
+    expect(store.taskOfChannel('chat-d')?.id).toBe('d')
+    expect(store.hasProject('w', 'b')).toBe(true)
+    store.close()
+  })
+
   test('an older store loses its redundant index and gains the lookup indexes on open', () => {
     const path = storePath()
     openLocalAgentStore(path).close()
@@ -63,6 +97,89 @@ describe('local agent store schema', () => {
     // Opening again is a no-op.
     openLocalAgentStore(path).close()
   })
+
+  test('a store from before turns had a host or memory a review opens with every row kept', () => {
+    const path = storePath()
+    openLocalAgentStore(path).close()
+    const older = new Database(path)
+    older.exec('DROP INDEX lead_turns_open')
+    for (const column of ['host', 'restored', 'prompt_sealed', 'delivery', 'agent_id'])
+      older.exec(`ALTER TABLE lead_turns DROP COLUMN ${column}`)
+    for (const column of ['status', 'revision', 'source_kind', 'source_channel_id', 'updated_at'])
+      older.exec(`ALTER TABLE agent_memory DROP COLUMN ${column}`)
+    // And something a newer Adea added, which this one leaves as it is.
+    older.exec(`ALTER TABLE lead_turns ADD COLUMN newer TEXT DEFAULT 'kept'`)
+    older.exec(`
+      INSERT INTO channels (id, kind, title, version, lifecycle_state, visibility, sort_order, created_at,
+          updated_at)
+        VALUES ('c', 'direct_agent', 'Chat', 1, 'active', 'private', 0, '2026-01-01', '2026-01-01');
+      INSERT INTO lead_turns (intent_id, channel_id, message_id, created_seq, status, admitted_at)
+        VALUES ('i', 'c', 'm', 1, '{"state":"completed"}', '2026-01-01');
+      INSERT INTO agent_memory (id, agent_id, text_sealed, created_at)
+        VALUES ('f', 'a', '{}', '2026-01-01')`)
+    older.close()
+
+    const store = openLocalAgentStore(path)
+    expect(store.leadTurn('i')).toMatchObject({ messageId: 'm', status: { state: 'completed' } })
+    expect(store.agentMemory('a')).toMatchObject([{ id: 'f', status: 'active', revision: 1 }])
+    store.close()
+    const db = new Database(path)
+    expect(db.query('SELECT newer FROM lead_turns').get()).toEqual({ newer: 'kept' })
+    db.close()
+  })
+
+  test('an older store that another process opens at the same time still opens', () => {
+    const path = storePath()
+    openLocalAgentStore(path).close()
+    const older = new Database(path)
+    older.exec('ALTER TABLE lead_turns DROP COLUMN host')
+    // The other process adds the missing column right after this one has looked for it, unless it
+    // has to wait its turn.
+    const { query } = Database.prototype
+    let looked = 0
+    const looking = spyOn(Database.prototype, 'query').mockImplementation(function (
+      this: Database,
+      sql: string
+    ) {
+      const statement = query.call(this, sql)
+      if (this === older || !sql.includes('table_info(lead_turns)')) return statement
+      const rows = statement.all()
+      looked++
+      try {
+        older.exec('ALTER TABLE lead_turns ADD COLUMN host TEXT')
+      } catch (error) {
+        expect(error).toMatchObject({ code: 'SQLITE_BUSY' })
+      }
+      return { all: () => rows } as unknown as typeof statement
+    } as typeof query)
+    try {
+      openLocalAgentStore(path).close()
+    } finally {
+      looking.mockRestore()
+    }
+    expect(looked).toBe(1)
+    older.close()
+  })
+
+  test.skipIf(process.platform !== 'linux')(
+    'a damaged store is not overwritten, and trying it again does not use up open files',
+    () => {
+      const path = storePath()
+      const damaged = 'not a store '.repeat(1_000)
+      writeFileSync(path, damaged)
+      for (let attempt = 0; attempt < 5; attempt++)
+        expect(() => openLocalAgentStore(path)).toThrow()
+      const open = readdirSync('/proc/self/fd').filter((fd) => {
+        try {
+          return readlinkSync(`/proc/self/fd/${fd}`) === path
+        } catch {
+          return false
+        }
+      })
+      expect(open).toEqual([])
+      expect(readFileSync(path, 'utf8')).toBe(damaged)
+    }
+  )
 
   test('a long history gains its open-turn and dispatch indexes, and the lookups use them', () => {
     const path = storePath()

@@ -25,6 +25,7 @@ import { join } from 'node:path'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
+import { uncachedSecretStore } from './secret-store'
 
 /** The origin the cloud's desktop lane trusts; the CLI presents it exactly as the desktop shell does. */
 export const CLI_SHELL_ORIGIN = 'http://127.0.0.1:4789'
@@ -140,8 +141,23 @@ export async function signOutCli(
 }
 
 /**
- * Refreshes the stored session, which also rotates it. A network failure keeps the current
- * session; a refusal keeps it too until it expires, so a cloud hiccup never signs the host out.
+ * Whether the store no longer holds this sign-in, because `adea logout` or another `adea login` ran
+ * since. A store that cannot say keeps it.
+ */
+export function cliSignInReplaced(store: VaultKeyStore, session: DesktopSession): boolean {
+  try {
+    if (!store.get(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT)) return true
+  } catch {
+    return false
+  }
+  const stored = loadCliSession(store)
+  return stored !== undefined && stored.sessionId !== session.sessionId
+}
+
+/**
+ * Refreshes the stored session, which also rotates it. A network failure or a failing cloud keeps
+ * the current session; a refusal keeps it too until it expires, so a cloud hiccup never signs the
+ * host out. `replaced`: the operator signed out or in again while the cloud answered, which stands.
  */
 export async function refreshCliSession(
   input: Readonly<{
@@ -151,20 +167,18 @@ export async function refreshCliSession(
     /** The session to refresh when it is not (yet) the stored one: see CliSessionNotSavedError. */
     session?: DesktopSession
   }>
-): Promise<'refreshed' | 'offline' | 'refused' | 'signed_out'> {
+): Promise<'refreshed' | 'offline' | 'refused' | 'signed_out' | 'replaced'> {
   const session = input.session ?? loadCliSession(input.store)
   if (!session) return 'signed_out'
   let next: DesktopSession
   try {
     next = await (input.broker ?? createCliSessionBroker(input.cloudOrigin)).refresh(session)
   } catch (error) {
-    // An overloaded or failing server (5xx, 408, 429) says nothing about the session.
-    const unanswered =
-      error instanceof TypeError ||
-      (error instanceof DesktopSessionUnavailableError &&
-        (error.status >= 500 || error.status === 408 || error.status === 429))
-    return unanswered ? 'offline' : 'refused'
+    // Any other answer that is not about the session (a 5xx, a proxy's page) is an outage too.
+    const outage = error instanceof DesktopSessionUnavailableError && error.status !== 401
+    return error instanceof TypeError || outage ? 'offline' : 'refused'
   }
+  if (cliSignInReplaced(uncachedSecretStore(input.store), session)) return 'replaced'
   try {
     saveCliSession(input.store, next)
   } catch (error) {

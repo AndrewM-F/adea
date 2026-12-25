@@ -4,6 +4,7 @@ import { findRuntimeNodeChallenge, rotateRuntimeNodeKeys } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../../../../../../../../server/database'
+import { absentUnlessTemporary } from '../../../../../../../../server/database-failure'
 import { RequestDatabase } from '../../../../../../../../server/effect/database'
 import { runWriteRequest } from '../../../../../../../../server/effect/boundary'
 import {
@@ -35,7 +36,7 @@ function post(request: Request, workspaceId: string, runtimeNodeId: string) {
           findRuntimeNodeChallenge(database, {
             challengeId: parsed.challengeId,
             workspaceId,
-          }).catch(() => null)
+          }).catch(absentUnlessTemporary)
         )
         if (!challenge) return yield* Effect.fail(new WorkspaceRouteUnavailable())
 

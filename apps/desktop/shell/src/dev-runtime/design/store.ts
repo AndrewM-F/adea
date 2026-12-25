@@ -1,8 +1,7 @@
 // The Design app's state on this device: the canvases a person keeps in the Design view and the
 // design tools whose MCP servers every harness launch receives. One small JSON file under the data
 // dir, written durably; a missing or unreadable file reads as nothing saved, so a damaged file can
-// never hand a launch an MCP server nobody turned on.
-import { existsSync } from 'node:fs'
+// never hand a launch an MCP server nobody turned on. The next save keeps a damaged file aside.
 import { join } from 'node:path'
 
 import {
@@ -12,8 +11,7 @@ import {
   type DesignMcpServer,
   type DesignState,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { writeFileDurably } from '../../durable-file'
-import { readStateFile } from '../../state-file'
+import { openStateFile, type StateFile } from '../../state-file'
 
 export type DesignStore = Readonly<{
   state(): DesignState
@@ -28,15 +26,23 @@ export function designStatePath(dataDir: string): string {
 
 export function createDesignStore(input: Readonly<{ path: string }>): DesignStore {
   let current: DesignState | undefined
+  let opened: StateFile | undefined
+  const file = () =>
+    (opened ??= openStateFile(input.path, {
+      label: 'Your Design canvases and connections',
+      // The file has no version yet: one that names any is a newer build's.
+      versionKey: 'version',
+      newest: 0,
+    }))
 
   function load(): DesignState {
     if (current) return current
+    current = emptyDesignState
+    const { value, markDamaged } = file()
     try {
-      current = existsSync(input.path)
-        ? decodeDesignState(readStateFile(input.path, undefined), 'design')
-        : emptyDesignState
+      if (value) current = decodeDesignState(value, 'design')
     } catch {
-      current = emptyDesignState
+      markDamaged()
     }
     return current
   }
@@ -59,7 +65,8 @@ export function createDesignStore(input: Readonly<{ path: string }>): DesignStor
           agents,
         })),
       }
-      writeFileDurably(input.path, `${JSON.stringify(stored, null, 2)}\n`)
+      load()
+      file().write(`${JSON.stringify(stored, null, 2)}\n`)
       current = stored
       return stored
     },

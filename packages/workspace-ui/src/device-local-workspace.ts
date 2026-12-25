@@ -8,6 +8,8 @@ import {
 } from '@adea-ai/types'
 import { createSignal } from 'solid-js'
 
+import { keepDamagedCopy } from './damaged-copy'
+
 /** Where this device keeps the look it gave its own Home workspace. */
 export const deviceLocalWorkspaceStorageKey = 'adea:device-local-workspace:v1'
 
@@ -48,17 +50,29 @@ function sanitize(value: unknown): Identity {
   return identity
 }
 
-/** What the device has saved, or undefined when it cannot be read. */
-function readAll(storage: Storage | undefined): Record<string, Identity> | undefined {
+type Saved = Readonly<{ identities?: Record<string, Identity>; whole: boolean }>
+
+/** What storage holds, and whether all of it reads; undefined when storage does not answer. */
+function readAll(storage: Storage | undefined): Saved | undefined {
+  let raw: string | null | undefined
   try {
-    if (!storage) return undefined
-    const raw = storage.getItem(deviceLocalWorkspaceStorageKey)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed)) return undefined
-    return Object.fromEntries(Object.entries(parsed).map(([id, value]) => [id, sanitize(value)]))
+    raw = storage?.getItem(deviceLocalWorkspaceStorageKey)
   } catch {
     return undefined
+  }
+  if (!raw) return { identities: {}, whole: true }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed)) return { whole: false }
+    const identities = Object.fromEntries(
+      Object.entries(parsed).map(([id, value]) => [id, sanitize(value)])
+    )
+    return {
+      identities,
+      whole: JSON.stringify(identities).length === JSON.stringify(parsed).length,
+    }
+  } catch {
+    return { whole: false }
   }
 }
 
@@ -70,9 +84,9 @@ function readAll(storage: Storage | undefined): Record<string, Identity> | undef
 export function createDeviceLocalIdentity(
   storage: Storage | undefined = typeof window === 'undefined' ? undefined : safeStorage()
 ) {
-  // What was last saved, which the next update builds on: the signal's read lags its write
+  // What was last saved here, for when storage cannot be read: the signal's read lags its write
   // until the flush, so two updates in one turn would otherwise drop the first.
-  let saved = readAll(storage) ?? {}
+  let saved = readAll(storage)?.identities ?? {}
   const [identities, setIdentities] = createSignal(saved)
   return {
     /** The workspace as this device has customized it. Reactive. */
@@ -89,16 +103,18 @@ export function createDeviceLocalIdentity(
     async update(workspaceId: string, update: WorkspaceUpdate): Promise<void> {
       const changes = sanitize(update)
       if (Object.keys(changes).length === 0) throw new Error('Nothing valid to save')
-      // Another window may have saved since; its change is kept.
-      const latest = readAll(storage) ?? saved
-      const next = { ...latest, [workspaceId]: { ...latest[workspaceId], ...changes } }
+      // Another window may have saved since, so the change goes on top of what storage holds.
+      const stored = storage ? readAll(storage) : undefined
+      if (stored && !stored.whole) keepDamagedCopy(storage, deviceLocalWorkspaceStorageKey)
+      const base = stored?.identities ?? saved
+      const next = { ...base, [workspaceId]: { ...base[workspaceId], ...changes } }
       if (storage) storage.setItem(deviceLocalWorkspaceStorageKey, JSON.stringify(next))
       saved = next
       setIdentities(next)
     },
     /** Shows what another window saved. */
     refresh(): void {
-      saved = readAll(storage) ?? saved
+      saved = readAll(storage)?.identities ?? saved
       setIdentities(saved)
     },
   }

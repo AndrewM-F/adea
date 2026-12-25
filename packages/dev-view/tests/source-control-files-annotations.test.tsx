@@ -11,6 +11,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { FilesChanged } = await import('../src/source-control-app/components/files')
+const { createAppStorage } = await import('../src/source-control-app/model/persistence')
 const { promisesSettled, until } = await import('./until')
 
 afterAll(() => GlobalRegistrator.unregister())
@@ -135,6 +136,156 @@ test('a comment being typed survives a thread update elsewhere in the diff', asy
   host.remove()
 })
 
+type Submitted = Readonly<{ id: string; bodies: readonly string[] }>
+
+const buttonIn = (name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll<HTMLButtonElement>('button')].find((each) =>
+    each.textContent?.trim().startsWith(name)
+  )
+
+/** One window's review of `pr`, over storage it may share with another window. */
+function openReview(store: Storage) {
+  const [shown, setShown] = createSignal<{ id: string }>(pr)
+  const submitted: Submitted[] = []
+  let sent: ((item: unknown) => void) | undefined
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createAppStorage(store, {
+    accountId: 'account',
+    workspaceId: 'workspace',
+    runtimeNodeId: 'node',
+  } as never)
+  const dispose = render(
+    () => (
+      <FilesChanged
+        pr={shown() as never}
+        files={[
+          {
+            path: 'src/a.ts',
+            status: 'modified',
+            additions: 2,
+            deletions: 0,
+            patch: '@@ -1,1 +1,3 @@\n context\n+added one\n+added two',
+          } as never,
+        ]}
+        loading={false}
+        threads={[]}
+        client={
+          {
+            submitReview: (
+              id: string,
+              _head: string,
+              _verdict: string,
+              _body: string,
+              comments: readonly { body: string }[]
+            ) => {
+              submitted.push({ id, bodies: comments.map(({ body }) => body) })
+              return new Promise((resolve) => (sent = resolve))
+            },
+          } as never
+        }
+        storage={app}
+        viewer="sam"
+        canRequestChanges
+        now={0}
+        layout="unified"
+        actions={{ notify: () => {} } as never}
+        onLayout={() => {}}
+        onThread={() => {}}
+        onSubmitted={() => {}}
+      />
+    ),
+    host
+  )
+  return {
+    app,
+    submitted,
+    show: (id: string) => setShown({ ...pr, id }),
+    answer: () => sent?.({}),
+    async comment(line: number, text: string) {
+      host
+        .querySelector<HTMLButtonElement>(`button[aria-label="Comment on src/a.ts line ${line}"]`)!
+        .click()
+      const field = () =>
+        host.querySelector<HTMLTextAreaElement>(
+          `textarea[aria-label="Review comment on src/a.ts line ${line}"]`
+        )
+      await until(() => field() !== null, 'the comment field')
+      field()!.value = text
+      field()!.dispatchEvent(new Event('input', { bubbles: true }))
+      await promisesSettled()
+      buttonIn('Add to review', host)!.click()
+      await promisesSettled()
+    },
+    async submit() {
+      buttonIn('Review changes', host)!.click()
+      await until(() => buttonIn('Submit review') !== undefined, 'the submit button')
+      buttonIn('Submit review')!.click()
+      await promisesSettled()
+    },
+    close() {
+      dispose()
+      host.remove()
+    },
+  }
+}
+
+const savedBodies = (window: ReturnType<typeof openReview>, id: string) =>
+  window.app.loadDraft(id)?.comments.map(({ body }) => body)
+
+test('two windows reviewing one pull request keep both windows’ comments', async () => {
+  localStorage.clear()
+  const first = openReview(localStorage)
+  const second = openReview(localStorage)
+  await first.comment(2, 'from the first')
+  await second.comment(3, 'from the second')
+  expect(savedBodies(first, pr.id)).toEqual(['from the first', 'from the second'])
+  first.close()
+  second.close()
+})
+
+test('a review being sent takes only what was sent with it', async () => {
+  localStorage.clear()
+  const review = openReview(localStorage)
+  await review.comment(2, 'sent')
+  await review.submit()
+  expect(review.submitted).toEqual([{ id: pr.id, bodies: ['sent'] }])
+  await review.comment(3, 'typed meanwhile')
+  review.answer()
+  await promisesSettled()
+  expect(savedBodies(review, pr.id)).toEqual(['typed meanwhile'])
+  review.close()
+})
+
+test('a review that lands after another pull request was opened leaves that one’s draft', async () => {
+  localStorage.clear()
+  const review = openReview(localStorage)
+  await review.comment(2, 'sent')
+  await review.submit()
+  review.show('gh:acme/widgets#8')
+  await promisesSettled()
+  await review.comment(3, 'for the other')
+  review.answer()
+  await promisesSettled()
+  expect(savedBodies(review, 'gh:acme/widgets#8')).toEqual(['for the other'])
+  expect(savedBodies(review, pr.id)).toBeUndefined()
+  review.close()
+})
+
+test('a review one window sent is not sent again from another', async () => {
+  localStorage.clear()
+  const first = openReview(localStorage)
+  await first.comment(2, 'once')
+  const second = openReview(localStorage)
+  await first.submit()
+  first.answer()
+  await promisesSettled()
+  first.close()
+  await second.submit()
+  expect(second.submitted).toEqual([])
+  second.close()
+})
+
 // The composer's field, its buttons and a pending comment all leave the page as they are used, and
 // added and removed lines differed only by colour and a sign screen readers skip.
 test('the keyboard keeps its place through a review comment, and changed lines say so', async () => {
@@ -196,7 +347,7 @@ test('the keyboard keeps its place through a review comment, and changed lines s
   composer.dispatchEvent(new Event('input', { bubbles: true }))
   await promisesSettled()
   ;[...host.querySelectorAll('button')]
-    .find((button) => button.textContent?.trim() === 'Add to review')!
+    .find((each) => each.textContent?.trim() === 'Add to review')!
     .click()
   const remove = 'Remove pending comment on src/a.ts line 2'
   await until(() => named(remove) !== null, 'the pending comment')
@@ -264,12 +415,13 @@ test('a comment added while a review is being submitted stays in the next review
         storage={
           {
             ...storage,
-            loadDraft: () => ({
-              headSha: 'head-1',
-              body: 'Summary',
-              verdict: 'comment',
-              comments: [comment('first')],
-            }),
+            loadDraft: () =>
+              saved ?? {
+                headSha: 'head-1',
+                body: 'Summary',
+                verdict: 'comment',
+                comments: [comment('first')],
+              },
             saveDraft: (_id: string, draft: typeof saved) => (saved = draft),
           } as never
         }

@@ -583,6 +583,8 @@ type RebindState = {
   loaded: boolean
   platform: ShortcutPlatform | undefined
   effective: readonly ShortcutEntry[] | undefined
+  /** The last change was not saved, so this window's copy is the only one that has it. */
+  unsaved?: boolean
   /** Presses marked handled only so the framework skips a default chord the person moved away. */
   freed: WeakSet<Event>
   /** Settings is reading a new chord: no shortcut acts until it has one. */
@@ -826,8 +828,34 @@ function load(): void {
   }
 }
 
-function persist(notify = true): void {
+/** Before a change: takes up what another window of the app saved since, so it stays. */
+function loadLatest(): void {
   try {
+    if (state.loaded && !state.unsaved && storage()?.getItem(OVERRIDES_KEY) !== undefined) {
+      state.overrides = new Map()
+      state.loaded = false
+    }
+  } catch {
+    // Storage that does not answer: what this window holds stands.
+  }
+  load()
+}
+
+/** Saved choices that do not read are kept beside the ones that replace them. */
+function keepDamagedOverrides(): void {
+  const raw = storage()?.getItem(OVERRIDES_KEY)
+  if (!raw) return
+  try {
+    JSON.parse(raw)
+  } catch {
+    storage()?.setItem(`${OVERRIDES_KEY}:quarantine:v1`, raw)
+  }
+}
+
+function persist(notify = true): void {
+  state.unsaved = true
+  try {
+    keepDamagedOverrides()
     if (state.overrides.size === 0) storage()?.removeItem(OVERRIDES_KEY)
     else {
       const saved: SavedOverrides = {
@@ -839,6 +867,7 @@ function persist(notify = true): void {
       }
       storage()?.setItem(OVERRIDES_KEY, JSON.stringify(saved))
     }
+    state.unsaved = false
   } catch {
     // The choice still applies for this session.
   }
@@ -938,7 +967,7 @@ const isDigit = (key: string) => /^\d$/.test(key)
  * each member keeps its own key.
  */
 export function setShortcutChord(id: string, input: ChordInput | null): RebindResult {
-  load()
+  loadLatest()
   const members = membersOf(id)
   if (members.length === 0) return { ok: false, reason: 'That shortcut cannot be changed.' }
   if (input === null) {
@@ -980,7 +1009,7 @@ export function setShortcutChord(id: string, input: ChordInput | null): RebindRe
 
 /** Puts one shortcut (or a group's) back to its default, or every shortcut when no id is given. */
 export function resetShortcuts(id?: string): void {
-  load()
+  loadLatest()
   if (id === undefined) state.overrides = new Map()
   else for (const entry of membersOf(id)) state.overrides.delete(entry.id)
   persist()

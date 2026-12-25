@@ -17,6 +17,7 @@ export {
 export {
   AUTH_ERROR_CODES,
   AuthProviderError,
+  AuthSessionUnavailableError,
   authErrorCode,
   providerError,
   type AuthErrorCode,

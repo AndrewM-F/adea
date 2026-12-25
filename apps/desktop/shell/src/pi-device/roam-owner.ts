@@ -188,13 +188,15 @@ export function createRoamOwner(options: Options) {
     code = reason
   }
 
+  /** Places made here, also while their list could not be written: each is made once. */
+  const made = new Map<string, string>()
   /** Which place in Roam each workspace has. Kept with the instance: both are of no use alone. */
   function places(): Record<string, string> {
     try {
       const value = JSON.parse(readFileSync(join(instance, 'adea-places.json'), 'utf8')) as unknown
-      return value !== null && typeof value === 'object' && !Array.isArray(value)
-        ? (value as Record<string, string>)
-        : {}
+      if (value === null || typeof value !== 'object' || Array.isArray(value))
+        throw new Error('not a list of places')
+      return value as Record<string, string>
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
       // Making new places over an unreadable file would hide every chat the old ones hold.
@@ -293,22 +295,28 @@ export function createRoamOwner(options: Options) {
     }
 
     async function map(): Promise<string> {
-      const known = places()[workspaceId]
-      if (known) return known
-      const top = createRoamBridgeProcess({ target: () => target(''), onClosed })
-      current.bridge = top
-      const folder = privateFolder(dataDir, 'roam-files', nameOf(workspaceId))
-      const made = await top.call('roam.makePlace', { name: 'Adea', folder }, life.signal)
-      const workspace = 'ok' in made && (made.ok as { workspace?: unknown } | null)?.workspace
-      if (typeof workspace !== 'string' || !workspace) throw new RoamFailure('start_failed')
-      current.answered = true
+      const known: unknown = places()[workspaceId]
+      if (typeof known === 'string' && known) return known
+      if (known !== undefined) throw new RoamFailure('places_unreadable')
+      let workspace = made.get(workspaceId)
+      let top: ReturnType<typeof createRoamBridgeProcess> | undefined
+      if (!workspace) {
+        top = createRoamBridgeProcess({ target: () => target(''), onClosed })
+        current.bridge = top
+        const folder = privateFolder(dataDir, 'roam-files', nameOf(workspaceId))
+        const answer = await top.call('roam.makePlace', { name: 'Adea', folder }, life.signal)
+        const id = 'ok' in answer && (answer.ok as { workspace?: unknown } | null)?.workspace
+        if (typeof id !== 'string' || !id) throw new RoamFailure('start_failed')
+        current.answered = true
+        made.set(workspaceId, (workspace = id))
+      }
       writeFileDurably(
         join(instance, 'adea-places.json'),
         `${JSON.stringify({ ...places(), [workspaceId]: workspace }, null, 2)}\n`,
         { mode: 0o600, directoryMode: 0o700 }
       )
-      top.replace()
-      await top.close()
+      top?.replace()
+      await top?.close()
       return workspace
     }
 

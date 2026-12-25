@@ -329,8 +329,11 @@ describe('drafts', () => {
     stored.notes.push({ id: 'bad', body: 'x' })
     map.set(key, JSON.stringify(stored))
     expect(loadReviewNotes(storage, key, NOW)).toEqual([kept])
+    const damaged = map.get(key)!
     expect(saveReviewNotes(storage, key, [])).toBe(true)
     expect(map.has(key)).toBe(false)
+    // What did not read is kept beside the drafts that replaced it.
+    expect(map.get(`${key}:quarantine:v1`)).toBe(damaged)
     map.set(key, '{not json')
     expect(loadReviewNotes(storage, key, NOW)).toEqual([])
     const blocked = {

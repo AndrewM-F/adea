@@ -2,10 +2,17 @@
 // review and is never memory before it; reject leaves nothing; a stale or wrong-agent review
 // changes nothing; Reset clears one agent's memory and no other's; review and facts survive a
 // restart; each fact says where it came from, or that its source no longer opens.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+import {
+  generateContentKey,
+  importContentKey,
+  sealContent,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
 
 import {
   agentMemoryPromptSource,
@@ -18,6 +25,8 @@ import { recordLocalLeadJobTasks } from '../shell/src/local-agent/tasks'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
+type LocalAgentHost = ReturnType<Parameters<typeof createLocalAgent>[0]['host']>
+
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -28,12 +37,12 @@ const base = `/v1/workspaces/${WORKSPACE}`
 const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
 const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 9), identity)
 
-function open(file: string) {
+function open(file: string, host?: LocalAgentHost) {
   const store = openLocalAgentStore(file)
   const local = createLocalAgent({
     store,
     scope: () => ({ identity, pairing }),
-    host: () => undefined,
+    host: () => host,
   })
   const call = async (
     method: string,
@@ -53,11 +62,11 @@ function open(file: string) {
   return { store, local, call }
 }
 
-function setup() {
+function setup(host?: LocalAgentHost) {
   const dir = mkdtempSync(join(tmpdir(), 'local-agent-memory-'))
   dirs.push(dir)
   const path = join(dir, 'memory.sqlite')
-  return { path, ...open(path) }
+  return { path, ...open(path, host) }
 }
 
 type Context = ReturnType<typeof setup>
@@ -281,9 +290,13 @@ describe("the lead's proposals from its host", () => {
   const completed = async (
     context: Context,
     intentId: string,
-    proposals: readonly { key: string; text: string; callId: string }[]
+    proposals: readonly { key: string; text: string; callId: string }[],
+    answer?: string
   ) => {
     const turn = context.store.leadTurn(intentId)!
+    const output = answer && {
+      sealed: await context.local.content.sealField(turn.messageId, 'answer', answer),
+    }
     const memoryProposals = await context.local.content.sealField(
       turn.messageId,
       'memory-proposals',
@@ -294,7 +307,10 @@ describe("the lead's proposals from its host", () => {
         intentId,
         dispatchId: 'dsp-1',
         state: 'completed',
-        status: { state: 'completed', result: { outcome: 'completed' } },
+        status: {
+          state: 'completed',
+          result: { outcome: 'completed', ...(output ? { output } : {}) },
+        },
         memoryProposals,
       },
     }
@@ -342,6 +358,145 @@ describe("the lead's proposals from its host", () => {
     expect((await memoryOf(context, octy.id)).proposals.map((entry) => entry.text)).toEqual([
       'Ships on Thursdays',
     ])
+  })
+
+  /** Makes every new row of `table` fail, as a full disk does, until the answer is called. */
+  const failing = (context: Context, table: 'messages' | 'agent_memory') => {
+    const db = new Database(context.path)
+    db.exec(`CREATE TRIGGER full BEFORE INSERT ON ${table} BEGIN SELECT RAISE(FAIL, 'full'); END`)
+    return () => {
+      db.exec('DROP TRIGGER full')
+      db.close()
+    }
+  }
+
+  test('an answer or a proposal that could not be written is written by the next read', async () => {
+    const proposals = [{ key: 'pi-memory-1', text: 'Ships on Thursdays', callId: 'call-1' }]
+    for (const table of ['messages', 'agent_memory'] as const) {
+      const context = setup()
+      const octy = (await context.call('GET', '/agents/lead')).body.lead
+      const { channel, intentId } = await chatTurn(context, octy.id)
+      const room = failing(context, table)
+      await completed(context, intentId, proposals, 'The answer').catch(() => undefined)
+      // A proposal that finds no room never keeps its turn open; the answer does.
+      expect(context.store.leadTurn(intentId)!.status.state === 'completed').toBe(
+        table === 'agent_memory'
+      )
+      room()
+      await completed(context, intentId, proposals, 'The answer')
+      const answer = context.store.messageByKey(channel.id, `answer:${intentId}`)
+      expect(answer).toBeDefined()
+      expect(context.store.leadTurn(intentId)!.status).toMatchObject({
+        state: 'completed',
+        availability: 'available',
+        publishedMessageId: answer!.id,
+      })
+      expect((await memoryOf(context, octy.id)).proposals.map((entry) => entry.text)).toEqual([
+        'Ships on Thursdays',
+      ])
+    }
+  })
+
+  test('reads of one finished turn at once publish its answer and file its proposals once', async () => {
+    // Signed in: the host's seals open with the account's key and are sealed again for this machine.
+    const account = 'wrk_account'
+    const key = await importContentKey(1, (await generateContentKey(1)).raw)
+    const context = setup({
+      hostOrigin: 'http://127.0.0.1:9',
+      ready: () => false,
+      pairing: { ...pairing, controlPlaneWorkspaceId: account },
+      identity,
+      signedIn: { sessionId: 'session-1', contentKeys: async () => [key] },
+    })
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { channel, intentId } = await chatTurn(context, octy.id)
+    const { messageId } = context.store.leadTurn(intentId)!
+    const seal = (field: string, text: string) =>
+      sealContent(key, { workspaceId: account, messageId, field }, text)
+    const proposals = [{ key: 'pi-memory-1', text: 'Ships on Thursdays', callId: 'call-1' }]
+    const data = {
+      state: 'completed',
+      status: {
+        state: 'completed',
+        result: { outcome: 'completed', output: { sealed: await seal('answer', 'The answer') } },
+      },
+      memoryProposals: await seal('memory-proposals', JSON.stringify(proposals)),
+    }
+    const answers = [
+      {
+        operation: 'pi-durable.lead.status',
+        plaintext: Buffer.from(JSON.stringify({ status: 200, body: { data } })).toString(
+          'base64url'
+        ),
+        result: { targetDeviceId: 'dev' },
+      },
+    ]
+    const read = () => context.call('POST', `/lead-turns/${intentId}/relay/status`, { answers })
+    const reads = await Promise.all([read(), read(), read()])
+    const answer = context.store.messageByKey(channel.id, `answer:${intentId}`)
+    for (const { status, body } of reads) {
+      expect(status).toBe(200)
+      expect(body.leadTurn).toMatchObject({
+        availability: 'available',
+        publishedMessageId: answer!.id,
+      })
+    }
+    expect(context.store.leadTurn(intentId)!.status).toMatchObject({
+      availability: 'available',
+      publishedMessageId: answer!.id,
+    })
+    expect((await memoryOf(context, octy.id)).proposals).toHaveLength(1)
+  })
+
+  test('proposals the app could not file yet are filed on the next read, once each', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    const proposals = [
+      { key: 'pi-memory-1', text: 'Ships on Thursdays', callId: 'call-1' },
+      { key: 'pi-memory-2', text: 'Prefers short answers', callId: 'call-2' },
+    ]
+    // Stopped after the first one was written, as a kill or a full disk would.
+    const insert = context.store.insertAgentMemory
+    let writes = 0
+    context.store.insertAgentMemory = (entry) => {
+      if (++writes === 2) throw new Error('disk full')
+      return insert(entry)
+    }
+    // It never keeps the turn itself from completing.
+    expect((await completed(context, intentId, proposals)).status).toBe(200)
+    expect(context.store.leadTurn(intentId)!.status).toMatchObject({ state: 'completed' })
+    for (let read = 0; read < 2; read += 1)
+      expect(
+        (await memoryOf(context, octy.id)).proposals.map((entry) => entry.text).toSorted()
+      ).toEqual(['Prefers short answers', 'Ships on Thursdays'])
+  })
+
+  test('a turn reads completed only once its proposals are filed', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    const save = context.store.saveLeadTurnStatus
+    let filedBefore = -1
+    context.store.saveLeadTurnStatus = (id, status) => {
+      if (status.state === 'completed') filedBefore = context.store.agentMemoryCount(octy.id)
+      return save(id, status)
+    }
+    await completed(context, intentId, [{ key: 'k', text: 'Ships on Thursdays', callId: 'c' }])
+    expect(filedBefore).toBe(1)
+  })
+
+  test('two reads of a finished turn at once file its proposal once, and both answer', async () => {
+    const context = setup()
+    const octy = (await context.call('GET', '/agents/lead')).body.lead
+    const { intentId } = await chatTurn(context, octy.id)
+    const proposals = [{ key: 'k', text: 'Ships on Thursdays', callId: 'c' }]
+    const answers = await Promise.all([
+      completed(context, intentId, proposals),
+      completed(context, intentId, proposals),
+    ])
+    expect(answers.map((answer) => answer.status)).toEqual([200, 200])
+    expect((await memoryOf(context, octy.id)).proposals).toHaveLength(1)
   })
 
   test("a turn's proposals are its own agent's, and a list that does not open files nothing", async () => {

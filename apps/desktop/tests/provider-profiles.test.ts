@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { whileUnreadable } from './fs-faults'
 import {
   claudeAccountIdentity,
   claudeKeychainService,
@@ -193,6 +195,64 @@ describe('isolated provider profiles', () => {
     })
     expect(existsSync(join(root, work.id))).toBe(false)
     expect(await profiles.list()).toEqual([])
+  })
+
+  test('a removal stopped at its save leaves the account listed, signed out and removable', async () => {
+    const { profiles, root, signInAs } = harness({ findCli: () => undefined })
+    const work = await profiles.add({ family: 'claude-code', label: 'Work' })
+    signInAs.claude = { user: 'user-a' }
+    write(join(root, work.id, '.credentials.json'), { claudeAiOauth: { accessToken: CANARY } })
+    const store = join(root, 'profiles.json')
+    const rename = fs.renameSync
+    const killed = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === store) throw new Error('killed')
+      rename(from, to)
+    })
+    try {
+      await expect(profiles.remove(work.id)).rejects.toThrow('killed')
+    } finally {
+      killed.mockRestore()
+    }
+    expect(existsSync(join(root, work.id))).toBe(false)
+    expect(await profiles.list()).toMatchObject([{ id: work.id, signedIn: false }])
+    await profiles.remove(work.id)
+    expect(await profiles.list()).toEqual([])
+  })
+
+  test('a removal whose folder cannot be deleted keeps the account listed', async () => {
+    const { profiles, root } = harness()
+    const work = await profiles.add({ family: 'codex', label: 'Work' })
+    const remove = fs.rmSync
+    const busy = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
+      if (path === join(root, work.id)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+      remove(path, options)
+    })
+    try {
+      await expect(profiles.remove(work.id)).rejects.toThrow('EBUSY')
+    } finally {
+      busy.mockRestore()
+    }
+    expect((await profiles.list()).map(({ id }) => id)).toEqual([work.id])
+  })
+
+  test('an unreadable or damaged store refuses a new account and keeps the ones it lists', async () => {
+    const { profiles, root } = harness()
+    const store = join(root, 'profiles.json')
+    await profiles.add({ family: 'claude-code', label: 'Work' })
+    const saved = readFileSync(store, 'utf8')
+    await whileUnreadable(store, () =>
+      expect(profiles.add({ family: 'codex', label: 'Other' })).rejects.toMatchObject({
+        code: 'corrupt_state',
+      })
+    )
+    expect(readFileSync(store, 'utf8')).toBe(saved)
+    for (const damaged of ['', saved.slice(0, -20), '[]', 'null']) {
+      writeFileSync(store, damaged)
+      await expect(profiles.add({ family: 'codex', label: 'Other' })).rejects.toMatchObject({
+        code: 'corrupt_state',
+      })
+      expect(readFileSync(store, 'utf8')).toBe(damaged)
+    }
   })
 
   test('capability gate, names and limits', async () => {

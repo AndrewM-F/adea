@@ -207,6 +207,42 @@ test('a turn not started yet is read again after its reads failed, until one suc
   expect(seen.reads).toBe(after)
 })
 
+const shown = () => document.body.textContent ?? ''
+
+test('a payer its machine gave no answer about is read again until the turn can be started', async () => {
+  const prepared = {
+    ...running,
+    state: 'prepared',
+    dispatchId: undefined,
+    preparationRef: `prep_${'a'.repeat(32)}`,
+    preparationExpiresAt: '2026-10-08T10:30:00Z',
+  } as ApiLeadTurnStatus
+  let down = true
+  let payerReads = 0
+  await mount(async () => ({ leadTurn: prepared }), {
+    getChannelLeadTurn: async () => ({ leadTurn: prepared }),
+    getModelSelectionFunding: async () => {
+      payerReads += 1
+      if (down) throw Object.assign(new Error('RELAY_DEVICE_OFFLINE'), { status: 409 })
+      return { funding }
+    },
+  })
+  expect(shown()).toContain('Payer authorization unavailable')
+  await advance(60_000)
+  const reads = payerReads
+  await advance(10_000)
+  expect(payerReads).toBeGreaterThan(reads)
+  expect(shown()).toContain('Payer authorization unavailable')
+  down = false
+  await advance(30_000)
+  expect(shown()).not.toContain('Payer authorization unavailable')
+  expect(shown()).toMatch(/confirm payer/iu)
+  // One answer ends it.
+  const after = payerReads
+  await advance(20_000)
+  expect(payerReads).toBe(after)
+})
+
 const model = () => document.querySelector('[aria-label="Current model and payer"]')?.textContent
 
 test('the model of a running turn stays shown while the turn is re-read', async () => {

@@ -39,7 +39,9 @@
 // another tool's sign-in. Only a key or cookie pasted into that profile is used. The Adea (Dev)
 // developer app keeps its own data directory but is the developer's own app on their own machine,
 // so it reads them like the default install (`readsHostSignIns` in desktop-profile.ts).
+import { writeFileDurably } from './durable-file'
 import { envPath, joinPathList, withPath } from './env-path'
+import { readJsonStateForUpdate } from './json-state-file'
 import {
   closeSync,
   existsSync,
@@ -967,7 +969,7 @@ const writeFile = (path: string, value: unknown) => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     writeFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 })
   } catch {
-    // A cache or preference that cannot be written is re-read next time.
+    // A cache that cannot be written is re-read next time.
   }
 }
 
@@ -1113,6 +1115,11 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   const readStored = (): Stored => (readJsonFile(statePath) as Stored | undefined) ?? {}
+  /** Saves a choice beside the others; throws when they cannot be read or the save fails. */
+  const updateStored = (change: (stored: Stored) => Stored) => {
+    const stored = (readJsonStateForUpdate(statePath) as Stored | undefined) ?? {}
+    writeFileDurably(statePath, `${JSON.stringify(change(stored))}\n`)
+  }
   const persistCache = () =>
     writeFile(
       cachePath,
@@ -2067,8 +2074,10 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       if (key !== undefined) throw new Error('no key for a provider account')
       if (!(input.profiles?.() ?? []).some((profile) => profile.id === profileId))
         throw new Error('unknown provider account')
-      const stored = readStored()
-      writeFile(statePath, { ...stored, profiles: { ...stored.profiles, [profileId]: connected } })
+      updateStored((stored) => ({
+        ...stored,
+        profiles: { ...stored.profiles, [profileId]: connected },
+      }))
       profileCache.delete(profileId)
       profileInFlight.delete(profileId)
       return read({ refresh: true })
@@ -2082,11 +2091,10 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       else input.keys.delete(provider)
       await input.keys.flushed?.()
     }
-    const stored = readStored()
-    writeFile(statePath, {
+    updateStored((stored) => ({
       ...stored,
       connected: { ...stored.connected, [provider]: connected },
-    })
+    }))
     cache.delete(provider)
     // A read still running holds the old key.
     inFlight.delete(provider)

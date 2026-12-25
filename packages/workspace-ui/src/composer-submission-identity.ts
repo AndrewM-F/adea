@@ -1,3 +1,5 @@
+type RetainedKey = Readonly<{ signature: string; key: string }>
+
 type Submission = {
   channelId: string
   bodyText: string
@@ -8,10 +10,18 @@ type Submission = {
 
 /**
  * Retains a retry key for each conversation's current local submission; it grants no execution
- * authority. Keyed by conversation, so sending in one never costs another its retry.
+ * authority. Keyed by conversation, so sending in one never costs another its retry. Keys live as long
+ * as `retained` does.
  */
-export function createComposerSubmissionIdentity(createKey: () => string) {
-  const retained = new Map<string, Readonly<{ signature: string; key: string }>>()
+export function createComposerSubmissionIdentity(
+  createKey: () => string,
+  retained: Readonly<{
+    get(channelId: string): RetainedKey | undefined
+    set(channelId: string, value: RetainedKey): unknown
+    delete(channelId: string): unknown
+    clear?(): void
+  }> = new Map<string, RetainedKey>()
+) {
   return {
     key(input: Submission) {
       const signature = JSON.stringify(input)
@@ -27,7 +37,7 @@ export function createComposerSubmissionIdentity(createKey: () => string) {
     },
     /** Forgets a conversation's key, or every one; given `key`, only while it is still the retained one. */
     reset(channelId?: string, key?: string) {
-      if (channelId === undefined) retained.clear()
+      if (channelId === undefined) retained.clear?.()
       else if (key === undefined || retained.get(channelId)?.key === key) retained.delete(channelId)
     },
   }

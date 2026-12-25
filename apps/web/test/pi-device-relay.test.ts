@@ -101,6 +101,54 @@ const frame = (id = 'a'.repeat(32)): PiDeviceRelayEnvelopeFrame => ({
   envelope: '{"opaque":"sealed"}',
 })
 
+const answerTo = (id: string) =>
+  JSON.stringify({ type: 'response', id: id.repeat(32), status: 200, body: id })
+
+test('a machine that hands over to its next socket still answers what the last one carried', async () => {
+  let at = 0
+  const hub = new PiDeviceRelayHub(state(), 20, () => at)
+  const first = new FakeSocket()
+  hub.connect(first, runtimeNodeRefId, 60_000)
+  const running = hub.forward(frame(), runtimeNodeRefId)
+  const second = new FakeSocket()
+  hub.connect(second, runtimeNodeRefId, 120_000, true)
+  // The last socket stays for its answer alone: one machine, and new requests go to the new one.
+  expect(first.closed).toBeUndefined()
+  expect(hub.connectedDevices()).toEqual([runtimeNodeRefId])
+  const next = hub.forward(frame('b'.repeat(32)), runtimeNodeRefId)
+  expect(first.sent).toHaveLength(1)
+  expect(second.sent).toHaveLength(1)
+  hub.message(second, answerTo('b'))
+  expect(await next).toEqual({ status: 200, body: 'b' })
+  hub.message(first, answerTo('a'))
+  expect(await running).toEqual({ status: 200, body: 'a' })
+  expect(first.closed).toEqual({ code: RELAY_REPLACED_CLOSE_CODE, reason: 'replaced' })
+
+  // One that never answers ends with the wait, and a revoked machine loses both sockets at once.
+  const silent = hub.forward(frame('c'.repeat(32)), runtimeNodeRefId)
+  const third = new FakeSocket()
+  hub.connect(third, runtimeNodeRefId, 120_000, true)
+  expect(second.closed).toBeUndefined()
+  expect(await silent).toBeNull()
+  expect(second.closed).toBeDefined()
+  const cut = hub.forward(frame('d'.repeat(32)), runtimeNodeRefId)
+  const fourth = new FakeSocket()
+  hub.connect(fourth, runtimeNodeRefId, 120_000, true)
+  expect(hub.disconnect(runtimeNodeRefId)).toBe(2)
+  expect(await cut).toBeNull()
+  expect(hub.connectedDevices()).toEqual([])
+
+  // Its own expiry still ends it.
+  const fifth = new FakeSocket()
+  hub.connect(fifth, runtimeNodeRefId, 60_000)
+  const late = hub.forward(frame('e'.repeat(32)), runtimeNodeRefId)
+  hub.connect(new FakeSocket(), runtimeNodeRefId, 120_000, true)
+  at = 60_000
+  expect(hub.connectedDevices()).toEqual([runtimeNodeRefId])
+  expect(await late).toBeNull()
+  expect(fifth.closed).toBeDefined()
+})
+
 test('the hub delivers to the connected machine and resolves only its own answer', async () => {
   let at = 1_000
   const hub = new PiDeviceRelayHub(state(), 50, () => at)

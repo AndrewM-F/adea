@@ -231,13 +231,15 @@ function Composer(props: {
       deliverRemoteFollowUp(props.workspaceId, props.machine, props.session, version)
     )
   const send = async () => {
-    const message = text().trim()
+    const written = text()
+    const message = written.trim()
     if (!message || tooLong()) return
     const queued = await change((version) =>
       queueRemoteFollowUp(props.workspaceId, props.machine, props.session, version, message)
     )
     if (!queued) return
-    props.onDraft('')
+    // Words written since stay: they are the next message.
+    if (text() === written) props.onDraft('')
     // The person pressed Send: the message goes now when the agent can take it, else it waits.
     if (queued.delivery === 'ready' && queued.items.length === 1) await deliver()
     props.onSent()

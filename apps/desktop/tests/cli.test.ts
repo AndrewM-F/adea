@@ -68,6 +68,7 @@ import {
   type RunError,
 } from '../shell/src/cli/run'
 import {
+  cachedSecretStore,
   CliSecretStoreError,
   createFileSecretStore,
   createSecretToolStore,
@@ -227,8 +228,10 @@ describe('Secret Service store', () => {
       'a',
       Buffer.from('k')
     )
-    expect(calls[1]!.args).toEqual(['store', '--label=Adea s', 'service', 's', 'account', 'a'])
-    expect(calls[1]!.input).toBe(Buffer.from('k').toString('base64'))
+    // Absent only once a search lists nothing either: a locked keyring answers a lookup the same way.
+    expect(calls[1]!.args).toEqual(['search', 'service', 's', 'account', 'a'])
+    expect(calls[2]!.args).toEqual(['store', '--label=Adea s', 'service', 's', 'account', 'a'])
+    expect(calls[2]!.input).toBe(Buffer.from('k').toString('base64'))
     expect(
       createSecretToolStore(runner({ status: 0, stdout: 'aw==\n', stderr: '' }))
         .get('s', 'a')
@@ -456,7 +459,46 @@ describe('sign-in by pasted return link', () => {
     expect(
       await refreshCliSession({ cloudOrigin: 'https://adea.example', store, broker: refused })
     ).toBe('refused')
+    // A failing cloud is not a refusal: the operator is not told to sign in again for it.
+    const failing = createCliSessionBroker(
+      'https://adea.example',
+      (async () => new Response('<html>', { status: 503 })) as unknown as typeof fetch
+    )
+    expect(
+      await refreshCliSession({ cloudOrigin: 'https://adea.example', store, broker: failing })
+    ).toBe('offline')
     expect(liveCliSession(store)).toEqual(SESSION)
+  })
+
+  test('a logout or login in another process while serve refreshes is never written over', async () => {
+    const shared = createInMemoryVaultKeyStore()
+    const refreshed = { ...SESSION, credential: 'r'.repeat(43) }
+    const refreshWhile = (change: () => void) => {
+      saveCliSession(shared, SESSION)
+      // Serve reads through its cache; the other process writes behind it.
+      return refreshCliSession({
+        cloudOrigin: 'https://adea.example',
+        store: cachedSecretStore(shared),
+        broker: createCliSessionBroker('https://adea.example', (async () => {
+          change()
+          return Response.json(refreshed)
+        }) as unknown as typeof fetch),
+      })
+    }
+    expect(await refreshWhile(() => {})).toBe('refreshed')
+    expect(liveCliSession(shared)).toEqual(refreshed)
+    const loggedOut = await refreshWhile(() =>
+      shared.delete('com.adea.cli', 'desktop-user-session')
+    )
+    expect(loggedOut).toBe('replaced')
+    expect(liveCliSession(shared)).toBeUndefined()
+    const other = {
+      ...SESSION,
+      credential: 'o'.repeat(43),
+      sessionId: '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed9',
+    }
+    expect(await refreshWhile(() => saveCliSession(shared, other))).toBe('replaced')
+    expect(liveCliSession(shared)).toEqual(other)
   })
 
   test('a server that cannot answer a refresh is an outage, not a refusal', async () => {
@@ -945,6 +987,11 @@ describe('adea serve', () => {
       })
       try {
         expect(await handle.reconcile()).toBe('running')
+        // A choices file damaged under a running serve never unpairs it.
+        writeFileSync(join(dataDir, 'cli', 'config.json'), '{"works')
+        expect(await handle.reconcile()).toBe('running')
+        expect(readServeStatus(dataDir)?.workspaceId).toBe(WORKSPACE)
+        expect(hosts).toHaveLength(1)
       } finally {
         await handle.stop()
       }
@@ -1479,6 +1526,48 @@ describe('adea commands', () => {
     expect(readCliConfig(dataDir).secretStore).toBe('file')
     expect(JSON.parse(readFileSync(join(dataDir, 'cli', 'config.json'), 'utf8'))).toEqual({
       secretStore: 'file',
+    })
+  })
+
+  test('a damaged or unreadable choices file stops the command and is never written over', async () => {
+    const dataDir = scratch()
+    const terminal = io(dataDir)
+    const opened: string[] = []
+    const openStore = terminal.openStore!
+    terminal.openStore = (kind, dir) => {
+      opened.push(kind)
+      return openStore(kind, dir)
+    }
+    const path = join(dataDir, 'cli', 'config.json')
+    writeCliConfig(dataDir, { secretStore: 'file', workspaceId: WORKSPACE })
+    const good = readFileSync(path, 'utf8')
+    for (const damaged of ['', good.slice(0, 20), '[]', 'null', '<html>']) {
+      writeFileSync(path, damaged)
+      // Before, this opened the keychain in place of the file store: a new identity.
+      expect(await runCli(['status'], terminal)).toBe(1)
+      expect(await runCli(['sync', 'off'], terminal)).toBe(1)
+      expect(await runCli(['status', '--secret-store', 'keychain'], terminal)).toBe(1)
+      expect(terminal.stderr.at(-1)).toContain(`${path} is damaged`)
+      expect(readFileSync(path, 'utf8')).toBe(damaged)
+    }
+    rmSync(path)
+    mkdirSync(path)
+    expect(await runCli(['status'], terminal)).toBe(1)
+    expect(terminal.stderr.at(-1)).toBe(`cannot read ${path} (EISDIR)`)
+    expect(opened).toEqual([])
+  })
+
+  test('a choice a newer version made survives a write by this one', async () => {
+    const dataDir = scratch()
+    const path = join(dataDir, 'cli', 'config.json')
+    writeCliConfig(dataDir, { workspaceId: WORKSPACE, syncFolder: join(scratch(), 'Synced') })
+    const stored = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+    writeFileSync(path, JSON.stringify({ ...stored, updateChannel: 'weekly', region: 'eu' }))
+    expect(await runCli(['sync', 'off'], io(dataDir))).toBe(0)
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      workspaceId: WORKSPACE,
+      updateChannel: 'weekly',
+      region: 'eu',
     })
   })
 

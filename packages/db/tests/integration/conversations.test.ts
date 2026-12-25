@@ -122,6 +122,10 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     await expect(post({ id: other, bodySealed: seal(other, 'answer', 'eA') })).rejects.toThrow(
       'Message body invalid'
     )
+    // A repeat may meet the message by its id before its key: it is a repeat, not a broken request.
+    await expect(post({ id, bodySealed: seal(id, 'body', 'c2VhbGVk') })).rejects.toThrow(
+      'Message idempotency conflict'
+    )
     const edited = await editMessage(
       connection.db,
       workspace.id,

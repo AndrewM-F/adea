@@ -438,7 +438,7 @@ function sharedStorage() {
   }
 }
 
-function sessionRuntime() {
+function sessionRuntime(generation = 1) {
   return {
     ...createUnavailableDevRuntimeService(),
     execute: async (command: { operation: string }) => {
@@ -458,7 +458,7 @@ function sessionRuntime() {
             }
           : command.operation === 'dev.session.list'
             ? {
-                items: [session(SCOPE)],
+                items: [{ ...session(SCOPE), generation }],
                 observedAt: '2026-12-16T10:00:00.000Z',
               }
             : { items: [], observedAt: '2026-12-16T10:00:00.000Z' }
@@ -474,8 +474,11 @@ function sessionRuntime() {
   }
 }
 
-async function openWindow(shared: ReturnType<typeof sharedStorage>, signal?: AbortSignal) {
-  const host = createDesktopChatModelHost(sessionRuntime(), {
+async function openWindow(
+  shared: ReturnType<typeof sharedStorage>,
+  { generation = 1, signal }: Readonly<{ generation?: number; signal?: AbortSignal }> = {}
+) {
+  const host = createDesktopChatModelHost(sessionRuntime(generation), {
     draftSync: { ...shared.window(), signal },
   })
   const model = host.get(SCOPE)
@@ -554,6 +557,31 @@ describe('desktop chat draft across windows', () => {
     })
   })
 
+  test('a draft typed before the app closed comes back when its session was resumed since', async () => {
+    const shared = sharedStorage()
+    const before = await openWindow(shared)
+    before.host.setDraft(SCOPE, identity(before.conversation), 'half a thought')
+    // The app starts again; resuming the session moved it to its next generation.
+    const after = await openWindow(shared, { generation: 2 })
+    expect(after.conversation).toMatchObject({ generation: 2, draft: 'half a thought' })
+    // Kept as this generation's draft, so it also survives the next close, and a send clears it.
+    const again = await openWindow(shared, { generation: 2 })
+    expect(again.conversation.draft).toBe('half a thought')
+    again.host.setDraft(SCOPE, identity(again.conversation), '')
+    expect(shared.items.size).toBe(0)
+  })
+
+  test('a window behind the session never takes or erases the draft of a later generation', async () => {
+    const shared = sharedStorage()
+    const ahead = await openWindow(shared, { generation: 2 })
+    ahead.host.setDraft(SCOPE, identity(ahead.conversation), 'typed after the resume')
+    const behind = await openWindow(shared, { generation: 1 })
+    expect(behind.conversation.draft).toBe('')
+    expect((await openWindow(shared, { generation: 2 })).conversation.draft).toBe(
+      'typed after the resume'
+    )
+  })
+
   test('a draft from another account, workspace or generation is not taken', async () => {
     const shared = sharedStorage()
     const main = await openWindow(shared)
@@ -570,13 +598,13 @@ describe('desktop chat draft across windows', () => {
     // The window outlives every workspace switch, so its listener kept each closed workspace alive.
     const shared = sharedStorage()
     const closed = new AbortController()
-    const main = await openWindow(shared, closed.signal)
+    const main = await openWindow(shared, { signal: closed.signal })
     const popOut = await openWindow(shared)
     closed.abort()
     popOut.host.setDraft(SCOPE, identity(popOut.conversation), 'typed after the switch')
     expect(main.changed).toEqual([])
     // A model that finished loading after its workspace closed never starts to.
-    const late = await openWindow(shared, closed.signal)
+    const late = await openWindow(shared, { signal: closed.signal })
     popOut.host.setDraft(SCOPE, identity(popOut.conversation), 'typed later still')
     expect(late.changed).toEqual([])
   })

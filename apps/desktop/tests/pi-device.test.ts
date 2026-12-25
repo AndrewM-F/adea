@@ -1,6 +1,7 @@
 // The machine's Pi device plumbing: the keychain seed and the keys derived from it, pairing as a
 // local_device runtime node, the node-signed relay assertion, and the relay client that forwards
 // Adea's lead calls to the loopback Pi host.
+import { PI_DEVICE_RELAY_HANDOVER_HEADER } from '../../../packages/types/src/pi-device-relay'
 import { hostContentKeyWrapsPath } from '../shell/src/pi-device/host-content-keys'
 import { piSyncWrapsPath } from '../shell/src/pi-device/sync/content-keys'
 import { describe, expect, test } from 'bun:test'
@@ -789,6 +790,31 @@ describe('Pi device relay client', () => {
     expect(sockets).toHaveLength(2)
     relay.stop()
     expect(sockets[1]!.closed).toEqual([1000])
+  })
+
+  test('keeps the old socket until it has answered what it carried, then ends it', async () => {
+    const asked = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<Response>()
+    const host = (() => {
+      asked.resolve()
+      return answer.promise
+    }) as unknown as typeof fetch
+    const { sockets, fire, relay } = relayHarness(host)
+    sockets[0]!.emit('open')
+    expect(sockets[0]!.headers[PI_DEVICE_RELAY_HANDOVER_HEADER]).toBeUndefined()
+    sockets[0]!.emit('message', { data: frame() })
+    await asked.promise
+    fire()
+    // Adea is told that the last socket still works, so it does not fail what that one carries.
+    expect(sockets[1]!.headers[PI_DEVICE_RELAY_HANDOVER_HEADER]).toBe('1')
+    sockets[1]!.emit('open')
+    expect(sockets[0]!.closed).toEqual([])
+    answer.resolve(Response.json({ ok: true }))
+    while (sockets[0]!.closed.length === 0) await Bun.sleep(0)
+    expect(sockets[0]!.sent.map((text) => JSON.parse(text).body)).toEqual(['{"ok":true}'])
+    expect(sockets[0]!.closed).toEqual([1000])
+    expect(sockets[1]!.sent).toEqual([])
+    relay.stop()
   })
 
   test('reconnects a dropped or refused socket with capped backoff, and stops for good', () => {

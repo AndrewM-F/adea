@@ -62,6 +62,7 @@ import {
   lockUnchanged,
   restoreLock,
   snapshotLock,
+  temporaryFor,
   withLockMutex,
   writeFileAtomic,
   type LockKind,
@@ -146,7 +147,7 @@ type JournalLine =
   /** `next` is what this apply wrote; a rollback restores `previous` only over it. Journals from
    *  earlier builds have no `next`. */
   | { t: 'manifest'; previous: readonly ManagedSkillRecord[]; next?: readonly ManagedSkillRecord[] }
-  | { t: 'lock'; path: string; previous: string | null; next?: string }
+  | { t: 'lock'; path: string; tmp?: string; previous: string | null; next?: string }
   | { t: 'staging'; path: string }
   | { t: 'commit' }
 
@@ -1066,12 +1067,12 @@ export function createSkillLifecycle(
   }
 
   /**
-   * Undoes journal lines, newest first. Returns the paths it could not restore. Each undo acts
+   * Undoes journal lines, newest first. Returns the lines it could not undo. Each undo acts
    * only on what this apply wrote: a folder, manifest or lock changed since (by the person, another
    * tool, or a later apply before a left-over journal is recovered) is left as it is and reported.
    */
-  async function rollback(lines: readonly JournalLine[]): Promise<string[]> {
-    const failed: string[] = []
+  async function rollback(lines: readonly JournalLine[]): Promise<JournalLine[]> {
+    const failed: JournalLine[] = []
     const changed = () => new Error('changed since this apply; left as it is')
     for (const line of lines.toReversed()) {
       try {
@@ -1103,6 +1104,7 @@ export function createSkillLifecycle(
           if (line.next !== undefined && current !== JSON.stringify(line.next)) throw changed()
           saveRecords(line.previous)
         } else if (line.t === 'lock') {
+          if (line.tmp) await rm(line.tmp, { force: true })
           const restore = async () => {
             const current = await readFile(line.path, 'utf8').catch(() => undefined)
             const previous = line.previous ?? undefined
@@ -1117,10 +1119,29 @@ export function createSkillLifecycle(
           await rm(line.path, { recursive: true, force: true })
         }
       } catch {
-        failed.push('path' in line ? line.path : 'manifest')
+        failed.unshift(line)
       }
     }
     return failed
+  }
+
+  /**
+   * After a rollback: the journal goes, or keeps only what is still to undo. A line already undone
+   * must not run again at the next start, when it would remove a skill installed again since.
+   */
+  function settleJournal(
+    planId: string,
+    lines: readonly JournalLine[],
+    left: readonly JournalLine[]
+  ) {
+    if (left.length === 0) return unlinkJournal(planId)
+    // The folders made are kept too: removing one does nothing while it holds anything.
+    const kept = lines.filter((line) => line.t === 'mkdir' || left.includes(line))
+    try {
+      journalFor(planId).rewrite(kept.map((line) => JSON.stringify(line)))
+    } catch {
+      // A full disk: the whole journal stays, as after a crash.
+    }
   }
 
   /** After a commit: drops what was renamed aside, the work folders and the staging folder. */
@@ -1263,8 +1284,9 @@ export function createSkillLifecycle(
             ...(change.entry ? { entry: change.entry } : {}),
             now: new Date(now()).toISOString(),
           })
-          log({ t: 'lock', path: change.path, previous: snapshot.raw ?? null, next: text })
-          await writeFileAtomic(change.path, text)
+          const tmp = temporaryFor(change.path)
+          log({ t: 'lock', path: change.path, tmp, previous: snapshot.raw ?? null, next: text })
+          await writeFileAtomic(change.path, text, tmp)
           lockWritten = true
         }
         if (change.kind === 'project') await withLockMutex(change.path, write)
@@ -1292,8 +1314,9 @@ export function createSkillLifecycle(
       const code = failure?.code ?? (signal?.aborted ? 'cancelled' : 'upstream')
       const message =
         (error instanceof Error ? error.message : String(error)).slice(0, 512) || 'apply failed'
-      const left = await rollback(lines)
-      if (left.length === 0) unlinkJournal(planId)
+      const remaining = await rollback(lines)
+      settleJournal(planId, lines, remaining)
+      const left = remaining.map(linePath)
       return left.length === 0
         ? {
             status: 'rolled-back',
@@ -1373,8 +1396,9 @@ export function createSkillLifecycle(
           finished += 1
         } else {
           const left = await rollback(lines)
+          settleJournal(planId, lines, left)
           if (left.length > 0) {
-            failed.push(...left)
+            failed.push(...left.map(linePath))
             continue
           }
           rolledBack += 1
@@ -1419,6 +1443,8 @@ class Interrupted extends Error {
     this.name = 'Interrupted'
   }
 }
+
+const linePath = (line: JournalLine) => ('path' in line ? line.path : 'manifest')
 
 function lastPath(lines: readonly JournalLine[]): string | undefined {
   for (const line of lines.toReversed()) if ('path' in line) return line.path

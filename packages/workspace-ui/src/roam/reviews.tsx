@@ -29,7 +29,7 @@ import { ChevronDown, ChevronRight, Folder, RefreshCw } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 
 import { keepFocus } from './keep-place'
-import { roamLeft } from './left'
+import { keptFields, roamTyped } from './left'
 import { roamActionFailed, roamProblem } from './roam-problem'
 import { ReviewComposer, ReviewThreadCard } from './review-thread'
 import {
@@ -96,7 +96,14 @@ function FileReview(props: {
   const [all, setAll] = createSignal(false)
   /** The comment being written, on its line as that was read. Its text outlives the diff's rows. */
   type Composing = { anchor: RoamReviewAnchor; text: string }
-  const left = untrack(() => roamLeft<Composing>(`comment:${props.session}:${props.file.path}`))
+  const left = untrack(() =>
+    roamTyped<Composing>(`comment:${props.session}:${props.file.path}`, (kept) => {
+      const { anchor, text } = keptFields(kept)
+      return typeof text === 'string' && Array.isArray(keptFields(anchor)['quote'])
+        ? { anchor: anchor as RoamReviewAnchor, text }
+        : undefined
+    })
+  )
   const [composing, setComposing] = createSignal(left.get())
   const writing = (now: Composing | undefined) => {
     left.set(now)
@@ -185,7 +192,10 @@ function FileReview(props: {
           action="Add comment"
           initial={untrack(now).text}
           resumed={untrack(now).text !== ''}
-          onText={(written) => (now().text = written)}
+          onText={(written) => {
+            now().text = written
+            left.set(now())
+          }}
           onCancel={() => writing(undefined)}
           onSave={(body) => comment(now().anchor, body)}
         />

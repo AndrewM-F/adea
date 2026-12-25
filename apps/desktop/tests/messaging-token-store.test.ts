@@ -75,6 +75,30 @@ describe('messaging tokens in one credential-store item', () => {
     expect(tokens.get('binding-a')).toBeUndefined()
   })
 
+  test('linking another bot never drops the tokens of a damaged item', async () => {
+    const cut = '{"binding-a":"a","binding-b":"b'
+    const damaged = fakeSecrets({ [ITEM]: cut })
+    const port = await portOver(damaged.api)
+    const tokens = createMessagingTokenStore(port)
+    expect(() => tokens.set('binding-c', 'c')).toThrow(/damaged/)
+    expect(tokens.get('binding-c')).toBeUndefined()
+    await port.flushed()
+    expect(damaged.items.get(ITEM)).toBe(cut)
+
+    // One entry this version cannot read is kept beside the others.
+    const partly = fakeSecrets({ [ITEM]: '{"binding-a":"a","binding-b":{"sealed":"b"}}' })
+    const partlyPort = await portOver(partly.api)
+    const others = createMessagingTokenStore(partlyPort)
+    others.set('binding-c', 'c')
+    others.delete('binding-a')
+    await partlyPort.flushed()
+    expect(others.get('binding-b')).toBeUndefined()
+    expect(JSON.parse(partly.items.get(ITEM)!)).toEqual({
+      'binding-b': { sealed: 'b' },
+      'binding-c': 'c',
+    })
+  })
+
   test('an empty token is refused', async () => {
     const { api } = fakeSecrets()
     const tokens = createMessagingTokenStore(await portOver(api))

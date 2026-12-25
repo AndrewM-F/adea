@@ -1,8 +1,9 @@
 // #387: an agent that lives with a provider, chatted with from this machine through Adea's relay.
 // The relay here is a fake that keeps what the real one keeps (claim hashes, sealed replies); the
 // provider is a fake Grok routine webhook.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,7 +33,7 @@ import {
   type ExternalAgentCloud,
 } from '../shell/src/local-agent/external-agents'
 import { createSignedInExternalAgents } from '../shell/src/local-agent/signed-in-external-agents'
-import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import { localAgentStorePath, openLocalAgentStore } from '../shell/src/local-agent/store'
 
 const dirs: string[] = []
 const stops: (() => void)[] = []
@@ -70,9 +71,12 @@ function fakeRelay() {
     failAcknowledgements: 0,
     calls: [] as string[],
     subscriptions: [] as unknown[],
+    /** Adea cannot be reached. */
+    down: false,
   }
   const cloud: ExternalAgentCloud = async (method, path, body) => {
     relay.calls.push(`${method} ${path}`)
+    if (relay.down) throw new Error('offline')
     const input = (body ?? {}) as Record<string, any>
     if (method === 'POST' && path === '/api/v1/account/external-agents') {
       relay.recipientKey = input.recipientKey
@@ -100,7 +104,7 @@ function fakeRelay() {
         claimDigest: input.claimDigest,
         state: known?.state ?? 'queued',
       })
-      return { status: 200, body: { delivery: {} } }
+      return { status: 200, body: { delivery: { state: known?.state ?? 'queued' } } }
     }
     if (method === 'POST' && path.startsWith(`${prefix}/deliveries/`)) {
       const key = decodeURIComponent(path.slice(`${prefix}/deliveries/`.length))
@@ -175,6 +179,8 @@ function fakeRelay() {
 function fakeWebhook() {
   const hook = {
     status: 200,
+    /** The run starts, but the answer to the request that started it is lost. */
+    losesAnswers: false,
     received: [] as { authorization: string | null; body: any }[],
     dotStatus: 200,
     dot: [] as { headers: Headers; raw: string; body: any }[],
@@ -190,6 +196,7 @@ function fakeWebhook() {
       authorization: new Headers(init?.headers).get('authorization'),
       body: JSON.parse(String(init?.body)),
     })
+    if (hook.losesAnswers) throw new Error('timed out')
     return new Response('{}', { status: hook.status })
   }) as typeof fetch
   return { hook, fetchImpl }
@@ -234,6 +241,7 @@ function setup() {
     await local.externalAgents!.tick()
   }
   return {
+    dir,
     local,
     changed,
     call,
@@ -438,6 +446,22 @@ describe('chatting with a linked agent', () => {
       { role: 'person', text: 'What changed this week?' },
       { role: 'agent', text: 'Two releases shipped.' },
     ])
+  })
+
+  test('a message whose delivery cannot be recorded is not kept, so it is never silently unsent', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    const disk = new Database(localAgentStorePath(context.dir))
+    disk.exec(
+      "CREATE TRIGGER full BEFORE INSERT ON external_agent_deliveries BEGIN SELECT RAISE(FAIL, 'disk is full'); END"
+    )
+    await expect(post(context, channel.id, 'msg-1', 'hi')).rejects.toThrow('disk is full')
+    expect(disk.query('SELECT id FROM messages').all()).toEqual([])
+    disk.exec('DROP TRIGGER full')
+    disk.close()
+    expect((await post(context, channel.id, 'msg-1', 'hi')).status).toBe(201)
+    await context.settle()
+    expect(context.hook.received[1]!.body).toMatchObject({ messageId: 'msg-1', text: 'hi' })
   })
 
   test('a refused or rate-limited webhook fails the message with its reason, once', async () => {
@@ -921,6 +945,85 @@ describe('a link made from this machine in a signed-in workspace', () => {
     }
   })
 
+  /** A linked device whose clock the test moves. */
+  async function clockedDevice() {
+    const { relay, cloud, answer } = fakeRelay()
+    const { hook, fetchImpl } = fakeWebhook()
+    const keys = new Map<string, string>()
+    let clock = Date.now()
+    const store = openLocalAgentStore(':memory:')
+    const agents = createSignedInExternalAgents({
+      tables: store.signedIn,
+      cloud: () => async (method, path, body) =>
+        path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`)
+          ? { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+          : cloud(method, path, body),
+      secrets: {
+        get: (key) => keys.get(key),
+        set: (key, value) => void keys.set(key, value),
+        delete: (key) => void keys.delete(key),
+      },
+      fetchImpl,
+      now: () => new Date(clock),
+    })
+    stops.push(() => {
+      agents.stop()
+      store.close()
+    })
+    await agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
+    await agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await agents.tick()
+    return {
+      relay,
+      answer,
+      hook,
+      agents,
+      say: () => agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-1', 'Hi', []),
+      state: () => agents.deliveries(CLOUD_WORKSPACE, CHANNEL)[0],
+      async pass(ms: number) {
+        clock += ms
+        await agents.tick()
+      },
+    }
+  }
+
+  test('a message waits out an outage of Adea, and fails only when it lasts', async () => {
+    const device = await clockedDevice()
+    const sends = device.hook.received.length
+    device.relay.down = true
+    device.say()
+    for (let minute = 0; minute < 10; minute += 1) await device.pass(60_000)
+    expect(device.state()).toMatchObject({ state: 'queued' })
+    device.relay.down = false
+    await device.pass(60_000)
+    expect(device.state()).toMatchObject({ state: 'sent' })
+    expect(device.hook.received).toHaveLength(sends + 1)
+
+    const lasting = await clockedDevice()
+    lasting.relay.down = true
+    lasting.say()
+    await lasting.pass(0)
+    await lasting.pass(31 * 60_000)
+    expect(lasting.state()).toMatchObject({ state: 'failed', failureCode: 'RELAY_UNAVAILABLE' })
+  })
+
+  test('a message the agent already answered is not handed over again', async () => {
+    const device = await clockedDevice()
+    const sends = device.hook.received.length
+    device.hook.losesAnswers = true
+    device.say()
+    await device.pass(0)
+    expect(device.hook.received).toHaveLength(sends + 1)
+    await device.answer(device.hook.received.at(-1)!.body.claim, 'Hello.', 'reply-1')
+    await device.pass(60_000)
+    await device.pass(60_000)
+    expect(device.hook.received).toHaveLength(sends + 1)
+    expect(device.agents.held(CLOUD_WORKSPACE)).toMatchObject([{ text: 'Hello.' }])
+  })
+
   test('a binding Adea refuses takes the link back', async () => {
     const context = setup()
     const local = createDeviceLocalAgent({
@@ -943,6 +1046,76 @@ describe('a link made from this machine in a signed-in workspace', () => {
     ).rejects.toMatchObject({ code: 'forbidden' })
     expect(context.relay.revoked).toBe(true)
     expect(local.signedInExternalAgents!.list(CLOUD_WORKSPACE)).toEqual([])
+  })
+})
+
+describe('linking an agent that is cut off', () => {
+  const CLOUD_WORKSPACE = 'wrk_cloud'
+  const CLOUD_AGENT = 'agt_bound'
+
+  test('a link this machine cannot save leaves no agent, no key and no link at Adea', async () => {
+    const context = setup()
+    const agents = async () => (await context.call('GET', '/agents')).body.length
+    const before = await agents()
+    // The agent is written and its link is not, as on a disk that fills up in between.
+    const db = new Database(localAgentStorePath(dirs.at(-1)!))
+    db.exec(`CREATE TRIGGER full BEFORE INSERT ON external_agent_links
+      BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+    db.close()
+    const created = await context.call('POST', '/external-agents', {
+      provider: 'grok_bot',
+      label: 'Research Bot',
+    })
+    expect(created.status).toBe(503)
+    expect(await agents()).toBe(before)
+    expect(context.relay.revoked).toBe(true)
+  })
+
+  test('a link the app stopped in the middle of is taken back at the next start', async () => {
+    const { relay, cloud } = fakeRelay()
+    const store = openLocalAgentStore(':memory:')
+    const keys = new Map<string, string>()
+    let binding: () => Promise<{ status: number; body: unknown }> = () => new Promise(() => {})
+    const start = () => {
+      const agents = createSignedInExternalAgents({
+        tables: store.signedIn,
+        cloud: () => async (method, path, body) =>
+          path.startsWith('/api/v1/workspaces/') ? binding() : cloud(method, path, body),
+        secrets: {
+          get: (key) => keys.get(key),
+          set: (key, value) => void keys.set(key, value),
+          delete: (key) => void keys.delete(key),
+        },
+      })
+      stops.push(() => agents.stop())
+      return agents
+    }
+    stops.push(() => store.close())
+    const input = { provider: 'grok_bot', label: 'Research Bot' } as const
+    // Stopped while the workspace makes the agent: the answer never comes.
+    const stopped = start()
+    void stopped.connect(CLOUD_WORKSPACE, input)
+    while (keys.size === 0) await new Promise((resolve) => setImmediate(resolve))
+    // Still being made: its own passes leave it alone.
+    await stopped.tick()
+    expect(relay.revoked).toBe(false)
+
+    const restarted = start()
+    expect(restarted.list(CLOUD_WORKSPACE)).toEqual([])
+    relay.down = true
+    await restarted.tick()
+    expect(relay.revoked).toBe(false)
+    relay.down = false
+    await restarted.tick()
+    expect(relay.revoked).toBe(true)
+    expect(keys.size).toBe(0)
+
+    binding = async () => ({ status: 201, body: { agent: { id: CLOUD_AGENT } } })
+    relay.revoked = false
+    await restarted.connect(CLOUD_WORKSPACE, input)
+    await restarted.tick()
+    expect(relay.revoked).toBe(false)
+    expect(restarted.list(CLOUD_WORKSPACE)).toHaveLength(1)
   })
 })
 
@@ -1106,8 +1279,10 @@ test('a damaged conversation store never stops the app from starting', async () 
     externalAgentCloud: () => undefined,
   })
   stops.push(() => local.externalAgents?.stop())
-  await expect(
-    Promise.resolve().then(() => local.request({ method: 'GET', path: `${base}/agents` }))
-  ).rejects.toThrow()
-  expect(readFileSync(storePath, 'utf8')).toBe('not a database')
+  const answer = await local.request({ method: 'GET', path: `${base}/agents` })
+  expect(answer.status).toBe(200)
+  // A new store opens in its place; the damaged one is kept beside it.
+  const kept = readdirSync(join(dir, 'local-agent')).filter((name) => /\.corrupt-\d+$/.test(name))
+  expect(kept).toHaveLength(1)
+  expect(readFileSync(join(dir, 'local-agent', kept[0]!), 'utf8')).toBe('not a database')
 })

@@ -2,6 +2,7 @@ import { parseAgentId } from '@adea-ai/types'
 import type { WorkspaceRouteFailure } from './effect/workspace-route'
 import type { RequestAuthority } from './effect/request-authority'
 import {
+  storeRefusal,
   WorkspaceRouteRefusal,
   WorkspaceRouteAgentRevisionConflict,
 } from './effect/error-catalogue'
@@ -110,7 +111,7 @@ export function agentCreateProgram(
           }
           return workspaceJsonResponse(payload, resolution, request, { status: 201 })
         },
-        catch: (error) =>
+        catch: storeRefusal((error) =>
           error instanceof ControlPlaneProxyError
             ? new WorkspaceRouteRefusal({
                 resolution,
@@ -118,7 +119,8 @@ export function agentCreateProgram(
                 body: { code: error.code, message: error.message },
                 headers: { 'cache-control': 'private, no-store' },
               })
-            : new WorkspaceRouteUnavailable(),
+            : new WorkspaceRouteUnavailable()
+        ),
       })
     })
   )
@@ -159,7 +161,7 @@ export function agentRemoveProgram(
       const database = yield* requestDatabase.client
       yield* Effect.tryPromise({
         try: () => archiveAgent(database, workspaceId, agentId, resolution.principal),
-        catch: () => new WorkspaceRouteUnavailable(),
+        catch: storeRefusal(() => new WorkspaceRouteUnavailable()),
       })
       return workspaceJsonResponse({ archived: true as const }, resolution, request)
     })
@@ -210,10 +212,11 @@ export function agentEnableProgram(
           }
           return workspaceJsonResponse(payload, resolution, request)
         },
-        catch: (error) =>
+        catch: storeRefusal((error) =>
           error instanceof AgentRevisionConflictError || error instanceof AgentNotDraftError
             ? new WorkspaceRouteAgentRevisionConflict()
-            : new WorkspaceRouteUnavailable(),
+            : new WorkspaceRouteUnavailable()
+        ),
       })
     })
   )
@@ -250,10 +253,11 @@ export function agentPresentationProgram(
           }
           return workspaceJsonResponse(payload, resolution, request)
         },
-        catch: (error) =>
+        catch: storeRefusal((error) =>
           error instanceof AgentRevisionConflictError
             ? new WorkspaceRouteAgentRevisionConflict()
-            : new WorkspaceRouteUnavailable(),
+            : new WorkspaceRouteUnavailable()
+        ),
       })
     })
   )
@@ -287,10 +291,11 @@ export function agentProjectProgram(
           }
           return workspaceJsonResponse(payload, resolution, request)
         },
-        catch: (error) =>
+        catch: storeRefusal((error) =>
           error instanceof AgentRevisionConflictError
             ? new WorkspaceRouteAgentRevisionConflict()
-            : new WorkspaceRouteUnavailable(),
+            : new WorkspaceRouteUnavailable()
+        ),
       })
     })
   )
@@ -337,7 +342,7 @@ export function agentLeadProgram(
             headers: { 'cache-control': 'private, no-store' },
           })
         },
-        catch: () => new WorkspaceRouteUnavailable(),
+        catch: storeRefusal(() => new WorkspaceRouteUnavailable()),
       })
     })
   )

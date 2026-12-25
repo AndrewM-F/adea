@@ -5,15 +5,16 @@
 // revisions (keyring-origin.ts). So the host keeps it over the loopback keyring, and the machine's
 // own loopback session still works, since both of its keys are listed.
 //
-// The highest revision signed is kept in a second file, so a deleted or rolled-back keyring file
-// is refused rather than re-signed from the start; and the listener forwards nothing while the
+// The highest revision signed is kept in a second file and a last good copy in a third, so a damaged,
+// deleted or rolled-back keyring file is read from the copy when that is the newest revision, and is
+// otherwise refused rather than re-signed from the start; and the listener forwards nothing while the
 // host holds a newer revision than the file (direct-listener.ts).
 //
 // Nothing here talks to Adea: the device-local pairing has no cloud keyring to publish to. Each
 // revision is kept on disk before it is handed to the host, so an approval or a revocation is never
 // lost or signed twice at one revision. A revoked entry stays listed as revoked and never comes
 // back.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
@@ -81,39 +82,38 @@ function pinnedFor(input: DirectKeyringInput, primary: { keyId: string; publicKe
 
 /**
  * The stored direct keyring when it verifies against this machine's primary key, or the first
- * revision (the loopback keyring's entries) when none is stored. A stored file that does not
- * verify is refused, never replaced: replacing it would drop every revocation it recorded.
+ * revision (the loopback keyring's entries) when none is stored. A stored file that is damaged,
+ * gone or older than the floor is restored from the last good copy beside it, but only while that
+ * copy verifies and the floor proves it is the newest revision; otherwise the keyring is refused,
+ * never replaced: replacing it would drop every revocation it recorded.
  */
 export async function readDirectKeyring(
   input: DirectKeyringInput
 ): Promise<AuthorizedSenderKeyring> {
   const { primary, base } = await signed(input)
-  let text: string | undefined
-  try {
-    text = readFileSync(input.statePath, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
-  }
-  const floor = revisionFloor(input.statePath)
-  if (text !== undefined) {
-    let stored: AuthorizedSenderKeyring
-    try {
-      stored = await verifyAuthorizedSenderKeyring({
-        keyring: JSON.parse(text),
-        pinned: pinnedFor(input, primary),
-        workspaceId: input.pairing.controlPlaneWorkspaceId,
-        minimumRevision: CLOUD_KEYRING_FIRST_REVISION,
-      })
-    } catch {
-      throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
-    }
-    // An older copy restored over the file would bring back keys a later revision revoked.
-    if (stored.revision < floor) throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
+  const pinned = pinnedFor(input, primary)
+  const path = input.statePath
+  const stored = await readSigned(input, path, pinned)
+  const floor = revisionFloor(path)
+  // An older copy restored over the file would bring back keys a later revision revoked.
+  if (typeof stored === 'object' && (floor === 'unreadable' || stored.revision >= floor)) {
+    // A machine that paired before copies were kept gets its copy here.
+    if (typeof floor === 'number' && floor > 0 && !existsSync(backupPath(path)))
+      writeFileDurably(backupPath(path), `${JSON.stringify(stored)}\n`)
     return stored
   }
+  if (typeof floor === 'number' && floor > 0) {
+    const backup = await readSigned(input, backupPath(path), pinned)
+    if (typeof backup === 'object' && backup.revision >= floor) {
+      console.warn('[pi-device] direct keyring damaged or gone; restored the last good copy')
+      writeFileDurably(path, `${JSON.stringify(backup)}\n`)
+      return backup
+    }
+  }
+  if (stored !== undefined) throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
   // The file is gone but revisions were signed: starting over would forget their revocations.
-  if (floor > 0) throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
+  // A floor that cannot be read says revisions were signed, too.
+  if (floor !== 0) throw new DirectKeyringError('DIRECT_KEYRING_INVALID')
   const issuedAt = (input.now?.() ?? new Date()).toISOString()
   const { signature: _signature, ...body } = base
   return sign(
@@ -128,6 +128,30 @@ export async function readDirectKeyring(
   )
 }
 
+/** One keyring file: undefined when there is none, `invalid` when it does not verify. */
+async function readSigned(
+  input: DirectKeyringInput,
+  path: string,
+  pinned: ReturnType<typeof pinnedFor>
+): Promise<AuthorizedSenderKeyring | 'invalid' | undefined> {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'invalid'
+  }
+  try {
+    return await verifyAuthorizedSenderKeyring({
+      keyring: JSON.parse(text),
+      pinned,
+      workspaceId: input.pairing.controlPlaneWorkspaceId,
+      minimumRevision: CLOUD_KEYRING_FIRST_REVISION,
+    })
+  } catch {
+    return 'invalid'
+  }
+}
+
 async function sign(
   input: DirectKeyringInput,
   body: Parameters<typeof signAuthorizedSenderKeyring>[0],
@@ -135,9 +159,17 @@ async function sign(
 ): Promise<AuthorizedSenderKeyring> {
   assertCloudKeyringBody(body)
   const keyring = await signAuthorizedSenderKeyring(body, primary)
-  writeFileDurably(input.statePath, `${JSON.stringify(keyring)}\n`)
+  const text = `${JSON.stringify(keyring)}\n`
+  // The copy first, so it is never older than the file it stands in for.
+  writeFileDurably(backupPath(input.statePath), text)
+  writeFileDurably(input.statePath, text)
   writeFileDurably(floorPath(input.statePath), `${keyring.revision}\n`)
   return keyring
+}
+
+/** The last good copy of the keyring file. */
+function backupPath(statePath: string): string {
+  return `${statePath}.bak`
 }
 
 /** The highest revision ever signed, kept beside the keyring so a rollback is caught. */
@@ -145,12 +177,13 @@ function floorPath(statePath: string): string {
   return `${statePath}.floor`
 }
 
-function revisionFloor(statePath: string): number {
+/** The highest revision signed; 0 only when none ever was. */
+function revisionFloor(statePath: string): number | 'unreadable' {
   try {
     const value = Number(readFileSync(floorPath(statePath), 'utf8').trim())
-    return Number.isInteger(value) && value > 0 ? value : 0
-  } catch {
-    return 0
+    return Number.isInteger(value) && value > 0 ? value : 'unreadable'
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 'unreadable'
   }
 }
 

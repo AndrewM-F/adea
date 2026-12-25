@@ -1132,6 +1132,8 @@ export function ConversationSurface(props: {
     props.threadRootMessageId && !threadHost() ? threadPanel() : undefined
   )
 
+  /** A message a running turn may have taken, its answer lost: sent again, it asks that turn. */
+  let unsureSteer: Readonly<{ key: string; turn: ApiLeadTurnStatus }> | undefined
   /** Says a message was not sent, once the person has left its conversation. */
   const notSentToast = () => {
     const channelId = props.channel?.id
@@ -1210,17 +1212,27 @@ export function ConversationSurface(props: {
       // A follow-up typed while the chat's lead turn runs joins that run, as in Pi: the run takes it
       // at its next step and answers both. The message is then only a transcript entry, never a
       // second turn. When the run does not take it, it goes as its own turn, which waits.
-      const running = useLead && !toGroup ? shownLeadTurn() : null
+      const running =
+        unsureSteer?.key === submission.idempotencyKey
+          ? unsureSteer.turn
+          : useLead && !toGroup
+            ? shownLeadTurn()
+            : null
       // A send the run took before its post failed stays taken once that run has ended.
       let steered = steeredSends.has(submission.idempotencyKey)
       if (!steered && running?.state === 'running' && running.dispatchId) {
         const module = await import('./lead-chat')
-        steered = await module.steerLeadFollowUp(
-          submittedClient,
-          submittedWorkspaceId,
-          running,
-          submission
-        )
+        try {
+          steered = await module.steerLeadFollowUp(
+            submittedClient,
+            submittedWorkspaceId,
+            running,
+            submission
+          )
+        } catch (error) {
+          unsureSteer = { key: submission.idempotencyKey, turn: running }
+          throw error
+        }
         if (steered) steeredSends.add(submission.idempotencyKey)
       }
       const newTurn = useLead && !steered

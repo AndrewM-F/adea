@@ -20,8 +20,8 @@
 // - Writes go through a temporary file and a rename; a failed write leaves the previous file. A
 //   file of a later version is refused (`ProjectFolderStoreError`) and never rewritten.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type {
   ProjectFolder,
@@ -33,6 +33,7 @@ import {
   isFolderHostId,
   planProjectInstances,
 } from '../../../../../../packages/types/src/dev-runtime'
+import { writeFileDurably } from '../../durable-file'
 import { ProjectFolderStoreError } from './project-folders'
 
 const PROJECT_INSTANCES_SCHEMA_VERSION = 1
@@ -143,16 +144,12 @@ export function createProjectInstanceStore(input: {
   /** Replaces the file write, for tests of a failed write. */
   write?: (path: string, data: string) => void
 }): ProjectInstanceStore {
-  const write =
-    input.write ?? ((path: string, data: string) => writeFileSync(path, data, { mode: 0o600 }))
+  const write = input.write ?? writeFileDurably
   const persist = (file: StoredFile) => {
-    mkdirSync(dirname(input.path), { recursive: true, mode: 0o700 })
-    const temporary = `${input.path}.${process.pid}.tmp`
     write(
-      temporary,
+      input.path,
       JSON.stringify({ schemaVersion: PROJECT_INSTANCES_SCHEMA_VERSION, ...file }, null, 2)
     )
-    renameSync(temporary, input.path)
   }
   return {
     read() {

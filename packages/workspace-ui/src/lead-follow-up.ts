@@ -33,9 +33,11 @@ const OUTCOME_UNKNOWN: ReadonlySet<string> = new Set([
  * moment ago or its machine predates follow-ups (`leadMessage`); the message then goes as a turn of
  * its own, which waits behind the running one. The request id comes from the message's own
  * idempotency key, so a retried send steers the same follow-up, and one the machine already took
- * reads as taken rather than going again as a turn of its own. A steer whose answer was lost is asked
- * once more, as the same request: the run may have taken it, and a turn of its own would then answer
- * the message twice.
+ * reads as taken rather than going again as a turn of its own.
+ *
+ * A lost answer is asked for once more with the same request id. If that is lost too, it rejects:
+ * the run may have the message, so it must not also go as a turn of its own. The caller keeps the
+ * draft, and sends it again with the same key and the same turn.
  */
 export async function steerLeadFollowUp(
   client: Pick<AgentHqApiClient, 'messageLeadTurn'>,
@@ -54,15 +56,18 @@ export async function steerLeadFollowUp(
     requestId: await leadMessageRequestIdFor(submission.idempotencyKey),
     text,
   }
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      const result = await client.messageLeadTurn(workspaceId, request)
-      return result.outcome === 'delivered' || result.outcome === 'already_delivered'
-    } catch (error) {
-      const code = leadRefusalCode(error)
-      if (attempt === 0 && code && OUTCOME_UNKNOWN.has(code)) continue
-      // The machine already took this very send (a retry after it settled): it is not sent twice.
-      return code === 'PI_LEAD_COMMAND_CONFLICT'
-    }
-  }
+  const send = () =>
+    client.messageLeadTurn(workspaceId, request).then(
+      ({ outcome }) => outcome === 'delivered' || outcome === 'already_delivered',
+      (error: unknown) => {
+        const code = leadRefusalCode(error)
+        if (code && OUTCOME_UNKNOWN.has(code)) throw error
+        // The machine already took this very send (a retry after it settled): it is not sent twice.
+        if (code === 'PI_LEAD_COMMAND_CONFLICT') return true
+        // A TypeError is the desktop bridge's own call cut off, which says nothing of the machine.
+        if (error instanceof TypeError) throw error
+        return false
+      }
+    )
+  return send().catch(send)
 }

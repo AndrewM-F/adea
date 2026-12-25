@@ -10,12 +10,15 @@ const { createSignal } = await import('solid-js')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { RoamRequestInbox } = await import('../../src/roam/request-inbox')
+const { forgetRoamLeft } = await import('../../src/roam/left')
 const { RoamTranscriptRequest } = await import('../../src/roam/request-card')
 const { NotificationsSheet } = await import('../../src/notifications-sheet')
 const { fakeRoam } = await import('../fixtures/roam-connection')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  forgetRoamLeft()
+  localStorage.clear()
   dispose?.()
   document.body.innerHTML = ''
   clearRecordedToasts()
@@ -170,6 +173,29 @@ test('losing the race says who answered, and the transcript shows that answer', 
   expect(button('Send answer')).toBeUndefined()
   // A settled request no longer changes, so nothing keeps watching it.
   expect(roam.watching.size).toBe(0)
+})
+
+test('an answer being written is there after a reload, until the request is settled', async () => {
+  let row = request({
+    detail: { kind: 'question', question: 'Which database?', choices: [] },
+  })
+  const roam = fakeRoam<RoamInboxOps>({ 'inbox.read': () => row })
+  const reload = async () => {
+    dispose?.()
+    document.body.innerHTML = ''
+    forgetRoamLeft()
+    show(() => <RoamTranscriptRequest roam={roam.connection} request="r1" now={NOW} />)
+    roam.emit({ waiting: 1, more: false })
+    await settle()
+    return document.querySelector('textarea')?.value
+  }
+  expect(await reload()).toBe('')
+  type('textarea', 'Postgres, because')
+  await settle()
+  expect(await reload()).toBe('Postgres, because')
+  row = answered('Grace', 'SQLite')
+  expect(await reload()).toBeUndefined()
+  expect(localStorage.length).toBe(0)
 })
 
 test('an answer given on another device reaches the transcript', async () => {

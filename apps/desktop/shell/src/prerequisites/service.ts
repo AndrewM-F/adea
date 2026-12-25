@@ -22,6 +22,7 @@ import {
   type PrerequisiteStatus,
 } from '../../../../../packages/types/src/dev-runtime-prerequisites'
 import { writeFileAtomicSync } from '../atomic-file'
+import { readJsonStateForUpdate } from '../json-state-file'
 import { osVersionLabel, reportPlatform, type HostFacts } from './host'
 import {
   PrerequisiteInstallError,
@@ -64,6 +65,8 @@ export function fileDeferralStore(dataDir: string): DeferralStore {
     },
     write(deferred) {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      // Refused while the saved list cannot be read; a damaged one is kept aside.
+      readJsonStateForUpdate(path)
       writeFileAtomicSync(path, `${JSON.stringify({ deferred: [...deferred].toSorted() })}\n`)
     },
   }

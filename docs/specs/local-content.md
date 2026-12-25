@@ -41,11 +41,15 @@ a cross-process lock or a crash-atomic storage transaction: each file write is
 atomic on its own (temporary file, fsync, then rename, or a hard link for a new
 sealed file), so a crash leaves the previous or the new `index.json` and
 ciphertext, never a truncated one, but a create, update or delete can still stop
-between its ciphertext and index writes. A malformed `index.json` is logged by
+between its ciphertext and index writes. A delete removes the ciphertext first, so one that
+stopped can be repeated. Temporary files a killed save left are removed at a start once an
+hour old, and by a workspace data cleanup at once. A malformed `index.json` is logged by
 name and moved aside as `index.json.corrupt-<time>` instead of being silently
-treated as empty and then overwritten. Create refuses an existing
+treated as empty and then overwritten. An `index.json` that cannot be read refuses
+every operation, so no write replaces the records it holds. Create refuses an existing
 content ID rather than replacing it; an existing orphaned ciphertext file also
-blocks creation. Search returns at most the caller's `limit` (100 when absent or
+blocks creation. A create whose index write fails removes its own ciphertext, so
+it can be retried. Search returns at most the caller's `limit` (100 when absent or
 larger) and stops decrypting once that many results match. If scope selection is
 unavailable, those operations fail closed. Record creation currently leaves
 `digestSha256` empty, and `local_content_health` returns a constant successful
@@ -141,7 +145,10 @@ timestamps and revision are workspace metadata stored beside the ciphertext.
 is authorized for, never the workspace the file claims. A record copied or
 re-labelled into another workspace therefore fails authentication; it is
 counted as `unreadable` in the list result and is never shown, injected or
-promoted. Lookups by id that name another workspace's entry read as
+promoted. A record file too damaged to say which workspace it belongs to stays
+on disk and counts as `unreadable` in every workspace. When the folder itself
+cannot be read, the list refuses with `memory_unavailable` instead of reading as
+empty. Lookups by id that name another workspace's entry read as
 `memory_not_found`, so existence never leaks across workspaces.
 
 **Provenance.** `source` is fixed for the entry's lifetime: `user` for notes
@@ -210,7 +217,12 @@ injection always address the same workspace.
 
 **Injection switch.** `local-content/memory-settings.json` keeps a
 per-workspace `memoryInjection` flag; absent means on. Turning it off stops
-launch injection and deletes nothing.
+launch injection and deletes nothing. A damaged file reads as off for every
+workspace until its person chooses again (`others: false` records that once the
+next change has moved the damaged file aside as
+`memory-settings.json.corrupt-<time>`). A file that cannot be read, or that a
+newer version wrote, also reads as off and stays where it is: a change is
+refused with `memory_unavailable`.
 
 **Proposals.** Agent-written entries arrive through the Dev operation
 `dev.memory.propose` ([dev-runtime.md](./dev-runtime.md), "Command catalog")
@@ -763,6 +775,14 @@ network writes of a step at most once per second (`PI_SYNC_CHECKPOINT_MS`). A
 crash inside that second loses only `sent` markers, which the next pull restores
 by adopting the landed write's file. An untouched conflict copy is recognised by
 its recorded stat identity before its bytes are read and hashed again.
+
+A version pulled from another machine replaces only the file the round looked at.
+A download can take minutes, so each write and removal checks the file's stat
+identity again right before it happens; a file a person changed or made since
+stays, and is sent beside the version that arrived. A change is sent as based on
+the version its file came from (`made` in the state file) while a newer version
+is known but not in the folder yet, for example after a failed download: the
+version nobody on this machine saw is then kept as a conflict, never replaced.
 
 Resource limits are in `PI_RECONCILE_LIMITS`: one traversal at a time, one open
 directory handle with a 32-entry buffer, a yield every 128 entries, and a hard

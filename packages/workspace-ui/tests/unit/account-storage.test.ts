@@ -99,6 +99,7 @@ describe('classifyStorageKey', () => {
     expect(classifyStorageKey('adea:home-focus:v1:2026-12-20')).toBe('account')
     expect(classifyStorageKey('adea:workspace-events-resume:w1')).toBe('cache')
     expect(classifyStorageKey('adea:plugin-catalog-cache:v2')).toBe('cache')
+    expect(classifyStorageKey('adea:roam-draft:v1:session:1')).toBe('account')
     expect(classifyStorageKey('something-else')).toBe('device')
   })
 

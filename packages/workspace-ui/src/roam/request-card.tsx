@@ -18,6 +18,7 @@ import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createEffect, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
 
 import { createTickingClock } from '../ticking-clock'
+import { roamTyped } from './left'
 import {
   ACCESS_HOURS,
   answerable,
@@ -41,7 +42,22 @@ export type RoamRequestCardProps = {
 
 /** One request, drawn the same in the conversation that raised it and in the inbox. */
 export function RoamRequestCard(props: RoamRequestCardProps) {
-  const [draft, setDraft] = createSignal(untrack(() => emptyDraft(props.request)))
+  // The card goes away with its conversation, or when the page is loaded again; an answer that is
+  // being written does not.
+  const written = untrack(() =>
+    roamTyped(`request:${props.request.request}`, (kept) =>
+      typeof kept === 'string' ? kept : undefined
+    )
+  )
+  const [draft, setDraft] = createSignal(
+    untrack(() => ({ ...emptyDraft(props.request), text: written.get() ?? '' }))
+  )
+  createEffect(
+    () => props.request.outcome,
+    (outcome) => {
+      if (outcome) written.set(undefined)
+    }
+  )
   const now = () => props.now ?? Date.now()
   const detail = <Kind extends RoamRequest['detail']['kind']>(kind: Kind) => {
     const current = props.request.detail
@@ -63,6 +79,7 @@ export function RoamRequestCard(props: RoamRequestCardProps) {
         description: requestOutcome(settled.request),
         key: `roam-request-${settled.request.request}`,
       })
+    written.set(undefined)
     props.onSettled(settled.request)
   }
   const answer = () => {
@@ -141,6 +158,7 @@ export function RoamRequestCard(props: RoamRequestCardProps) {
                           value={draft().text}
                           onInput={(event) => {
                             const text = event.currentTarget.value
+                            written.set(text || undefined)
                             setDraft((current) => ({ ...current, text }))
                           }}
                         />
