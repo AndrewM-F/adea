@@ -13,6 +13,7 @@ import type { TaskSummary } from '@adea-ai/types'
 import { createMemo } from 'solid-js'
 
 import type { AgentTasksSource } from './agent-tasks'
+import { shortTitle } from './new-conversation-model'
 import { createClientRequestId } from './request-id'
 import { taskReopenTarget } from './task-reopen'
 import { taskRunNote } from './task-run-notes'
@@ -63,7 +64,13 @@ export function useAgentTasksSource(
     create: async ({ title, projectId }) => {
       const created = await createTask.mutateAsync({
         command: command('create'),
-        task: { title, objective: title, priority: 'normal', ...(projectId ? { projectId } : {}) },
+        // A long request keeps every word as the objective, which the agent is given.
+        task: {
+          title: shortTitle(title),
+          objective: title,
+          priority: 'normal',
+          ...(projectId ? { projectId } : {}),
+        },
       })
       const task: TaskSummary = created.task
       await queueTask.mutateAsync({ command: command('queue', task.version), taskId: task.id })

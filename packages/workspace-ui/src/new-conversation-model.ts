@@ -55,6 +55,17 @@ export function nextOctyWelcome(random: () => number = Math.random): string {
   return OCTY_WELCOME_MESSAGES[index]!
 }
 
+/** The longest title Adea opens a conversation with. */
+export const CONVERSATION_TITLE_LIMIT = 120
+
+/** `text` as a title of at most `limit` characters, cut on a word boundary where there is one. */
+export function shortTitle(text: string, limit = CONVERSATION_TITLE_LIMIT): string {
+  if (text.length <= limit) return text
+  const cut = text.slice(0, limit - 1)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > limit / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
 const TITLE_LIMIT = 60
 
 /**
@@ -69,10 +80,7 @@ export function newConversationTitle(bodyText: string): string {
       .find(Boolean) ?? ''
   const flat = line.replace(/\s+/g, ' ')
   if (!flat) return 'New conversation'
-  if (flat.length <= TITLE_LIMIT) return flat
-  const cut = flat.slice(0, TITLE_LIMIT - 1)
-  const space = cut.lastIndexOf(' ')
-  return `${(space > TITLE_LIMIT / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+  return shortTitle(flat, TITLE_LIMIT)
 }
 
 /** Who a new conversation can be with: active Agents, the workspace lead first. */

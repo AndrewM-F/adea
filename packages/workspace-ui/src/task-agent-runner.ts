@@ -25,6 +25,7 @@ import {
 import type { BackgroundWorkHold } from './platform'
 import { leadTurnMachineRefusalCopy } from './lead-turn-presentation'
 import { leadFundingBinding, leadTurnRefusalState } from './lead-turn-state'
+import { shortTitle } from './new-conversation-model'
 import { createClientRequestId } from './request-id'
 import type { TaskRunNote } from './task-run-notes'
 
@@ -788,7 +789,8 @@ export function createTaskAgentRunner(options: {
           agentId: lead.id,
           idempotencyKey: `task-run:${task.id}`,
           // Outside any project: the machine's own Home keeps topics there, and so does Adea.
-          title: task.title,
+          // A task's title may be longer than a conversation's, which would refuse it every time.
+          title: shortTitle(task.title),
         })
       ).channel.id
       await options.client.setTaskConversationReferences(
