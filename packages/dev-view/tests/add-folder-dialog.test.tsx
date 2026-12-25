@@ -1,7 +1,7 @@
 // Add on another machine (adea#316, adea#326): a project gets an instance on this computer or on
 // another machine, or a new project is added on a machine. The DOM
 // is registered before Solid loads because its browser build decides what it is when imported.
-import { afterAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -31,13 +31,22 @@ mock.module(TOAST_MODULE, () => ({
 
 const { render } = await import('@solidjs/web')
 const { AddFolderDialog } = await import('../src/sidebar/add-folder-dialog')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+const settle = () => pause(20)
 
 function mount(view: () => unknown) {
   const container = document.createElement('div')

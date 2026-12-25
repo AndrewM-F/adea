@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot, createSignal } from 'solid-js'
 
 import {
@@ -16,9 +16,18 @@ import {
   runningTerminalCommand,
 } from '../src/terminal/running-agents'
 import { harnessLaunchTarget } from '../src/terminal/toolbar-menus'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const claude: LaunchableHarness = { id: 'claude-code', name: 'Claude Code', command: 'claude' }
-const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const tick = (ms: number) => pause(ms)
 
 describe('launch menu agents', () => {
   test('an empty answer is asked again before the menu says there are none', async () => {

@@ -3,7 +3,7 @@
 // It used to ask again only when the shell reported a command start, and a shell whose prompt
 // hooks swallow that mark (systemd's OSC 3008 PS0 on Arch) never did: the pane stayed a plain
 // terminal. The pane now asks again a few times until a run names the program.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
 
@@ -20,6 +20,16 @@ if (!('fonts' in document))
 const { render } = await import('@solidjs/web')
 const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
 const { until } = await import('./until')
+// The pane loads its terminal on first use; loaded here, no test waits for the disk.
+await import('../src/terminal/terminal-pane')
+
+// The pane's re-reads run on a fake clock that `until` moves.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -30,9 +40,11 @@ const scope: Scope = {
   workspaceId: '00000000-0000-4000-8000-000000000102',
   runtimeNodeId: '00000000-0000-4000-8000-000000000103',
 }
-const session = '00000000-0000-4000-8000-000000000104'
+// The pane remembers what a terminal ran for as long as the page lives, so a repeat of this file
+// uses a session and a terminal of its own.
+const session = crypto.randomUUID()
 const worktree = '00000000-0000-4000-8000-000000000105'
-const terminalId = '00000000-0000-4000-8000-000000000106'
+const terminalId = crypto.randomUUID()
 const record: TerminalRecord = {
   id: terminalId,
   scope,

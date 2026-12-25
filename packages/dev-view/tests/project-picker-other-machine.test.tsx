@@ -3,7 +3,7 @@
 // forge sign-ins and the Git setup of the machine's own window, so they are not offered there, and
 // a pasted Git URL is read as a path, not a clone. The DOM is registered before the components
 // load because Solid's browser build decides what it is when imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -12,6 +12,15 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { ProjectPicker } = await import('../src/sidebar/project-picker')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -23,7 +32,7 @@ const WINDOWS: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-0000000000aa',
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 function typeInto(input: HTMLInputElement, value: string): void {
   input.value = value

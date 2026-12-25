@@ -2,7 +2,7 @@
 // (Solid 2 refused the first read's signal write in the component's owned scope), a finished
 // candidate read "Waiting for input", a new untracked file counted as no change, a chosen model
 // read "Harness default", and Clean up archived the session but left its worktree behind.
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevCommand, HarnessRun } from '@adea-ai/types/dev-runtime'
 
@@ -11,6 +11,15 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { ComparisonDialog } = await import('../src/chat/comparison-dialog')
 const { createSessionLineageStore } = await import('../src/chat/model/session-lineage')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -35,8 +44,7 @@ const conversation = (id: string, archived = false) => ({
 })
 
 const flush = async (times = 10) => {
-  for (let index = 0; index < times; index += 1)
-    await new Promise((resolve) => setTimeout(resolve, 0))
+  for (let index = 0; index < times; index += 1) await pause(0)
 }
 
 function setup() {
@@ -320,8 +328,7 @@ test('the table follows candidates on their way without Refresh', async () => {
     await flush(20)
     expect(firstRow()).toContain('Starting')
     state = 'awaiting_input'
-    for (let tick = 0; tick < 50 && !firstRow().includes('Finished'); tick += 1)
-      await new Promise((resolve) => setTimeout(resolve, 100))
+    for (let tick = 0; tick < 50 && !firstRow().includes('Finished'); tick += 1) await pause(100)
     expect(firstRow()).toContain('Finished')
   } finally {
     dispose()

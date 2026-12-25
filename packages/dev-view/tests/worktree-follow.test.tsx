@@ -3,7 +3,7 @@
 // with), and they must never bind to some other ready worktree when the selected one is not
 // ready: every later stage, commit, create or delete would land there. The DOM is registered
 // before the components load because Solid's browser build decides what it is when imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevRuntimeService } from '../src/platform'
@@ -17,7 +17,15 @@ const { SourceControlPane } = await import('../src/source-control/source-control
 const { resolveWorktreeContext } = await import('../src/files/worktree-context')
 const { createWorktreePaneContext } = await import('../src/files/worktree-pane-context')
 const { createRoot } = await import('solid-js')
-const { promisesSettled, until } = await import('./until')
+const { pause, promisesSettled, until } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -263,7 +271,7 @@ describe('panes follow the selected worktree', () => {
       )
     )
     await promisesSettled()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await pause(20)
     await promisesSettled()
     expect(container.textContent).not.toContain('wt-primary')
     expect(targets(calls, 'dev.files.list')).toEqual([])
@@ -460,7 +468,7 @@ describe('Files re-lists its open folders once per push burst', () => {
       deliveries[0]!({ worktreeId: 'wt-a', generation: 1, reason: 'tree_changed' })
     }
     // Inside the debounce window nothing is re-listed yet.
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await pause(100)
     expect(lists()).toBe(before)
     // Then one pass re-lists the root and the six open folders, never more than four at once.
     await until(() => lists() >= before + folders.length + 1, 'the re-list pass', 3_000)
@@ -519,7 +527,7 @@ describe('Files re-lists only the open folders a push names (#359)', () => {
       act()
       await until(() => listings().length >= before + expected, 'the re-list pass', 3_000)
       // Past the debounce once more, so a pass that listed too much would show.
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      await pause(300)
       await promisesSettled()
       return listings().slice(before)
     }

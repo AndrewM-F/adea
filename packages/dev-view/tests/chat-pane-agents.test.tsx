@@ -3,7 +3,7 @@
 // agent TUI." An agent started in another pane of the session runs as a run of its own, bound to
 // that pane's terminal; the pane shows Chat UI over that agent alone, and the session's own chat
 // leaves it out, so two agents' conversations never mix.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
@@ -20,6 +20,15 @@ const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
 const { resetTuiTurns } = await import('../src/chat/tui-conversation')
 const { sessionEndedRun, sessionRunEnded, sessionRunEvents, sessionTerminalRun } =
   await import('../src/chat/model/terminal-run')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -210,7 +219,7 @@ function fakeCli() {
   return { bridge, written }
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => pause(ms)
 async function until(check: () => boolean, ms = 5_000) {
   const start = Date.now()
   while (!check()) {

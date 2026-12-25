@@ -3,7 +3,7 @@
 // (`onAddStarted`), the picker closes the moment a folder is picked, the workspace project is
 // created beside the bind (never before it), and a folder a removed project still held on this
 // device is freed and bound to the new project instead of leaving it without a folder.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -12,6 +12,15 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { ProjectPicker } = await import('../src/sidebar/project-picker')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 type Started = import('../src/sidebar/project-picker').ProjectAddStarted
 
 afterAll(async () => {
@@ -24,7 +33,7 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 type Runtime = Readonly<{
   calls: string[]

@@ -1,6 +1,6 @@
 // Window capture review (adea#406): the capture is taken once, shown with what is and is not
 // read, attached only to a chat that takes files, and forgotten when the review closes without it.
-import { afterAll, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -32,13 +32,22 @@ const { render } = await import('@solidjs/web')
 const { WindowCaptureReview } = await import('../src/window-capture/review')
 const { captureContextNote, captureFileName, captureSummary, captureTarget } =
   await import('../src/window-capture/model')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   void mock.module(TOAST_MODULE, () => realToastModule)
   await GlobalRegistrator.unregister()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+const settle = () => pause(20)
 const buttonNamed = (name: string) =>
   [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === name)
 

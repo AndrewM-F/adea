@@ -2,7 +2,7 @@
 // only when the user rescans, a failed read is a local message with a retry,
 // and a workspace default whose installation vanished stays visible and
 // clearable.
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot } from 'solid-js'
 
 import type {
@@ -15,6 +15,15 @@ import type {
 import type { DevRuntimeService } from '../src/platform'
 import type { DevUtilityContext } from '../src/utility-context'
 import { createHarnessStatusController } from '../src/agents/harness-status-controller'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -22,7 +31,7 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 function entry(overrides: Partial<RuntimeConnectionInventoryEntry> = {}) {
   return {

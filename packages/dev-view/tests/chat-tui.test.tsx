@@ -2,7 +2,7 @@
 // interface. This needs to work with any harness CLI." A session whose CLI runs in a terminal with
 // no structured driver used to show "This session runs in the terminal." with Send disabled. With
 // the terminal mounted under the chat, chat types into the CLI and shows its reply as a turn.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
@@ -131,7 +131,7 @@ function fakeCli(
   return { bridge, written, draw }
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => jest.advanceTimersByTimeAsync(ms)
 
 async function until(check: () => boolean, ms = 5_000) {
   const start = Date.now()
@@ -143,9 +143,14 @@ async function until(check: () => boolean, ms = 5_000) {
 }
 
 let cleanup: (() => void)[] = []
+// The CLI's quiet, echo and settle waits run on a fake clock the test moves.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
 afterEach(() => {
   for (const step of cleanup.splice(0)) step()
   resetTuiTurns()
+  jest.useRealTimers()
 })
 
 function mount() {
@@ -238,7 +243,7 @@ test('a message a starting CLI dropped is typed again before Enter', async () =>
   await until(() => cli.written.includes('\r'), 4_000)
   expect(cli.written).toEqual(['are you there', 'are you there', '\r'])
   await until(() => (host.textContent ?? '').includes('Got are you there'))
-}, 10_000)
+})
 
 test('a message the CLI never showed is not submitted: its own question shows to answer', async () => {
   const cli = fakeCli((line) => `Got ${line}`, { menu: true })
@@ -264,7 +269,7 @@ test('a message the CLI never showed is not submitted: its own question shows to
   await until(() => (host.textContent ?? '').includes('Got hello'), 5_000)
   expect(cli.written.slice(3)).toEqual(['hello', '\r'])
   expect(host.querySelector('[data-chat-tui-unsent]')).toBeNull()
-}, 10_000)
+})
 
 test('without its terminal mounted here, chat still points at the terminal', async () => {
   const host = mount()

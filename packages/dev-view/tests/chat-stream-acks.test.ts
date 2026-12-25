@@ -1,9 +1,18 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import type { DevStreamFrame, RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { encodeCbor } from '@adea-ai/types/dev-runtime'
 
 import { openRuntimeEventStream } from '../src/chat/model/event-stream'
 import type { DevRuntimeService } from '../src/platform'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 type DataFrame = Extract<DevStreamFrame, { type: 'data' }>
 type AckFrame = Extract<DevStreamFrame, { type: 'ack' }>
@@ -87,7 +96,7 @@ const acksOf = (log: ReadonlyArray<DevStreamFrame | 'close'>): AckFrame[] =>
 /** Credit goes out on the next animation frame (or a timer): wait for `count` acks, bounded. */
 async function untilAcks(log: ReadonlyArray<DevStreamFrame | 'close'>, count: number) {
   const deadline = Date.now() + 1_000
-  while (acksOf(log).length < count && Date.now() < deadline) await Bun.sleep(1)
+  while (acksOf(log).length < count && Date.now() < deadline) await pause(1)
 }
 
 type AnimationFrames = {
@@ -119,7 +128,7 @@ describe('chat stream credit is returned in cumulative acks', () => {
     for (const frame of frames) deliver(frame)
     expect(acksOf(log)).toEqual([])
     await untilAcks(log, 1)
-    await Bun.sleep(30)
+    await pause(30)
     expect(acksOf(log)).toEqual([
       { type: 'ack', throughSequence: '4', availableCreditBytes: creditOf(frames) },
     ])
@@ -133,7 +142,7 @@ describe('chat stream credit is returned in cumulative acks', () => {
     // Sequence 2 never arrived: 3 is a gap, so the window refuses it and owes it no credit.
     deliver(data(3))
     await untilAcks(log, 1)
-    await Bun.sleep(30)
+    await pause(30)
     expect(acksOf(log)).toEqual([
       { type: 'ack', throughSequence: '1', availableCreditBytes: creditOf(accepted) },
     ])
@@ -150,7 +159,7 @@ describe('chat stream credit is returned in cumulative acks', () => {
       'close',
     ])
     // Nothing is owed after the close, so no timer adds a second ack.
-    await Bun.sleep(30)
+    await pause(30)
     expect(log).toHaveLength(2)
   })
 
@@ -158,7 +167,7 @@ describe('chat stream credit is returned in cumulative acks', () => {
     const { deliver, log, dropSocket } = await openStream()
     deliver(data(0))
     dropSocket()
-    await Bun.sleep(30)
+    await pause(30)
     expect(acksOf(log)).toEqual([])
   })
 
@@ -173,7 +182,7 @@ describe('chat stream credit is returned in cumulative acks', () => {
         const { deliver, log } = await openStream()
         deliver(data(0))
         deliver(data(1))
-        await Bun.sleep(30)
+        await pause(30)
         // The fallback timer covers a page that gets no frames; this page has one queued.
         expect(acksOf(log)).toEqual([])
         expect(queued).toHaveLength(1)

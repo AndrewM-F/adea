@@ -4,7 +4,7 @@
 // stayed, the thread stayed empty and a message sent there never reached the woken agent. Chat
 // now reads the session again, follows its new generation and raises neither toast. Its toasts
 // also go with it when another session is shown.
-import { afterAll, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -40,7 +40,16 @@ const { createSignal } = await import('solid-js')
 const { ChatView } = await import('../src/chat/chat-view')
 const { createTranscriptAccumulator, acceptRuntimeStreamFrame } =
   await import('../src/chat/model/transcript')
-const { until } = await import('./until')
+const { pause, until } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+  everShown.length = 0
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -142,7 +151,7 @@ test('a woken session’s chat follows its new generation and raises no stale to
   await until(() => rig.opened.length === 2, 'the stream reopened on the woken generation')
   expect(rig.opened).toEqual([1, 2])
   expect(conversation().generation).toBe(2)
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await pause(20)
   expect(everShown).not.toContain(STALE)
   expect(everShown).not.toContain(WINDOW)
   dispose()

@@ -2,7 +2,7 @@
 // sidebar used to guess before its reads answered: worktree mode "on" until GitButler's status
 // came back (flashing the New worktree row and buttons for people with worktrees off), and the
 // vertical layout's session rows until the horizontal layout's tab mount ref was set.
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, GitButlerState, Scope } from '@adea-ai/types/dev-runtime'
@@ -16,6 +16,16 @@ const { createDevPendingStarts } = await import('../src/sidebar/pending-starts')
 const { setDevSessionLayout } = await import('../src/layout/session-layout')
 const { forgetGitButlerStates, knownWorktreeMode, rememberGitButlerState } =
   await import('../src/gitbutler/worktree-mode')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -39,7 +49,7 @@ const STATE: GitButlerState = {
 }
 
 const settle = async (ticks = 10) => {
-  for (let tick = 0; tick < ticks; tick += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (let tick = 0; tick < ticks; tick += 1) await pause(5)
 }
 
 let dispose: (() => void) | undefined

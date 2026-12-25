@@ -2,7 +2,7 @@
 // breaking the view, a new period shows the scanning state instead of the previous report under
 // the new label, and "Usage is unavailable" can be retried. The DOM is registered before the
 // components load because Solid's browser build decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevRuntimeService } from '../src/platform'
@@ -41,6 +41,15 @@ const toastText = () =>
 const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
 const { UsageApp } = await import('../src/usage-app/app')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -144,7 +153,7 @@ async function waitFor(check: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 5_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Usage never showed ${what}`)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await pause(10)
   }
 }
 
@@ -217,7 +226,7 @@ describe('Usage app view (#251)', () => {
     await waitFor(() => view.text().includes('By agent'), 'the weekly report')
     view.button('Month')?.click()
     view.button('Day')?.click()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await pause(50)
     expect(reports).toHaveLength(3)
   })
 

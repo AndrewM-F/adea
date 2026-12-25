@@ -1,7 +1,7 @@
 // Chat UI over a live harness session shows the session's model and reasoning level in its
 // composer, as a new session's composer does, and changes them with the harness's own command typed
 // into the same TUI: no restart, no second process, the same conversation (Andrew, Dec 11).
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
@@ -17,6 +17,16 @@ const { sessionTerminalRun } = await import('../src/chat/model/terminal-run')
 const { liveModelLabel } = await import('../src/chat/live-session-controls')
 const { liveEffortCommand, liveModelCommand, liveSessionTakesChanges } =
   await import('../src/chat/model/live-session-commands')
+const { pause } = await import('./until')
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+  runId = `run-${crypto.randomUUID()}`
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -38,6 +48,9 @@ const offers = new Map([
   ],
 ])
 
+// A person's pick is remembered by run id for as long as the page lives, so each test has its own run.
+let runId = 'run-a'
+
 const event = (seq: number, kind: string, payload: Record<string, unknown> = {}): RuntimeEvent =>
   ({
     schemaVersion: 1,
@@ -52,14 +65,14 @@ const event = (seq: number, kind: string, payload: Record<string, unknown> = {})
     confidence: 'authoritative',
     classification: 'workspace_metadata',
     kind,
-    harnessRunId: 'run-a',
-    payload: { harnessRunId: 'run-a', ...payload },
+    harnessRunId: runId,
+    payload: { harnessRunId: runId, ...payload },
   }) as unknown as RuntimeEvent
 
 const native = (seq: number, kind: string, payload: Record<string, unknown> = {}) =>
   ({ ...event(seq, kind, payload), source: 'native' }) as unknown as RuntimeEvent
 
-const terminalLaunch: RuntimeEvent[] = [
+const launchEvents = (): RuntimeEvent[] => [
   event(1, 'run.created', {
     terminalId: 'terminal-a',
     terminalGeneration: 1,
@@ -90,7 +103,7 @@ const terminalLaunch: RuntimeEvent[] = [
 const identity = { runtimeSessionId: 'session-a', generation: 2 }
 /** Facts the host recorded after the launch (the model and level the harness's log reports). */
 let later: RuntimeEvent[] = []
-const windowEvents = () => [...terminalLaunch, ...later]
+const windowEvents = () => [...launchEvents(), ...later]
 
 const conversation = {
   runtimeSessionId: 'session-a',
@@ -104,7 +117,9 @@ const conversation = {
   projection: 'structured',
   generation: 2,
   version: 2,
-  activeHarnessRunId: 'run-a',
+  get activeHarnessRunId() {
+    return runId
+  },
   draft: '',
   draftBlocks: [],
   get events() {
@@ -178,7 +193,7 @@ function fakeCli(
   return { bridge, written, draw }
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => pause(ms)
 
 async function until(check: () => boolean, ms = 5_000) {
   const start = Date.now()
@@ -218,8 +233,8 @@ function mount() {
 }
 
 test('a live terminal run names the installation, model and level it was launched with', () => {
-  expect(sessionTerminalRun(terminalLaunch, identity)).toEqual({
-    harnessRunId: 'run-a',
+  expect(sessionTerminalRun(launchEvents(), identity)).toEqual({
+    harnessRunId: runId,
     terminalId: 'terminal-a',
     transcript: 'claude-code-jsonl',
     installationId: 'install-claude',

@@ -1,7 +1,7 @@
 // The Machines section's flow, without a DOM: a host key is shown before it is
 // trusted and exactly that fingerprint is what gets trusted; Core is installed
 // on a machine only after the person says so; a failure is a local message.
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot, flush } from 'solid-js'
 
 import type {
@@ -26,6 +26,15 @@ import {
   pairNameFor,
   parseMachineInput,
 } from '../src/machines/machines-controller'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -33,7 +42,7 @@ const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 const FINGERPRINT = 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const settle = () => pause(5)
 
 type World = {
   machines: Machine[]
@@ -670,7 +679,7 @@ describe('pairing a machine seen nearby (adea#331)', () => {
       expect(controller.nearby()?.reason).toBe('This network does not allow local discovery.')
       stop()
       const reads = operations(commands).filter((op) => op === 'dev.machine.nearby').length
-      await new Promise((resolve) => setTimeout(resolve, 3_200))
+      await pause(3_200)
       expect(operations(commands).filter((op) => op === 'dev.machine.nearby')).toHaveLength(reads)
     })
   })

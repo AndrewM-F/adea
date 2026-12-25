@@ -2,11 +2,20 @@
 // the first render of the utility panes. Its state is a plain function, so the owner must tell
 // readers when `ready` settles; otherwise a pane that rendered "runtime unavailable" stays that
 // way until an unrelated view change.
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { createEffect, createRoot, flush } from 'solid-js'
 
 import type { DevRuntimeService } from '../src/platform'
 import { createSharedDevUtilityOwner } from '../src/utility-owner'
+import { pause } from './until'
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -73,7 +82,7 @@ test('a pane reading the utility context learns when the runtime becomes ready',
 
   finish()
   await ready
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await pause(20)
   dispose()
 
   expect(seen.at(-1)?.status).toBe('ready')
@@ -87,7 +96,7 @@ test('a runtime whose scope is refused re-reads once and stays unavailable witho
 
   finish()
   await ready.catch(() => undefined)
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await pause(20)
   dispose()
 
   expect(seen.at(-1)?.status).toBe('unavailable')

@@ -1,7 +1,7 @@
 // A project's folders in the sidebar (adea#316, adea#326): each folder is a project row of its own,
 // on its machine, whose New session starts there; a project's extra folder leaves it from its row's
 // menu after a confirm, as a machine's folder does.
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
@@ -20,6 +20,16 @@ const { machineSettingsTarget, selectMachineSettingsTarget } =
   await import('../src/machines/machine-settings-target')
 const { chosenStartFolder, folderName, projectStartFolders } =
   await import('../src/sidebar/start-folders')
+const { pause, sidebarChunksLoaded } = await import('./until')
+await sidebarChunksLoaded()
+
+// Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -40,7 +50,7 @@ const LOCAL = {
 }
 
 const settle = async (ticks = 10) => {
-  for (let tick = 0; tick < ticks; tick += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (let tick = 0; tick < ticks; tick += 1) await pause(5)
 }
 
 let dispose: (() => void) | undefined
