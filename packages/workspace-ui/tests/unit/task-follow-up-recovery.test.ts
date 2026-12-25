@@ -90,6 +90,7 @@ function adea(followUps: readonly TaskFollowUp[], overrides: Partial<TaskSummary
       turns.set(intentId, { state: 'prepared' })
       return { message: { id: intentId }, leadTurn: { intentId } }
     },
+    getChannelLeadTurns: async () => ({ leadTurns: [] }),
     getLeadTurnStatus: async (_w: string, intentId: string) => status(intentId),
     getModelSelectionFunding: async () => ({ funding: { state: 'ready' } }),
     setTaskFollowUp: async (

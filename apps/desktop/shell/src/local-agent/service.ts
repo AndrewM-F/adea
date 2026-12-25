@@ -86,7 +86,13 @@ import {
   type ProjectConversationAuthorization,
   type ProjectConversationAccess,
 } from './project-conversations'
-import { localTaskRequest, recordLocalLeadJobTasks, taskProjectionWorkspace } from './tasks'
+import {
+  listLocalTasks,
+  localTaskRequest,
+  recordLocalLeadJobTasks,
+  reopenLocalTasksForMessage,
+  taskProjectionWorkspace,
+} from './tasks'
 import {
   AGENT_MEMORY_PENDING_MAX,
   agentMemoryPromptSource,
@@ -2671,7 +2677,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
           handlePiDeviceDecisionRequest
         )
       let projectAccess: ProjectConversationAccess | undefined
-      if (['channels', 'messages', 'read-state', 'search', 'lead-turns'].includes(head ?? '')) {
+      if (
+        ['channels', 'messages', 'read-state', 'search', 'lead-turns'].includes(head ?? '') ||
+        // A task may be linked to its project's conversation.
+        (head === 'tasks' && third === 'conversation')
+      ) {
         const admitted = await options
           .authorizeProjectConversations?.(workspaceId)
           .catch(() => undefined)
@@ -2707,7 +2717,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             version: 1,
           },
           agents: agentsOf(workspaceId),
-          tasks: store.listTasks(workspaceId).filter((task) => task.lifecycleState !== 'archived'),
+          tasks: listLocalTasks(store, workspaceId),
         })
       // The machine's own workspace keeps its task board here (tasks.ts): a signed-out write to
       // Adea would answer 401 and the board could never add a task. It has no hosted artifacts,
@@ -3483,6 +3493,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       updatedAt: stamp,
       idempotencyKey: key,
     })
+    if (!leadTurn) reopenLocalTasksForMessage(store, workspaceId, channel.id, stamp)
     let turn: ReturnType<LocalAgentStore['leadTurn']>
     if (leadTurn) {
       const taskWorkspace = bindTaskWorkspace(workspaceId)

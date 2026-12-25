@@ -10,8 +10,10 @@ import type {
 } from '@adea-ai/api-client/model-connections'
 import {
   scheduledTaskFollowUps,
+  TASK_FOLLOW_UP_MESSAGE_KEY,
   type AgentSummary,
   type TaskFollowUp,
+  type TaskLeadJobState,
   type TaskSummary,
 } from '@adea-ai/types'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
@@ -86,6 +88,19 @@ const UNFINISHED_CHECK_MS = 60_000
 export const TASK_TURN_CALL_MS = 60_000
 /** Adea and a machine stamp a fire and its task write together, a few milliseconds apart at most. */
 const SAME_WRITE_MS = 1_000
+/**
+ * A turn that was not prepared within this long of its message never can be: Adea hands its intent
+ * out for 15 minutes, a signed-out machine for 30. Each new message for the same work waits twice
+ * as long as the last, up to a limit, so a task that cannot start does not fill its conversation.
+ */
+const INTENT_MS = 30 * 60_000
+/** The longest wait before work whose turn ran out unanswered is asked for again. */
+const LAPSED_WAIT_MS = 60 * 60_000
+/** The same for work nothing here could prepare, which a new message seldom changes. */
+const UNPREPARED_WAIT_MS = 4 * 60 * 60_000
+/** How many of a work's keys one pass tries before it leaves the task for the next. */
+const MAX_POSTS = 8
+const roundKey = (key: string, round: number) => (round === 1 ? key : `${key}:${round}`)
 /** The runs this machine started, so a reload resumes them and never adopts a person's task. */
 const RUNS_KEY = 'adea.task-runs.v1'
 
@@ -180,6 +195,100 @@ function saveModels(
   }
 }
 
+/** The last message the runner asked the lead with for one piece of work, and the turn it opened. */
+type Asked = Readonly<{
+  /** Which of the work's keys it went under, from 1. */
+  round: number
+  channelId: string
+  /** Absent when that key holds other words: only the round is known. */
+  turn?: Readonly<{ intentId: string; sentAt: number }>
+  /** What it said, as a {@link wordsKey}: the text itself is sealed everywhere else. */
+  words: string
+  /** A reopened app has asked again before the wait was over, which it does once. */
+  early?: true
+  /** The turn was read from the conversation: another machine may have claimed the task with it. */
+  found?: true
+  /** The turns the task was claimed with: queued again, it asks for another. */
+  ran?: readonly string[]
+}>
+/**
+ * Kept by the work's key, so a retry or a reload reads the same turn and posts nothing: Adea answers
+ * a repeated message with a conflict, which does not say which turn it had.
+ */
+const ASKED_KEY = 'adea.task-run-messages.v1'
+
+function storedAsked(workspaceId: string, key: string): Asked | undefined {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(ASKED_KEY) ?? '{}')
+    return all[workspaceId]?.[key]
+  } catch {
+    return undefined
+  }
+}
+
+function saveAsked(workspaceId: string, key: string, asked: Asked) {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(ASKED_KEY) ?? '{}')
+    const { [key]: _before, ...rest } = all[workspaceId] ?? {}
+    all[workspaceId] = Object.fromEntries([...Object.entries(rest), [key, asked]].slice(-64))
+    globalThis.localStorage?.setItem(ASKED_KEY, JSON.stringify(all))
+  } catch {
+    // Without storage a reload finds its message in the conversation again.
+  }
+}
+
+/** Notes that a task was claimed with a run's turn, so queueing it again is a new request. */
+function noteRan(workspaceId: string, { taskId, intentId, followUpId }: Run) {
+  if (followUpId) return
+  const key = taskRunKey(taskId)
+  const asked = storedAsked(workspaceId, key)
+  if (!asked || asked.ran?.includes(intentId)) return
+  saveAsked(workspaceId, key, { ...asked, ran: [...(asked.ran ?? []), intentId].slice(-16) })
+}
+
+/** Turns recorded for other work: two tasks may share a conversation and the same words. */
+function turnsOfOthers(workspaceId: string, key: string): ReadonlySet<string> {
+  try {
+    const all = JSON.parse(globalThis.localStorage?.getItem(ASKED_KEY) ?? '{}')
+    const kept = Object.entries(all[workspaceId] ?? {}) as [string, Asked][]
+    return new Set(
+      kept
+        .filter(([other]) => other !== key)
+        .flatMap(([, { turn, ran }]) => [...(turn ? [turn.intentId] : []), ...(ran ?? [])])
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+/** Tells a task's words from its later ones (FNV-1a, with their length). */
+function wordsKey(words: string): string {
+  let hash = 0x811c9dc5
+  for (const character of words) {
+    hash ^= character.codePointAt(0) ?? 0
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${words.length}:${hash.toString(16)}`
+}
+
+/**
+ * Records a task's run in place of any other; answers how to put back the one it replaced, unless
+ * another window has recorded its own since.
+ */
+function recordRun(workspaceId: string, run: Run): () => void {
+  const before = storedRuns(workspaceId).find((stored) => stored.taskId === run.taskId)
+  const put = (kept: Run | undefined) =>
+    saveRuns(workspaceId, [
+      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== run.taskId),
+      ...(kept ? [kept] : []),
+    ])
+  put(run)
+  return () => {
+    const kept = storedRuns(workspaceId).find((stored) => stored.taskId === run.taskId)
+    if (JSON.stringify(kept) === JSON.stringify(run)) put(before)
+  }
+}
+
 /** Drops a task's run once it has nothing left to resume. */
 const forget = (workspaceId: string, taskId: string) =>
   saveRuns(
@@ -187,20 +296,40 @@ const forget = (workspaceId: string, taskId: string) =>
     storedRuns(workspaceId).filter((stored) => stored.taskId !== taskId)
   )
 
-/** The next task the lead should take: queued, its own or nobody's, every dependency done. */
+/** A job the lead spun off that has not ended: its own turn runs it, never this runner. */
+const JOB_ENDED = new Set<TaskLeadJobState>([
+  'completed',
+  'failed',
+  'cancelled',
+  'manual_intervention',
+])
+const runsAsJob = (task: TaskSummary) => Boolean(task.job && !JOB_ENDED.has(task.job.state))
+
+/** Whether a queued task is the lead's to start, whatever it depends on. */
+const takeable = (task: TaskSummary, leadId: string, skip: ReadonlySet<string>) =>
+  task.lifecycleState === 'queued' &&
+  !runsAsJob(task) &&
+  !skip.has(task.id) &&
+  (!task.agentId || task.agentId === leadId)
+
+/**
+ * The next task the lead should take: queued, its own or nobody's, every dependency done. `settled`
+ * names the dependencies that `tasks` does not list and that hold nothing back.
+ */
 export function nextRunnableTask(
   tasks: readonly TaskSummary[],
   leadId: string,
-  skip: ReadonlySet<string> = new Set()
+  skip: ReadonlySet<string> = new Set(),
+  settled: ReadonlySet<string> = new Set()
 ): TaskSummary | undefined {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   return tasks
     .filter(
       (task) =>
-        task.lifecycleState === 'queued' &&
-        !skip.has(task.id) &&
-        (!task.agentId || task.agentId === leadId) &&
-        task.dependencyIds.every((id) => byId.get(id)?.lifecycleState === 'completed')
+        takeable(task, leadId, skip) &&
+        task.dependencyIds.every(
+          (id) => byId.get(id)?.lifecycleState === 'completed' || (!byId.has(id) && settled.has(id))
+        )
     )
     .toSorted(
       (a, b) =>
@@ -280,6 +409,16 @@ export function taskPrompt(task: TaskSummary): string {
   ].join('\n')
 }
 
+const taskRunKey = (taskId: string) => `task-run:${taskId}`
+type Work = Readonly<{ key: string; body: string; followUp?: TaskFollowUp }>
+/** What the runner asks the lead for, and the key it asks under. */
+const taskWork = (task: TaskSummary): Work => ({ key: taskRunKey(task.id), body: taskPrompt(task) })
+const followUpWork = (task: TaskSummary, followUp: TaskFollowUp): Work => ({
+  key: `${TASK_FOLLOW_UP_MESSAGE_KEY}${followUp.id}`,
+  body: followUpPrompt(task, followUp),
+  followUp,
+})
+
 /** Why paused or unconfirmed background work holds a queued card, in words for the card. */
 export function taskRunHeldCopy(
   admission: Extract<BackgroundAdmission, { admitted: false }>
@@ -338,6 +477,11 @@ export function createTaskAgentRunner(options: {
    * Done.
    */
   review?: () => boolean
+  /**
+   * Whether a conversation is one the lead takes turns in: a project's own chat is not, though a
+   * task opened before it ran is linked to it. Undefined when it is not known.
+   */
+  takesLeadTurns?: (channelId: string) => boolean | undefined
   /** Re-reads the board after the runner moved a task. */
   refresh: () => void
   /**
@@ -386,10 +530,30 @@ export function createTaskAgentRunner(options: {
     setNotes(next)
     options.onNotes?.(next)
   }
-  const note = (taskId: string, value: TaskRunNote | undefined) => {
+  // Where the task sat on the board when its note was said.
+  const saidIn = new Map<string, TaskSummary['lifecycleState'] | undefined>()
+  const note = (
+    taskId: string,
+    value: TaskRunNote | undefined,
+    // A run's note is about a task In progress, which the board may not have re-read yet.
+    place = options.tasks()?.find((task) => task.id === taskId)?.lifecycleState
+  ) => {
     const next = new Map(said)
     if (value) next.set(taskId, value)
     else next.delete(taskId)
+    saidIn.set(taskId, place)
+    say(next)
+  }
+  /** Why a task waits is no longer true once a person moved it or gave it to another agent. */
+  const dropStaleNotes = (tasks: readonly TaskSummary[], leadId: string | undefined) => {
+    const stale = tasks.filter(
+      (task) =>
+        said.get(task.id)?.tone === 'blocked' &&
+        (saidIn.get(task.id) !== task.lifecycleState || (task.agentId && task.agentId !== leadId))
+    )
+    if (!stale.length) return
+    const next = new Map(said)
+    for (const { id } of stale) next.delete(id)
     say(next)
   }
   let busy = false
@@ -404,6 +568,14 @@ export function createTaskAgentRunner(options: {
     attempts.set(taskId, before + 1)
     retryAt.set(taskId, now() + Math.min(TASK_RETRY_MAX_MS, RETRY_MS * 2 ** before))
   }
+  // A machine that is not connected is known here, without asking Adea, and starts soon after it is
+  // back; every other failure costs requests each time.
+  const retryAfter = (taskId: string, error: unknown) => {
+    if (error instanceof MachineNotConnectedError) retryAt.set(taskId, now() + RETRY_MS)
+    else retryLater(taskId)
+  }
+  // Work whose last turn had run out when this window first looked at it.
+  const looked = new Set<string>()
   // Starts the person declined (or could not be asked about), by task and turn: never asked again.
   // The person starts those from the task's conversation; a new turn asks again.
   const declined = new Set<string>()
@@ -501,37 +673,357 @@ export function createTaskAgentRunner(options: {
 
   /**
    * Posts the lead's message for a task (or a follow-up) once, under `key`, and answers its turn.
-   * The turn names its model and payer as a chat turn does. A replay that Adea refuses because the
-   * message is already there with another model (a run from before this, or storage lost) reads
-   * the conversation's turn instead of asking again.
+   * The turn names its model and payer as a chat turn does. Adea refuses a key it already holds
+   * (sent from here with its answer lost, or from another machine): the turn is then the one in the
+   * conversation whose message says exactly this, past the `spent` ones and those of other tasks.
+   * Undefined when the key holds other words.
    */
-  async function leadMessage(workspaceId: string, channelId: string, key: string, body: string) {
-    let models = storedModels(workspaceId)[key]
+  async function leadMessage(
+    workspaceId: string,
+    channelId: string,
+    { key, body }: Work,
+    round: number,
+    spent: ReadonlySet<string>
+  ): Promise<Readonly<{ intentId: string; sentAt: number; found?: true }> | undefined> {
+    const sentKey = roundKey(key, round)
+    let models = storedModels(workspaceId)[sentKey]
     if (models === undefined) {
-      models = (await options.modelSelections?.(workspaceId, key).catch(() => undefined)) ?? null
-      saveModels(workspaceId, { ...storedModels(workspaceId), [key]: models })
+      models =
+        (await options.modelSelections?.(workspaceId, sentKey).catch(() => undefined)) ?? null
+      saveModels(workspaceId, { ...storedModels(workspaceId), [sentKey]: models })
     }
     const payer = options.payer?.(workspaceId)
     try {
-      const sent = await options.client.createMessage(workspaceId, channelId, {
+      const { message, leadTurn } = await options.client.createMessage(workspaceId, channelId, {
         bodyText: body,
-        idempotencyKey: key,
+        idempotencyKey: sentKey,
         leadTurn: true,
         mentions: [],
         ...(models ? { requestedModelSelections: models } : {}),
         ...(payer ? { requestedPayer: { fundingSource: payer } } : {}),
       })
-      return sent.leadTurn?.intentId ?? sent.message.id
+      if (message.bodyText !== undefined && message.bodyText !== body) return undefined
+      const sentAt = Date.parse(message.createdAt)
+      return {
+        intentId: leadTurn?.intentId ?? message.id,
+        sentAt: Number.isNaN(sentAt) ? now() : sentAt,
+      }
     } catch (error) {
-      if (!(error instanceof ApiClientError && error.status === 409)) throw error
-      const kept = (await options.client.getChannelLeadTurn(workspaceId, channelId)).leadTurn
-      if (!kept) throw error
-      return kept.intentId
+      if (!(error instanceof ApiClientError && error.code === 'conversation_conflict')) throw error
+      const { leadTurns } = await options.client.getChannelLeadTurns(workspaceId, channelId)
+      const others = turnsOfOthers(workspaceId, key)
+      const same = await turnsSaying(
+        workspaceId,
+        channelId,
+        body,
+        leadTurns.filter(({ intentId }) => !spent.has(intentId) && !others.has(intentId))
+      )
+      const turn = same.find((entry) => entry.dispatched) ?? same[0]
+      return turn && { intentId: turn.intentId, sentAt: turn.sentAt, found: true }
     }
   }
 
-  /** Follows a dispatched turn to its end, then moves the task to review. */
-  async function follow(workspaceId: string, run: Run, epoch: number) {
+  /** Those of a conversation's turns whose message says exactly `body`, in the same order. */
+  async function turnsSaying(
+    workspaceId: string,
+    channelId: string,
+    body: string,
+    leadTurns: readonly ApiLeadTurnStatus[]
+  ) {
+    if (!leadTurns.length) return []
+    const { messages } = await options.client.listMessages(workspaceId, channelId, {
+      tail: true,
+      limit: 100,
+    })
+    const sent = new Map(
+      messages
+        .filter((entry) => entry.bodyText === body)
+        .map((entry) => [entry.id, Date.parse(entry.createdAt)])
+    )
+    return leadTurns.flatMap(({ intentId, messageId, dispatchId }) => {
+      const sentAt = sent.get(messageId)
+      return sentAt === undefined ? [] : [{ intentId, sentAt, dispatched: Boolean(dispatchId) }]
+    })
+  }
+
+  /** A turn that waits on a start it can no longer get: its preparation ran out. */
+  const lapsed = (turn: ApiLeadTurnStatus) =>
+    !turn.dispatchId &&
+    turn.state === 'prepared' &&
+    Date.parse(turn.preparationExpiresAt ?? '') <= now()
+
+  /** The recorded turn as it stands; undefined once it can no longer be read. */
+  async function askedTurn(workspaceId: string, intentId: string) {
+    try {
+      return await readTurn(workspaceId, intentId)
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 404) return undefined
+      throw error
+    }
+  }
+
+  /**
+   * Whether the task was queued again after `turn` ended: claimed with it before. Only where this
+   * machine did not ask for the turn, and so may not know of a claim, does a later write tell.
+   */
+  async function queuedSince(
+    workspaceId: string,
+    taskId: string,
+    key: string,
+    { intentId, observedAt }: ApiLeadTurnStatus
+  ) {
+    const task = await latest(workspaceId, taskId)
+    if (task.lifecycleState !== 'queued') return false
+    const asked = storedAsked(workspaceId, key)
+    if (asked?.ran?.includes(intentId)) return true
+    if (asked && !asked.found) return false
+    return Date.parse(task.updatedAt) > Date.parse(observedAt ?? '')
+  }
+
+  /**
+   * The turn the person started with the same words ("Send again") since `after` was asked for. The
+   * messages are read only when the conversation has a newer started turn.
+   */
+  async function sentAgain(
+    workspaceId: string,
+    taskId: string,
+    channelId: string,
+    { key, body }: Work,
+    after: Readonly<{ intentId: string; sentAt?: number }>,
+    listed?: readonly ApiLeadTurnStatus[]
+  ) {
+    const leadTurns =
+      listed ?? (await options.client.getChannelLeadTurns(workspaceId, channelId)).leadTurns
+    const at = leadTurns.findIndex(({ intentId }) => intentId === after.intentId)
+    if (at < 0 && after.sentAt === undefined) return undefined
+    const others = turnsOfOthers(workspaceId, key)
+    const newer = leadTurns
+      .slice(0, at < 0 ? undefined : at)
+      .filter(({ dispatchId, intentId }) => dispatchId && !others.has(intentId))
+    const started = (await turnsSaying(workspaceId, channelId, body, newer)).find(
+      ({ sentAt }) => sentAt >= (after.sentAt ?? 0)
+    )
+    const turn = started && (await askedTurn(workspaceId, started.intentId))
+    if (!started || !turn) return undefined
+    if (TERMINAL.has(turn.state) && (await queuedSince(workspaceId, taskId, key, turn)))
+      return undefined
+    return { intentId: started.intentId, sentAt: started.sentAt, turn }
+  }
+
+  /**
+   * The turn for one piece of work, asked for once: a message under the work's key. A turn starts
+   * within minutes of its message or never, so work is asked for again, under the next key, when
+   * the person confirmed a turn that had run out (`spent`), when the task's words changed since or
+   * it was queued again after its turn ended, and otherwise only after a wait, since nobody may be there. A turn the person started with the
+   * same words ("Send again") is taken before any of that. Undefined while it waits, with why on
+   * the task's card.
+   */
+  async function openTurn(
+    workspaceId: string,
+    taskId: string,
+    channelId: string,
+    work: Work,
+    epoch: number,
+    spent?: string
+  ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | undefined> {
+    const { key } = work
+    const words = wordsKey(work.body)
+    const before = storedAsked(workspaceId, key)
+    let asked = before?.channelId === channelId ? before : undefined
+    let round = asked?.round ?? 0
+    let early = asked?.early
+    const ran = before?.ran
+    const over = new Set(spent ? [spent] : [])
+    const keep = (next: Asked) => {
+      asked = next
+      saveAsked(workspaceId, key, next)
+    }
+    for (let posts = 0; live(epoch);) {
+      if (asked?.turn) {
+        const { intentId, sentAt } = asked.turn
+        const refused = declined.has(`${taskId}\u0000${intentId}`)
+        // A declined turn is looked at for as long as nobody starts it: one read says it all.
+        const listed = refused
+          ? await options.client.getChannelLeadTurns(workspaceId, channelId).then(
+              ({ leadTurns }) => leadTurns,
+              () => undefined
+            )
+          : undefined
+        const turn = over.has(intentId)
+          ? undefined
+          : (listed?.find((entry) => entry.intentId === intentId) ??
+            (await askedTurn(workspaceId, intentId)))
+        const answered =
+          turn &&
+          TERMINAL.has(turn.state) &&
+          (asked.words !== words || (await queuedSince(workspaceId, taskId, key, turn)))
+        const waits =
+          turn && !turn.dispatchId && (turn.state === 'prepared' || turn.state === 'blocked')
+        // One that ran the task's earlier words, or before it was queued again, is no answer now.
+        if (turn && !waits && !answered) return { intentId, turn }
+        if (asked.words === words) {
+          const age = now() - sentAt
+          const late =
+            !turn || answered || lapsed(turn) || (turn.state === 'blocked' && age >= INTENT_MS)
+          if (turn && !late && !refused) return { intentId, turn }
+          if (posts === 0) {
+            const resent = sentAgain(workspaceId, taskId, channelId, work, asked.turn, listed)
+            // A declined start stays with the person whether or not that could be read.
+            const started = await (refused ? resent.catch(() => undefined) : resent)
+            if (started) {
+              keep({ ...asked, turn: { intentId: started.intentId, sentAt: started.sentAt } })
+              return { intentId: started.intentId, turn: started.turn }
+            }
+          }
+          // Nothing new is asked after a refusal until the person starts it.
+          if (turn && refused && !answered) return { intentId, turn }
+          if (answered) early = undefined
+          else if (turn) {
+            const reopened = lapsed(turn) && !early && !looked.has(key)
+            looked.add(key)
+            const wait = Math.min(
+              INTENT_MS * 2 ** (asked.round - 1),
+              lapsed(turn) ? LAPSED_WAIT_MS : UNPREPARED_WAIT_MS
+            )
+            const due = age >= wait || (await modelSince(workspaceId, key, asked.round, age))
+            // One message a pass, whatever the clocks say.
+            if (posts > 0 || !(due || reopened)) {
+              note(taskId, {
+                tone: 'blocked',
+                text: 'Octy is waiting to start. Open its conversation.',
+              })
+              retryLater(taskId)
+              return undefined
+            }
+            if (!due) early = true
+          }
+        }
+        over.add(intentId)
+      }
+      if (posts === MAX_POSTS) throw new Error('Lead message keys taken')
+      posts += 1
+      round += 1
+      const sent = await leadMessage(workspaceId, channelId, work, round, over)
+      // Kept even when the key held other words, so the next pass goes on from here.
+      keep({
+        round,
+        channelId,
+        words,
+        ...(sent ? { turn: { intentId: sent.intentId, sentAt: sent.sentAt } } : {}),
+        ...(sent?.found ? { found: true as const } : {}),
+        ...(early ? { early } : {}),
+        ...(ran ? { ran } : {}),
+      })
+    }
+    return undefined
+  }
+
+  /** Whether the workspace has a lead model now and had none when the work was last asked for. */
+  const modelSince = async (workspaceId: string, key: string, round: number, age: number) =>
+    age >= INTENT_MS &&
+    storedModels(workspaceId)[roundKey(key, round)] === null &&
+    Boolean(
+      await options.modelSelections?.(workspaceId, roundKey(key, round + 1)).catch(() => undefined)
+    )
+
+  /**
+   * The turn for one piece of work once the runner may start it: opened, prepared, funded and
+   * confirmed. The dialog may stay open past the preparation; the work is then asked for again, and
+   * so is the person. Undefined while it waits, with why on the task's card.
+   */
+  async function readyTurn(
+    workspaceId: string,
+    task: TaskSummary,
+    channelId: string,
+    work: Work,
+    epoch: number,
+    known?: Readonly<{ intentId: string; turn: ApiLeadTurnStatus }>
+  ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | undefined> {
+    if (known && declined.has(`${task.id}\u0000${known.intentId}`)) {
+      const { intentId } = known
+      const again = await sentAgain(workspaceId, task.id, channelId, work, { intentId }).catch(
+        () => undefined
+      )
+      return again ?? declinedHold(task.id, intentId)
+    }
+    let spent = known && lapsed(known.turn) ? known.intentId : undefined
+    let opened = spent ? undefined : known
+    while (live(epoch)) {
+      opened ??= await openTurn(workspaceId, task.id, channelId, work, epoch, spent)
+      if (!opened || !live(epoch)) return undefined
+      const { intentId, turn } = opened
+      const ready = await admitted(workspaceId, task, channelId, intentId, turn, work, epoch)
+      if (!ready) return undefined
+      if (!lapsed(ready.turn)) return ready
+      spent = intentId
+      opened = undefined
+    }
+    return undefined
+  }
+
+  /**
+   * Follows a run to its end, then moves the task to review, after `begin` (its first dispatch). A
+   * failure keeps the run, with why on its card, to be taken up again by the next pass.
+   */
+  async function follow(
+    workspaceId: string,
+    run: Run,
+    epoch: number,
+    begin?: () => Promise<unknown>
+  ) {
+    noteRan(workspaceId, run)
+    try {
+      await begin?.()
+      await followTurn(workspaceId, run, epoch)
+    } catch (error) {
+      if (!live(epoch)) return
+      note(run.taskId, { tone: 'blocked', text: taskRunBlockedCopy(error) }, 'in_progress')
+      retryAfter(run.taskId, error)
+    }
+  }
+
+  /** The first dispatch of a claimed turn; one already started or ended has none. */
+  const begin = async (
+    workspaceId: string,
+    turn: ApiLeadTurnStatus,
+    intentId: string,
+    epoch: number
+  ) => {
+    if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
+      await startTurn(workspaceId, intentId)
+  }
+
+  /** Moves a finished run's task on; another window or a person's edit may have written first. */
+  async function settleRun(workspaceId: string, run: Run, epoch: number): Promise<'done' | 'wait'> {
+    for (let attempt = 0; ; attempt += 1) {
+      const task = await latest(workspaceId, run.taskId)
+      if (!live(epoch)) return 'wait'
+      if (task.lifecycleState !== 'in_progress') return 'done'
+      const lead = options.lead()
+      // Missing lead data can be temporary during a refresh. Keep the marker until
+      // we can confirm ownership or the task has left In progress.
+      if (!lead) return 'wait'
+      if (!leadHolds(run, task, lead.id)) return 'done'
+      try {
+        // The finished run goes straight to its next state in the cache, so the row reads Working,
+        // then Ready for review, with no stale state flashing between them.
+        const moved =
+          (options.review?.() ?? true)
+            ? await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
+            : await options.client.completeTask(
+                workspaceId,
+                task.id,
+                command('complete', task.version)
+              )
+        if (moved?.task) settle(workspaceId, moved.task)
+        return 'done'
+      } catch (error) {
+        if (attempt >= 2 || !(error instanceof ApiClientError && error.status === 409)) throw error
+      }
+    }
+  }
+
+  async function followTurn(workspaceId: string, run: Run, epoch: number) {
     let turn: ApiLeadTurnStatus | undefined
     let reads = 0
     while (live(epoch)) {
@@ -553,7 +1045,41 @@ export function createTaskAgentRunner(options: {
           note(run.taskId, undefined)
           return
         }
+        if (!live(epoch)) return
+        if (lapsed(turn)) {
+          const followUp = owned.followUps?.find((entry) => entry.id === run.followUpId)
+          const lead = options.lead()
+          if (!lead) return
+          // A new turn is a new start: paused background work holds it, before and after the gate.
+          const allowed = async () => {
+            const read = await (followUp
+              ? followUpAdmission(workspaceId, lead, followUp)
+              : admission(workspaceId, lead))
+            if (!read.admitted && live(epoch)) holdCard(run.taskId, read)
+            return read.admitted && live(epoch)
+          }
+          if (!(await allowed())) return
+          const again = await readyTurn(
+            workspaceId,
+            owned,
+            run.channelId,
+            followUp ? followUpWork(owned, followUp) : taskWork(owned),
+            epoch,
+            { intentId: run.intentId, turn }
+          )
+          // Waiting on the person or a model: the run is kept, and tried again after its wait.
+          if (!again) return
+          // Held now, the run stays on its lapsed turn, so the resume passes the gate again.
+          if (!again.turn.dispatchId && !TERMINAL.has(again.turn.state) && !(await allowed()))
+            return
+          run = { ...run, intentId: again.intentId }
+          recordRun(workspaceId, run)
+          noteRan(workspaceId, run)
+          continue
+        }
         turn = await startTurn(workspaceId, run.intentId)
+        // A refused start is answered, not thrown, and leaves the turn as it was.
+        if (!turn.dispatchId && turn.state === 'prepared') throw new Error('Lead turn not started')
         continue
       }
       note(run.taskId, {
@@ -564,37 +1090,15 @@ export function createTaskAgentRunner(options: {
       await sleep(reads > LONG_RUN_AFTER ? LONG_RUN_POLL_MS : POLL_MS)
     }
     if (!live(epoch) || !turn) return
-    const task = await latest(workspaceId, run.taskId)
-    if (!live(epoch)) return
-    const lead = options.lead()
-    // Missing lead data can be temporary during a refresh. Keep the marker until
-    // we can confirm ownership or the task has left In progress.
-    if (turn.state === 'completed' && task.lifecycleState === 'in_progress' && !lead) return
-    if (
-      turn.state === 'completed' &&
-      task.lifecycleState === 'in_progress' &&
-      leadHolds(run, task, lead?.id)
-    ) {
-      // The finished run goes straight to its next state in the cache, so the row reads Working,
-      // then Ready for review, with no stale state flashing between them.
-      const moved =
-        (options.review?.() ?? true)
-          ? await options.client.reviewTask(workspaceId, task.id, command('review', task.version))
-          : await options.client.completeTask(
-              workspaceId,
-              task.id,
-              command('complete', task.version)
-            )
-      if (moved?.task) settle(workspaceId, moved.task)
+    if (turn.state === 'completed') {
+      if ((await settleRun(workspaceId, run, epoch)) === 'wait') return
       if (!live(epoch)) return
       note(run.taskId, undefined)
-    } else if (turn.state !== 'completed') note(run.taskId, STOPPED_NOTE)
-    else note(run.taskId, undefined)
+    } else note(run.taskId, STOPPED_NOTE, 'in_progress')
     // A failed review write must leave this run available after reload or retry.
     forget(workspaceId, run.taskId)
     // One that stopped stays on record while its task is In progress, so a reload says so too.
-    if (turn.state !== 'completed')
-      saveRuns(workspaceId, [...storedRuns(workspaceId), { ...run, stopped: true }])
+    if (turn.state !== 'completed') recordRun(workspaceId, { ...run, stopped: true })
     options.refresh()
   }
 
@@ -615,15 +1119,9 @@ export function createTaskAgentRunner(options: {
     note(task.id, { tone: 'progress', text: 'Octy is checking back.' })
     const channelId = await conversationOf(workspaceId, task, lead, epoch)
     if (!channelId || !live(epoch)) return
-    const intentId = await leadMessage(
-      workspaceId,
-      channelId,
-      `task-follow-up:${followUp.id}`,
-      followUpPrompt(task, followUp)
-    )
-    const read = await readTurn(workspaceId, intentId)
-    const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
-    if (!turn || !live(epoch)) return
+    const ready = await readyTurn(workspaceId, task, channelId, followUpWork(task, followUp), epoch)
+    if (!ready || !live(epoch)) return
+    const { intentId, turn } = ready
     const current = await latest(workspaceId, task.id)
     const still = current.followUps?.find((entry) => entry.id === followUp.id)
     if (current.lifecycleState !== 'in_review' || still?.state !== 'scheduled') {
@@ -636,10 +1134,7 @@ export function createTaskAgentRunner(options: {
     if (!claim.admitted) return holdFollowUp(task.id, followUp.id, claim)
     if (!live(epoch)) return
     const run: Run = { taskId: task.id, channelId, intentId, followUpId: followUp.id }
-    saveRuns(workspaceId, [
-      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
-      run,
-    ])
+    const undo = recordRun(workspaceId, run)
     try {
       const fired = await options.client.setTaskFollowUp(
         workspaceId,
@@ -651,34 +1146,32 @@ export function createTaskAgentRunner(options: {
     } catch (error) {
       // Another machine fired it, or the task moved meanwhile: not this runner's to do.
       if (error instanceof ApiClientError && error.status === 409) {
-        forget(workspaceId, task.id)
+        undo()
         note(task.id, undefined)
         options.refresh()
         return
       }
       throw error
     }
-    if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
-      await startTurn(workspaceId, intentId)
     attempts.delete(task.id)
     options.refresh()
-    await follow(workspaceId, run, epoch)
+    await follow(workspaceId, run, epoch, () => begin(workspaceId, turn, intentId, epoch))
   }
 
   /**
-   * Finishes a follow-up another machine fired and left: the turn its receipt names, never a new
-   * message or turn. One that never started passes the payer gate here and is started; one that
-   * ended is taken to review; one that is running is its machine's to follow. Answers whether there
-   * was anything to do.
+   * Finishes a follow-up another machine fired and left: the turn its receipt names, or the one
+   * that takes its place once it can no longer start. One that never started passes the payer gate
+   * here and is started; one that ended is taken to review; one that is running is its machine's to
+   * follow. Answers whether there was anything to do.
    */
   async function finish(
     workspaceId: string,
     task: TaskSummary,
     followUp: TaskFollowUp,
-    intentId: string,
+    fired: string,
     epoch: number
   ): Promise<boolean> {
-    const read = await readTurn(workspaceId, intentId)
+    const read = await readTurn(workspaceId, fired)
     const channelId = task.conversation.channelId
     if (!live(epoch)) return true
     if (!channelId || (read.dispatchId && !TERMINAL.has(read.state))) {
@@ -690,8 +1183,16 @@ export function createTaskAgentRunner(options: {
       note(task.id, STOPPED_NOTE)
       return false
     }
-    const turn = await admitted(workspaceId, task, intentId, read, epoch, followUp)
-    if (!turn || !live(epoch)) return true
+    const ready = await readyTurn(
+      workspaceId,
+      task,
+      channelId,
+      followUpWork(task, followUp),
+      epoch,
+      { intentId: fired, turn: read }
+    )
+    if (!ready || !live(epoch)) return true
+    const { intentId, turn } = ready
     // The person may have moved the task, or the first machine come back, while the gate was open.
     const current = await latest(workspaceId, task.id)
     if (current.version !== task.version) {
@@ -700,20 +1201,8 @@ export function createTaskAgentRunner(options: {
       return true
     }
     const run: Run = { taskId: task.id, channelId, intentId, followUpId: followUp.id }
-    saveRuns(workspaceId, [
-      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
-      run,
-    ])
-    if (!turn.dispatchId && !TERMINAL.has(turn.state)) await startTurn(workspaceId, intentId)
-    try {
-      await follow(workspaceId, run, epoch)
-    } catch (error) {
-      // The first machine moved the task on meanwhile: finished either way.
-      if (!(error instanceof ApiClientError && error.status === 409)) throw error
-      forget(workspaceId, task.id)
-      note(task.id, undefined)
-      options.refresh()
-    }
+    recordRun(workspaceId, run)
+    await follow(workspaceId, run, epoch, () => begin(workspaceId, turn, intentId, epoch))
     return true
   }
 
@@ -756,6 +1245,14 @@ export function createTaskAgentRunner(options: {
     return funding
   }
 
+  /** Leaves a start to the person: declined once, it is not asked about again. */
+  const declinedHold = (taskId: string, intentId: string) => {
+    declined.add(`${taskId}\u0000${intentId}`)
+    note(taskId, { tone: 'blocked', text: TASK_RUN_PAYER_COPY })
+    retryLater(taskId)
+    return undefined
+  }
+
   /**
    * The payer gate, as a chat turn passes it: the person confirms the model and payer before the
    * turn starts. A start the person declined is not asked about again; it waits for them in the
@@ -766,19 +1263,17 @@ export function createTaskAgentRunner(options: {
     epoch: number
   ): Promise<'confirmed' | 'held'> {
     const { task, intentId } = request
-    const key = `${task.id}\u0000${intentId}`
     const hold = () => {
-      declined.add(key)
-      note(task.id, { tone: 'blocked', text: TASK_RUN_PAYER_COPY })
-      retryLater(task.id)
+      declinedHold(task.id, intentId)
       return 'held' as const
     }
     const ask = options.confirmPayer
-    if (declined.has(key) || !ask) return hold()
+    if (!ask) return hold()
     note(task.id, { tone: 'blocked', text: TASK_RUN_PAYER_COPY })
     const confirmed = await ask(request).catch(() => false)
-    if (!confirmed) return hold()
+    // The shell closes the dialog as the workspace changes: that is not the person's answer.
     if (!live(epoch)) return 'held'
+    if (!confirmed) return hold()
     return 'confirmed'
   }
 
@@ -789,12 +1284,16 @@ export function createTaskAgentRunner(options: {
   async function admitted(
     workspaceId: string,
     task: TaskSummary,
+    channelId: string,
     intentId: string,
     turn: ApiLeadTurnStatus,
-    epoch: number,
-    followUp?: TaskFollowUp
-  ): Promise<ApiLeadTurnStatus | undefined> {
-    if (turn.dispatchId || TERMINAL.has(turn.state)) return turn
+    work: Work,
+    epoch: number
+  ): Promise<Readonly<{ intentId: string; turn: ApiLeadTurnStatus }> | undefined> {
+    const { followUp } = work
+    if (turn.dispatchId || TERMINAL.has(turn.state)) return { intentId, turn }
+    // Declined already: it waits as it is, without asking the machine or Adea again.
+    if (declined.has(`${task.id}\u0000${intentId}`)) return declinedHold(task.id, intentId)
     const funding = await funded(workspaceId, task, turn)
     if (!funding || !live(epoch)) return undefined
     const answer = await payerConfirmed(
@@ -808,31 +1307,46 @@ export function createTaskAgentRunner(options: {
     // The person may have started it from the conversation while the dialog was open: read the
     // turn again, so a started turn is followed rather than started twice. A preparation that
     // lapsed meanwhile is refused at dispatch, and the task is tried again later.
-    return await readTurn(workspaceId, intentId)
+    const confirmed = await readTurn(workspaceId, intentId)
+    if (confirmed.dispatchId || TERMINAL.has(confirmed.state)) return { intentId, turn: confirmed }
+    // Or sent it again there, which is the one run they asked for.
+    const asked = storedAsked(workspaceId, work.key)
+    const sentAt = asked?.turn?.intentId === intentId ? asked.turn.sentAt : undefined
+    const again = await sentAgain(workspaceId, task.id, channelId, work, { intentId, sentAt })
+    if (!again) return { intentId, turn: confirmed }
+    if (asked)
+      saveAsked(workspaceId, work.key, {
+        ...asked,
+        turn: { intentId: again.intentId, sentAt: again.sentAt },
+      })
+    return { intentId: again.intentId, turn: again.turn }
   }
 
-  /** The task's conversation, made (once) when it has none yet. */
+  const ownConversation = ({ conversation: { channelId } }: TaskSummary) =>
+    channelId && options.takesLeadTurns?.(channelId) !== false ? channelId : undefined
+
+  /** The task's own conversation with the lead, made (once) when it has none yet. */
   async function conversationOf(
     workspaceId: string,
     task: TaskSummary,
     lead: AgentSummary,
     epoch: number
   ): Promise<string | undefined> {
-    let channelId = task.conversation.channelId
+    let channelId = ownConversation(task)
     let current = task
     if (!channelId) {
       // A retry may hold the row from before the last attempt wrote its conversation (the board
       // has not re-read since), so read the task again before writing to it: writing with the
       // old version is refused and the task would never get past this step.
       current = await latest(workspaceId, task.id)
-      channelId = current.conversation.channelId
+      channelId = ownConversation(current)
     }
     if (!live(epoch)) return undefined
     if (!channelId) {
       channelId = (
         await options.client.createDirectAgentTopic(workspaceId, {
           agentId: lead.id,
-          idempotencyKey: `task-run:${task.id}`,
+          idempotencyKey: taskRunKey(task.id),
           // Outside any project: the machine's own Home keeps topics there, and so does Adea.
           // A task's title may be longer than a conversation's, which would refuse it every time.
           title: shortTitle(task.title),
@@ -859,21 +1373,30 @@ export function createTaskAgentRunner(options: {
     const channelId = await conversationOf(workspaceId, task, lead, epoch)
     if (!channelId) return
     let current = task
-    if (!live(epoch)) return
-    const intentId = await leadMessage(
-      workspaceId,
-      channelId,
-      `task-run:${task.id}`,
-      taskPrompt(current)
+    let ready: Awaited<ReturnType<typeof readyTurn>>
+    let asked: string
+    do {
+      const work = taskWork(current)
+      asked = work.body
+      ready = await readyTurn(workspaceId, current, channelId, work, epoch)
+      if (!ready || !live(epoch)) return
+      // Claim the task before Octy starts: it must still be queued and the lead's or nobody's, and
+      // each write names the version it read, so a task cancelled, reassigned or edited meanwhile is
+      // never run. A refused claim leaves the turn undispatched; new words are asked for anew.
+      current = await latest(workspaceId, task.id)
+      if (!live(epoch)) return
+    } while (
+      !ready.turn.dispatchId &&
+      current.lifecycleState === 'queued' &&
+      taskPrompt(current) !== asked
     )
-    const read = await readTurn(workspaceId, intentId)
-    const turn = await admitted(workspaceId, current, intentId, read, epoch)
-    if (!turn || !live(epoch)) return
-    // Claim the task before Octy starts: it must still be queued and the lead's or nobody's, and
-    // each write names the version it read, so a task cancelled, reassigned or edited meanwhile is
-    // never run. A refused claim leaves the turn undispatched.
-    current = await latest(workspaceId, task.id)
+    const { intentId, turn } = ready
     if (current.lifecycleState !== 'queued' || (current.agentId && current.agentId !== lead.id)) {
+      options.refresh()
+      // Started already: by this runner, whose answer was lost, or by one in another window.
+      const started = storedRuns(workspaceId).find((stored) => stored.taskId === task.id)
+      if (current.lifecycleState === 'in_progress' && started)
+        return follow(workspaceId, started, epoch)
       forget(workspaceId, task.id)
       note(task.id, undefined)
       return
@@ -907,19 +1430,77 @@ export function createTaskAgentRunner(options: {
       intentId,
       start: command('start', current.version),
     }
-    saveRuns(workspaceId, [
-      ...storedRuns(workspaceId).filter((stored) => stored.taskId !== task.id),
-      claimed,
-    ])
-    current = settle(
-      workspaceId,
-      (await options.client.startTask(workspaceId, current.id, claimed.start!)).task
-    )
-    if (!turn.dispatchId && !TERMINAL.has(turn.state) && live(epoch))
-      await startTurn(workspaceId, intentId)
+    const undo = recordRun(workspaceId, claimed)
+    try {
+      current = settle(
+        workspaceId,
+        (await options.client.startTask(workspaceId, current.id, claimed.start!)).task
+      )
+    } catch (error) {
+      if (!(error instanceof ApiClientError && error.status === 409)) throw error
+      // Written meanwhile, by a person or another window: read again before anything else.
+      undo()
+      note(task.id, undefined)
+      options.refresh()
+      return
+    }
     attempts.delete(task.id)
     options.refresh()
-    await follow(workspaceId, claimed, epoch)
+    await follow(workspaceId, claimed, epoch, () => begin(workspaceId, turn, intentId, epoch))
+  }
+
+  // Dependencies the board does not list, as last read; without a title they could not be.
+  const unlisted = new Map<string, Readonly<{ done: boolean; title?: string; until: number }>>()
+  // Tasks whose card says what they wait on.
+  const waitingOn = new Set<string>()
+
+  /**
+   * The board lists neither archived tasks nor, past its page, the oldest ones. An archived
+   * dependency holds nothing back; any other one missing from the board is read on its own, and
+   * while it is open, or the person cannot see it, the task waits and its card says on what.
+   */
+  async function settledDependencies(
+    workspaceId: string,
+    tasks: readonly TaskSummary[],
+    leadId: string,
+    skip: ReadonlySet<string>
+  ): Promise<ReadonlySet<string>> {
+    const listed = new Set(tasks.map((task) => task.id))
+    const settled = new Set<string>()
+    const waits = new Set<string>()
+    for (const task of tasks.filter((entry) => takeable(entry, leadId, skip))) {
+      for (const id of task.archivedDependencyIds ?? []) settled.add(id)
+      for (const id of task.dependencyIds) {
+        if (listed.has(id) || settled.has(id)) continue
+        let read = unlisted.get(id)
+        if (!read || read.until <= now()) {
+          const until = now() + TASK_RETRY_MAX_MS
+          try {
+            const { lifecycleState, title } = await latest(workspaceId, id)
+            const done = lifecycleState === 'completed' || lifecycleState === 'archived'
+            read = { done, title, until }
+          } catch (error) {
+            // Not read at all: it waits, and is read again at the next look.
+            if (!(error instanceof ApiClientError && error.status === 404)) continue
+            read = { done: false, until }
+          }
+          unlisted.set(id, read)
+        }
+        if (read.done) {
+          settled.add(id)
+          continue
+        }
+        waits.add(task.id)
+        const text = read.title
+          ? `Waiting on “${read.title}”.`
+          : 'Waiting on a task you can’t see. Check its dependencies.'
+        if (said.get(task.id)?.text !== text) note(task.id, { tone: 'blocked', text })
+      }
+    }
+    for (const id of waitingOn) if (!waits.has(id) && !skip.has(id)) note(id, undefined)
+    waitingOn.clear()
+    for (const id of waits) waitingOn.add(id)
+    return settled
   }
 
   async function step(epoch: number) {
@@ -939,26 +1520,20 @@ export function createTaskAgentRunner(options: {
         const state = byId.get(run.taskId)?.lifecycleState
         return !state || state === 'queued' || state === 'in_progress'
       })
-      if (open.length !== runs.length) saveRuns(workspaceId, open)
-      for (const run of open)
-        if (
-          run.stopped &&
-          byId.get(run.taskId)?.lifecycleState === 'in_progress' &&
-          !said.has(run.taskId)
-        )
-          note(run.taskId, STOPPED_NOTE)
-      const waiting = new Set([...retryAt].filter(([, at]) => at > now()).map(([taskId]) => taskId))
-      const resumed = open.find(
-        (run) =>
-          !run.stopped &&
-          !waiting.has(run.taskId) &&
-          byId.get(run.taskId)?.lifecycleState === 'in_progress'
-      )
-      if (resumed) {
-        target = byId.get(resumed.taskId)
-        await follow(workspaceId, resumed, epoch)
-        return
+      if (open.length !== runs.length) {
+        for (const run of runs) if (!open.includes(run)) noteRan(workspaceId, run)
+        saveRuns(workspaceId, open)
       }
+      const waits = (taskId: string) => (retryAt.get(taskId) ?? 0) > now()
+      for (const run of open) {
+        if (byId.get(run.taskId)?.lifecycleState !== 'in_progress') continue
+        if (run.stopped && !said.has(run.taskId)) note(run.taskId, STOPPED_NOTE)
+        if (run.stopped || waits(run.taskId)) continue
+        await follow(workspaceId, run, epoch)
+        // One that failed, or is the person's to confirm, waits and holds nothing else back.
+        if (!waits(run.taskId) || !live(epoch)) return
+      }
+      const waiting = new Set([...retryAt.keys()].filter(waits))
       const left = unfinishedFollowUp(tasks, lead.id, now(), waiting, stoppedFollowUps)
       if (left) {
         target = left.task
@@ -972,18 +1547,18 @@ export function createTaskAgentRunner(options: {
         await check(workspaceId, due.task, due.followUp, lead, epoch)
         return
       }
-      target = nextRunnableTask(tasks, lead.id, waiting)
+      const settled = await settledDependencies(workspaceId, tasks, lead.id, waiting)
+      if (!live(epoch)) return
+      target = nextRunnableTask(tasks, lead.id, waiting, settled)
       if (target) await take(workspaceId, target, lead, epoch)
     } catch (error) {
-      if (target) {
+      if (target && live(epoch)) {
         note(target.id, { tone: 'blocked', text: taskRunBlockedCopy(error) })
-        // A machine that is not connected is known here, without asking Adea, and starts soon after
-        // it is back; every other failure costs requests each time.
-        if (error instanceof MachineNotConnectedError) retryAt.set(target.id, now() + RETRY_MS)
-        else retryLater(target.id)
+        retryAfter(target.id, error)
       }
     } finally {
-      busy = false
+      // A pass left over from another workspace does not free the one running now.
+      if (epoch === generation) busy = false
     }
   }
 
@@ -1010,7 +1585,7 @@ export function createTaskAgentRunner(options: {
   let runningFor: string | undefined
   createEffect(
     () => [options.enabled(), options.workspaceId(), options.tasks(), options.lead()] as const,
-    ([enabled, workspaceId]) => {
+    ([enabled, workspaceId, tasks, lead]) => {
       // Another workspace, or the runner switched off: whatever was in flight stops at its next step.
       if (!enabled || workspaceId !== runningFor) {
         generation += 1
@@ -1019,6 +1594,7 @@ export function createTaskAgentRunner(options: {
         runningFor = enabled ? workspaceId : undefined
       }
       if (!enabled || !workspaceId) return
+      if (tasks && lead) dropStaleNotes(tasks, lead.id)
       void step(generation)
       wakeForNext()
     }

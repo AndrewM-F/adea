@@ -35,6 +35,8 @@ const MAX_WS_EVENT_SUBSCRIPTIONS = 8
  * the page opens it again, instead of the shell's memory growing with every event it is sent.
  */
 const MUX_QUEUE_MAX_BYTES = 8 * 1024 * 1024
+/** How long events wait for a page whose credential expired (it slept) to renew and reconnect. */
+const EVENT_HOLD_MS = 60_000
 
 type StreamSession = {
   grant: import('../../../../../../packages/types/src/dev-runtime').DevStreamGrant
@@ -146,6 +148,10 @@ export function createChannelGateway(input: {
     kind: 'sse' | 'mux' | 'ws' | 'mux-ws'
     events: Set<string>
     socket?: ChannelSocket
+    /** The credential the event socket was opened with. */
+    identity?: ChannelIdentity
+    /** Events kept for the page's next socket, once this one's credential expired. */
+    held?: { frames: string[]; bytes: number; timer: ReturnType<typeof setTimeout> }
     deliver: (frame: Uint8Array | string) => boolean
     /** Bytes an SSE stream holds that its reader has not taken yet. */
     queued?: () => number
@@ -269,20 +275,53 @@ export function createChannelGateway(input: {
     })
   }
 
+  function dropEventSubscriber(channelId: string, subscriber: EventSubscriber): void {
+    clearTimeout(subscriber.held?.timer)
+    subscriber.held = undefined
+    for (const event of subscriber.events) unsubscribe(event, subscriber)
+    if (multiplexedStreams.get(channelId) === subscriber) multiplexedStreams.delete(channelId)
+  }
+
   function releaseEventSocket(socket: ChannelSocket): void {
     const identity = socket.data.eventSocket?.identity
     if (!identity) return
     const subscriber = multiplexedStreams.get(identity.channelId)
     if (subscriber?.socket !== socket) return
-    for (const event of subscriber.events) unsubscribe(event, subscriber)
-    multiplexedStreams.delete(identity.channelId)
+    dropEventSubscriber(identity.channelId, subscriber)
+  }
+
+  /**
+   * Keeps an event whose socket's credential has expired, and ends that socket. The page renews and
+   * opens another, which takes the held events first (openEventSocket), so a terminal misses no
+   * output when the laptop slept through the expiry. Past the time or byte bound they are dropped
+   * and the page's streams recover as after any lost connection.
+   */
+  function holdEvent(subscriber: EventSubscriber, identity: ChannelIdentity, frame: string) {
+    if (!subscriber.held) {
+      const timer = setTimeout(
+        () => dropEventSubscriber(identity.channelId, subscriber),
+        EVENT_HOLD_MS
+      )
+      timer.unref?.()
+      subscriber.held = { frames: [], bytes: 0, timer }
+      const { socket } = subscriber
+      subscriber.socket = undefined
+      socket?.close(1008)
+    }
+    const bytes = subscriber.held.bytes + Buffer.byteLength(frame)
+    if (bytes > MUX_QUEUE_MAX_BYTES || !authority.isOpen(identity.channelId)) {
+      dropEventSubscriber(identity.channelId, subscriber)
+      return false
+    }
+    subscriber.held.frames.push(frame)
+    subscriber.held.bytes = bytes
+    return true
   }
 
   function openEventSocket(
     socket: ChannelSocket,
     { identity, event }: NonNullable<SocketData['eventSocket']>
   ): void {
-    const queued = () => socket.getBufferedAmount()
     const close = (code = 1000) => {
       releaseEventSocket(socket)
       socket.close(code)
@@ -291,22 +330,36 @@ export function createChannelGateway(input: {
       close(1008)
       return
     }
-    multiplexedStreams.get(identity.channelId)?.close()
+    // The same page under a renewed credential goes on where its last socket stopped: every event
+    // goes to one socket or the other, never both and never neither.
+    const last = multiplexedStreams.get(identity.channelId)
+    const renewed =
+      last?.identity !== undefined &&
+      last.identity.clientCredentialId !== identity.clientCredentialId &&
+      authority.isCurrentCredential(identity)
+    const events = renewed ? [...last.events] : []
+    const held = renewed ? (last.held?.frames ?? []) : []
+    if (last?.held) dropEventSubscriber(identity.channelId, last)
+    else last?.close()
     const subscriber: EventSubscriber = {
       kind: 'mux-ws',
       socket,
+      identity,
       events: new Set(),
-      queued,
+      queued: () => subscriber.held?.bytes ?? socket.getBufferedAmount(),
       close,
       deliver: (frame) => {
+        if (typeof frame !== 'string') {
+          close(1013)
+          return false
+        }
+        if (subscriber.held) return holdEvent(subscriber, identity, frame)
         if (!authority.canDeliverEvents(identity)) {
+          if (authority.isOpen(identity.channelId)) return holdEvent(subscriber, identity, frame)
           close(1008)
           return false
         }
-        if (
-          typeof frame !== 'string' ||
-          queued() + Buffer.byteLength(frame) > MUX_QUEUE_MAX_BYTES
-        ) {
+        if (socket.getBufferedAmount() + Buffer.byteLength(frame) > MUX_QUEUE_MAX_BYTES) {
           close(1013)
           return false
         }
@@ -314,7 +367,8 @@ export function createChannelGateway(input: {
       },
     }
     multiplexedStreams.set(identity.channelId, subscriber)
-    subscribe(event, subscriber)
+    for (const name of new Set([...events, event])) subscribe(name, subscriber)
+    for (const frame of held) if (!subscriber.deliver(frame)) return
   }
 
   /** Delivers each authenticated event with one serialization per transport. */
@@ -575,6 +629,13 @@ export function createChannelGateway(input: {
         const body = await readBody(request, HANDSHAKE_MAX_BYTES)
         const reply = authority.handshake(parseJson(body), { trusted: true })
         return Response.json(reply)
+      }
+      if (path === '/__adea/renew' && request.method === 'POST') {
+        if (!trusted(request)) return untrusted()
+        const body = await readBody(request, EVENT_TOKEN_MAX_BYTES)
+        return Response.json({
+          bootstrap: authority.renewChannel({ headers: Object.fromEntries(request.headers), body }),
+        })
       }
       if (path === '/__adea/invoke' && request.method === 'POST') {
         if (!trusted(request)) return untrusted()

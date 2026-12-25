@@ -388,6 +388,34 @@ describe('portable workspace export contract', () => {
     expect(result.ok).toBe(true)
   })
 
+  test("carries a task's follow-ups without the turn that ran one, and does without them", () => {
+    const document = fixture()
+    const [task] = document.content.tasks
+    const followUp = {
+      author: 'person',
+      createdAt: at,
+      dueAt: at,
+      firedAt: at,
+      id: taskId,
+      state: 'fired',
+      title: 'Look at the first backup',
+    }
+    const holding = (followUps: unknown) => ({
+      ...document,
+      content: { ...document.content, tasks: [{ ...task, followUps }] },
+    })
+    expect(validatePortableWorkspaceExport(document).ok).toBe(true)
+    expect(validatePortableWorkspaceExport(holding([followUp])).ok).toBe(true)
+    for (const defective of [
+      [{ ...followUp, intentId: 'turn-1' }],
+      [{ ...followUp, title: undefined }],
+      [{ ...followUp, title: 'x'.repeat(201) }],
+      Array.from({ length: 21 }, () => followUp),
+      null,
+    ])
+      expect(validatePortableWorkspaceExport(holding(defective)).ok).toBe(false)
+  })
+
   test('keeps conversation order explicit: messages are listed by channel and numbered from 1 within it', () => {
     const base = fixture()
     const [root, reply, ...rest] = base.content.messages

@@ -664,8 +664,26 @@ which did not receive the next bootstrap. The renderer learns its window id from
 A renderer receives events over one WebSocket so its subscription does not hold a WebKit HTTP
 connection needed by document loads or commands. The shell requires the trusted origin and a
 single-use event token bound to the channel. Subscription changes still require signed requests.
-The socket accepts no commands, stops delivering when its channel expires or is revoked, and
-closes if its send buffer exceeds the event queue limit.
+The socket accepts no commands, stops delivering when its credential expires or its channel is
+revoked, and closes if its send buffer exceeds the event queue limit.
+
+### Windows open for longer than a channel credential
+
+A channel credential lasts 12 hours and is never extended, and it cannot renew itself. The reply to
+a page load's own handshake also carries that load's window key, which the bridge keeps in its
+closure as a non-extractable key. The key signs only `POST /__adea/renew`, which requires the trusted
+origin, a fresh nonce and the current time, and returns a single-use bootstrap that lasts 60
+seconds. The bridge spends it on a handshake that gives the same channel a new credential for
+another 12 hours; the previous one works until its own expiry. A page renews an hour before the
+expiry, or, after sleeping past it, before it signs its next request, so no command is sent twice.
+
+Renewal ends with the page load: closing or reloading a pop-out, a scope change and shell exit
+remove its channel, and only the main window's newest page load can renew.
+
+A renewed page opens a new event socket. The shell moves every subscription to it at once and ends
+the old one, and the page reads the old socket to its end first. Events published after a credential
+expired wait for that page's next socket for up to 60 seconds and the event queue limit; past
+either, streams recover as after a lost connection.
 
 Closing a pop-out ends nothing: sessions, terminals, drafts and worktrees are not the window's.
 Pop-outs open at quit (or when the main window closes) are kept in
@@ -737,6 +755,9 @@ be removed before sending.
 - `apps/desktop/tests/shell-channel.test.ts`: the invoke path authenticates
   the shell channel (bootstrap handshake, per-request HMAC, replay and
   origin refusals) before a handler runs.
+- `apps/desktop/tests/channel-renewal.test.ts`: windows open for up to two days keep their commands,
+  events and terminals across renewals and sleep, and the refusals of a renewal (closed or reloaded
+  window, scope change, channel credential, replay, spent or late bootstrap, wrong origin).
 - `apps/desktop/tests/packaged-scheme-target.test.ts`: the generated macOS
   bundle registers the `adea` URL scheme in its `Contents/Info.plist`, and the
   bundle's embedded build target is the local development target that the

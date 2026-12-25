@@ -23,7 +23,7 @@
 //   bun test --conditions=react-server apps/web/test/integration/event-stream-idle-load.test.ts
 
 import { withNativeAuthorityPorts } from '../helpers/native-authority-ports'
-import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: (path: string) => (options: unknown) => ({ path, options }),
@@ -227,6 +227,14 @@ const sequences = (text: string) =>
     .filter((frame) => !frame.includes('event: workspace.position'))
     .flatMap((frame) => [...frame.matchAll(/"workspaceSequence":(\d+)/g)])
     .map((match) => Number(match[1]))
+
+// The test runner may give one process several files, and the next one needs the real values.
+const { DATABASE_URL, AUTH_SECRET } = process.env
+afterAll(() => {
+  for (const [name, value] of Object.entries({ DATABASE_URL, AUTH_SECRET }))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+})
 
 beforeEach(() => {
   process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/adea'

@@ -188,6 +188,24 @@ export function toPortableParticipant(ref: ConversationParticipantRef): Portable
     : { agentId: ref.agentId, kind: 'agent' }
 }
 
+export function toPortableFollowUps(
+  followUps: TaskRow['followUps']
+): Pick<PortableTask, 'followUps'> {
+  return followUps.length
+    ? {
+        followUps: followUps.map((followUp) => ({
+          author: followUp.author,
+          createdAt: followUp.createdAt,
+          dueAt: followUp.dueAt,
+          ...(followUp.firedAt ? { firedAt: followUp.firedAt } : {}),
+          id: followUp.id,
+          state: followUp.state,
+          title: followUp.title,
+        })),
+      }
+    : {}
+}
+
 type ProjectRow = typeof projects.$inferSelect
 type MemberRow = typeof projectMembers.$inferSelect
 export type TaskRow = Pick<
@@ -196,6 +214,7 @@ export type TaskRow = Pick<
   | 'channelId'
   | 'createdAt'
   | 'creatorUserId'
+  | 'followUps'
   | 'id'
   | 'kind'
   | 'lifecycleState'
@@ -513,6 +532,7 @@ export function mapPortableContent(
       channelId: row.channelId && channelIds.has(row.channelId) ? row.channelId : null,
       createdAt: iso(row.createdAt),
       creatorUserId: row.creatorUserId,
+      ...toPortableFollowUps(row.followUps),
       kind: row.kind,
       lifecycleState: row.lifecycleState,
       messageId: row.messageId && messageIds.has(row.messageId) ? row.messageId : null,

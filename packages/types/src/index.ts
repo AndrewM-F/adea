@@ -408,6 +408,7 @@ export {
 } from './task-lead-job'
 export {
   TASK_FOLLOW_UP_LIMIT,
+  TASK_FOLLOW_UP_MESSAGE_KEY,
   TASK_FOLLOW_UP_SCHEDULED_LIMIT,
   TASK_FOLLOW_UP_TITLE_LIMIT,
   applyTaskFollowUp,
@@ -436,6 +437,8 @@ export type TaskSummary = Readonly<{
   createdAt: string
   creator: UserPrincipalRef
   dependencyIds: readonly string[]
+  /** The dependencies that are archived, which no board lists. Absent when none. */
+  archivedDependencyIds?: readonly string[]
   /** One-off checks the task scheduled for itself, waiting, fired or cancelled. Absent when none. */
   followUps?: readonly TaskFollowUp[]
   id: string

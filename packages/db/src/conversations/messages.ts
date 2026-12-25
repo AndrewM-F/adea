@@ -52,6 +52,9 @@ import type {
   PortableExportMessageProofPage,
 } from './shared'
 
+/** The keys the board's runner sends its prompts under (workspace-ui `task-agent-runner.ts`). */
+const TASK_RUNNER_MESSAGE_KEY = /^task-(?:run|follow-up):/
+
 /** Single-message convenience wrapper; page reads use the batched read instead. */
 export async function messageSummary(database: Database, row: MessageRow): Promise<MessageSummary> {
   const reads = await readMessageChildReads(database, row.workspaceId, [row.id])
@@ -441,13 +444,6 @@ async function createMessageWithBodyPolicy(
         .limit(1)
       if (!existing || existing.createPayloadHash !== payloadHash)
         throw new Error('Message idempotency conflict')
-      await reopenTasksForChannelMessage(
-        transaction,
-        workspaceId,
-        channelId,
-        existing.id,
-        principal
-      )
       const summary = await messageSummary(transaction, existing)
       await reproveGroupSender()
       return summary
@@ -472,6 +468,10 @@ async function createMessageWithBodyPolicy(
         .values(
           artifactIds.map((artifactId) => ({ artifactId, messageId: created.id, workspaceId }))
         )
+    // Only what a person says reopens a task: not the agent's answer, nor the runner's own prompt.
+    // Before the event below: a task write locks its row, then the event sequence, and so must this.
+    if (input.sender.kind === 'user' && !TASK_RUNNER_MESSAGE_KEY.test(input.idempotencyKey.trim()))
+      await reopenTasksForChannelMessage(transaction, workspaceId, channelId, created.id, principal)
     await appendWorkspaceEvent(transaction, {
       eventType: 'message.created',
       payload: {
@@ -482,7 +482,6 @@ async function createMessageWithBodyPolicy(
       },
       workspaceId,
     })
-    await reopenTasksForChannelMessage(transaction, workspaceId, channelId, created.id, principal)
     const summary = await messageSummary(transaction, created)
     await reproveGroupSender()
     return summary

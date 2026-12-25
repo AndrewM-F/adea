@@ -25,6 +25,7 @@ export function taskDetailProgram(
     Effect.gen(function* () {
       const { taskId, workspaceId } = yield* Effect.promise(async () => params)
       const resolution = yield* admitWorkspaceRoute(request, 'workspace.read', workspaceId)
+      if (!isUuid(taskId)) return yield* Effect.fail(new WorkspaceRouteUnavailable())
       const database = yield* RequestDatabase
       const task = yield* database.use((db) =>
         getTaskForUser(db, workspaceId, taskId, resolution.principal)

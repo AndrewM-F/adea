@@ -30,6 +30,8 @@ export type TaskFollowUpCommand =
   | Readonly<{ op: 'cancel'; followUpId: string }>
   | Readonly<{ op: 'fire'; followUpId: string; intentId?: string }>
 
+/** What the idempotency key of the message that asks for a due check starts with, before its id. */
+export const TASK_FOLLOW_UP_MESSAGE_KEY = 'task-follow-up:'
 /** At most this many follow-ups are kept per task; the oldest settled ones drop off first. */
 export const TASK_FOLLOW_UP_LIMIT = 20
 /** At most this many may wait at once. */
@@ -59,6 +61,8 @@ export function readTaskFollowUpCommand(body: unknown): TaskFollowUpCommand | un
       typeof dueAt !== 'string' ||
       !ZONED_TIME.test(dueAt) ||
       !Number.isFinite(Date.parse(dueAt)) ||
+      // A day its month lacks would roll into the next one.
+      new Date(dueAt.slice(0, 10)).toISOString().slice(0, 10) !== dueAt.slice(0, 10) ||
       (author !== undefined && author !== 'person' && author !== 'agent')
     )
       return undefined

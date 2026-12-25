@@ -478,54 +478,72 @@ export const taskQueryOptions = {
     queryKey: taskQueryKeys.list(workspaceId ?? ''),
     // Snapshot records, shared across refetches (see query-snapshot): a busy workspace lists
     // thousands of Tasks, and Solid's store walked and proxied every field of each.
-    queryFn: async (context?: QueryFunctionContext) =>
-      shareSnapshotList(
-        context?.client.getQueryData<readonly TaskSummary[]>(context.queryKey),
-        await client.listTasks(workspaceId!)
-      ),
+    queryFn: async (context?: QueryFunctionContext) => {
+      const cached = () =>
+        context?.client.getQueryData<readonly TaskSummary[]>(taskQueryKeys.list(workspaceId!))
+      const before = cached()
+      const listed = await client.listTasks(workspaceId!)
+      const now = cached()
+      const known = context ? serverTasks(context.client, workspaceId!, now) : now
+      const tasks = shareSnapshotList(now, keepNewerTasks(before, known, listed))
+      return context ? overlayTaskWrites(context.client, workspaceId!, tasks) : tasks
+    },
     enabled: Boolean(workspaceId),
   }),
 }
 
 /**
- * Settles a Task write. The server's copy of the Task replaces the cached row
- * at once, so a caller awaiting the mutation sees the board in its final state
- * without waiting for a list refetch; the refetch still runs, in the background,
- * to pick up anything else the write changed (dependants, ordering).
+ * The listed Tasks, except where a write landed while the list was being read: its copy is newer
+ * than the one the read answers with, and a Task it created may be missing from the answer.
  */
-function taskMutationSuccess(queryClient: QueryClient, workspaceId: string) {
-  return async (
-    result: Awaited<ReturnType<AgentHqApiClient['getTask']>>,
-    _input?: unknown,
-    snapshot?: TaskListSnapshot
-  ) => {
-    queryClient.setQueryData<typeof result>(
-      taskQueryKeys.detail(workspaceId, result.task.id),
-      (current) => (current && current.task.version > result.task.version ? current : result)
-    )
-    queryClient.setQueryData<readonly TaskSummary[]>(taskQueryKeys.list(workspaceId), (tasks) => {
-      if (!tasks) return tasks
-      if (!tasks.some((task) => task.id === result.task.id)) return [...tasks, result.task]
-      return tasks.map((task) =>
-        task.id === result.task.id && task.version <= result.task.version ? result.task : task
-      )
-    })
-    finishTaskWrite(queryClient, workspaceId, result.task.id, snapshot)
-  }
+function keepNewerTasks(
+  before: readonly TaskSummary[] | undefined,
+  now: readonly TaskSummary[] | undefined,
+  listed: readonly TaskSummary[]
+): readonly TaskSummary[] {
+  if (!now || now === before) return listed
+  const known = new Map(before?.map((task) => [task.id, task]))
+  const written = new Map(
+    now.filter((task) => known.get(task.id) !== task).map((task) => [task.id, task])
+  )
+  if (!written.size) return listed
+  const listedIds = new Set(listed.map(({ id }) => id))
+  return [
+    ...listed.map((task) => {
+      const local = written.get(task.id)
+      return local && local.version > task.version ? local : task
+    }),
+    ...now.filter(
+      ({ id, lifecycleState }) =>
+        !known.has(id) && !listedIds.has(id) && lifecycleState !== 'archived'
+    ),
+  ]
 }
 
-type TaskListSnapshot = Readonly<{
-  before: TaskSummary | undefined
-  optimistic: TaskSummary | undefined
-  token: symbol
+type TaskWrite = Readonly<{
+  patch: (task: TaskSummary) => TaskSummary
+  settle: () => void
+  settled: Promise<void>
 }>
 
-const taskWriteTokens = new WeakMap<QueryClient, Map<string, Map<string, symbol>>>()
-function pendingTaskWrites(queryClient: QueryClient, workspaceId: string): Map<string, symbol> {
-  let workspaces = taskWriteTokens.get(queryClient)
+/** One Task's writes still in flight, oldest first, over the server's last known copy of it. */
+type PendingTask = {
+  base: TaskSummary | undefined
+  writes: TaskWrite[]
+}
+
+/** The workspace travels with the write: the hook's options follow a workspace switch. */
+type TaskWriteContext = Readonly<{ workspaceId: string; write?: TaskWrite }>
+
+const taskWrites = new WeakMap<QueryClient, Map<string, Map<string, PendingTask>>>()
+function pendingTaskWrites(
+  queryClient: QueryClient,
+  workspaceId: string
+): Map<string, PendingTask> {
+  let workspaces = taskWrites.get(queryClient)
   if (!workspaces) {
     workspaces = new Map()
-    taskWriteTokens.set(queryClient, workspaces)
+    taskWrites.set(queryClient, workspaces)
   }
   let pending = workspaces.get(workspaceId)
   if (!pending) {
@@ -535,74 +553,210 @@ function pendingTaskWrites(queryClient: QueryClient, workspaceId: string): Map<s
   return pending
 }
 
+/**
+ * The version each of this client's writes left, by the version it was sent against. Kept after
+ * the write: the panel saves in several writes, and another can slip in between two of them.
+ */
+const taskVersions = new WeakMap<QueryClient, Map<string, Map<number, number>>>()
+function writtenTaskVersions(queryClient: QueryClient, taskId: string): Map<number, number> {
+  let tasks = taskVersions.get(queryClient)
+  if (!tasks) {
+    tasks = new Map()
+    taskVersions.set(queryClient, tasks)
+  }
+  let versions = tasks.get(taskId)
+  if (!versions) {
+    versions = new Map()
+    tasks.set(taskId, versions)
+  }
+  return versions
+}
+
+/**
+ * Every row drawn with a write still in flight, so none is taken for the server's copy. Rows a
+ * cancelled list read drew count too: they never reach the cache.
+ */
+const drawnTasks = new WeakSet<TaskSummary>()
+
+/** Takes the server's copy of a Task and answers it with the writes still in flight applied. */
+function showTaskWrites(entry: PendingTask, server: TaskSummary) {
+  if (!drawnTasks.has(server) && server.version >= (entry.base?.version ?? 0)) entry.base = server
+  if (!entry.base || !entry.writes.length) return entry.base
+  // A snapshot, which structural sharing keeps as it is: a plain record would be cached as a copy.
+  const drawn = querySnapshot(entry.writes.reduce((task, write) => write.patch(task), entry.base))
+  drawnTasks.add(drawn)
+  return drawn
+}
+
+/** The cached Tasks as the server last had them, without the writes in flight. */
+function serverTasks(
+  queryClient: QueryClient,
+  workspaceId: string,
+  tasks: readonly TaskSummary[] | undefined
+): readonly TaskSummary[] | undefined {
+  const pending = pendingTaskWrites(queryClient, workspaceId)
+  return pending.size ? tasks?.map((task) => pending.get(task.id)?.base ?? task) : tasks
+}
+
+/** A list read while a write is in flight still shows that write. */
+function overlayTaskWrites(
+  queryClient: QueryClient,
+  workspaceId: string,
+  tasks: readonly TaskSummary[]
+): readonly TaskSummary[] {
+  const pending = pendingTaskWrites(queryClient, workspaceId)
+  if (!pending.size) return tasks
+  return tasks.map((task) => {
+    const entry = pending.get(task.id)
+    return (entry && showTaskWrites(entry, task)) ?? task
+  })
+}
+
+/** Redraws one cached Task from its server copy and its writes in flight. */
+function redrawTask(queryClient: QueryClient, workspaceId: string, entry: PendingTask, id: string) {
+  queryClient.setQueryData<readonly TaskSummary[]>(taskQueryKeys.list(workspaceId), (tasks) =>
+    tasks?.map((task) => (task.id === id ? (showTaskWrites(entry, task) ?? task) : task))
+  )
+}
+
 function finishTaskWrite(
   queryClient: QueryClient,
   workspaceId: string,
   taskId: string,
-  snapshot?: TaskListSnapshot
+  write?: TaskWrite
 ) {
   const pending = pendingTaskWrites(queryClient, workspaceId)
-  if (snapshot && pending.get(taskId) === snapshot.token) pending.delete(taskId)
-  // A refetch must not replace another card's still-pending optimistic move.
+  const entry = pending.get(taskId)
+  if (entry && write) {
+    entry.writes = entry.writes.filter((candidate) => candidate !== write)
+    redrawTask(queryClient, workspaceId, entry, taskId)
+    if (!entry.writes.length) pending.delete(taskId)
+  }
+  write?.settle()
+  // One refetch once the last write lands, not one per write.
   if (pending.size === 0)
     void queryClient.invalidateQueries({ queryKey: taskQueryKeys.list(workspaceId) })
 }
 
 /**
- * Applies a Task write to the cached list before the server answers, and puts
- * the list back if the server refuses it. A card dropped on a lane lands there
- * immediately; a refused move returns to where it was, and the caller still
- * receives the error to explain why.
+ * Settles a Task write. The server's copy of the Task replaces the cached row
+ * at once, so a caller awaiting the mutation sees the board in its final state
+ * without waiting for a list refetch; the refetch still runs, in the background,
+ * to pick up anything else the write changed (dependants, ordering).
  */
-function optimisticTaskWrite<Input extends Readonly<{ taskId: string }>>(
+function taskMutationSuccess(queryClient: QueryClient, hookWorkspaceId: string) {
+  return async (
+    result: Awaited<ReturnType<AgentHqApiClient['getTask']>>,
+    _input?: unknown,
+    context?: TaskWriteContext
+  ) => {
+    const { task } = result
+    const workspaceId = context?.workspaceId ?? hookWorkspaceId
+    queryClient.setQueryData<typeof result>(
+      taskQueryKeys.detail(workspaceId, task.id),
+      (current) => (current && current.task.version > task.version ? current : result)
+    )
+    const entry = pendingTaskWrites(queryClient, workspaceId).get(task.id)
+    queryClient.setQueryData<readonly TaskSummary[]>(taskQueryKeys.list(workspaceId), (tasks) => {
+      if (!tasks) return tasks
+      if (!tasks.some(({ id }) => id === task.id))
+        // The list holds no archived Tasks: a refetch that already dropped this one stands.
+        return task.lifecycleState === 'archived' ? tasks : [...tasks, task]
+      return tasks.map((row) => {
+        if (row.id !== task.id) return row
+        if (entry) return showTaskWrites(entry, task) ?? row
+        return row.version <= task.version ? task : row
+      })
+    })
+    finishTaskWrite(queryClient, workspaceId, task.id, context?.write)
+  }
+}
+
+/** How long a write waits for the ones before it on the same Task before it is refused. */
+const TASK_WRITE_WAIT_MS = 15_000
+
+/** Resolves once the earlier writes have settled, or refuses the write that waits for them. */
+async function earlierTaskWrites(writes: readonly Promise<void>[]): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('An earlier change to this task has not been saved yet.')),
+      TASK_WRITE_WAIT_MS
+    )
+  })
+  try {
+    await Promise.race([Promise.all(writes), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * How each write is sent, fixed when it is made. Query runs a write that was paused offline with
+ * the hook's options of the moment, which name another workspace after a switch.
+ */
+const taskSends = new WeakMap<object, () => Promise<ApiTaskResult>>()
+type ApiTaskResult = Awaited<ReturnType<AgentHqApiClient['getTask']>>
+
+/**
+ * A write to one Task. `patch` shows it in the cached list before the server answers, so a card
+ * dropped on a lane lands there immediately; a refused write takes only its own change back, and
+ * the caller still receives the error to explain why.
+ *
+ * Writes to the same Task are sent one at a time. The server checks each against the version the
+ * person saw, so one made while another was in flight is sent against the version that one left.
+ * A change by anyone else still refuses it.
+ */
+function taskWrite<
+  Input extends Readonly<{ command: Readonly<{ expectedVersion?: number }>; taskId: string }>,
+>(
   queryClient: QueryClient,
   workspaceId: string,
-  patch: (task: TaskSummary, input: Input) => TaskSummary
+  send: (input: Input) => ReturnType<AgentHqApiClient['getTask']>,
+  patch: (task: TaskSummary, input: Input) => TaskSummary = (task) => task
 ) {
   const listKey = taskQueryKeys.list(workspaceId)
+  const sendInTurn = async (input: Input, earlier: readonly Promise<void>[] = []) => {
+    if (earlier.length) await earlierTaskWrites(earlier)
+    const written = writtenTaskVersions(queryClient, input.taskId)
+    const expectedVersion = input.command.expectedVersion
+    let version = expectedVersion
+    while (version !== undefined && written.has(version)) version = written.get(version)
+    const result = await send(
+      version === expectedVersion
+        ? input
+        : { ...input, command: { ...input.command, expectedVersion: version } }
+    )
+    if (version !== undefined && result.task.version > version)
+      written.set(version, result.task.version)
+    return result
+  }
   return {
-    onMutate: async (input: Input): Promise<TaskListSnapshot> => {
-      const pending = pendingTaskWrites(queryClient, workspaceId)
-      if (pending.has(input.taskId))
-        throw new Error('This task is already being updated. Try again when the update finishes.')
+    onMutate: async (input: Input): Promise<TaskWriteContext> => {
       await queryClient.cancelQueries({ queryKey: listKey })
-      // Two callers can reach the cancellation await together. Only one may
-      // write against this task version; other cards remain independent.
-      if (pending.has(input.taskId))
-        throw new Error('This task is already being updated. Try again when the update finishes.')
-      const before = queryClient
-        .getQueryData<readonly TaskSummary[]>(listKey)
-        ?.find((task) => task.id === input.taskId)
-      const token = Symbol('task-write')
-      pending.set(input.taskId, token)
-      queryClient.setQueryData<readonly TaskSummary[]>(listKey, (current) =>
-        current?.map((task) => (task.id === input.taskId ? patch(task, input) : task))
-      )
-      const optimistic = queryClient
-        .getQueryData<readonly TaskSummary[]>(listKey)
-        ?.find((task) => task.id === input.taskId)
-      return { before, optimistic, token }
-    },
-    onError: (_error: unknown, input: Input, snapshot: TaskListSnapshot | undefined) => {
-      // onMutate can refuse an overlapping write before any API call. That
-      // refusal must not reconcile or disturb the active write's caches.
-      if (!snapshot) return
-      if (
-        snapshot?.before &&
-        pendingTaskWrites(queryClient, workspaceId).get(input.taskId) === snapshot.token
-      ) {
-        const before = snapshot.before
-        queryClient.setQueryData<readonly TaskSummary[]>(listKey, (current) =>
-          current?.map((task) =>
-            task.id === input.taskId && task === snapshot.optimistic ? before : task
-          )
-        )
+      const pending = pendingTaskWrites(queryClient, workspaceId)
+      const entry: PendingTask = pending.get(input.taskId) ?? {
+        base: undefined,
+        writes: [],
       }
-      finishTaskWrite(queryClient, workspaceId, input.taskId, snapshot)
+      pending.set(input.taskId, entry)
+      const earlier = entry.writes.map((write) => write.settled)
+      taskSends.set(input, () => sendInTurn(input, earlier))
+      const { promise: settled, resolve: settle } = Promise.withResolvers<void>()
+      const write: TaskWrite = { patch: (task) => patch(task, input), settle, settled }
+      entry.writes.push(write)
+      redrawTask(queryClient, workspaceId, entry, input.taskId)
+      return { workspaceId, write }
+    },
+    mutationFn: (input: Input) => taskSends.get(input)?.() ?? sendInTurn(input),
+    onError: (_error: unknown, input: Input, context: TaskWriteContext | undefined) => {
+      if (!context) return
+      finishTaskWrite(queryClient, context.workspaceId, input.taskId, context.write)
       void queryClient.invalidateQueries({
-        queryKey: taskQueryKeys.detail(workspaceId, input.taskId),
+        queryKey: taskQueryKeys.detail(context.workspaceId, input.taskId),
       })
     },
+    onSuccess: taskMutationSuccess(queryClient, workspaceId),
   }
 }
 
@@ -610,161 +764,166 @@ const toLifecycleState =
   (lifecycleState: TaskSummary['lifecycleState']) =>
   (task: TaskSummary): TaskSummary => ({ ...task, lifecycleState })
 
+type TaskCommandInput = Readonly<{
+  command: Parameters<AgentHqApiClient['queueTask']>[2]
+  taskId: string
+}>
+
+type TaskCreateInput = Readonly<{
+  command: Parameters<AgentHqApiClient['createTask']>[2]
+  task: Parameters<AgentHqApiClient['createTask']>[1]
+}>
+
 export const taskMutationOptions = {
-  archive: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{ command: Parameters<AgentHqApiClient['archiveTask']>[2]; taskId: string }>
-    ) => client.archiveTask(workspaceId, input.taskId, input.command),
-    ...optimisticTaskWrite(queryClient, workspaceId, toLifecycleState('archived')),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  artifacts: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        artifactRefs: readonly string[]
-        command: Parameters<AgentHqApiClient['setTaskArtifactReferences']>[3]
-        taskId: string
-      }>
-    ) =>
-      client.setTaskArtifactReferences(
-        workspaceId,
-        input.taskId,
-        input.artifactRefs,
-        input.command
-      ),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  assign: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        agentId: string | null
-        command: Parameters<AgentHqApiClient['assignTask']>[3]
-        taskId: string
-      }>
-    ) => client.assignTask(workspaceId, input.taskId, input.agentId, input.command),
-    ...optimisticTaskWrite(
+  archive: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
       queryClient,
       workspaceId,
-      (task, input: Readonly<{ agentId: string | null; taskId: string }>) => ({
-        ...task,
-        agentId: input.agentId ?? undefined,
-      })
+      (input: TaskCommandInput) => client.archiveTask(workspaceId, input.taskId, input.command),
+      toLifecycleState('archived')
     ),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  cancel: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{ command: Parameters<AgentHqApiClient['cancelTask']>[2]; taskId: string }>
-    ) => client.cancelTask(workspaceId, input.taskId, input.command),
-    ...optimisticTaskWrite(queryClient, workspaceId, toLifecycleState('cancelled')),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  conversation: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        command: Parameters<AgentHqApiClient['setTaskConversationReferences']>[3]
-        conversation: Parameters<AgentHqApiClient['setTaskConversationReferences']>[2]
-        taskId: string
-      }>
-    ) =>
-      client.setTaskConversationReferences(
-        workspaceId,
-        input.taskId,
-        input.conversation,
-        input.command
-      ),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  create: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        command: Parameters<AgentHqApiClient['createTask']>[2]
-        task: Parameters<AgentHqApiClient['createTask']>[1]
-      }>
-    ) => client.createTask(workspaceId, input.task, input.command),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  dependencies: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        command: Parameters<AgentHqApiClient['setTaskDependencies']>[3]
-        dependencyIds: readonly string[]
-        taskId: string
-      }>
-    ) => client.setTaskDependencies(workspaceId, input.taskId, input.dependencyIds, input.command),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  followUp: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        command: Parameters<AgentHqApiClient['setTaskFollowUp']>[3]
-        followUp: Parameters<AgentHqApiClient['setTaskFollowUp']>[2]
-        taskId: string
-      }>
-    ) => client.setTaskFollowUp(workspaceId, input.taskId, input.followUp, input.command),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  moveProject: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        command: Parameters<AgentHqApiClient['moveTaskToProject']>[3]
-        projectId: string | null
-        taskId: string
-      }>
-    ) => client.moveTaskToProject(workspaceId, input.taskId, input.projectId, input.command),
-    ...optimisticTaskWrite(
-      queryClient,
-      workspaceId,
-      (task, input: Readonly<{ projectId: string | null; taskId: string }>) => ({
-        ...task,
-        projectId: input.projectId ?? undefined,
-      })
-    ),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  queue: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{ command: Parameters<AgentHqApiClient['queueTask']>[2]; taskId: string }>
-    ) => client.queueTask(workspaceId, input.taskId, input.command),
-    ...optimisticTaskWrite(queryClient, workspaceId, toLifecycleState('queued')),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  review: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{ command: Parameters<AgentHqApiClient['reviewTask']>[2]; taskId: string }>
-    ) => client.reviewTask(workspaceId, input.taskId, input.command),
-    ...optimisticTaskWrite(queryClient, workspaceId, toLifecycleState('in_review')),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  start: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{ command: Parameters<AgentHqApiClient['startTask']>[2]; taskId: string }>
-    ) => client.startTask(workspaceId, input.taskId, input.command),
-    ...optimisticTaskWrite(queryClient, workspaceId, toLifecycleState('in_progress')),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  complete: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{ command: Parameters<AgentHqApiClient['completeTask']>[2]; taskId: string }>
-    ) => client.completeTask(workspaceId, input.taskId, input.command),
-    ...optimisticTaskWrite(queryClient, workspaceId, toLifecycleState('completed')),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
-  update: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
-    mutationFn: (
-      input: Readonly<{
-        command: Parameters<AgentHqApiClient['updateTask']>[3]
-        taskId: string
-        update: Parameters<AgentHqApiClient['updateTask']>[2]
-      }>
-    ) => client.updateTask(workspaceId, input.taskId, input.update, input.command),
-    ...optimisticTaskWrite(
+  artifacts: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
       queryClient,
       workspaceId,
       (
-        task,
-        input: Readonly<{ taskId: string; update: Parameters<AgentHqApiClient['updateTask']>[2] }>
-      ) => ({
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['setTaskArtifactReferences']>[3]
+          artifactRefs: readonly string[]
+          taskId: string
+        }>
+      ) =>
+        client.setTaskArtifactReferences(
+          workspaceId,
+          input.taskId,
+          input.artifactRefs,
+          input.command
+        )
+    ),
+  assign: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['assignTask']>[3]
+          agentId: string | null
+          taskId: string
+        }>
+      ) => client.assignTask(workspaceId, input.taskId, input.agentId, input.command),
+      (task, input) => ({ ...task, agentId: input.agentId ?? undefined })
+    ),
+  cancel: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (input: TaskCommandInput) => client.cancelTask(workspaceId, input.taskId, input.command),
+      toLifecycleState('cancelled')
+    ),
+  conversation: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['setTaskConversationReferences']>[3]
+          conversation: Parameters<AgentHqApiClient['setTaskConversationReferences']>[2]
+          taskId: string
+        }>
+      ) =>
+        client.setTaskConversationReferences(
+          workspaceId,
+          input.taskId,
+          input.conversation,
+          input.command
+        )
+    ),
+  create: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
+    mutationFn: (input: TaskCreateInput) =>
+      taskSends.get(input)?.() ?? client.createTask(workspaceId, input.task, input.command),
+    onMutate: (input: TaskCreateInput): TaskWriteContext => {
+      taskSends.set(input, () => client.createTask(workspaceId, input.task, input.command))
+      return { workspaceId }
+    },
+    onSuccess: taskMutationSuccess(queryClient, workspaceId),
+  }),
+  dependencies: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['setTaskDependencies']>[3]
+          dependencyIds: readonly string[]
+          taskId: string
+        }>
+      ) => client.setTaskDependencies(workspaceId, input.taskId, input.dependencyIds, input.command)
+    ),
+  followUp: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['setTaskFollowUp']>[3]
+          followUp: Parameters<AgentHqApiClient['setTaskFollowUp']>[2]
+          taskId: string
+        }>
+      ) => client.setTaskFollowUp(workspaceId, input.taskId, input.followUp, input.command)
+    ),
+  moveProject: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['moveTaskToProject']>[3]
+          projectId: string | null
+          taskId: string
+        }>
+      ) => client.moveTaskToProject(workspaceId, input.taskId, input.projectId, input.command),
+      (task, input) => ({ ...task, projectId: input.projectId ?? undefined })
+    ),
+  queue: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (input: TaskCommandInput) => client.queueTask(workspaceId, input.taskId, input.command),
+      toLifecycleState('queued')
+    ),
+  review: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (input: TaskCommandInput) => client.reviewTask(workspaceId, input.taskId, input.command),
+      toLifecycleState('in_review')
+    ),
+  start: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (input: TaskCommandInput) => client.startTask(workspaceId, input.taskId, input.command),
+      toLifecycleState('in_progress')
+    ),
+  complete: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (input: TaskCommandInput) => client.completeTask(workspaceId, input.taskId, input.command),
+      toLifecycleState('completed')
+    ),
+  update: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) =>
+    taskWrite(
+      queryClient,
+      workspaceId,
+      (
+        input: Readonly<{
+          command: Parameters<AgentHqApiClient['updateTask']>[3]
+          update: Parameters<AgentHqApiClient['updateTask']>[2]
+          taskId: string
+        }>
+      ) => client.updateTask(workspaceId, input.taskId, input.update, input.command),
+      (task, input) => ({
         ...task,
         kind: input.update.kind ?? task.kind,
         objective: input.update.objective ?? task.objective,
@@ -772,8 +931,6 @@ export const taskMutationOptions = {
         title: input.update.title ?? task.title,
       })
     ),
-    onSuccess: taskMutationSuccess(queryClient, workspaceId),
-  }),
 }
 export const agentQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string, agentId?: string) => ({
@@ -1352,6 +1509,20 @@ export function useTaskListQuery(
   const stop = watchTaskListRoute(client, useQueryClient(), () => resolveAccessor(workspaceId))
   if (stop) onCleanup(stop)
   return useQuery(() => taskQueryOptions.list(client, resolveAccessor(workspaceId)))
+}
+
+/** One Task by id, for a link or search result to a Task the bounded list does not hold. */
+export function useTaskQuery(
+  client: AgentHqApiClient,
+  workspaceId: MaybeAccessor<string | undefined>,
+  taskId: MaybeAccessor<string | undefined>
+) {
+  return useQuery(() => ({
+    ...taskQueryOptions.detail(client, resolveAccessor(workspaceId), resolveAccessor(taskId)),
+    // A Task that is gone stays gone: say so at once instead of asking three more times.
+    retry: (failures: number, error: unknown) =>
+      failures < 3 && (error as { status?: unknown } | null)?.status !== 404,
+  }))
 }
 
 /**

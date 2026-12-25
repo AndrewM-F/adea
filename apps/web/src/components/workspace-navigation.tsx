@@ -2401,6 +2401,19 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     () => props.activeWorkspace?.id,
     () => tasksOpen()
   )
+  // Through the link, so Agent view leaves its Agents or Synced page and shows the conversation.
+  const openConversation = (channelId: string) =>
+    void navigate({
+      search: {
+        ...stripWorkspaceDeepLinkSearch(currentSearch()),
+        view: 'agent',
+        app: undefined,
+        channel: channelId,
+      } as never,
+      hash: '',
+      // Already there: the back button has no page to return to.
+      replace: surface() === 'workspace' && activeAppId() === 'agent',
+    })
   const [tasksFullSize, setTasksFullSize] = createSignal(false)
   const agentTasks: AppServices['agentTasks'] = {
     onFullSizeChange: setTasksFullSize,
@@ -2417,10 +2430,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get voice() {
       return props.services.voice
     },
-    onOpenConversation: (channelId: string) => {
-      workspaceStore.getState().setSelectedChannelId(channelId)
-      if (view() !== 'agent') changeView('agent')
-    },
+    onOpenConversation: openConversation,
     get spendAlert() {
       return props.services.spendAlert
         ? { notice: spendAlert.notice(), onDismiss: spendAlert.dismiss }
@@ -2483,7 +2493,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         port: props.client,
         agent: agent && { id: agent.id, name: agent.name },
         onOpenTask: (task: string) => void applySearch({ task }),
-        onOpenConversation: (channel: string) => void applySearch({ channel }),
+        onOpenConversation: openConversation,
       }
     },
     renderAgentPane: (runtimeSessionId) => (
@@ -2812,16 +2822,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         } as never,
         hash: '',
       })
-    else if (target.kind === 'channel')
-      void navigate({
-        search: {
-          ...stripWorkspaceDeepLinkSearch(currentSearch()),
-          view: 'agent',
-          app: undefined,
-          channel: target.channelId,
-        } as never,
-        hash: '',
-      })
+    else if (target.kind === 'channel') openConversation(target.channelId)
     else {
       changeApp('agent')
       setTasksOpen(true)

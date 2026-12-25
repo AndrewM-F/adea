@@ -361,6 +361,34 @@ describe('the local agent routes', () => {
     expect((await depend(first, 1, [first.id])).status).toBe(409)
   })
 
+  test('a task names the archived task it depends on wherever it is read', async () => {
+    const local = agent()
+    const make = async (key: string, dependencyIds: string[] = []) =>
+      (
+        await call(
+          local,
+          'POST',
+          '/tasks',
+          { title: key, objective: key, dependencyIds },
+          { 'idempotency-key': key }
+        )
+      ).body.task
+    const first = await make('first')
+    const open = await make('open')
+    const waiting = await make('waiting', [first.id, open.id])
+    expect(waiting.archivedDependencyIds).toBeUndefined()
+    const post = (id: string, action: string, version: number) =>
+      call(local, 'POST', `/tasks/${id}/${action}`, {}, { 'if-match': String(version) })
+    expect((await post(first.id, 'archive', 1)).status).toBe(200)
+
+    const named = { id: waiting.id, archivedDependencyIds: [first.id] }
+    const listed = (tasks: { id: string }[]) => tasks.find((task) => task.id === waiting.id)
+    expect(listed((await call(local, 'GET', '/tasks')).body)).toMatchObject(named)
+    expect(listed((await call(local, 'GET', '')).body.tasks)).toMatchObject(named)
+    expect((await call(local, 'GET', `/tasks/${waiting.id}`)).body.task).toMatchObject(named)
+    expect((await post(waiting.id, 'queue', 1)).body.task).toMatchObject(named)
+  })
+
   test('creates one conversation per idempotency key, with no account', async () => {
     const local = agent()
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead

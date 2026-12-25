@@ -24,9 +24,8 @@ export type KanbanCardContext = Readonly<{
   badge: (name: 'priority' | 'kind') => Readonly<{ variant: BadgeTone; icon: JSX.Element }>
   /** Whether `start` applies (the task is still planned). */
   canStart: () => boolean
-  busy: () => boolean
   open: () => void
-  start: () => void
+  start: (event: MouseEvent) => void
 }>
 
 const GAPS = { 1: 'gap-1', 2: 'gap-2', 3: 'gap-3' } as const
@@ -41,11 +40,12 @@ const LINES = { 1: 'line-clamp-1', 2: 'line-clamp-2', 3: 'line-clamp-3' } as con
 export function KanbanCardTree(props: {
   /** The app whose tree it is. */
   app: string
+  taskId: string
   tree: ComponentNode
   card: KanbanCardContext
 }) {
   return (
-    <div data-card-app={props.app} class="grid min-w-0 gap-1.5">
+    <div data-card-app={props.app} data-task-card={props.taskId} class="grid min-w-0 gap-1.5">
       <CardNode node={props.tree} card={props.card} />
     </div>
   )
@@ -89,7 +89,7 @@ function CardNode(props: { node: ComponentNode; card: KanbanCardContext }): JSX.
         </Match>
         <Match when={props.node.type === 'text' && props.node}>
           {(node) => (
-            <div class={`min-w-0 ${node().lines ? LINES[node().lines!] : ''}`}>
+            <div class={`min-w-0 wrap-anywhere ${node().lines ? LINES[node().lines!] : ''}`}>
               <Text as="span" variant={node().variant ?? 'body'} tone={node().tone ?? 'inherit'}>
                 {textOf(node().value, props.card)}
               </Text>
@@ -106,9 +106,9 @@ function CardNode(props: { node: ComponentNode; card: KanbanCardContext }): JSX.
                 : undefined
             }
             return (
-              <Badge variant={own()?.variant ?? node().variant ?? 'subtle'}>
+              <Badge class="max-w-full" variant={own()?.variant ?? node().variant ?? 'subtle'}>
                 {own()?.icon}
-                {words(node().value, props.card)}
+                <span class="min-w-0 truncate">{words(node().value, props.card)}</span>
               </Badge>
             )
           }}
@@ -117,7 +117,7 @@ function CardNode(props: { node: ComponentNode; card: KanbanCardContext }): JSX.
           {(node) => (
             <span class="inline-flex min-w-0 items-center gap-1.5">
               <Avatar size="xs">
-                <AvatarFallback>{initialsFrom(words(node().value, props.card))}</AvatarFallback>
+                <AvatarFallback content={initialsFrom(words(node().value, props.card))} />
               </Avatar>
               <span class="min-w-0 truncate">
                 <Text variant="caption">{words(node().value, props.card)}</Text>
@@ -132,11 +132,12 @@ function CardNode(props: { node: ComponentNode; card: KanbanCardContext }): JSX.
                 type="button"
                 variant={node().action === 'start' ? 'default' : 'outline'}
                 size="xs"
-                class="relative"
-                disabled={node().action === 'start' && props.card.busy()}
-                onClick={() => (node().action === 'start' ? props.card.start() : props.card.open())}
+                class="relative max-w-full"
+                onClick={(event) =>
+                  node().action === 'start' ? props.card.start(event) : props.card.open()
+                }
               >
-                {node().label}
+                <span class="min-w-0 truncate">{node().label}</span>
               </Button>
             </Show>
           )}

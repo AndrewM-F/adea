@@ -2,7 +2,15 @@ import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
 import { slotContribution } from '@adea-ai/app-sdk/registry'
 import { Play, Plus, Search } from '@lucide/solid'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+} from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
@@ -81,6 +89,8 @@ type Props = Readonly<{
    */
   review?: Readonly<{ required: () => boolean; onChange: (required: boolean) => void }>
   selectedTaskId: string | null
+  /** Whether another board shows in place of this one, so a task selected elsewhere is for it. */
+  handsOver?: () => boolean
   tasks: readonly TaskSummary[]
 }>
 
@@ -93,6 +103,9 @@ const taskPanelModule = createLazyModule(() =>
 /** The lanes where Octy's runner holds a task, so its note on the card still says something true. */
 const RUN_NOTE_STATES = new Set<TaskSummary['lifecycleState']>(['queued', 'in_progress'])
 
+const cardTrigger = (card: HTMLElement | undefined) =>
+  card?.querySelector<HTMLElement>('[data-slot="board-card-trigger"]') ?? undefined
+
 export function TaskBoard(props: Props) {
   // The board releases any post-close background repair when it unmounts.
   // Solid disposes parent cleanups before child ones, so a lease created by a
@@ -103,10 +116,22 @@ export function TaskBoard(props: Props) {
   // A board kept mounted behind another view has left as surely as an unmounted one: its repair
   // ends with it, so a later view's own modal state is never undone by an observer it cannot see.
   const viewActive = useViewActive()
+  // Follows `viewActive` from the effect below: the lease ends before the panel closes, whose own
+  // cleanup then restores the page behind it.
+  const [showing, setShowing] = createSignal(untrack(viewActive))
+  // The task this board's own card opened.
+  let openedTaskId: string | undefined
   createEffect(
     viewActive,
     (active) => {
-      if (!active) cancelTaskBackgroundLease()
+      setShowing(active)
+      if (active) return
+      cancelTaskBackgroundLease()
+      // The panel is modal over the whole window, so it does not outlast the board's turn there.
+      setCreating(false)
+      const selectedId = props.selectedTaskId
+      if (selectedId && (selectedId === openedTaskId || !props.handsOver?.())) props.onSelect(null)
+      openedTaskId = undefined
     },
     { defer: true }
   )
@@ -115,7 +140,9 @@ export function TaskBoard(props: Props) {
   const [boardError, setBoardError] = createSignal<string | null>(null)
   // A failed load, start or move is a toast; the board keeps its place.
   createNoticeToast(boardError, { key: 'task-board-error' })
-  const selected = createMemo(() => props.tasks.find(({ id }) => id === props.selectedTaskId))
+  const selected = createMemo(() =>
+    showing() ? props.tasks.find(({ id }) => id === props.selectedTaskId) : undefined
+  )
   // A function argument is a compute, so the component is returned from one.
   const [panel, setPanel] = createSignal<typeof TaskPanel | undefined>(() =>
     taskPanelModule.current()
@@ -176,9 +203,13 @@ export function TaskBoard(props: Props) {
     const project = task.projectId ? projectNames().get(task.projectId) : undefined
     return project?.includes(needle) ?? false
   }
+  // A task just archived stays in the list until it is next read, but no lane holds it.
+  const boardTasks = createMemo(() =>
+    props.tasks.filter((task) => task.lifecycleState !== 'archived')
+  )
   const visibleTasks = createMemo(() => {
     const needle = query().trim().toLowerCase()
-    return needle ? props.tasks.filter((task) => matches(task, needle)) : props.tasks
+    return needle ? boardTasks().filter((task) => matches(task, needle)) : boardTasks()
   })
   // Each lane mounts a page of cards and the next page when its last card nears view. A card the
   // person is acting on (the open task, one just moved) stays mounted wherever it lands.
@@ -186,6 +217,13 @@ export function TaskBoard(props: Props) {
   const [pinned, setPinned] = createSignal<ReadonlySet<string>>(new Set())
   const pin = (taskId: string) =>
     setPinned((current) => (current.has(taskId) ? current : new Set(current).add(taskId)))
+  // An opened card stays when its panel closes, wherever the panel moved it.
+  createEffect(
+    () => props.selectedTaskId,
+    (taskId) => {
+      if (taskId) pin(taskId)
+    }
+  )
   const lanes = createMemo(() => {
     const keep = pinned()
     const selectedId = props.selectedTaskId
@@ -218,12 +256,58 @@ export function TaskBoard(props: Props) {
     return taskLanes.map((lane) => ({ ...lane, count: totals.get(lane.id) ?? 0 }))
   })
 
-  const queueFromCard = async (task: TaskSummary) => {
+  let section: HTMLElement | undefined
+  const cardElement = (taskId: string) =>
+    section?.querySelector(`[data-task-card="${taskId}"]`)?.closest<HTMLElement>('article') ??
+    undefined
+
+  // A card that changes lane is drawn anew there. The Board carries focus along for its own moves;
+  // for any other (Start, a refused move, someone else's) it follows here instead of dropping to
+  // the page. It never scrolls: the card may land in a lane the person is not looking at.
+  let focused: Readonly<{ taskId: string; card: HTMLElement; trigger: boolean }> | undefined
+  const trackFocus = (event: FocusEvent) => {
+    const target = event.target as HTMLElement
+    const card = target.closest<HTMLElement>('article') ?? undefined
+    const taskId = card?.querySelector<HTMLElement>('[data-task-card]')?.dataset.taskCard
+    focused = card && taskId ? { taskId, card, trigger: target === cardTrigger(card) } : undefined
+  }
+  const releaseFocus = () => {
+    const left = focused
+    // A card taken out of the page also reports focus leaving; its focus is still to follow.
+    queueMicrotask(() => {
+      if (focused === left && left?.card.isConnected && !left.card.matches(':focus-within'))
+        focused = undefined
+    })
+  }
+  createEffect(
+    () => lanes().tasks,
+    () => {
+      if (!focused || focused.card.isConnected || document.activeElement !== document.body) return
+      const card = cardElement(focused.taskId)
+      // Gone from the board: a card that comes back later has no claim on focus.
+      if (!card) {
+        focused = undefined
+        return
+      }
+      const target = focused.trigger ? cardTrigger(card) : card
+      target?.focus({ preventScroll: true })
+    }
+  )
+
+  // Cards whose Start is on its way. Another card's write never holds one back.
+  const starting = new Set<string>()
+  const queueFromCard = async (task: TaskSummary, event: MouseEvent) => {
+    // The second click of a double-click lands on the next card, which moved up into its place.
+    if (event.detail > 1 || starting.has(task.id)) return
+    starting.add(task.id)
     setBoardError(null)
+    pin(task.id)
     try {
       await props.onQueue(task)
     } catch {
       setBoardError('Couldn’t start this task. Try again.')
+    } finally {
+      starting.delete(task.id)
     }
   }
 
@@ -261,18 +345,25 @@ export function TaskBoard(props: Props) {
     requestPanel()
     setCreating(false)
     setBoardError(null)
+    openedTaskId = taskId
     props.onSelect(taskId)
   }
 
   return (
-    <section class="conventional-kanban" aria-labelledby="task-board-title">
+    <section
+      ref={(element) => (section = element)}
+      class="conventional-kanban"
+      aria-labelledby="task-board-title"
+      onFocusIn={trackFocus}
+      onFocusOut={releaseFocus}
+    >
       <header class="conventional-kanban__toolbar">
         <div class="conventional-kanban__heading">
           <Heading as="h1" size="card" id="task-board-title">
             Kanban
           </Heading>
           <span class="text-xs text-muted-foreground tabular-nums" aria-label={taskCountLabel()}>
-            {props.tasks.length}
+            {boardTasks().length}
           </span>
         </div>
         <InputGroup class="w-full max-w-72">
@@ -289,7 +380,7 @@ export function TaskBoard(props: Props) {
         </InputGroup>
         <Show when={query()}>
           <span class="conventional-kanban__filter-result" role="status">
-            {visibleTasks().length} of {props.tasks.length}
+            {visibleTasks().length} of {boardTasks().length}
           </span>
         </Show>
         <Show when={props.review}>
@@ -310,6 +401,7 @@ export function TaskBoard(props: Props) {
           class={props.review ? undefined : 'ms-auto'}
           onClick={() => {
             requestPanel()
+            setBoardError(null)
             props.onSelect(null)
             setCreating(true)
           }}
@@ -356,6 +448,7 @@ export function TaskBoard(props: Props) {
               </Show>
               <KanbanCardTree
                 app={custom().app.id}
+                taskId={entry.key}
                 tree={custom().tree}
                 card={{
                   field: (name) => {
@@ -384,9 +477,8 @@ export function TaskBoard(props: Props) {
                     return { variant: option.badge, icon: badgeIcon(option.Icon) }
                   },
                   canStart: () => task().lifecycleState === 'created',
-                  busy: () => props.busy,
                   open: () => openTask(task().id),
-                  start: () => void queueFromCard(task()),
+                  start: (event) => void queueFromCard(task(), event),
                 }}
               />
             </BoardCardBody>
@@ -398,7 +490,7 @@ export function TaskBoard(props: Props) {
               <Show when={lanes().laneEnds.has(entry.key)}>
                 <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
               </Show>
-              <div class="conventional-kanban-card__header">
+              <div class="conventional-kanban-card__header" data-task-card={entry.key}>
                 <BoardCardTrigger aria-haspopup="dialog" onClick={() => openTask(task().id)}>
                   {task().title}
                 </BoardCardTrigger>
@@ -425,7 +517,7 @@ export function TaskBoard(props: Props) {
                   {(value) => (
                     <Badge variant="subtle">
                       <ProjectIcon iconKey={value().iconKey} />
-                      {value().name}
+                      <span class="min-w-0 truncate">{value().name}</span>
                     </Badge>
                   )}
                 </Show>
@@ -448,7 +540,7 @@ export function TaskBoard(props: Props) {
                     {(name) => (
                       <>
                         <Avatar size="xs">
-                          <AvatarFallback>{initialsFrom(name())}</AvatarFallback>
+                          <AvatarFallback content={initialsFrom(name())} />
                         </Avatar>
                         <span>{name()}</span>
                       </>
@@ -461,8 +553,7 @@ export function TaskBoard(props: Props) {
                     variant="default"
                     size="xs"
                     class="relative ms-auto"
-                    disabled={props.busy}
-                    onClick={() => void queueFromCard(task())}
+                    onClick={(event) => void queueFromCard(task(), event)}
                   >
                     <Play aria-hidden="true" />
                     Start
@@ -504,8 +595,12 @@ export function TaskBoard(props: Props) {
                   {...props}
                   mode="edit"
                   opener={takeOpener()}
+                  returnFocus={() => cardTrigger(cardElement(taskId))}
                   task={props.tasks.find(({ id }) => id === taskId)!}
-                  onClose={() => props.onSelect(null)}
+                  onClose={() => {
+                    openedTaskId = undefined
+                    props.onSelect(null)
+                  }}
                   onError={setBoardError}
                 />
               )}
@@ -517,7 +612,7 @@ export function TaskBoard(props: Props) {
   )
 
   function taskCountLabel() {
-    const count = props.tasks.length
+    const count = boardTasks().length
     return `${count} ${count === 1 ? 'task' : 'tasks'}`
   }
 }

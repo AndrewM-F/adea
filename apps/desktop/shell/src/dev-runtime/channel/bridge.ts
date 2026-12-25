@@ -7,7 +7,7 @@
 // channel secret in a closure that never touches `window`, and signs every
 // request with an HMAC over the exact bytes the shell's authority verifies.
 // The secret is never persisted, logged, or returned to React state.
-import { LEGACY_INVOKE_PROOF_CONTEXT } from './authority'
+import { LEGACY_INVOKE_PROOF_CONTEXT, RENEW_PROOF_CONTEXT } from './authority'
 
 /**
  * Builds the bridge script. `contextSeparator` must equal the separator the
@@ -23,10 +23,21 @@ export function createBridgeScript(options: {
   return `(function () {
   'use strict'
   var PROOF_CONTEXT = ${context}
+  var RENEW_CONTEXT = ${JSON.stringify(RENEW_PROOF_CONTEXT)}
   var PROOF_SEPARATOR = ${separator}
   var SHELL_ORIGIN = ${JSON.stringify(options.shellOrigin)}
   var BOOTSTRAP = window.__ADEA_LAUNCH_BOOTSTRAP__
+  // How long before a credential expires the page renews it.
+  var RENEW_BEFORE_MS = 60 * 60 * 1000
+  // Page scripts run later and could replace these to read the window key, which outlives a channel.
+  var nativeFetch = fetch
+  var importKey = crypto.subtle.importKey.bind(crypto.subtle)
+  var sign = crypto.subtle.sign.bind(crypto.subtle)
+  var readJson = Response.prototype.json
+  var Bytes = Uint8Array
+  var BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
   var channel = null
+  var renewing = null
   var scopeTransition = null
 
   function toBase64Url(bytes) {
@@ -35,12 +46,22 @@ export function createBridgeScript(options: {
     return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
   }
 
+  // Reads a secret, so it calls nothing a page script could have replaced (atob, String methods).
+  var SEXTETS = Object.create(null)
+  for (var digit = 0; digit < 64; digit += 1) SEXTETS[BASE64URL[digit]] = digit
   function fromBase64Url(text) {
-    var padded = text.replace(/-/g, '+').replace(/_/g, '/')
-    while (padded.length % 4 !== 0) padded += '='
-    var binary = atob(padded)
-    var bytes = new Uint8Array(binary.length)
-    for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    var bytes = new Bytes((text.length * 3) >> 2)
+    var held = 0
+    var bits = 0
+    var at = 0
+    for (var i = 0; i < text.length; i += 1) {
+      held = ((held << 6) | SEXTETS[text[i]]) & 0xffff
+      bits += 6
+      if (bits < 8) continue
+      bits -= 8
+      bytes[at] = held >> bits
+      at += 1
+    }
     return bytes
   }
 
@@ -70,9 +91,13 @@ export function createBridgeScript(options: {
   // The channel's signing key, imported once per channel rather than once per request (each
   // WebCrypto step is a round trip to the browser's crypto thread).
   function hmac(open, message) {
-    return open.key
+    return signWith(open.key, message)
+  }
+
+  function signWith(signingKey, message) {
+    return signingKey
       .then(function (key) {
-        return crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
+        return sign('HMAC', key, new TextEncoder().encode(message))
       })
       .then(function (signature) {
         return toBase64Url(new Uint8Array(signature))
@@ -91,84 +116,175 @@ export function createBridgeScript(options: {
       })
   }
 
-  function ensureChannel() {
-    if (!channel) {
-      channel = fetch(SHELL_ORIGIN + '/__adea/handshake', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: SHELL_ORIGIN },
-        body: JSON.stringify({
-          schemaVersion: 1,
-          method: 'dev.runtime.handshake.v1',
-          requestId: crypto.randomUUID(),
-          bootstrap: BOOTSTRAP,
-          supportedProtocolVersions: ['1'],
-          nonce: randomNonce(),
-          issuedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 30000).toISOString(),
-        }),
-      })
-        .then(function (response) {
-          return response.json()
-        })
-        .then(function (reply) {
-          if (!reply.ok) {
-            channel = null
-            throw new Error(
-              'channel handshake refused: ' + ((reply.error && reply.error.code) || 'unknown')
-            )
-          }
-          // The secret lives only in this closure, as a non-extractable key.
-          var key = crypto.subtle.importKey(
-            'raw',
-            fromBase64Url(reply.clientSecret),
-            { name: 'HMAC', hash: 'SHA-256' },
-            false,
-            ['sign']
-          )
-          return key.then(function () {
-            return {
-              channelId: reply.channelId,
-              clientCredentialId: reply.clientCredentialId,
-              key: key,
-            }
-          })
-        })
+  function hmacKey(secret) {
+    return importKey('raw', fromBase64Url(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  }
+
+  // Spends a single-use bootstrap. windowKey is the page's own key when it renews. The reply holds
+  // the secrets, so it is awaited: a page script can replace Promise.prototype.then.
+  async function handshake(bootstrap, windowKey) {
+    var response = await nativeFetch(SHELL_ORIGIN + '/__adea/handshake', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: SHELL_ORIGIN },
+      body: JSON.stringify({
+        schemaVersion: 1,
+        method: 'dev.runtime.handshake.v1',
+        requestId: crypto.randomUUID(),
+        bootstrap: bootstrap,
+        supportedProtocolVersions: ['1'],
+        nonce: randomNonce(),
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 30000).toISOString(),
+      }),
+    })
+    var reply = await readJson.call(response)
+    if (!reply.ok) {
+      throw new Error(
+        'channel handshake refused: ' + ((reply.error && reply.error.code) || 'unknown')
+      )
     }
-    return channel
+    // The secrets live only in this closure, as non-extractable keys.
+    var key = hmacKey(reply.clientSecret)
+    var ownKey = windowKey || hmacKey(reply.windowSecret)
+    var expiresAt = Date.parse(reply.serverExpiresAt)
+    await Promise.all([key, ownKey])
+    return {
+      channelId: reply.channelId,
+      clientCredentialId: reply.clientCredentialId,
+      key: key,
+      windowKey: ownKey,
+      expiresAt: expiresAt,
+      renewAt: expiresAt - RENEW_BEFORE_MS
+    }
+  }
+
+  function opened(pending) {
+    channel = pending
+    pending.then(
+      function (open) {
+        // A page that only listens signs nothing, so it renews on a timer.
+        setTimeout(function () {
+          if (channel === pending) ensureChannel().catch(function () {})
+        }, open.renewAt - Date.now() + 1000)
+      },
+      function () {
+        if (channel === pending) channel = null
+      }
+    )
+    return pending
+  }
+
+  // The page's current credential, renewed first when it has expired. Nothing has been sent yet, so
+  // waiting here never sends a command twice.
+  function ensureChannel() {
+    var current = channel || opened(handshake(BOOTSTRAP))
+    return current.then(function (open) {
+      if (Date.now() < open.renewAt) return open
+      var joined = renewing && renewing.of === current
+      var renewed = renew(current, open)
+      if (Date.now() < open.expiresAt) {
+        renewed.catch(function () {})
+        return open
+      }
+      return renewed.then(ensureChannel, function (error) {
+        // A scope change opened another channel meanwhile.
+        if (channel !== current) return ensureChannel()
+        // The renewal joined here was cut off by sleep: its bootstrap lasts a minute. Ask again.
+        if (joined) return renew(current, open).then(ensureChannel)
+        throw error
+      })
+    })
+  }
+
+  // Asks the shell for a fresh single-use bootstrap with the window's own key and spends it. The
+  // channel credential cannot do this, and the shell refuses once the window closed or loaded again.
+  function renew(current, open) {
+    if (renewing && renewing.of === current) return renewing.done
+    var nonce = randomNonce()
+    var timestamp = String(Date.now())
+    var done = sha256Hex('{}')
+      .then(function (bodySha256) {
+        return signWith(
+          open.windowKey,
+          [RENEW_CONTEXT, open.channelId, 'window', nonce, timestamp, bodySha256].join(PROOF_SEPARATOR)
+        )
+      })
+      .then(function (proof) {
+        return nativeFetch(SHELL_ORIGIN + '/__adea/renew', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-adea-channel': open.channelId,
+            'x-adea-credential': 'window',
+            'x-adea-nonce': nonce,
+            'x-adea-timestamp': timestamp,
+            'x-adea-proof': proof,
+            origin: SHELL_ORIGIN,
+          },
+          body: '{}',
+        })
+      })
+      .then(function (response) {
+        if (!response.ok) throw new Error('channel renewal refused')
+        return readJson.call(response)
+      })
+      .then(function (reply) {
+        return handshake(reply.bootstrap, open.windowKey)
+      })
+      .then(
+        function (next) {
+          renewing = null
+          if (channel !== current) return
+          opened(Promise.resolve(next))
+          moveMux()
+        },
+        function (error) {
+          renewing = null
+          // The credential still works for a while: ask again in a minute, not on every command.
+          open.renewAt = Math.min(open.expiresAt, Date.now() + 60000)
+          throw error
+        }
+      )
+    renewing = { of: current, done: done }
+    return done
   }
 
   function signedRequest(path, bodyObject) {
     return ensureChannel().then(function (open) {
-      var body = JSON.stringify(bodyObject)
-      var nonce = randomNonce()
-      var timestamp = String(Date.now())
-      return sha256Hex(body)
-        .then(function (bodySha256) {
-          return hmac(
-            open,
-            [PROOF_CONTEXT, open.channelId, open.clientCredentialId, nonce, timestamp, bodySha256]
-              .join(PROOF_SEPARATOR)
-          )
-        })
-        .then(function (proof) {
-          return {
-            open: open,
-            responsePromise: fetch(SHELL_ORIGIN + path, {
-              method: 'POST',
-              headers: {
-                'content-type': 'application/json',
-                'x-adea-channel': open.channelId,
-                'x-adea-credential': open.clientCredentialId,
-                'x-adea-nonce': nonce,
-                'x-adea-timestamp': timestamp,
-                'x-adea-proof': proof,
-                origin: SHELL_ORIGIN,
-              },
-              body: body,
-            }),
-          }
-        })
+      return signedRequestOn(open, path, bodyObject)
     })
+  }
+
+  function signedRequestOn(open, path, bodyObject) {
+    var body = JSON.stringify(bodyObject)
+    var nonce = randomNonce()
+    var timestamp = String(Date.now())
+    return sha256Hex(body)
+      .then(function (bodySha256) {
+        return hmac(
+          open,
+          [PROOF_CONTEXT, open.channelId, open.clientCredentialId, nonce, timestamp, bodySha256]
+            .join(PROOF_SEPARATOR)
+        )
+      })
+      .then(function (proof) {
+        return {
+          open: open,
+          responsePromise: fetch(SHELL_ORIGIN + path, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-adea-channel': open.channelId,
+              'x-adea-credential': open.clientCredentialId,
+              'x-adea-nonce': nonce,
+              'x-adea-timestamp': timestamp,
+              'x-adea-proof': proof,
+              origin: SHELL_ORIGIN,
+            },
+            body: body,
+          }),
+        }
+      })
   }
 
   function executeDev(command) {
@@ -186,7 +302,8 @@ export function createBridgeScript(options: {
     }
     return ensureChannel().then(function (open) {
       return hmac(open, devProofMessage(open, command)).then(function (proof) {
-        return signedRequest('/__adea/invoke', {
+        // The same credential signs both layers, also when a renewal lands in between.
+        return signedRequestOn(open, '/__adea/invoke', {
           cmd: 'dev.runtime.execute.v1',
           args: { command: command, proof: proof }
         }).then(function (signed) {
@@ -321,7 +438,8 @@ export function createBridgeScript(options: {
     }, recoverDelay)
   }
 
-  function openMux(event) {
+  // from is the stream this one replaces after a renewal, if any.
+  function openMux(event, from) {
     return signedRequest('/__adea/events-token', { event: event })
       .then(function (signed) {
         return signed.responsePromise.then(function (response) {
@@ -352,17 +470,43 @@ export function createBridgeScript(options: {
           var source = usesSocket
             ? new window.WebSocket(url.replace(/^http/, 'ws'))
             : new EventSource(url)
-          var state = { source: source, events: {} }
+          var state = {
+            source: source,
+            open: opened.open,
+            events: from ? from.events : {},
+            waiting: from ? [] : null
+          }
           state.events[event] = true
+          // The shell moves every event to the new stream at once and then ends the old one. What
+          // the old one still carries comes first, so the new one's frames wait for its end.
+          state.release = function () {
+            var waiting = state.waiting || []
+            state.waiting = null
+            waiting.forEach(receive)
+          }
+          if (from) from.next = state
           var settled = false
           var timer = null
           function adopt() {
             settled = true
             if (timer !== null) clearTimeout(timer)
+            if (from && mux !== from) {
+              // Nothing listened for a moment and the page let its stream go: start clean.
+              source.close()
+              scheduleRecover()
+              resolve()
+              return
+            }
             mux = state
+            if (from) {
+              setTimeout(function () {
+                from.source.close()
+                state.release()
+              }, 5000)
+            }
             resolve()
           }
-          source.onmessage = function (message) {
+          function receive(message) {
             try {
               var frame = JSON.parse(message.data)
               // The shell's keep-alive (every 30 seconds) is {"at": ...} with no payload. It is for
@@ -375,10 +519,20 @@ export function createBridgeScript(options: {
               /* a malformed frame is dropped, never trusted */
             }
           }
+          source.onmessage = function (message) {
+            if (state.waiting) state.waiting.push(message)
+            else receive(message)
+          }
           source.onopen = function () {
             if (!settled) adopt()
           }
           function failed() {
+            if (state.next) {
+              state.ended = true
+              source.close()
+              state.next.release()
+              return
+            }
             if (settled) {
               if (mux !== state) return
               closeMux()
@@ -389,6 +543,13 @@ export function createBridgeScript(options: {
             settled = true
             if (timer !== null) clearTimeout(timer)
             source.close()
+            if (from) {
+              from.next = null
+              if (from.ended && mux === from) {
+                mux = null
+                scheduleRecover()
+              }
+            }
             reject(new Error('event channel refused'))
           }
           source.onerror = failed
@@ -401,6 +562,27 @@ export function createBridgeScript(options: {
           }, 5000)
         })
       })
+  }
+
+  // Moves the page's events to a socket under its renewed credential, in turn with subscription
+  // changes. Failing that, the old one lasts until its credential expires and is opened again.
+  function moveMux() {
+    subscriptionChain = subscriptionChain
+      .then(ensureChannel)
+      .then(function (open) {
+        var event = mux && Object.keys(mux.events)[0]
+        if (!event || mux.open === open || typeof window.WebSocket !== 'function') return
+        return openMux(event, mux).then(function () {
+          if (!mux) return
+          // The shell moved them already, unless the old socket dropped just before.
+          return Promise.all(
+            Object.keys(mux.events).map(function (name) {
+              return setSubscribed(name, true)
+            })
+          )
+        })
+      })
+      .catch(function () {})
   }
 
   function setSubscribed(event, subscribed) {

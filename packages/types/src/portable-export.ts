@@ -42,6 +42,11 @@ import {
   type MessageBodyStatus,
   type SealedMessageBody,
 } from './index'
+import {
+  TASK_FOLLOW_UP_LIMIT,
+  TASK_FOLLOW_UP_TITLE_LIMIT,
+  type TaskFollowUp,
+} from './task-follow-up'
 
 export const PORTABLE_WORKSPACE_EXPORT_FORMAT = 'adea.portable-workspace-export' as const
 export const PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION = 2 as const
@@ -522,11 +527,16 @@ export type PortableContentRef = Readonly<{
   updatedAt: string
 }>
 
+/** A check a task has scheduled, without the lead turn that ran it: that is runtime state. */
+export type PortableTaskFollowUp = Omit<TaskFollowUp, 'intentId'>
+
 export type PortableTask = Readonly<{
   agentId: string | null
   channelId: string | null
   createdAt: string
   creatorUserId: string
+  /** Left out when there are none, as in every document written before follow-ups travelled. */
+  followUps?: readonly PortableTaskFollowUp[]
   kind: 'bug' | 'chore' | 'feature'
   lifecycleState:
     | 'archived'
@@ -682,12 +692,12 @@ type FieldSpec =
   | Readonly<{ kind: 'bool' }>
   | Readonly<{ kind: 'enum'; nullable?: true; values: readonly string[] }>
   | Readonly<{ kind: 'int'; min: number }>
-  | Readonly<{ kind: 'list'; item: FieldSpec; max: number }>
+  | Readonly<{ kind: 'list'; item: FieldSpec; max: number; optional?: true }>
   | Readonly<{ kind: 'literal'; value: number | string }>
   | Readonly<{ kind: 'object'; fields: RecordSpec }>
   | Readonly<{ kind: 'sha256' }>
   | Readonly<{ kind: 'text'; max: number; nonEmpty?: true; nullable?: true }>
-  | Readonly<{ kind: 'timestamp'; nullable?: true }>
+  | Readonly<{ kind: 'timestamp'; nullable?: true; optional?: true }>
   | Readonly<{ kind: 'uuid'; nullable?: true }>
   | Readonly<{ kind: 'variant'; tag: string; variants: Readonly<Record<string, RecordSpec>> }>
 
@@ -928,6 +938,26 @@ const recordSpecsV2 = {
     ...recordSpecs.messages,
     artifactIds: { kind: 'list', item: uuid, max: 1000 },
   },
+  tasks: {
+    ...recordSpecs.tasks,
+    followUps: {
+      kind: 'list',
+      item: {
+        kind: 'object',
+        fields: {
+          author: { kind: 'enum', values: ['agent', 'person'] },
+          createdAt: timestamp,
+          dueAt: timestamp,
+          firedAt: { kind: 'timestamp', optional: true },
+          id: uuid,
+          state: { kind: 'enum', values: ['cancelled', 'fired', 'scheduled'] },
+          title: { kind: 'text', max: TASK_FOLLOW_UP_TITLE_LIMIT, nonEmpty: true },
+        },
+      },
+      max: TASK_FOLLOW_UP_LIMIT,
+      optional: true,
+    },
+  },
 } as const satisfies Readonly<Record<string, RecordSpec>>
 
 const workspaceSpec = {
@@ -967,6 +997,7 @@ const contentSpecV2 = {
   artifacts: familySpec(recordSpecsV2.artifacts),
   contentRefs: familySpec(recordSpecsV2.contentRefs),
   messages: familySpec(recordSpecsV2.messages),
+  tasks: familySpec(recordSpecsV2.tasks),
 } as const satisfies RecordSpec
 
 const documentSpecV1 = {
@@ -1106,11 +1137,13 @@ function checkRecord(spec: RecordSpec, value: unknown, path: string, sink: Issue
     return
   }
   for (const key of Object.keys(spec)) {
+    const field = spec[key]!
     if (!Object.hasOwn(value, key)) {
+      if ('optional' in field && field.optional) continue
       sink.add('missing_field', `${path}.${key}`, 'is required')
       continue
     }
-    checkField(spec[key]!, value[key], `${path}.${key}`, sink)
+    checkField(field, value[key], `${path}.${key}`, sink)
   }
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(spec, key))

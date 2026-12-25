@@ -1476,6 +1476,12 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
   test('strictly decodes the channel handshake request and reply', () => {
     expect(decodeDevChannelHandshakeRequest(handshakeRequest)).toEqual(handshakeRequest)
     expect(decodeDevChannelHandshakeReply(handshakeReply)).toEqual(handshakeReply)
+    // A page load's own handshake also carries its window key; a renewal's does not.
+    const firstReply = { ...handshakeReply, windowSecret: handshakeReply.clientSecret }
+    expect(decodeDevChannelHandshakeReply(firstReply)).toEqual(firstReply)
+    expect(() =>
+      decodeDevChannelHandshakeReply({ ...handshakeReply, windowSecret: 'short' })
+    ).toThrow('windowSecret')
     expect(() =>
       decodeDevChannelHandshakeRequest({
         ...handshakeRequest,

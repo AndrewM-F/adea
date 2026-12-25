@@ -27,6 +27,7 @@ import {
   parsePiDeviceRelayPresence,
   parsePiRelaySessionApproval,
   verifyPiRelayDeviceDenial,
+  RELAY_APPROVALS_PERSON_LIMIT_CODE,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
   PI_DEVICE_RELAY_INTENT_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
@@ -1302,10 +1303,23 @@ export const handlePiDeviceRelaySessionApprovalsProgram = (
         }
       )
       if (created.status === 400) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
-      if (created.status === 429)
-        return workspaceJsonResponse({ code: 'RELAY_APPROVALS_FULL' }, access.resolution, request, {
-          status: 429,
-        })
+      if (created.status === 429) {
+        // The person's own waiting requests, or the whole workspace's, fill the queue.
+        const own = (yield* settledStep(() => created.text())).includes(
+          RELAY_APPROVALS_PERSON_LIMIT_CODE
+        )
+        return workspaceJsonResponse(
+          {
+            code: own ? RELAY_APPROVALS_PERSON_LIMIT_CODE : 'RELAY_APPROVALS_FULL',
+            message: own
+              ? 'You already have several requests waiting. Answer one, or wait 10 minutes.'
+              : 'This workspace has too many requests waiting. Try again in a few minutes.',
+          },
+          access.resolution,
+          request,
+          { status: 429 }
+        )
+      }
       if (created.status !== 201) return yield* Effect.fail(new RelayServiceUnavailable())
       return workspaceJsonResponse(
         yield* settledStep(() => created.json()),

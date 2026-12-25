@@ -66,3 +66,42 @@ test('a created Task closes its panel', async () => {
   const open = dialog()
   expect(open === null || open.hasAttribute('data-closed') || !open.isConnected).toBe(true)
 })
+
+test('a create that fails after the panel is gone is reported by the board', async () => {
+  const reported: string[] = []
+  let refuse: ((reason: Error) => void) | undefined
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <TaskPanel
+        mode="create"
+        agents={[]}
+        busy={false}
+        projects={[]}
+        tasks={[]}
+        onClose={() => undefined}
+        onCreate={() => new Promise((_resolve, reject) => (refuse = reject))}
+        onError={(message) => reported.push(message)}
+      />
+    ),
+    root
+  )
+  mounted.push(dispose)
+  flush()
+  await settle()
+  const title = dialog()!.querySelector<HTMLInputElement>('input[name="title"], input')!
+  title.value = 'Write release notes'
+  title.dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
+  const create = [...dialog()!.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Create task'
+  )!
+  create.click()
+  flush()
+  await settle()
+  dispose()
+  refuse!(new Error('refused'))
+  await settle()
+  expect(reported).toEqual(['Couldn’t create the task. Try again.'])
+})

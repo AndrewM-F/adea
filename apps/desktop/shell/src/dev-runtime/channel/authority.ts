@@ -37,6 +37,8 @@ import { ChannelRejection } from './rejection'
 import { MAX_APP_WINDOWS } from '../../app-windows'
 
 export const LEGACY_INVOKE_PROOF_CONTEXT = 'adea-invoke-v1'
+/** Separates a window's renewal proof from every proof a channel credential can make. */
+export const RENEW_PROOF_CONTEXT = 'adea-window-renew-v1'
 
 /**
  * The trusted internal-caller marker for `dispatchLocal` (the in-process
@@ -70,6 +72,7 @@ const COMMAND_EXPIRY_MS = 60_000
 const CLOCK_SKEW_MS = 30_000
 const CHANNEL_LIFETIME_MS = 12 * 60 * 60_000
 export const MAX_CONTROL_BYTES = 256 * 1024
+const RENEWAL_BOOTSTRAP_MS = 60_000
 const NONCE_RETENTION_MS = 30_000
 const MAX_NONCES_PER_KEY = 4096
 /** The main window's page loads, plus one live channel per pop-out window (app-windows.ts). */
@@ -118,12 +121,27 @@ export type ChannelRejectionCounters = Readonly<{
   commandsRefused: number
 }>
 
-type ChannelRecord = {
+type ChannelCredential = {
   clientCredentialId: string
   secret: Buffer
+  expiresAt: number
+}
+
+/**
+ * One page load of a window. Its credential lasts CHANNEL_LIFETIME_MS and is never extended: a page
+ * open for longer gets a new one under the same channel id, so its streams and event subscriptions
+ * stay its own. The record goes when the window loads again, closes, or every channel is revoked.
+ */
+type ChannelRecord = {
+  credential: ChannelCredential
+  /** The credential before a renewal; requests already signed with it work until its own expiry. */
+  previous?: ChannelCredential
+  /** Proves the page itself when it renews. Works for nothing else and never leaves the bridge. */
+  windowSecret: Buffer
+  /** The single-use bootstrap of a renewal under way. */
+  renewal?: { value: string; expiresAt: number }
   generation: number
   createdAt: number
-  expiresAt: number
   /**
    * Outstanding single-use event-stream tokens by token value. A page subscribes to several events
    * at once, so each mint needs its own slot: one shared slot let every later mint overwrite the
@@ -332,18 +350,26 @@ export function createChannelAuthority(options?: {
     bucket.set(nonce, expiresAt + NONCE_RETENTION_MS)
   }
 
-  function channelFor(identity: ChannelIdentity): ChannelRecord {
+  /** The channel and the live or expired credential an identity names. */
+  function credentialOf(identity: ChannelIdentity) {
     const channel = channels.get(identity.channelId)
-    if (!channel || channel.clientCredentialId !== identity.clientCredentialId) {
+    const credential = [channel?.credential, channel?.previous].find(
+      (candidate) => candidate?.clientCredentialId === identity.clientCredentialId
+    )
+    return channel && credential ? { channel, credential } : undefined
+  }
+
+  function channelFor(identity: ChannelIdentity) {
+    const found = credentialOf(identity)
+    if (!found) {
       counters.channelUnauthenticated += 1
       throw new ChannelRejection('channel_unauthenticated', 'unknown channel credential', 401)
     }
-    if (channel.expiresAt <= now()) {
-      channels.delete(identity.channelId)
+    if (found.credential.expiresAt <= now()) {
       counters.tokenExpired += 1
       throw new ChannelRejection('token_expired', 'channel credential expired', 401)
     }
-    return channel
+    return found
   }
 
   function requireTrusted(context: { trusted: boolean }, kind: ChannelAuditRecord['kind']): void {
@@ -385,15 +411,74 @@ export function createChannelAuthority(options?: {
     return value
   }
 
-  /** The bootstrap's owner: `main` for the launch bootstrap, a window id, or undefined. */
-  function matchBootstrap(presented: string): { windowId?: string } | undefined {
-    let matched: { windowId?: string } | undefined
+  /** An older page load of the main window may still have its record: only the newest renews. */
+  function isNewestLoad(channelId: string, channel: ChannelRecord): boolean {
+    return (
+      [...channels].findLast(([, other]) => other.windowId === channel.windowId)?.[0] === channelId
+    )
+  }
+
+  /** The bootstrap's owner: the main window's load, a pop-out's load, or a page that renews. */
+  function matchBootstrap(
+    presented: string
+  ): { windowId?: string; renews?: [string, ChannelRecord] } | undefined {
+    let matched: ReturnType<typeof matchBootstrap>
     // Every candidate is compared, so the match's position does not show in the timing.
     if (bootstrap && !bootstrap.consumed && constantTimeEqualString(presented, bootstrap.value))
       matched = {}
     for (const [windowId, value] of windowBootstraps)
       if (constantTimeEqualString(presented, value) && !matched) matched = { windowId }
+    for (const [channelId, channel] of channels)
+      if (
+        channel.renewal &&
+        channel.renewal.expiresAt > now() &&
+        isNewestLoad(channelId, channel) &&
+        constantTimeEqualString(presented, channel.renewal.value) &&
+        !matched
+      )
+        matched = { renews: [channelId, channel] }
     return matched
+  }
+
+  const renewalProofs = createChannelProofVerifier<undefined>({
+    now,
+    context: RENEW_PROOF_CONTEXT,
+    resolve: ({ channelId, credentialId }) => {
+      const channel = channels.get(channelId)
+      // The page's own key, valid as long as its record: see ChannelRecord.
+      return channel && credentialId === 'window'
+        ? { secret: channel.windowSecret, expiresAt: Number.MAX_SAFE_INTEGER, principal: undefined }
+        : undefined
+    },
+  })
+
+  /**
+   * Gives a live window's page the single-use bootstrap for its next credential, before or after
+   * the current one expires (a laptop can sleep through the expiry). The proof is the page's own
+   * window key: a channel credential, live or expired, cannot renew itself.
+   */
+  function renewChannel(input: {
+    headers: Record<string, string | undefined>
+    body: string
+  }): string {
+    const channelId = header(input.headers, 'x-adea-channel')
+    const verdict = renewalProofs.verify({
+      channelId,
+      credentialId: header(input.headers, 'x-adea-credential'),
+      nonce: header(input.headers, 'x-adea-nonce'),
+      timestamp: header(input.headers, 'x-adea-timestamp'),
+      proof: header(input.headers, 'x-adea-proof'),
+      body: input.body,
+    })
+    if (!verdict.ok) throw legacyProofRejection(verdict.code)
+    const channel = channels.get(channelId)!
+    if (!isNewestLoad(channelId, channel)) {
+      counters.channelUnauthenticated += 1
+      throw new ChannelRejection('channel_unauthenticated', 'the window has loaded again', 401)
+    }
+    const value = randomBytes(32).toString('base64url')
+    channel.renewal = { value, expiresAt: now() + RENEWAL_BOOTSTRAP_MS }
+    return value
   }
 
   /** Revokes the channels a pop-out window's pages opened (the window closed). */
@@ -413,6 +498,55 @@ export function createChannelAuthority(options?: {
   /** The pop-out window a channel belongs to; undefined for the main window or an unknown channel. */
   function channelWindowId(channelId: string): string | undefined {
     return channels.get(channelId)?.windowId
+  }
+
+  function newCredential(at: number): ChannelCredential {
+    // A nonce is swept only by the next request under its own credential, and a renewed one has none.
+    for (const key of nonces.keys()) sweepNonces(key, at)
+    return {
+      clientCredentialId: randomUUID(),
+      secret: randomBytes(32),
+      expiresAt: at + CHANNEL_LIFETIME_MS,
+    }
+  }
+
+  function acceptHandshake(
+    request: { requestId: string },
+    channelId: string,
+    { credential, generation }: ChannelRecord,
+    at: number
+  ): Extract<DevChannelHandshakeReply, { ok: true }> {
+    audit({
+      at: iso(at),
+      kind: 'handshake_accepted',
+      channelId,
+      clientCredentialId: credential.clientCredentialId,
+    })
+    return {
+      schemaVersion: 1,
+      method: 'dev.runtime.handshake.v1',
+      requestId: request.requestId,
+      ok: true,
+      channelId,
+      clientCredentialId: credential.clientCredentialId,
+      clientSecret: credential.secret.toString('base64url'),
+      channelGeneration: generation,
+      protocolVersion: '1',
+      serverExpiresAt: iso(credential.expiresAt),
+      observedAt: iso(at),
+    }
+  }
+
+  /** Spends a renewal bootstrap: a new credential for the same page load. */
+  function renewed(
+    request: { requestId: string },
+    [channelId, channel]: [string, ChannelRecord],
+    at: number
+  ): DevChannelHandshakeReply {
+    channel.renewal = undefined
+    channel.previous = channel.credential
+    channel.credential = newCredential(at)
+    return acceptHandshake(request, channelId, channel, at)
   }
 
   function handshake(raw: unknown, context: { trusted: boolean }): DevChannelHandshakeReply {
@@ -443,6 +577,7 @@ export function createChannelAuthority(options?: {
         audit({ at: iso(at), kind: 'handshake_refused', errorCode: 'token_expired' })
         throw new ChannelRejection('token_expired', 'handshake window is invalid', 401)
       }
+      if (owner.renews) return renewed(request, owner.renews, at)
       if (owner.windowId === undefined) bootstrap!.consumed = true
       else {
         windowBootstraps.delete(owner.windowId)
@@ -458,34 +593,17 @@ export function createChannelAuthority(options?: {
         if (oldest) channels.delete(oldest[0])
       }
       const channelId = randomUUID()
-      const clientCredentialId = randomUUID()
       const channel: ChannelRecord = {
-        clientCredentialId,
-        secret: randomBytes(32),
+        credential: newCredential(at),
+        windowSecret: randomBytes(32),
         generation: 1,
         createdAt: at,
-        expiresAt: at + CHANNEL_LIFETIME_MS,
         ...(owner.windowId === undefined ? {} : { windowId: owner.windowId }),
       }
       channels.set(channelId, channel)
-      audit({
-        at: iso(at),
-        kind: 'handshake_accepted',
-        channelId,
-        clientCredentialId,
-      })
       return {
-        schemaVersion: 1,
-        method: 'dev.runtime.handshake.v1',
-        requestId: request.requestId,
-        ok: true,
-        channelId,
-        clientCredentialId,
-        clientSecret: channel.secret.toString('base64url'),
-        channelGeneration: channel.generation,
-        protocolVersion: '1',
-        serverExpiresAt: iso(channel.expiresAt),
-        observedAt: iso(at),
+        ...acceptHandshake(request, channelId, channel, at),
+        windowSecret: channel.windowSecret.toString('base64url'),
       }
     } catch (error) {
       if (error instanceof ChannelRejection) {
@@ -517,9 +635,8 @@ export function createChannelAuthority(options?: {
     maxNonces: MAX_NONCES_PER_KEY,
     maxBodyBytes: MAX_CONTROL_BYTES,
     resolve: ({ channelId, credentialId }) => {
-      const channel = channels.get(channelId)
-      if (!channel || channel.clientCredentialId !== credentialId) return undefined
-      return { secret: channel.secret, expiresAt: channel.expiresAt, principal: undefined }
+      const found = credentialOf({ channelId, clientCredentialId: credentialId })
+      return found && { ...found.credential, principal: undefined }
     },
   })
 
@@ -665,7 +782,7 @@ export function createChannelAuthority(options?: {
       // Steps 1-2: frame structure, channel credential, proof, freshness,
       // replay. Capability derivation and scope admission follow the proof.
       const frame = decodeAuthorizedDevFrame(raw)
-      const channel = channelFor(frame)
+      const { credential } = channelFor(frame)
       const issuedAt = Date.parse(frame.command.issuedAt)
       const expiresAt = Date.parse(frame.command.expiresAt)
       if (issuedAt > at + CLOCK_SKEW_MS) {
@@ -681,7 +798,7 @@ export function createChannelAuthority(options?: {
         throw new ChannelRejection('token_expired', 'command expired', 401)
       }
       const expectedProof = hmac(
-        channel.secret,
+        credential.secret,
         devCommandProofMessage({
           channelId: frame.channelId,
           clientCredentialId: frame.clientCredentialId,
@@ -1027,7 +1144,7 @@ export function createChannelAuthority(options?: {
     identity: ChannelIdentity,
     event: string
   ): { token: string; expiresAt: string } {
-    const channel = channelFor(identity)
+    const { channel } = channelFor(identity)
     if (event.length === 0 || event.length > 256) {
       throw new ChannelRejection('invalid_state', 'event name is malformed', 400)
     }
@@ -1042,7 +1159,7 @@ export function createChannelAuthority(options?: {
   }
 
   function consumeEventsToken(identity: ChannelIdentity, event: string, token: string): boolean {
-    const channel = channelFor(identity)
+    const { channel } = channelFor(identity)
     const minted = channel.eventsTokens?.get(token)
     if (!minted) return false
     if (minted.expiresAt < now()) {
@@ -1090,7 +1207,7 @@ export function createChannelAuthority(options?: {
   }
 
   function mintStreamGrant(input: StreamGrantRequest): DevStreamGrant {
-    const channel = channelFor(input.identity)
+    const { credential } = channelFor(input.identity)
     const at = now()
     const grant: DevStreamGrant = {
       schemaVersion: 1,
@@ -1109,7 +1226,7 @@ export function createChannelAuthority(options?: {
       at: iso(at),
       kind: 'stream_granted',
       channelId: grant.channelId,
-      clientCredentialId: channel.clientCredentialId,
+      clientCredentialId: credential.clientCredentialId,
       resource: `${grant.resource.kind}:${grant.resource.id}:${grant.resource.generation}`,
     })
     return grant
@@ -1129,7 +1246,7 @@ export function createChannelAuthority(options?: {
     const at = now()
     try {
       const attach: DevStreamAttach = decodeDevStreamAttach(input.attach)
-      const channel = channelFor(input.identity)
+      const { credential } = channelFor(input.identity)
       const record = attach.grantId ? grants.get(attach.grantId) : undefined
       if (!record) {
         counters.capabilityDenied += 1
@@ -1165,7 +1282,7 @@ export function createChannelAuthority(options?: {
         // requestId shape was validated by the decoder; nothing further to do.
       }
       const expected = hmac(
-        channel.secret,
+        credential.secret,
         devStreamAttachProofMessage({ channelId: input.identity.channelId, attach })
       )
       if (!constantTimeEqual(expected, Buffer.from(attach.proof, 'base64url'))) {
@@ -1174,7 +1291,7 @@ export function createChannelAuthority(options?: {
         throw new ChannelRejection('identity_mismatch', 'attach proof did not verify', 403)
       }
       consumeNonce(
-        `${channel.clientCredentialId}\u0000\u0000\u0000`,
+        `${credential.clientCredentialId}\u0000\u0000\u0000`,
         attach.nonce,
         record.expiresAt
       )
@@ -1183,7 +1300,7 @@ export function createChannelAuthority(options?: {
         at: iso(at),
         kind: 'stream_attach_accepted',
         channelId: input.identity.channelId,
-        clientCredentialId: channel.clientCredentialId,
+        clientCredentialId: credential.clientCredentialId,
         resource: `${record.grant.resource.kind}:${record.grant.resource.id}:${record.grant.resource.generation}`,
       })
       return record.grant
@@ -1260,6 +1377,7 @@ export function createChannelAuthority(options?: {
     revokeWindowChannels,
     channelWindowId,
     handshake,
+    renewChannel,
     authenticateLegacyRequest,
     execute,
     reauthorizeCommand,
@@ -1269,11 +1387,15 @@ export function createChannelAuthority(options?: {
     mintEventsToken,
     consumeEventsToken,
     canDeliverEvents(identity: ChannelIdentity): boolean {
-      const channel = channels.get(identity.channelId)
-      return (
-        channel?.clientCredentialId === identity.clientCredentialId && channel.expiresAt > now()
-      )
+      const expiresAt = credentialOf(identity)?.credential.expiresAt
+      return expiresAt !== undefined && expiresAt > now()
     },
+    /** Whether a channel's page load still has its record, its credential expired or not. */
+    isOpen: (channelId: string): boolean => channels.has(channelId),
+    /** Whether an identity is its page's newest credential, not the one it renewed. */
+    isCurrentCredential: (identity: ChannelIdentity): boolean =>
+      channels.get(identity.channelId)?.credential.clientCredentialId ===
+      identity.clientCredentialId,
     registerCommandProvider,
     unregisterCommandProvider,
     registerStreamProvider,

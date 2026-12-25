@@ -934,11 +934,11 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
       const row = one('SELECT summary FROM tasks WHERE id = ? LIMIT 1', id)
       return row ? (JSON.parse(row.summary as string) as TaskSummary) : undefined
     },
-    /** The task whose conversation a channel is, if any. */
+    /** The task whose conversation a channel is, if any: never a job, which names the chat that asked. */
     taskOfChannel(channelId: string): TaskSummary | undefined {
       return all('SELECT summary FROM tasks')
         .map((row) => JSON.parse(row.summary as string) as TaskSummary)
-        .find((task) => task.conversation.channelId === channelId)
+        .find((task) => !task.job && task.conversation.channelId === channelId)
     },
     task(workspaceId: string, id: string): TaskSummary | undefined {
       const row = one(

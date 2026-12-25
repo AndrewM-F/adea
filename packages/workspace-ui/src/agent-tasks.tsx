@@ -194,6 +194,9 @@ function observeWhileAttended(tick: () => void, period: number): () => void {
   return visibleInterval(tick, period)
 }
 
+/** Whether what had the keyboard's focus was removed or hidden: the browser puts it on the page. */
+const focusDropped = () => !document.activeElement || document.activeElement === document.body
+
 function readExpanded(): boolean {
   try {
     return window.localStorage.getItem(EXPANDED_STORAGE_KEY) === '1'
@@ -260,6 +263,7 @@ export function AgentTasks(props: {
   /** Dictation for the composers; without it they have no microphone. */
   voice?: VoiceClient
 }) {
+  let panel: HTMLElement | undefined
   // ---- The sidebar's tabs: Tasks, then the shown agent's Automations and Results -------------
   const [panelTab, setPanelTab] = createSignal<AgentTasksTab>('tasks')
   const showsAutomations = () => panelTab() === 'automations' && props.automations !== undefined
@@ -331,7 +335,9 @@ export function AgentTasks(props: {
       .slice(0, FOLLOWED_TASKS)
       .join('\u0000')
   )
+  let turnReads = 0
   const readTurns = async (workspaceId: string, channels: readonly string[]) => {
+    const asked = ++turnReads
     const read = await Promise.all(
       channels.map(async (channel) => {
         try {
@@ -345,7 +351,8 @@ export function AgentTasks(props: {
         }
       })
     )
-    if (workspaceId !== props.workspaceId) return
+    // A slower read never replaces what a later one said.
+    if (workspaceId !== props.workspaceId || asked !== turnReads) return
     const next = new Map(read)
     const current = turnSignals()
     if (next.size !== current.size || [...next].some(([key, value]) => current.get(key) !== value))
@@ -356,12 +363,14 @@ export function AgentTasks(props: {
       ? `${props.workspaceId}\u0001${followedChannels()}`
       : undefined
   )
-  createEffect(followKey, (key) => {
+  const readFollowed = (key: string | undefined) => {
     if (!key) return
     const [workspaceId, joined] = key.split('\u0001') as [string, string]
-    const channels = joined.split('\u0000')
-    return observeWhileAttended(() => void readTurns(workspaceId, channels), TURN_POLL_MS)
-  })
+    void readTurns(workspaceId, joined.split('\u0000'))
+  }
+  createEffect(followKey, (key) =>
+    key ? observeWhileAttended(() => readFollowed(key), TURN_POLL_MS) : undefined
+  )
 
   // ---- Jobs the lead spins off ---------------------------------------------------------------
   // Every job is a Task, recorded when Adea observes it. While Tasks shows, each conversation whose
@@ -423,11 +432,23 @@ export function AgentTasks(props: {
     return list
   })
   const [query, setQuery] = createSignal<TaskOverviewQuery>(DEFAULT_TASK_OVERVIEW_QUERY)
-  const groups = createMemo(() => groupTaskOverview(items(), query()))
+  const projects = () => props.tasks?.projects?.() ?? []
+  // The picker can only name (and clear) a project the workspace has: one that was archived, or
+  // belongs to the workspace just left, filters nothing.
+  const projectFilter = createMemo(() => {
+    const id = query().projectId
+    return projects().some((project) => project.id === id) ? id : undefined
+  })
+  const groups = createMemo(() => {
+    const { projectId: _chosen, ...rest } = query()
+    const projectId = projectFilter()
+    return groupTaskOverview(items(), projectId ? { ...rest, projectId } : rest)
+  })
   const [importantOpen, setImportantOpen] = createSignal(true)
   const [resolvedOpen, setResolvedOpen] = createSignal(false)
   const [searching, setSearching] = createSignal(false)
   let searchInput: HTMLInputElement | undefined
+  let searchButton: HTMLButtonElement | undefined
   const setSort = (sort: TaskOverviewSort) => setQuery((current) => ({ ...current, sort }))
   const toggleStatus = (status: TaskOverviewStatus) =>
     setQuery((current) => {
@@ -444,8 +465,8 @@ export function AgentTasks(props: {
   const closeSearch = () => {
     setSearching(false)
     setQuery((current) => ({ ...current, search: '' }))
+    queueMicrotask(() => searchButton?.focus())
   }
-  const projects = () => props.tasks?.projects?.() ?? []
   const projectName = (projectId: string | undefined) =>
     projectId ? projects().find((project) => project.id === projectId)?.name : undefined
 
@@ -455,22 +476,31 @@ export function AgentTasks(props: {
     const id = openId()
     return id ? items().find((item) => item.id === id) : undefined
   }
+  const rows = () => [
+    ...(panel?.querySelectorAll<HTMLElement>('.workspace-tasks__list [data-task-row]') ?? []),
+  ]
+  const focusRow = (id: string | undefined) =>
+    (rows().find((entry) => entry.dataset.taskRow === id) ?? panel)?.focus()
+  /** Back to the list, with the keyboard on the row the task was opened from. */
+  const closeTask = () => {
+    const id = openId()
+    setOpenId(undefined)
+    queueMicrotask(() => focusRow(id))
+  }
   /** The open task, for the detail, which is drawn only while there is one. */
   const openEntry = () => openItem() as TaskOverviewItem
   const position = () => {
     const item = openItem()
     const resolved = item?.status === 'resolved'
     const list = resolved ? groups().resolved : groups().important
-    const index = Math.max(
-      0,
-      list.findIndex((entry) => entry.id === openId())
-    )
+    // -1 when the filters or the search leave the open task out: Next is then the first one shown.
+    const index = list.findIndex((entry) => entry.id === openId())
     const previous = list[index - 1]
     const next = list[index + 1]
     return {
       label: resolved ? 'Resolved' : 'Important',
       index,
-      total: Math.max(list.length, 1),
+      total: list.length,
       ...(previous ? { onPrevious: () => setOpenId(previous.id) } : {}),
       ...(next ? { onNext: () => setOpenId(next.id) } : {}),
     }
@@ -479,11 +509,36 @@ export function AgentTasks(props: {
   createEffect(
     () => Boolean(openId() && props.tasks?.state() === 'ready' && !openItem()),
     (gone) => {
-      if (gone) setOpenId(undefined)
+      if (!gone) return
+      setOpenId(undefined)
+      if (focusDropped()) panel?.focus()
     }
   )
   const selectedChannelTask = () =>
     props.channelId ? items().find((item) => item.channelId === props.channelId)?.id : undefined
+
+  // Replies by task: a draft outlives its detail, which closes with Back, Next and Escape, and a
+  // reply still being sent is not offered again when its task is reopened.
+  const [replyDrafts, setReplyDrafts] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const [sendingReplies, setSendingReplies] = createSignal<ReadonlySet<string>>(new Set())
+  const setReplyDraft = (taskId: string, text: string) =>
+    setReplyDrafts((current) => {
+      const next = new Map(current)
+      if (text) next.set(taskId, text)
+      else next.delete(taskId)
+      return next
+    })
+  const sendReply = async (item: TaskOverviewItem, text: string) => {
+    setSendingReplies((current) => new Set([...current, item.id]))
+    try {
+      await props.tasks!.reply(item.task, text)
+      setReplyDraft(item.id, '')
+      // The reply started a turn: a task that was Ready for review or stopped is Working again.
+      readFollowed(followKey())
+    } finally {
+      setSendingReplies((current) => new Set([...current].filter((id) => id !== item.id)))
+    }
+  }
 
   // ---- Add a task ----------------------------------------------------------------------------
   const [draft, setDraft] = createSignal('')
@@ -497,7 +552,7 @@ export function AgentTasks(props: {
     setAdding(true)
     setFailure(null)
     try {
-      const projectId = query().projectId
+      const projectId = projectFilter()
       await create(projectId ? { title, projectId } : { title })
       setDraft('')
     } catch {
@@ -508,10 +563,18 @@ export function AgentTasks(props: {
   }
 
   // A row's menu (Mark as done, Reopen): its failure is a toast, like the composer's.
-  const runRowAction = async (action: () => Promise<unknown>, kind: 'done' | 'reopen') => {
+  const runRowAction = async (
+    item: TaskOverviewItem,
+    action: () => Promise<unknown>,
+    kind: 'done' | 'reopen'
+  ) => {
     setFailure(null)
+    const listed = rows().map((entry) => entry.dataset.taskRow)
+    const index = listed.indexOf(item.id)
     try {
       await action()
+      // The row left for the other group: the one that took its place has the keyboard.
+      if (focusDropped()) focusRow(listed[index + 1] ?? listed[index - 1])
     } catch {
       setFailure(
         kind === 'reopen'
@@ -527,6 +590,14 @@ export function AgentTasks(props: {
     const next = !expanded()
     setExpanded(next)
     writeExpanded(next)
+    // The sidebar shows the open task over the list, whose header had this button.
+    if (!next && openId())
+      queueMicrotask(() => panel?.querySelector<HTMLElement>('[data-task-detail] h3')?.focus())
+  }
+  // At full size Tasks covers the conversation: opening one steps back to the sidebar beside it.
+  const openConversation = (channelId: string) => {
+    if (expanded()) toggleExpanded()
+    props.onOpenConversation?.(channelId)
   }
   const expandLabel = () =>
     expanded() ? 'Collapse tasks to the sidebar' : 'Expand tasks to full size'
@@ -546,7 +617,6 @@ export function AgentTasks(props: {
       : 'Expand automations to full size'
 
   // ---- The sidebar itself --------------------------------------------------------------------
-  let panel: HTMLElement | undefined
   onSettled(() => {
     if (overlaid()) panel?.focus()
   })
@@ -585,14 +655,15 @@ export function AgentTasks(props: {
   })
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
+    // In the sidebar an open task covers the list and its search: it closes first.
+    if (openId() && !fullSize()) {
+      event.preventDefault()
+      closeTask()
+      return
+    }
     if (searching()) {
       event.preventDefault()
       closeSearch()
-      return
-    }
-    if (openId() && !fullSize()) {
-      event.preventDefault()
-      setOpenId(undefined)
       return
     }
     if (!overlaid()) return
@@ -727,6 +798,7 @@ export function AgentTasks(props: {
         size="icon-sm"
         tooltip="Search tasks"
         aria-label="Search tasks"
+        ref={(element: HTMLButtonElement) => (searchButton = element)}
         onClick={() => {
           setSearching(true)
           queueMicrotask(() => searchInput?.focus())
@@ -816,7 +888,7 @@ export function AgentTasks(props: {
           <InputGroupInput
             ref={(element) => (searchInput = element)}
             type="search"
-            placeholder={`Search ${projectName(query().projectId) ?? 'tasks'}`}
+            placeholder={`Search ${projectName(projectFilter()) ?? 'tasks'}`}
             aria-label="Search tasks"
             value={query().search}
             onInput={(event) => {
@@ -865,12 +937,12 @@ export function AgentTasks(props: {
         data-task-project-picker=""
       >
         <FolderGit2 aria-hidden="true" />
-        {projectName(query().projectId) ?? 'All projects'}
+        {projectName(projectFilter()) ?? 'All projects'}
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent hideArrow class="w-56">
         <DropdownMenuRadioGroup
-          value={query().projectId ?? ''}
+          value={projectFilter() ?? ''}
           onChange={(value: unknown) => typeof value === 'string' && setProject(value || undefined)}
         >
           <DropdownMenuRadioItem value="" closeOnSelect>
@@ -959,7 +1031,7 @@ export function AgentTasks(props: {
             />
           )}
         </Show>
-        <Show when={projects().length > 1}>{projectPicker()}</Show>
+        <Show when={projects().length > 1 || projectFilter()}>{projectPicker()}</Show>
         <Show
           when={props.workspaceId && props.tasks}
           fallback={<EmptyDescription>Open a workspace to see its tasks.</EmptyDescription>}
@@ -1015,11 +1087,12 @@ export function AgentTasks(props: {
               onToggleResolved={() => setResolvedOpen((open) => !open)}
               onOpen={(item) => setOpenId(item.id)}
               rowActions={{
-                complete: (item) => runRowAction(() => props.tasks!.complete(item.task), 'done'),
+                complete: (item) =>
+                  runRowAction(item, () => props.tasks!.complete(item.task), 'done'),
                 ...(props.tasks?.reopen
                   ? {
                       reopen: (item: TaskOverviewItem) =>
-                        runRowAction(() => props.tasks!.reopen!(item.task), 'reopen'),
+                        runRowAction(item, () => props.tasks!.reopen!(item.task), 'reopen'),
                     }
                   : {}),
               }}
@@ -1048,7 +1121,8 @@ export function AgentTasks(props: {
               placeholder="Add a task…"
               aria-label="Add a task"
               value={draft()}
-              disabled={adding()}
+              // Not disabled: that drops the keyboard's focus, and the next task is typed here.
+              readonly={adding()}
               onInput={(event) => setDraft(event.currentTarget.value)}
             />
             <InputGroupAddon align="inline-end">
@@ -1079,7 +1153,7 @@ export function AgentTasks(props: {
     </div>
   )
 
-  const detail = () => (
+  const detail = (id: string) => (
     <TaskOverviewDetail
       client={props.client}
       workspaceId={props.workspaceId ?? ''}
@@ -1089,7 +1163,7 @@ export function AgentTasks(props: {
       position={position()}
       isOwner={props.isOwner}
       alwaysAllow={props.alwaysAllow}
-      onBack={() => setOpenId(undefined)}
+      onBack={closeTask}
       onComplete={(open) => props.tasks!.complete(open.task)}
       {...(props.tasks?.reopen
         ? { onReopen: (open: TaskOverviewItem) => props.tasks!.reopen!(open.task) }
@@ -1100,9 +1174,12 @@ export function AgentTasks(props: {
               props.tasks!.followUp!(open.task, command),
           }
         : {})}
-      onReply={(open, text) => props.tasks!.reply(open.task, text)}
+      draft={replyDrafts().get(id) ?? ''}
+      onDraft={(text) => setReplyDraft(id, text)}
+      sending={sendingReplies().has(id)}
+      onReply={sendReply}
       voice={props.voice}
-      onOpenConversation={props.onOpenConversation}
+      onOpenConversation={props.onOpenConversation && openConversation}
       onOpenSession={props.onOpenSession}
       renderAgentPane={props.renderAgentPane}
     />
@@ -1160,7 +1237,7 @@ export function AgentTasks(props: {
         >
           {(id) => (
             <div class="workspace-tasks__detail" data-task-id={id}>
-              {detail()}
+              {detail(id)}
             </div>
           )}
         </Show>
