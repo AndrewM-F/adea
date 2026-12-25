@@ -283,6 +283,33 @@ test('an uploaded image is a card in the image row, and Upload replaces it', asy
   expect(latest.background).toBe('upload')
 })
 
+test('removing the uploaded image moves focus to Upload', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  dispose = render(
+    () => (
+      <HomeCustomizeSheet
+        open
+        onOpenChange={() => {}}
+        settings={{ ...sceneSettings, background: 'upload' }}
+        widgets={[]}
+        theme="dark"
+        onChange={() => {}}
+        hasUpload
+        uploadUrl="blob:home-upload"
+        onUploaded={() => {}}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const remove = button('Remove your image') ?? button('Remove')!
+  remove.focus()
+  remove.click()
+  await settle()
+  await settle()
+  expect(document.activeElement).toBe(button('Replace your image')!)
+})
+
 test('with the upload gone no scene reads as picked, and each can be', async () => {
   const { HomeCustomizeSheet } = await import('../../src/home-customize')
   let latest: HomeSettingsV1 = { ...sceneSettings, background: 'upload' }

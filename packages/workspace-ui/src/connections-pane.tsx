@@ -3,6 +3,7 @@
 // (the authenticated Dev Runtime command path); ids and labels only — no
 // secret ever enters this view. Without the service (web-only) the pane
 // renders the typed unavailable state instead of dead controls.
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -60,7 +61,8 @@ export function ConnectionsPane(props: {
       : { kind: 'unavailable', text: CONNECTIONS_UNAVAILABLE_TEXT }
   )
   const [notice, setNotice] = createSignal<Notice>()
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  const setBusy = keepFocusWhile(markBusy)
 
   const load = async (): Promise<void> => {
     const service = props.service
@@ -172,12 +174,8 @@ export function ConnectionsPane(props: {
     },
     { onReady: () => void load() }
   )
-  const installErrors = () =>
-    preferredHarnesses().flatMap((entry) => {
-      const error = installer.view(entry.id)?.error
-      return error ? [error] : []
-    })
-  // An update's outcome and an install failure are toasts, so the sections keep their place.
+  // An update's outcome is a toast, so the sections keep their place; the install dialog below says
+  // what failed to install, from a row or from the dialog.
   createNoticeToast(() => notice()?.tone === 'alert' && notice()?.text, {
     key: 'connections-pane-error',
   })
@@ -185,10 +183,6 @@ export function ConnectionsPane(props: {
     key: 'connections-pane-status',
     tone: 'success',
   })
-  createNoticeToast(
-    () => showHarnesses() && props.service?.installHarness && installErrors().join(' '),
-    { key: 'connections-pane-install-error' }
-  )
   return (
     <Show
       when={

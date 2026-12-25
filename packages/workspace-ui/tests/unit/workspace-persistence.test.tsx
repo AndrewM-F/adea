@@ -19,6 +19,7 @@ import {
   emptyPersistedWorkspaceState,
   LEGACY_WORKSPACE_STORAGE_KEY,
 } from '../../src/workspace-persistence-storage'
+import { NEW_CONVERSATION_DRAFT } from '../../src/new-conversation-model'
 import { createWorkspaceStatePersister } from '../../src/workspace-state-persister'
 
 class MemoryStorage implements Storage {
@@ -918,4 +919,39 @@ test('a draft left by an earlier session is replaced when this session edits it,
   const snapshot = readWorkspacePersistenceSnapshot(storage, owner)
   expect(snapshot.conflicts).toEqual({})
   expect(snapshot.state.drafts.channel).toBe('hi')
+})
+
+test('a New conversation draft of one workspace does not open in another after a reload', async () => {
+  const storage = new MemoryStorage()
+  const browser = installBrowserStorage(storage)
+  const owner: WorkspacePersistenceOwner = { kind: 'principal', id: 'new-conversation-draft-owner' }
+  let mount = mountPersistenceProvider(() => owner)
+  try {
+    await tick()
+    expect(mount.ready()).toBe(true)
+    workspaceStore.getState().switchWorkspace('workspace-work')
+    await tick()
+    workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, 'Only for Work')
+    workspaceStore.getState().setDraft('channel-work', 'Kept with its channel')
+    await sleep(500)
+    // Through a third workspace at once, before anything is saved in between.
+    workspaceStore.getState().switchWorkspace('workspace-third')
+    await tick()
+    workspaceStore.getState().switchWorkspace('workspace-home')
+    await sleep(500)
+
+    // The window closes and opens again.
+    mount.dispose()
+    await tick()
+    mount = mountPersistenceProvider(() => owner)
+    await tick()
+
+    expect(mount.ready()).toBe(true)
+    expect(workspaceStore.snapshot().selectedWorkspaceId).toBe('workspace-home')
+    expect(workspaceStore.snapshot().drafts[NEW_CONVERSATION_DRAFT] ?? '').toBe('')
+    expect(workspaceStore.snapshot().drafts['channel-work']).toBe('Kept with its channel')
+  } finally {
+    mount.dispose()
+    browser.restore()
+  }
 })

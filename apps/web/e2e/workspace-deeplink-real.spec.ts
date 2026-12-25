@@ -39,7 +39,7 @@ async function createTarget(context: BrowserContext): Promise<string> {
   return targetId!
 }
 
-const targetTitle = 'Deep link target | ADEA'
+const targetTitle = /Deep link target \| ADEA$/
 
 test('a ?workspace= link selects the target, and a later revisit by ID selects it again', async ({
   page,

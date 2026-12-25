@@ -27,7 +27,6 @@ export function HarnessLaunchDefaults(props: {
   rows: readonly Row[]
 }) {
   const [state, setState] = createSignal<HarnessLaunchDefaultsState>()
-  const [saving, setSaving] = createSignal(false)
 
   const load = async () => {
     try {
@@ -38,24 +37,26 @@ export function HarnessLaunchDefaults(props: {
   }
   onSettled(() => void load())
 
-  const update = async (
-    patch: Readonly<{
-      skipPermissions?: boolean
-      fullscreen?: boolean
-      extraFlags?: Readonly<{ family: string; flags: string }>
-    }>
-  ) => {
+  type Patch = Readonly<{
+    skipPermissions?: boolean
+    fullscreen?: boolean
+    extraFlags?: Readonly<{ family: string; flags: string }>
+  }>
+  // One save at a time, each with the version the last one left. The controls stay enabled while
+  // one runs: disabling them drops the focus of whoever just pressed one or tabbed to the next.
+  let saves = Promise.resolve()
+  const update = (patch: Patch) => {
+    saves = saves.then(() => save(patch))
+  }
+  const save = async (patch: Patch) => {
     const current = state()
     if (!current) return
-    setSaving(true)
     try {
       setState(await props.service.update({ ...patch, expectedVersion: current.version }))
     } catch (error) {
       toast.error(failure('Saving launch defaults', error))
       // Re-read the stored state; never keep a guessed outcome.
       await load()
-    } finally {
-      setSaving(false)
     }
   }
 
@@ -64,7 +65,7 @@ export function HarnessLaunchDefaults(props: {
 
   const saveFlags = (family: string, text: string) => {
     if (text.trim() === flagsFor(family)) return
-    void update({ extraFlags: { family, flags: text } })
+    update({ extraFlags: { family, flags: text } })
   }
 
   return (
@@ -81,8 +82,7 @@ export function HarnessLaunchDefaults(props: {
             >
               <Switch
                 checked={current().skipPermissions}
-                disabled={saving()}
-                onChange={(checked: boolean) => void update({ skipPermissions: checked })}
+                onChange={(checked: boolean) => update({ skipPermissions: checked })}
                 aria-label="Skip permission prompts"
                 children={false}
               />
@@ -93,8 +93,7 @@ export function HarnessLaunchDefaults(props: {
             >
               <Switch
                 checked={current().fullscreen}
-                disabled={saving()}
-                onChange={(checked: boolean) => void update({ fullscreen: checked })}
+                onChange={(checked: boolean) => update({ fullscreen: checked })}
                 aria-label="Full screen"
                 children={false}
               />
@@ -112,7 +111,6 @@ export function HarnessLaunchDefaults(props: {
                     spellcheck={false}
                     autocomplete="off"
                     value={flagsFor(row.harnessId)}
-                    disabled={saving()}
                     onBlur={(event) => saveFlags(row.harnessId, event.currentTarget.value)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {

@@ -21,7 +21,7 @@ import type {
   SkillPlanRequest,
 } from '@adea-ai/types/dev-runtime'
 import { ArrowLeft, ChevronRight, RefreshCw } from '@lucide/solid'
-import { For, Show, createEffect, createSignal } from 'solid-js'
+import { For, Show, createEffect, createSignal, flush } from 'solid-js'
 
 import {
   SKILL_HARNESS_LABELS,
@@ -70,6 +70,7 @@ function SkillRow(props: { entry: SkillInventoryEntry; onOpen: () => void }) {
         variant="outline"
         size="lg"
         data-skill-entry={props.entry.name}
+        data-skill-entry-id={props.entry.id}
         title={props.entry.realPath}
         class="h-auto! w-full min-w-0 justify-start whitespace-normal"
         onClick={() => props.onOpen()}
@@ -284,6 +285,14 @@ export default function SkillsInstalledPane(props: {
     () => setOpenedId(undefined),
     { defer: true }
   )
+  let pane: HTMLDivElement | undefined
+  /** Back to the list, on the skill that was open. */
+  const back = () => {
+    const id = openedId()
+    setOpenedId(undefined)
+    flush()
+    if (id) pane?.querySelector<HTMLElement>(`[data-skill-entry-id="${CSS.escape(id)}"]`)?.focus()
+  }
   const groups = () => groupSkillEntries(snapshot.latest?.entries ?? [])
   // A rescan that fails over a list already shown is a toast; with no list, the pane says why.
   createNoticeToast(
@@ -295,7 +304,11 @@ export default function SkillsInstalledPane(props: {
   )
 
   return (
-    <div class="@container flex min-w-0 flex-col gap-2" data-skills-installed>
+    <div
+      ref={(element) => (pane = element)}
+      class="@container flex min-w-0 flex-col gap-2"
+      data-skills-installed
+    >
       <Show
         when={opened()}
         fallback={
@@ -373,7 +386,7 @@ export default function SkillsInstalledPane(props: {
             entry={entry()}
             target={props.target}
             client={props.client}
-            onBack={() => setOpenedId(undefined)}
+            onBack={back}
             onPlan={props.onPlan}
           />
         )}

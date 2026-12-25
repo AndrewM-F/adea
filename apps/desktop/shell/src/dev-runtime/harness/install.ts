@@ -46,6 +46,15 @@ const POSIX_SYSTEM_DIRS = [
   '/sbin',
 ]
 
+/**
+ * How the POSIX script command says that no installer ran. Piping curl straight into the shell
+ * loses a failed download: the shell reads nothing and exits 0, as if it had installed something.
+ */
+const NO_CURL_EXIT = 96
+const DOWNLOAD_FAILED_EXIT = 97
+/** npm exits with -EACCES when it may not write to its global folder. */
+const NPM_NO_ACCESS_EXIT = 243
+
 export type HarnessInstallRunner = (harnessId: InstallableHarnessId) => Promise<void>
 
 function isDevError(value: unknown): value is DevError {
@@ -89,7 +98,13 @@ export function harnessInstallCommand(
   }
   const args = method.args?.length ? ` -s -- ${method.args.map(shellQuote).join(' ')}` : ''
   return {
-    argv: ['/bin/sh', '-c', `curl -fsSL ${shellQuote(method.url)} | ${method.shell}${args}`],
+    argv: [
+      '/bin/sh',
+      '-c',
+      `command -v curl >/dev/null || exit ${NO_CURL_EXIT}; ` +
+        `script=$(curl -fsSL ${shellQuote(method.url)}) || exit ${DOWNLOAD_FAILED_EXIT}; ` +
+        `printf '%s\\n' "$script" | ${method.shell}${args}`,
+    ],
     env: method.env ?? {},
   }
 }
@@ -133,13 +148,28 @@ export function runInstallerCommand(
   const { name, npm, platform } = options
   const env = options.env ?? process.env
   const timeoutMs = options.timeoutMs ?? INSTALL_TIMEOUT_MS
-  const failed = (code: number | null): DevError =>
-    npm && code === 127
-      ? devError(
+  const failed = (code: number | null): DevError => {
+    if (npm && code === 127)
+      return devError(
+        'capability_unavailable',
+        `${name} installs with npm, and npm was not found. Install Node.js first.`
+      )
+    if (npm && code === NPM_NO_ACCESS_EXIT)
+      return devError(
+        'capability_unavailable',
+        `${name} installs with npm, and npm can’t write to its global folder.`
+      )
+    if (!npm && platform !== 'win32') {
+      if (code === NO_CURL_EXIT)
+        return devError(
           'capability_unavailable',
-          `${name} installs with npm, and npm was not found. Install Node.js first.`
+          `${name} installs with curl, and curl was not found. Install curl first.`
         )
-      : devError('unavailable', `the ${name} installer exited with ${code}`, true)
+      if (code === DOWNLOAD_FAILED_EXIT)
+        return devError('remote_unavailable', `the ${name} installer could not be downloaded`, true)
+    }
+    return devError('unavailable', `the ${name} installer exited with ${code}`, true)
+  }
   const notStarted = (): DevError =>
     npm
       ? devError(

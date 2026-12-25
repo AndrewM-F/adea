@@ -76,6 +76,47 @@ for (const [name, names, where] of [
     expect(decided).toEqual(['deny:int_1'])
   })
 
+const resolved = (requestId: string) => event('approval.resolved', { requestId })
+
+test('the keyboard keeps its place while a decision is on its way and when its card goes', async () => {
+  const [events, setEvents] = createSignal<readonly RuntimeEvent[]>([
+    requested('int_1', 'ls'),
+    requested('int_2', 'pwd'),
+  ])
+  const { promise, resolve: answered } = Promise.withResolvers<void>()
+  const transcript = document.createElement('div')
+  transcript.tabIndex = 0
+  const root = document.createElement('div')
+  transcript.append(root)
+  document.body.append(transcript)
+  dispose = render(
+    () => (
+      <LeadApprovalDecision
+        approvals={pendingLeadApprovals(events())}
+        canDecide
+        onDecide={() => promise}
+      />
+    ),
+    root
+  )
+  const allow = button('Allow once: Type into a terminal on a machine: ls')
+  allow.focus()
+  allow.click()
+  await settle()
+  // A disabled button would drop the focus it holds.
+  expect(allow.disabled).toBe(false)
+  expect(allow.getAttribute('aria-disabled')).toBe('true')
+  answered()
+  setEvents((held) => [...held, resolved('int_1')])
+  await settle()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe(
+    'Allow once: Type into a terminal on a machine: pwd'
+  )
+  setEvents((held) => [...held, resolved('int_2')])
+  await settle()
+  expect(document.activeElement === transcript).toBe(true)
+})
+
 test('a decision whose answer was lost is not reported as nothing approved', () => {
   for (const lost of [
     new Error('relay dropped'),

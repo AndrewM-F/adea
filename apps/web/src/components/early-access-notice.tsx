@@ -17,13 +17,16 @@ export function EarlyAccessNotice(props: { product?: 'ADEA' | 'Octy' }) {
         <p class="auth-introduction" role="status">
           Please open an issue on GitLab if you&apos;d like to contribute.
         </p>
-        <TextLink
-          href="https://gitlab.com/adea-ai/ade/adea/-/issues"
-          target="_blank"
-          rel="noreferrer"
-        >
-          ADEA on GitLab
-        </TextLink>
+        <div class="auth-actions">
+          <TextLink
+            href="https://gitlab.com/adea-ai/ade/adea/-/issues"
+            target="_blank"
+            rel="noreferrer"
+          >
+            ADEA on GitLab
+          </TextLink>
+          <TextLink href="/auth/sign-in">Sign in with another account</TextLink>
+        </div>
       </section>
     </main>
   )

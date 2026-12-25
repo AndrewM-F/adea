@@ -34,7 +34,7 @@ import {
   useNow,
 } from '@adea-ai/workspace-ui/home-widget-kit'
 import { CalendarClock, Check, ChevronRight, CircleCheck, X } from '@lucide/solid'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, flush, For, Show } from 'solid-js'
 
 import '../services'
 
@@ -77,6 +77,31 @@ function save(key: string, value: string) {
   }
 }
 
+/**
+ * Runs an action that takes the row it was pressed in off the list, then puts keyboard focus on the
+ * row that slides into its place, else on `fallback`. A pointer press keeps
+ * focus where the browser puts it.
+ */
+function takeRow(
+  event: MouseEvent & { currentTarget: HTMLElement },
+  action: () => void,
+  fallback: (card: HTMLElement | null) => HTMLElement | null | undefined
+) {
+  const row = event.currentTarget.closest<HTMLElement>('[data-home-row]')
+  const card = event.currentTarget.closest<HTMLElement>('[data-home-widget]')
+  const list = row?.parentElement
+  const index = row && list ? [...list.children].indexOf(row) : -1
+  action()
+  if (event.detail !== 0) return
+  flush()
+  const next = list?.isConnected
+    ? list.children[Math.min(index, list.children.length - 1)]
+    : undefined
+  const control = next?.querySelector<HTMLElement>('button')
+  control?.focus()
+  if (!control || document.activeElement !== control) fallback(card)?.focus()
+}
+
 function useHome() {
   const home = useService('home')
   if (!home) throw new Error('Home widgets need the home service')
@@ -116,10 +141,17 @@ export function NeedsYouWidget() {
     >
       <RowList items={pending()} visible={frame.rows()}>
         {(approval) => {
-          const answer = (choiceId: string) => {
-            setAnswered((all) => new Set([...all, approval.id]))
-            home.answer(approval.id, choiceId)
-          }
+          const answer = (choiceId: string, event: MouseEvent & { currentTarget: HTMLElement }) =>
+            takeRow(
+              event,
+              () => {
+                setAnswered((all) => new Set([...all, approval.id]))
+                home.answer(approval.id, choiceId)
+              },
+              (card) => card?.querySelector<HTMLElement>('h2 button')
+            )
+          /** The same answer stands beside every ask, so its name says which one it answers. */
+          const answerName = (label: string) => `${label}: ${approval.title}`
           const yes = () => approval.choices.find((choice) => choice.primary)
           const no = () => approval.choices.find((choice) => !choice.primary)
           /** Approve and deny draw as a check and a cross; any other set keeps its words. */
@@ -159,7 +191,8 @@ export function NeedsYouWidget() {
                             size="xs"
                             class="max-w-full min-w-0"
                             variant={choice.primary ? 'default' : 'outline'}
-                            onClick={() => answer(choice.id)}
+                            aria-label={answerName(choice.label)}
+                            onClick={(event) => answer(choice.id, event)}
                           >
                             <span class="truncate" title={choice.label}>
                               {choice.label}
@@ -174,18 +207,18 @@ export function NeedsYouWidget() {
                 <ActionButton
                   variant="default"
                   size="icon-xs"
-                  aria-label={yes()!.label}
+                  aria-label={answerName(yes()!.label)}
                   tooltip={yes()!.label}
-                  onClick={() => answer(yes()!.id)}
+                  onClick={(event) => answer(yes()!.id, event)}
                 >
                   <Check aria-hidden="true" />
                 </ActionButton>
                 <ActionButton
                   variant="outline"
                   size="icon-xs"
-                  aria-label={no()!.label}
+                  aria-label={answerName(no()!.label)}
                   tooltip={no()!.label}
-                  onClick={() => answer(no()!.id)}
+                  onClick={(event) => answer(no()!.id, event)}
                 >
                   <X aria-hidden="true" />
                 </ActionButton>
@@ -286,6 +319,8 @@ export function RemindersWidget() {
   const [draft, setDraft] = createSignal('')
   const [draftDue, setDraftDue] = createSignal<string>()
   const openReminders = () => reminders().filter((r) => !r.done).length
+  const dueName = () =>
+    draftDue() ? `Due ${homeReminderDueLabel(draftDue()!, now(), clock())?.label ?? ''}` : 'Due'
   let reminderInput: HTMLInputElement | undefined
   const addReminder = () => {
     const text = draft().trim()
@@ -312,50 +347,69 @@ export function RemindersWidget() {
   return (
     <>
       <Show when={reminders().length}>
-        <RowList items={reminders().toReversed()} visible={frame.rows()} gap="tight">
-          {(reminder) => (
-            <div class="group/reminder flex h-7 min-w-0 items-center gap-2.5 px-2">
-              <Checkbox
-                class="min-w-0 flex-1 items-center [&>div]:min-w-0"
-                labelClass="min-w-0"
-                label={
-                  <span class="block truncate" title={reminder.text}>
-                    {reminder.text}
-                  </span>
-                }
-                checked={reminder.done}
-                onChange={(done: boolean) =>
-                  setReminders((list) =>
-                    list.map((r) => (r.id === reminder.id ? { ...r, done } : r))
-                  )
-                }
-              />
-              <Show
-                when={reminder.due ? homeReminderDueLabel(reminder.due, now(), clock()) : undefined}
-              >
-                {(due) => (
-                  <span
-                    title={due().label}
-                    class={cn('shrink-0 text-xs text-muted-foreground tabular-nums', {
-                      'text-warning': due().overdue && !reminder.done,
-                    })}
+        {/* Rows by id, not by content: ticking one leaves its checkbox, and the focus on it, alone. */}
+        <RowList
+          items={reminders()
+            .map((r) => r.id)
+            .toReversed()}
+          visible={frame.rows()}
+          gap="tight"
+        >
+          {(id) => (
+            <Show when={reminders().find((r) => r.id === id)}>
+              {(reminder) => (
+                <div class="group/reminder flex h-7 min-w-0 items-center gap-2.5 px-2">
+                  <Checkbox
+                    class="min-w-0 flex-1 items-center [&>div]:min-w-0"
+                    labelClass="min-w-0"
+                    label={
+                      <span class="block truncate" title={reminder().text}>
+                        {reminder().text}
+                      </span>
+                    }
+                    checked={reminder().done}
+                    onChange={(done: boolean) =>
+                      setReminders((list) => list.map((r) => (r.id === id ? { ...r, done } : r)))
+                    }
+                  />
+                  <Show
+                    when={
+                      reminder().due
+                        ? homeReminderDueLabel(reminder().due!, now(), clock())
+                        : undefined
+                    }
                   >
-                    {due().short}
+                    {(due) => (
+                      <span
+                        title={due().label}
+                        class={cn('shrink-0 text-xs text-muted-foreground tabular-nums', {
+                          'text-warning': due().overdue && !reminder().done,
+                        })}
+                      >
+                        {due().short}
+                      </span>
+                    )}
+                  </Show>
+                  <span class="opacity-0 transition-opacity group-hover/reminder:opacity-100 focus-within:opacity-100">
+                    <ActionButton
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Remove ${reminder().text}`}
+                      tooltip="Remove"
+                      onClick={(event) =>
+                        takeRow(
+                          event,
+                          () => setReminders((list) => list.filter((r) => r.id !== id)),
+                          () => reminderInput
+                        )
+                      }
+                    >
+                      <X aria-hidden="true" />
+                    </ActionButton>
                   </span>
-                )}
-              </Show>
-              <span class="opacity-0 transition-opacity group-hover/reminder:opacity-100 focus-within:opacity-100">
-                <ActionButton
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Remove ${reminder.text}`}
-                  tooltip="Remove"
-                  onClick={() => setReminders((list) => list.filter((r) => r.id !== reminder.id))}
-                >
-                  <X aria-hidden="true" />
-                </ActionButton>
-              </span>
-            </div>
+                </div>
+              )}
+            </Show>
           )}
         </RowList>
       </Show>
@@ -383,12 +437,8 @@ export function RemindersWidget() {
             as={ActionButton}
             variant={draftDue() ? 'secondary' : 'ghost'}
             size="icon-xs"
-            aria-label="Due"
-            tooltip={
-              draftDue()
-                ? `Due ${homeReminderDueLabel(draftDue()!, now(), clock())?.label ?? ''}`
-                : 'Due'
-            }
+            aria-label={dueName()}
+            tooltip={dueName()}
           >
             <CalendarClock aria-hidden="true" />
           </PopoverTrigger>
@@ -417,8 +467,8 @@ export function RemindersWidget() {
                 </Show>
               </div>
               {/* The kit's calendar and time list, not a datetime-local field:
-                  that one opens a picker the engine and OS draw, so it
-                  looked different on macOS, Windows and Linux. */}
+that one opens a picker the engine and OS draw, so it
+looked different on macOS, Windows and Linux. */}
               <CalendarSurface
                 mode="single"
                 value={draftDue() ? new Date(draftDue()!) : null}

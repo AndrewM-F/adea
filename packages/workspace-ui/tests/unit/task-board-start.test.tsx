@@ -106,6 +106,15 @@ test('Start works on a card while another task is being written', async () => {
   expect(board.started).toEqual(['b'])
 })
 
+test('each card’s Start is named with its task', async () => {
+  const board = mountBoard([task('a'), task('b')])
+  await settle()
+  expect(['a', 'b'].map((id) => board.start(id)?.getAttribute('aria-label'))).toEqual([
+    'Start Task a',
+    'Start Task b',
+  ])
+})
+
 test('the second click of a double-click does not start the card that moved up', async () => {
   const board = mountBoard([task('a'), task('b')])
   await settle()

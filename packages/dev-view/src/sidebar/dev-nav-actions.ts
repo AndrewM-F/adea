@@ -4,7 +4,7 @@
  * registry operation with the worktree's resource binding where the registry
  * requires one, and reports a refusal as a message instead of throwing.
  */
-import type { Scope } from '@adea-ai/types/dev-runtime'
+import type { Repo, Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
   devOperationMetadataFor_dev_git_status,
@@ -15,6 +15,8 @@ import {
   devOperationMetadataFor_dev_project_authorizeRoot,
   devOperationMetadataFor_dev_project_list,
   devOperationMetadataFor_dev_project_unbind,
+  devOperationMetadataFor_dev_repo_inspect,
+  devOperationMetadataFor_dev_repo_list,
   devOperationMetadataFor_dev_session_create,
   devOperationMetadataFor_dev_session_delete,
   devOperationMetadataFor_dev_session_get,
@@ -708,6 +710,34 @@ export async function releaseOrphanRoot(
     typeof holder.version === 'number' ? holder.version : 1
   )
   return released.ok ? { ok: true, value: undefined } : released
+}
+
+/**
+ * Whether a project's folder (its first, or `repoId`'s) is a git repository, proven again on disk
+ * when the record says it is not: a folder that became one since (`git init`) gets its main
+ * checkout with the proof. Undefined when the runtime cannot say.
+ */
+export async function projectFolderIsGit(
+  runtime: Execute,
+  scope: Scope,
+  projectId: string,
+  repoId?: string
+): Promise<boolean | undefined> {
+  const listed = await run<{ items?: readonly Repo[] }>(
+    runtime,
+    devOperationMetadataFor_dev_repo_list,
+    { scope, body: { projectId, limit: 500 } }
+  )
+  const repos = listed.ok ? (listed.value?.items ?? []) : []
+  const repo = repoId === undefined ? repos[0] : repos.find((entry) => entry.id === repoId)
+  if (!repo) return undefined
+  if (repo.kind === 'git') return true
+  const proven = await run<{ repo?: Repo }>(runtime, devOperationMetadataFor_dev_repo_inspect, {
+    scope,
+    body: { repoId: repo.id, refresh: true },
+    resource: { kind: 'repository', id: repo.id, generation: repo.version },
+  })
+  return proven.ok ? proven.value?.repo?.kind === 'git' : undefined
 }
 
 /**

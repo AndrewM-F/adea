@@ -1,6 +1,6 @@
 /*
  * A center pane floated over the others (Float Pane, ⌥⌘↩). Drag its header to move it, drag its
- * corner to resize it; Float Pane again puts it back where it was in the layout.
+ * corner to resize it, or use the arrow keys on its header (with Shift they resize). Float Pane again puts it back where it was in the layout.
  */
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -17,6 +17,8 @@ const EDGE_GAP = 12
 export function FloatingPane(props: {
   leaf: Accessor<PaneLeaf>
   label: string
+  /** What the header shows, in words: the drag handle's accessible name says it too. */
+  name: string
   focused: boolean
   title: JSX.Element
   actions: JSX.Element
@@ -82,6 +84,18 @@ export function FloatingPane(props: {
     }[event.key]
     if (!step || !frame) return
     event.preventDefault()
+    if (event.shiftKey) {
+      // The stylesheet's smallest size holds; the center it floats in is the largest.
+      const bounds = (frame.offsetParent as HTMLElement | null)?.getBoundingClientRect()
+      if (!bounds) return
+      const room = { width: bounds.width - EDGE_GAP * 2, height: bounds.height - EDGE_GAP * 2 }
+      const width = Math.min(frame.offsetWidth + step[0]!, room.width)
+      const height = Math.min(frame.offsetHeight + step[1]!, room.height)
+      if (step[0]) frame.style.setProperty('width', `${width}px`)
+      if (step[1]) frame.style.setProperty('height', `${height}px`)
+      place(frame.offsetLeft, frame.offsetTop)
+      return
+    }
     place(frame.offsetLeft + step[0]!, frame.offsetTop + step[1]!)
   }
 
@@ -109,8 +123,8 @@ export function FloatingPane(props: {
             size="xs"
             // The same grab / grabbing cursor a tiled pane's header shows while it moves.
             class="w-full min-w-0 cursor-grab justify-start data-[dragging]:cursor-grabbing"
-            aria-label={`Move ${props.label}`}
-            tooltip="Drag to move. Arrow keys move it too."
+            aria-label={`Move ${props.name}`}
+            tooltip="Drag to move. Arrow keys move it, with Shift they resize it."
             onPointerDown={start}
             onPointerMove={move}
             onPointerUp={end}

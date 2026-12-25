@@ -18,6 +18,7 @@ import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
 import { Ellipsis } from '@lucide/solid'
 import { createEffect, createSignal, For, lazy, Loading, onCleanup, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import type { RoamAgentOps } from './areas'
 import type { RoamPeopleConnection } from './people-model'
 import { roamFailure, roamReadFailure } from './session-words'
@@ -213,54 +214,60 @@ export function RoamArchivedDialog(props: { roam: Roam; onClose: () => void }) {
       title="Archived conversations"
       description="Restore one to open it again."
     >
-      <Show
-        when={rows()}
-        fallback={<p class="m-0 text-sm text-muted-foreground">{failure() ?? 'Loading'}</p>}
-      >
-        {(all) => (
-          <Show
-            when={all().length > 0}
-            fallback={<p class="m-0 text-sm text-muted-foreground">Nothing is archived.</p>}
-          >
-            <ul class="m-0 flex list-none flex-col gap-1 p-0">
-              <For each={all()} keyed={(row) => row.id}>
-                {(row) => (
-                  <li class="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-                    <span class="min-w-0 flex-1 basis-24 truncate text-sm" title={row().name}>
-                      {row().name}
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busy() !== undefined}
-                      aria-label={`Restore ${row().name}`}
-                      onClick={() => void restore(row())}
-                    >
-                      Restore
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy() !== undefined}
-                      aria-label={`Delete ${row().name}`}
-                      onClick={() => {
-                        const kept = row()
-                        deleteRoamSession(props.roam, kept, (hidden) =>
-                          hidden ? drop(kept.id) : setRows((now) => now && [kept, ...now])
-                        )
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-        )}
-      </Show>
+      <div ref={keepFocus}>
+        <Show
+          when={rows()}
+          fallback={
+            <p role="status" class="m-0 text-sm text-muted-foreground">
+              {failure() ?? 'Loading'}
+            </p>
+          }
+        >
+          {(all) => (
+            <Show
+              when={all().length > 0}
+              fallback={<p class="m-0 text-sm text-muted-foreground">Nothing is archived.</p>}
+            >
+              <ul class="m-0 flex list-none flex-col gap-1 p-0">
+                <For each={all()} keyed={(row) => row.id}>
+                  {(row) => (
+                    <li class="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                      <span class="min-w-0 flex-1 basis-24 truncate text-sm" title={row().name}>
+                        {row().name}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy() !== undefined}
+                        aria-label={`Restore ${row().name}`}
+                        onClick={() => void restore(row())}
+                      >
+                        Restore
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy() !== undefined}
+                        aria-label={`Delete ${row().name}`}
+                        onClick={() => {
+                          const kept = row()
+                          deleteRoamSession(props.roam, kept, (hidden) =>
+                            hidden ? drop(kept.id) : setRows((now) => now && [kept, ...now])
+                          )
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          )}
+        </Show>
+      </div>
     </ModalDialog>
   )
 }

@@ -45,6 +45,7 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     swapSplitChildren: () => calls.push('swap-split'),
     closeSession: () => calls.push('close-session'),
     renameSession: () => calls.push('rename-session'),
+    renamePane: () => calls.push('rename-pane'),
     focusNeighborTab: (step) => {
       calls.push(`tab:${step}`)
       return tabsOn
@@ -222,6 +223,8 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(terminalKeyEvent({ key: '∆', code: 'KeyJ', metaKey: true, altKey: true }))
     target.dispatchEvent(keyEvent({ key: 'w', metaKey: true, altKey: true, code: 'KeyW' }))
     target.dispatchEvent(keyEvent({ key: 'r', metaKey: true, shiftKey: true }))
+    // A pane's name was a double click on its title only.
+    target.dispatchEvent(terminalKeyEvent({ key: '®', code: 'KeyR', metaKey: true, altKey: true }))
     mac.dispose()
     expect(actions.calls).toEqual([
       'focus-pane:left',
@@ -231,6 +234,7 @@ describe('Dev keyboard controller', () => {
       'swap-split',
       'close-session',
       'rename-session',
+      'rename-pane',
     ])
     actions.calls.length = 0
     setShortcutPlatform('linux')
@@ -248,6 +252,7 @@ describe('Dev keyboard controller', () => {
     // Alt+Shift+W closes the session, from the terminal and from the page (#336 Q32).
     target.dispatchEvent(terminalKeyEvent({ key: 'W', altKey: true, shiftKey: true, code: 'KeyW' }))
     target.dispatchEvent(keyEvent({ key: 'W', altKey: true, shiftKey: true, code: 'KeyW' }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'F2', code: 'F2', ctrlKey: true, shiftKey: true }))
     // Plain Alt+B is still the shell's word motion.
     target.dispatchEvent(terminalKeyEvent({ key: 'b', altKey: true, code: 'KeyB' }))
     linux.dispose()
@@ -260,6 +265,7 @@ describe('Dev keyboard controller', () => {
       'swap-split',
       'close-session',
       'close-session',
+      'rename-pane',
     ])
   })
 

@@ -93,6 +93,33 @@ test('pause lists the scope first, then applies against the revision shown', asy
   expect(detail.previousElementSibling?.classList.contains('truncate')).toBe(true)
 })
 
+test('Pause and Resume hand the keyboard focus to each other', async () => {
+  let hold = on
+  const { button, card } = mount({
+    background: async () => hold,
+    setBackground: async (_workspace, _agent, state, revision) => {
+      hold = { ...on, state, revision: revision + 1 }
+      return hold
+    },
+  })
+  await settle()
+  button('Pause')!.focus()
+  button('Pause')!.click()
+  await settle()
+  const confirm = [
+    ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Pause background work"] button'),
+  ].find((entry) => entry.textContent?.trim() === 'Pause')!
+  confirm.focus()
+  confirm.click()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(card().getAttribute('data-state')).toBe('paused')
+  expect(document.activeElement === button('Resume')).toBe(true)
+  button('Resume')!.click()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(card().getAttribute('data-state')).toBe('on')
+  expect(document.activeElement === button('Pause')).toBe(true)
+})
+
 test('a stale resume is refused, toasted, and the latest hold is shown', async () => {
   let reads = 0
   const { button, card } = mount({

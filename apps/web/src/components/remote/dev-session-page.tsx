@@ -33,6 +33,7 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 
+import { keepFocus } from '@adea-ai/workspace-ui/roam/keep-place'
 import { createAsyncResource } from '@adea-ai/state/async-resource'
 import {
   answerRemoteApproval,
@@ -263,7 +264,7 @@ function SessionView(props: {
               {subtitle()}
             </p>
           </div>
-          <StatusChip class="@max-[18rem]:hidden" {...chip()} />
+          <StatusChip role="status" class="@max-[18rem]:hidden" {...chip()} />
           <DropdownMenu>
             <DropdownMenuTrigger
               as={ActionButton}
@@ -469,51 +470,60 @@ function Approvals(props: {
     await read()
   }
   return (
-    <Show when={items().length > 0}>
-      <div class="border-border shrink-0 border-b p-3">
-        <ItemGroup listLabel="Waiting for you">
-          <For each={items()}>
-            {(approval) => (
-              <ItemGroupEntry
-                variant="outline"
-                size="lg"
-                stackTrailing
-                trailing={
-                  <Show
-                    when={props.canControl}
-                    fallback={<span class="text-muted-foreground text-xs">View only</span>}
-                  >
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      touchTarget="comfortable"
-                      disabled={busy()}
-                      onClick={() => void answer(approval, 'denied')}
+    <div ref={keepFocus} class="contents">
+      <Show when={items().length > 0}>
+        <div class="border-border shrink-0 border-b p-3">
+          <ItemGroup listLabel="Waiting for you">
+            <For
+              each={items()}
+              keyed={(approval) =>
+                `${approval.harnessRunId}:${approval.requestId}:${approval.effectDigest}`
+              }
+            >
+              {(approval) => (
+                <ItemGroupEntry
+                  variant="outline"
+                  size="lg"
+                  stackTrailing
+                  trailing={
+                    <Show
+                      when={props.canControl}
+                      fallback={<span class="text-muted-foreground text-xs">View only</span>}
                     >
-                      Deny
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      touchTarget="comfortable"
-                      disabled={busy()}
-                      onClick={() => void answer(approval, 'approved')}
-                    >
-                      Allow once
-                    </Button>
-                  </Show>
-                }
-              >
-                <ItemTitle>Allow this?</ItemTitle>
-                <ItemDescription clamp={false} class="break-words">
-                  {approval.prompt}
-                </ItemDescription>
-              </ItemGroupEntry>
-            )}
-          </For>
-        </ItemGroup>
-      </div>
-    </Show>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        touchTarget="comfortable"
+                        disabled={busy()}
+                        aria-label={`Deny: ${approval().prompt.slice(0, 80)}`}
+                        onClick={() => void answer(approval(), 'denied')}
+                      >
+                        Deny
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        touchTarget="comfortable"
+                        disabled={busy()}
+                        aria-label={`Allow once: ${approval().prompt.slice(0, 80)}`}
+                        onClick={() => void answer(approval(), 'approved')}
+                      >
+                        Allow once
+                      </Button>
+                    </Show>
+                  }
+                >
+                  <ItemTitle>Allow this?</ItemTitle>
+                  <ItemDescription clamp={false} class="break-words">
+                    {approval().prompt}
+                  </ItemDescription>
+                </ItemGroupEntry>
+              )}
+            </For>
+          </ItemGroup>
+        </div>
+      </Show>
+    </div>
   )
 }

@@ -4,11 +4,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentSummary, ChannelSummary, MessageSummary } from '@adea-ai/types'
+import type { Accessor } from 'solid-js'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { createSignal } = await import('solid-js')
+const { createSignal, Show } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { ConversationSurface } = await import('../../src/conversation-surface')
 
@@ -130,33 +131,40 @@ async function send() {
   await settle()
 }
 
-async function sendWhileRunning(steer: 'delivered' | 'refused', failPosts = 0) {
+async function sendWhileRunning(
+  steer: 'delivered' | 'refused',
+  failPosts = 0,
+  opened: Accessor<boolean> = () => true
+) {
   const host = workspace(steer, failPosts)
   const [draft, setDraft] = createSignal('')
+  const surface = () => (
+    <ConversationSurface
+      agents={[lead]}
+      artifacts={[]}
+      channel={channel}
+      client={host.client as never}
+      draft={draft()}
+      onDraftChange={setDraft}
+      onOpenDetails={noop}
+      onOpenSearch={noop}
+      onOpenTask={noop}
+      onMarkRead={settled}
+      onMarkThreadRead={settled}
+      onMarkThreadUnread={settled}
+      onThreadDraftChange={noop}
+      onThreadChange={noop}
+      searchTargetMessageId={null}
+      tasks={[]}
+      threadDraft=""
+      threadRootMessageId={null}
+      workspaceId="w-steer"
+    />
+  )
   dispose = render(
     () => (
       <QueryClientProvider client={new QueryClient()}>
-        <ConversationSurface
-          agents={[lead]}
-          artifacts={[]}
-          channel={channel}
-          client={host.client as never}
-          draft={draft()}
-          onDraftChange={setDraft}
-          onOpenDetails={noop}
-          onOpenSearch={noop}
-          onOpenTask={noop}
-          onMarkRead={settled}
-          onMarkThreadRead={settled}
-          onMarkThreadUnread={settled}
-          onThreadDraftChange={noop}
-          onThreadChange={noop}
-          searchTargetMessageId={null}
-          tasks={[]}
-          threadDraft=""
-          threadRootMessageId={null}
-          workspaceId="w-steer"
-        />
+        <Show when={opened()}>{surface()}</Show>
       </QueryClientProvider>
     ),
     document.body
@@ -195,6 +203,19 @@ test('a follow-up the run took, whose post failed, is not answered again when it
   // The run answers both messages and ends before the person sends the kept draft again.
   host.endRun()
   document.querySelector<HTMLButtonElement>('button[aria-label="Refresh status"]')!.click()
+  await wait(50)
+  await send()
+  expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])
+})
+
+test('that holds when the conversation was left and opened again in between', async () => {
+  const [opened, setOpened] = createSignal(true)
+  const host = await sendWhileRunning('delivered', 1, opened)
+  expect(host.steered).toHaveLength(1)
+  host.endRun()
+  setOpened(false)
+  await settle()
+  setOpened(true)
   await wait(50)
   await send()
   expect(host.posted).toEqual([{ bodyText: 'Use the blue palette', leadTurn: false }])

@@ -529,3 +529,26 @@ test('the folder and the open file are there again after another session was sho
   await settle()
   expect(text()).not.toContain('hello')
 })
+
+const focusRow = (name: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[data-roam-files] li button')]
+    .find((each) => each.textContent?.includes(name))!
+    .focus()
+
+test('the keyboard goes along into a folder, into a file and back to the list', async () => {
+  mount({
+    folders: {
+      '/home/sam': [entry('/home/sam/src', 'directory'), entry('/home/sam/a.txt')],
+      '/home/sam/src': [entry('/home/sam/src/app.ts'), entry('/home/sam/src/b.ts')],
+    },
+    files: { '/home/sam/src/app.ts': 'export {}' },
+  })
+  await settle()
+  focusRow('src')
+  await row('src')
+  expect(document.activeElement?.textContent).toContain('app.ts')
+  await row('app.ts')
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Back to the folder')
+  await press('Back to the folder')
+  expect(document.querySelector('[data-roam-files]')!.contains(document.activeElement)).toBe(true)
+})

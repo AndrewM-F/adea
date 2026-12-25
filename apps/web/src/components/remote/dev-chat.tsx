@@ -1,7 +1,7 @@
 // A remote Dev session as a conversation (adea#407): the machine's stored transcript, drawn by the
 // same component the desktop uses, and a composer over the session's own follow-up queue. The
 // queue lives on the machine; a message it could not confirm is said so and never sent again here.
-import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from 'solid-js'
 import { ArrowUp, X } from '@lucide/solid'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast, dismissNotice } from '@adea-ai/app-ui/lib/notify'
@@ -9,6 +9,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { keepFocus } from '@adea-ai/workspace-ui/roam/keep-place'
 import { FOLLOW_UP_TEXT_MAX_BYTES } from '@adea-ai/types/dev-runtime-follow-ups'
 import type { FollowUpQueueSnapshot } from '@adea-ai/types/dev-runtime-follow-ups'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
@@ -191,6 +192,7 @@ function Composer(props: {
   }
   onSettled(() => void read())
   refreshWhileVisible(() => void read(), busy, CHAT_REFRESH_MS)
+  const tooLongId = createUniqueId()
   const tooLong = () => encoder.encode(text()).byteLength > FOLLOW_UP_TEXT_MAX_BYTES
   const change = async (work: (version: number) => Promise<FollowUpQueueSnapshot>) => {
     const current = queue()
@@ -241,7 +243,7 @@ function Composer(props: {
     return current && (current.delivery !== 'unavailable' || current.items.length > 0)
   }
   return (
-    <div class="border-border flex shrink-0 flex-col gap-2 border-t p-3">
+    <div ref={keepFocus} class="border-border flex shrink-0 flex-col gap-2 border-t p-3">
       <Show
         when={takes()}
         fallback={
@@ -265,16 +267,16 @@ function Composer(props: {
       >
         <Show when={waiting().length > 0}>
           <ul aria-label="Queued messages" class="flex flex-col gap-1">
-            <For each={waiting()}>
+            <For each={waiting()} keyed={(item) => item.id}>
               {(item) => (
                 <li class="bg-muted flex items-center gap-2 rounded-md ps-3 text-sm">
-                  <span class="min-w-0 flex-1 truncate">{item.text}</span>
+                  <span class="min-w-0 flex-1 truncate">{item().text}</span>
                   <ActionButton
                     type="button"
                     variant="ghost"
                     size="icon-sm"
                     touchTarget="comfortable"
-                    aria-label="Remove queued message"
+                    aria-label={`Remove queued message: ${item().text.slice(0, 80)}`}
                     tooltip="Remove"
                     disabled={busy()}
                     onClick={() =>
@@ -284,7 +286,7 @@ function Composer(props: {
                           props.machine,
                           props.session,
                           version,
-                          item.id
+                          item().id
                         )
                       )
                     }
@@ -324,6 +326,7 @@ function Composer(props: {
             value={text()}
             placeholder={queue()?.delivery === 'busy' ? 'Queue a message' : 'Message the agent'}
             aria-invalid={tooLong() ? 'true' : undefined}
+            aria-describedby={tooLong() ? tooLongId : undefined}
             onInput={(event) => setText(event.currentTarget.value)}
           />
           <ActionButton
@@ -339,7 +342,9 @@ function Composer(props: {
           </ActionButton>
         </form>
         <Show when={tooLong()}>
-          <p class="text-destructive text-xs">That message is too long to send at once.</p>
+          <p id={tooLongId} role="status" class="text-destructive text-xs">
+            That message is too long to send at once.
+          </p>
         </Show>
       </Show>
     </div>

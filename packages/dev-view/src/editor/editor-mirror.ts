@@ -87,6 +87,8 @@ export type MirrorOptions = Readonly<{
   onSelect?(anchor: number, head: number): void
   /** The text field's accessible name. */
   label?: string
+  /** The id of the text that describes the field, such as how to leave it. */
+  describedBy?: string
 }>
 
 export type MirrorHandle = Readonly<{
@@ -548,6 +550,9 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       reportSelection,
       peerCursors,
       options.label ? EditorView.contentAttributes.of({ 'aria-label': options.label }) : [],
+      options.describedBy
+        ? EditorView.contentAttributes.of({ 'aria-describedby': options.describedBy })
+        : [],
     ],
   })
   const view = new EditorView({ state, parent: options.parent })

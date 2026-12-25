@@ -72,8 +72,7 @@ export function PairPage(props: { workspaceId?: string | undefined }) {
   const [pairing, setPairing] = createSignal<PairingState>()
   const [busy, setBusy] = createSignal(false)
   const workspace = () =>
-    workspaces.latest?.find((entry) => entry.id === choice()) ??
-    (choice() ? undefined : workspaces.latest?.[0])
+    workspaces.latest?.find((entry) => entry.id === choice()) ?? workspaces.latest?.[0]
 
   let alive = true
   let session: PairingSession | undefined

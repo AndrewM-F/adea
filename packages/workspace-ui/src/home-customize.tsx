@@ -65,6 +65,7 @@ function ImageRow(props: {
   catalogId?: string
   uploadUrl?: string
   busy: boolean
+  uploadRef: (element: HTMLButtonElement) => void
   onPick: (id: string) => void
   onUpload: () => void
   onDrop: (file: File | undefined) => void
@@ -112,13 +113,17 @@ function ImageRow(props: {
         </Show>
       </ToggleGroup>
       <Button
+        ref={props.uploadRef}
         variant="outline"
         aria-label={props.uploadUrl ? 'Replace your image' : 'Upload an image'}
         title={props.uploadUrl ? 'Replace your image' : 'Upload an image'}
-        disabled={props.busy}
+        // Not `disabled`: the button that started the conversion keeps keyboard focus.
+        aria-disabled={props.busy ? 'true' : undefined}
         data-dragging={dragging() ? '' : undefined}
         data-home-tile
-        onClick={() => props.onUpload()}
+        onClick={() => {
+          if (!props.busy) props.onUpload()
+        }}
         onDragOver={(event: DragEvent) => {
           event.preventDefault()
           setDragging(true)
@@ -127,7 +132,7 @@ function ImageRow(props: {
         onDrop={(event: DragEvent) => {
           event.preventDefault()
           setDragging(false)
-          props.onDrop(event.dataTransfer?.files[0])
+          if (!props.busy) props.onDrop(event.dataTransfer?.files[0])
         }}
       >
         <span
@@ -173,6 +178,8 @@ export function HomeCustomizeSheet(props: {
     })
   const [upload, setUpload] = createSignal<HomeUploadState>({ kind: 'idle' })
   const [input, setInput] = createSignal<HTMLInputElement>()
+  /** Takes focus when the control that was pressed (Cancel, Remove) goes away. */
+  let uploadButton: HTMLButtonElement | undefined
 
   const runner = createHomeUploadRunner({
     convert: (file, onProgress, signal) => convertHomeUpload(file, onProgress, signal),
@@ -258,6 +265,7 @@ export function HomeCustomizeSheet(props: {
                     }
                     uploadUrl={props.hasUpload ? props.uploadUrl : undefined}
                     busy={upload().kind === 'converting'}
+                    uploadRef={(element) => (uploadButton = element)}
                     onUpload={() => input()?.click()}
                     onDrop={convert}
                     onPick={(id) =>
@@ -276,7 +284,14 @@ export function HomeCustomizeSheet(props: {
                   <Show when={upload().kind === 'converting'}>
                     <div class="flex items-center gap-2" role="status">
                       <Progress class="flex-1" aria-label="Converting" value={progress()} />
-                      <Button size="xs" variant="ghost" onClick={() => runner.cancel()}>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          runner.cancel()
+                          uploadButton?.focus()
+                        }}
+                      >
                         Cancel
                       </Button>
                     </div>
@@ -315,6 +330,7 @@ export function HomeCustomizeSheet(props: {
                           }
                           set({ background: 'catalog' })
                           props.onUploaded()
+                          uploadButton?.focus()
                         }}
                       >
                         <Trash2 aria-hidden="true" />

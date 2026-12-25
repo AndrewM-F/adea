@@ -13,6 +13,7 @@ import {
   createDesktopAuthorizationUrl,
   createDesktopHttpSessionBroker,
   decodeDesktopSession,
+  DesktopSessionUnavailableError,
   encodeDesktopSession,
   type DesktopAuthorizationAttempt,
   type DesktopSession,
@@ -157,7 +158,12 @@ export async function refreshCliSession(
   try {
     next = await (input.broker ?? createCliSessionBroker(input.cloudOrigin)).refresh(session)
   } catch (error) {
-    return error instanceof TypeError ? 'offline' : 'refused'
+    // An overloaded or failing server (5xx, 408, 429) says nothing about the session.
+    const unanswered =
+      error instanceof TypeError ||
+      (error instanceof DesktopSessionUnavailableError &&
+        (error.status >= 500 || error.status === 408 || error.status === 429))
+    return unanswered ? 'offline' : 'refused'
   }
   try {
     saveCliSession(input.store, next)

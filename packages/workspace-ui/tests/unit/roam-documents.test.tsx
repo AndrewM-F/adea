@@ -384,3 +384,29 @@ test('the open document is open again after another session was shown', async ()
   await show(roam())
   expect(text()).toContain('House rules')
 })
+
+const inside = () =>
+  document.querySelector('[data-roam-documents]')!.contains(document.activeElement)
+
+test('the keyboard stays in the documents when one opens, closes or loses a comment', async () => {
+  const fake = roam()
+  await show(fake)
+  button('Plan').focus()
+  await open(fake, 'One')
+  expect(inside()).toBe(true)
+  button('Comment to the agent').click()
+  await settle()
+  for (const said of ['Shorter', 'Friendlier']) {
+    await write(said)
+    button('Add another').click()
+    await settle()
+  }
+  button('Remove comment: Shorter').focus()
+  button('Remove comment: Shorter').click()
+  await settle()
+  expect(document.activeElement).toBe(button('Remove comment: Friendlier'))
+  button('All documents').focus()
+  button('All documents').click()
+  await settle()
+  expect(inside()).toBe(true)
+})

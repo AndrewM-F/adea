@@ -91,7 +91,8 @@ type Post = Readonly<{
 function mount(
   channels: readonly ChannelSummary[],
   overrides: Record<string, unknown> = {},
-  opening?: string
+  opening?: string,
+  options: Readonly<{ fromKeyboard?: boolean }> = {}
 ) {
   const openings: string[] = []
   const [initial, setInitial] = createSignal(
@@ -104,6 +105,7 @@ function mount(
             idempotencyKey: 'opening',
             mentions: [],
           },
+          fromKeyboard: options.fromKeyboard,
         }
       : undefined
   )
@@ -421,7 +423,8 @@ test('a follow-up the run took is never also a turn of its own when only its pos
   })
   await until(() => reads === 1)
   await settle()
-  await host.type('c-lead', 'Use the blue palette')
+  // Its own words: a message another test left unsent in this conversation keeps its key.
+  await host.type('c-lead', 'Use the green palette')
   enter()
   await until(() => host.posts.length === 1)
   host.answers[0]!.lose()
@@ -529,3 +532,11 @@ test('a send left before its model was settled still goes, to its own conversati
   expect(errors()).toEqual([])
   expect(host.draftOf('c-lead')).toBe('')
 })
+
+for (const fromKeyboard of [true, false])
+  test(`a first message sent ${fromKeyboard ? 'from' : 'without'} the keyboard ${fromKeyboard ? 'moves' : 'does not move'} focus to its conversation`, async () => {
+    const host = mount([channelOf('c-one')], {}, 'Ship it', { fromKeyboard })
+    await until(() => host.posts.length === 1)
+    await wait(40)
+    expect(document.activeElement?.id === 'composer-c-one').toBe(fromKeyboard)
+  })

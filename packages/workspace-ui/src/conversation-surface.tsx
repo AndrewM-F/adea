@@ -46,6 +46,7 @@ import {
   ThreadPanel as SharedThreadPanel,
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { focusDropped } from './keep-focus'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import { agentMemoryService } from './agent-memory-service'
 import type { LeadRequestedChoices } from './lead-model-request'
@@ -243,6 +244,12 @@ const dayFormatter = new Intl.DateTimeFormat(undefined, {
 /** How far this device's clock may run ahead of the server's when matching a message being sent. */
 const SEND_CLOCK_SKEW_MS = 60_000
 
+/**
+ * Follow-ups a run took that are not posted yet, by the idempotency key a resend repeats. Outside
+ * any one view, as the composer's keys are: the draft can be sent again after the page was left.
+ */
+const steeredSends = new Set<string>()
+
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
 
@@ -277,6 +284,8 @@ export function ConversationSurface(props: {
     channelId: string
     requestedChoices?: LeadRequestedChoices
     submission: ComposerSubmission
+    /** It was sent from the keyboard: this conversation's message box takes over the focus. */
+    fromKeyboard?: boolean
   }>
   /** Called when the initial submission has been taken, so the host does not hand it over twice. */
   onInitialSubmissionTaken?: (channelId: string) => void
@@ -458,8 +467,6 @@ export function ConversationSurface(props: {
   const [externalSent, setExternalSent] = createSignal(0)
   // The lead turn the controls show, so a follow-up typed while it runs joins its run (#386).
   const [shownLeadTurn, setShownLeadTurn] = createSignal<ApiLeadTurnStatus | null>(null)
-  // Follow-ups a run took that are not posted yet, by the idempotency key a resend repeats.
-  const steeredSends = new Set<string>()
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
   // lazily and hands back one object; until it arrives the group reads like any other conversation.
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
@@ -486,7 +493,11 @@ export function ConversationSurface(props: {
         asked = import('./guest-share-model')
           .then(({ listGuestShares }) => listGuestShares(props.client, workspaceId, channelId))
           .then((read) => read !== 'off')
-          .catch(() => false)
+          .catch(() => {
+            // No answer (not signed in yet, or offline): the next conversation asks again.
+            guestSharesOn.delete(workspaceId)
+            return false
+          })
         guestSharesOn.set(workspaceId, asked)
       }
       void asked.then((on) => {
@@ -1355,6 +1366,10 @@ export function ConversationSurface(props: {
   createEffect(openingToSend, (initial) => {
     if (!initial) return
     props.onInitialSubmissionTaken?.(initial.channelId)
+    if (initial.fromKeyboard)
+      requestAnimationFrame(() => {
+        if (focusDropped()) document.getElementById(`composer-${initial.channelId}`)?.focus()
+      })
     const picked = initial.requestedChoices ?? {}
     setRequestedChoices(picked)
     // The host restores the text into this conversation's own draft, even when another

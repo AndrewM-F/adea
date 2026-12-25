@@ -235,12 +235,42 @@ export function createRegistryPluginsProvider(
     return fresh
   }
 
+  /** The catalog the marketplace publishes, read with no account; undefined when it cannot be. */
+  const browsePublished = async (
+    scope: ReturnType<typeof currentScope>
+  ): Promise<readonly WorkspacePlugin[] | undefined> => {
+    const published = await loadPublicBrowsingCatalog()
+    if (!published || !scopeIsCurrent(scope)) return undefined
+    const plugins = mapRegistryCatalog(published.catalog, [], published.brandMarks)
+    writePersistedGlobalCatalog({
+      catalogId: published.catalog.catalogId,
+      cachedAt: Date.now(),
+      plugins,
+    })
+    return plugins
+  }
+
   const list = async (): Promise<readonly WorkspacePlugin[]> => {
     const scope = currentScope()
     const { userId, workspaceId } = scope
     if (!workspaceId) {
       state = 'unavailable'
       throw new MarketplaceCatalogError('unavailable', 'A workspace is required to load plugins')
+    }
+    // Adea has no record of a workspace this computer serves, so it could only refuse the read
+    // (and would make a guest account to do it).
+    if (apiClient().hasLocalAgent?.(workspaceId)) {
+      const saved = readPersistedGlobalCatalog()
+      if (saved) {
+        state = 'ready'
+        void browsePublished(scope).catch(() => undefined)
+        return saved.plugins
+      }
+      state = 'loading'
+      const plugins = await browsePublished(scope)
+      if (scopeIsCurrent(scope)) state = plugins ? 'ready' : 'unavailable'
+      if (plugins) return plugins
+      throw new MarketplaceCatalogError('unavailable', 'The plugin catalog is unavailable')
     }
     if (!cache) {
       // Prefer a snapshot scoped to this workspace and principal so a shared
@@ -310,18 +340,11 @@ export function createRegistryPluginsProvider(
         // a third-party favicon service.
         return mapRegistryCatalog(cache.catalog, cache.installations, cache.brandMarks)
       }
-      // The hosted read refused this workspace (a device-local workspace has no hosted one,
-      // and no account is required): browse the catalog the marketplace publishes instead of failing the dialog.
+      // The hosted read refused this workspace, and browsing needs no account: show the catalog
+      // the marketplace publishes instead of failing the dialog.
       const status = (error as { status?: unknown } | null)?.status
-      const published =
-        status === 401 || status === 403 ? await loadPublicBrowsingCatalog() : undefined
-      if (published && scopeIsCurrent(scope)) {
-        const plugins = mapRegistryCatalog(published.catalog, [], published.brandMarks)
-        writePersistedGlobalCatalog({
-          catalogId: published.catalog.catalogId,
-          cachedAt: Date.now(),
-          plugins,
-        })
+      const plugins = status === 401 || status === 403 ? await browsePublished(scope) : undefined
+      if (plugins) {
         state = 'ready'
         return plugins
       }

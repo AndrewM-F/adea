@@ -232,7 +232,12 @@ export default function SkillsPlanDialog(props: {
         <Show
           when={!receipt()}
           fallback={
-            <Button type="button" onClick={close}>
+            // It takes the place of the pressed Apply, so it takes its focus too.
+            <Button
+              ref={(button) => queueMicrotask(() => button.focus())}
+              type="button"
+              onClick={close}
+            >
               Done
             </Button>
           }
@@ -262,7 +267,7 @@ export default function SkillsPlanDialog(props: {
         <Show
           when={!plan.error}
           fallback={
-            <Empty>
+            <Empty role="status">
               <EmptyHeader>
                 <EmptyDescription>{skillsErrorCopy(failureOf(plan.error).code)}</EmptyDescription>
               </EmptyHeader>

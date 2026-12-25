@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { keyringNoticeCopy, keyringNoticeTitle } from '../src/keyring-notice'
+import { keyringNoticeCopy, keyringNoticeTitle, localDataNoticeCopy } from '../src/keyring-notice'
 
 test('each way the keyring can be unusable names what is missing and how to fix it', () => {
   expect(Object.keys(keyringNoticeCopy).toSorted()).toEqual([
@@ -16,4 +16,10 @@ test('each way the keyring can be unusable names what is missing and how to fix 
     expect(`${copy.missing} ${copy.fix}`).not.toMatch(/org\.freedesktop|DBUS_|libsecret/i)
   }
   expect(keyringNoticeTitle).toMatch(/keyring/)
+})
+
+test('data the runtime cannot read says it was kept and what to do', () => {
+  expect(localDataNoticeCopy.corrupt_state.description).toMatch(/Nothing was deleted/)
+  expect(localDataNoticeCopy.corrupt_state.description).toMatch(/restart ADEA\.$/)
+  expect(localDataNoticeCopy.unsupported_version.description).toMatch(/Update ADEA/)
 })

@@ -146,6 +146,7 @@ export function MessagingSettingsSection(props: {
                 type="button"
                 size="sm"
                 variant={connected(provider) ? 'outline' : 'default'}
+                aria-label={`${connected(provider) ? 'Manage' : 'Connect'} ${MESSAGING_PROVIDER_NAMES[provider]}`}
                 disabled={!canOpen(provider)}
                 onClick={() => setOpen(provider)}
               >

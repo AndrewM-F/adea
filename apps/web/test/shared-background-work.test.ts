@@ -31,7 +31,7 @@ function relay() {
 }
 
 /** One computer: its own agent host behind the shared hold. */
-function computer(client: ReturnType<typeof relay>['client'], revision = 0) {
+function computer(client: ReturnType<typeof relay>['client'], revision = 0, keptHere = false) {
   const host = {
     hold: { state: 'running', revision, lead: true, finishing: 0 } as BackgroundWorkHold,
     down: undefined as string | undefined,
@@ -49,10 +49,15 @@ function computer(client: ReturnType<typeof relay>['client'], revision = 0) {
       return (host.hold = { ...host.hold, state, revision: expected + 1 })
     },
   } as Pick<AutomationsService, 'background' | 'setBackground'> as AutomationsService
-  const service = sharedBackgroundWork(own, client, {
-    get: (key) => store.get(key) ?? null,
-    set: (key, value) => void store.set(key, value),
-  })
+  const service = sharedBackgroundWork(
+    own,
+    client,
+    {
+      get: (key) => store.get(key) ?? null,
+      set: (key, value) => void store.set(key, value),
+    },
+    () => keptHere
+  )
   return {
     host,
     read: () => service.background!('w', agent),
@@ -131,4 +136,15 @@ test('a member who cannot pause for everyone pauses their own computer only', as
   expect(await member.set('paused', 2)).toMatchObject({ state: 'paused' })
   expect(await member.read()).toMatchObject({ state: 'paused' })
   expect(await owner.read()).toMatchObject({ state: 'running' })
+})
+
+test('a workspace kept on this computer answers from its own hold while Adea is unreachable', async () => {
+  const { client, refuse } = relay()
+  refuse.read = 502
+  const here = computer(client, 3, true)
+  expect(await here.read()).toMatchObject({ state: 'running', revision: 3 })
+  expect(await here.set('paused', 3)).toMatchObject({ state: 'paused', revision: 4 })
+  expect(await here.set('running', 4)).toMatchObject({ state: 'running', revision: 5 })
+  // A hosted workspace's shared pause cannot be read now, so its queued work waits.
+  await expect(computer(client, 3).read()).rejects.toThrow('refused')
 })

@@ -101,7 +101,8 @@ function MusicButton(props: { muted: boolean; onToggle: () => void }) {
     <ActionButton
       type="button"
       tooltip={props.muted ? 'Unmute music' : 'Mute music'}
-      aria-label={props.muted ? 'Unmute music' : 'Mute music'}
+      // One name for both states: `aria-pressed` says whether it is muted.
+      aria-label="Mute music"
       aria-pressed={props.muted ? 'true' : 'false'}
       onClick={() => props.onToggle()}
       variant={props.muted ? 'outline' : 'default'}

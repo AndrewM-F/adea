@@ -125,6 +125,11 @@ test('Mark all read is offered when only a conversation of another kind is unrea
   await until(() => action()?.disabled === true, 'nothing to mark')
   setMore(true)
   await until(() => !action().disabled, 'something to mark')
+  action().focus()
   action().click()
   await until(() => marked === 1, 'the mark')
+  // Pressing it turns it off; the keyboard goes on from the row beside it, not from the page's top.
+  setMore(false)
+  await until(() => action().disabled, 'nothing left to mark')
+  expect(document.activeElement?.textContent).toContain('Agents')
 })

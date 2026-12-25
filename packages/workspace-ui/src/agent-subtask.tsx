@@ -154,7 +154,7 @@ export function AgentSubtask(props: {
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={`Open job in Dev: ${role()}`}
+                aria-label={`Open in Dev: ${role()}`}
                 onClick={() => props.onOpenSession?.(sessionId())}
               >
                 Open in Dev

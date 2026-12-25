@@ -4,7 +4,11 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { HARNESS_SIGN_IN_ARGS, runHarnessCliSignIn } from '../shell/src/dev-runtime/harness/sign-in'
+import {
+  createHarnessSignIn,
+  HARNESS_SIGN_IN_ARGS,
+  runHarnessCliSignIn,
+} from '../shell/src/dev-runtime/harness/sign-in'
 
 function fakeCli(body: string) {
   const dir = mkdtempSync(join(tmpdir(), 'adea-sign-in-'))
@@ -43,6 +47,22 @@ describe('harness CLI sign-in', () => {
     } finally {
       rmSync(failed.dir, { recursive: true, force: true })
       rmSync(stalled.dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a new sign-in replaces one abandoned in the browser', async () => {
+    const abandoned = fakeCli('exec sleep 60')
+    const next = fakeCli('exit 0')
+    const signIn = createHarnessSignIn()
+    try {
+      const first = signIn(abandoned.path, HARNESS_SIGN_IN_ARGS['claude-code'])
+      const outcome = expect(first).rejects.toMatchObject({ code: 'cancelled' })
+      await signIn(next.path, HARNESS_SIGN_IN_ARGS.codex)
+      await outcome
+      expect(next.argv()).toBe('login')
+    } finally {
+      rmSync(abandoned.dir, { recursive: true, force: true })
+      rmSync(next.dir, { recursive: true, force: true })
     }
   })
 })

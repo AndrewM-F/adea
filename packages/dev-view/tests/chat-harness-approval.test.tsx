@@ -161,6 +161,21 @@ test('a request the host did not mark answerable, or with no model to answer, st
   }
 })
 
+test('a waiting request is announced, since its card sits in a message still marked busy', async () => {
+  const view = mount([answerable])
+  try {
+    const spoken = () =>
+      [...view.host.querySelectorAll('[role="status"], [aria-live="polite"]')].some(
+        (region) => region.textContent?.trim() === 'Approval needed: Run npm test'
+      )
+    for (let turn = 0; turn < 50 && !spoken(); turn += 1) await flush()
+    expect(view.button('Approve')!.closest('[aria-busy="true"]')).not.toBeNull()
+    expect(spoken()).toBe(true)
+  } finally {
+    view.dispose()
+  }
+})
+
 test('the host outcome settles the request with no buttons left', async () => {
   const view = mount([
     answerable,

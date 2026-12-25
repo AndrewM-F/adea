@@ -442,3 +442,43 @@ test('ADEA view: password prompt masks input, toggles visibility, submits to PTY
   dispose()
   container.remove()
 })
+
+test('a pane that opens behind an open dialog leaves the focus in the dialog', async () => {
+  // The first project's terminal opens under the GitButler offer: what is typed there must not run
+  // in the shell behind it.
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'alertdialog')
+  const button = document.createElement('button')
+  button.setAttribute('aria-label', 'Install GitButler')
+  dialog.append(button)
+  document.body.append(dialog)
+  button.focus()
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const dispose = render(
+    () => (
+      <TerminalPane
+        connect={(next) => {
+          queueMicrotask(() =>
+            next.onFrame({
+              type: 'opened',
+              protocol: 'terminal-bytes-v1',
+              generation: 1,
+              nextSequence: '0',
+            } as DevStreamFrame)
+          )
+          return { bufferedAmount: 0, open: true, send: () => undefined, close: () => undefined }
+        }}
+        fromSequence="0"
+        heartbeatMode="server_only"
+      />
+    ),
+    container
+  )
+  await until(() => container.querySelector('.xterm-helper-textarea') !== null, 'the grid')
+  await settle()
+  expect(focused(container.querySelector('.xterm-helper-textarea')!)).toBe('Install GitButler')
+  dispose()
+  container.remove()
+  dialog.remove()
+})

@@ -6,7 +6,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { ApiClientError } = await import('@adea-ai/api-client')
-const { MachineActionsButton, MachineRow } =
+const { MachineActionsButton, MachineRow, MachinesState } =
   await import('../src/components/remote/remote-machines-view')
 const { remoteClient } = await import('../src/lib/remote-client')
 
@@ -138,4 +138,21 @@ test('a revoked machine says so and offers no actions', () => {
   document.body.append(host)
   dispose = render(() => <MachineRow machine={revoked} />, host)
   expect(document.body.textContent).toContain('Revoked')
+})
+
+test('an account without machines is told how to add one on any computer, not only a Mac', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const machines = { latest: [], loading: false, error: undefined } as unknown as Parameters<
+    typeof MachinesState
+  >[0]['machines']
+  dispose = render(
+    () => (
+      <MachinesState machines={machines} refetch={() => {}}>
+        {() => null}
+      </MachinesState>
+    ),
+    host
+  )
+  expect(document.body.textContent).toContain('Sign in to ADEA on your computer with this account.')
 })

@@ -56,7 +56,7 @@ function isOpenPath(pathname: string): boolean {
     pathname.startsWith('/auth/') ||
     pathname === '/invite' ||
     pathname.startsWith('/invite/') ||
-    pathname === '/guest' ||
+    isGuestDocumentPath(pathname) ||
     pathname.startsWith('/_') ||
     pathname.startsWith('/.') ||
     /\.[A-Za-z0-9]+$/.test(pathname)

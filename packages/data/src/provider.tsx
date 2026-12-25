@@ -98,12 +98,17 @@ export function refetchAccountOnReturn(queryClient: Pick<QueryClient, 'refetchQu
 }
 
 /**
- * As above, for a host whose transport answers without a network (Octy's kept answers) and keeps
- * unsent messages itself. Query's own default holds every request while the browser says it is
- * offline, so neither would ever be asked.
+ * As above, for a host that answers without a network: the desktop app, whose every request goes to
+ * the shell on this computer, and Octy, which keeps answers and unsent messages itself. Query's own
+ * default holds every request while the browser says it is offline, so neither would ever be asked.
+ * `always` also turns off the refetch on reconnect, which what failed meanwhile still needs.
  */
 const OFFLINE_QUERY_CLIENT_DEFAULTS = {
-  queries: { ...WORKSPACE_QUERY_CLIENT_DEFAULTS.queries, networkMode: 'always' },
+  queries: {
+    ...WORKSPACE_QUERY_CLIENT_DEFAULTS.queries,
+    networkMode: 'always',
+    refetchOnReconnect: true,
+  },
   mutations: { ...WORKSPACE_QUERY_CLIENT_DEFAULTS.mutations, networkMode: 'always' },
 } as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
 
@@ -160,6 +165,8 @@ export function WorkspacePrincipalQueryProvider(
     enabled?: MaybeAccessor<boolean>
     fallback?: JSX.Element
     identity: MaybeAccessor<string | null | undefined>
+    /** The host answers without a network, so requests are never held while offline. */
+    worksOffline?: boolean
     /** Runs after an identity transition and before the new query client mounts. */
     onIdentityChange?: () => void
     /** Seeds safe, already-authorized data before child queries mount. */
@@ -214,7 +221,7 @@ export function WorkspacePrincipalQueryProvider(
     <Show when={enabled()} fallback={props.fallback}>
       <Show when={scopeKey()} keyed>
         {(_identityKey) => {
-          const queryClient = createWorkspaceQueryClient(false)
+          const queryClient = createWorkspaceQueryClient(untrack(() => props.worksOffline === true))
           // Seeding is one-time per client: what `initialize` reads (the bootstrap, the
           // identity) is copied into this client as it is at mount. A later identity remounts
           // this branch with a new client, which seeds again.

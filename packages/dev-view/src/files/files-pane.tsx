@@ -704,6 +704,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
   }
 
+  let createOpener: HTMLElement | null = null
+
   /** Opens the inline name row inside the folder a new entry goes to: the focused folder, or the
    *  folder of the focused file, or the root. */
   async function beginCreate(
@@ -713,6 +715,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     const context = worktree()
     if (!context) return
     setNotice(undefined)
+    const opener = document.activeElement
+    createOpener = opener?.closest('.dev-files__toolbar') ? (opener as HTMLElement) : null
     const active = activeRowId()
     const folder = createTargetFolder(
       at === 'root' ? undefined : (at ?? (active === null ? undefined : nodeIndex().get(active)))
@@ -728,6 +732,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   function cancelCreate(): void {
     setCreating(undefined)
     setNewName('')
+  }
+
+  /** Escape in the name row goes back to the toolbar button that opened it, else to the row. */
+  function returnFromCreate(): void {
+    if (createOpener?.isConnected) createOpener.focus()
+    else focusRow(activeRowId() ?? undefined)
+  }
+
+  function endRename(id: string): void {
+    setRenaming(undefined)
+    setOverwriteTarget(undefined)
+    focusRow(id)
   }
 
   async function commitCreate(): Promise<void> {
@@ -753,7 +769,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       cancelCreate()
       setNotice(undefined)
       await relistFolderOf(relativePath)
-      setActiveRowId(relativePath)
+      if (treeOwnsFocus()) focusRow(relativePath)
+      else setActiveRowId(relativePath)
       // A new file opens to be written, in a tab that stays (Zed's auto_open.on_create).
       const node = nodeIndex().get(relativePath)
       if (target.kind === 'file' && node) openFile(node, { pin: true })
@@ -772,9 +789,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
     if (confirmDelete() !== node.relativePath) {
       setConfirmDelete(node.relativePath)
+      focusConfirm()
       return
     }
     setConfirmDelete(undefined)
+    // The confirming button goes with the first press's state: its row keeps the focus meanwhile.
+    focusRow(node.relativePath)
+    const beside = rowBeside(node.relativePath)
     try {
       await exec(context, activeScope, 'dev.files.delete', {
         worktreeId: context.worktreeId,
@@ -782,10 +803,49 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         expectedIdentity: node.identity,
         confirmationId: `files-delete-${node.relativePath}`,
       })
+      if (treeOwnsFocus()) focusRow(beside)
       await relistFolderOf(node.relativePath)
     } catch (reply) {
       setNotice(describeError(reply))
     }
+  }
+
+  // ── Keyboard focus across a row's changes ─────────────────────────────────
+
+  /** Whether focus is on a row or its buttons, or fell to the page when the control that held it was
+   *  removed. A name field opened since keeps it. */
+  function treeOwnsFocus(): boolean {
+    const focused = document.activeElement
+    if (focused === null || focused === document.body) return true
+    return treeElement?.contains(focused) === true && !(focused instanceof HTMLInputElement)
+  }
+
+  /** Makes a row the current one and focuses it once it is mounted. */
+  function focusRow(id: string | undefined): void {
+    if (id === undefined) return
+    setUserFocusedRow(true)
+    setActiveRowId(id)
+    // A macrotask: the row a re-listing adds, or the field this replaces, settles first.
+    setTimeout(() => {
+      if (treeOwnsFocus())
+        treeElement?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`)?.focus()
+    }, 0)
+  }
+
+  /** Moves to the armed row's Confirm button, which also says what a second press does. */
+  function focusConfirm(): void {
+    setTimeout(() => {
+      if (treeOwnsFocus()) treeElement?.querySelector<HTMLElement>('[data-files-confirm]')?.focus()
+    }, 0)
+  }
+
+  /** The row to stand on once `id` is gone: the next one outside it, else the one before it. */
+  function rowBeside(id: string): string | undefined {
+    const ids = rows()
+      .map((row) => row.node.relativePath)
+      .filter((path) => path !== PENDING_ROW_ID)
+    const at = ids.indexOf(id)
+    return ids.slice(at + 1).find((path) => !path.startsWith(`${id}/`)) ?? ids[at - 1]
   }
 
   // ── Rename (#399 residue) ─────────────────────────────────────────────────
@@ -820,10 +880,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         expectedIdentity: nodeIndex().get(from)?.identity,
         failIfExists: true,
       })
-      setRenaming(undefined)
-      setOverwriteTarget(undefined)
       await relistFolderOf(to)
-      setActiveRowId(to)
+      endRename(to)
     } catch (reply) {
       const code = (reply as { error?: { code?: string } })?.error?.code
       if (code === 'path_collision') {
@@ -878,9 +936,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         planId: plan.id,
         planDigest: plan.digest,
       })
-      setRenaming(undefined)
-      setOverwriteTarget(undefined)
       await relistFolderOf(to)
+      endRename(to)
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -919,6 +976,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           commitOperation: 'dev.files.deleteTreeCommit',
           summary: node.relativePath,
         })
+        focusConfirm()
         setNotice(`Delete ${node.relativePath}: ${plan.steps.length} items. Confirm to delete.`)
       } catch (reply) {
         setNotice(describeError(reply))
@@ -955,6 +1013,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           commitOperation: 'dev.files.copyTreeCommit',
           summary: `${node.relativePath} → ${destination}`,
         })
+        focusConfirm()
         setNotice(
           `Copy ${node.relativePath} to ${destination}: ${plan.steps.length} items. Confirm to copy.`
         )
@@ -972,6 +1031,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     const pending = pendingTree()
     if (!context || !activeScope || !pending) return
     setPendingTree(undefined)
+    // The summary is the deleted folder, or "from → to" for a copy beside it.
+    const source = pending.summary.split(' → ')[0] ?? pending.summary
+    focusRow(source)
+    const beside = rowBeside(source)
     try {
       await executeOperation(
         props.runtime,
@@ -981,12 +1044,21 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         rootTarget(context)
       )
       setNotice(undefined)
-      // The summary is the deleted folder, or "from → to" for a copy beside it.
-      await relistFolderOf(pending.summary.split(' → ')[0] ?? pending.summary)
+      if (pending.commitOperation === 'dev.files.deleteTreeCommit' && treeOwnsFocus())
+        focusRow(beside)
+      await relistFolderOf(source)
     } catch (reply) {
       setNotice(describeError(reply))
     }
   }
+
+  /** The git state a row's name colour shows, in words. */
+  const gitState = (node: FileTreeNode): string | undefined => {
+    const tint = tints().get(node.relativePath)
+    return tint && (node.kind === 'directory' ? 'contains changes' : tint)
+  }
+  const rowTitle = (node: FileTreeNode): string =>
+    [node.name, gitState(node)].filter(Boolean).join(', ')
 
   // ── Row menu: the row's More button and the tree's right-click menu ─────────
 
@@ -1003,10 +1075,11 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     return undefined
   }
 
-  function disarm(): void {
+  function disarm(node: FileTreeNode): void {
     setConfirmDelete(undefined)
     setPendingTree(undefined)
     setNotice(undefined)
+    focusRow(node.relativePath)
   }
 
   function addToAgent(node: FileTreeNode): void {
@@ -1142,6 +1215,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // A plain search box over a list of buttons: cmdk and the Kobalte dialog it
   // sits in cost more bytes than the whole picker, for a non-modal list under
   // the toolbar. Enter opens the top match; arrows move focus through results.
+  let filterField: HTMLInputElement | undefined
   let quickOpenOpener: HTMLElement | null = null
   const [quickOpenResultsElement, setQuickOpenResultsElement] = createSignal<HTMLUListElement>()
 
@@ -1544,13 +1618,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     if (props.manageEntries === false) return
     const deleteChord = matchShortcut(event, 'focus.files-delete')
     const renameChord = matchShortcut(event, 'focus.files-rename')
-    if (event.defaultPrevented || (!deleteChord && !renameChord)) return
+    const cancel = event.key === 'Escape'
+    if (event.defaultPrevented || (!deleteChord && !renameChord && !cancel)) return
     const target = event.target as HTMLElement | null
     if (target?.closest('input, textarea, [contenteditable="true"]')) return
     const id = activeRowId()
     const node = id === null ? undefined : nodeIndex().get(id)
     if (!node) return
-    if (renameChord) {
+    if (cancel) {
+      if (armedAction(node) === undefined) return
+      event.preventDefault()
+      disarm(node)
+    } else if (renameChord) {
       event.preventDefault()
       beginRename(node)
     } else if (deleteChord) {
@@ -1630,6 +1709,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
               onClick={() => {
                 setFilter('')
                 void searchContents('')
+                // This button leaves with the results.
+                filterField?.focus()
               }}
             >
               Clear search
@@ -1690,6 +1771,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           class="min-w-0 flex-1"
           placeholder="Filter files"
           aria-label="Filter files"
+          ref={(element) => (filterField = element)}
           value={filter()}
           onInput={(event) => setFilter(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -1813,9 +1895,11 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                 : 'sr-only'
             }
           >
-            <Show when={quickOpenResults().length === 0}>
-              {findUnavailable() ? 'No match in loaded files' : 'No match'}
-            </Show>
+            {quickOpenResults().length === 0
+              ? findUnavailable()
+                ? 'No match in loaded files'
+                : 'No match'
+              : matchCount(quickOpenResults().length)}
           </p>
         </section>
       </Show>
@@ -1848,6 +1932,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             when={filter().length === 0}
             fallback={
               <div class="dev-files__tree">
+                <p role="status" class="sr-only">
+                  {matchCount(filterResults().length)}
+                </p>
                 <For each={filterResults()}>
                   {(path) => (
                     <Button
@@ -1937,6 +2024,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                   if (event.key === 'Escape') {
                                     event.preventDefault()
                                     cancelCreate()
+                                    returnFromCreate()
                                   }
                                 }}
                                 onBlur={() => {
@@ -2015,6 +2103,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                               type="button"
                                               variant="destructive"
                                               size="xs"
+                                              data-files-confirm=""
                                               aria-label={`Confirm ${armed()} ${row.node.relativePath}`}
                                               onClick={() =>
                                                 void (armed() === 'copy'
@@ -2030,7 +2119,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                               size="icon-xs"
                                               tooltip="Cancel"
                                               aria-label={`Cancel ${armed()} ${row.node.relativePath}`}
-                                              onClick={disarm}
+                                              onClick={() => disarm(row.node)}
                                             >
                                               <X aria-hidden="true" />
                                             </ActionButton>
@@ -2044,16 +2133,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                       class="min-w-0 flex-1"
                                       aria-label={`Rename ${row.node.relativePath}`}
                                       value={renameValue()}
+                                      ref={(element) => queueMicrotask(() => element.focus())}
                                       onInput={(event) => setRenameValue(event.currentTarget.value)}
                                       onKeyDown={(event) => {
                                         if (event.key === 'Enter') {
                                           if (overwriteTarget()) void commitOverwriteRename()
                                           else void submitRename()
                                         }
-                                        if (event.key === 'Escape') {
-                                          setRenaming(undefined)
-                                          setOverwriteTarget(undefined)
-                                        }
+                                        if (event.key === 'Escape') endRename(row.node.relativePath)
                                       }}
                                     />
                                     <Show when={overwriteTarget() !== undefined}>
@@ -2072,9 +2159,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                               </>
                             }
                           >
-                            <span class="dev-files__name" title={row.node.name}>
+                            <span class="dev-files__name" title={rowTitle(row.node)}>
                               {row.node.name}
                             </span>
+                            <Show when={gitState(row.node)}>
+                              {(state) => <span class="sr-only">{`, ${state()}`}</span>}
+                            </Show>
                           </TreeRow>
                         </Show>
                       )}
@@ -2141,6 +2231,9 @@ function dragRow(node: FileTreeNode, event: DragEvent): void {
   event.dataTransfer.setData('text/plain', mention)
   event.dataTransfer.setData(AGENT_PATH_DRAG_TYPE, mention)
 }
+
+const matchCount = (count: number): string =>
+  count === 0 ? 'No match' : count === 1 ? '1 file' : `${count} files`
 
 const stopRowClick = (event: MouseEvent) => event.stopPropagation()
 

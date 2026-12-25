@@ -11,6 +11,27 @@ import { type JSX } from '@solidjs/web'
 
 import { anchorOf, splitRows, type DiffAnchor, type DiffRow } from '../model/diff'
 
+/** The line's + or -, read out as a word: screen readers skip the bare sign, and the rest is colour. */
+export function DiffMarker(props: {
+  kind: DiffRow['kind'] | undefined
+  cell?: boolean
+}): JSX.Element {
+  const word = () =>
+    props.kind === 'add' ? 'Added' : props.kind === 'delete' ? 'Removed' : undefined
+  return (
+    <span
+      class={cn('dev-scm-diff__marker', {
+        'dev-scm-diff__cell--add': props.cell && props.kind === 'add',
+        'dev-scm-diff__cell--delete': props.cell && props.kind === 'delete',
+      })}
+      role={word() ? 'img' : undefined}
+      aria-label={word()}
+    >
+      {props.kind === 'add' ? '+' : props.kind === 'delete' ? '-' : ''}
+    </span>
+  )
+}
+
 function LineNumber(props: {
   row: DiffRow | undefined
   side: 'left' | 'right'
@@ -36,6 +57,7 @@ function LineNumber(props: {
           type="button"
           variant="ghost"
           size="2xs"
+          data-comment-line={anchor() ? `${anchor()!.side}:${anchor()!.line}` : undefined}
           aria-label={`Comment on ${props.path} ${props.side === 'left' ? 'old ' : ''}line ${number()}`}
           onClick={() => props.onComment(anchor()!)}
         >
@@ -89,9 +111,7 @@ export function DiffLines(props: {
                     commentable={props.commentable && row.kind !== 'delete'}
                     onComment={props.onComment}
                   />
-                  <span class="dev-scm-diff__marker" aria-hidden="true">
-                    {row.kind === 'add' ? '+' : row.kind === 'delete' ? '-' : ''}
-                  </span>
+                  <DiffMarker kind={row.kind} />
                   <span class="dev-scm-diff__code">{row.text}</span>
                 </div>
                 {props.annotate(anchorOf(row))}
@@ -122,14 +142,7 @@ export function DiffLines(props: {
                       commentable={props.commentable && pair().left?.kind === 'delete'}
                       onComment={props.onComment}
                     />
-                    <span
-                      class={cn('dev-scm-diff__marker', {
-                        'dev-scm-diff__cell--delete': pair().left?.kind === 'delete',
-                      })}
-                      aria-hidden="true"
-                    >
-                      {pair().left?.kind === 'delete' ? '-' : ''}
-                    </span>
+                    <DiffMarker kind={pair().left?.kind === 'delete' ? 'delete' : undefined} cell />
                     <span
                       class={cn('dev-scm-diff__code', {
                         'dev-scm-diff__cell--delete': pair().left?.kind === 'delete',
@@ -144,14 +157,7 @@ export function DiffLines(props: {
                       commentable={props.commentable && pair().right !== undefined}
                       onComment={props.onComment}
                     />
-                    <span
-                      class={cn('dev-scm-diff__marker', {
-                        'dev-scm-diff__cell--add': pair().right?.kind === 'add',
-                      })}
-                      aria-hidden="true"
-                    >
-                      {pair().right?.kind === 'add' ? '+' : ''}
-                    </span>
+                    <DiffMarker kind={pair().right?.kind === 'add' ? 'add' : undefined} cell />
                     <span
                       class={cn('dev-scm-diff__code', {
                         'dev-scm-diff__cell--add': pair().right?.kind === 'add',

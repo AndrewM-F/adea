@@ -194,3 +194,21 @@ test('a terminal that failed for now can be tried again', async () => {
   await press('Try again')
   expect(document.querySelector('[data-pane]')).not.toBeNull()
 })
+
+test('the keyboard stays in Terminals when the last one is closed', async () => {
+  listed = { ...listed, terminals: [row()] }
+  answers['terminals.close'] = () => {
+    watches
+      .find(({ op }) => op === 'terminals.watch')!
+      .handlers.onEvent({ ...listed, terminals: [] })
+    return { kind: 'closed' }
+  }
+  await show()
+  button('Close Terminal 1')!.focus()
+  await press('Close Terminal 1')
+  expect(tabs()).toEqual([])
+  expect(document.activeElement).not.toBe(document.body)
+  expect(
+    document.querySelector('section[aria-label="Terminals"]')!.contains(document.activeElement)
+  ).toBe(true)
+})

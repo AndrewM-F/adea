@@ -222,5 +222,8 @@ describe('Messaging in Settings › Connections', () => {
     const root = mount(client)
     await until(() => root.textContent?.includes('@octy_home_bot talks to Octy.') ?? false)
     expect(button(root, 'Manage')).toBeDefined()
+    expect(button(root, 'Manage')?.getAttribute('aria-label')).toMatch(
+      /^Manage (Telegram|Slack|Discord)$/
+    )
   })
 })

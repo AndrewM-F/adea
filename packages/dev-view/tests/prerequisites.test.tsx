@@ -9,7 +9,7 @@ GlobalRegistrator.register()
 
 const { delegateEvents, render } = await import('@solidjs/web')
 delegateEvents(['click'])
-const { createRoot, flush } = await import('solid-js')
+const { createRoot, createSignal, flush } = await import('solid-js')
 const { prerequisiteModeReport } = await import('@adea-ai/types/dev-runtime')
 const {
   createPrerequisiteFleet,
@@ -443,6 +443,16 @@ function mount(props: Parameters<typeof PrerequisiteList>[0]) {
   return { host, dispose: () => (dispose(), host.remove()) }
 }
 
+const rowsAt = (percent: number) =>
+  prerequisiteRows(
+    report([
+      status('git', {
+        job: { state: 'running', phase: 'downloading', percent, startedAt: now },
+      }),
+    ]),
+    'worktree'
+  )
+
 describe('PrerequisiteList', () => {
   test('draws each row with its state and actions, and clicks reach onAction', () => {
     const seen: string[] = []
@@ -508,5 +518,21 @@ describe('PrerequisiteList', () => {
       )
     ).toEqual(['cancel'])
     dispose()
+  })
+
+  test('a new progress report keeps the focus on Cancel', () => {
+    const [rows, setRows] = createSignal(rowsAt(10))
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(() => <PrerequisiteList rows={rows()} onAction={() => {}} />, host)
+    flush()
+    const cancel = host.querySelector<HTMLElement>('[data-prerequisite-action="cancel"]')!
+    cancel.focus()
+    setRows(rowsAt(60))
+    flush()
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('60')
+    expect(document.activeElement === cancel).toBe(true)
+    dispose()
+    host.remove()
   })
 })

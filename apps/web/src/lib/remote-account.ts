@@ -15,7 +15,7 @@ async function authClient() {
 /** Every browser and app signed in to the account, this one first. */
 export async function loadSignIns(): Promise<readonly SignIn[]> {
   const client = await authClient()
-  if ((await client.getSession()) === null) throw new RemoteSignedOutError('Signed out')
+  if ((await client.readSession()) === null) throw new RemoteSignedOutError('Signed out')
   return client.listSignIns()
 }
 

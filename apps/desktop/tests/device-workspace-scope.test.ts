@@ -643,6 +643,65 @@ async function settledPartitionFiles(dataDir: string) {
   }
 }
 
+describe('a network that answers in place of the account server', () => {
+  const page = (status: number) =>
+    new Response('<h1>Sign in to use this network</h1>', {
+      headers: { 'content-type': 'text/html' },
+      status,
+    })
+  function online() {
+    let answer: () => Promise<Response> = async () =>
+      Response.json([{ id: WORKSPACE_A }, { id: WORKSPACE_B }])
+    const identity = createDesktopIdentityAuthority({
+      dataDir: tempDir(),
+      readSession: () => null,
+      verifier: createCloudIdentityVerifier({
+        cloudOrigin: 'https://cloud.test',
+        shellOrigin: 'http://127.0.0.1:4789',
+        fetchImpl: (async () => answer()) as unknown as typeof fetch,
+      }),
+    })
+    return { identity, answerWith: (next: typeof answer) => void (answer = next) }
+  }
+
+  test("a hotel's or an office's page leaves the verified workspaces open", async () => {
+    for (const status of [200, 401, 403, 502]) {
+      const { identity, answerWith } = online()
+      await identity.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
+      answerWith(async () => page(status))
+      const selected = await identity.selectWorkspace({
+        workspaceId: WORKSPACE_B,
+        credential: guest(),
+      })
+      expect(selected.scope.workspaceId).toBe(WORKSPACE_B)
+      expect(() => identity.assertLocalNodeEligible()).not.toThrow()
+    }
+  })
+
+  test("the account server's own refusal still closes them", async () => {
+    const { identity, answerWith } = online()
+    await identity.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
+    answerWith(async () => Response.json({ code: 'workspace_unavailable' }, { status: 401 }))
+    await expect(
+      identity.selectWorkspace({ workspaceId: WORKSPACE_B, credential: guest() })
+    ).rejects.toMatchObject({ code: 'unauthenticated' })
+    expect(() => identity.assertLocalNodeEligible()).toThrow()
+  })
+
+  test('every request has a time limit', async () => {
+    let signal: AbortSignal | null | undefined
+    await createCloudIdentityVerifier({
+      cloudOrigin: 'https://cloud.test',
+      shellOrigin: 'http://127.0.0.1:4789',
+      fetchImpl: (async (_url: string, init?: RequestInit) => {
+        signal = init?.signal
+        return Response.json([])
+      }) as unknown as typeof fetch,
+    }).verifySession({ temporaryCredential: TEMPORARY })
+    expect(signal).toBeInstanceOf(AbortSignal)
+  })
+})
+
 describe('device workspace scope through the shell entry', () => {
   test('a switch drops old channels, re-handshakes the bridge, and opens a new partition', async () => {
     const dataDir = tempDir()

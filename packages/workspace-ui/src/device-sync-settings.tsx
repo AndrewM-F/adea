@@ -2,6 +2,7 @@
 // controls this device's encrypted synced folder through the shell's
 // `deviceSync` service; on the web, which has no local folder, it says where
 // sync runs. The copy stays plain: no key, cipher or keyring vocabulary.
+import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
@@ -19,7 +20,7 @@ import { type JSX } from '@solidjs/web'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
-import type { DeviceSyncService, DeviceSyncStatus } from './platform'
+import type { DeviceSyncService, DeviceSyncStatus, WorkspacePlatformServices } from './platform'
 import { createStandingToast, type StandingToast } from './standing-toast'
 
 export { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
@@ -96,8 +97,18 @@ function PrivacyNote() {
   )
 }
 
+/** Sync needs an account: signed out, the panel offers the sign-in it waits for. */
+type DeviceSyncAccount = Pick<
+  NonNullable<WorkspacePlatformServices['account']>,
+  'authenticated' | 'busy' | 'onSignIn'
+>
+
 /** The panel. Without a service (the web app) it is a read-only note. */
-export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
+export function DeviceSyncSettings(props: {
+  service?: DeviceSyncService
+  /** Who is signed in; absent where the host does not know (the start surface). */
+  account?: DeviceSyncAccount | undefined
+}) {
   return (
     <Show
       when={props.service}
@@ -114,15 +125,19 @@ export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
         </div>
       }
     >
-      {(service) => <DeviceSyncControls service={service()} />}
+      {(service) => <DeviceSyncControls service={service()} account={props.account} />}
     </Show>
   )
 }
 
-function DeviceSyncControls(props: { service: DeviceSyncService }) {
+function DeviceSyncControls(props: {
+  service: DeviceSyncService
+  account?: DeviceSyncAccount | undefined
+}) {
   const [status, setStatus] = createSignal<DeviceSyncStatus | undefined>()
   const [loadFailed, setLoadFailed] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  const setBusy = keepFocusWhile(markBusy)
   const [actionError, setActionError] = createSignal<string | null>(null)
   createNoticeToast(actionError, { key: 'device-sync-action-error' })
   const [now, setNow] = createSignal(Date.now())
@@ -184,15 +199,31 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
       Try again
     </Button>
   )
+  const signInButton = (size: 'xs' | 'sm') => (
+    <Button
+      type="button"
+      variant="outline"
+      size={size}
+      disabled={props.account?.busy}
+      onClick={() => props.account?.onSignIn?.()}
+    >
+      Sign in
+    </Button>
+  )
+  /** Sync is on and waits only for the person to sign in. */
+  const needsSignIn = (current: DeviceSyncStatus) =>
+    current.state === 'unavailable' && props.account?.authenticated === false
   // The one state that needs the person's attention is a toast for as long as it lasts, so the
-  // sections keep their place. Its buttons are shortcuts: Show in Finder sits on the folder row
-  // and Try again on the switch's row.
+  // sections keep their place. Its buttons are shortcuts: Show in Finder sits on the folder row,
+  // Try again and Sign in on the switch's row.
   createStandingToast(() => {
     const current = status()
     return current?.enabled
       ? deviceSyncStateToast(current, {
           ...(props.service.revealFolder ? { revealAction: revealButton } : {}),
           ...(props.service.syncNow ? { retryAction: retryButton } : {}),
+          ...(needsSignIn(current) ? { signInAction: () => signInButton('xs') } : {}),
+          signedIn: props.account?.authenticated === true,
         })
       : undefined
   })
@@ -238,6 +269,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                       Try again
                     </Button>
                   </Show>
+                  <Show when={needsSignIn(current())}>{signInButton('sm')}</Show>
                   <Switch
                     checked={on()}
                     disabled={busy()}
@@ -347,11 +379,19 @@ const withAction = (toast: StandingToast, action: (() => JSX.Element) | undefine
 /** The one state that needs the person's attention, if any, as a standing toast. */
 function deviceSyncStateToast(
   status: DeviceSyncStatus,
-  actions: Readonly<{ revealAction?: () => JSX.Element; retryAction?: () => JSX.Element }>
+  actions: Readonly<{
+    revealAction?: () => JSX.Element
+    retryAction?: () => JSX.Element
+    signInAction?: () => JSX.Element
+    signedIn: boolean
+  }>
 ): StandingToast | undefined {
   switch (status.state) {
     case 'unavailable':
-      return { tone: 'info', title: 'Sign in to start syncing.' }
+      // Signed in, sync runs with this computer's Octy, which may still be starting or be off.
+      return actions.signedIn
+        ? { tone: 'info', title: 'Sync starts when Octy runs on this computer.' }
+        : withAction({ tone: 'info', title: 'Sign in to start syncing.' }, actions.signInAction)
     case 'waiting_for_key':
       return {
         tone: 'warning',

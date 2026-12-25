@@ -6,7 +6,7 @@
 // multiline paste (bracketed), IME-safe shortcuts, raw-mode TUI pass-through,
 // per-worktree identity, and the typed fallback shell chooser. Composition
 // only — every decision lives in the tested pure modules beside this file.
-import { matchShortcut } from '../shortcuts'
+import { matchShortcut, shortcutText } from '../shortcuts'
 import type { HarnessInstallPort } from '../harness-install'
 import { cliPaste, pasteText } from '../chat/model/tui-reply'
 import {
@@ -14,6 +14,7 @@ import {
   createMemo,
   createRenderEffect,
   createSignal,
+  createUniqueId,
   onCleanup,
   onSettled,
   Show,
@@ -86,6 +87,7 @@ import { terminalConnectionErrorMessage } from './connection-errors'
 import type { LaunchableHarness } from './harness-launch'
 import type { TerminalLaunchOptions } from './toolbar-menus'
 import { TerminalSessionTips, sessionTipsHidden } from './session-tips'
+import { leaveTerminal } from './leave-terminal'
 import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
 import {
   cliAgentOfProcess,
@@ -111,6 +113,7 @@ import {
   StickyBlockHeader,
   type TerminalAgentTools,
   CommandInput,
+  exitLabel,
 } from './adea-view'
 import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
 import { installColorSchemeReports, installHostAnswers, packedColor } from './color-scheme'
@@ -416,6 +419,9 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   const terminal = new Terminal({
     allowProposedApi: true,
+    // Text a program prints in a palette or its own colour is moved until it reads at 4.5:1 on its
+    // cell. Most themes' bright black, which shells and agents use for hints, is 1.5 to 4:1.
+    minimumContrastRatio: 4.5,
     // An agent TUI that reports the mouse (Antigravity, Codex) takes every drag, so text in it
     // could not be selected to copy. Option-drag selects anyway on a Mac, as in iTerm and
     // Ghostty; Shift-drag already does elsewhere.
@@ -445,6 +451,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [scrollVersion, setScrollVersion] = createSignal(0)
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
+  const [steppedBlock, setSteppedBlock] = createSignal<number | undefined>()
   const [altScreen, setAltScreen] = createSignal(false)
   /** The terminal modes ask for raw keys (bracketed paste, mouse, focus, cursor keys): a TUI's. */
   const [keyModes, setKeyModes] = createSignal(false)
@@ -995,6 +1002,7 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   function selectBlock(id: number | undefined, scroll = false): void {
     setSelectedBlock(id)
+    setSteppedBlock(undefined)
     blockTracker.decorate(id)
     setBlockVersion((version) => version + 1)
     const block = snapshotFor(id)
@@ -1014,7 +1022,15 @@ export function TerminalPane(props: TerminalPaneProps) {
           : candidates[0]
         : candidates[Math.min(candidates.length - 1, Math.max(0, index + direction))]
     selectBlock(next?.id, true)
+    if (!next) return
+    // The pointer finds a block's actions by hovering it; the keys show them on the stepped block.
+    setSteppedBlock(next.id)
+    setAnnouncement(`${next.command ?? 'Command'}, ${exitLabel(next)}`)
   }
+
+  /** The block whose actions show: the hovered one, else the one the keys stepped to. */
+  const actionsBlock = () =>
+    snapshotFor(hover()?.id ?? (programOwnsPane() ? undefined : steppedBlock()))
 
   /** The block whose start scrolled above the viewport while its body is still on screen. */
   const stickyBlock = createMemo(() => {
@@ -1282,6 +1298,13 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (action === 'search') {
       event.preventDefault()
       setSearch((state) => searchOpenState(state))
+      if (untrack(search).open) searchInputElement?.focus()
+      return true
+    }
+    if (action === 'leave') {
+      event.preventDefault()
+      const pane = surface()?.closest<HTMLElement>('.dev-terminal-pane')
+      if (pane) leaveTerminal(pane)
       return true
     }
     if (action === 'copy-selection') {
@@ -1294,20 +1317,25 @@ export function TerminalPane(props: TerminalPaneProps) {
     return false
   }
 
-  /** Adea view keys on the grid: block navigation, and typing at the prompt goes to the input. */
-  function runGridKey(event: KeyboardEvent): boolean {
-    if (event.type !== 'keydown' || isImeComposing(event) || !gridBlocks() || altScreen())
-      return false
+  /** Previous and next command block, from the grid or anywhere else in the pane. */
+  function runBlockKey(event: KeyboardEvent): boolean {
+    if (isImeComposing(event) || !gridBlocks() || altScreen()) return false
     const blockStep = matchShortcut(event, 'dev.terminal-block-previous')
       ? -1
       : matchShortcut(event, 'dev.terminal-block-next')
         ? 1
         : 0
-    if (blockStep !== 0) {
-      event.preventDefault()
-      stepBlock(blockStep)
-      return true
-    }
+    if (blockStep === 0) return false
+    event.preventDefault()
+    stepBlock(blockStep)
+    return true
+  }
+
+  /** Adea view keys on the grid: block navigation, and typing at the prompt goes to the input. */
+  function runGridKey(event: KeyboardEvent): boolean {
+    if (event.type !== 'keydown' || isImeComposing(event) || !gridBlocks() || altScreen())
+      return false
+    if (runBlockKey(event)) return true
     if (event.key === 'Escape' && selectedBlock() !== undefined) {
       selectBlock(undefined)
       return true
@@ -1340,7 +1368,18 @@ export function TerminalPane(props: TerminalPaneProps) {
       !event.currentTarget.contains(event.target)
     )
       return
-    runPaneKeyAction(routePaneKey(event, editor().mode), event)
+    if (runPaneKeyAction(routePaneKey(event, editor().mode), event) || runBlockKey(event)) return
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event)) return
+    const target = event.target instanceof Element ? event.target : undefined
+    if (target?.closest('.dev-terminal-search')) {
+      event.preventDefault()
+      closeSearch()
+    } else if (selectedBlock() !== undefined) {
+      event.preventDefault()
+      // The actions go with the selection: focus in them moves on first.
+      if (target?.closest('[data-terminal-block-actions]')) terminal.focus()
+      selectBlock(undefined)
+    }
   }
 
   // ── In-pane search ────────────────────────────────────────────────────────
@@ -1371,7 +1410,11 @@ export function TerminalPane(props: TerminalPaneProps) {
   // Playwright lane, #538.) The controller applies the latest inputs once the
   // lazily loaded addon is attached.
   let lastFindKey = ''
+  let searchWasOpen = false
   createEffect(search, (state) => {
+    // Opening it moves the keys to its field, whatever had them; a later edit never does.
+    if (state.open && !searchWasOpen) searchInputElement?.focus()
+    searchWasOpen = state.open
     const key = `${state.open}\u0000${state.query}\u0000${state.caseSensitive}`
     if (key === lastFindKey) return
     lastFindKey = key
@@ -1380,7 +1423,6 @@ export function TerminalPane(props: TerminalPaneProps) {
       query: state.query,
       caseSensitive: state.caseSensitive,
     })
-    if (state.open && state.query !== '' && searchInputElement) searchInputElement.focus()
   })
 
   // ── Surface paste (bracketed) with massive-paste confirmation ───────────────
@@ -1605,9 +1647,17 @@ export function TerminalPane(props: TerminalPaneProps) {
     gridOpen = true
     // Hover focus (Settings > Input) hands the keys to this input when the pointer reaches the pane.
     terminal.textarea?.setAttribute('data-pane-focus-target', '')
+    terminal.textarea?.setAttribute('aria-describedby', `${leaveHintId} ${readerHintId}`)
     // ADEA view opens on its command input; Shell view (and a program that draws its own input)
     // on the grid.
-    if (view() === 'adea' && showCommandInput() && !inputBusy() && commandInputElement)
+    // A dialog open over the pane (the first project's GitButler offer) keeps the keys: typing at it
+    // must not run in the shell behind it.
+    const dialog = element.ownerDocument.activeElement?.closest(
+      '[role="dialog"], [role="alertdialog"]'
+    )
+    if (dialog && !dialog.contains(element)) {
+      // Nothing to focus until the person comes to the pane.
+    } else if (view() === 'adea' && showCommandInput() && !inputBusy() && commandInputElement)
       commandInputElement.focus()
     else terminal.focus()
     // The resize observer must actually observe the surface: without this the
@@ -1838,6 +1888,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         })
       terminal.options.cursorStyle = current.cursorStyle
       terminal.options.cursorBlink = current.cursorBlink
+      terminal.options.screenReaderMode = current.screenReader
       // ADEA view: the input above the toolbar holds the caret, so the grid draws none while the
       // terminal is not focused (a block cursor on the blank prompt line would be a second caret).
       terminal.options.cursorInactiveStyle = adea ? 'none' : 'outline'
@@ -1889,6 +1940,8 @@ export function TerminalPane(props: TerminalPaneProps) {
   createEffect(
     () => opened() && promptTakesInput(),
     (takes) => {
+      // The grid hands focus straight on at the prompt, so as a Tab stop it would trap Shift+Tab.
+      if (terminal.textarea) terminal.textarea.tabIndex = takes ? -1 : 0
       if (!takes || terminal.hasSelection()) return
       const document = surface()?.ownerDocument
       if (document?.activeElement === terminal.textarea) commandInputElement?.focus()
@@ -2040,6 +2093,10 @@ export function TerminalPane(props: TerminalPaneProps) {
     currentBlock() === undefined &&
     inputDraft() === ''
 
+  const leaveHintId = createUniqueId()
+  const readerHintId = createUniqueId()
+  const leaveKeys = shortcutText('dev.terminal-leave')
+
   // A ref cannot register a cleanup in Solid 2; the listener goes with the component.
   let stopInsertText: (() => void) | undefined
   onCleanup(() => stopInsertText?.())
@@ -2109,7 +2166,7 @@ export function TerminalPane(props: TerminalPaneProps) {
             <StickyBlockHeader block={block()} onJump={() => selectBlock(block().id, true)} />
           )}
         </Show>
-        <Show when={hover() && snapshotFor(hover()!.id)}>
+        <Show when={actionsBlock()}>
           {(block) => (
             <BlockActions
               onLeave={(next) => {
@@ -2194,6 +2251,7 @@ export function TerminalPane(props: TerminalPaneProps) {
             <Toggle
               size="sm"
               title="Match case"
+              aria-label="Match case (Aa)"
               pressed={search().caseSensitive}
               onChange={() => setSearch(searchToggleCaseSensitive(search()))}
             >
@@ -2256,6 +2314,7 @@ export function TerminalPane(props: TerminalPaneProps) {
             onSend={sendInputDraft}
             onHistory={stepInputHistory}
             onInterrupt={interruptTerminal}
+            describedBy={leaveHintId}
             {...(props.completePath ? { completePath: props.completePath } : {})}
             {...(passwordPrompt()
               ? {
@@ -2322,7 +2381,17 @@ export function TerminalPane(props: TerminalPaneProps) {
         </div>
       </Show>
       <span class="dev-terminal-sr" aria-live="polite">
-        {connectionError()?.message || announcement() || clipboardPresent().hint}
+        {ended()
+          ? 'This terminal has ended.'
+          : connectionError()?.message || announcement() || clipboardPresent().hint}
+      </span>
+      <span class="dev-terminal-sr" id={leaveHintId}>
+        {leaveKeys ? `Press ${leaveKeys} to leave the terminal.` : ''}
+      </span>
+      <span class="dev-terminal-sr" id={readerHintId}>
+        {appearance().screenReader
+          ? ''
+          : 'To have its output read, turn on Screen reader in Settings, Appearance, Terminal.'}
       </span>
       <Show when={guestWaiting()}>
         <div class="dev-terminal-guest-starting" data-terminal-guest-starting="">

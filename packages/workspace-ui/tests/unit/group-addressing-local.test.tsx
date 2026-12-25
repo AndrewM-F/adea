@@ -157,12 +157,14 @@ describe('addressing a group on this machine', () => {
       field.dispatchEvent(new InputEvent('input', { bubbles: true, data: character }))
     }
     const suggestion = () =>
-      [...root.querySelectorAll('button')].find(
-        (button) => button.textContent?.includes('Grok Bot') && !toggles().includes(button)
+      [...root.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+        option.textContent?.includes('Grok Bot')
       )
     await until(() => suggestion() !== undefined, 'the mention suggestion')
     expect(
-      [...root.querySelectorAll('button')].some((button) => button.textContent === 'Outsider')
+      [...root.querySelectorAll('[role="option"]')].some(
+        (option) => option.textContent === 'Outsider'
+      )
     ).toBe(false)
     suggestion()!.click()
     await until(() => draft() === 'Ask @Grok Bot ', 'the picked mention')
@@ -355,4 +357,34 @@ test("a refresh keeps an Agent's row, and what the person confirmed in it", asyn
   setTurns([{ ...addressed, state: 'failed' } as ApiAddressedTurn])
   await until(() => root.querySelector('[data-addressed-turn="failed"]') !== null)
   expect(root.querySelector('[data-addressed-turn]')).toBe(row)
+})
+
+const intentOf = (agentId: string) => ({
+  key: agentId,
+  agentId,
+  dispatchRevision: 1,
+  triggerMessageId: 'm-1',
+  status: 'failed',
+  failure: { text: 'Not delivered.', retryable: true },
+})
+const buttons = (text: string) =>
+  [...document.querySelectorAll('button')].filter((entry) => entry.textContent?.trim() === text)
+
+test('dismissing an undelivered request keeps the keyboard among the rows left', async () => {
+  const [intents, setIntents] = createSignal([intentOf('octy'), intentOf('grok')])
+  const addressing = {
+    ...fakeAddressing(),
+    audienceEpoch: () => 1,
+    cancelStates: () => ({}),
+    turns: () => [],
+    intents,
+    qualifyIntent: ({ agentId }: { agentId: string }) => ({ label: agentId }),
+    dismiss: (key: string) => setIntents((all) => all.filter((intent) => intent.key !== key)),
+  } as never as import('../../src/group-addressing').GroupAddressing
+  dispose = render(() => <MessageTurns addressing={addressing} messageId="m-1" />, document.body)
+  await until(() => buttons('Dismiss').length === 2, 'both requests')
+  buttons('Dismiss')[0]!.focus()
+  buttons('Dismiss')[0]!.click()
+  await until(() => buttons('Dismiss').length === 1, 'one request left')
+  expect(document.activeElement === buttons('Retry')[0]).toBe(true)
 })

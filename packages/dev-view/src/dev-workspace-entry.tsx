@@ -2764,6 +2764,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         closeSession: () => {
           sessionTabs?.closeSelected()
         },
+        renamePane: () => {
+          const leaf = leafById(layout().focusedLeafId)
+          if (!chatShown() && leaf?.pane === 'terminal') setRenamingPaneId(leaf.id)
+        },
         renameSession: () => {
           sessionTabs?.renameSelected()
         },
@@ -2873,8 +2877,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     // recovery notice stale.
     const store = workspaceStore.getState()
     // Compared as last written: a pick earlier in this tick has not reached the store's readers.
+    // No project (a first add that failed) asks for none, so nothing is reported as missing.
     if (workspaceStore.snapshot().selectedDevProjectId !== projectId)
-      store.setSelectedDevProjectId(projectId)
+      store.setSelectedDevProjectId(projectId || null)
     if (sessionId) store.setSelectedRuntimeSessionId(sessionId)
     clearRecoveryNotice()
     props.onSelectionChange?.({ projectId, sessionId })
@@ -4239,7 +4244,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             <Show
               when={(() => {
                 const state = runtimeState()
-                return state.status === 'unavailable' ? state.keyringProblem : undefined
+                if (state.status !== 'unavailable') return undefined
+                if (state.reason === 'corrupt_state' || state.reason === 'unsupported_version')
+                  return state.reason
+                return state.keyringProblem
               })()}
               keyed
             >

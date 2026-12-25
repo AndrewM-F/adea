@@ -72,6 +72,8 @@ function thread(id: string, path: string, line: number) {
   }
 }
 
+const focused = () => document.activeElement?.getAttribute('aria-label')
+
 test('a comment being typed survives a thread update elsewhere in the diff', async () => {
   const [threads, setThreads] = createSignal([thread('t-1', 'src/a.ts', 1)])
   const host = document.createElement('div')
@@ -127,6 +129,83 @@ test('a comment being typed survives a thread update elsewhere in the diff', asy
   expect(after).toBe(composer)
   expect(after!.value).toBe('half a thought')
 
+  dispose()
+  host.remove()
+})
+
+// The composer's field, its buttons and a pending comment all leave the page as they are used, and
+// added and removed lines differed only by colour and a sign screen readers skip.
+test('the keyboard keeps its place through a review comment, and changed lines say so', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const files = [
+    {
+      path: 'src/a.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 1,
+      patch: '@@ -1,2 +1,2 @@\n context\n-gone\n+added',
+    },
+  ]
+  const dispose = render(
+    () => (
+      <FilesChanged
+        pr={pr as never}
+        files={files as never}
+        loading={false}
+        threads={[]}
+        client={{} as never}
+        storage={storage as never}
+        viewer="sam"
+        canRequestChanges
+        now={0}
+        layout="unified"
+        actions={{ notify: () => {} } as never}
+        onLayout={() => {}}
+        onThread={() => {}}
+        onSubmitted={() => {}}
+      />
+    ),
+    host
+  )
+  const named = (label: string) => host.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+  const line = 'Comment on src/a.ts line 2'
+  const field = 'Review comment on src/a.ts line 2'
+  await until(() => named(line) !== null, 'the comment button on line 2')
+  expect(
+    [...host.querySelectorAll('.dev-scm-diff__marker')].map((mark) =>
+      mark.getAttribute('aria-label')
+    )
+  ).toEqual([null, null, 'Removed', 'Added'])
+  expect(named('Viewed src/a.ts')).not.toBeNull()
+
+  named(line)!.click()
+  await until(() => focused() === field, 'focus in the composer')
+  document.activeElement!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+  )
+  await until(() => named(field) === null, 'the composer to close')
+  expect(focused()).toBe(line)
+
+  named(line)!.click()
+  await until(() => focused() === field, 'focus in the composer again')
+  const composer = document.activeElement as HTMLTextAreaElement
+  composer.value = 'why?'
+  composer.dispatchEvent(new Event('input', { bubbles: true }))
+  await promisesSettled()
+  ;[...host.querySelectorAll('button')]
+    .find((button) => button.textContent?.trim() === 'Add to review')!
+    .click()
+  const remove = 'Remove pending comment on src/a.ts line 2'
+  await until(() => named(remove) !== null, 'the pending comment')
+  expect(focused()).toBe(line)
+  named(remove)!.focus()
+  named(remove)!.click()
+  await until(() => named(remove) === null, 'the pending comment to go')
+  expect(focused()).toBe(line)
+
+  host.querySelector<HTMLElement>('nav [aria-label="src/a.ts"]')!.click()
+  expect(document.activeElement?.tagName).toBe('ARTICLE')
   dispose()
   host.remove()
 })

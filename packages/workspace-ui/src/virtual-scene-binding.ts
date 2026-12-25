@@ -78,7 +78,7 @@ function sceneEntityDescription(entity: SceneEntity): string {
     case 'workspace':
       return `${entity.label} commons`
     case 'conversation':
-      return `${entity.label} conversation, ${status}. Open in Agent view`
+      return `${entity.label} conversation, ${status}`
     case 'agent':
       return `${entity.label}${entity.detail.role === 'lead' ? ', workspace lead' : ''}, ${status}`
     case 'turn':
@@ -214,6 +214,7 @@ function drawAgent(handle: SceneMapHandle, entity: SceneEntity) {
       'dominant-baseline': 'central',
       class: 'fill-foreground text-xs font-semibold',
       'data-initials': '',
+      'aria-hidden': 'true',
     }),
     element('text', {
       y: lead ? '30' : '28',

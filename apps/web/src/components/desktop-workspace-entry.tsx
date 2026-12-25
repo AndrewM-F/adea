@@ -109,6 +109,7 @@ import {
   createStartupRestoreHandoff,
   openRestoredWithRetry,
   openSignedInWorkspace,
+  waitForReconnect,
   watchStartupWorkspaceActivity,
   transitionDesktopWorkspaceIdentity,
   loadTemporaryWorkspaceCredential,
@@ -530,10 +531,12 @@ export function DesktopWorkspaceEntry(props: {
       openLocal: () =>
         openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
       restore: () => runtime.sessionManager.restore().then(noteEndedSession),
+      reconnected: () => waitForReconnect(window),
       openRestored: (restored) =>
         restored
           ? openRestoredWithRetry({
               open: () => handoff.openRestored(restored),
+              reconnected: () => waitForReconnect(window),
               stillLocal: () => workspaceState()?.deviceLocal === true && !pendingRestoredSession(),
               isCurrent: () =>
                 !disposed && !authCallbackObserved && session()?.sessionId === restored.sessionId,
@@ -1274,13 +1277,18 @@ function DesktopWorkspace(props: {
     usageLimits,
     providerProfiles: desktopProviderProfilesService,
     // A pause of Octy's background work covers every computer of the workspace (adea#442).
-    automations: sharedBackgroundWork(desktopAutomationsService, props.client),
+    automations: sharedBackgroundWork(
+      desktopAutomationsService,
+      props.client,
+      undefined,
+      () => props.deviceLocal
+    ),
     standingRules: desktopStandingRulesService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,
     devRuntime,
-    pickFolder: pickDesktopFolder,
+    pickFolder: () => pickDesktopFolder(),
     deviceSync: desktopDeviceSyncService,
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,

@@ -23,6 +23,7 @@ import { CircleCheck, MessageSquarePlus, Trash2 } from '@lucide/solid'
 import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { focusOnMount } from '../../focus-return'
 import { errorText, type ScmClient } from '../client'
 import {
   anchorKey,
@@ -117,7 +118,7 @@ function InlineAnnotations(props: {
                   variant="ghost"
                   size="icon-xs"
                   tooltip="Remove this pending comment"
-                  aria-label="Remove pending comment"
+                  aria-label={`Remove pending comment on ${props.path} line ${props.anchor.line}`}
                   onClick={() => props.onRemove(comment.id)}
                 >
                   <Trash2 aria-hidden="true" />
@@ -130,7 +131,7 @@ function InlineAnnotations(props: {
               <Textarea
                 rows={3}
                 class="w-full"
-                autofocus
+                ref={focusOnMount}
                 placeholder="Add a review comment"
                 aria-label={`Review comment on ${props.path} line ${props.anchor.line}`}
                 value={text()}
@@ -175,7 +176,7 @@ function FileDiff(props: {
   layout: 'unified' | 'split'
   threads: readonly Thread[]
   pending: readonly PendingComment[]
-  composer?: Composer
+  composer: Composer | undefined
   client: ScmClient
   now: number
   actions: AppActions
@@ -204,6 +205,12 @@ function FileDiff(props: {
   const composingAt = createMemo(() =>
     props.composer?.path === props.file.path ? anchorKey(props.composer.anchor) : undefined
   )
+  /** The composer and a pending comment go when they are done with: back to their line's button. */
+  const focusLine = (anchor: DiffAnchor) =>
+    document
+      .getElementById(fileId(props.file.path))
+      ?.querySelector<HTMLElement>(`[data-comment-line="${anchorKey(anchor)}"]`)
+      ?.focus()
   const annotate = (anchor: DiffAnchor | undefined) => {
     if (!anchor) return null
     const key = anchorKey(anchor)
@@ -219,9 +226,18 @@ function FileDiff(props: {
         now={props.now}
         actions={props.actions}
         onThread={props.onThread}
-        onAdd={(body) => props.onAdd(anchor, body)}
-        onRemove={props.onRemove}
-        onCancel={props.onCancel}
+        onAdd={(body) => {
+          focusLine(anchor)
+          props.onAdd(anchor, body)
+        }}
+        onRemove={(id) => {
+          focusLine(anchor)
+          props.onRemove(id)
+        }}
+        onCancel={() => {
+          focusLine(anchor)
+          props.onCancel()
+        }}
       />
     )
   }
@@ -508,11 +524,11 @@ export function FilesChanged(props: {
                         size="sm"
                         class="w-full justify-between"
                         aria-label={`${file.path}${viewed().has(file.path) ? ', viewed' : ''}`}
-                        onClick={() =>
-                          document
-                            .getElementById(fileId(file.path))
-                            ?.scrollIntoView({ block: 'start' })
-                        }
+                        onClick={() => {
+                          const card = document.getElementById(fileId(file.path))
+                          card?.scrollIntoView({ block: 'start' })
+                          card?.focus({ preventScroll: true })
+                        }}
                       >
                         <span class="dev-scm-files__name">
                           <Show
@@ -548,7 +564,12 @@ export function FilesChanged(props: {
             >
               <For each={visible()}>
                 {(file) => (
-                  <article class="dev-scm-card" id={fileId(file.path)} aria-label={file.path}>
+                  <article
+                    class="dev-scm-card"
+                    id={fileId(file.path)}
+                    tabindex={-1}
+                    aria-label={file.path}
+                  >
                     <div class="dev-scm-card__head dev-scm-file__head">
                       <FileKindIcon path={file.path} />
                       <span
@@ -590,6 +611,7 @@ export function FilesChanged(props: {
                         checked={viewed().has(file.path)}
                         onChange={(value: boolean) => toggleViewed(file.path, value)}
                         label="Viewed"
+                        aria-label={`Viewed ${file.path}`}
                       />
                     </div>
                     <Show when={!viewed().has(file.path)}>
@@ -599,7 +621,9 @@ export function FilesChanged(props: {
                         layout={props.layout}
                         threads={threadsFor(file.path)}
                         pending={draft().comments.filter((comment) => comment.path === file.path)}
-                        {...(composer() ? { composer: composer()! } : {})}
+                        // Not spread in: that rebuilt every row, and dropped focus, each time the
+                        // composer opened or closed.
+                        composer={composer()}
                         client={props.client}
                         now={props.now}
                         actions={props.actions}

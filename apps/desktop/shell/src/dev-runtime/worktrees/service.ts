@@ -1176,8 +1176,14 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
           return gitRevParse(repo.canonicalRoot, input.baseRef.slice(prefix.length))
         throw error
       })
-      .catch(() => {
-        throw new WorktreeError('base_not_found', `base ref not found: ${input.baseRef}`)
+      .catch(async () => {
+        const head = await inspectHead(repo.canonicalRoot)
+        throw new WorktreeError(
+          'base_not_found',
+          head.headRef !== undefined && head.headSha === undefined
+            ? 'the repository has no commits yet. Make a first commit, or start a Local session'
+            : `base ref not found: ${input.baseRef}`
+        )
       })
 
     const baseDir = authorizedBaseDir(input.scope, repo, input.worktreeBaseDir)
@@ -1942,10 +1948,16 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       protectedBranches: options.protectedBranches?.(repo),
     })
     const facts: CleanupFacts = { ...base, ...observed }
+    // A worktree that never had a workflow has nothing to tear down, so its plan does not name the
+    // step. One that had a workflow keeps it: without the approval the commit refuses.
+    const withoutTeardown =
+      !pendingWorkflows.has(record.id) && record.bootstrap.state === 'not_started'
     const plan = buildCleanupPlan({
       planId: newRecordId(),
       facts,
-      selectedSteps: input.selectedSteps,
+      selectedSteps: withoutTeardown
+        ? input.selectedSteps.filter((step) => step !== 'run_teardown')
+        : input.selectedSteps,
       selectedResourceIds: input.selectedResourceIds,
       ...(input.workSaved ? { workSaved: true } : {}),
       clock,

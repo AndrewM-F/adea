@@ -232,7 +232,7 @@ import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
 import { createInstalledAppSidecars } from '../lib/installed-app-sidecars'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
-import { watchPromptLinks } from '../lib/prompt-link-host'
+import { closePromptLinkReview, watchPromptLinks } from '../lib/prompt-link-host'
 import { openAgentSessionWithFallback } from '../lib/workspace-agent-session'
 import {
   legacyDirectoryIntentRouteKey,
@@ -276,6 +276,7 @@ import {
   requestNeed,
   sessionRun,
 } from '@adea-ai/workspace-ui/roam/waiting'
+import { createFrameFocusRescue, workspaceDocumentTitle } from '../lib/workspace-frame-focus'
 import { workspaceSurface } from '../lib/workspace-surface'
 import {
   homeAnswer,
@@ -331,6 +332,9 @@ const AppSettingsSection = lazyComponent(() =>
 const VersionDialog = __ADEA_DESKTOP_COMPONENTS__
   ? lazyComponent(() => import('./version-dialog').then((module) => module.VersionDialog))
   : () => null
+
+/** The frame's view region: where the skip link lands for a view without a landmark of its own. */
+const VIEW_FRAME_ID = 'workspace-view'
 
 // The shell's sidebar toggle, where a closing contextual sidebar returns focus.
 const sidebarOpener = () =>
@@ -892,6 +896,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         </Show>
       }
       identity={identity}
+      worksOffline={isDesktopRuntime()}
       onIdentityChange={() => {
         // Fence late selection callbacks from the retired principal before the
         // new client and its observers mount. Bumping both ids covers bootstrap
@@ -1674,7 +1679,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   }
   const applyDevSelection = (selection: { projectId: string; sessionId: string | null }) => {
     const patch: Partial<WorkspaceSearch> = {}
-    if ((currentSearch().devProject ?? undefined) !== (selection.projectId ?? undefined))
+    // None (a first project that could not be added) always clears: the URL may still be on its way
+    // to the project that is gone.
+    if (!selection.projectId) patch.devProject = undefined
+    else if (currentSearch().devProject !== selection.projectId)
       patch.devProject = selection.projectId
     if ((currentSearch().devSession ?? undefined) !== (selection.sessionId ?? undefined))
       patch.devSession = selection.sessionId ?? undefined
@@ -2726,10 +2734,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     }
   })
   createEffect(
-    // The workspace and whether Home or the notifications show restart the shell's snapshot read.
+    // The workspace, whether Home or the notifications show, and the runtime becoming ready
+    // restart the shell's snapshot read.
     () =>
       props.activeWorkspace?.id
-        ? [props.activeWorkspace.id, homeOpen(), notificationsOpen()]
+        ? [props.activeWorkspace.id, homeOpen(), notificationsOpen(), utilityRuntime.state().status]
         : undefined,
     (watched) => {
       if (!watched) return
@@ -2739,6 +2748,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         try {
           const snapshot = await readHomeDev(utilityRuntime, {
             attentionOnly: !full,
+            cancelled: () => cancelled,
             // Sessions land before the forges answer; the pull requests shown last stay meanwhile.
             onSessions: (sessions) => {
               if (cancelled) return
@@ -2750,7 +2760,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               }))
             },
           })
-          if (cancelled) return
+          if (cancelled || !snapshot) return
           if (full) {
             setHomeDevFull(true)
             setHomePullsRead(true)
@@ -3662,6 +3672,42 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // drag regions are a stylesheet of their own (window-drag-regions.ts says why).
   onSettled(() => (props.platform === 'desktop' ? installWindowDragRegions() : undefined))
   const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
+  const viewName = () => {
+    if (surface() === 'home') return homeApp.name
+    if (surface() === 'library') return libraryApp.name
+    return findWorkspaceApp(activeAppId())?.railLabel
+  }
+  createEffect(
+    () => workspaceDocumentTitle(viewName(), props.activeWorkspace?.name),
+    (title) => {
+      document.title = title
+    }
+  )
+  // Agent and Dev have a landmark past their sidebar; every other view is the frame's own region.
+  // The hidden Agent view stays mounted, so its landmark is named only while it is the one shown.
+  const viewLandmark = () => {
+    const shown = shownAppId()
+    if (shown === 'dev') return 'dev-center'
+    return shown === 'agent' ? 'workspace-main' : VIEW_FRAME_ID
+  }
+  const viewTarget = () =>
+    document.getElementById(viewLandmark()) ?? document.getElementById(VIEW_FRAME_ID)
+  let focusRescue: ReturnType<typeof createFrameFocusRescue> | undefined
+  onSettled(() => {
+    focusRescue = createFrameFocusRescue()
+    return focusRescue.dispose
+  })
+  // A view change moves the sidebars too, so it is told apart from a sidebar closed on its own.
+  createEffect(
+    () => ({ name: viewName(), left: sidebarOpen(), right: rightSidebarOpen() }),
+    (now, before) => {
+      if (!before) return
+      if (now.name !== before.name) focusRescue?.rescue(viewTarget)
+      else if (before.left && !now.left) focusRescue?.rescue(() => sidebarOpener() ?? viewTarget())
+      else if (before.right && !now.right)
+        focusRescue?.rescue(() => utilityOpener() ?? viewTarget())
+    }
+  )
   // The leading toggle exists only while the open view's layout has a sidebar. A memo here, not a
   // conditional in the JSX prop: the frame reads its pane from event handlers too, and a prop
   // conditional compiles to a new memo on every read, which outside a root is never disposed.
@@ -3724,7 +3770,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       macosInset={macosInset()}
       pane={framePane()}
       // Each view renders its own main; the skip link lands on the active one.
-      viewLandmark={view() === 'dev' ? 'dev-center' : 'workspace-main'}
+      viewLandmark={viewLandmark()}
       navigation={topBar.navigation}
       workspace={topBar.workspace}
       title={topBar.title}
@@ -3825,7 +3871,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   )
                 }}
               </Show>
-              <div class="workspace-contextual-utility-frame__view">
+              <div
+                id={VIEW_FRAME_ID}
+                class="workspace-contextual-utility-frame__view"
+                tabindex={-1}
+                role={viewLandmark() === VIEW_FRAME_ID ? 'group' : undefined}
+                aria-label={viewLandmark() === VIEW_FRAME_ID ? viewName() : undefined}
+              >
                 {/* Each view loads behind its own boundary: a view that suspends (its code
                     loading the first time it opens) shows its own fallback, and never takes a
                     kept-alive view out of the document, which would reset its scroll. */}
@@ -3955,6 +4007,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               context={creationOwner()}
               onClose={() => setCreatingWorkspace(false)}
               onCreate={createNamedWorkspace}
+              // Signed out, the desktop has its one Home; any other workspace is the account's.
+              {...(props.deviceLocal && !props.account.authenticated && props.account.onSignIn
+                ? { onSignIn: props.account.onSignIn }
+                : {})}
               open
             />
           </Show>
@@ -3976,7 +4032,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                     ? (runtimeSessionId) => openDevSession({ runtimeSessionId })
                     : undefined
                 }
-                onClose={() => setPromptLink(undefined)}
+                onClose={() => {
+                  closePromptLinkReview()
+                  setPromptLink(undefined)
+                }}
               />
             )}
           </Show>

@@ -9,6 +9,7 @@ import {
   createStartupRestoreHandoff,
   openDesktopWorkspaceForStartup,
   transitionDesktopWorkspaceIdentity,
+  waitForReconnect,
 } from '../src/lib/desktop-workspace-session'
 
 const saved: DesktopSession = {
@@ -324,4 +325,62 @@ test('unsupported local probe follows existing unauthenticated startup flow', as
     },
   })
   expect(opened).toBe(true)
+})
+
+test('a computer that comes online long after launch still gets its saved sign-in back', async () => {
+  // Opened on a plane, connected an hour later: the launch checks are all used up by then.
+  let online = false
+  let reconnects = 0
+  const opened: (string | undefined)[] = []
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: () => true,
+    openLocal: async () => true,
+    restore: async () =>
+      online
+        ? { session: saved, status: 'authenticated' }
+        : { reason: 'network_unavailable', status: 'offline' },
+    openRestored: async (session) => {
+      opened.push(session?.sessionId)
+    },
+    retryDelaysMs: [0, 0],
+    reconnected: async () => {
+      reconnects++
+      online = reconnects === 3
+    },
+  })
+  await signedIn
+  expect(reconnects).toBe(3)
+  expect(opened).toEqual([saved.sessionId])
+})
+
+test('waiting for a connection ends when something newer opened a workspace', async () => {
+  const guard = createWorkspaceRequestGuard()
+  let checks = 0
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: guard.begin(),
+    openLocal: async () => true,
+    restore: async () => {
+      checks++
+      return { reason: 'network_unavailable', status: 'offline' }
+    },
+    openRestored: async () => undefined,
+    retryDelaysMs: [],
+    reconnected: async () => guard.invalidate(),
+  })
+  await signedIn
+  expect(checks).toBe(1)
+})
+
+test('a reconnect is noticed at once, and looked for every so often without the event', async () => {
+  const target = new EventTarget()
+  let settled = false
+  const waiting = waitForReconnect(target, 60_000).then(() => {
+    settled = true
+  })
+  await Promise.resolve()
+  expect(settled).toBe(false)
+  target.dispatchEvent(new Event('online'))
+  await waiting
+  expect(settled).toBe(true)
+  await waitForReconnect(target, 0)
 })

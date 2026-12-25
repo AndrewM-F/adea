@@ -168,6 +168,45 @@ test('an answer refused for good, or never posted, is not asked for without end'
   expect(again.reads).toBe(reads)
 })
 
+test('a turn not started yet is read again after its reads failed, until one succeeds', async () => {
+  // Its machine's connection dropped: before, nothing asked again and the page stayed on
+  // "Status unavailable" until the person refreshed it.
+  const blocked = {
+    schemaVersion: 'adea-lead-turn/v1',
+    intentId: running.intentId,
+    messageId: running.messageId,
+    state: 'blocked',
+    availability: 'unavailable',
+  } as ApiLeadTurnStatus
+  let down = false
+  const seen = await mount(
+    async () => {
+      if (down) throw new Error('RELAY_UNAVAILABLE')
+      return { leadTurn: blocked }
+    },
+    { getChannelLeadTurn: async () => ({ leadTurn: blocked }) }
+  )
+  down = true
+  const refresh = [...document.querySelectorAll('button')].find((button) =>
+    /refresh/iu.test(button.getAttribute('aria-label') ?? button.textContent ?? '')
+  )
+  // Two failed reads in a row say so.
+  refresh!.click()
+  await land()
+  refresh!.click()
+  await land()
+  await advance(60_000)
+  const reads = seen.reads
+  await advance(10_000)
+  expect(seen.reads).toBeGreaterThan(reads)
+  down = false
+  // One good read ends it: past the short wait after a send, a turn nobody started is not followed.
+  await advance(60_000)
+  const after = seen.reads
+  await advance(30_000)
+  expect(seen.reads).toBe(after)
+})
+
 const model = () => document.querySelector('[aria-label="Current model and payer"]')?.textContent
 
 test('the model of a running turn stays shown while the turn is re-read', async () => {

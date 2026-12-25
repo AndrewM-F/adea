@@ -124,7 +124,7 @@ test('private messaging setup follows the local host capability', async ({ page 
     has: page.getByText('Telegram', { exact: true }),
   })
   await expect(telegram).toHaveCount(1)
-  const open = telegram.getByRole('button', { name: 'Connect', exact: true })
+  const open = telegram.getByRole('button', { name: 'Connect Telegram', exact: true })
   // Waiting on the Pi host, or a computer with no OS store for bot tokens (a keyring-less runner).
   const unavailable = telegram.getByText(
     /^(Needs Octy’s Pi host running on this computer|Not supported on this computer yet)\.$/u

@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@adea-ai/ui/components/ui/dialog'
+import { Listbox, ListboxItem } from '@adea-ai/ui/components/ui/listbox'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Toolbar, ToolbarButton } from '@adea-ai/ui/components/ui/toolbar'
@@ -47,7 +48,16 @@ import {
   Timer,
   User,
 } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  createUniqueId,
+  onCleanup,
+  Show,
+  untrack,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -90,7 +100,8 @@ function exitTone(block: Pick<BlockSnapshot, 'state' | 'exitCode'>): StatusTone 
   return block.exitCode === 0 ? 'success' : 'danger'
 }
 
-function exitLabel(block: Pick<BlockSnapshot, 'state' | 'exitCode' | 'durationMs'>): string {
+/** A block's outcome in words: `Running`, `Done · 2s`, `Exit 1`. */
+export function exitLabel(block: Pick<BlockSnapshot, 'state' | 'exitCode' | 'durationMs'>): string {
   if (block.state === 'running') return 'Running'
   if (block.exitCode === undefined) return 'No command'
   const duration = block.durationMs !== undefined ? ` · ${formatDuration(block.durationMs)}` : ''
@@ -210,6 +221,8 @@ export function CommandInput(props: {
    * takes no typing; focusing it hands focus to the terminal, where the program reads keys.
    */
   busy?: { placeholder: string; onFocus: () => void }
+  /** The id of the text that says how to leave the terminal by keyboard. */
+  describedBy?: string
   /**
    * A running program is asking for a password or passphrase: masks typed characters, offers a
    * reveal toggle, disables history/completions, and sends the secret on Enter.
@@ -234,6 +247,7 @@ export function CommandInput(props: {
       setRevealed(false)
     }
   )
+  const completionsId = createUniqueId()
   const [menu, setMenu] = createSignal<CompletionRequest | undefined>()
   const [active, setActive] = createSignal(0)
   // A path word asks the host for its files and folders, a beat after the last keystroke.
@@ -479,11 +493,15 @@ export function CommandInput(props: {
                 autocapitalize="off"
                 autocomplete="off"
                 aria-label="Command input"
+                aria-describedby={props.describedBy}
                 aria-autocomplete="list"
-                aria-controls="dev-terminal-completions"
+                aria-controls={menu() ? completionsId : undefined}
+                aria-activedescendant={menu() ? `${completionsId}-${active()}` : undefined}
                 placeholder={props.busy?.placeholder ?? 'Run a command'}
                 readonly={props.busy !== undefined}
                 data-busy={props.busy ? 'true' : undefined}
+                // Focusing it only bounces to the grid, so Tab passes over it.
+                tabindex={props.busy ? -1 : undefined}
                 onFocus={() => props.busy?.onFocus()}
                 value={props.draft}
                 onInput={(event) => props.onDraft(event.currentTarget.value)}
@@ -491,36 +509,42 @@ export function CommandInput(props: {
                 onKeyDown={onKeyDown}
               />
             </div>
+            {/* Outside the list, which only exists once open: a live region must be there first. */}
+            <span class="dev-terminal-sr" aria-live="polite">
+              {menu()
+                ? `${menu()!.items.length} completions. Up and Down choose, Enter takes one.`
+                : ''}
+            </span>
             <Show when={menu()}>
               {(open) => (
-                <div
-                  ref={fitCompletions}
-                  class="dev-terminal-completions"
-                  id="dev-terminal-completions"
-                  aria-label="Completions"
-                >
-                  <span class="dev-terminal-sr" aria-live="polite">
-                    {`${open().items.length} completions. Up and Down choose, Enter or Tab takes one.`}
-                  </span>
-                  <For each={open().items}>
-                    {(item, index) => (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        tabindex={-1}
-                        aria-pressed={index() === active() ? 'true' : 'false'}
-                        data-active={index() === active() ? 'true' : undefined}
-                        onMouseDown={(event: MouseEvent) => {
-                          event.preventDefault()
-                          accept(item.value, open())
-                        }}
-                      >
-                        <code>{item.value}</code>
-                        <span>{item.detail}</span>
-                      </Button>
-                    )}
-                  </For>
+                <div ref={fitCompletions} class="dev-terminal-completions">
+                  <Listbox
+                    id={completionsId}
+                    aria-label="Completions"
+                    // The input keeps the focus and the keys, and names the lit row.
+                    virtualFocus
+                    activation="manual"
+                    tabindex={-1}
+                    value={String(active())}
+                  >
+                    <For each={open().items}>
+                      {(item, index) => (
+                        <ListboxItem
+                          id={`${completionsId}-${index()}`}
+                          value={String(index())}
+                          index={index()}
+                          data-active={index() === active() ? 'true' : undefined}
+                          onMouseDown={(event: MouseEvent) => {
+                            event.preventDefault()
+                            accept(item.value, open())
+                          }}
+                        >
+                          <code>{item.value}</code>
+                          <span>{item.detail}</span>
+                        </ListboxItem>
+                      )}
+                    </For>
+                  </Listbox>
                 </div>
               )}
             </Show>
@@ -698,6 +722,7 @@ function InfoChip(props: {
   return (
     <span class="dev-terminal-chip" data-chip={props.chip} title={props.title}>
       {props.icon}
+      <span class="dev-terminal-sr">{props.title}: </span>
       <span class="dev-terminal-chip-value">{props.children}</span>
     </span>
   )
@@ -1011,6 +1036,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(version) => (
               <span class="dev-terminal-chip" data-chip="node" title="Node.js on the shell's PATH">
                 <Hexagon aria-hidden="true" />
+                <span class="dev-terminal-sr">Node.js: </span>
                 {version()}
               </span>
             )}
@@ -1022,6 +1048,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             {(since) => (
               <span class="dev-terminal-chip" data-chip="elapsed">
                 <Timer aria-hidden="true" />
+                <span class="dev-terminal-sr">Elapsed: </span>
                 <Elapsed since={since()} />
               </span>
             )}

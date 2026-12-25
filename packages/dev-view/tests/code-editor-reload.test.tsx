@@ -149,6 +149,18 @@ function mountSmallFile() {
   return { host, dispose, surface: host.querySelector('.dev-editor__surface')! }
 }
 
+// The text field had no name, and it keeps Tab for indenting (WCAG 4.1.2 and 2.1.2).
+test('the text field is named by its file and says how to leave it', async () => {
+  const { host, dispose } = mountSmallFile()
+  await until(() => host.querySelector('.cm-content') !== null, 'the open editor mounted')
+  const field = host.querySelector('.cm-content')!
+  expect(field.getAttribute('aria-label')).toBe('small.txt')
+  const hint = document.getElementById(field.getAttribute('aria-describedby') ?? '')
+  expect(hint?.textContent).toContain('Press Escape, then Tab')
+  dispose()
+  host.remove()
+})
+
 test('closing the editor while it loads mounts no editor', async () => {
   const closed = mountSmallFile()
   // A second editor opened at the same moment and left open shows when the load has finished.

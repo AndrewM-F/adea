@@ -12,7 +12,7 @@
 //   RuntimeSession identity with scope + generation fencing;
 // - unauthenticated callers, foreign scopes, and stale generations fail
 //   closed before any provider runs.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setSystemTime, test } from 'bun:test'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -43,6 +43,7 @@ import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
+import { promisesSettled } from '../../../packages/dev-view/tests/until'
 import { inventoryPiRunner, waitForPiReady } from './fixtures/pi-install'
 import {
   readSessionEventRecords,
@@ -146,6 +147,7 @@ type HarnessBootOptions = {
   acpDriver?: AcpLaneDriver
   publish?: (event: string, payload: unknown) => void
   discoverySources?: readonly HarnessDiscoverySource[]
+  keepInventoryFresh?: boolean
   seedAcpInstallation?: {
     id: string
     acpAvailability?: 'available' | 'adapter_required' | 'unavailable'
@@ -214,6 +216,7 @@ async function boot(options: HarnessBootOptions = {}): Promise<Boot> {
     ...(options.acpDriver ? { acpDriver: options.acpDriver } : {}),
     ...(options.publish ? { publish: options.publish } : {}),
     ...(options.discoverySources ? { discoverySources: options.discoverySources } : {}),
+    ...(options.keepInventoryFresh ? { keepInventoryFresh: true } : {}),
   }
   const host = createDevRuntimeHost(compositionInput)
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
@@ -899,6 +902,40 @@ describe('harness inventory operations', () => {
       )
       expect(preference).toMatchObject({ harnessInstallationId: installationId, default: true })
     } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a harness installed in a terminal is found by the reads that follow, without Rescan', async () => {
+    let installed = false
+    let scans = 0
+    const source: HarnessDiscoverySource = {
+      driverId: 'test-local',
+      driverVersion: '1',
+      transport: 'direct_local',
+      discover: async () => {
+        scans += 1
+        return installed ? codexReport : { connections: [], diagnostics: [] }
+      },
+    }
+    const shell = await boot({ discoverySources: [source], keepInventoryFresh: true })
+    try {
+      const channel = await shell.openChannel()
+      const read = async () =>
+        okValue(await channel.execute(commandFor('dev.harness.inventory', SCOPE_A, {}))).items
+      expect(await read()).toEqual([])
+      // Reads close together share a scan.
+      await read()
+      expect(scans).toBe(1)
+      // The person installs Codex from a terminal, then opens the launch menu.
+      installed = true
+      setSystemTime(Date.now() + 40_000)
+      expect(await read()).toEqual([])
+      await promisesSettled()
+      expect(await read()).toMatchObject([{ family: 'codex' }])
+      expect(scans).toBe(2)
+    } finally {
+      setSystemTime()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)

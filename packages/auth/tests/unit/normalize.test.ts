@@ -8,6 +8,10 @@ describe('normalizeEmail', () => {
     expect(normalizeEmail('ANDY@NiftyLeague.com')).toBe('ANDY@NiftyLeague.com')
   })
 
+  test('keeps an apostrophe, which the provider accepts, so the address stays the same person', () => {
+    expect(normalizeEmail("mary.o'brien@example.com")).toBe("mary.o'brien@example.com")
+  })
+
   test('strips the invisible characters that copy-paste carries', () => {
     // Each of these reached the provider as "invalid email" when the form
     // only trimmed ASCII whitespace (observed live, 2026-09-14).

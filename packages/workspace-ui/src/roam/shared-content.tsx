@@ -13,6 +13,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { AppWindow, ArrowLeft, LockKeyhole, PenTool, Plus } from '@lucide/solid'
 import { createMemo, createSignal, For, onSettled, Show, type Accessor } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { BoardView } from './board-view'
 import { PortPreviews } from './port-previews'
 import { roamNotice } from './roam-notice'
@@ -129,107 +130,109 @@ export function RoamSharedContent(props: RoamSharedContentProps) {
   }
 
   return (
-    <Show
-      when={open()}
-      keyed
-      fallback={
-        <Tabs
-          class="flex h-full min-h-0 flex-col"
-          value={tab()}
-          onChange={(next) => setTab(next as Tab)}
-        >
-          <div class="flex flex-wrap items-center gap-x-2 border-b border-border px-2">
-            <TabsList aria-label="Shared in this session">
-              <TabsTrigger value="boards">Boards</TabsTrigger>
-              <TabsTrigger value="widgets">Widgets</TabsTrigger>
-              <TabsTrigger value="previews">Previews</TabsTrigger>
-            </TabsList>
-            <Show when={tab() === 'boards' && (boards()?.length ?? 0) > 0}>
-              <Button
-                class="ms-auto"
-                variant="ghost"
-                size="sm"
-                disabled={creating()}
-                onClick={() => void create()}
-              >
-                <Plus aria-hidden="true" /> New board
-              </Button>
-            </Show>
-          </div>
-          <TabsContent value="boards" class="flex min-h-0 flex-1 flex-col">
-            {list('boards', () => (
-              <EmptyState
-                icon={<PenTool aria-hidden="true" />}
-                title="No boards yet"
-                detail="Draw together with the people and agents in this session."
-                busy={creating()}
-                action={() => void create()}
-                actionLabel="New board"
-              />
-            ))}
-          </TabsContent>
-          <TabsContent value="widgets" class="flex min-h-0 flex-1 flex-col">
-            {list('widgets', () => (
-              <EmptyState
-                icon={<AppWindow aria-hidden="true" />}
-                title="No widgets yet"
-                detail="Ask the agent for a chart, a form or a small tool and it appears here."
-              />
-            ))}
-          </TabsContent>
-          <TabsContent value="previews" class="min-h-0 flex-1">
-            <PortPreviews
-              roam={props.roam}
-              workspace={props.workspace}
-              openPreview={props.openPreview}
-            />
-          </TabsContent>
-        </Tabs>
-      }
-    >
-      {(shown: Row & { kind: 'board' | 'widget' }) => (
-        <div class="flex h-full min-h-0 flex-col">
-          <div class="flex items-center gap-1 border-b border-border px-2 py-1">
-            <ActionButton
-              variant="ghost"
-              size="icon-sm"
-              tooltip="Back"
-              aria-label="Back"
-              onClick={() => setOpen(undefined)}
-            >
-              <ArrowLeft aria-hidden="true" />
-            </ActionButton>
-            <Heading as="h2" size="subsection" class="min-w-0">
-              <span class="block truncate" title={shown.name}>
-                {shown.name}
-              </span>
-            </Heading>
-          </div>
-          <div class="min-h-0 flex-1">
-            <Show
-              when={shown.kind === 'board'}
-              fallback={
-                <WidgetView
-                  roam={props.roam}
-                  workspace={props.workspace}
-                  widget={shown.id}
-                  name={shown.name}
-                  agentRuns={props.agentRuns}
+    <div ref={keepFocus} class="contents">
+      <Show
+        when={open()}
+        keyed
+        fallback={
+          <Tabs
+            class="flex h-full min-h-0 flex-col"
+            value={tab()}
+            onChange={(next) => setTab(next as Tab)}
+          >
+            <div class="flex flex-wrap items-center gap-x-2 border-b border-border px-2">
+              <TabsList aria-label="Shared in this session">
+                <TabsTrigger value="boards">Boards</TabsTrigger>
+                <TabsTrigger value="widgets">Widgets</TabsTrigger>
+                <TabsTrigger value="previews">Previews</TabsTrigger>
+              </TabsList>
+              <Show when={tab() === 'boards' && (boards()?.length ?? 0) > 0}>
+                <Button
+                  class="ms-auto"
+                  variant="ghost"
+                  size="sm"
+                  disabled={creating()}
+                  onClick={() => void create()}
+                >
+                  <Plus aria-hidden="true" /> New board
+                </Button>
+              </Show>
+            </div>
+            <TabsContent value="boards" class="flex min-h-0 flex-1 flex-col">
+              {list('boards', () => (
+                <EmptyState
+                  icon={<PenTool aria-hidden="true" />}
+                  title="No boards yet"
+                  detail="Draw together with the people and agents in this session."
+                  busy={creating()}
+                  action={() => void create()}
+                  actionLabel="New board"
                 />
-              }
-            >
-              <BoardView
+              ))}
+            </TabsContent>
+            <TabsContent value="widgets" class="flex min-h-0 flex-1 flex-col">
+              {list('widgets', () => (
+                <EmptyState
+                  icon={<AppWindow aria-hidden="true" />}
+                  title="No widgets yet"
+                  detail="Ask the agent for a chart, a form or a small tool and it appears here."
+                />
+              ))}
+            </TabsContent>
+            <TabsContent value="previews" class="min-h-0 flex-1">
+              <PortPreviews
                 roam={props.roam}
                 workspace={props.workspace}
-                board={shown.id}
-                name={shown.name}
-                person={props.person}
-                agentRuns={props.agentRuns}
+                openPreview={props.openPreview}
               />
-            </Show>
+            </TabsContent>
+          </Tabs>
+        }
+      >
+        {(shown: Row & { kind: 'board' | 'widget' }) => (
+          <div class="flex h-full min-h-0 flex-col">
+            <div class="flex items-center gap-1 border-b border-border px-2 py-1">
+              <ActionButton
+                variant="ghost"
+                size="icon-sm"
+                tooltip="Back"
+                aria-label="Back"
+                onClick={() => setOpen(undefined)}
+              >
+                <ArrowLeft aria-hidden="true" />
+              </ActionButton>
+              <Heading as="h2" size="subsection" class="min-w-0">
+                <span class="block truncate" title={shown.name}>
+                  {shown.name}
+                </span>
+              </Heading>
+            </div>
+            <div class="min-h-0 flex-1">
+              <Show
+                when={shown.kind === 'board'}
+                fallback={
+                  <WidgetView
+                    roam={props.roam}
+                    workspace={props.workspace}
+                    widget={shown.id}
+                    name={shown.name}
+                    agentRuns={props.agentRuns}
+                  />
+                }
+              >
+                <BoardView
+                  roam={props.roam}
+                  workspace={props.workspace}
+                  board={shown.id}
+                  name={shown.name}
+                  person={props.person}
+                  agentRuns={props.agentRuns}
+                />
+              </Show>
+            </div>
           </div>
-        </div>
-      )}
-    </Show>
+        )}
+      </Show>
+    </div>
   )
 }

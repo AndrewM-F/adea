@@ -782,3 +782,32 @@ test('a refused link keeps the focus in its field', async () => {
   // A disabled field loses the focus, and nothing gives it back.
   expect(disabled).toBe(false)
 })
+
+const tile = () => document.querySelector('[data-app-package="dev.example.notes"]')!
+
+test('installing an app keeps keyboard focus on its tile, and uninstalling it does not lose focus', async () => {
+  const { service } = fakeService(READY)
+  dispose = render(() => <AppPackagesSection service={service} search="" />, document.body)
+  await settle()
+  const painted = async () => {
+    await settle()
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+    await settle()
+  }
+  const press = async (control: HTMLButtonElement) => {
+    control.focus()
+    control.click()
+    await painted()
+  }
+  await press(document.querySelector<HTMLButtonElement>('button[aria-label="Install Notes"]')!)
+  await press(button('Install')!)
+  expect(tile().contains(document.activeElement)).toBe(true)
+  // Every installed app has an Uninstall: its name says which.
+  await press(document.querySelector<HTMLButtonElement>('button[aria-label="Uninstall Notes"]')!)
+  await press(
+    [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .filter((candidate) => candidate.textContent?.trim() === 'Uninstall')
+      .at(-1)!
+  )
+  expect(document.activeElement).not.toBe(document.body)
+})

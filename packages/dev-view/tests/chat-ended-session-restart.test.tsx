@@ -204,9 +204,14 @@ test('chat for a terminal session whose CLI exited offers Start again and keeps 
     view.button('Show Agent TUI')!.click()
     expect(view.jumped()).toBe(1)
 
+    view.button('Start again')!.focus()
     view.button('Start again')!.click()
+    await Promise.resolve()
+    // A disabled button would drop the focus it holds while the harness starts.
+    expect(view.button('Start again')?.disabled).not.toBe(true)
     await flush()
     await flush()
+    expect(document.activeElement).not.toBe(document.body)
     // Chat starts the harness as a structured run in the same session, with the same profile.
     expect(view.launches).toEqual([
       {

@@ -2,9 +2,7 @@ import { useAppHost } from '@adea-ai/app-sdk/host'
 import { createEffect, createSignal, Show, type Component } from 'solid-js'
 import { Dynamic } from '@solidjs/web'
 import { createApiClient } from '@adea-ai/api-client'
-import type { HqSceneId } from '@adea-ai/app-core'
 import { workspaceStore } from '@adea-ai/state'
-import { hqHomeManifest, hqWorkManifest } from '@adea-ai/spatial'
 // Subpath imports keep this chunk's static graph shallow: the package barrel
 // re-exports the dialogs and the conventional shell, which would otherwise be
 // preloaded with the virtual scene.
@@ -18,19 +16,6 @@ import {
 
 import type { VirtualSimProps, WorkspaceShellProps } from '../services'
 
-const sceneOptions = [
-  {
-    id: 'home' as const,
-    label: 'Home',
-    manifest: hqHomeManifest,
-  },
-  {
-    id: 'work' as const,
-    label: 'Work',
-    manifest: hqWorkManifest,
-  },
-] as const
-
 /**
  * How long the hosted Agent Sim frame stays loaded behind another view. The frame is a whole
  * WebGL engine (JS heap, textures, its own frame process where the webview splits origins), and
@@ -39,11 +24,6 @@ const sceneOptions = [
  * this it is released and relaunches when Virtual view shows again.
  */
 const HIDDEN_SIM_RELEASE_MS = 2 * 60_000
-
-const sceneById = Object.fromEntries(sceneOptions.map((option) => [option.id, option])) as Record<
-  HqSceneId,
-  (typeof sceneOptions)[number]
->
 
 /**
  * The Virtual app's main region: the rooms sidebar, the scene and its map. The props and the hosted
@@ -71,7 +51,6 @@ function WorkspaceShell(
   // by WorkspaceNavigation); the shell renders the prop it is handed and never
   // mirrors it into the store.
   const sceneId = () => props.initialScene
-  const scene = () => sceneById[sceneId()]
 
   const showing = () => props.showing
   const [simLoaded, setSimLoaded] = createSignal(showing())
@@ -89,13 +68,6 @@ function WorkspaceShell(
     () => (showing() ? (props.cameraViewMode ?? 'orthographic') : undefined),
     (mode) => {
       if (mode) workspaceStore.getState().setCameraViewMode(mode)
-    }
-  )
-
-  createEffect(
-    () => (showing() ? scene().label : undefined),
-    (label) => {
-      if (label !== undefined) document.title = `ADEA | ${label}`
     }
   )
 

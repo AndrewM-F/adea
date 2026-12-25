@@ -62,6 +62,7 @@ import {
 } from './approval-requests'
 import type { CortanaProposalView } from './cortana-add-on'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
+import { focusDropped, keepFocus } from './keep-focus'
 import { registerMessageThreadHost } from './message-thread-host'
 import { backgroundWorkNext, backgroundWorkSources } from './background-work-inputs'
 import type {
@@ -227,9 +228,6 @@ const followed = (key: string) => {
   const [workspaceId, joined] = key.split('\u0001') as [string, string]
   return { workspaceId, channels: joined ? joined.split('\u0000') : [] }
 }
-
-/** Whether what had the keyboard's focus was removed or hidden: the browser puts it on the page. */
-const focusDropped = () => !document.activeElement || document.activeElement === document.body
 
 function readExpanded(): boolean {
   try {
@@ -686,12 +684,8 @@ export function AgentTasks(props: {
     kind: 'done' | 'reopen'
   ) => {
     setFailure(null)
-    const listed = rows().map((entry) => entry.dataset.taskRow)
-    const index = listed.indexOf(item.id)
     try {
       await action()
-      // The row left for the other group: the one that took its place has the keyboard.
-      if (focusDropped()) focusRow(listed[index + 1] ?? listed[index - 1])
     } catch {
       setFailure(
         kind === 'reopen'
@@ -799,6 +793,46 @@ export function AgentTasks(props: {
     if (!overlaid()) return
     event.preventDefault()
     props.onClose()
+  }
+
+  // The rows as they were before the last change, so a row that leaves names the one after it.
+  let listedBefore: readonly string[] = []
+  createEffect(
+    () => [...groups().important, ...groups().resolved].map((item) => item.id),
+    (_listed, before) => {
+      listedBefore = before ?? []
+    }
+  )
+  const rowInPlaceOf = (id: string) => {
+    const index = listedBefore.indexOf(id)
+    const shown = new Map(rows().map((entry) => [entry.dataset.taskRow, entry]))
+    const near = [
+      ...listedBefore.slice(index + 1),
+      ...listedBefore.slice(0, Math.max(index, 0)).toReversed(),
+    ].find((entry) => entry !== id && shown.has(entry))
+    return near === undefined ? undefined : shown.get(near)
+  }
+  // A row leaves (done, reopened, archived elsewhere), and a request, suggestion or alert above the
+  // list goes once it is decided. The keyboard goes to the row that took the place, or to where a
+  // second press does no harm (never another decision).
+  let tasksBody: HTMLDivElement | undefined
+  onSettled(() =>
+    tasksBody
+      ? keepFocus(tasksBody, (lost) => {
+          const next = lost.dataset.taskRow
+            ? rowInPlaceOf(lost.dataset.taskRow)
+            : lost.dataset.suggestionAction !== undefined &&
+              tasksBody?.querySelector<HTMLElement>('[data-suggestions-toggle]')
+          return next || rows()[0] || panel
+        })
+      : undefined
+  )
+  // What the search or the filters leave, for those who do not see the list change.
+  const filterResult = () => {
+    const { search, statuses } = query()
+    if (!search.trim() && !statuses.size && !projectFilter() && !scopedChannel()) return ''
+    const left = groups().important.length + groups().resolved.length
+    return left ? `${left} of ${items().length} tasks` : 'No tasks match'
   }
 
   const filterChanged = () =>
@@ -1144,6 +1178,7 @@ export function AgentTasks(props: {
         class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-3"
         data-tasks-body=""
         hidden={!showsTasks()}
+        ref={(element) => (tasksBody = element)}
       >
         <Show
           when={(() => {
@@ -1254,6 +1289,9 @@ export function AgentTasks(props: {
             />
           </Show>
         </Show>
+        <span class="sr-only" role="status" data-task-filter-result="">
+          {filterResult()}
+        </span>
       </div>
       <Show when={showsTasks() && props.tasks?.create && addTarget().state !== 'none'}>
         <form

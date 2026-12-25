@@ -350,6 +350,11 @@ export function UsageLimitsPane(props: {
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [keyFor, setKeyFor] = createSignal<UsageLimitProvider>()
   const [key, setKey] = createSignal('')
+  /** The form takes its focused control with it, so the keys go back to the button that opened it. */
+  const closeKeyForm = (provider: UsageLimitProvider) => {
+    setKeyFor(undefined)
+    document.querySelector<HTMLElement>(`[data-usage-key="${provider}"]`)?.focus()
+  }
 
   // The person's other machines (adea#403), read once while the pane is open. A machine that
   // cannot be read is listed as such; the whole list failing leaves this machine's rows alone.
@@ -470,6 +475,7 @@ export function UsageLimitsPane(props: {
                         variant="outline"
                         data-usage-renew={account().provider}
                         disabled={renewing() !== undefined}
+                        aria-label={`${kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}: ${account().label}`}
                         title={
                           kind() === 'renew'
                             ? `${account().label} renews its sign-in by itself`
@@ -496,6 +502,9 @@ export function UsageLimitsPane(props: {
                     <Button
                       size="sm"
                       variant="outline"
+                      aria-label={`${account().hasKey ? 'Change key' : 'Add key'}: ${account().label}`}
+                      aria-expanded={keyFor() === account().provider ? 'true' : 'false'}
+                      data-usage-key={account().provider}
                       onClick={() => {
                         setKey('')
                         setKeyFor(keyFor() === account().provider ? undefined : account().provider)
@@ -527,6 +536,7 @@ export function UsageLimitsPane(props: {
                         <Button
                           size="sm"
                           disabled={busy() === rowKey(account())}
+                          aria-label={`Connect: ${account().label}${account().profileLabel ? ` (${account().profileLabel})` : ''}`}
                           onClick={() =>
                             void change(account().provider, true, undefined, account().profileId)
                           }
@@ -556,7 +566,7 @@ export function UsageLimitsPane(props: {
                     void change(account().provider, true, key()).then((done) => {
                       if (done) {
                         setKey('')
-                        setKeyFor(undefined)
+                        closeKeyForm(account().provider)
                       }
                     })
                   }}
@@ -589,14 +599,18 @@ export function UsageLimitsPane(props: {
                           variant="ghost"
                           onClick={() =>
                             void change(account().provider, account().connected, null).then(
-                              (done) => done && setKeyFor(undefined)
+                              (done) => done && closeKeyForm(account().provider)
                             )
                           }
                         >
                           Remove
                         </Button>
                       </Show>
-                      <Button type="button" variant="ghost" onClick={() => setKeyFor(undefined)}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => closeKeyForm(account().provider)}
+                      >
                         Cancel
                       </Button>
                     </div>

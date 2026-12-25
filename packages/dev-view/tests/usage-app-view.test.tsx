@@ -405,6 +405,23 @@ describe('Usage app view (#251)', () => {
     await waitFor(() => loading.text().includes('Reading transcripts from your agents'), 'loading')
     expect(loading.text()).not.toContain('never collects')
   })
+
+  test('the chart has its numbers as a table, and a refresh keeps the focus', async () => {
+    const { button } = mount(fakeRuntime({}).runtime)
+    await waitFor(() => document.querySelector('figure table') !== null, 'the chart table')
+    const cells = [...document.querySelectorAll('figure table tr')].map((row) =>
+      [...row.children].map((cell) => cell.textContent)
+    )
+    expect(cells[0]).toEqual(['Period', 'Claude Code', 'Total'])
+    const [, value, total] = cells.find((row) => row[2] !== '$0.00' && row[0] !== 'Period') ?? []
+    expect(value).toBe(total)
+    const refresh = button('Refresh usage')!
+    refresh.focus()
+    refresh.click()
+    await pause(0)
+    expect(refresh.disabled).toBe(false)
+    expect(document.activeElement === refresh).toBe(true)
+  })
 })
 
 test('sessions with no known price say so, as the agents table does', async () => {

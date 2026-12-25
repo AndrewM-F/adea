@@ -88,5 +88,8 @@ export class AuthProviderError extends Error {
  * @param error the value returned in a provider result's `error` field
  */
 export function providerError(error: unknown): AuthProviderError {
+  // Better Auth's rate limiter answers HTTP 429 with a message and no code, on every endpoint.
+  if (error && typeof error === 'object' && (error as { status?: unknown }).status === 429)
+    return new AuthProviderError(AUTH_ERROR_CODES.overRequestRateLimit)
   return new AuthProviderError(authErrorCode(error))
 }

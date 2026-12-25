@@ -13,6 +13,9 @@ import {
 } from 'solid-js'
 import type { SidebarGroupMode, WorkspaceViewMode } from '@adea-ai/types'
 
+/** The draft key of a conversation not made yet; `workspace-ui` names it the same. */
+const NEW_CONVERSATION_DRAFT = 'new-conversation'
+
 /** The workspace sidebar's grouping of the active workspace (ADR 0011). */
 export type SidebarGroupBy = SidebarGroupMode
 
@@ -161,32 +164,42 @@ function initialState(): WorkspaceState {
     setCameraViewMode: (cameraViewMode) => set({ cameraViewMode }),
     setSelectedWorkspaceId: (selectedWorkspaceId) => set({ selectedWorkspaceId }),
     switchWorkspace: (selectedWorkspaceId, options) =>
-      set({
-        activeSurface: 'agents',
-        newConversationOpen: false,
-        cameraViewMode: 'orthographic',
-        collapsedProjectIds: [],
-        devFocusMode: false,
-        drafts: {},
-        draftAttachments: {},
-        globalPanel: null,
-        selectedAgentId: null,
-        selectedChannelId: null,
-        selectedProjectId: null,
-        selectedTaskId: null,
-        selectedWorkspaceId,
-        selectedRuntimeNodeId: null,
-        // A summary-arrival reconcile that seeded a Dev deep link (recovering
-        // a stale/archived session) must not wipe the freshly recovered
-        // selection; user-initiated switches reset it with everything else.
-        ...(options?.preserveDevSelection
-          ? {}
-          : {
-              selectedDevProjectId: null,
-              selectedRuntimeSessionId: null,
-              selectedDevPaneId: null,
-            }),
-        threadRootMessageId: null,
+      setStore((draft) => {
+        // Unlike a conversation's draft, this one's key names no workspace: it is emptied, not only
+        // dropped, so the persisted record does not bring it back in the workspace opened next.
+        const left =
+          draft.selectedWorkspaceId !== null && draft.selectedWorkspaceId !== selectedWorkspaceId
+        const drafts: Record<string, string> =
+          left && draft.drafts[NEW_CONVERSATION_DRAFT] !== undefined
+            ? { [NEW_CONVERSATION_DRAFT]: '' }
+            : {}
+        Object.assign(draft, {
+          activeSurface: 'agents',
+          newConversationOpen: false,
+          cameraViewMode: 'orthographic',
+          collapsedProjectIds: [],
+          devFocusMode: false,
+          drafts,
+          draftAttachments: {},
+          globalPanel: null,
+          selectedAgentId: null,
+          selectedChannelId: null,
+          selectedProjectId: null,
+          selectedTaskId: null,
+          selectedWorkspaceId,
+          selectedRuntimeNodeId: null,
+          // A summary-arrival reconcile that seeded a Dev deep link (recovering
+          // a stale/archived session) must not wipe the freshly recovered
+          // selection; user-initiated switches reset it with everything else.
+          ...(options?.preserveDevSelection
+            ? {}
+            : {
+                selectedDevProjectId: null,
+                selectedRuntimeSessionId: null,
+                selectedDevPaneId: null,
+              }),
+          threadRootMessageId: null,
+        })
       }),
     setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
     setSelectedChannelId: (selectedChannelId) =>

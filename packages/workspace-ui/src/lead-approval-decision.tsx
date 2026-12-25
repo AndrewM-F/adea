@@ -3,8 +3,9 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { ShieldCheck } from '@lucide/solid'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 
+import { keepFocus } from './keep-focus'
 import { keyedRows } from './keyed-rows'
 import {
   recommendationOf,
@@ -210,6 +211,15 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
     (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
   )
   const busy = () => open().some((approval) => deciding().has(approval.approvalId))
+  // A decided card goes with its buttons; the next card, or the transcript, takes the focus.
+  let region!: HTMLElement
+  onSettled(() =>
+    keepFocus(
+      region,
+      () =>
+        region.querySelector('button') ?? region.parentElement?.closest<HTMLElement>('[tabindex]')
+    )
+  )
   const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
   createNoticeToast(() => failure()?.message, { key: 'lead-approval-decision-failed' })
   // The requests whose rule is already saved: approving again after a failure saves no second one.
@@ -254,81 +264,88 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
     }
   }
   return (
-    <Show when={open().length > 0}>
-      <section aria-label="Waiting for approval" class="flex min-w-0 flex-col gap-2 pb-3">
-        <ul class="flex flex-col gap-2">
-          <For each={rows()}>
-            {(row) => (
-              <li class="min-w-0">
-                <Item
-                  variant="outline"
-                  size="sm"
-                  class="@container/item items-start"
-                  aria-label="Approval needed"
-                  media={<ShieldCheck aria-hidden="true" />}
-                >
-                  <div class="flex min-w-0 flex-col gap-1.5">
-                    <ItemTitle>Approval needed</ItemTitle>
-                    <p class="text-sm wrap-anywhere whitespace-pre-wrap">{row.item().prompt}</p>
-                    <Show when={row.item().recommendation}>
-                      {(recommendation) => (
-                        <p class="text-muted-foreground text-sm wrap-anywhere">
-                          {recommendation()}
-                        </p>
-                      )}
-                    </Show>
-                    <Show
-                      when={props.canDecide && props.onDecide}
-                      fallback={
-                        <p class="text-muted-foreground text-xs">
-                          Waiting for the workspace owner to approve or deny.
-                        </p>
-                      }
-                    >
-                      {/* In a very narrow card the decisions start under the icon, so each one fits. */}
-                      <div class="flex flex-wrap gap-2 @max-3xs/item:-ms-11">
-                        <Button
-                          size="sm"
-                          disabled={busy()}
-                          aria-label={`Allow once: ${row.item().prompt}`}
-                          onClick={() => void decide(row.item(), 'approve')}
-                        >
-                          Allow once
-                        </Button>
-                        <Show when={props.onAlwaysAllow && offersAlwaysAllow(row.item())}>
-                          {(proposal) => (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              class="h-auto max-w-full min-w-0 whitespace-normal"
-                              disabled={busy()}
-                              aria-label={`Always allow ${ruleButtonWords(proposal())}: ${row.item().prompt}`}
-                              onClick={() => void decide(row.item(), 'always')}
-                            >
-                              <span class="wrap-anywhere">
-                                Always allow {ruleButtonWords(proposal())}
-                              </span>
-                            </Button>
-                          )}
-                        </Show>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy()}
-                          aria-label={`Deny: ${row.item().prompt}`}
-                          onClick={() => void decide(row.item(), 'deny')}
-                        >
-                          Deny
-                        </Button>
-                      </div>
-                    </Show>
-                  </div>
-                </Item>
-              </li>
-            )}
-          </For>
-        </ul>
-      </section>
-    </Show>
+    <div
+      ref={(element) => {
+        region = element
+      }}
+      class="contents"
+    >
+      <Show when={open().length > 0}>
+        <section aria-label="Waiting for approval" class="flex min-w-0 flex-col gap-2 pb-3">
+          <ul class="flex flex-col gap-2">
+            <For each={rows()}>
+              {(row) => (
+                <li class="min-w-0">
+                  <Item
+                    variant="outline"
+                    size="sm"
+                    class="@container/item items-start"
+                    aria-label="Approval needed"
+                    media={<ShieldCheck aria-hidden="true" />}
+                  >
+                    <div class="flex min-w-0 flex-col gap-1.5">
+                      <ItemTitle>Approval needed</ItemTitle>
+                      <p class="text-sm wrap-anywhere whitespace-pre-wrap">{row.item().prompt}</p>
+                      <Show when={row.item().recommendation}>
+                        {(recommendation) => (
+                          <p class="text-muted-foreground text-sm wrap-anywhere">
+                            {recommendation()}
+                          </p>
+                        )}
+                      </Show>
+                      <Show
+                        when={props.canDecide && props.onDecide}
+                        fallback={
+                          <p class="text-muted-foreground text-xs">
+                            Waiting for the workspace owner to approve or deny.
+                          </p>
+                        }
+                      >
+                        {/* In a very narrow card the decisions start under the icon, so each one fits. */}
+                        <div class="flex flex-wrap gap-2 @max-3xs/item:-ms-11">
+                          <Button
+                            size="sm"
+                            aria-disabled={busy() ? 'true' : undefined}
+                            aria-label={`Allow once: ${row.item().prompt}`}
+                            onClick={() => void decide(row.item(), 'approve')}
+                          >
+                            Allow once
+                          </Button>
+                          <Show when={props.onAlwaysAllow && offersAlwaysAllow(row.item())}>
+                            {(proposal) => (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                class="h-auto max-w-full min-w-0 whitespace-normal"
+                                aria-disabled={busy() ? 'true' : undefined}
+                                aria-label={`Always allow ${ruleButtonWords(proposal())}: ${row.item().prompt}`}
+                                onClick={() => void decide(row.item(), 'always')}
+                              >
+                                <span class="wrap-anywhere">
+                                  Always allow {ruleButtonWords(proposal())}
+                                </span>
+                              </Button>
+                            )}
+                          </Show>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-disabled={busy() ? 'true' : undefined}
+                            aria-label={`Deny: ${row.item().prompt}`}
+                            onClick={() => void decide(row.item(), 'deny')}
+                          >
+                            Deny
+                          </Button>
+                        </div>
+                      </Show>
+                    </div>
+                  </Item>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+    </div>
   )
 }

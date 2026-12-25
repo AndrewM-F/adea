@@ -2,9 +2,10 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item } from '@adea-ai/ui/components/ui/item'
 import type { JSX } from '@solidjs/web'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 
+import { keepFocus } from './keep-focus'
 import { keyedRows } from './keyed-rows'
 import { createStandingToast } from './standing-toast'
 import type { RelayApprovalRequest, SpendAlertNotice } from './platform'
@@ -88,6 +89,15 @@ export function ApprovalRequests(props: {
     (request) => request.id,
     (previous, next) => JSON.stringify(previous) === JSON.stringify(next)
   )
+  // A decided request's row goes with its buttons; the next request, or the panel, takes the focus.
+  let region!: HTMLElement
+  onSettled(() =>
+    keepFocus(
+      region,
+      () =>
+        region.querySelector('button') ?? region.parentElement?.closest<HTMLElement>('[tabindex]')
+    )
+  )
   const decide = async (requestId: string, decision: (id: string) => Promise<unknown>) => {
     if (busy()) return
     setBusy(requestId)
@@ -101,55 +111,64 @@ export function ApprovalRequests(props: {
     }
   }
   return (
-    <Show when={props.requests.length > 0}>
-      <section aria-label="Requests" class="flex flex-col gap-2 border-b border-border pb-3">
-        <h3 class="text-sm font-medium">Requests</h3>
-        <ul class="flex flex-col gap-2">
-          <For each={rows()}>
-            {(row) => (
-              <li>
-                <Item variant="outline" size="sm" class="items-start">
-                  <div class="flex min-w-0 flex-col gap-1.5">
-                    <p class="text-sm wrap-anywhere">{requestLine(row.item())}</p>
-                    <Show when={row.item().access === 'content'}>
-                      <p class="text-muted-foreground text-xs">Read history only.</p>
-                    </Show>
-                    <Show when={row.item().kind === 'control' && row.item().access === 'commands'}>
+    <div
+      ref={(element) => {
+        region = element
+      }}
+      class="contents"
+    >
+      <Show when={props.requests.length > 0}>
+        <section aria-label="Requests" class="flex flex-col gap-2 border-b border-border pb-3">
+          <h3 class="text-sm font-medium">Requests</h3>
+          <ul class="flex flex-col gap-2">
+            <For each={rows()}>
+              {(row) => (
+                <li>
+                  <Item variant="outline" size="sm" class="items-start">
+                    <div class="flex min-w-0 flex-col gap-1.5">
+                      <p class="text-sm wrap-anywhere">{requestLine(row.item())}</p>
+                      <Show when={row.item().access === 'content'}>
+                        <p class="text-muted-foreground text-xs">Read history only.</p>
+                      </Show>
+                      <Show
+                        when={row.item().kind === 'control' && row.item().access === 'commands'}
+                      >
+                        <p class="text-muted-foreground text-xs">
+                          Full access: it can run work on this computer.
+                        </p>
+                      </Show>
                       <p class="text-muted-foreground text-xs">
-                        Full access: it can run work on this computer.
+                        Approve only if their screen shows{' '}
+                        <code class="font-mono text-foreground">{row.item().code}</code>
                       </p>
-                    </Show>
-                    <p class="text-muted-foreground text-xs">
-                      Approve only if their screen shows{' '}
-                      <code class="font-mono text-foreground">{row.item().code}</code>
-                    </p>
-                    <div class="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        disabled={busy() !== undefined}
-                        aria-label={`Approve ${row.item().name}`}
-                        onClick={() => void decide(row.key, props.onApprove)}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy() !== undefined}
-                        aria-label={`Deny ${row.item().name}`}
-                        onClick={() => void decide(row.key, props.onDeny)}
-                      >
-                        Deny
-                      </Button>
+                      <div class="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          aria-disabled={busy() === undefined ? undefined : 'true'}
+                          aria-label={`Approve ${row.item().name}`}
+                          onClick={() => void decide(row.key, props.onApprove)}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-disabled={busy() === undefined ? undefined : 'true'}
+                          aria-label={`Deny ${row.item().name}`}
+                          onClick={() => void decide(row.key, props.onDeny)}
+                        >
+                          Deny
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </Item>
-              </li>
-            )}
-          </For>
-        </ul>
-      </section>
-    </Show>
+                  </Item>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+    </div>
   )
 }
 

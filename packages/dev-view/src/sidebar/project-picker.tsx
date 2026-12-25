@@ -32,6 +32,7 @@
  * segment, a repository by its name. Without a workspace service (or when it
  * cannot be reached) the project is added on this device under a client id.
  */
+import { notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { DevCommand, DevOperation, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -603,9 +604,12 @@ export function ProjectPicker(props: ProjectPickerProps) {
       (projectId) => run('dev.project.createNew', { projectId, name: projectName }),
       (value) => {
         const created = value as { workspaceRoot?: string; commitError?: string }
-        return created.commitError
-          ? `Created ${projectName} without a first commit: ${created.commitError}`
-          : `Created ${projectName} in ${created.workspaceRoot ?? 'your projects folder'}.`
+        if (!created.commitError)
+          return `Created ${projectName} in ${created.workspaceRoot ?? 'your projects folder'}.`
+        // Worktree sessions need that commit, so everyone is told, not only a screen reader.
+        const title = `Created ${projectName} without a first commit`
+        notifyWarning(title, { description: created.commitError })
+        return `${title}: ${created.commitError}`
       }
     )
   }

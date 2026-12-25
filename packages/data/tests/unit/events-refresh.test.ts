@@ -501,6 +501,31 @@ test('a revoked session or a refused credential stops retrying until resumed', a
   }
 })
 
+test("a network's sign-in page is not a refusal: the stream tries again", async () => {
+  const scheduled: number[] = []
+  const events: string[] = []
+  const subscription = createWorkspaceEventSubscription({
+    // What a hotel's or an office's proxy answers in place of Adea.
+    fetchImpl: (async () =>
+      new Response('<h1>Sign in to use this network</h1>', {
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        status: 403,
+      })) as unknown as typeof fetch,
+    onDiagnostic: ({ event }) => events.push(event),
+    queryClient: new QueryClient(),
+    schedule: (_run, delayMs) => {
+      scheduled.push(delayMs)
+      return () => undefined
+    },
+    url,
+    workspaceId,
+  })
+  await settle()
+  expect(events).not.toContain('stopped')
+  expect(scheduled).toHaveLength(1)
+  subscription.stop()
+})
+
 test('draining still reconnects with backoff', async () => {
   const scheduled: number[] = []
   const { fetchImpl } = scriptedFetch([

@@ -200,7 +200,11 @@ describe('a project listed finishes the setup', () => {
 
 function setup(
   storage: ReturnType<typeof memoryStorage>,
-  extra: { opened?: string[]; gitbutler?: GitButlerState } = {}
+  extra: {
+    opened?: string[]
+    gitbutler?: GitButlerState
+    harnesses?: Parameters<typeof DevOnboarding>[0]['harnesses']
+  } = {}
 ) {
   const { local } = localPrefs()
   const opened = extra.opened ?? []
@@ -214,6 +218,7 @@ function setup(
       listTargets={async () => [target('local'), target('ssh:devbox')]}
       prerequisites={createPrerequisiteFleet({ port: () => undefined })}
       {...(gitbutler ? { gitbutlerStatus: async () => gitbutler } : {})}
+      {...(extra.harnesses ? { harnesses: extra.harnesses } : {})}
     />
   ))
 }
@@ -250,6 +255,19 @@ describe('the setup screen', () => {
     expect(boxes.map((box) => box.checked)).toEqual([true, false])
   })
 
+  test('the keyboard stays in the setup from one stage to the next', () => {
+    const container = setup(memoryStorage())
+    const section = () => container.querySelector('[data-dev-onboarding]')
+    // Opening the Dev view never takes the focus from where the person is.
+    expect(document.activeElement).not.toBe(section())
+    button(container, 'Get started')!.focus()
+    click(container, 'Get started')
+    expect(document.activeElement).toBe(section())
+    button(container, 'Back')!.focus()
+    click(container, 'Back')
+    expect(document.activeElement).toBe(section())
+  })
+
   test('a stored machine listed under two ids is shown and kept once', async () => {
     const storage = memoryStorage({
       ...model.initialDevOnboarding,
@@ -281,6 +299,37 @@ describe('the setup screen', () => {
     expect(storage.saved().machines).toEqual(['local', 'direct:box'])
   })
 
+  test('a reload on How or Agents checks every chosen machine, not only this computer', async () => {
+    const left = { ...model.initialDevOnboarding, status: 'in_progress' as const }
+    const how = setup(
+      memoryStorage({ ...left, stage: 'execution', machines: ['local', 'ssh:devbox'] })
+    )
+    const readiness = () =>
+      [...how.querySelectorAll<HTMLElement>('[data-execution-machine]')].map(
+        (row) => `${row.dataset.executionMachine} ${row.dataset.readiness}`
+      )
+    await waitFor(() => readiness().length === 2, 'both machines')
+    await waitFor(() => !readiness().join().includes('checking'), `an answer in ${readiness()}`)
+    expect(readiness()).toEqual(['local ready', 'ssh:devbox ready'])
+
+    // This computer left out: its agents are not the ones to show.
+    const loaded: string[] = []
+    const view = { target: { kind: 'unavailable', message: 'Offline.' } }
+    const harnesses = {
+      load: async (id: string) => void loaded.push(id),
+      select: () => undefined,
+      view: () => view,
+      viewFor: () => view,
+    }
+    const agents = setup(memoryStorage({ ...left, stage: 'agents', machines: ['ssh:devbox'] }), {
+      harnesses: harnesses as never,
+    })
+    const panel = () => agents.querySelector<HTMLElement>('[data-machine-harnesses]')
+    await waitFor(() => panel() !== null, 'the agents')
+    expect(panel()!.dataset.machineHarnesses).toBe('ssh:devbox')
+    expect(loaded).toEqual(['ssh:devbox'])
+  })
+
   test('Skip setup shows Dev view as it was, and Resume setup comes back', () => {
     const storage = memoryStorage()
     const container = setup(storage)
@@ -289,6 +338,27 @@ describe('the setup screen', () => {
     expect(storage.saved().status).toBe('dismissed')
     click(container, 'Resume setup')
     expect(container.textContent).toContain('Welcome to Dev view')
+  })
+
+  test('focus follows the setup when the button just pressed goes away', () => {
+    const container = setup(memoryStorage())
+    // Showing up takes no focus: Dev view opens with the person elsewhere.
+    expect(document.activeElement).toBe(document.body)
+    const press = (name: string) => {
+      button(container, name)!.focus()
+      click(container, name)
+    }
+    const title = () => container.querySelector<HTMLElement>('#dev-onboarding-title')
+    press('Get started')
+    expect(title()?.textContent).toBe('Where do you want to work?')
+    expect(document.activeElement).toBe(title())
+    press('Back')
+    expect(title()?.textContent).toBe('Welcome to Dev view')
+    expect(document.activeElement).toBe(title())
+    press('Skip setup')
+    expect(document.activeElement).toBe(container.querySelector('[data-dev-onboarding="finished"]'))
+    press('Resume setup')
+    expect(document.activeElement).toBe(title())
   })
 
   test('the last stage opens the add-project picker; a project listed then finishes', () => {

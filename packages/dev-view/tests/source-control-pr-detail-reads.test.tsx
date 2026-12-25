@@ -249,3 +249,48 @@ test('opening a pull request, or another one, never suspends the view', async ()
   dispose()
   host.remove()
 })
+
+// Every merge dock button is disabled while one runs, and the outcome can remove the one pressed:
+// both dropped focus on the page.
+test('the keyboard keeps its place through a merge dock action', async () => {
+  let current = { ...summaryAt('sha-1'), state: 'closed', draft: false }
+  const held = Promise.withResolvers<void>()
+  const client = {
+    summary: async () => current,
+    timeline: async () => [],
+    update: async () => {
+      await held.promise
+      current = { ...current, state: 'open' }
+    },
+  }
+  const state = { ...stateFor(client), preferences: () => ({ details: {} }) }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <PullRequestDetail
+        pullRequestId="gh:acme/widgets#7"
+        repoId="repo-1"
+        tab="conversation"
+        revision={0}
+        state={state as never}
+        actions={{ notify: () => {} } as never}
+        onTab={() => {}}
+      />
+    ),
+    host
+  )
+  const button = (start: string) =>
+    [...host.querySelectorAll('button')].find((entry) =>
+      entry.textContent!.trim().startsWith(start)
+    )
+  await until(() => button('Reopen') !== undefined, 'the closed pull request')
+  button('Reopen')!.focus()
+  button('Reopen')!.click()
+  await until(() => button('Reopen')!.disabled, 'the action to run')
+  held.resolve()
+  await until(() => button('Reopen') === undefined, 'the reopened pull request')
+  await until(() => document.activeElement?.tagName === 'H1', 'focus on the title')
+  dispose()
+  host.remove()
+})

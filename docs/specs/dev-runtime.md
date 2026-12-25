@@ -230,7 +230,9 @@ Remote is a location, not a mode. The shared contract is
   pairing during a client-only launch. It keeps nearby discovery and invites
   available without reading SSH roots or account peers. A pending access list does not
   hold the Add machine controls. For a signed-out or device-local desktop workspace,
-  the Machines page reads the local Direct directory without querying account inventory.
+  with or without client-only mode, the Machines page lists this computer and its SSH and
+  Direct machines without querying account inventory or the relay. Signed out, it offers
+  the sign-in that phones and account machines need.
   Forwarded SSH and account-relay execution are unavailable
   in this mode.
 - If the macOS Keychain times out reading or creating the shared device seed,
@@ -5879,8 +5881,15 @@ toolbar stays in place. The wrapper clears the shell's prompt
   copy command, copy output, share (copies the block as Markdown; no link leaves
   the device), and put the command back in the input. A click selects a block,
   Cmd+Up/Down (Ctrl+Shift+Up/Down elsewhere) moves between blocks, and Cmd+C
-  with no text selection copies the selected block. A block whose first line
+  with no text selection copies the selected block. The block keys work from the
+  command input too: the block's command and outcome are announced, its actions
+  show, and Escape clears the selection. A block whose first line
   scrolled away keeps a sticky header.
+- **Keyboard and screen reader.** Tab belongs to the shell and to completion, so
+  Ctrl+Shift+M leaves the terminal for the toolbar (listed in the session tips and
+  in Settings › Shortcuts). Find takes the focus when it opens, and Escape closes it.
+  Settings › Appearance › Terminal › Screen reader (off by default, per device)
+  turns on xterm's text copy of the output, which it reads out as it arrives.
 - **Command input.** Fixed above the toolbar: an input with a
   ghost suggestion from history (Tab or Right accepts it), Tab completion for
   commands, subcommands, words from history and paths, and history on Up and
@@ -5989,8 +5998,9 @@ with `unauthorized_root` when the access was revoked ("Folder access was
 removed: <path>") or the root was swapped for a symlink or another folder
 ("Project folder was replaced: <path>"); a managed bare clone has no bookmark.
 
-A terminal pane is renamed by double-clicking its title or with Rename pane in
-the title's context menu. The name is the leaf's optional `title` in the
+A terminal pane is renamed by double-clicking its title, with Rename pane in
+the title's context menu, or from the keyboard with the "Rename the focused
+pane" shortcut (`dev.rename-pane`). The name is the leaf's optional `title` in the
 device-local layout (at most 80 characters; an empty name gives back
 "Terminal"). Session tabs and session rows rename their session (or worktree
 title) the same way: double-click, or Rename in their context menu.
@@ -6307,7 +6317,8 @@ its own fresh, single-use, action-bound issuance (60-second window) through
 the owner-approval ledger immediately before `mint` consumes it, so a caller
 can never supply or replay an approval reference and every authorization
 leaves durable evidence. The presented path is validated before the issuance
-so a refused authorization never strands a ledger entry; the command
+so a refused authorization never strands a ledger entry; a folder this
+computer's permissions keep Adea out of refuses with `path_denied`; the command
 capability is `dev.project.manage`.
 
 ## Project archive/update and the repository registry
@@ -7967,7 +7978,10 @@ every family on an explicit rescan (`dev.harness.inventoryRefresh` with no body
 or `probe: 'all'`). Automatic scans (desktop start, opening a chat, a stale
 refresh) send `probe: 'none'`: they detect installs on disk, read auth and ACP
 availability, and keep the last observed version, models and health for the same
-executable. An install found on disk and never probed has no version and is not
+executable. An inventory read starts one behind its reply when the observation is
+stale, the last scan is over 30 seconds old, or no harness is known (at most once
+a second), so a harness installed in a terminal shows without Rescan. An install
+found on disk and never probed has no version and is not
 launch-eligible until a launch or rescan probes it, so an unused harness is never
 run by Adea, and its OS approval is never requested, unless the person asks.
 `dev.session.launchHarness` naming such an install probes its family first, so
@@ -10655,7 +10669,8 @@ workspace when no explicit workspace is selected, even after reordering. No
 account connection, project, agent or integration is created by this bootstrap.
 Additional workspaces use the **New workspace** dialog (a name only), a box
 icon, empty workspace data and no account bindings; they append to the user's
-list and can be reordered. An unbound harness still uses the established **Use
+list and can be reordered. On a signed-out desktop, whose one Home lives on that
+computer, the dialog offers Sign in instead of the form. An unbound harness still uses the established **Use
 device default** behavior; an empty binding document is not an explicit account
 connection, and this change does not expand authorization.
 

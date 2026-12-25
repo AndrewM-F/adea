@@ -95,6 +95,19 @@ const text = (container: HTMLElement, role: string) =>
   container.querySelector(`[role="${role}"]`)?.textContent?.trim() ?? ''
 
 describe('asking for a reset link', () => {
+  test('a failed request gives focus back to the control that lost it', async () => {
+    const container = mount()
+    await settle()
+    input(container, 'email').value = 'person@example.test'
+    requestError = { code: 'request_failed' }
+    submit(container).focus()
+    submit(container).click()
+    // The browser drops focus from a control as it is disabled; happy-dom leaves it.
+    submit(container).blur()
+    await settle()
+    expect(document.activeElement).toBe(submit(container))
+  })
+
   test('sends the normalized email and a landing URL on this origin that keeps returnTo', async () => {
     const container = mount({ returnTo: '/workspaces/w1' })
     await settle()
@@ -189,6 +202,20 @@ describe('choosing a new password', () => {
     expect(lastToast()).toContain('Link expired or used')
     expect(container.textContent).not.toContain('private detail')
     expect(input(container, 'email')).not.toBeNull()
+    expect(document.activeElement).toBe(input(container, 'email'))
+  })
+
+  test('a password the server finds too long says so beside the field', async () => {
+    const container = mount({ token: 'tok-1' })
+    await settle()
+    input(container, 'new-password').value = 'long '.repeat(30)
+    input(container, 'confirm-password').value = 'long '.repeat(30)
+    resetError = { code: 'PASSWORD_TOO_LONG' }
+    submit(container).click()
+    await settle()
+
+    expect(text(container, 'alert')).toContain('Use at most 128 characters.')
+    expect(toastTitles).toEqual([])
   })
 
   test('a client that fails to load says so and keeps the form usable', async () => {

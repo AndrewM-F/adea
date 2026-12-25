@@ -30,6 +30,7 @@ import {
   emptyLeadTurnView,
   leadChildAllowanceChip,
   leadPreparationCurrent,
+  LEAD_TURN_READ_FAILED_COPY,
   leadTurnCanCancel,
   leadTurnCanStop,
   leadTurnEnded,
@@ -551,6 +552,8 @@ export function LeadTurnControls(props: {
       leadTurnFollowed(currentTurn()?.state) ||
       settling() ||
       Date.now() < answerWaitUntil ||
+      // A turn not started yet is not followed, so a failed read of it was never tried again.
+      view().notice === LEAD_TURN_READ_FAILED_COPY ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
       view().machineQueuedUntil
     )

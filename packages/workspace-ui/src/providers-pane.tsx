@@ -7,6 +7,7 @@
 //   of this machine's Pi host, never to the cloud, and is cleared from the window on every
 //   outcome. The machine then registers the model connection, and the first provider becomes the
 //   lead's model, so the key is usable the moment it is added.
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient, ApiProviderKey, ApiProviderKeyScope } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import {
@@ -319,8 +320,10 @@ function ProvidersContent(props: {
   const [step, setStep] = createSignal<Step>()
   const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
   const [signingIn, setSigningIn] = createSignal<string>()
-  const [busy, setBusy] = createSignal(false)
-  const [starting, setStarting] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  const setBusy = keepFocusWhile(markBusy)
+  const [starting, markStarting] = createSignal(false)
+  const setStarting = keepFocusWhile(markStarting)
   // "Add provider key" elsewhere (the Agent view with no model) lands here on the Add provider step.
   createEffect(
     () => addProviderRequested(),
@@ -651,23 +654,29 @@ function ProvidersContent(props: {
     else if (inherited) await useKey(inherited)
   }
 
+  // Pressing it again starts over: the host ends the sign-in left open in the browser, and that
+  // one's outcome is no longer the person's.
+  let signIns = 0
   const signIn = async (row: SignInRow) => {
     const service = props.connections
-    if (!service || signingIn()) return
+    if (!service) return
+    const attempt = ++signIns
     setSigningIn(row.provider.harnessId)
     setNotice(undefined)
     try {
       const next = await service.signIn({ harnessId: row.provider.harnessId })
+      if (attempt !== signIns) return
       setHarnesses(next.availableHarnesses)
       setNotice({ tone: 'status', text: `Signed in to ${row.provider.name}.` })
       setStep(undefined)
     } catch {
+      if (attempt !== signIns) return
       setNotice({
         tone: 'alert',
         text: `Signing in to ${row.provider.name} did not finish. Try again.`,
       })
     } finally {
-      setSigningIn(undefined)
+      if (attempt === signIns) setSigningIn(undefined)
     }
   }
 
@@ -939,7 +948,6 @@ function AddProviderDialog(props: {
                       type="button"
                       size="sm"
                       aria-label={`Sign in to ${row.provider.name}`}
-                      disabled={props.signingIn !== undefined}
                       onClick={() => props.onSignIn(row)}
                     >
                       <Show when={props.signingIn === row.provider.harnessId}>
@@ -1118,6 +1126,11 @@ function KeyRow(props: {
   const finish = () => {
     setSecret('')
     setReplacing(false)
+    focusWhenDrawn(() =>
+      document.querySelector<HTMLElement>(
+        `[data-provider-key-actions="${props.connection.credentialId}"]`
+      )
+    )
   }
   return (
     <>
@@ -1251,6 +1264,7 @@ function KeyRow(props: {
           <SettingsRow orientation="vertical" label={`New ${name()} key`}>
             <div class="flex flex-wrap items-center gap-2">
               <Input
+                ref={focusWithAttentionOnMount}
                 class="min-w-48 flex-1"
                 type="password"
                 aria-label={`New ${name()} key`}

@@ -193,12 +193,12 @@ test('Unarchive restores a session and Delete asks before removing it', async ()
   const host = mount(runtime)
   await listed(host, 3)
   const first = host.querySelector('[data-archived-session="s2"]')!
-  button(first, 'Unarchive')!.click()
+  button(first, 'Unarchive ' + first.querySelector('[title]')!.getAttribute('title'))!.click()
   await listed(host, 2)
   expect(commands.some((command) => command.operation === 'dev.session.unarchive')).toBe(true)
   expect(sessionIds(host)).toEqual(['s1', 's3'])
 
-  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
+  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete Fix toasts')!.click()
   await dialogAsks('Delete Fix toasts?')
   await dialogAsks("This can't be undone.")
   expect(commands.some((command) => command.operation === 'dev.session.delete')).toBe(false)
@@ -216,7 +216,7 @@ test("Delete names a sandbox's unsaved work before it can be confirmed", async (
   })
   const host = mount(runtime)
   await listed(host, 3)
-  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
+  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete Fix toasts')!.click()
   await dialogAsks(
     'Removes 2 uncommitted files and 1 untracked file from the sandbox. ADEA saves them to its handoff folder first.'
   )
@@ -243,7 +243,7 @@ test("Delete names a worktree's handoff folder, and says where the work went", a
   })
   const host = mount(runtime)
   await listed(host, 3)
-  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete')!.click()
+  button(host.querySelector('[data-archived-session="s1"]')!, 'Delete Fix toasts')!.click()
   await dialogAsks(
     `Removes 1 uncommitted file and 1 untracked file from the worktree. ADEA saves them to ${savedTo} first. The branch and its commits stay.`
   )
@@ -300,4 +300,22 @@ test('a session that was never renamed reads as the sidebar names it', async () 
 test('the web, with no runtime, says where archived sessions live', async () => {
   const host = mount(undefined)
   expect(host.textContent).toContain('Archived sessions live in ADEA Desktop.')
+})
+
+test('row actions say which session, and focus moves to the next session as one leaves', async () => {
+  const { runtime } = fakeRuntime()
+  const host = mount(runtime)
+  await listed(host, 3)
+  const names = [...host.querySelectorAll('[data-archived-session] button')].map((node) =>
+    node.getAttribute('aria-label')
+  )
+  expect(new Set(names).size).toBe(6)
+  expect(button(host, 'Delete all in adea')).toBeDefined()
+  const first = host.querySelector<HTMLElement>('[data-archived-session]')!
+  const second = host.querySelectorAll<HTMLElement>('[data-archived-session]')[1]!
+  const unarchive = first.querySelector<HTMLButtonElement>('button')!
+  unarchive.focus()
+  unarchive.click()
+  await listed(host, 2)
+  expect(document.activeElement === second.querySelector('button')).toBe(true)
 })

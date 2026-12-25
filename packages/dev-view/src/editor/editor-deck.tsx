@@ -16,6 +16,7 @@ import {
 import { For, Show, createMemo, createSignal } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { focusReturn } from '../focus-return'
 import type { DevRuntimeService } from '../platform'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import { CodeEditor } from './code-editor'
@@ -92,20 +93,35 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
       setConfirmingClose(key)
       return
     }
+    // The tab takes its Close button along: the file shown next has the keys, by its tab.
+    const returnFocus = focusReturn(() =>
+      root?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    )
     setConfirmingClose(undefined)
     props.onClose(key)
+    returnFocus()
   }
+  let root: HTMLElement | undefined
 
   return (
     <Tabs
-      ref={keepHoverFocusOnShownFile}
+      ref={(element: HTMLElement) => {
+        root = element
+        keepHoverFocusOnShownFile(element)
+      }}
       class="h-full overflow-hidden"
       aria-label="Editor"
       value={tabValue(props.state.activeKey ?? '')}
       onChange={(value) => props.onActivate(decodeURIComponent(value))}
       onKeyDown={(event: KeyboardEvent) => {
         // Ctrl+Tab and Ctrl+Shift+Tab step through the open files by default, as in Zed and VS Code.
-        if (event.key === 'Escape') setConfirmingClose(undefined)
+        const confirming = confirmingClose()
+        if (event.key === 'Escape' && confirming !== undefined) {
+          const tab = (event.target as Element).closest('.dev-editor-tab')
+          const returnFocus = focusReturn(() => tab?.querySelector<HTMLElement>('[data-tab-close]'))
+          setConfirmingClose(undefined)
+          returnFocus()
+        }
         const step = matchShortcut(event, 'dev.editor-tab-next')
           ? 1
           : matchShortcut(event, 'dev.editor-tab-previous')
@@ -141,6 +157,9 @@ export function EditorDeck(props: EditorDeckProps): JSX.Element {
                 >
                   <FileTypeIcon path={relativePath()} class="dev-files__icon" />
                   <span class="dev-files__name">{fileName(relativePath())}</span>
+                  <Show when={tab()?.dirty}>
+                    <span class="sr-only">, unsaved changes</span>
+                  </Show>
                 </TabsTrigger>
                 <Show
                   when={confirmingClose() === key}

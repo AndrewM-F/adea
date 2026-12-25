@@ -8,6 +8,7 @@
  * "Same account" is said only when the provider's own account ids match (read on the host), never
  * from a name or an email, so a second sign-in to one account is shown and counted once.
  */
+import { focusWhenDrawn, keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -20,6 +21,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import { HarnessMark, harnessDisplayName } from './harness-mark'
+import { focusWithAttentionOnMount } from './focus-attention'
 import type { ProviderProfile, ProviderProfileFamily, ProviderProfilesService } from './platform'
 
 /** The row's one line: sign-in state, then what the provider's ids say about the account. */
@@ -40,6 +42,10 @@ export function providerAccountSummary(
     )
   return parts.join(' · ')
 }
+
+/** An account row's button, for focus after its confirmation closes. */
+const rowButton = (id: string, action: 'remove' | 'confirm') =>
+  document.querySelector<HTMLElement>(`[data-profile-id="${id}"] [data-account-action="${action}"]`)
 
 export function ProviderAccountsPane(props: { service: ProviderProfilesService }) {
   const [families, setFamilies] = createSignal<readonly ProviderProfileFamily[]>()
@@ -66,7 +72,9 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       })
   })
 
+  let addButton: HTMLButtonElement | undefined
   const run = async (key: string, change: () => Promise<readonly ProviderProfile[]>) => {
+    const restoreFocus = keepFocus(() => addButton)
     setBusy(key)
     setError(undefined)
     try {
@@ -79,6 +87,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
       return false
     } finally {
       setBusy(undefined)
+      restoreFocus()
     }
   }
 
@@ -147,6 +156,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                             <Button
                               size="sm"
                               variant="outline"
+                              aria-label={`${profile.signedIn ? 'Sign in again' : 'Sign in'}: ${profile.label}`}
                               disabled={busy() !== undefined}
                               onClick={() =>
                                 void run(`sign-in:${profile.id}`, () =>
@@ -162,13 +172,18 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                             <Button
                               size="sm"
                               variant="ghost"
+                              aria-label={`Remove ${profile.label}`}
+                              data-account-action="remove"
                               disabled={busy() !== undefined || profile.activeRuns > 0}
                               title={
                                 profile.activeRuns > 0
                                   ? 'End the sessions running under this account first'
                                   : undefined
                               }
-                              onClick={() => setConfirming(profile.id)}
+                              onClick={() => {
+                                setConfirming(profile.id)
+                                focusWhenDrawn(() => rowButton(profile.id, 'confirm'))
+                              }}
                             >
                               Remove
                             </Button>
@@ -179,6 +194,8 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                         <Button
                           size="sm"
                           variant="destructive"
+                          aria-label={`Remove ${profile.label} and sign out`}
+                          data-account-action="confirm"
                           disabled={busy() !== undefined}
                           onClick={() =>
                             void run(`remove:${profile.id}`, () =>
@@ -191,7 +208,14 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                           </Show>
                           Remove
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setConfirming(undefined)}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setConfirming(undefined)
+                            focusWhenDrawn(() => rowButton(profile.id, 'remove'))
+                          }}
+                        >
                           Cancel
                         </Button>
                       </Show>
@@ -204,7 +228,12 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
               when={adding()}
               fallback={
                 <div class="p-4">
-                  <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+                  <Button
+                    ref={(element) => (addButton = element)}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAdding(true)}
+                  >
                     Add account
                   </Button>
                 </div>
@@ -239,6 +268,7 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                       }
                     />
                     <Input
+                      ref={focusWithAttentionOnMount}
                       class="min-w-40 flex-1"
                       aria-label="Account name"
                       placeholder="Work, Personal…"
@@ -257,7 +287,10 @@ export function ProviderAccountsPane(props: { service: ProviderProfilesService }
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => setAdding(false)}
+                      onClick={() => {
+                        setAdding(false)
+                        focusWhenDrawn(() => addButton)
+                      }}
                     >
                       Cancel
                     </Button>

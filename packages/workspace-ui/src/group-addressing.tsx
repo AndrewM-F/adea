@@ -54,6 +54,7 @@ import {
   type AddressingMode,
   type QualifiedAgent,
 } from './addressed-turn-model'
+import { keepFocus } from './keep-focus'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
 import { AVATAR_GROUP_MAX, AvatarGroupRest } from './conversation-people'
@@ -845,8 +846,10 @@ function TurnRow(props: {
             size="xs"
             variant="outline"
             aria-label={`Cancel turn for ${agent().label}`}
-            disabled={cancelState()?.status === 'pending'}
-            onClick={() => void props.addressing.cancel(props.turn.id)}
+            aria-disabled={cancelState()?.status === 'pending' ? 'true' : undefined}
+            onClick={() => {
+              if (cancelState()?.status !== 'pending') void props.addressing.cancel(props.turn.id)
+            }}
           >
             <Show when={cancelState()?.status === 'pending'}>
               <Spinner size="inline" label={false} />
@@ -994,6 +997,11 @@ export function MessageTurns(props: {
           )
       )
   )
+  // Retry, Dismiss and Cancel turn go once they have worked, and would take the focus with them.
+  const [list, setList] = createSignal<HTMLElement>()
+  createEffect(list, (element) =>
+    element ? keepFocus(element, () => element.querySelector('button')) : undefined
+  )
   return (
     <Show
       when={
@@ -1005,6 +1013,7 @@ export function MessageTurns(props: {
       }
     >
       <ul
+        ref={setList}
         class="border-border mt-2 flex flex-col gap-2 border-s-2 ps-3"
         aria-label="Addressed Agents"
       >

@@ -35,6 +35,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
+import { DevAuthorityError } from '../authority'
 import { cloudFetch } from '../../cloud-fetch'
 import { createDurableJsonStore } from '../host-store'
 import { ChannelRejection } from './rejection'
@@ -340,6 +341,13 @@ export function createCloudIdentityVerifier(options: {
   fetchImpl?: typeof fetch
 }): DesktopIdentityVerifier {
   const doFetch = cloudFetch(options.fetchImpl)
+  const unreachable = () =>
+    new ChannelRejection(
+      'runtime_node_unavailable',
+      'the identity authority is unreachable',
+      503,
+      true
+    )
   async function cloudJson(path: string, proof: MembershipProof): Promise<unknown> {
     // A desktop session authorizes as `Desktop <credential>` with its session
     // id; a guest presents its temporary workspace credential, which the
@@ -363,13 +371,11 @@ export function createCloudIdentityVerifier(options: {
         },
       })
     } catch {
-      throw new ChannelRejection(
-        'runtime_node_unavailable',
-        'the identity authority is unreachable',
-        503,
-        true
-      )
+      throw unreachable()
     }
+    // Adea answers in JSON. A web page comes from the network in between (a hotel's or an office's
+    // sign-in page) and says nothing about the credential.
+    if (/html/i.test(response.headers.get('content-type') ?? '')) throw unreachable()
     if (!response.ok) {
       throw new ChannelRejection(
         response.status === 401 || response.status === 403 ? 'unauthenticated' : 'unavailable',
@@ -449,15 +455,28 @@ export function createCloudIdentityVerifier(options: {
  * owner-only durable state under the shell's data directory; the renderer has
  * no path to write or choose it, which is what keeps "the renderer never
  * self-asserts a scope" true with no account in the picture.
+ *
+ * Every local project and session is filed under this identity, so a new one would open an empty
+ * app over data that is still there. A second copy therefore stands in for a damaged file.
  */
 function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
-  const store = createDurableJsonStore<LocalIdentityRecord>({
-    file: join(dataDir, 'dev-runtime', 'identity', 'local.json'),
-    schemaVersion: 1,
-    label: 'device-local identity',
-  })
-  const existing = store.load().records[0]
-  if (existing) return existing.scope
+  const [store, copy] = ['local.json', 'local-copy.json'].map((name) =>
+    createDurableJsonStore<LocalIdentityRecord>({
+      file: join(dataDir, 'dev-runtime', 'identity', name),
+      schemaVersion: 1,
+      label: 'device-local identity',
+    })
+  ) as [LocalIdentityStore, LocalIdentityStore]
+  const existing = readableRecord(store)
+  const copied = readableRecord(copy)
+  if (existing) {
+    if (!copied || !sameScope(copied.scope, existing.scope)) saveQuietly(copy, existing)
+    return existing.scope
+  }
+  if (copied) {
+    store.save([copied])
+    return copied.scope
+  }
   const record: LocalIdentityRecord = {
     scope: {
       accountId: randomUUID(),
@@ -467,7 +486,28 @@ function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
     createdAt: new Date((now ?? (() => Date.now()))()).toISOString(),
   }
   store.save([record])
+  saveQuietly(copy, record)
   return record.scope
+}
+
+type LocalIdentityStore = ReturnType<typeof createDurableJsonStore<LocalIdentityRecord>>
+
+/** The store's record. A damaged file was set aside by its load, so it reads as none. */
+function readableRecord(store: LocalIdentityStore): LocalIdentityRecord | undefined {
+  try {
+    return store.load().records[0]
+  } catch (error) {
+    if (error instanceof DevAuthorityError) return undefined
+    throw error
+  }
+}
+
+function saveQuietly(store: LocalIdentityStore, record: LocalIdentityRecord): void {
+  try {
+    store.save([record])
+  } catch {
+    // The copy only stands in for a damaged file; the next start tries again.
+  }
 }
 
 export function createDesktopIdentityAuthority(options: {
@@ -508,6 +548,14 @@ export function createDesktopIdentityAuthority(options: {
     schemaVersion: 1,
     label: 'device workspace scope',
   })
+  // A damaged one was set aside by its load. Each only remembers what the next selection proves
+  // again, so the shell starts without it instead of not starting.
+  for (const remembered of [store, membershipStore, selectionStore])
+    try {
+      remembered.load()
+    } catch (error) {
+      if (!(error instanceof DevAuthorityError)) throw error
+    }
   const listeners = new Set<(reason: 'bound' | 'unbound' | 'selected') => void>()
 
   function loadBinding(): BindingRecord | undefined {

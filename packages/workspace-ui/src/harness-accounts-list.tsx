@@ -4,6 +4,7 @@
 // published and its install source names an update command, a green "Update to <version>" button.
 // With no newest version known there is no button: one with no target cannot say whether it would
 // do anything. Which API key a provider uses is chosen under Providers, not per harness.
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -14,6 +15,9 @@ import { createSignal, For, Show } from 'solid-js'
 import type { HarnessAccountRow } from './connections-model'
 import { HarnessMark } from './harness-mark'
 import { harnessOrder, sortByHarnessOrder, type HarnessOrderStore } from './harness-order'
+
+const handleOf = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-harness-handle="${id}"]`)
 
 export function HarnessAccountsList(props: {
   rows: readonly HarnessAccountRow[]
@@ -55,9 +59,7 @@ export function HarnessAccountsList(props: {
     const before = direction === -1 ? list[target]!.harnessId : list[target + 1]?.harnessId
     store().move(id, before)
     announce(list, id, before)
-    queueMicrotask(() =>
-      document.querySelector<HTMLElement>(`[data-harness-handle="${id}"]`)?.focus()
-    )
+    queueMicrotask(() => handleOf(id)?.focus())
   }
 
   return (
@@ -187,6 +189,8 @@ export function HarnessAccountsList(props: {
                           const list = ordered()
                           store().makeDefault(row.harnessId)
                           announce(list, row.harnessId, list[0]?.harnessId)
+                          // The default has no Make default button; its row keeps the focus.
+                          focusWhenDrawn(() => handleOf(row.harnessId))
                         }}
                       >
                         Make default

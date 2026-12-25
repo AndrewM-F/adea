@@ -286,6 +286,15 @@ describe('desktop dev scope selection', () => {
     expect(runtime.state()).toEqual({ status: 'unavailable', reason: 'auth_required' })
   })
 
+  test('a store the shell could not read is passed on by name', async () => {
+    for (const reason of ['corrupt_state', 'unsupported_version']) {
+      const shell = flakyShell('unavailable', 0, () => ({ status: 'unavailable', reason }))
+      const runtime = serviceFor(shell, [])
+      await runtime.ready
+      expect(runtime.state()).toEqual({ status: 'unavailable', reason })
+    }
+  })
+
   test('a shell without the status command still reads ready', async () => {
     const shell = flakyShell('unavailable', 0)
     const runtime = serviceFor(shell, [])

@@ -60,6 +60,8 @@ const POLL_LIMIT_MS = 11 * 60_000
 export function installFailureText(name: string, status: HarnessInstallStatus): string {
   if (status.lastErrorCode === 'capability_unavailable' && status.lastError)
     return status.lastError.endsWith('.') ? status.lastError : `${status.lastError}.`
+  if (status.lastErrorCode === 'remote_unavailable')
+    return `${name} could not be downloaded. Check your connection and try again.`
   if (status.lastErrorCode === 'timeout') return `${name} took too long to install. Try again.`
   if (status.lastErrorCode === 'not_found')
     return `${name} installed, but ADEA could not find it. Try Rescan.`

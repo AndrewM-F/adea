@@ -82,6 +82,7 @@ import { ServerDetail } from './resources-detail'
 import { usageCards } from './resources-model'
 import { ServersTab } from './resources-servers'
 import { ResourceSettings } from './resources-settings'
+import { restoreSheetFocus } from './resources-focus'
 import { StorageTab } from './resources-storage'
 import { commandError, StopDialog, type StopIntent } from './resources-stop-dialog'
 import { UsageTab } from './resources-usage'
@@ -475,6 +476,29 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     return rows().find((row) => row.id === selected.rowId)
   }
 
+  // The view on screen (a detail whose row is gone shows the main one) and the rows it lists.
+  let content: HTMLDivElement | undefined
+  let lastFocused: Element | undefined
+  const shownView = createMemo(() => {
+    const wanted = view()
+    if (wanted.kind !== 'detail') return wanted.kind
+    return detailRow() ? `detail:${wanted.rowId}` : 'main'
+  })
+  createEffect(
+    () => ({
+      view: shownView(),
+      rows: rows()
+        .map((row) => row.id)
+        .join('\n'),
+    }),
+    (next, previous) => {
+      if (!previous || !content) return
+      if (previous.view !== next.view) restoreSheetFocus(content, previous.view)
+      // A poll drops rows at any time: it moves the keys only when they were on one of them.
+      else if (lastFocused && !lastFocused.isConnected) restoreSheetFocus(content)
+    }
+  )
+
   // ── Actions ───────────────────────────────────────────────────────────
   const openPreview = (url: string) => {
     if (props.openExternal) {
@@ -623,6 +647,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
               variant={view().kind === 'settings' ? 'subtle' : 'ghost'}
               size="icon-sm"
               aria-label="Resource settings"
+              data-opens="settings"
               tooltip={
                 serviceReady()
                   ? 'Alerts, clean-up, and protected processes'
@@ -643,7 +668,13 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       {/* The sheet never scrolls sideways as a whole: a part too wide for it (the tab strip, a
           legend) scrolls on its own line. */}
       <SheetBody class="overflow-x-hidden">
-        <div class="dev-resources" role="region" aria-label="Runtime resources">
+        <div
+          ref={(element) => (content = element)}
+          onFocusIn={(event) => (lastFocused = event.target)}
+          class="dev-resources"
+          role="region"
+          aria-label="Runtime resources"
+        >
           <Show
             when={serviceReady()}
             fallback={<p class="dev-resources__unavailable">Runtime unavailable</p>}
@@ -771,7 +802,6 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       <Collapsible>
                         <CollapsibleTrigger
                           disabled={adea().app.length === 0 && adea().runs.length === 0}
-                          aria-label="ADEA memory by part"
                         >
                           <Swatch tone="adea" />
                           <span class="dev-resources__adea-name">ADEA</span>
@@ -914,6 +944,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         type="button"
                         variant="outline"
                         size="sm"
+                        data-opens="cleanup"
                         onClick={() => setView({ kind: 'cleanup' })}
                       >
                         Review
@@ -1037,6 +1068,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
             variant="outline"
             size="sm"
             disabled={preferences().cleanup.mode === 'off'}
+            data-opens="cleanup"
             onClick={() => setView({ kind: 'cleanup' })}
           >
             <Sparkles aria-hidden="true" />

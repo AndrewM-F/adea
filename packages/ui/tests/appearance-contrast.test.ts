@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { accentOverrideVariables, contrastRatio } from '@adea-ai/ui/lib/accent-roles'
 import {
@@ -62,5 +64,15 @@ describe('appearance contrast gates (ACC-05)', () => {
         ).toBeGreaterThanOrEqual(4.5)
       }
     }
+  })
+
+  // The themes hold muted text just over 4.5:1, so any fade over a whole pane takes it under.
+  test('a Dev pane without focus is not faded', () => {
+    const css = readFileSync(join(import.meta.dir, '../src/styles/dev-view.css'), 'utf8')
+    const faded = css
+      .replaceAll(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .filter((rule) => /:not\(\[data-focused\]\)/.test(rule) && /opacity:/.test(rule))
+    expect(faded).toEqual([])
   })
 })

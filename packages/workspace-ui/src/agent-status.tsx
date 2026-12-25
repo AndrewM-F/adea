@@ -52,9 +52,21 @@ export function agentStatusModel(agent: AgentSummary) {
   })
 }
 
-/** `short` uses the roster card's labels (Ready, Needs setup). */
-export function AgentStatusBadge(props: { agent: AgentSummary; short?: boolean }) {
-  const status = createMemo(() => agentStatusModel(props.agent).configuration)
+/**
+ * `short` uses the roster card's labels (Ready, Needs setup). `blocked` says why no turn can run
+ * on this machine yet (no provider key, its host is off), so a configured Agent never reads Ready.
+ */
+export function AgentStatusBadge(props: {
+  agent: AgentSummary
+  short?: boolean
+  blocked?: string | undefined
+}) {
+  const status = createMemo(() => {
+    const { configuration } = agentStatusModel(props.agent)
+    return props.blocked && configuration.tone === 'ready'
+      ? { label: 'Needs setup', short: 'Needs setup', tone: 'warning', detail: props.blocked }
+      : configuration
+  })
   return (
     <StatusChip
       detail={status().detail}

@@ -19,6 +19,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
+  AudioLines,
   LayoutPanelTop,
   MoveVertical,
   PanelBottom,
@@ -195,6 +196,15 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
           options={DENSITY_OPTIONS}
           onChange={(blockDensity) =>
             updateToolbarPreferences((saved) => setTerminalAppearance(saved, { blockDensity }))
+          }
+        />
+      </AppearanceSettingsRow>
+      <AppearanceSettingsRow title="Screen reader" icon={<AudioLines />}>
+        <Switch
+          aria-label="Screen reader"
+          checked={appearance().screenReader}
+          onChange={(screenReader: boolean) =>
+            updateToolbarPreferences((saved) => setTerminalAppearance(saved, { screenReader }))
           }
         />
       </AppearanceSettingsRow>

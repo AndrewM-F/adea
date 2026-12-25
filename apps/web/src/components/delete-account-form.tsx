@@ -8,6 +8,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 
 import { clearOctyAccount } from '../lib/clear-octy-account'
+import { keepFocus } from '../lib/form-focus'
 
 type AuthClientModule = typeof AuthClient
 
@@ -49,7 +50,9 @@ export function DeleteAccountForm(props: {
   /** Loads the auth client. Defaults to the deferred chunk; tests inject their own. */
   loadAuthClient?: () => Promise<AuthClientModule>
 }) {
-  const [phase, setPhase] = createSignal<'loading' | 'signed-out' | 'confirm' | 'done'>('loading')
+  const [phase, setPhase] = createSignal<
+    'loading' | 'unavailable' | 'signed-out' | 'confirm' | 'done'
+  >('loading')
   const [email, setEmail] = createSignal('')
   const [error, setError] = createSignal('')
   const [mismatch, setMismatch] = createSignal('')
@@ -58,21 +61,23 @@ export function DeleteAccountForm(props: {
   createNoticeToast(error, { key: 'delete-account-error' })
   let isMounted = true
   onCleanup(() => (isMounted = false))
-  onSettled(() => {
-    void (async () => {
-      try {
-        const auth = await loadAuthClient()
-        const session = await auth.createAuthClientAdapter().getSession()
-        if (!isMounted) return
-        setEmail(session?.profile.email ?? '')
-        setPhase(session ? 'confirm' : 'signed-out')
-      } catch {
-        if (!isMounted) return
-        setError(LOAD_FAILURE_MESSAGE)
-        setPhase('signed-out')
-      }
-    })()
-  })
+  onSettled(() => void readAccount())
+
+  async function readAccount() {
+    setError('')
+    setPhase('loading')
+    try {
+      const auth = await loadAuthClient()
+      const session = await auth.createAuthClientAdapter().readSession()
+      if (!isMounted) return
+      setEmail(session?.profile.email ?? '')
+      setPhase(session ? 'confirm' : 'signed-out')
+    } catch {
+      if (!isMounted) return
+      setError(LOAD_FAILURE_MESSAGE)
+      setPhase('unavailable')
+    }
+  }
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault()
@@ -82,6 +87,8 @@ export function DeleteAccountForm(props: {
     const typed = String(data.get('confirm-email') ?? '')
     setError('')
     setMismatch('')
+    const restoreFocus = keepFocus()
+    setPending(true)
     let auth: AuthClientModule | undefined
     try {
       auth = await loadAuthClient()
@@ -89,7 +96,6 @@ export function DeleteAccountForm(props: {
         setMismatch(MISMATCH_MESSAGE)
         return
       }
-      setPending(true)
       await auth.createAuthClientAdapter().deleteAccount({ password })
       await clearOctyAccount()
       if (!isMounted) return
@@ -109,12 +115,21 @@ export function DeleteAccountForm(props: {
             'ADEA could not delete the account right now. Nothing was changed. Try again in a moment.'
         )
     } finally {
-      if (isMounted) setPending(false)
+      if (isMounted) {
+        setPending(false)
+        restoreFocus()
+      }
     }
   }
 
   return (
     <div class="mt-5 grid grid-cols-1 gap-4">
+      <Show when={phase() === 'unavailable'}>
+        <Button type="button" size="lg" variant="outline" onClick={() => void readAccount()}>
+          Try again
+        </Button>
+      </Show>
+
       <Show when={phase() === 'signed-out'}>
         <p class="auth-introduction">Sign in to the account you want to delete first.</p>
         <p class="text-center text-sm">

@@ -141,6 +141,17 @@ test('Claude connects with one click; OpenCode takes a pasted key', async () => 
     .find((button) => button.textContent === 'Add key')!
     .click()
   await settle()
+  // The buttons say which account they act on, and Cancel gives the focus back to its opener.
+  expect(
+    document.querySelector('[aria-label="Add key: OpenCode Go"]')?.getAttribute('aria-expanded')
+  ).toBe('true')
+  buttons()
+    .find((button) => button.textContent === 'Cancel')!
+    .click()
+  await settle()
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Add key: OpenCode Go')
+  ;(document.activeElement as HTMLElement).click()
+  await settle()
   const input = document.querySelector<HTMLInputElement>('input[aria-label="OpenCode API key"]')!
   input.value = 'oc-123'
   input.dispatchEvent(new Event('input', { bubbles: true }))

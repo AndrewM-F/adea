@@ -5,6 +5,7 @@ import {
   createDesktopCompletionUrl,
   createDesktopSignInUrl,
   normalizeDesktopAuthorizationReturnTo,
+  takeLinkError,
   parseDesktopCallbackFragment,
   withOpenedFragment,
 } from '../src/lib/desktop-auth-navigation'
@@ -32,6 +33,25 @@ describe('desktop browser authentication navigation', () => {
     expect(normalizeDesktopAuthorizationReturnTo('/api/auth/sign-out')).toBeNull()
     expect(normalizeDesktopAuthorizationReturnTo('/.//evil.example/steal')).toBeNull()
     expect(normalizeDesktopAuthorizationReturnTo('/a/..//evil.example/steal')).toBeNull()
+  })
+
+  test('refuses a return target whose dot segments resolve to another site', () => {
+    for (const target of [
+      '/.//evil.example/x',
+      '/a/..//evil.example',
+      '/.\\\\evil.example',
+      '/%2e//evil.example',
+    ])
+      expect(normalizeDesktopAuthorizationReturnTo(target)).toBeNull()
+  })
+
+  test('takes the reason a dead verification link adds off its target', () => {
+    const dead = new URL('https://octy.test/home?open=a&error=TOKEN_EXPIRED')
+    expect(takeLinkError(dead)).toBe(true)
+    expect(dead.search).toBe('?open=a')
+    const own = new URL('https://octy.test/home?error=mine')
+    expect(takeLinkError(own)).toBe(false)
+    expect(own.search).toBe('?error=mine')
   })
 
   test('keeps the one-time desktop callback in a validated completion-page fragment', () => {

@@ -73,3 +73,21 @@ test('a failed update is a toast, and nothing is added above the Harnesses title
   expect(container.querySelector('[role="alert"]')).toBeNull()
   expect(container.querySelector('[data-slot="harness-accounts"]')).not.toBeNull()
 })
+
+const failed = async (harnessId: string) => ({ harnessId, state: 'failed' })
+
+test('a failed install from a row is one toast', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const service = {
+    load: async () => snapshot,
+    installHarness: { install: failed, status: failed },
+  } as unknown as Parameters<typeof ConnectionsPane>[0]['service']
+  dispose = render(() => <ConnectionsPane part="harnesses" service={service} />, container)
+  await settle()
+  container.querySelector<HTMLButtonElement>('[aria-label="Install Codex"]')!.click()
+  await settle()
+  expect(
+    recordedToasts.filter((entry) => entry.tone === 'error').map((entry) => entry.title)
+  ).toEqual(['Codex could not be installed. Try again.'])
+})

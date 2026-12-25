@@ -29,7 +29,16 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js'
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  onSettled,
+} from 'solid-js'
 
 import type {
   Automation,
@@ -71,12 +80,17 @@ import { AutomationPayerDialog } from './automation-payer-dialog'
 import { runAutomationNow } from './automation-run-now'
 import { askPayer, showRunToast, type PayerGate } from './automation-run-toast'
 import { BackgroundWorkCard } from './background-work-card'
+import { focusWithAttentionOnMount } from './focus-attention'
+import { keepFocus } from './keep-focus'
 import { backgroundWorkNext, backgroundWorkSources } from './background-work-inputs'
 import type { BackgroundWorkAgent } from './background-work-model'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const when = (iso: string) => new Date(iso).toLocaleString()
 const stepCount = (count: number) => (count === 1 ? '1 step' : `${count} steps`)
+
+const approveLabel = (automation: Automation) =>
+  automation.spec.schedule ? 'Approve schedule' : 'Approve for webhook'
 
 /** The editor's subject: an automation's next version, or a new one. */
 export type Editing = { automation?: Automation; draft: AutomationDraft }
@@ -324,6 +338,24 @@ export function AutomationsPane(props: {
   const problem = (field: string) =>
     showProblems() ? problems().find((entry) => entry.field === field)?.message : undefined
 
+  // The editor takes the list's place, and a form, a setup or a run's button goes once it was used:
+  // the keyboard stays with the automation it was on.
+  let root: HTMLDivElement | undefined
+  let near: string | undefined
+  createEffect(available, (shown) =>
+    shown && root
+      ? keepFocus(root, () => {
+          const row = [...(root?.querySelectorAll<HTMLElement>('[data-automation-id]') ?? [])].find(
+            (entry) => entry.dataset.automationId === near
+          )
+          return (
+            row?.querySelector<HTMLElement>('[data-automation-edit]') ??
+            root?.querySelector<HTMLElement>('[data-automation-new]')
+          )
+        })
+      : undefined
+  )
+
   const save = async () => {
     const current = editing()
     if (!current) return
@@ -341,6 +373,7 @@ export function AutomationsPane(props: {
       )
     )
     if (!saved) return
+    near = saved.automationId
     replace(saved)
     setEditing(undefined)
   }
@@ -351,361 +384,388 @@ export function AutomationsPane(props: {
         request={payerGate()?.request}
         onAnswer={(ok) => payerGate()?.answer(ok)}
       />
-      <SettingsSection
-        title="Automations"
-        help="Steps you write once and run on this computer’s agent host. A schedule runs on its own only after you approve that version."
+      <div
+        ref={(element) => (root = element)}
+        class="contents"
+        onFocusIn={(event) => {
+          const row = event.target.closest<HTMLElement>('[data-automation-id]')
+          if (row) near = row.dataset.automationId
+        }}
       >
-        <Show
-          when={editing()}
-          fallback={
-            <Show
-              when={automations()}
-              fallback={
-                <div class="p-4">
-                  <LoadingSkeleton label="Loading automations" count={2} />
-                </div>
-              }
-            >
-              {(list) => (
-                <>
-                  <Show when={props.agent}>
-                    {(agent) => (
-                      <div class="p-4">
-                        <BackgroundWorkCard
-                          service={props.service}
-                          workspaceId={props.workspaceId}
-                          agent={agent()}
-                          sources={backgroundWorkSources(list())}
-                          next={backgroundWorkNext(list())}
-                        />
-                      </div>
-                    )}
-                  </Show>
-                  <StepWorkerRow
-                    worker={worker()}
-                    checkouts={checkouts()}
-                    busy={busy() !== undefined}
-                    onChoose={(worktreeId) => void chooseCheckout(worktreeId)}
-                  />
-                  <Show
-                    when={list().length > 0}
-                    fallback={
-                      <p class="p-4 text-sm text-muted-foreground">
-                        No automations yet. Write one to run the same steps whenever you need them.
-                      </p>
-                    }
-                  >
-                    <ul class="divide-y divide-border" aria-label="Automations">
-                      <For each={list()}>
-                        {(automation) => (
-                          <li
-                            data-slot="automation-row"
-                            data-automation-id={automation.automationId}
-                            class="flex flex-col gap-3 p-4"
-                          >
-                            <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-                              <div class="flex min-w-0 flex-auto flex-col gap-1">
-                                <span
-                                  class="flex min-w-0 text-sm font-medium"
-                                  title={automation.spec.name}
-                                >
-                                  <span class="min-w-0 truncate">{automation.spec.name}</span>
-                                  <span class="shrink-0 whitespace-pre text-muted-foreground">
-                                    {` · v${automation.version}`}
+        <SettingsSection
+          title="Automations"
+          help="Steps you write once and run on this computer’s agent host. A schedule runs on its own only after you approve that version."
+        >
+          <Show
+            when={editing()}
+            fallback={
+              <Show
+                when={automations()}
+                fallback={
+                  <div class="p-4">
+                    <LoadingSkeleton label="Loading automations" count={2} />
+                  </div>
+                }
+              >
+                {(list) => (
+                  <>
+                    <Show when={props.agent}>
+                      {(agent) => (
+                        <div class="p-4">
+                          <BackgroundWorkCard
+                            service={props.service}
+                            workspaceId={props.workspaceId}
+                            agent={agent()}
+                            sources={backgroundWorkSources(list())}
+                            next={backgroundWorkNext(list())}
+                          />
+                        </div>
+                      )}
+                    </Show>
+                    <StepWorkerRow
+                      worker={worker()}
+                      checkouts={checkouts()}
+                      busy={busy() !== undefined}
+                      onChoose={(worktreeId) => void chooseCheckout(worktreeId)}
+                    />
+                    <Show
+                      when={list().length > 0}
+                      fallback={
+                        <p class="p-4 text-sm text-muted-foreground">
+                          No automations yet. Write one to run the same steps whenever you need
+                          them.
+                        </p>
+                      }
+                    >
+                      <ul class="divide-y divide-border" aria-label="Automations">
+                        <For each={list()} keyed={(entry) => entry.automationId}>
+                          {(automation) => (
+                            <li
+                              data-slot="automation-row"
+                              data-automation-id={automation().automationId}
+                              class="flex flex-col gap-3 p-4"
+                            >
+                              <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+                                <div class="flex min-w-0 flex-auto flex-col gap-1">
+                                  <span
+                                    class="flex min-w-0 text-sm font-medium"
+                                    title={automation().spec.name}
+                                  >
+                                    <span class="min-w-0 truncate">{automation().spec.name}</span>
+                                    <span class="shrink-0 whitespace-pre text-muted-foreground">
+                                      {` · v${automation().version}`}
+                                    </span>
                                   </span>
-                                </span>
-                                <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
-                                  {[
-                                    stepCount(automation.spec.steps.length),
-                                    automation.spec.schedule
-                                      ? `${automation.spec.schedule.cron} (${automation.spec.schedule.timeZone})`
-                                      : 'Run by hand',
-                                    ...(automation.nextRunAt
-                                      ? [`next ${when(automation.nextRunAt)}`]
-                                      : []),
-                                  ].join(' · ')}
-                                </span>
-                              </div>
-                              <div class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-                                <Show when={automationTrust(automation) === 'approved'}>
-                                  <Badge variant="success">Approved</Badge>
-                                </Show>
-                                <Show when={automationTrust(automation) === 'needs-approval'}>
-                                  <Badge variant="warning">Needs approval</Badge>
-                                </Show>
-                                <Show when={automation.webhook}>
-                                  <Badge variant="outline">Webhook</Badge>
-                                </Show>
-                                <Button
-                                  size="sm"
-                                  disabled={busy() !== undefined}
-                                  onClick={() => runNow(automation)}
-                                >
-                                  <Show when={busy() === `run:${automation.automationId}`}>
-                                    <Spinner size="inline" label={false} />
+                                  <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
+                                    {[
+                                      stepCount(automation().spec.steps.length),
+                                      automation().spec.schedule
+                                        ? `${automation().spec.schedule!.cron} (${automation().spec.schedule!.timeZone})`
+                                        : 'Run by hand',
+                                      ...(automation().nextRunAt
+                                        ? [`next ${when(automation().nextRunAt!)}`]
+                                        : []),
+                                    ].join(' · ')}
+                                  </span>
+                                </div>
+                                <div class="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                                  <Show when={automationTrust(automation()) === 'approved'}>
+                                    <Badge variant="success">Approved</Badge>
                                   </Show>
-                                  Run now
-                                </Button>
-                                <Show when={automationTrust(automation) === 'needs-approval'}>
+                                  <Show when={automationTrust(automation()) === 'needs-approval'}>
+                                    <Badge variant="warning">Needs approval</Badge>
+                                  </Show>
+                                  <Show when={automation().webhook}>
+                                    <Badge variant="outline">Webhook</Badge>
+                                  </Show>
                                   <Button
+                                    aria-label={`Run now: ${automation().spec.name}`}
                                     size="sm"
-                                    variant="outline"
                                     disabled={busy() !== undefined}
-                                    onClick={() =>
-                                      void act(`approve:${automation.automationId}`, () =>
-                                        props.service.approve(
-                                          props.workspaceId,
-                                          automation.automationId,
-                                          automation.version,
-                                          'unattended'
-                                        )
-                                      ).then((approved) => approved && replace(approved))
-                                    }
+                                    onClick={() => runNow(automation())}
                                   >
-                                    {automation.spec.schedule
-                                      ? 'Approve schedule'
-                                      : 'Approve for webhook'}
+                                    <Show when={busy() === `run:${automation().automationId}`}>
+                                      <Spinner size="inline" label={false} />
+                                    </Show>
+                                    Run now
                                   </Button>
-                                </Show>
-                                <Show when={automationTrust(automation) === 'approved'}>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={busy() !== undefined}
-                                    onClick={() =>
-                                      void act(`approve:${automation.automationId}`, () =>
-                                        props.service.approve(
-                                          props.workspaceId,
-                                          automation.automationId,
-                                          automation.version,
-                                          'revoked'
-                                        )
-                                      ).then((revoked) => revoked && replace(revoked))
-                                    }
-                                  >
-                                    Revoke approval
-                                  </Button>
-                                </Show>
-                                <Show
-                                  when={automation.webhook}
-                                  fallback={
+                                  <Show when={automationTrust(automation()) === 'needs-approval'}>
                                     <Button
+                                      aria-label={`${approveLabel(automation())}: ${automation().spec.name}`}
                                       size="sm"
                                       variant="outline"
                                       disabled={busy() !== undefined}
-                                      onClick={() => void enableWebhook(automation)}
-                                    >
-                                      Set up webhook
-                                    </Button>
-                                  }
-                                >
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={busy() !== undefined}
-                                    onClick={() => void enableWebhook(automation)}
-                                  >
-                                    Rotate secret
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={busy() !== undefined}
-                                    onClick={() => void disableWebhook(automation)}
-                                  >
-                                    Turn off webhook
-                                  </Button>
-                                </Show>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={busy() !== undefined}
-                                  onClick={() => edit(automation)}
-                                >
-                                  Edit
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  aria-expanded={
-                                    historyFor() === automation.automationId ? 'true' : 'false'
-                                  }
-                                  onClick={() =>
-                                    historyFor() === automation.automationId
-                                      ? setHistoryFor(undefined)
-                                      : void loadHistory(automation.automationId)
-                                  }
-                                >
-                                  History
-                                </Button>
-                              </div>
-                            </div>
-                            <Show
-                              when={
-                                webhookSetup()?.automation.automationId === automation.automationId
-                                  ? webhookSetup()
-                                  : undefined
-                              }
-                            >
-                              {(setup) => (
-                                <WebhookSetupPanel
-                                  setup={setup()}
-                                  onDone={() => setWebhookSetup(undefined)}
-                                />
-                              )}
-                            </Show>
-                            <Show
-                              when={runForm()?.automation.automationId === automation.automationId}
-                            >
-                              <form
-                                aria-label={`Run ${automation.spec.name}`}
-                                autocomplete="off"
-                                class="flex flex-col gap-2 rounded-lg border border-border p-3"
-                                onSubmit={(event) => {
-                                  event.preventDefault()
-                                  const form = runForm()
-                                  if (!form) return
-                                  const values = runValues(form)
-                                  if (typeof values === 'string') return void setError(values)
-                                  void startRun(form.automation, values)
-                                }}
-                              >
-                                <For each={automation.spec.inputs}>
-                                  {(input) => (
-                                    <SettingsRow
-                                      orientation="vertical"
-                                      label={
-                                        input.required ? `${input.name} (required)` : input.name
+                                      onClick={() =>
+                                        void act(`approve:${automation().automationId}`, () =>
+                                          props.service.approve(
+                                            props.workspaceId,
+                                            automation().automationId,
+                                            automation().version,
+                                            'unattended'
+                                          )
+                                        ).then((approved) => approved && replace(approved))
                                       }
                                     >
-                                      <Show
-                                        when={input.type === 'boolean'}
-                                        fallback={
-                                          <Input
+                                      {approveLabel(automation())}
+                                    </Button>
+                                  </Show>
+                                  <Show when={automationTrust(automation()) === 'approved'}>
+                                    <Button
+                                      aria-label={`Revoke approval: ${automation().spec.name}`}
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={busy() !== undefined}
+                                      onClick={() =>
+                                        void act(`approve:${automation().automationId}`, () =>
+                                          props.service.approve(
+                                            props.workspaceId,
+                                            automation().automationId,
+                                            automation().version,
+                                            'revoked'
+                                          )
+                                        ).then((revoked) => revoked && replace(revoked))
+                                      }
+                                    >
+                                      Revoke approval
+                                    </Button>
+                                  </Show>
+                                  <Show
+                                    when={automation().webhook}
+                                    fallback={
+                                      <Button
+                                        aria-label={`Set up webhook: ${automation().spec.name}`}
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy() !== undefined}
+                                        onClick={() => void enableWebhook(automation())}
+                                      >
+                                        Set up webhook
+                                      </Button>
+                                    }
+                                  >
+                                    <Button
+                                      aria-label={`Rotate secret: ${automation().spec.name}`}
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={busy() !== undefined}
+                                      onClick={() => void enableWebhook(automation())}
+                                    >
+                                      Rotate secret
+                                    </Button>
+                                    <Button
+                                      aria-label={`Turn off webhook: ${automation().spec.name}`}
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={busy() !== undefined}
+                                      onClick={() => void disableWebhook(automation())}
+                                    >
+                                      Turn off webhook
+                                    </Button>
+                                  </Show>
+                                  <Button
+                                    aria-label={`Edit ${automation().spec.name}`}
+                                    data-automation-edit=""
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={busy() !== undefined}
+                                    onClick={() => edit(automation())}
+                                  >
+                                    Edit
+                                  </Button>
+                                  <Button
+                                    aria-label={`History: ${automation().spec.name}`}
+                                    size="sm"
+                                    variant="ghost"
+                                    aria-expanded={
+                                      historyFor() === automation().automationId ? 'true' : 'false'
+                                    }
+                                    onClick={() =>
+                                      historyFor() === automation().automationId
+                                        ? setHistoryFor(undefined)
+                                        : void loadHistory(automation().automationId)
+                                    }
+                                  >
+                                    History
+                                  </Button>
+                                </div>
+                              </div>
+                              <Show
+                                when={
+                                  webhookSetup()?.automation.automationId ===
+                                  automation().automationId
+                                    ? webhookSetup()
+                                    : undefined
+                                }
+                              >
+                                {(setup) => (
+                                  <WebhookSetupPanel
+                                    setup={setup()}
+                                    onDone={() => setWebhookSetup(undefined)}
+                                  />
+                                )}
+                              </Show>
+                              <Show
+                                when={
+                                  runForm()?.automation.automationId === automation().automationId
+                                }
+                              >
+                                <form
+                                  aria-label={`Run ${automation().spec.name}`}
+                                  autocomplete="off"
+                                  class="flex flex-col gap-2 rounded-lg border border-border p-3"
+                                  onSubmit={(event) => {
+                                    event.preventDefault()
+                                    const form = runForm()
+                                    if (!form) return
+                                    const values = runValues(form)
+                                    if (typeof values === 'string') return void setError(values)
+                                    void startRun(form.automation, values)
+                                  }}
+                                >
+                                  <For each={automation().spec.inputs}>
+                                    {(input) => (
+                                      <SettingsRow
+                                        orientation="vertical"
+                                        label={
+                                          input.required ? `${input.name} (required)` : input.name
+                                        }
+                                      >
+                                        <Show
+                                          when={input.type === 'boolean'}
+                                          fallback={
+                                            <Input
+                                              aria-label={input.name}
+                                              inputmode={
+                                                input.type === 'number' ? 'decimal' : 'text'
+                                              }
+                                              value={String(runForm()?.values[input.name] ?? '')}
+                                              onInput={(event) => {
+                                                const value = event.currentTarget.value
+                                                setRunForm((form) =>
+                                                  form
+                                                    ? {
+                                                        ...form,
+                                                        values: {
+                                                          ...form.values,
+                                                          [input.name]: value,
+                                                        },
+                                                      }
+                                                    : form
+                                                )
+                                              }}
+                                            />
+                                          }
+                                        >
+                                          <Switch
                                             aria-label={input.name}
-                                            inputmode={input.type === 'number' ? 'decimal' : 'text'}
-                                            value={String(runForm()?.values[input.name] ?? '')}
-                                            onInput={(event) => {
-                                              const value = event.currentTarget.value
+                                            checked={runForm()?.values[input.name] === true}
+                                            onChange={(checked) =>
                                               setRunForm((form) =>
                                                 form
                                                   ? {
                                                       ...form,
                                                       values: {
                                                         ...form.values,
-                                                        [input.name]: value,
+                                                        [input.name]: checked,
                                                       },
                                                     }
                                                   : form
                                               )
-                                            }}
-                                          />
-                                        }
-                                      >
-                                        <Switch
-                                          aria-label={input.name}
-                                          checked={runForm()?.values[input.name] === true}
-                                          onChange={(checked) =>
-                                            setRunForm((form) =>
-                                              form
-                                                ? {
-                                                    ...form,
-                                                    values: {
-                                                      ...form.values,
-                                                      [input.name]: checked,
-                                                    },
-                                                  }
-                                                : form
-                                            )
-                                          }
-                                        />
-                                      </Show>
-                                    </SettingsRow>
-                                  )}
-                                </For>
-                                <div class="flex items-center gap-2">
-                                  <Button type="submit" size="sm" disabled={busy() !== undefined}>
-                                    Run
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => setRunForm(undefined)}
-                                  >
-                                    Cancel
-                                  </Button>
-                                </div>
-                              </form>
-                            </Show>
-                            <Show when={historyFor() === automation.automationId}>
-                              <Show
-                                when={runs()}
-                                fallback={
-                                  <LoadingSkeleton
-                                    label={`Loading ${automation.spec.name} runs`}
-                                    shape="lines"
-                                    count={2}
-                                  />
-                                }
-                              >
-                                {(history) => (
-                                  <Show
-                                    when={history().length > 0}
-                                    fallback={
-                                      <p class="text-sm text-muted-foreground">No runs yet.</p>
-                                    }
-                                  >
-                                    <ul
-                                      class="flex flex-col gap-2"
-                                      aria-label={`${automation.spec.name} runs`}
-                                    >
-                                      <For each={history()}>
-                                        {(run) => (
-                                          <RunEntry
-                                            run={run}
-                                            automation={automation}
-                                            busy={busy() !== undefined}
-                                            onCancel={() => void cancelRun(run)}
-                                            onPause={() => void pauseRun(run)}
-                                            onDecide={(step, decision, note) =>
-                                              void decide(run, step, decision, note)
                                             }
                                           />
-                                        )}
-                                      </For>
-                                    </ul>
-                                  </Show>
-                                )}
+                                        </Show>
+                                      </SettingsRow>
+                                    )}
+                                  </For>
+                                  <div class="flex items-center gap-2">
+                                    <Button type="submit" size="sm" disabled={busy() !== undefined}>
+                                      Run
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => setRunForm(undefined)}
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                </form>
                               </Show>
-                            </Show>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </Show>
-                  <div class="p-4">
-                    <Button size="sm" variant="outline" onClick={() => edit()}>
-                      New automation
-                    </Button>
-                  </div>
-                </>
-              )}
-            </Show>
-          }
-        >
-          {(current) => (
-            <AutomationEditor
-              editing={current()}
-              busy={busy() !== undefined}
-              problem={problem}
-              update={update}
-              onSave={() => void save()}
-              onCancel={() => setEditing(undefined)}
-            />
-          )}
-        </Show>
-      </SettingsSection>
+                              <Show when={historyFor() === automation().automationId}>
+                                <Show
+                                  when={runs()}
+                                  fallback={
+                                    <LoadingSkeleton
+                                      label={`Loading ${automation().spec.name} runs`}
+                                      shape="lines"
+                                      count={2}
+                                    />
+                                  }
+                                >
+                                  {(history) => (
+                                    <Show
+                                      when={history().length > 0}
+                                      fallback={
+                                        <p class="text-sm text-muted-foreground">No runs yet.</p>
+                                      }
+                                    >
+                                      <ul
+                                        class="flex flex-col gap-2"
+                                        aria-label={`${automation().spec.name} runs`}
+                                      >
+                                        <For each={history()} keyed={(entry) => entry.runId}>
+                                          {(run) => (
+                                            <RunEntry
+                                              run={run()}
+                                              automation={automation()}
+                                              busy={busy() !== undefined}
+                                              onCancel={() => void cancelRun(run())}
+                                              onPause={() => void pauseRun(run())}
+                                              onDecide={(step, decision, note) =>
+                                                void decide(run(), step, decision, note)
+                                              }
+                                            />
+                                          )}
+                                        </For>
+                                      </ul>
+                                    </Show>
+                                  )}
+                                </Show>
+                              </Show>
+                            </li>
+                          )}
+                        </For>
+                      </ul>
+                    </Show>
+                    <div class="p-4">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-automation-new=""
+                        onClick={() => edit()}
+                      >
+                        New automation
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </Show>
+            }
+          >
+            {(current) => (
+              <AutomationEditor
+                editing={current()}
+                busy={busy() !== undefined}
+                problem={problem}
+                update={update}
+                onSave={() => void save()}
+                onCancel={() => setEditing(undefined)}
+              />
+            )}
+          </Show>
+        </SettingsSection>
+      </div>
     </Show>
   )
 }
@@ -890,38 +950,42 @@ function RunEntry(props: {
           class="flex flex-col gap-2 border-l border-border pl-3"
           aria-label={`Steps of this run`}
         >
-          <For each={props.run.steps ?? []}>
+          <For each={props.run.steps ?? []} keyed={(entry) => entry.stepId}>
             {(step) => (
               <li
                 data-slot="automation-step-run"
-                data-step-id={step.stepId}
+                data-step-id={step().stepId}
                 class="flex flex-col gap-1"
               >
                 <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <span class="flex min-w-0 flex-auto items-center gap-2">
-                    <Badge variant={stepBadge(step.state)}>{STEP_STATE_LABELS[step.state]}</Badge>
-                    <span class="truncate" title={title(step.stepId)}>
-                      {title(step.stepId)}
+                    <Badge variant={stepBadge(step().state)}>
+                      {STEP_STATE_LABELS[step().state]}
+                    </Badge>
+                    <span class="truncate" title={title(step().stepId)}>
+                      {title(step().stepId)}
                     </span>
                   </span>
                   <Show
                     when={
-                      step.kind === 'approval' && step.state === 'waiting' && runIsActive(props.run)
+                      step().kind === 'approval' &&
+                      step().state === 'waiting' &&
+                      runIsActive(props.run)
                     }
                   >
                     <span class="ms-auto flex shrink-0 items-center gap-1">
                       <Button
                         size="sm"
                         disabled={props.busy}
-                        onClick={() => props.onDecide(step, 'approve', reason())}
+                        onClick={() => props.onDecide(step(), 'approve', reason())}
                       >
                         Approve
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={props.busy || (needsReason(step.stepId) && !reason().trim())}
-                        onClick={() => props.onDecide(step, 'reject', reason())}
+                        disabled={props.busy || (needsReason(step().stepId) && !reason().trim())}
+                        onClick={() => props.onDecide(step(), 'reject', reason())}
                       >
                         Reject
                       </Button>
@@ -930,31 +994,33 @@ function RunEntry(props: {
                 </div>
                 <Show
                   when={
-                    step.kind === 'approval' && step.state === 'waiting' && runIsActive(props.run)
+                    step().kind === 'approval' &&
+                    step().state === 'waiting' &&
+                    runIsActive(props.run)
                   }
                 >
                   <Input
-                    aria-label={`Reason for ${title(step.stepId)}`}
+                    aria-label={`Reason for ${title(step().stepId)}`}
                     placeholder={
-                      needsReason(step.stepId) ? 'Reason (needed to reject)' : 'Reason (optional)'
+                      needsReason(step().stepId) ? 'Reason (needed to reject)' : 'Reason (optional)'
                     }
                     maxlength={2000}
                     value={reason()}
                     onInput={(event) => setReason(event.currentTarget.value)}
                   />
                 </Show>
-                <Show when={stepDetail(step, when)}>
+                <Show when={stepDetail(step(), when)}>
                   {(detail) => <span class="text-muted-foreground">{detail()}</span>}
                 </Show>
-                <Show when={step.summary}>
+                <Show when={step().summary}>
                   {(summary) => <span class="text-pretty">{summary()}</span>}
                 </Show>
-                <For each={outputLines(step, declared(step.stepId))}>
+                <For each={outputLines(step(), declared(step().stepId))}>
                   {(line) => <span class="font-mono text-xs break-words">{line}</span>}
                 </For>
-                <Show when={stepSessionId(step)}>
+                <Show when={stepSessionId(step())}>
                   <span class="text-muted-foreground">
-                    In Dev on this computer: {`Automation · ${title(step.stepId)}`}
+                    In Dev on this computer: {`Automation · ${title(step().stepId)}`}
                   </span>
                 </Show>
               </li>
@@ -966,10 +1032,14 @@ function RunEntry(props: {
   )
 }
 
-function FieldProblem(props: { message: string | undefined }) {
+function FieldProblem(props: { id: string; message: string | undefined }) {
   return (
     <Show when={props.message}>
-      {(message) => <p class="text-sm text-destructive">{message()}</p>}
+      {(message) => (
+        <span id={props.id} class="text-sm text-destructive">
+          {message()}
+        </span>
+      )}
     </Show>
   )
 }
@@ -1011,6 +1081,21 @@ export function AutomationEditor(props: {
       outputs.map((field, position) => (position === at ? { ...field, ...change } : field))
     )
   const stepIds = createMemo(() => draftStepIds(draft()))
+  const formId = createUniqueId()
+  const problemId = (field: string) => `${formId}-${field.replaceAll('.', '-')}`
+  // What is wrong with a field is read with it, not only drawn under it.
+  const invalid = (field: string) => (props.problem(field) ? 'true' : undefined)
+  const why = (field: string) => (props.problem(field) ? problemId(field) : undefined)
+
+  let form: HTMLFormElement | undefined
+  /** A removed row's place is taken by the next row, or the one before: its first field. */
+  const focusRow = (rows: string, index: number, add: string) =>
+    queueMicrotask(() => {
+      const left = [...(form?.querySelectorAll<HTMLElement>(rows) ?? [])]
+      const row = left[Math.min(index, left.length - 1)]
+      const target = row?.querySelector<HTMLElement>('input') ?? form?.querySelector(add)
+      if (target instanceof HTMLElement) target.focus()
+    })
   const setInput = (index: number, change: Partial<AutomationDraft['inputs'][number]>) =>
     props.update((current) => ({
       ...current,
@@ -1019,12 +1104,15 @@ export function AutomationEditor(props: {
 
   return (
     <form
+      ref={(element) => (form = element)}
       aria-label={props.editing.automation ? 'Edit automation' : 'New automation'}
       autocomplete="off"
       class="flex flex-col"
       onSubmit={(event) => {
         event.preventDefault()
         props.onSave()
+        // A refused save says why at the first field it is about.
+        queueMicrotask(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
       }}
     >
       <Show when={props.editing.automation?.approval}>
@@ -1036,6 +1124,9 @@ export function AutomationEditor(props: {
         <div class="flex flex-col gap-3">
           <Input
             aria-label="Automation name"
+            ref={focusWithAttentionOnMount}
+            aria-invalid={invalid('name')}
+            aria-describedby={why('name')}
             maxlength={120}
             value={draft().name}
             onInput={(event) => {
@@ -1043,7 +1134,7 @@ export function AutomationEditor(props: {
               props.update((current) => ({ ...current, name }))
             }}
           />
-          <FieldProblem message={props.problem('name')} />
+          <FieldProblem id={problemId('name')} message={props.problem('name')} />
         </div>
       </SettingsRow>
       <SettingsRow orientation="vertical" label="Description">
@@ -1071,6 +1162,8 @@ export function AutomationEditor(props: {
                     <Input
                       class="min-w-40 flex-1"
                       aria-label={`Step ${index + 1} title`}
+                      aria-invalid={invalid(`steps.${index}.title`)}
+                      aria-describedby={why(`steps.${index}.title`)}
                       placeholder="Review the open pull requests"
                       maxlength={200}
                       value={draft().steps[index]?.title ?? ''}
@@ -1092,32 +1185,50 @@ export function AutomationEditor(props: {
                       }
                     />
                     <Button
+                      aria-label={`Remove step ${index + 1}`}
                       type="button"
                       size="sm"
                       variant="ghost"
                       disabled={draft().steps.length <= 1}
-                      onClick={() =>
+                      onClick={() => {
                         props.update((current) => ({
                           ...current,
                           steps: current.steps.filter((_, at) => at !== index),
                         }))
-                      }
+                        focusRow(
+                          '[data-slot="automation-step"]',
+                          index,
+                          '[data-automation-add="step"]'
+                        )
+                      }}
                     >
                       Remove
                     </Button>
                   </div>
-                  <FieldProblem message={props.problem(`steps.${index}.title`)} />
+                  <FieldProblem
+                    id={problemId(`steps.${index}.title`)}
+                    message={props.problem(`steps.${index}.title`)}
+                  />
                   <Show when={draft().steps[index]?.kind === 'agent'}>
                     <Textarea
                       aria-label={`Step ${index + 1} prompt`}
+                      aria-invalid={invalid(`steps.${index}.prompt`)}
+                      aria-describedby={why(`steps.${index}.prompt`)}
                       placeholder="What should the agent do?"
                       rows={3}
                       maxlength={8000}
                       value={draft().steps[index]?.prompt ?? ''}
                       onInput={(event) => setStep(index, { prompt: event.currentTarget.value })}
                     />
-                    <FieldProblem message={props.problem(`steps.${index}.prompt`)} />
-                    <ul class="flex flex-col gap-2" aria-label={`Step ${index + 1} output fields`}>
+                    <FieldProblem
+                      id={problemId(`steps.${index}.prompt`)}
+                      message={props.problem(`steps.${index}.prompt`)}
+                    />
+                    <ul
+                      class="flex flex-col gap-2"
+                      aria-label={`Step ${index + 1} output fields`}
+                      data-automation-outputs={index}
+                    >
                       <For each={(draft().steps[index]?.outputs ?? []).map((_, at) => at)}>
                         {(at) => (
                           <li class="flex flex-col gap-1">
@@ -1125,6 +1236,8 @@ export function AutomationEditor(props: {
                               <Input
                                 class="min-w-40 flex-1"
                                 aria-label={`Step ${index + 1} output ${at + 1} name`}
+                                aria-invalid={invalid(`steps.${index}.outputs.${at}.name`)}
+                                aria-describedby={why(`steps.${index}.outputs.${at}.name`)}
                                 placeholder="summary"
                                 maxlength={64}
                                 value={draft().steps[index]?.outputs[at]?.name ?? ''}
@@ -1155,31 +1268,42 @@ export function AutomationEditor(props: {
                                 onChange={(required) => setOutput(index, at, { required })}
                               />
                               <Button
+                                aria-label={`Remove step ${index + 1} output ${at + 1}`}
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                onClick={() =>
+                                onClick={() => {
                                   setOutputs(index, (outputs) =>
                                     outputs.filter((_, position) => position !== at)
                                   )
-                                }
+                                  focusRow(
+                                    `[data-automation-outputs="${index}"] > li`,
+                                    at,
+                                    `[data-automation-add="output-${index}"]`
+                                  )
+                                }}
                               >
                                 Remove
                               </Button>
                             </div>
                             <FieldProblem
+                              id={problemId(`steps.${index}.outputs.${at}.name`)}
                               message={props.problem(`steps.${index}.outputs.${at}.name`)}
                             />
                           </li>
                         )}
                       </For>
                     </ul>
-                    <FieldProblem message={props.problem(`steps.${index}.outputs`)} />
+                    <FieldProblem
+                      id={problemId(`steps.${index}.outputs`)}
+                      message={props.problem(`steps.${index}.outputs`)}
+                    />
                     <div class="flex flex-wrap items-center gap-2">
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
+                        data-automation-add={`output-${index}`}
                         disabled={(draft().steps[index]?.outputs.length ?? 0) >= MAX_OUTPUT_FIELDS}
                         onClick={() =>
                           setOutputs(index, (outputs) => [
@@ -1205,6 +1329,8 @@ export function AutomationEditor(props: {
                       <div class="flex flex-wrap items-center gap-2">
                         <NativeSelect
                           aria-label={`Step ${index + 1} precheck`}
+                          aria-invalid={invalid(`steps.${index}.continueIf`)}
+                          aria-describedby={why(`steps.${index}.continueIf`)}
                           size="sm"
                           wrapperClass="max-w-full"
                           value={draft().steps[index]?.continueIf ?? ''}
@@ -1224,7 +1350,10 @@ export function AutomationEditor(props: {
                           Otherwise the later steps are skipped.
                         </span>
                       </div>
-                      <FieldProblem message={props.problem(`steps.${index}.continueIf`)} />
+                      <FieldProblem
+                        id={problemId(`steps.${index}.continueIf`)}
+                        message={props.problem(`steps.${index}.continueIf`)}
+                      />
                     </Show>
                   </Show>
                   <Show when={draft().steps[index]?.kind === 'approval'}>
@@ -1232,6 +1361,8 @@ export function AutomationEditor(props: {
                       <Input
                         class="w-32"
                         aria-label={`Step ${index + 1} decide within minutes`}
+                        aria-invalid={invalid(`steps.${index}.timeout`)}
+                        aria-describedby={why(`steps.${index}.timeout`)}
                         placeholder="No deadline"
                         inputmode="numeric"
                         maxlength={5}
@@ -1262,18 +1393,22 @@ export function AutomationEditor(props: {
                         onChange={(reasonRequired) => setStep(index, { reasonRequired })}
                       />
                     </div>
-                    <FieldProblem message={props.problem(`steps.${index}.timeout`)} />
+                    <FieldProblem
+                      id={problemId(`steps.${index}.timeout`)}
+                      message={props.problem(`steps.${index}.timeout`)}
+                    />
                   </Show>
                 </li>
               )}
             </For>
           </ol>
-          <FieldProblem message={props.problem('steps')} />
+          <FieldProblem id={problemId('steps')} message={props.problem('steps')} />
           <div>
             <Button
               type="button"
               size="sm"
               variant="outline"
+              data-automation-add="step"
               disabled={draft().steps.length >= MAX_STEPS}
               onClick={() =>
                 props.update((current) => ({ ...current, steps: [...current.steps, newStep()] }))
@@ -1294,7 +1429,7 @@ export function AutomationEditor(props: {
               </span>
             }
           >
-            <ul class="flex flex-col gap-2" aria-label="Inputs">
+            <ul class="flex flex-col gap-2" aria-label="Inputs" data-automation-inputs="">
               <For each={inputIndexes()}>
                 {(index) => (
                   <li class="flex flex-col gap-1">
@@ -1302,6 +1437,8 @@ export function AutomationEditor(props: {
                       <Input
                         class="min-w-40 flex-1"
                         aria-label={`Input ${index + 1} name`}
+                        aria-invalid={invalid(`inputs.${index}.name`)}
+                        aria-describedby={why(`inputs.${index}.name`)}
                         placeholder="branch"
                         maxlength={64}
                         value={draft().inputs[index]?.name ?? ''}
@@ -1330,20 +1467,29 @@ export function AutomationEditor(props: {
                         onChange={(required) => setInput(index, { required })}
                       />
                       <Button
+                        aria-label={`Remove input ${index + 1}`}
                         type="button"
                         size="sm"
                         variant="ghost"
-                        onClick={() =>
+                        onClick={() => {
                           props.update((current) => ({
                             ...current,
                             inputs: current.inputs.filter((_, at) => at !== index),
                           }))
-                        }
+                          focusRow(
+                            '[data-automation-inputs] > li',
+                            index,
+                            '[data-automation-add="input"]'
+                          )
+                        }}
                       >
                         Remove
                       </Button>
                     </div>
-                    <FieldProblem message={props.problem(`inputs.${index}.name`)} />
+                    <FieldProblem
+                      id={problemId(`inputs.${index}.name`)}
+                      message={props.problem(`inputs.${index}.name`)}
+                    />
                   </li>
                 )}
               </For>
@@ -1354,6 +1500,7 @@ export function AutomationEditor(props: {
               type="button"
               size="sm"
               variant="outline"
+              data-automation-add="input"
               disabled={draft().inputs.length >= MAX_INPUTS}
               onClick={() =>
                 props.update((current) => ({
@@ -1383,6 +1530,8 @@ export function AutomationEditor(props: {
               <Input
                 class="min-w-40 flex-1"
                 aria-label="Cron schedule"
+                aria-invalid={invalid('schedule.cron')}
+                aria-describedby={why('schedule.cron')}
                 placeholder="0 9 * * 1-5"
                 maxlength={120}
                 value={draft().cron}
@@ -1394,6 +1543,8 @@ export function AutomationEditor(props: {
               <Input
                 class="min-w-40 flex-1"
                 aria-label="Time zone"
+                aria-invalid={invalid('schedule.timeZone')}
+                aria-describedby={why('schedule.timeZone')}
                 maxlength={64}
                 value={draft().timeZone}
                 onInput={(event) => {
@@ -1420,6 +1571,8 @@ export function AutomationEditor(props: {
               <Input
                 class="w-32"
                 aria-label="Skip a due time missed by more than minutes"
+                aria-invalid={invalid('schedule.expireAfterMinutes')}
+                aria-describedby={why('schedule.expireAfterMinutes')}
                 placeholder="Catch up"
                 inputmode="numeric"
                 maxlength={5}
@@ -1433,10 +1586,19 @@ export function AutomationEditor(props: {
                 minutes late at most; empty runs once to catch up after the computer was off
               </span>
             </div>
-            <FieldProblem message={props.problem('schedule.cron')} />
-            <FieldProblem message={props.problem('schedule.timeZone')} />
-            <FieldProblem message={props.problem('schedule.expireAfterMinutes')} />
-            <FieldProblem message={props.problem('schedule')} />
+            <FieldProblem
+              id={problemId('schedule.cron')}
+              message={props.problem('schedule.cron')}
+            />
+            <FieldProblem
+              id={problemId('schedule.timeZone')}
+              message={props.problem('schedule.timeZone')}
+            />
+            <FieldProblem
+              id={problemId('schedule.expireAfterMinutes')}
+              message={props.problem('schedule.expireAfterMinutes')}
+            />
+            <FieldProblem id={problemId('schedule')} message={props.problem('schedule')} />
           </Show>
         </div>
       </SettingsRow>

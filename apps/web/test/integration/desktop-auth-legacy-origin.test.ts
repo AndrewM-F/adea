@@ -218,6 +218,10 @@ function authorize(origin: string) {
   return new Request(`${origin}/api/auth/desktop/authorize?${AUTHORIZATION_QUERY}`)
 }
 
+function authorizeFromDeadLink() {
+  return new Request(`${authorize(CANONICAL_ORIGIN).url}&error=TOKEN_EXPIRED`)
+}
+
 function callbackFrom(location: string) {
   const fragment = new URL(location, CANONICAL_ORIGIN).hash.slice(1)
   return new URL(new URLSearchParams(fragment).get('callback') ?? '')
@@ -266,6 +270,21 @@ describe('desktop authorization on the legacy origin', () => {
       expect(response.headers.get('location')).toBeNull()
     }
     expect(calls).toEqual({ consume: 0, create: 0, getSession: 0, save: 0 })
+  })
+
+  test('a verification link that expired goes back to sign-in, not to a refusal', async () => {
+    // Better Auth returns a dead link to the page it was for, with the reason appended.
+    const handle = await handler('authorize', 'GET')
+    const signedOut = await handle({ request: authorizeFromDeadLink() })
+    expect(signedOut.status).toBe(303)
+    expect(signedOut.headers.get('location')).toStartWith('/auth/sign-in?returnTo=')
+
+    // Someone who is signed in by now simply goes on to the desktop.
+    signedIn = true
+    const response = await handle({ request: authorizeFromDeadLink() })
+    expect(callbackFrom(response.headers.get('location') ?? '').searchParams.get('state')).toBe(
+      STATE
+    )
   })
 
   test('stays put before the product moves and for the canonical origin', async () => {

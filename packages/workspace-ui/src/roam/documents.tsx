@@ -23,6 +23,7 @@ import { Ellipsis, FileText, Plus, Search } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
 import { For, Loading, Show, createEffect, createMemo, createSignal, lazy, untrack } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { documentProblem, downloadMarkdown, type RoamDocumentsConnection } from './documents-model'
 import { roamLeft } from './left'
 
@@ -117,7 +118,7 @@ export function RoamDocuments(props: {
   }
 
   return (
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-roam-documents="">
+    <div ref={keepFocus} class="flex min-h-0 min-w-0 flex-1 flex-col" data-roam-documents="">
       <Show
         when={opened()}
         keyed

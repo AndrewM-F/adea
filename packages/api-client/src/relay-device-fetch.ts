@@ -213,6 +213,32 @@ function envelopeRoute(options: RelayDeviceOptions) {
   return `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/runtime-nodes/${encodeURIComponent(options.runtimeNodeId)}/relay`
 }
 
+/** The waits before a command whose answer was lost is posted again; one more post after each. */
+export const RELAY_LOST_ANSWER_WAITS_MS: readonly number[] = [1_000, 2_000]
+
+/** Adea sent the machine the command and got no answer back (502), so it may have run. */
+const answerLost = (error: unknown): error is RelayDeviceError =>
+  error instanceof RelayDeviceError && error.status === 502 && error.resend !== undefined
+
+/**
+ * Posts a command whose answer was lost again, most often because the machine's connection was
+ * replaced meanwhile: a machine that ran it answers with the first result. If a later post is
+ * refused instead (the machine went offline, the keyring moved on), the first one may still have
+ * run, so the caller gets the lost answer, never a refusal that reads as "nothing ran".
+ */
+async function askAgain(error: unknown, sleep: (ms: number) => Promise<void>) {
+  if (!answerLost(error)) throw error
+  for (const waitMs of RELAY_LOST_ANSWER_WAITS_MS) {
+    await sleep(waitMs)
+    try {
+      return await error.resend!()
+    } catch (again) {
+      if (!answerLost(again)) break
+    }
+  }
+  throw error
+}
+
 /**
  * Carries one call to one of the workspace's machines as a sealed, signed `device_request`. Adea
  * forwards the opaque envelope and never sees the path, the body or the answer. Only the machine's
@@ -282,7 +308,7 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
       throw error
     }
   }
-  return async (request: DeviceRequest): Promise<RelayDeviceAnswer> => {
+  const once = async (request: DeviceRequest): Promise<RelayDeviceAnswer> => {
     const fresh = async () => send(await sealRequest(options, request, options.lifetimeMs))
     const kept = await options.keptKeyring?.()
     if (!kept) return fresh()
@@ -291,6 +317,8 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     const sealed = await sealRequest(underKept, request, options.lifetimeMs).catch(() => null)
     return sealed ? send(sealed, kept.revision, 0, fresh) : fresh()
   }
+  return (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
+    once(request).catch((error: unknown) => askAgain(error, sleep))
 }
 
 /** The longest a queued command waits for its machine; the relay refuses anything longer. */

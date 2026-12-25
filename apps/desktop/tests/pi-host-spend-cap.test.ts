@@ -1,5 +1,5 @@
-// Settings › Octy › Who pays keeps each workspace's spend cap on disk: one of a few presets, no cap
-// until someone picks one, and no cap again when the file can't be read.
+// Settings › Octy › Who pays keeps each workspace's spend cap on disk: one of a few presets, $50
+// until someone picks another, and the default again when the file can't be read.
 import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -25,9 +25,9 @@ const dataDir = () => {
   return dir
 }
 
-test('the presets, and no cap by default', () => {
+test('the presets, and $50 by default', () => {
   expect(OCTY_SPEND_CAP_PRESETS_USD).toEqual(['25', '50', '100', '250', '500'])
-  expect(OCTY_DEFAULT_SPEND_CAP_USD).toBe('none')
+  expect(OCTY_DEFAULT_SPEND_CAP_USD).toBe('50')
   expect(OCTY_SPEND_CAP_PRESETS_USD.map(piHostSpendAlertUsd)).toEqual([
     '10',
     '20',
@@ -40,7 +40,7 @@ test('the presets, and no cap by default', () => {
 test('each workspace keeps its own cap, and it survives a restart', () => {
   const path = piHostSpendCapPath(dataDir())
   const caps = createPiHostSpendCaps(path)
-  expect(caps.capUsd('wsp-a')).toBe('none')
+  expect(caps.capUsd('wsp-a')).toBe('50')
   caps.setCapUsd('wsp-a', '100')
   caps.setCapUsd('wsp-b', '25')
   expect(caps.capUsd('wsp-a')).toBe('100')
@@ -51,19 +51,16 @@ test('each workspace keeps its own cap, and it survives a restart', () => {
   const again = createPiHostSpendCaps(path)
   expect(again.capUsd('wsp-a')).toBe('100')
   expect(again.capUsd('wsp-b')).toBe('25')
-  expect(again.capUsd('wsp-c')).toBe('none')
-  // A picked cap can be taken off again.
-  again.setCapUsd('wsp-b', 'none')
-  expect(createPiHostSpendCaps(path).capUsd('wsp-b')).toBe('none')
+  expect(again.capUsd('wsp-c')).toBe('50')
 })
 
-test('only a preset is kept; an unreadable or edited file reads as no cap', () => {
+test('only a preset is kept; an unreadable or edited file reads as the default', () => {
   const path = piHostSpendCapPath(dataDir())
   const caps = createPiHostSpendCaps(path)
   expect(() => caps.setCapUsd('wsp-a', '75' as never)).toThrow('PI_HOST_SPEND_CAP_INVALID')
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, 'not json')
-  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('none')
+  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('50')
   writeFileSync(path, JSON.stringify({ version: 1, workspaces: { 'wsp-a': '9999' } }))
-  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('none')
+  expect(createPiHostSpendCaps(path).capUsd('wsp-a')).toBe('50')
 })

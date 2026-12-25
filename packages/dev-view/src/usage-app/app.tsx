@@ -60,6 +60,7 @@ import {
 } from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
+import { createRuntimeAnswered, runtimeStoppedText } from '../runtime-answered'
 import { createShownResource } from '../shown-resource'
 import { CcusageMark } from './ccusage-mark'
 import { StackedBars } from './stacked-bars'
@@ -147,13 +148,24 @@ export type UsageAppProps = Readonly<{
 export function UsageApp(props: UsageAppProps) {
   const scope = () => props.runtime.preferenceScope?.()
   const ready = () => props.runtime.state().status === 'ready' && scope() !== undefined
+  const answered = createRuntimeAnswered(untrack(() => props.runtime))
   return (
     <Show
       when={ready()}
       fallback={
         // The whole view is not ready yet: the window's loading bar and nothing else.
-        <main class="dev-usage relative" aria-busy="true" aria-label="Usage">
-          <LoadingBar label="Loading usage" />
+        <main
+          class="dev-usage relative"
+          aria-busy={answered() ? undefined : 'true'}
+          aria-label="Usage"
+        >
+          <Show when={answered()} fallback={<LoadingBar label="Loading usage" />}>
+            <EmptyState
+              icon={<ChartColumn aria-hidden="true" />}
+              title="Usage isn’t available"
+              detail={runtimeStoppedText(props.runtime) ?? 'Open ADEA Desktop to see it.'}
+            />
+          </Show>
         </main>
       }
     >
@@ -302,11 +314,14 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   )
 
   const [enableError, setEnableError] = createSignal<string>()
+  let turnedOn = false
   async function turnOn() {
     setEnabling(true)
     setEnableError(undefined)
     try {
-      setStatus(await props.client.setEnabled(true))
+      const next = await props.client.setEnabled(true)
+      turnedOn = next.enabled
+      setStatus(next)
     } catch (error) {
       setEnableError(installErrorText(error))
     } finally {
@@ -362,7 +377,16 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
         <Match when={status()?.enabled}>
           <header class="dev-usage__header">
             <div>
-              <h1 id="usage-title" class="dev-usage__title">
+              <h1
+                id="usage-title"
+                class="dev-usage__title"
+                // Turning Usage on takes its card, and the button pressed, off the page.
+                tabindex={-1}
+                ref={(element) => {
+                  if (turnedOn) queueMicrotask(() => element.focus())
+                  turnedOn = false
+                }}
+              >
                 Usage
               </h1>
               <p class="dev-usage__subtitle">
@@ -400,8 +424,11 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={report.loading}
-                onClick={() => setRefreshToken((token) => token + 1)}
+                // Not `disabled`: that drops the focus of the button just pressed.
+                aria-disabled={report.loading ? 'true' : undefined}
+                onClick={() => {
+                  if (!report.loading) setRefreshToken((token) => token + 1)
+                }}
               >
                 <RefreshCw aria-hidden="true" />
                 {/* The name keeps the visible status text, so a spoken "Updated…" still finds it. */}
@@ -427,6 +454,11 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
             </div>
           </header>
 
+          <span class="sr-only" role="status">
+            {!reportError() && !report.loading && shownReport() && shownDaily()
+              ? 'Usage is up to date'
+              : ''}
+          </span>
           <Branch>
             <Match when={reportError()}>
               <ReportError
@@ -645,7 +677,12 @@ function ConsentCard(props: {
         <Button variant="outline" onClick={props.onCancel}>
           Cancel
         </Button>
-        <Button onClick={props.onTurnOn} disabled={props.busy}>
+        <Button
+          onClick={() => {
+            if (!props.busy) props.onTurnOn()
+          }}
+          aria-disabled={props.busy ? 'true' : undefined}
+        >
           <Show when={props.busy}>
             <Spinner size="inline" label={false} />
           </Show>

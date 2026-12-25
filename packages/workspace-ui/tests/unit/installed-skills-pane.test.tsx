@@ -263,6 +263,8 @@ test('an external skill is read-only; a managed one shows provenance and removes
   expect(button(detail, 'Remove')).toBeUndefined()
   button(detail, 'Back to skills')!.click()
   await settle()
+  // Back lands on the skill that was open.
+  expect(document.activeElement).toBe(root.querySelector('[data-skill-entry="deploy"]'))
 
   root.querySelector<HTMLButtonElement>('[data-skill-entry="review"]')!.click()
   await settle()
@@ -287,6 +289,8 @@ test('an external skill is read-only; a managed one shows provenance and removes
   expect(calls.apply).toEqual(['plan-1'])
   expect(dialog()!.textContent).toContain('Done.')
   expect(calls.inventory.at(-1)).toEqual({ refresh: true })
+  // Done stands where Apply was pressed, and takes the focus Apply had.
+  expect(document.activeElement).toBe(button(dialog()!, 'Done')!)
   button(dialog()!, 'Done')!.click()
   await settle()
   expect(dialog()).toBeNull()
@@ -363,7 +367,7 @@ test('Discover searches after a pause, previews, and leaves harnesses to the per
   const hit = root.querySelector('[data-skill-hit="review"]')!
   expect(hit.textContent).toContain('acme/skills')
   expect(hit.textContent).toContain('1.2k installs')
-  button(hit, 'Preview review')!.click()
+  hit.querySelector('button')!.click()
   await settle()
   expect(calls.preview).toEqual(['acme/skills'])
   const view = root.querySelector('[data-skill-preview]')!
@@ -405,6 +409,11 @@ test('Discover offers suggested searches until something is typed', async () => 
   await settle()
   expect(calls.search).toEqual(['testing'])
   expect(root.querySelector('[aria-label="Suggested searches"]')).toBeNull()
+  // The pressed suggestion left: focus goes to the field it filled in, and the count is spoken.
+  expect(document.activeElement).toBe(root.querySelector('[aria-label="Search skills"]'))
+  expect([...root.querySelectorAll('[role="status"]')].map((line) => line.textContent)).toContain(
+    '1 skill found.'
+  )
   const results = root.querySelector('[aria-label="Results"]')!
   expect(results.className).toContain('@3xl:grid-cols-3')
   done()
@@ -547,4 +556,21 @@ test('the project folder is the shared path field: typeahead, Browse, applied on
   expect(field.value).toBe('/home/me/picked')
   dispose()
   root.remove()
+})
+
+test('a search hit is named by what it shows, and Back returns to it', async () => {
+  const { client } = fakeClient()
+  const { root, done } = mount(client, 'discover')
+  await settle()
+  button(root.querySelector('[aria-label="Suggested searches"]')!, 'testing')!.click()
+  await settle()
+  const hit = () => root.querySelector<HTMLButtonElement>('[data-skill-hit="review"] button')!
+  expect(hit().getAttribute('aria-label')).toBeNull()
+  hit().focus()
+  hit().click()
+  await settle()
+  button(root, 'Back to results')!.click()
+  await settle()
+  expect(document.activeElement).toBe(hit())
+  done()
 })

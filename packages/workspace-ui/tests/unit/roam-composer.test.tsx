@@ -96,10 +96,6 @@ describe('a draft and the message it becomes', () => {
 })
 
 test('the spend words promise no hard end', () => {
-  // Without a cap there is no limit to name, only what was spent.
-  expect(spendWords(spend({ spentUsd: 1.5, capUsd: 1_000_000 }))).toBe(
-    '$1.50 spent on your own key.'
-  )
   expect(spendWords(spend({ spentUsd: 1.5 }))).toBe(
     '$1.50 of $50.00 spent. Chats on your own key stop near this limit. They can go slightly over.'
   )

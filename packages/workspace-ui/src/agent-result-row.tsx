@@ -40,10 +40,22 @@ export function ResultRow(props: {
     const source = props.result.source
     if (source.kind === 'task') {
       const open = props.onOpenTask
-      return open ? { label: 'Go to task', run: () => open(source.taskId) } : undefined
+      return open
+        ? {
+            label: 'Go to task',
+            name: `Go to task: ${source.title}`,
+            run: () => open(source.taskId),
+          }
+        : undefined
     }
     const open = props.onOpenConversation
-    return open ? { label: 'Go to conversation', run: () => open(source.channelId) } : undefined
+    return open
+      ? {
+          label: 'Go to conversation',
+          name: `Go to conversation with ${source.title}`,
+          run: () => open(source.channelId),
+        }
+      : undefined
   })
   const sourceText = () =>
     props.result.source.kind === 'task'
@@ -80,16 +92,27 @@ export function ResultRow(props: {
       <Show
         when={props.result.href}
         fallback={
-          <Button
-            type="button"
-            variant="ghost"
-            class="h-auto min-w-0 flex-1 items-start justify-start"
-            title={props.result.title}
-            disabled={!jump()}
-            onClick={() => jump()?.run()}
+          // Nothing to open is a line to read, not a dimmed button.
+          <Show
+            when={jump()}
+            fallback={
+              <div class="flex min-w-0 flex-1 items-start px-3 text-sm" title={props.result.title}>
+                {body()}
+              </div>
+            }
           >
-            {body()}
-          </Button>
+            {(target) => (
+              <Button
+                type="button"
+                variant="ghost"
+                class="h-auto min-w-0 flex-1 items-start justify-start"
+                title={props.result.title}
+                onClick={() => target().run()}
+              >
+                {body()}
+              </Button>
+            )}
+          </Show>
         }
       >
         {(href) => (
@@ -135,7 +158,7 @@ export function ResultRow(props: {
             size="icon-xs"
             class="shrink-0"
             tooltip={target().label}
-            aria-label={target().label}
+            aria-label={target().name}
             data-result-jump=""
             onClick={() => target().run()}
           >

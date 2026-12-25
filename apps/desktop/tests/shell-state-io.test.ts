@@ -11,7 +11,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createFileAtomicSync, writeFileAtomicSync } from '../shell/src/atomic-file'
-import { createCommandSurface, localContentSearchLimit, readStateFile } from '../shell/src/commands'
+import { createCommandSurface, localContentSearchLimit } from '../shell/src/commands'
+import { readStateFile } from '../shell/src/state-file'
 import { forgetRipgrepProbe, probeRipgrep } from '../shell/src/dev-runtime/files/register'
 
 const roots: string[] = []

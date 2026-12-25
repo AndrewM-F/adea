@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-g
 import { PathPicker, type PathBrowse } from '@adea-ai/dev-view/path-picker'
 import type { SkillsClient } from '@adea-ai/dev-view/skills-client'
 import type { SkillPlanRequest, SkillScope } from '@adea-ai/types/dev-runtime'
-import { Show, createSignal } from 'solid-js'
+import { Show, createSignal, createUniqueId } from 'solid-js'
 
 import SkillsBrowsePane from './skills-browse-pane'
 import SkillsInstalledPane from './skills-installed-pane'
@@ -72,6 +72,7 @@ export default function SkillsPane(props: {
       : validProjectRoot(projectRoot().trim())
         ? { scope: 'project', projectRoot: projectRoot().trim() }
         : undefined
+  const folderErrorId = `skills-folder-error-${createUniqueId()}`
   const folderInvalid = () => !!projectRoot().trim() && !target()
   const [request, setRequest] = createSignal<SkillPlanRequest>()
   // Bumped after a change is applied, so the installed list reads the disk again.
@@ -119,6 +120,7 @@ export default function SkillsPane(props: {
                     name="projectRoot"
                     aria-label="Project folder"
                     aria-invalid={folderInvalid() ? 'true' : undefined}
+                    aria-describedby={folderInvalid() ? folderErrorId : undefined}
                     placeholder="/Users/you/project"
                     value={draftRoot() ?? projectRoot()}
                     onValueChange={setDraftRoot}
@@ -131,7 +133,7 @@ export default function SkillsPane(props: {
                     {...(props.paths?.pickFolder ? { pick: props.paths.pickFolder } : {})}
                   />
                   <Show when={folderInvalid()}>
-                    <FieldError match>
+                    <FieldError match id={folderErrorId}>
                       <span class="text-destructive">Use the full path to the folder.</span>
                     </FieldError>
                   </Show>

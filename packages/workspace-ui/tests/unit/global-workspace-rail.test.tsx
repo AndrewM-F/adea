@@ -36,6 +36,11 @@ test('an app added from the App Library carries a dot on its rail icon', async (
     return slots.rail
   }, document.body)
   await settle()
+  // The frame makes the scrolling list a Tab stop: it is the named group, not a bare box.
+  const list = document.querySelector('[data-slot="global-rail-destinations"]')!
+  expect(list.getAttribute('role')).toBe('group')
+  expect(list.getAttribute('aria-label')).toBe('Workspace views')
+  expect(list.querySelector('[role="group"]')).toBeNull()
   const kanban = railButton('Kanban')!
   expect(kanban.dataset.new).toBe('true')
   expect(kanban.querySelector('[data-slot="rail-new-dot"]')).not.toBeNull()

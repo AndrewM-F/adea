@@ -302,7 +302,7 @@ export function LaunchMenu(
                     closeOnSelect={false}
                     disabled={installer.view(entry().id)?.state === 'installing'}
                     onSelect={() => void installer.install(entry().id)}
-                    aria-label={`Install ${entry().displayName}`}
+                    aria-label={`${installer.view(entry().id)?.state === 'failed' ? 'Try again: install' : 'Install'} ${entry().displayName}`}
                   >
                     <HarnessMark harnessId={entry().id} name={entry().displayName} class="size-4" />
                     <span class="min-w-0 flex-1 truncate">{entry().displayName}</span>

@@ -3,6 +3,8 @@
 // the per-workspace launch-injection switch. Every mutation goes through the
 // desktop store's trusted command family; without a desktop shell the pane
 // renders its typed unavailable state instead of fixture data.
+import { focusWithAttentionOnMount } from './focus-attention'
+import { focusWhenDrawn, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { WorkspaceMemoryEntry } from '@adea-ai/types'
@@ -57,11 +59,16 @@ function MemoryPane(props: { service?: WorkspaceMemoryService; workspaceId: stri
   )
 }
 
+/** The start of a note, so its buttons say which note they act on. */
+const excerpt = (entry: WorkspaceMemoryEntry) =>
+  entry.text.length > 60 ? `${entry.text.slice(0, 60).trimEnd()}…` : entry.text
+
 function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: string }) {
   const [state, setState] = createSignal<LoadState>({ kind: 'loading' })
   const [draft, setDraft] = createSignal('')
   const [draftTouched, setDraftTouched] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
+  const [busy, markBusy] = createSignal(false)
+  const setBusy = keepFocusWhile(markBusy, () => noteField)
   const [notice, setNotice] = createSignal<string | null>(null)
   createNoticeToast(notice, { key: 'memory-pane' })
   createNoticeToast(
@@ -76,6 +83,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
     { key: 'memory-pane-unreadable', tone: 'warning' }
   )
   const [editing, setEditing] = createSignal<{ id: string; text: string } | null>(null)
+  let noteField: HTMLTextAreaElement | undefined
   let disposed = false
   let request = 0
   onCleanup(() => {
@@ -135,6 +143,13 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
     )
   }
 
+  const stopEditing = (entryId: string) => {
+    setEditing(null)
+    focusWhenDrawn(() =>
+      document.querySelector<HTMLElement>(`[data-memory-edit="${CSS.escape(entryId)}"]`)
+    )
+  }
+
   function saveEdit(entry: WorkspaceMemoryEntry) {
     const current = editing()
     if (!current || memoryDraftError(current.text)) return
@@ -146,7 +161,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
           expectedRevision: entry.revision,
           text: current.text.trim(),
         }),
-      () => setEditing(null)
+      () => stopEditing(entry.id)
     )
   }
 
@@ -211,6 +226,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                     error={draftError()}
                   >
                     <Textarea
+                      ref={(element) => (noteField = element)}
                       name="memory-note"
                       rows={3}
                       class="field-sizing-fixed"
@@ -243,7 +259,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                               type="button"
                               size="sm"
                               disabled={busy()}
-                              aria-label={`Accept proposal from ${memoryDateLabel(entry.createdAt)}`}
+                              aria-label={`Accept proposal from ${memoryDateLabel(entry.createdAt)}: ${excerpt(entry)}`}
                               onClick={() =>
                                 void mutate(() => props.service.acceptProposal(entryRef(entry)))
                               }
@@ -255,7 +271,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                               size="sm"
                               variant="outline"
                               disabled={busy()}
-                              aria-label={`Reject proposal from ${memoryDateLabel(entry.createdAt)}`}
+                              aria-label={`Reject proposal from ${memoryDateLabel(entry.createdAt)}: ${excerpt(entry)}`}
                               onClick={() =>
                                 void mutate(() => props.service.rejectProposal(entryRef(entry)))
                               }
@@ -297,7 +313,8 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                               type="button"
                               variant="ghost"
                               size="icon-sm"
-                              aria-label="Edit note"
+                              aria-label={`Edit note: ${excerpt(entry)}`}
+                              data-memory-edit={entry.id}
                               tooltip="Edit note"
                               disabled={busy()}
                               onClick={() => setEditing({ id: entry.id, text: entry.text })}
@@ -308,7 +325,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                               type="button"
                               variant="ghost"
                               size="icon-sm"
-                              aria-label="Delete note"
+                              aria-label={`Delete note: ${excerpt(entry)}`}
                               tooltip="Delete note"
                               disabled={busy()}
                               onClick={() =>
@@ -332,6 +349,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                             <div class="flex min-w-0 flex-col gap-3">
                               <FormField label="Edit note" error={memoryDraftError(current().text)}>
                                 <Textarea
+                                  ref={focusWithAttentionOnMount}
                                   name="memory-note-edit"
                                   rows={3}
                                   class="field-sizing-fixed"
@@ -352,7 +370,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                                   size="sm"
                                   variant="outline"
                                   disabled={busy()}
-                                  onClick={() => setEditing(null)}
+                                  onClick={() => stopEditing(entry.id)}
                                 >
                                   Cancel
                                 </Button>

@@ -84,7 +84,7 @@ test('a task opened from Agent view is the same RuntimeSession in Dev chat and t
   await detail.getByRole('region', { name: 'Subtasks' }).getByRole('button').first().click()
   await detail
     .getByRole('region', { name: 'Subtask: reviewer' })
-    .getByRole('button', { name: 'Open job in Dev: reviewer' })
+    .getByRole('button', { name: 'Open in Dev: reviewer' })
     .click()
   await expect(dev).toHaveAttribute('data-runtime-session-id', child)
   await expect(page.getByRole('heading', { name: 'Child job session' })).toBeVisible()

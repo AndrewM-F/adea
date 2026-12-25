@@ -19,7 +19,7 @@ import type {
   SkillSearchHit,
 } from '@adea-ai/types/dev-runtime'
 import { ArrowLeft, ChevronRight, Search } from '@lucide/solid'
-import { For, Show, createSignal, onCleanup } from 'solid-js'
+import { For, Show, createSignal, flush, onCleanup } from 'solid-js'
 
 import {
   MANAGED_SKILL_HARNESSES,
@@ -56,7 +56,7 @@ const retryable = (failure: Failure, cooling: boolean) =>
 
 /** A search that failed: the results' own room says why, with Try again when it can help. */
 const SearchFailure = (props: { failure: Failure; onRetry?: () => void }) => (
-  <Empty>
+  <Empty role="status">
     <EmptyHeader>
       <EmptyDescription>
         {skillsErrorCopy(props.failure.code, props.failure.retryAfterMs)}
@@ -81,7 +81,6 @@ function HitCard(props: { hit: SkillSearchHit; disabled: boolean; onPreview: () 
         type="button"
         variant="outline"
         size="lg"
-        aria-label={`Preview ${props.hit.name}`}
         title={props.hit.source}
         class="h-auto! w-full min-w-0 justify-start whitespace-normal"
         disabled={props.disabled}
@@ -260,7 +259,12 @@ export default function SkillsBrowsePane(props: {
     clearTimeout(timer)
     timer = setTimeout(() => settle(value.trim()), SKILL_SEARCH_DEBOUNCE_MS)
   }
+  let searchInput: HTMLInputElement | undefined
+  let resultList: HTMLUListElement | undefined
+  let opened: string | undefined
+  // A suggestion leaves with its row once it is searched, so focus goes to the field it filled in.
   const suggest = (value: string) => {
+    searchInput?.focus()
     clearTimeout(timer)
     setQuery(value)
     settle(value)
@@ -291,6 +295,12 @@ export default function SkillsBrowsePane(props: {
     }
   )
 
+  const foundCopy = () => {
+    if (settled().length < MIN_QUERY || results.error || results.loading) return ''
+    const count = results()?.results.length ?? 0
+    return count > 0 ? `${count} ${count === 1 ? 'skill' : 'skills'} found.` : ''
+  }
+
   // Once the cooldown has passed, the countdown is over: the copy drops it and Try again shows.
   const searchFailure = (): Failure => {
     const failure = failureOf(results.error)
@@ -315,7 +325,17 @@ export default function SkillsBrowsePane(props: {
     () => (previewFailure()?.code === 'cancelled' ? skillsErrorCopy('cancelled') : undefined),
     { key: 'skills-preview-cancelled', tone: 'info' }
   )
+  /** Back to the results, on the one that was opened, else on the search field. */
+  const back = () => {
+    setPreview(undefined)
+    flush()
+    const hit = opened
+      ? resultList?.querySelector<HTMLElement>(`[data-skill-hit="${CSS.escape(opened)}"] button`)
+      : undefined
+    ;(hit ?? searchInput)?.focus()
+  }
   const openPreview = async (input: string, picked?: string) => {
+    opened = picked
     cancel(previewing())
     const id = operationId('preview')
     setPreviewing(id)
@@ -348,6 +368,7 @@ export default function SkillsBrowsePane(props: {
                   <Search aria-hidden="true" />
                 </InputGroupAddon>
                 <InputGroupInput
+                  ref={(element: HTMLInputElement) => (searchInput = element)}
                   type="search"
                   aria-label="Search skills"
                   placeholder="Search skills"
@@ -425,6 +446,10 @@ export default function SkillsBrowsePane(props: {
                 </Button>
               </div>
             </Show>
+            {/* The list itself says nothing when it lands; an empty or failed search has its own line. */}
+            <p class="sr-only" role="status">
+              {foundCopy()}
+            </p>
             <Show when={settled().length >= MIN_QUERY}>
               <Show
                 when={!results.error}
@@ -444,6 +469,7 @@ export default function SkillsBrowsePane(props: {
                     fallback={<EmptyDescription role="status">No skills found.</EmptyDescription>}
                   >
                     <ul
+                      ref={(element) => (resultList = element)}
                       aria-label="Results"
                       class="grid min-w-0 grid-cols-1 gap-2 @lg:grid-cols-2 @3xl:grid-cols-3"
                     >
@@ -474,7 +500,7 @@ export default function SkillsBrowsePane(props: {
             preview={current().preview}
             {...(current().picked ? { picked: current().picked } : {})}
             {...(props.target ? { target: props.target } : {})}
-            onBack={() => setPreview(undefined)}
+            onBack={back}
             onPlan={props.onPlan}
           />
         )}

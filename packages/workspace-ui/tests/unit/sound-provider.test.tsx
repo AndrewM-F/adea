@@ -19,9 +19,14 @@ afterAll(async () => {
 
 const button = () => document.querySelector('button')!
 const { promisesSettled, until } = await import('./until')
-/** The toggle reads `label` once the provider has applied the mute. */
-const labelled = (label: string) =>
-  until(() => button()?.getAttribute('aria-label') === label, `the ${label} toggle`)
+/** The toggle is pressed once the provider has applied the mute; its name stays the same. */
+const muted = async (pressed: boolean) => {
+  await until(
+    () => button()?.getAttribute('aria-pressed') === String(pressed),
+    `the toggle to be ${pressed ? 'pressed' : 'released'}`
+  )
+  expect(button().getAttribute('aria-label')).toBe('Mute music')
+}
 
 test('the provided music toggle follows the mute it toggles', async () => {
   dispose = render(
@@ -32,11 +37,11 @@ test('the provided music toggle follows the mute it toggles', async () => {
     ),
     document.body
   )
-  await labelled('Mute music')
+  await muted(false)
   button().click()
-  await labelled('Unmute music')
+  await muted(true)
   button().click()
-  await labelled('Mute music')
+  await muted(false)
 })
 
 test('a stored mute shows on the provided toggle once the provider reads it', async () => {
@@ -51,7 +56,7 @@ test('a stored mute shows on the provided toggle once the provider reads it', as
     ),
     document.body
   )
-  await labelled('Unmute music')
+  await muted(true)
   soundController.setMusicMuted(false)
 })
 

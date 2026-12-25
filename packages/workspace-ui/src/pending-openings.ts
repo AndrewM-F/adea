@@ -10,6 +10,8 @@ import { octyDefaultPayer } from './octy-payer'
 export type PendingOpening = Readonly<{
   channelId: string
   requestedChoices?: LeadRequestedChoices
+  /** Sent from the keyboard: the conversation's message box takes over the focus. */
+  fromKeyboard?: boolean
   submission: ComposerSubmission
 }>
 

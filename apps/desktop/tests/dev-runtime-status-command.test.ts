@@ -6,8 +6,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   IDENTITY_COMMANDS,
   createIdentityCommandSurface,
+  localDataProblem,
   type DevRuntimeStatus,
 } from '../shell/src/dev-runtime/channel/identity-commands'
+import { DevAuthorityError } from '../shell/src/dev-runtime/authority'
 import type { DesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
 
 const identity = { onBindingChanged: () => () => undefined } as unknown as DesktopIdentityAuthority
@@ -59,5 +61,14 @@ describe('desktop_dev_runtime_status', () => {
     expect(await commands.invoke('desktop_dev_runtime_status')).toMatchObject({
       value: { status: 'ready' },
     })
+  })
+
+  test('a damaged or newer local store is named; any other failure is not a data problem', () => {
+    expect(localDataProblem(new DevAuthorityError('corrupt_state', 'store'))).toBe('corrupt_state')
+    expect(localDataProblem(new DevAuthorityError('unsupported_version', 'store'))).toBe(
+      'unsupported_version'
+    )
+    expect(localDataProblem(new DevAuthorityError('not_found', 'store'))).toBeUndefined()
+    expect(localDataProblem(new Error('corrupt_state'))).toBeUndefined()
   })
 })

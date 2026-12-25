@@ -8,9 +8,18 @@
 import type { AgentSummary } from '@adea-ai/types'
 import type { ApiExternalAgentConnected, ApiExternalAgentLink } from '@adea-ai/api-client'
 import { Check, Copy } from '@lucide/solid'
-import { createSignal, Match, onCleanup, onSettled, Show, Switch, untrack } from 'solid-js'
+import {
+  createEffect,
+  createSignal,
+  Match,
+  onCleanup,
+  onSettled,
+  Show,
+  Switch,
+  untrack,
+} from 'solid-js'
 
-import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -19,6 +28,7 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 
 import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
+import { keepFocus } from './keep-focus'
 
 /** What the Agents view hands the sheet: this machine's link routes. */
 export type ExternalAgentService = Readonly<{
@@ -33,6 +43,8 @@ export type ExternalAgentService = Readonly<{
   ping: (agentId: string) => Promise<ApiExternalAgentLink>
   /** Takes back a link whose setup was not finished, with the agent it made. */
   remove: (agentId: string) => Promise<unknown>
+  /** Set while nobody is signed in: the agent answers through ADEA, so Connect offers this. */
+  signIn?: () => void
 }>
 
 const PING_POLL_MS = 3_000
@@ -115,6 +127,11 @@ export function ExternalAgentConnectDialog(props: {
         link: ApiExternalAgentLink
       }>
   const [step, setStep] = createSignal<Step>({ kind: 'connecting' })
+  // Each step takes the last one's buttons away.
+  const [content, setContent] = createSignal<HTMLElement>()
+  createEffect(content, (element) =>
+    element ? keepFocus(element, () => element.querySelector('input, button')) : undefined
+  )
   const checking = () => {
     const current = step()
     return current.kind === 'checking' ? current : undefined
@@ -158,6 +175,19 @@ export function ExternalAgentConnectDialog(props: {
   // The card already chose the provider: make the link (named as the provider, renamed later in
   // Customize) and go straight to its setup. A failure is a toast and the sheet closes.
   onSettled(() => {
+    const signIn = service.signIn
+    if (signIn) {
+      notifyInfo(`Connecting ${name} needs an ADEA account.`, {
+        key: 'external-agent-connect-error',
+        action: () => (
+          <Button type="button" variant="outline" size="xs" onClick={() => signIn()}>
+            Sign in
+          </Button>
+        ),
+      })
+      props.onClose()
+      return
+    }
     let live = true
     void service
       .connect({ provider, label: name })
@@ -220,7 +250,7 @@ export function ExternalAgentConnectDialog(props: {
       class="max-w-lg"
       size="fit"
     >
-      <div class="flex flex-col gap-4">
+      <div ref={setContent} class="flex flex-col gap-4">
         <Switch>
           <Match when={step().kind === 'connecting'}>
             <p class="flex items-center gap-2 text-sm" role="status">
@@ -337,24 +367,17 @@ export function ExternalAgentConnectDialog(props: {
           <Match when={checking()}>
             {(current) => (
               <div class="flex flex-col gap-4">
-                <Show
-                  when={current().link.state === 'ready'}
-                  fallback={
-                    <p class="flex items-center gap-2 text-sm" role="status">
-                      <Show
-                        when={current().link.state === 'pending' && !current().link.checkFailure}
-                      >
-                        <Spinner size="inline" label={false} />
-                      </Show>
-                      {waiting(current().link)}
-                    </p>
-                  }
-                >
-                  <p class="text-sm" role="status">
-                    Connected. The {current().link.provider === 'openai_dot' ? 'dot' : 'Bot'}{' '}
-                    answered through ADEA.
-                  </p>
-                </Show>
+                {/* One status through every check, so a screen reader hears the answer arrive. */}
+                <p class="flex items-center gap-2 text-sm" role="status">
+                  <Show when={current().link.state === 'pending' && !current().link.checkFailure}>
+                    <Spinner size="inline" label={false} />
+                  </Show>
+                  {current().link.state === 'ready'
+                    ? `Connected. The ${
+                        current().link.provider === 'openai_dot' ? 'dot' : 'Bot'
+                      } answered through ADEA.`
+                    : waiting(current().link)}
+                </p>
                 <div class="flex justify-end gap-2">
                   <Show
                     when={

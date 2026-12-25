@@ -8,7 +8,9 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from '@lucide/solid'
-import { createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
+import { createSignal, flush, For, onCleanup, Show, type Accessor } from 'solid-js'
+
+import { keyedRows } from './keyed-rows'
 
 import {
   addPromptTemplate,
@@ -177,10 +179,32 @@ function promptPreview(prompt: string): string {
 /** Settings › Prompt templates: the person's templates, to add, edit, reorder and delete. */
 export function PromptTemplatesSettings() {
   const templates = usePromptTemplates()
+  // Rows by id, so saving an edit updates its row and leaves the Edit button it returns focus to.
+  const rows = keyedRows(templates, (template) => template.id)
+  const [announcement, setAnnouncement] = createSignal('')
+  let list: HTMLDivElement | undefined
+  const move = (template: PromptTemplate, offset: -1 | 1) => {
+    movePromptTemplate(template.id, offset)
+    flush()
+    const place = templates().findIndex((entry) => entry.id === template.id) + 1
+    setAnnouncement(`${template.title} moved to position ${place} of ${templates().length}.`)
+  }
+  /** The next template's Delete takes focus (the last one's at the end), else Add template. */
+  const remove = (template: PromptTemplate) => {
+    const index = templates().findIndex((entry) => entry.id === template.id)
+    removePromptTemplate(template.id)
+    flush()
+    const next = templates()[Math.min(index, templates().length - 1)]
+    const target = next
+      ? `[data-prompt-template-row="${CSS.escape(next.id)}"] [data-prompt-template-delete]`
+      : '[data-prompt-template-new]'
+    list?.querySelector<HTMLElement>(target)?.focus()
+    setAnnouncement(`${template.title} deleted.`)
+  }
   // The template being edited, `null` for a new one, `undefined` while the dialog is closed.
   const [editing, setEditing] = createSignal<PromptTemplate | null | undefined>(undefined)
   return (
-    <>
+    <div class="contents" ref={(element) => (list = element)}>
       <SettingsSection
         title="Templates"
         help="Shown beside the suggested prompts in a new conversation. Saved on this computer."
@@ -190,6 +214,7 @@ export function PromptTemplatesSettings() {
             size="sm"
             variant="outline"
             disabled={templates().length >= PROMPT_TEMPLATE_LIMIT}
+            data-prompt-template-new=""
             onClick={() => setEditing(null)}
           >
             <Plus aria-hidden="true" />
@@ -201,12 +226,12 @@ export function PromptTemplatesSettings() {
           when={templates().length}
           fallback={<EmptyDescription class="m-4">No templates yet.</EmptyDescription>}
         >
-          <For each={templates()}>
-            {(template, index) => (
+          <For each={rows()}>
+            {(row, index) => (
               <SettingsRow
-                label={template.title}
-                description={promptPreview(template.prompt)}
-                data-prompt-template-row={template.id}
+                label={row.item().title}
+                description={promptPreview(row.item().prompt)}
+                data-prompt-template-row={row.key}
               >
                 <span class="flex items-center gap-1">
                   <ActionButton
@@ -214,9 +239,9 @@ export function PromptTemplatesSettings() {
                     variant="ghost"
                     size="icon-sm"
                     tooltip="Move up"
-                    aria-label={`Move ${template.title} up`}
+                    aria-label={`Move ${row.item().title} up`}
                     disabled={index() === 0}
-                    onClick={() => movePromptTemplate(template.id, -1)}
+                    onClick={() => move(row.item(), -1)}
                   >
                     <ArrowUp aria-hidden="true" />
                   </ActionButton>
@@ -225,9 +250,9 @@ export function PromptTemplatesSettings() {
                     variant="ghost"
                     size="icon-sm"
                     tooltip="Move down"
-                    aria-label={`Move ${template.title} down`}
+                    aria-label={`Move ${row.item().title} down`}
                     disabled={index() === templates().length - 1}
-                    onClick={() => movePromptTemplate(template.id, 1)}
+                    onClick={() => move(row.item(), 1)}
                   >
                     <ArrowDown aria-hidden="true" />
                   </ActionButton>
@@ -236,8 +261,8 @@ export function PromptTemplatesSettings() {
                     variant="ghost"
                     size="icon-sm"
                     tooltip="Edit"
-                    aria-label={`Edit ${template.title}`}
-                    onClick={() => setEditing(template)}
+                    aria-label={`Edit ${row.item().title}`}
+                    onClick={() => setEditing(row.item())}
                   >
                     <Pencil aria-hidden="true" />
                   </ActionButton>
@@ -246,8 +271,9 @@ export function PromptTemplatesSettings() {
                     variant="ghost"
                     size="icon-sm"
                     tooltip="Delete"
-                    aria-label={`Delete ${template.title}`}
-                    onClick={() => removePromptTemplate(template.id)}
+                    aria-label={`Delete ${row.item().title}`}
+                    data-prompt-template-delete=""
+                    onClick={() => remove(row.item())}
                   >
                     <Trash2 aria-hidden="true" />
                   </ActionButton>
@@ -269,6 +295,9 @@ export function PromptTemplatesSettings() {
           }}
         />
       </Show>
-    </>
+      <p class="sr-only" role="status">
+        {announcement()}
+      </p>
+    </div>
   )
 }

@@ -155,7 +155,7 @@ function windowsGitDirs(env: Readonly<Record<string, string | undefined>>): stri
  * The git every git child runs, and the one the Git prerequisite checks (#336 Q29: the check said
  * Ready from a folder the runner never looked in). PATH first, then the CLI folders
  * `resolveCliExecutable` knows, then on Windows Git for Windows' own folders. Null when none has
- * it: the spawn then uses the bare name and fails as "not installed".
+ * it: a run then fails as "not installed".
  */
 export function resolveGitExecutable(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -178,14 +178,19 @@ export function resolveGitExecutable(
 /** The resolved git per PATH, so a busy status poll does not search the disk on every run. */
 let gitExecutableCache: Readonly<{ key: string; path: string }> | undefined
 
-export function gitExecutable(): string {
+function installedGit(): string | null {
   const key = `${envPath(process.env) ?? ''}\u0000${envHome(process.env) ?? ''}`
   if (gitExecutableCache?.key === key) return gitExecutableCache.path
   const path = resolveGitExecutable()
   // A missing git is looked for again next time: it may be installed while the app runs.
-  if (!path) return 'git'
+  if (!path) return null
   gitExecutableCache = { key, path }
   return path
+}
+
+/** The git to spawn; the bare name when there is none, so the spawn fails as not found. */
+export function gitExecutable(): string {
+  return installedGit() ?? 'git'
 }
 
 function classifyGitFailure(stderr: string): WorktreeErrorCode {
@@ -231,7 +236,10 @@ export async function runGit(
 ): Promise<GitRunResult> {
   const timeoutMs = options.timeoutMs ?? GIT_CHILD_TIMEOUT_MS
   const maxOutputBytes = options.maxOutputBytes ?? GIT_CHILD_MAX_OUTPUT_BYTES
-  const proc = Bun.spawn([gitExecutable(), ...args], {
+  const executable = installedGit()
+  if (!executable)
+    throw new WorktreeError('unavailable', 'Git is not installed. Install Git, then try again')
+  const proc = Bun.spawn([executable, ...args], {
     cwd: options.cwd,
     env: options.env ? { ...gitChildEnv(), ...options.env } : gitChildEnv(),
     stdin: 'ignore',

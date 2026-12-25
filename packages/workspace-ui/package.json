@@ -541,6 +541,13 @@
       "import": "./dist/create-workspace-dialogs.js",
       "default": "./dist/create-workspace-dialogs.js"
     },
+    "./roam/keep-place": {
+      "types": "./dist/roam/keep-place.d.ts",
+      "solid": "./src/roam/keep-place.ts",
+      "development": "./src/roam/keep-place.ts",
+      "import": "./dist/roam/keep-place.js",
+      "default": "./dist/roam/keep-place.js"
+    },
     "./launch-selection-memory": {
       "types": "./dist/launch-selection-memory.d.ts",
       "solid": "./src/launch-selection-memory.ts",

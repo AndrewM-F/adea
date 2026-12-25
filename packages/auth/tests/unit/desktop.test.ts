@@ -245,6 +245,33 @@ describe('desktop session lifecycle', () => {
     ).resolves.toEqual({ session, status: 'authenticated' })
   })
 
+  test('finishing a sign-in ends when the connection never answers', async () => {
+    // Left waiting, the window would say to finish in the browser for ever, and every later
+    // sign-in or sign-out would queue behind this one.
+    let aborted = false
+    const broker = createDesktopHttpSessionBroker({
+      cloudOrigin,
+      exchangeTimeoutMs: 1,
+      fetch: ((_url: URL, init: RequestInit) =>
+        new Promise((_, reject) =>
+          init.signal?.addEventListener('abort', () => {
+            aborted = true
+            reject(init.signal!.reason as Error)
+          })
+        )) as unknown as typeof fetch,
+    })
+    const attempt = await createDesktopAuthorizationAttempt()
+    await expect(
+      broker.exchange({
+        code: 'one-time-code',
+        codeVerifier: attempt.codeVerifier,
+        nonce: attempt.nonce,
+        redirectUri: attempt.redirectUri,
+      })
+    ).rejects.toBeInstanceOf(TypeError)
+    expect(aborted).toBe(true)
+  })
+
   test('exchanges and refreshes credentials only in request headers or bodies', async () => {
     const requests: Array<{ input?: RequestInit; url: string }> = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -577,6 +604,34 @@ describe('desktop session lifecycle', () => {
 
     const manager = createDesktopSessionManager({ broker, vault })
     await expect(manager.signOut()).rejects.toThrow('network unavailable')
+    expect(stored).toBeNull()
+  })
+
+  test('signs out here when Adea never answers the logout', async () => {
+    let stored: DesktopSession | null = {
+      credential: 'opaque-user-session-credential-0000001',
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      sessionId,
+    }
+    const manager = createDesktopSessionManager({
+      broker: {
+        exchange: async () => {
+          throw new Error('not used')
+        },
+        logout: () => new Promise(() => undefined),
+        refresh: async (session) => session,
+        revoke: async () => {},
+      },
+      vault: {
+        clear: async () => {
+          stored = null
+        },
+        load: async () => stored,
+        save: async () => {},
+      },
+      logoutTimeoutMs: 5,
+    })
+    await manager.signOut()
     expect(stored).toBeNull()
   })
 

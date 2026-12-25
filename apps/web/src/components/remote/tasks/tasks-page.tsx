@@ -71,6 +71,7 @@ export function TasksPage() {
   const [importantOpen, setImportantOpen] = createSignal(true)
   const [resolvedOpen, setResolvedOpen] = createSignal(false)
   let searchInput: HTMLInputElement | undefined
+  let searchButton: HTMLElement | undefined
   const scoped = createMemo(() =>
     (data()?.items ?? []).filter((item) => inRemoteTaskScope(item, filter().scope))
   )
@@ -90,6 +91,7 @@ export function TasksPage() {
   const closeSearch = () => {
     setSearching(false)
     setSearch('')
+    queueMicrotask(() => searchButton?.focus())
   }
   const toggleStatus = (status: TaskOverviewStatus) =>
     setFilter((current) => {
@@ -221,6 +223,7 @@ export function TasksPage() {
               {narrowed() ? 'Filtered tasks' : 'All tasks'}
             </h2>
             <ActionButton
+              ref={(element: HTMLElement) => (searchButton = element)}
               variant="ghost"
               size="icon-sm"
               touchTarget="comfortable"

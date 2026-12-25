@@ -6,6 +6,7 @@
 // machine's stable id (its folder host id), an answer for a machine that is no longer selected is
 // dropped, and a machine that cannot be reached is shown read-only with the reason instead of
 // accepting a write that would not land.
+import { keepFocus } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { projectQueryOptions, useQueries } from '@adea-ai/data'
 import { ExecutionModeIcon } from '@adea-ai/dev-view/execution-mode'
@@ -609,6 +610,7 @@ function MachineExecution(props: {
   const choose = async (mode: ExecutionMode) => {
     const current = snapshot()
     if (!current || saving()) return
+    const restoreFocus = keepFocus()
     setSaving(true)
     setError(undefined)
     try {
@@ -629,6 +631,7 @@ function MachineExecution(props: {
       setError(errorText(failure, 'The default could not be saved.'))
     } finally {
       setSaving(false)
+      restoreFocus()
     }
   }
   // The row's subtitle: what the chosen mode does, or why there is no choice to show.
@@ -824,6 +827,7 @@ function ProjectOverrides(props: {
   onSettled(() => void read())
   const choose = async (project: Project, choice: ProjectOverrideChoice) => {
     if (saving()) return
+    const restoreFocus = keepFocus()
     setSaving(project.id)
     setError(undefined)
     try {
@@ -841,6 +845,7 @@ function ProjectOverrides(props: {
       await read()
     } finally {
       if (!disposed) setSaving(undefined)
+      restoreFocus()
     }
   }
   const options = () => [

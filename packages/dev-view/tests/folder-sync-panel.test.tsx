@@ -194,7 +194,9 @@ test('lists each pair with its state, mode and issues, and changes them', async 
   const incoming = host.querySelector('[data-slot="folder-sync-incoming"]')!
   expect(incoming.textContent).toContain('From Laptop')
 
-  ;(row.querySelector('button[aria-label="Sync now"]') as HTMLButtonElement).click()
+  ;(
+    row.querySelector('button[aria-label^="Sync "][aria-label$=" now"]') as HTMLButtonElement
+  ).click()
   await settle()
   expect(calls.some((call) => call.operation === 'dev.sync.now')).toBe(true)
   expect(host.querySelector('[data-slot="folder-sync-state"]')!.textContent).toBe('Up to date')
@@ -226,9 +228,13 @@ test('adding a pair offers only machines this computer fully controls', async ()
   const { host, dispose } = mount(service)
   await settle()
   const add = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Add')!
+  add.focus()
   add.click()
   await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
   const form = host.querySelector('[data-slot="folder-sync-add"]')!
+  // Add is gone; the form's first field has its focus.
+  expect(document.activeElement).toBe(form.querySelector('select'))
   const machines = [...form.querySelectorAll('select')][1]!
   expect([...machines.querySelectorAll('option')].map((option) => option.textContent)).toEqual([
     'Desktop',

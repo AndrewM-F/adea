@@ -62,7 +62,7 @@ export function HostShellSetting(props: { runtime?: DevRuntimeService }) {
             type="button"
             variant="outline"
             size="sm"
-            aria-label="Default shell"
+            aria-label={`Default shell: ${savedLabel()}`}
           >
             {savedLabel()}
             <ChevronDown aria-hidden="true" />

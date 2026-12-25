@@ -226,6 +226,20 @@ describe('reconcileAccountStorage', () => {
     expect(storage.getItem('adea:launch-selection:v1')).toBeNull()
   })
 
+  test('a web page that opens signed out deletes what the last page saved as it closed', () => {
+    const storage = seeded()
+    reconcileAccountStorage(signedIn(ALICE), { storage })
+    signOutAccountStorage({ storage })
+    // The page saves the open workspace, drafts among it, once more as it unloads.
+    storage.setItem(workspaceRecord('principal', ALICE), '{"drafts":{"c":"private"}}')
+    storage.setItem(workspaceRecord('device-local', 'home'), '{}')
+    storage.setItem('adea:launch-selection:v1', '{"model":"signed-out"}')
+    reconcileAccountStorage(signedOut(true), { storage })
+    expect(storage.getItem(workspaceRecord('principal', ALICE))).toBeNull()
+    expect(storage.getItem(workspaceRecord('device-local', 'home'))).toBe('{}')
+    expect(storage.getItem('adea:launch-selection:v1')).toBe('{"model":"signed-out"}')
+  })
+
   test('a web page that opens signed out on an unowned device keeps its state for later', () => {
     const storage = seeded()
     reconcileAccountStorage(signedOut(true), { storage })

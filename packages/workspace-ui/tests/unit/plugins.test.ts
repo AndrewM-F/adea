@@ -682,8 +682,29 @@ describe('registry marketplace catalog', () => {
       expect(plugins.length).toBe(catalogFromIndex(index)!.plugins.length)
       expect(requested.every((url) => url.startsWith('https://gitlab.com/api/v4/'))).toBe(true)
 
-      // An outage is not a refusal: it still reports the catalog unavailable.
+      // A workspace this computer serves is never named to Adea, which has no record of it.
       storage.restore()
+      const local = installInMemoryStorage()
+      let hosted = 0
+      const signedOut = createRegistryPluginsProvider({
+        client: marketplaceClient(
+          { catalog: () => new Response('', { status: ++hosted && 502 }) },
+          { hasLocalAgent: () => true }
+        ),
+        getWorkspaceId: () => 'local-workspace',
+        getUserId: () => null,
+      })
+      try {
+        expect((await signedOut.list()).length).toBe(plugins.length)
+        // The saved catalog shows at once the next time, still without asking Adea.
+        expect((await signedOut.list()).length).toBe(plugins.length)
+        expect(signedOut.getState?.()).toBe('ready')
+        expect(hosted).toBe(0)
+      } finally {
+        local.restore()
+      }
+
+      // An outage is not a refusal: it still reports the catalog unavailable.
       const again = installInMemoryStorage()
       try {
         await expect(refusingProvider(503).list()).rejects.toThrow()

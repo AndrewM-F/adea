@@ -4,7 +4,12 @@
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import type { NearbyMachines, SshConfigHost } from '@adea-ai/types/dev-runtime'
+import type {
+  Machine,
+  MachineRoot,
+  NearbyMachines,
+  SshConfigHost,
+} from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
@@ -485,5 +490,42 @@ test('an SSH host behind a jump host says so', async () => {
   expect(document.body.querySelector('[aria-label="SSH hosts"] li')?.textContent).toBe(
     'gpu10.1.2.3:2200 via jump hostAdd'
   )
+  done()
+})
+
+/** Presses a control as the keyboard does: it has focus first, and focus may move once drawn. */
+const press = async (control: HTMLElement) => {
+  control.focus()
+  control.click()
+  await settle()
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+}
+
+test('Allow a folder and Edit take focus and give it back, and a folder’s buttons name it', async () => {
+  const { container, done } = renderPane({
+    variant: 'settings',
+    machines: [{ name: 'devbox', hostname: '10.0.0.4', state: 'connected' } as Machine],
+    roots: [{ id: 'r1', machine: 'devbox', label: 'adea', path: '/home/dev/adea' } as MachineRoot],
+    onDescribe: noop,
+  })
+  const named = (name: string) => container.querySelector<HTMLElement>(`[aria-label="${name}"]`)!
+  const cancel = (form: string) =>
+    [...container.querySelectorAll(`form[aria-label="${form}"] button`)].find(
+      (entry): entry is HTMLElement => entry.textContent?.trim() === 'Cancel'
+    )!
+  expect(named('Git status of adea')).not.toBeNull()
+  expect(named('Stop allowing adea')).not.toBeNull()
+
+  await press(named('Allow a folder on devbox'))
+  expect(document.activeElement).toBe(named('Folder on devbox'))
+  await press(cancel('Allow a folder on devbox'))
+  expect(document.activeElement).toBe(named('Allow a folder on devbox'))
+
+  const edit = () => container.querySelector<HTMLElement>('button[aria-label="Edit devbox"]')!
+  expect(edit().getAttribute('aria-expanded')).toBe('false')
+  await press(edit())
+  expect(edit().getAttribute('aria-expanded')).toBe('true')
+  await press(cancel('Edit devbox'))
+  expect(document.activeElement).toBe(edit())
   done()
 })

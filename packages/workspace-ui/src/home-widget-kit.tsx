@@ -420,6 +420,10 @@ export function Rows(props: {
                   {row.detail}
                 </span>
               </Show>
+              {/* The dot says it in color and the tooltip only on hover: the row's name says it too. */}
+              <Show when={row.status}>
+                <span class="sr-only">{row.status}</span>
+              </Show>
             </span>
           </ListRow>
         )}

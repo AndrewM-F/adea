@@ -304,6 +304,9 @@ const FIRST_SESSION_GUARD_MS = 10_000
 const CHECKOUT_READS = 6
 const CHECKOUT_RETRY_MS = 250
 
+const notGitReason = (project: Pick<NavProject, 'name'>) =>
+  `${project.name} is not a Git repository. Run git init in its folder, then start a session.`
+
 /**
  * What the host that owns the cloud workspace hands the Dev sidebar: the
  * active workspace, its project list and the cloud mutations. Every field is
@@ -2859,6 +2862,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
     const mark = import.meta.env.DEV ? startDevTiming('new session (worktree)') : undefined
     props.announce(`Starting a session in ${state.project.name}…`)
+    if (
+      !primaryCheckout(state.project.id, state.repoId) &&
+      (await folderIsGit(state.project.id, state.repoId)) === false
+    ) {
+      failStart(state.project.id, notGitReason(state.project))
+      return
+    }
     const problem = await createWorktreeSession(state, branchName, true, mark)
     if (!problem) return
     // The folder prompt belongs to the New worktree dialog, which New session does not open.
@@ -2871,6 +2881,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     )
   }
 
+  const folderIsGit = async (projectId: string, repoId?: string) => {
+    const scope = props.scope
+    return scope
+      ? (await loadActions()).projectFolderIsGit(props.runtime, scope, projectId, repoId)
+      : undefined
+  }
+  /** Why the project has no main checkout: a folder without Git never gets one. */
+  const missingCheckoutReason = async (project: NavProject, repoId?: string) =>
+    (await folderIsGit(project.id, repoId)) === false
+      ? notGitReason(project)
+      : `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
+
   /**
    * The project's main checkout, read again a few times while it is not listed: the runtime lists
    * a just-added folder's checkout once it has proven the repository, which can land a moment
@@ -2878,6 +2900,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
    */
   const awaitPrimaryCheckout = async (projectId: string, repoId?: string) => {
     let checkout = primaryCheckout(projectId, repoId)
+    // A plain folder has no checkout to wait for, unless it became a repository since it was added.
+    if (!checkout && (await folderIsGit(projectId, repoId)) === false) return undefined
     for (let attempt = 0; !checkout && attempt < CHECKOUT_READS; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CHECKOUT_RETRY_MS))
       await refresh()
@@ -2899,10 +2923,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     const checkout = await awaitPrimaryCheckout(project.id, repoId)
     if (!checkout) {
-      failStart(
-        project.id,
-        `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
-      )
+      failStart(project.id, await missingCheckoutReason(project, repoId))
       return
     }
     props.announce(`Starting a session in ${project.name}…`)
@@ -2934,10 +2955,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
     const checkout = await awaitPrimaryCheckout(project.id, repoId)
     if (!checkout) {
-      failStart(
-        project.id,
-        `${project.name}'s main checkout is not listed by the runtime yet. Try again in a moment.`
-      )
+      failStart(project.id, await missingCheckoutReason(project, repoId))
       return
     }
     props.announce(`Starting a sandbox for ${project.name}…`)
@@ -3403,6 +3421,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const mark = import.meta.env.DEV ? startDevTiming('project add') : undefined
     const pending = props.pendingStarts
     const first = !props.bindings.some((binding) => (binding.source ?? 'local_repo') !== 'none')
+    // What was on show before, which a failed add goes back to.
+    const before = { projectId: props.selectedProjectId, sessionId: props.selectedSessionId }
+    const takeAway = () => {
+      if (!add.existing && props.selectedProjectId === add.projectId)
+        props.onSelectSession(before.projectId ?? '', before.sessionId || null)
+      pending?.removeProject(add.projectId)
+    }
     if (!add.existing) pending?.addProject({ id: add.projectId, name: add.name })
     setPendingLeafId(undefined)
     setBrowsedProjectId(undefined)
@@ -3413,7 +3438,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       const outcome = await add.bound
       if (import.meta.env.DEV) mark?.('bound')
       if (!outcome.ok) {
-        pending?.removeProject(add.projectId)
+        takeAway()
         fail(outcome.message)
         // A workspace project made for a source that never bound goes with it.
         void add.created.then((created) => {
@@ -3428,14 +3453,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       void add.created.then((created) => {
         if (import.meta.env.DEV) mark?.(`workspace project ${created}`)
         if (created !== 'failed') return
-        pending?.removeProject(add.projectId)
+        takeAway()
         fail(`${add.name} could not be saved to the workspace. Add it again once it is reachable.`)
       })
       await readBindingsAndWorktrees()
       if (import.meta.env.DEV) mark?.('listed')
       const project = activeProjects().find((candidate) => candidate.id === add.projectId)
       if (project) startFirstSessionIfEmpty(project, true)
-      if (first) void offerGitButler()
+      // GitButler works on a repository, so a folder without Git is not asked.
+      if (first && (await folderIsGit(add.projectId)) !== false) void offerGitButler()
     })
   }
 

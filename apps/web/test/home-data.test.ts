@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { TaskSummary } from '@adea-ai/types'
 import type { HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
@@ -12,6 +13,7 @@ import {
   limitUsage,
   memoryProposalItems,
   openTaskRows,
+  readHomeDev,
   relayApprovalItems,
   spendCapUsage,
 } from '../src/lib/home-data'
@@ -419,5 +421,52 @@ describe('subscription usage per provider account (adea#403)', () => {
       ['limit:claude', 'Claude · 5-hour'],
       ['limit:claude:p1', 'Claude (Work) · 5-hour'],
     ])
+  })
+})
+
+/** A runtime still binding: no scope until `bind`, then one the shell knows. */
+const bindingRuntime = () => {
+  let bound = false
+  const asked: string[] = []
+  const first = Promise.withResolvers<void>()
+  const runtime = {
+    ready: first.promise,
+    state: () => (bound ? { status: 'ready' } : { status: 'unavailable', reason: 'unbound' }),
+    preferenceScope: () =>
+      bound ? { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' } : undefined,
+    execute: async (command: { operation: string }) => {
+      asked.push(command.operation)
+      return { ok: false, error: { code: 'unavailable', message: 'no data' } }
+    },
+  } as unknown as DevRuntimeService
+  return {
+    runtime,
+    asked,
+    bind: () => {
+      bound = true
+      first.resolve()
+    },
+  }
+}
+
+describe('a Home opened before the shell names whose data this is', () => {
+  test('its read waits for that answer instead of finding nothing', async () => {
+    const { runtime, asked, bind } = bindingRuntime()
+    // The Dev sources are loaded, so only the shell's answer is still missing.
+    await import('@adea-ai/dev-view/home-sources')
+    const read = readHomeDev(runtime)
+    setTimeout(bind)
+    await read
+    expect(asked).toContain('dev.session.list')
+  })
+
+  test('a read nobody waits for any more never starts', async () => {
+    const { runtime, asked, bind } = bindingRuntime()
+    let cancelled = false
+    const read = readHomeDev(runtime, { cancelled: () => cancelled })
+    cancelled = true
+    bind()
+    expect(await read).toBeUndefined()
+    expect(asked).toEqual([])
   })
 })

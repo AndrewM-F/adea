@@ -2,6 +2,7 @@ import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps, RoamRequest } from '@adea-ai/types/roam/inbox'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import { RoamTranscriptRequest } from './request-card'
 
 const PAGE = 100
@@ -57,6 +58,7 @@ export function RoamSessionRequests(props: {
   return (
     <Show when={shown().length > 0}>
       <section
+        ref={keepFocus}
         aria-label="Requests in this conversation"
         class="mx-auto flex max-h-1/2 w-full max-w-3xl shrink-0 flex-col gap-2 overflow-y-auto px-4 py-2"
       >

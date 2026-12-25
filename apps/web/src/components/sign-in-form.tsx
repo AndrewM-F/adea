@@ -14,11 +14,13 @@ import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { withOpenedFragment } from '../lib/desktop-auth-navigation'
+import { keepFocus } from '../lib/form-focus'
 
 type AuthMode = 'sign-in' | 'sign-up'
 type AuthView = 'form' | 'check-email'
 
 const LOAD_FAILURE_MESSAGE = 'Couldn’t load sign-in. Check your connection.'
+const LINK_EXPIRED_MESSAGE = 'That link no longer works. Sign in to continue.'
 const CHECK_EMAIL_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_PENDING_LABEL = 'Requesting a verification link'
 const RESEND_NOTICE_KEY = 'sign-in-resend'
@@ -36,6 +38,7 @@ const RESEND_DELIVERY_FAILED_MESSAGE =
 function messageForFailure(code: string | null, mode: AuthMode): string {
   switch (code) {
     case 'invalid_credentials':
+    case 'invalid_email_or_password':
       return mode === 'sign-up'
         ? 'That email has an account. Sign in instead.'
         : 'Email or password is wrong.'
@@ -44,8 +47,12 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
     case 'email_exists':
       return 'That email has an account. Sign in instead.'
     case 'weak_password':
+    case 'password_too_short':
       return 'Use at least 8 characters.'
+    case 'password_too_long':
+      return 'Use at most 128 characters.'
     case 'email_address_invalid':
+    case 'invalid_email':
       return 'Enter a valid email.'
     case 'over_request_rate_limit':
     case 'too_many_requests':
@@ -54,6 +61,7 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
     case 'session_not_found':
       return 'Sign-in expired. Try again.'
     case 'validation_failed':
+    case 'validation_error':
       // The provider's "already registered" code is normalized to this one, so
       // name the likely cause without asserting it.
       return mode === 'sign-up'
@@ -61,8 +69,8 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
         : 'Check the details and try again.'
     default:
       return mode === 'sign-up'
-        ? 'Couldn’t create the account.'
-        : 'Couldn’t sign you in. Check your details.'
+        ? 'Couldn’t create the account. Try again in a moment.'
+        : 'Couldn’t sign you in. Try again in a moment.'
   }
 }
 
@@ -74,12 +82,14 @@ function loadDefaultAuthClient(): Promise<AuthClientModule> {
 
 export function SignInForm(props: {
   returnTo: string
+  /** True when a dead verification link opened this page. Signing in sends a new one if needed. */
+  linkExpired?: boolean
   /** Loads the auth client. Defaults to the deferred chunk; tests inject their own. */
   loadAuthClient?: () => Promise<AuthClientModule>
 }) {
   const [mode, setMode] = createSignal<AuthMode>('sign-in')
   const [view, setView] = createSignal<AuthView>('form')
-  const [error, setError] = createSignal('')
+  const [error, setError] = createSignal(props.linkExpired ? LINK_EXPIRED_MESSAGE : '')
   const [pending, setPending] = createSignal(false)
   const [interactiveReady, setInteractiveReady] = createSignal(false)
   const [resendPending, setResendPending] = createSignal(false)
@@ -91,19 +101,30 @@ export function SignInForm(props: {
   let checkEmailTitle: HTMLHeadingElement | undefined
   let operationVersion = 0
   let isMounted = true
+  // The page it signed in to is loading: the form stays busy rather than looking as if it did nothing.
+  let isLeaving = false
 
   // Async auth completions must not change state or navigate after this view is
   // replaced. UI transitions also advance the version to invalidate work that
   // the user has explicitly left behind.
   onCleanup(() => {
     isMounted = false
+    window.removeEventListener('pageshow', returned)
     operationVersion += 1
   })
+
+  // Going back can bring this page back as it was left.
+  function returned(event: PageTransitionEvent) {
+    if (!event.persisted || !isLeaving) return
+    isLeaving = false
+    setPending(false)
+  }
 
   const isCurrentOperation = (version: number) => isMounted && version === operationVersion
 
   function invalidateOperations() {
     operationVersion += 1
+    isLeaving = false
     setPending(false)
     setResendPending(false)
   }
@@ -126,6 +147,7 @@ export function SignInForm(props: {
   // hydration finishes, and accepting a click in that gap silently loses it.
   onSettled(() => {
     setInteractiveReady(true)
+    window.addEventListener('pageshow', returned)
     loadAuthClient().catch(() => undefined)
   })
 
@@ -140,6 +162,7 @@ export function SignInForm(props: {
     const rawEmail = String(data.get('email') ?? '')
     const password = String(data.get('password') ?? '')
     setError('')
+    const restoreFocus = keepFocus()
     setPending(true)
     const operation = ++operationVersion
 
@@ -157,11 +180,12 @@ export function SignInForm(props: {
       setEmailValue(email)
       const authentication = auth.createAuthClientAdapter()
       if (currentMode === 'sign-up') {
-        await authentication.signUp({ email, name, password })
+        await authentication.signUp({ email, name, password, callbackURL: props.returnTo })
       } else {
         await authentication.signIn({ email, password, callbackURL: props.returnTo })
       }
       if (!isCurrentOperation(operation)) return
+      isLeaving = true
       window.location.assign(withOpenedFragment(props.returnTo))
     } catch (failure) {
       if (!isCurrentOperation(operation)) return
@@ -179,7 +203,10 @@ export function SignInForm(props: {
         setError(auth ? messageForFailure(code, currentMode) : LOAD_FAILURE_MESSAGE)
       }
     } finally {
-      if (isCurrentOperation(operation)) setPending(false)
+      if (isCurrentOperation(operation) && !isLeaving) {
+        setPending(false)
+        restoreFocus()
+      }
     }
   }
 
@@ -204,6 +231,7 @@ export function SignInForm(props: {
     if (pending() || resendPending() || view() !== 'check-email') return
     const email = emailValue()
     dismissNotice(RESEND_NOTICE_KEY)
+    const restoreFocus = keepFocus()
     setResendPending(true)
     const operation = ++operationVersion
     let auth: typeof AuthClient | undefined
@@ -222,11 +250,15 @@ export function SignInForm(props: {
       const code = auth?.authErrorCode(failure) ?? null
       if (code === 'over_request_rate_limit' || code === 'too_many_requests')
         notifyError(RESEND_RATE_LIMIT_MESSAGE, { key: RESEND_NOTICE_KEY })
-      else if (code === 'email_delivery_failed')
+      // No code means nobody answered. Every coded refusal stays generic: it could name an account.
+      else if (code === null || code === 'email_delivery_failed')
         notifyError(RESEND_DELIVERY_FAILED_MESSAGE, { key: RESEND_NOTICE_KEY })
       else notifyInfo(RESEND_GENERIC_MESSAGE, { key: RESEND_NOTICE_KEY })
     } finally {
-      if (isCurrentOperation(operation)) setResendPending(false)
+      if (isCurrentOperation(operation)) {
+        setResendPending(false)
+        restoreFocus()
+      }
     }
   }
 

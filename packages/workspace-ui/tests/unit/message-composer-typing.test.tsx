@@ -21,8 +21,8 @@ const { promisesSettled, until } = await import('./until')
 const agents = [{ id: 'agent-1', name: 'Research Agent' } as AgentSummary]
 
 const suggestion = () =>
-  [...document.querySelectorAll('button')].find((button) =>
-    button.textContent?.includes('Research Agent')
+  [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+    option.textContent?.includes('Research Agent')
   )
 
 function mount() {

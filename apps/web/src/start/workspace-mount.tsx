@@ -6,6 +6,7 @@ import { configurableCharacterId, readSceneStartPosition } from '@adea-ai/spatia
 import { installTooltipStyle } from '@adea-ai/workspace-ui/tooltip-style'
 import { onCleanup } from 'solid-js'
 import { WorkspaceEntry } from '../components/workspace-entry'
+import { isDesktopRuntime } from '../lib/desktop-bridge'
 import { THEME_STYLESHEETS } from '../lib/theme-stylesheets'
 import { parseWorkspaceSearch } from './search-codec.ts'
 import { workspaceSelection } from './workspace-selection.ts'
@@ -33,7 +34,7 @@ export default function WorkspaceMount() {
   }
   return (
     <ThemeProvider {...THEME_STYLESHEETS}>
-      <AgentHqQueryProvider>
+      <AgentHqQueryProvider worksOffline={isDesktopRuntime()}>
         <SoundProvider>
           <WorkspaceEntry
             virtual={initial.virtual}

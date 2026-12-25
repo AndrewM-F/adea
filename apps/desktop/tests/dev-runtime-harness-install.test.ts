@@ -22,20 +22,23 @@ const SCOPE = {
 const install = (id: string) => harnessCatalogEntry(id)!.install!
 
 describe('harness install commands', () => {
-  test('a POSIX script installer pipes the official URL to its shell', () => {
-    expect(harnessInstallCommand(install('pi'), 'darwin')).toEqual({
-      argv: ['/bin/sh', '-c', "curl -fsSL 'https://pi.dev/install.sh' | sh"],
-      env: {},
-    })
-    expect(harnessInstallCommand(install('claude-code'), 'linux')!.argv[2]).toBe(
-      "curl -fsSL 'https://claude.ai/install.sh' | bash"
-    )
+  test('a POSIX script installer hands the official URL to its shell', () => {
+    const pi = harnessInstallCommand(install('pi'), 'darwin')!
+    expect(pi.argv.slice(0, 2)).toEqual(['/bin/sh', '-c'])
+    expect(pi.argv[2]).toContain("curl -fsSL 'https://pi.dev/install.sh'")
+    expect(pi.argv[2]).toEndWith('| sh')
+    expect(pi.env).toEqual({})
+    const claude = harnessInstallCommand(install('claude-code'), 'linux')!.argv[2]
+    expect(claude).toContain("curl -fsSL 'https://claude.ai/install.sh'")
+    expect(claude).toEndWith('| bash')
   })
 
   test('documented unattended flags and environment go with the script', () => {
-    expect(harnessInstallCommand(install('hermes'), 'linux')!.argv[2]).toBe(
-      "curl -fsSL 'https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh' | bash -s -- '--skip-setup'"
+    const hermes = harnessInstallCommand(install('hermes'), 'linux')!.argv[2]
+    expect(hermes).toContain(
+      "curl -fsSL 'https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh'"
     )
+    expect(hermes).toEndWith("| bash -s -- '--skip-setup'")
     expect(harnessInstallCommand(install('goose'), 'darwin')!.env).toEqual({ CONFIGURE: 'false' })
   })
 
@@ -108,6 +111,45 @@ describe.skipIf(process.platform === 'win32')('installer run', () => {
         code: 'capability_unavailable',
         message: 'Gemini CLI installs with npm, and npm was not found. Install Node.js first.',
       })
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  test('npm without write access to its global folder says so, not Try again', async () => {
+    const run = script('exit 243')
+    try {
+      await expect(
+        runInstallerCommand(run, { ...options, name: 'Gemini CLI', npm: true })
+      ).rejects.toMatchObject({
+        code: 'capability_unavailable',
+        message: 'Gemini CLI installs with npm, and npm can’t write to its global folder.',
+      })
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  test('a download that fails is a failed install, never a finished one', async () => {
+    // Nothing listens on port 1: what an offline computer gives curl.
+    const command = harnessInstallCommand(
+      { kind: 'script', url: 'http://127.0.0.1:1/install.sh', shell: 'sh' },
+      process.platform
+    )!
+    await expect(runInstallerCommand(command, options)).rejects.toMatchObject({
+      code: 'remote_unavailable',
+      retryable: true,
+    })
+  })
+
+  test('the downloaded script runs in its shell with its flags', async () => {
+    const run = script(`[ "$1" = --quiet ] || exit 5\nprintf 'a\\nb' | grep -q b`)
+    try {
+      const command = harnessInstallCommand(
+        { kind: 'script', url: `file://${run.argv[1]}`, shell: 'sh', args: ['--quiet'] },
+        process.platform
+      )!
+      await runInstallerCommand(command, options)
     } finally {
       run.cleanup()
     }

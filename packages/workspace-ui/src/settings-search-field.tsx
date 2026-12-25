@@ -6,8 +6,9 @@
 import { ListRow } from '@adea-ai/ui/components/composites/list-row'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Portal } from '@solidjs/web'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js'
 
+import { focusAfterChange, focusSettingsSection } from './settings-focus'
 import { highlightSetting } from './settings-highlight'
 import {
   searchSettingsStrict,
@@ -59,6 +60,8 @@ export function SettingsSearchField(props: {
 }) {
   const [query, setQuery] = createSignal('')
   const [active, setActive] = createSignal(0)
+  const listId = createUniqueId()
+  const optionId = (index: number) => `${listId}-${index}`
   const results = createMemo(() => searchSettingsStrict(query(), RESULT_LIMIT))
   const update = (value: string) => {
     setQuery(value)
@@ -69,7 +72,13 @@ export function SettingsSearchField(props: {
     if (!entry) return
     update('')
     props.onPick(entry)
-    if (entry.flash) highlightSetting(entry.label)
+    // The results go with the query, so focus goes to what was picked: its section's entry in the
+    // list (shown again) and, for a row, on to the row's control once the section is on the page.
+    focusAfterChange(() => {
+      focusSettingsSection(entry.section)
+      if (entry.flash) highlightSetting(entry.label, { focus: true })
+      return undefined
+    })
   }
   return (
     <div class="flex h-full min-h-0 flex-col gap-1 bg-background px-2 pt-2 pb-1" role="search">
@@ -81,6 +90,9 @@ export function SettingsSearchField(props: {
         autocomplete="off"
         spellcheck={false}
         value={query()}
+        aria-controls={results().length > 0 ? listId : undefined}
+        // Focus stays in the field; this names the result Enter would pick as the arrows move.
+        aria-activedescendant={results().length > 0 ? optionId(active()) : undefined}
         onInput={(event) => update(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && query() !== '') {
@@ -110,12 +122,13 @@ export function SettingsSearchField(props: {
               </p>
             }
           >
-            <ul aria-label="Matching settings">
+            <ul id={listId} aria-label="Matching settings">
               <For each={results()}>
                 {(entry, index) => (
                   <li>
                     <ListRow
                       as="button"
+                      id={optionId(index())}
                       dense
                       class="w-full text-start"
                       selected={index() === active()}

@@ -27,6 +27,8 @@ export type TerminalAppearance = Readonly<{
   cursorBlink: boolean
   /** Spacing around command blocks in Adea view. */
   blockDensity: BlockDensity
+  /** xterm's accessibility tree: output as text a screen reader can read, announced as it comes. */
+  screenReader: boolean
 }>
 
 export const DEFAULT_APPEARANCE: TerminalAppearance = {
@@ -34,6 +36,7 @@ export const DEFAULT_APPEARANCE: TerminalAppearance = {
   cursorStyle: 'bar',
   cursorBlink: true,
   blockDensity: 'comfortable',
+  screenReader: false,
 }
 
 /**
@@ -190,6 +193,7 @@ function parseAppearance(value: unknown): TerminalAppearance {
     blockDensity: DENSITIES.includes(record.blockDensity as BlockDensity)
       ? (record.blockDensity as BlockDensity)
       : DEFAULT_APPEARANCE.blockDensity,
+    screenReader: record.screenReader === true,
   }
 }
 

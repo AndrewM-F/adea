@@ -2,19 +2,36 @@
 // shows Claude Code, Codex and Pi up front with the rest behind Discover more. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster. The mock keeps every
+// real export, and the real module goes back once this file is done.
+const TOAST_MODULE = '@adea-ai/ui/components/ui/toast'
+const realToastModule = { ...(await import('@adea-ai/ui/components/ui/toast')) }
+const toasts: string[] = []
+mock.module(TOAST_MODULE, () => ({
+  ...realToastModule,
+  toast: {
+    ...realToastModule.toast,
+    error: (title: string) => toasts.push(title),
+    dismiss: () => undefined,
+  },
+}))
 
 const { delegateEvents, render } = await import('@solidjs/web')
 delegateEvents(['click'])
 const { createRoot, flush: flushSync } = await import('solid-js')
 const { createHarnessInstallController, installFailureText } =
   await import('../src/harness-install')
-const { HarnessInstallPicker } = await import('../src/harness-install-picker')
+const { HarnessInstallDialog, HarnessInstallPicker } = await import('../src/harness-install-picker')
 
-afterAll(() => GlobalRegistrator.unregister())
+afterAll(() => {
+  mock.module(TOAST_MODULE, () => realToastModule)
+  return GlobalRegistrator.unregister()
+})
 
 const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
 const status = (harnessId: string, state: string, extra = {}) =>
@@ -86,6 +103,12 @@ describe('harness install controller', () => {
     dispose()
   })
 
+  test('an installer that could not be downloaded asks about the connection', () => {
+    expect(
+      installFailureText('Pi', status('pi', 'failed', { lastErrorCode: 'remote_unavailable' }))
+    ).toBe('Pi could not be downloaded. Check your connection and try again.')
+  })
+
   test('the npm prerequisite is passed on as the host words it', () => {
     expect(
       installFailureText(
@@ -143,6 +166,44 @@ describe('harness install picker', () => {
     const installing = host.querySelector('[aria-label="Install Pi"]')!
     expect(installing.querySelector('[data-slot="spinner"]')).not.toBeNull()
     expect(installing.textContent).not.toContain('…')
+    dispose()
+    host.remove()
+  })
+
+  test('an install keeps the keyboard and is announced; a failed one is named as it reads', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const results = [status('pi', 'failed'), status('pi', 'ready')]
+    const settle: Array<() => void> = []
+    const dispose = render(() => {
+      const controller = createHarnessInstallController({
+        install: () =>
+          new Promise((resolve) => settle.push(() => resolve(results.shift() as never))),
+        status: async (id) => status(id, 'installing'),
+      })
+      return (
+        <HarnessInstallPicker controller={controller} installed={new Set()} platform="darwin" />
+      )
+    }, host)
+    const said = () => host.querySelector('[role="status"]')?.textContent
+    const pi = host.querySelector<HTMLButtonElement>('[aria-label="Install Pi"]')!
+    pi.focus()
+    pi.click()
+    await flush()
+    expect(said()).toBe('Installing Pi')
+    // A disabled button would have dropped the focus.
+    expect(pi.disabled).toBe(false)
+    expect(pi.getAttribute('aria-disabled')).toBe('true')
+    settle.shift()!()
+    await flush()
+    expect(pi.textContent).toBe('Try again')
+    expect(pi.getAttribute('aria-label')).toBe('Try again: install Pi')
+    pi.click()
+    await flush()
+    settle.shift()!()
+    await flush()
+    expect(said()).toBe('Pi installed')
+    expect(document.activeElement?.textContent).toBe('Installed')
     dispose()
     host.remove()
   })
@@ -216,6 +277,41 @@ describe('harness install picker', () => {
     get.click()
     flushSync()
     expect(opened).toEqual(['https://opencode.ai'])
+    dispose()
+    host.remove()
+  })
+})
+
+describe('harness install dialog', () => {
+  // The terminal's launch menu installs with the dialog closed, and a person can press Not now
+  // while an install runs: its failure is still said.
+  test('a failed install is a toast while the dialog is closed', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    let controller!: ReturnType<typeof createHarnessInstallController>
+    const dispose = render(() => {
+      controller = createHarnessInstallController({
+        install: async (id) => status(id, 'failed', { lastErrorCode: 'unavailable' }),
+        status: async (id) => status(id, 'absent'),
+      })
+      return (
+        <HarnessInstallDialog
+          open={false}
+          onOpenChange={() => undefined}
+          controller={controller}
+          installed={new Set()}
+          platform="darwin"
+        />
+      )
+    }, host)
+    toasts.length = 0
+    await controller.install('claude-code')
+    flushSync()
+    expect(toasts).toEqual(['Claude Code could not be installed. Try again.'])
+    // The next failure is told on its own, without the first one's text again.
+    await controller.install('codex')
+    flushSync()
+    expect(toasts.slice(1)).toEqual(['Codex could not be installed. Try again.'])
     dispose()
     host.remove()
   })

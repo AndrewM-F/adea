@@ -75,6 +75,8 @@ export function TrendChart(props: {
   samples: readonly TrendPoint[]
   tone?: 'neutral' | 'warning' | 'cpu'
   label: string
+  /** Reads a sample out, so the chart's name can say what the line shows. */
+  format: (value: number) => string
   /** Value of the threshold line, in the samples' unit. */
   threshold?: number
   /** Names the threshold under the chart, e.g. `Limit 2 GB`. */
@@ -90,6 +92,18 @@ export function TrendChart(props: {
       ...(props.threshold !== undefined ? { threshold: props.threshold } : {}),
       ...(props.now !== undefined ? { now: props.now } : {}),
     })
+  // The line and its labels are drawn for the eye: the name carries what they show.
+  const name = () => {
+    const values = props.samples.map((sample) => sample.value)
+    const [first, last] = [values[0], values.at(-1)]
+    if (first === undefined || last === undefined) return props.label
+    const read = props.format
+    return [
+      `${props.label}: ${read(first)} ${geometry().startLabel}, ${read(last)} ${geometry().endLabel}`,
+      `lowest ${read(Math.min(...values))}, highest ${read(Math.max(...values))}`,
+      ...(props.thresholdLabel ? [props.thresholdLabel] : []),
+    ].join('. ')
+  }
   return (
     <div class="dev-resources__trend">
       <Show
@@ -113,7 +127,7 @@ export function TrendChart(props: {
           viewBox={`0 0 ${width} ${height}`}
           preserveAspectRatio="none"
           role="img"
-          aria-label={props.label}
+          aria-label={name()}
         >
           <Show when={geometry().thresholdY}>
             {(y) => (

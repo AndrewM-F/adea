@@ -17,7 +17,19 @@ async function takePromptLink(win: Location): Promise<PromptLinkResult | undefin
   return decodePromptLinkHash(hash) ?? undefined
 }
 
-/** Calls `onLink` for the link the window opened with and for each one that arrives later. */
+/** The link under review, until the person closes it. */
+let underReview: PromptLinkResult | undefined
+
+/** The person closed the review: a workspace opened after this does not show the link again. */
+export function closePromptLinkReview(): void {
+  underReview = undefined
+}
+
+/**
+ * Calls `onLink` for the link the window opened with and for each one that arrives later. A link
+ * whose review is still open is given again to the workspace that replaces the one showing it: a
+ * desktop with a saved sign-in opens its local workspace first and moves a moment later.
+ */
 export function watchPromptLinks(
   win: Location,
   onLink: (result: PromptLinkResult) => void
@@ -25,7 +37,8 @@ export function watchPromptLinks(
   let alive = true
   const read = () =>
     void takePromptLink(win).then((result) => {
-      if (alive && result) onLink(result)
+      if (result) underReview = result
+      if (alive && underReview) onLink(underReview)
     })
   read()
   win.addEventListener('hashchange', read)

@@ -32,7 +32,12 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Item, ItemDescription, ItemGroup, ItemTitle } from '@adea-ai/ui/components/ui/item'
+import {
+  ItemDescription,
+  ItemGroup,
+  ItemGroupEntry,
+  ItemTitle,
+} from '@adea-ai/ui/components/ui/item'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
@@ -58,8 +63,9 @@ import {
   Type,
   Undo2,
 } from '@lucide/solid'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, flush, For, onSettled, Show } from 'solid-js'
 
+import { keepFocus } from './keep-place'
 import {
   boardItems,
   BoardHistory,
@@ -571,6 +577,41 @@ export function BoardView(props: BoardViewProps) {
     lookSoon()
   }
 
+  /** Shows an item on the board, selected and with the keyboard on it. */
+  const pick = (item: BoardItem) => {
+    const box = viewport()
+    const inside =
+      item.x >= box.x &&
+      item.y >= box.y &&
+      item.x + item.w <= box.x + box.w &&
+      item.y + item.h <= box.y + box.h
+    if (!inside) {
+      const { zoom } = view()
+      setView({ x: item.x + item.w / 2 - box.w / 2, y: item.y + item.h / 2 - box.h / 2, zoom })
+      lookSoon()
+    }
+    setTool('select')
+    setSelected(item.id)
+    setAsList(false)
+    flush()
+    surface?.focus()
+  }
+  /** What a press with this tool draws, from the keyboard: it goes in the middle of the view. */
+  const drawAtCenter = (kind: BoardTool) => {
+    const box = viewport()
+    const { zoom } = view()
+    const middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 }
+    if (kind === 'text') return void setWriting({ at: middle, text: '' })
+    if (kind !== 'rect' && kind !== 'ellipse' && kind !== 'line') return
+    const [w, h] = [80 / zoom, 50 / zoom]
+    const from = { x: middle.x - w, y: middle.y - h }
+    const item = shapeItem(kind, from, { x: middle.x + w, y: middle.y + h }, style(), newId())
+    if (!item) return
+    setTool('select')
+    setSelected(item.id)
+    void add([item])
+  }
+
   const rewrite = (item: BoardItem) => {
     if (item.body.kind === 'text' && canDraw())
       setWriting({ at: { x: item.x, y: item.y }, item: item.id, text: item.body.text })
@@ -594,7 +635,7 @@ export function BoardView(props: BoardViewProps) {
     void change([{ item: item.id, text, h }]).then((taken) => taken || keep())
   }
 
-  /** The board has the keyboard after a press on it, until the person presses or tabs elsewhere. */
+  /** The board has the keyboard after a press on it or a tab to it, until the person goes elsewhere. */
   let engaged = false
   const engage = (event: PointerEvent) => {
     engaged = event.target instanceof Node && !!surface?.contains(event.target)
@@ -609,13 +650,32 @@ export function BoardView(props: BoardViewProps) {
       return void replay(event.shiftKey ? 'redo' : 'undo')
     }
     if (event.key === 'Escape') return void setSelected(undefined)
-    const item = selection()
-    if (!item || !canDraw()) return
+    if (event.key === 'Enter' && canDraw() && tool() !== 'select') {
+      event.preventDefault()
+      return drawAtCenter(tool())
+    }
+    const item = canDraw() ? selection() : undefined
+    if (!item) {
+      const far = (event.shiftKey ? 200 : 40) / view().zoom
+      const to = {
+        ArrowLeft: [-far, 0],
+        ArrowRight: [far, 0],
+        ArrowUp: [0, -far],
+        ArrowDown: [0, far],
+      }[event.key]
+      if (!to || command || event.altKey) return
+      event.preventDefault()
+      setView(({ x, y, zoom }) => ({ x: x + to[0]!, y: y + to[1]!, zoom }))
+      return lookSoon()
+    }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault()
       return void erase([item.id])
     }
-    if (event.key === 'Enter') return rewrite(item)
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      return rewrite(item)
+    }
     const step = event.shiftKey ? 50 : 10
     const by = {
       ArrowLeft: { x: item.x - step },
@@ -635,7 +695,7 @@ export function BoardView(props: BoardViewProps) {
   }
 
   const list = () => (
-    <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+    <div ref={keepFocus} class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
       <Show when={canDraw()}>
         <form
           class="flex items-center gap-2"
@@ -664,12 +724,24 @@ export function BoardView(props: BoardViewProps) {
         </form>
       </Show>
       <ItemGroup aria-label="Board items">
-        <For each={items()} fallback={<Item>Nothing is on this board yet.</Item>}>
+        <For
+          each={items()}
+          fallback={<ItemGroupEntry>Nothing is on this board yet.</ItemGroupEntry>}
+        >
           {(item) => (
-            <Item
+            <ItemGroupEntry
               variant="outline"
               trailing={
                 <Show when={canDraw()}>
+                  <ActionButton
+                    variant="ghost"
+                    size="icon-xs"
+                    tooltip="Select on the board"
+                    aria-label={`Select ${describeItem(item)} on the board`}
+                    onClick={() => pick(item)}
+                  >
+                    <MousePointer2 aria-hidden="true" />
+                  </ActionButton>
                   <ActionButton
                     variant="ghost"
                     size="icon-xs"
@@ -684,7 +756,7 @@ export function BoardView(props: BoardViewProps) {
             >
               <ItemTitle>{describeItem(item)}</ItemTitle>
               <ItemDescription>{authorOf(item)}</ItemDescription>
-            </Item>
+            </ItemGroupEntry>
           )}
         </For>
       </ItemGroup>
@@ -864,19 +936,29 @@ export function BoardView(props: BoardViewProps) {
           <svg
             ref={(element) => {
               surface = element
+              // No shared component is a drawing surface, so it takes the keyboard itself.
+              element.setAttribute('tabindex', '0')
+              element.addEventListener('focus', () => (engaged = true))
+              // With something selected Escape only lets go of it, and does not close the view.
+              element.addEventListener('keydown', (event) => {
+                if (event.key !== 'Escape' || event.target !== element || !selected()) return
+                event.stopPropagation()
+                setSelected(undefined)
+              })
               element.addEventListener('wheel', wheel, { passive: false })
               element.addEventListener('pointerdown', down)
               element.addEventListener('pointermove', move)
               element.addEventListener('pointerup', up)
               element.addEventListener('pointercancel', up)
             }}
-            class={cn('size-full touch-none select-none', {
+            class={cn('size-full touch-none select-none focus-visible:-outline-offset-2', {
               'cursor-crosshair': canDraw() && tool() !== 'select',
             })}
             viewBox={`${viewport().x} ${viewport().y} ${viewport().w} ${viewport().h}`}
             preserveAspectRatio="xMinYMin meet"
             role="group"
-            aria-label={`${props.name}, ${items().length} items. Use the list for their text.`}
+            aria-label={`${props.name}, ${items().length} items${selection() ? `, ${describeItem(selection()!)} selected` : ''}. Use the list for their text.`}
+            aria-description="Arrow keys move the selected item, or the view when none is."
           >
             <For each={items()}>{(item) => <BoardShape item={shown(item)} />}</For>
             <For each={drafts()}>{(item) => <BoardShape item={item} />}</For>
@@ -965,8 +1047,10 @@ export function BoardView(props: BoardViewProps) {
                     onBlur={write}
                     onKeyDown={(event) => {
                       event.stopPropagation()
+                      const done = event.key === 'Enter' && (event.metaKey || event.ctrlKey)
                       if (event.key === 'Escape') setWriting(undefined)
-                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) write()
+                      if (done) write()
+                      if (event.key === 'Escape' || done) surface?.focus()
                     }}
                   />
                 </foreignObject>

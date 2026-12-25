@@ -58,7 +58,7 @@ function AppLibraryTile(props: {
   onDragEnd(): void
   onMove(direction: 'left' | 'right', control: HTMLButtonElement): void
   onOpen(id: WorkspaceAppId): void
-  onSetEnabled(id: WorkspaceAppId, enabled: boolean): void
+  onSetEnabled(id: WorkspaceAppId, enabled: boolean, control: HTMLButtonElement): void
   /** The installed package behind the tile, for an app from an app source. */
   installed?: Readonly<{
     app: AppPackage
@@ -97,7 +97,7 @@ function AppLibraryTile(props: {
               ? `Remove ${props.app.name} from your sidebar`
               : `Add ${props.app.name} to your sidebar`
           }
-          onClick={() => props.onSetEnabled(props.app.id, !props.enabled)}
+          onClick={(event) => props.onSetEnabled(props.app.id, !props.enabled, event.currentTarget)}
         >
           <Show when={props.enabled} fallback={<Plus aria-hidden="true" />}>
             <Check aria-hidden="true" />
@@ -209,6 +209,8 @@ export type AppLibraryPageProps = {
 
 export function AppLibraryPage(props: AppLibraryPageProps) {
   let searchInput: HTMLInputElement | undefined
+  let grid: HTMLDivElement | undefined
+  let enabledOnlyButton: HTMLButtonElement | undefined
   createEffect(
     () =>
       props.focusSearchRequest > props.focusSearchRequestHandled
@@ -279,6 +281,22 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
       })
     }
   }
+  /** Under "Show enabled only" a disabled app's tile leaves: say so, and hand its focus on. */
+  const setEnabled = (id: WorkspaceAppId, enabled: boolean, control: HTMLButtonElement) => {
+    const hadFocus = document.activeElement === control
+    const index = tiles().findIndex((app) => app.id === id)
+    const name = tiles()[index]?.name
+    props.onSetEnabled(id, enabled)
+    if (enabled || !enabledOnly()) return
+    setAnnouncement(`${name} removed from your sidebar.`)
+    if (!hadFocus) return
+    queueMicrotask(() => {
+      if (control.isConnected) return
+      const left = grid?.isConnected ? [...grid.children] : []
+      const next = left[Math.min(index, left.length - 1)]?.querySelector<HTMLElement>('button')
+      ;(next ?? enabledOnlyButton)?.focus()
+    })
+  }
   const dragOver = (event: DragEvent, id: WorkspaceAppId) => {
     const dragged = draggingId()
     if (!dragged || dragged === id) return
@@ -342,6 +360,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
             )}
           </Show>
           <ActionButton
+            ref={(element: HTMLButtonElement) => (enabledOnlyButton = element)}
             variant={enabledOnly() ? 'secondary' : 'outline'}
             size="sm"
             aria-pressed={enabledOnly() ? 'true' : 'false'}
@@ -354,7 +373,10 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
             variant="outline"
             size="sm"
             tooltip="Restore the default apps and sidebar order"
-            onClick={props.onReset}
+            onClick={() => {
+              props.onReset()
+              setAnnouncement('Default apps and order restored.')
+            }}
           >
             Reset Navigation
           </ActionButton>
@@ -369,7 +391,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
             </p>
           }
         >
-          <div class="workspace-app-library__grid">
+          <div ref={(element) => (grid = element)} class="workspace-app-library__grid">
             <For each={tiles()}>
               {(app, index) => (
                 <AppLibraryTile
@@ -386,7 +408,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
                   onDragEnd={clearDrag}
                   onMove={(direction, control) => move(app.id, direction, control)}
                   onOpen={props.onOpen}
-                  onSetEnabled={props.onSetEnabled}
+                  onSetEnabled={setEnabled}
                   installed={(() => {
                     const installed = installedPackage(app)
                     const controls = packageControls()

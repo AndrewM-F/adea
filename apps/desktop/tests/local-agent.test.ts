@@ -11,6 +11,7 @@ import {
   type ContentSeal,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 
+import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createCommandSurface } from '../shell/src/commands'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
@@ -1030,6 +1031,23 @@ describe('the desktop bridge commands', () => {
       ok: true,
       value: false,
     })
+  })
+
+  test('say why the machine refused a model call, by its code', async () => {
+    // The bridge carries only an error's message, so a refused provider key has to be named in it.
+    const refused = async () => {
+      throw new ModelMetadataUnavailable('PROVIDER_POLICY_DENIED')
+    }
+    const invoke = createCommandSurface(tempDir(), {
+      localAgent: { ...agent(), invoke: refused } as never,
+    })
+    expect(
+      await invoke('local_agent_invoke', {
+        area: 'models',
+        method: 'createModelConnection',
+        args: ['wrk_personal'],
+      })
+    ).toEqual({ ok: false, error: 'PROVIDER_POLICY_DENIED' })
   })
 })
 

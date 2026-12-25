@@ -11,9 +11,10 @@
 // (https://github.com/stablyai/orca, src/shared/remote-runtime/ssh/ssh-types.ts
 // at d219a087441e7bf0f339d558561082fb8d5cfa54), MIT License, Copyright (c) 2026
 // Lovecast Inc.; see NOTICE.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { readStateFile } from '../state-file'
 import {
   MACHINE_DIRECTIONS,
   MACHINE_KINDS,
@@ -101,7 +102,7 @@ export function createMachineMeta(input: { storePath: string; now?: () => number
   let removed: MachineTombstone[] = []
   if (existsSync(input.storePath)) {
     try {
-      const parsed = JSON.parse(readFileSync(input.storePath, 'utf8')) as {
+      const parsed = readStateFile(input.storePath, {}) as {
         schemaVersion?: number
         machines?: Record<string, unknown>
         removed?: unknown[]

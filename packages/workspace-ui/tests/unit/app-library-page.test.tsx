@@ -201,3 +201,59 @@ test('a search that finds only apps to install does not also say that nothing ma
   await mount('nothing at all')
   expect(document.querySelector('.workspace-app-library__empty')).not.toBeNull()
 })
+
+const settle = async () => {
+  for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+test('disabling an app under Show enabled only says so and moves focus to the next app', async () => {
+  const { createSignal, flush } = await import('solid-js')
+  const [preferences, setPreferences] = createSignal(defaultRailPreferences)
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AppLibraryPage
+        focusSearchRequest={0}
+        focusSearchRequestHandled={0}
+        onFocusSearchRequestHandled={() => {}}
+        preferences={preferences()}
+        onReorder={() => ''}
+        onSetEnabled={(id) =>
+          setPreferences((current) => ({ ...current, hidden: [...current.hidden, id] }))
+        }
+        onOpen={() => {}}
+        onReset={() => setPreferences(defaultRailPreferences)}
+      />
+    ),
+    root
+  )
+  flush()
+  const named = (name: string) =>
+    [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+      (candidate) =>
+        candidate.getAttribute('aria-label') === name || candidate.textContent?.trim() === name
+    )
+  const said = () => root.querySelector('.workspace-app-library > [role="status"]')!.textContent
+  root
+    .querySelector<HTMLButtonElement>('button[aria-pressed="false"]:not([data-app-id] *)')!
+    .click()
+  await settle()
+  const tiles = () => [...root.querySelectorAll<HTMLElement>('[data-app-id]')]
+  const second = tiles()[1]!.dataset.appId
+  const remove = [...tiles()[0]!.querySelectorAll<HTMLButtonElement>('button')].find((control) =>
+    control.getAttribute('aria-label')?.startsWith('Disable ')
+  )!
+  const name = remove.getAttribute('aria-label')!.replace('Disable ', '')
+  remove.focus()
+  remove.click()
+  await settle()
+  expect(remove.isConnected).toBe(false)
+  expect(said()).toBe(`${name} removed from your sidebar.`)
+  expect(
+    (document.activeElement as HTMLElement).closest<HTMLElement>('[data-app-id]')?.dataset.appId
+  ).toBe(second)
+  named('Reset Navigation')!.click()
+  await settle()
+  expect(said()).toBe('Default apps and order restored.')
+})

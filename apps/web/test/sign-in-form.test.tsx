@@ -191,6 +191,8 @@ describe('sign-in form submit', () => {
         name: 'Ada Person',
         email: 'Person@Example.test',
         password: 'correct-horse-1',
+        // The verification link it sends comes back to where the person was going.
+        callbackURL: '/',
       },
     ])
   })
@@ -220,6 +222,16 @@ describe('sign-in form submit', () => {
     ])
   })
 
+  test('arriving from a dead verification link says so', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <SignInForm returnTo="/" linkExpired loadAuthClient={loadFake} />, container)
+    )
+    await settle()
+    expect(toastText()).toBe('That link no longer works. Sign in to continue.')
+  })
+
   test('a pairing code scanned while signed out comes back after signing in', async () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
@@ -239,6 +251,26 @@ describe('sign-in form submit', () => {
       expect(attempts).toMatchObject([{ callbackURL: '/machines/pair' }])
     } finally {
       window.location.hash = ''
+      assign.mockRestore()
+    }
+  })
+
+  test('stays busy after signing in until the next page is there', async () => {
+    const container = mount()
+    const assign = spyOn(window.location, 'assign').mockImplementation(() => {})
+    try {
+      typeInto(field(container, 'email'), 'person@example.test')
+      typeInto(field(container, 'password'), 'correct-horse-1')
+      submitButton(container).click()
+      await settle()
+      expect(assign).toHaveBeenCalledTimes(1)
+      expect(submitButton(container).disabled).toBe(true)
+
+      // Going back can bring this very page back from the browser's memory.
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+      await settle()
+      expect(submitButton(container).disabled).toBe(false)
+    } finally {
       assign.mockRestore()
     }
   })
@@ -269,6 +301,65 @@ describe('sign-in form submit', () => {
 
     expect(toastText()).toContain('Email or password is wrong')
     expect(submitButton(container).disabled).toBe(false)
+  })
+
+  test('a refused sign-in gives focus back to the control that lost it', async () => {
+    const container = mount()
+    await settle()
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'wrong-password-1234')
+    providerError = { code: 'invalid_credentials' }
+
+    submitButton(container).focus()
+    submitButton(container).click()
+    // The browser drops focus from a control as it is disabled; happy-dom leaves it.
+    submitButton(container).blur()
+    expect(document.activeElement).toBe(document.body)
+    await settle()
+
+    expect(document.activeElement).toBe(submitButton(container))
+  })
+  test('a failure says what to do about it', async () => {
+    // The codes are the ones Better Auth answers with; no code is a dropped connection or an outage.
+    for (const [mode, code, message] of [
+      ['Sign in', 'INVALID_EMAIL_OR_PASSWORD', 'Email or password is wrong.'],
+      ['Sign in', 'INVALID_EMAIL', 'Enter a valid email.'],
+      ['Sign in', undefined, 'Couldn’t sign you in. Try again in a moment.'],
+      ['Create account', 'PASSWORD_TOO_SHORT', 'Use at least 8 characters.'],
+      ['Create account', 'PASSWORD_TOO_LONG', 'Use at most 128 characters.'],
+      ['Create account', 'VALIDATION_ERROR', 'Check the details, or sign in instead.'],
+      ['Create account', undefined, 'Couldn’t create the account. Try again in a moment.'],
+    ] as const) {
+      const container = mount()
+      modeButton(container, mode).click()
+      await settle()
+      if (mode === 'Create account') typeInto(field(container, 'name'), 'Ada Person')
+      typeInto(field(container, 'email'), 'person@example.test')
+      typeInto(field(container, 'password'), 'some-password-1')
+      providerError = code ? { code } : new TypeError('Failed to fetch')
+      submitButton(container).click()
+      await settle()
+      expect(toastText()).toBe(message)
+      disposers.pop()?.()
+      container.remove()
+    }
+  })
+
+  test('a failure gives the keyboard back to the field it was in', async () => {
+    const container = mount()
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'wrong-password-1')
+    field(container, 'password').focus()
+    signInBehavior = async () => {
+      // A browser drops the focus of a disabled field; happy-dom keeps it, so move it off here.
+      const elsewhere = modeButton(container, 'Create account')
+      elsewhere.focus()
+      elsewhere.blur()
+      throw { code: 'INVALID_EMAIL_OR_PASSWORD' }
+    }
+    submitButton(container).click()
+    await settle()
+    expect(document.activeElement).toBe(field(container, 'password'))
   })
 
   test('a verification-pending signup replaces the form with a clear check-email state', async () => {
@@ -401,6 +492,23 @@ describe('sign-in form submit', () => {
 
     expect(toastText()).toBe('Check your inbox for a verification link.')
     expect(toastText()).not.toContain('private provider detail')
+  })
+
+  test('resend never reads as sent when nothing answered', async () => {
+    const container = mount()
+    typeInto(field(container, 'email'), 'person@example.test')
+    typeInto(field(container, 'password'), 'correct-horse-1')
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    resendBehavior = async () => {
+      throw new TypeError('Failed to fetch')
+    }
+
+    actionButton(container, 'Send again').click()
+    await settle()
+
+    expect(toastText()).toBe("We couldn't send the email right now. Try again in a few minutes.")
   })
 
   test('resend says so when the email could not be sent, so the person retries (#247)', async () => {

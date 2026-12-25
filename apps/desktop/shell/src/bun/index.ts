@@ -114,7 +114,9 @@ import {
 } from '../desktop-session-writes'
 import {
   createIdentityCommandSurface,
+  localDataProblem,
   type DevRuntimeStatus,
+  type LocalDataProblem,
 } from '../dev-runtime/channel/identity-commands'
 import {
   createChannelAuthority,
@@ -298,10 +300,7 @@ import {
 } from '../dev-runtime/harness/claude-stream-driver'
 import { createPiHostSwitch, piHostSwitchPath } from '../pi-device/host-switch'
 import { createPiHostSpendCaps, piHostSpendCapPath } from '../pi-device/spend-cap'
-import {
-  spendCapAmount,
-  type OctySpendCapUsd,
-} from '../../../../../packages/types/src/octy-spend-cap'
+import type { OctySpendCapUsd } from '../../../../../packages/types/src/octy-spend-cap'
 import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
 import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
@@ -931,6 +930,8 @@ if (bootCredentialStore.degraded) {
 }
 
 let host: Partial<DevRuntimeHost> | undefined
+// Set when the host could not read its own stores; the window names it.
+let runtimeDataProblem: LocalDataProblem | undefined
 let workspaceCleanup: WorkspaceCleanup | undefined
 let notificationPublisher: RunNotificationPublisher | undefined
 
@@ -1382,7 +1383,7 @@ function createDesktopRoamOwner() {
       placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
     ...roamRight(identity, roamTurnedOn),
-    capUsd: (workspaceId) => spendCapAmount(piHostSpendCaps.capUsd(workspaceId)),
+    capUsd: (workspaceId) => Number(piHostSpendCaps.capUsd(workspaceId)),
     log: shellLog,
   })
 }
@@ -1846,11 +1847,13 @@ const identityCommands = createIdentityCommandSurface({
   runtimeStatus: (): DevRuntimeStatus =>
     agentOwner !== 'roam' && host
       ? { status: 'ready' }
-      : {
-          status: 'unavailable',
-          reason: 'credential_store_unavailable',
-          ...(bootCredentialStore.problem ? { keyringProblem: bootCredentialStore.problem } : {}),
-        },
+      : runtimeDataProblem
+        ? { status: 'unavailable', reason: runtimeDataProblem }
+        : {
+            status: 'unavailable',
+            reason: 'credential_store_unavailable',
+            ...(bootCredentialStore.problem ? { keyringProblem: bootCredentialStore.problem } : {}),
+          },
 })
 async function invoke(
   cmd: string,
@@ -2071,6 +2074,7 @@ function composeHost(scope = identity.currentScope()): {
     },
   })
   let nextHost: Partial<DevRuntimeHost>
+  runtimeDataProblem = undefined
   try {
     nextHost = runtimeRegistrar.compose((registered) => {
       // Qualification is not a remote-machine or Dev Runtime session. Register no providers.
@@ -2217,8 +2221,16 @@ function composeHost(scope = identity.currentScope()): {
     // application down with it. The Dev Runtime's own surfaces stay typed
     // unavailable (no host, no fabricated state); the rest of the desktop
     // application — the window, the client, the cloud surfaces — keeps
-    // working. Any other composition failure is a real fault and still
-    // fails loudly.
+    // working. A damaged or newer local store is the same: it is kept unread
+    // and the window says so. Any other composition failure is a real fault
+    // and still fails loudly.
+    runtimeDataProblem = localDataProblem(error)
+    if (runtimeDataProblem) {
+      shellLog(
+        `desktop shell: the Dev Runtime host is unavailable (${error instanceof Error ? error.message : runtimeDataProblem})`
+      )
+      return { host: undefined, notifications }
+    }
     if (!isUnavailableCredentialStoreError(error)) throw error
     console.error(
       'desktop shell: the Dev Runtime host is unavailable (the OS credential store is unavailable); its surfaces stay typed unavailable'

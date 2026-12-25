@@ -6,12 +6,13 @@
  * for the way it was added), and its OS on the second, muted. Pure rendering over
  * machine-directory.ts; every action is the caller's.
  */
+import { focusWhenDrawn } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import type { DirectConnection } from '@adea-ai/types/dev-runtime'
 import { HostRow } from '@adea-ai/workspace-nav/host-mark'
-import { For, Show } from 'solid-js'
+import { For, Show, createEffect } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import {
@@ -118,8 +119,25 @@ export function removeLabel(route: DirectoryRoute): string | undefined {
 }
 
 export function MachineDirectoryList(props: MachineDirectoryListProps) {
+  let list: HTMLUListElement | undefined
+  // A removed machine's row leaves with the button that had focus: the last row left takes it.
+  createEffect(
+    () => props.entries.length,
+    (count, before) => {
+      if (before !== undefined && count < before)
+        focusWhenDrawn(
+          () =>
+            list?.querySelector<HTMLElement>(':scope > li:last-child button') ??
+            document.querySelector<HTMLElement>('[data-machines-add]')
+        )
+    }
+  )
   return (
-    <ul aria-label="Your machines" class="flex flex-col divide-y divide-border">
+    <ul
+      ref={(element) => (list = element)}
+      aria-label="Your machines"
+      class="flex flex-col divide-y divide-border"
+    >
       <For each={props.entries}>
         {(entry) => {
           const removable = () =>

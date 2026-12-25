@@ -158,6 +158,7 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
           size="icon-sm"
           tooltip="Details"
           aria-label={`Details for ${row().title}`}
+          data-opens={`detail:${row().id}`}
           onClick={() => props.actions.onDetails(row())}
         >
           <ChevronRight aria-hidden="true" />
@@ -207,24 +208,20 @@ export function ServersTab(props: {
                     {(row) => <ServerRowView row={row} actions={props.actions} />}
                   </For>
                 </ul>
-                <Show when={preview().hidden > 0}>
+                {/* One button for both, so it keeps the focus it was pressed with. */}
+                <Show
+                  when={
+                    preview().hidden > 0 ||
+                    (preview().expanded && group.rows.length > LIST_PREVIEW_LIMIT)
+                  }
+                >
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => toggleSection(group.id, true)}
+                    onClick={() => toggleSection(group.id, preview().hidden > 0)}
                   >
-                    Show {preview().hidden} more
-                  </Button>
-                </Show>
-                <Show when={preview().expanded && group.rows.length > LIST_PREVIEW_LIMIT}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => toggleSection(group.id, false)}
-                  >
-                    Show less
+                    {preview().hidden > 0 ? `Show ${preview().hidden} more` : 'Show less'}
                   </Button>
                 </Show>
               </section>

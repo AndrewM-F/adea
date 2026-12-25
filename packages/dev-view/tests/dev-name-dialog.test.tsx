@@ -41,6 +41,7 @@ test('a refused rename is a toast and keeps the dialog open', async () => {
     expect(form.isConnected).toBe(true)
     expect(form.textContent).not.toContain('The session moved on.')
     expect(form.querySelector('input')!.value).toBe('Cache work')
+    expect(form.querySelector('input')!.getAttribute('aria-invalid')).toBe('true')
   } finally {
     dispose()
     host.remove()
