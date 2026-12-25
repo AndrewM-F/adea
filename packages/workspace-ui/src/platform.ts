@@ -273,6 +273,8 @@ export type WorkspacePreferences = Readonly<{
   desktopClientOnly?: boolean
   /** This computer's own chats run on Pi Roam. Off unless turned on. */
   roamRuntime?: boolean
+  /** New conversations with ADEA's agents run on Pi Roam too. Off, and not offered in Settings yet. */
+  roamTurns?: boolean
   /**
    * Settings › Machines › Providers › After a usage limit (adea#403): a chat stopped by a usage
    * limit sends one "continue" message when the provider's reported reset passes, under the account

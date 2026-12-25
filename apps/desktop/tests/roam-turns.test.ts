@@ -1,0 +1,434 @@
+// ADEA's own turns on this computer's Pi Roam: the real store, service and turn driver over a
+// stand-in Roam that takes each message once, as the bridge does.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { RoamAskState } from '../../../packages/types/src/roam/sessions'
+import { decodeRuntimeEvent } from '../../../packages/types/src/dev-runtime-event'
+import type { RoamSession } from '../shell/src/local-agent/roam-routes'
+import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
+import { createLocalAgent } from '../shell/src/local-agent/service'
+import { openLocalAgentStore } from '../shell/src/local-agent/store'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+const base = '/v1/workspaces/wrk_personal'
+const until = async (what: () => unknown) => {
+  for (let tries = 0; tries < 400; tries += 1) {
+    if (await what()) return
+    await Bun.sleep(5)
+  }
+  throw new Error('it did not happen')
+}
+
+/** Roam as the bridge serves it. A message is known by its request id, and is taken once. */
+function fakeRoam() {
+  type Message = { session: string; text: string; state: RoamAskState; watchers: Set<() => void> }
+  const roam = {
+    up: true,
+    usable: true,
+    loseNextCreate: false,
+    sessions: [] as { id: string; name: string }[],
+    messages: new Map<string, Message>(),
+    asks: 0,
+    stops: [] as string[],
+    ends: new Set<() => void>(),
+    /** The bridge ends, as the desktop reports it. */
+    breakOff() {
+      for (const end of roam.ends) end()
+    },
+    tell(id: string, state: RoamAskState) {
+      const message = roam.messages.get(id)!
+      message.state = state
+      for (const watcher of message.watchers) watcher()
+    },
+  }
+  const down = { error: { code: 'unavailable' } }
+  const session: RoamSession = {
+    async call(op, input) {
+      if (!roam.up) return down
+      if (op !== 'sessions.create') return { error: { code: 'unknown_op' } }
+      const id = `chat-${roam.sessions.length + 1}`
+      roam.sessions.push({ id, name: (input as { name: string }).name })
+      if (roam.loseNextCreate) {
+        roam.loseNextCreate = false
+        return down
+      }
+      return { ok: { session: id, conversation: 'main' } }
+    },
+    watch(op, input, { event, end }) {
+      if (!roam.up) {
+        queueMicrotask(() => end(down.error))
+        return () => {}
+      }
+      if (op === 'sessions.list') {
+        queueMicrotask(() => event({ sessions: roam.sessions }))
+        return () => {}
+      }
+      if (op === 'setup.status') {
+        const model = { provider: 'p', model: 'm', thinking: 'off', offered: roam.usable }
+        queueMicrotask(() => event({ ready: false, model: null }))
+        queueMicrotask(() => event({ ready: true, model }))
+        return () => {}
+      }
+      roam.asks += 1
+      const {
+        session: to,
+        text,
+        requestId,
+      } = input as {
+        session: { id: string }
+        text: string
+        requestId: string
+      }
+      const message: Message = roam.messages.get(requestId) ?? {
+        session: to.id,
+        text,
+        state: { state: 'working' },
+        watchers: new Set(),
+      }
+      expect(message.text).toBe(text)
+      roam.messages.set(requestId, message)
+      const tell = () => event(message.state)
+      message.watchers.add(tell)
+      const broken = () => {
+        roam.ends.delete(broken)
+        message.watchers.delete(tell)
+        end({ code: 'unavailable', reason: 'bridge_ended' })
+      }
+      roam.ends.add(broken)
+      queueMicrotask(tell)
+      return () => {
+        message.watchers.delete(tell)
+        if (message.state.state !== 'working' && message.state.state !== 'queued') return
+        roam.stops.push(requestId)
+        message.state = { state: 'stopped' }
+      }
+    },
+  }
+  return { roam, session }
+}
+
+function setup(options: { on?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'roam-turns-'))
+  dirs.push(dir)
+  const seed = Buffer.alloc(32, 7)
+  const identity = derivePiDeviceIdentity(seed)
+  const pairing = deriveLocalPiDevicePairing(seed, identity)
+  const store = openLocalAgentStore(join(dir, 'store.sqlite'))
+  const { roam, session } = fakeRoam()
+  const state = { on: options.on ?? true, workspace: 'home' as string | undefined }
+  const turnsDir = join(dir, 'roam-turns')
+  const start = () =>
+    createLocalAgent({
+      store,
+      scope: () => ({ identity, pairing }),
+      host: () => undefined,
+      roamTurns: {
+        ...createRoamTurns({
+          dir: turnsDir,
+          session: (workspace) => (workspace === 'home' ? session : undefined),
+          current: () => state.workspace,
+          retryMs: 5,
+        }),
+        on: () => state.on,
+      },
+    })
+  const context = { local: start(), roam, state, store, turnsDir, restart: () => {} }
+  // What the process followed is gone with it; the files are not.
+  context.restart = () => {
+    for (const message of roam.messages.values()) message.watchers.clear()
+    context.local = start()
+  }
+  return context
+}
+type Context = ReturnType<typeof setup>
+
+async function call(context: Context, method: string, path: string, body?: unknown, key?: string) {
+  const result = await context.local.request({
+    method,
+    path: `${base}${path}`,
+    ...(key ? { headers: { 'Idempotency-Key': key } } : {}),
+    ...(body === undefined ? {} : { body }),
+  })
+  if (!result.handled) throw new Error(`unhandled ${method} ${path}`)
+  return result as { handled: true; status: number; body: any }
+}
+async function direct(context: Context) {
+  const { lead } = (await call(context, 'GET', '/agents/lead')).body
+  const { status, body } = await call(
+    context,
+    'POST',
+    '/channels',
+    { kind: 'direct_agent', agentId: lead.id },
+    'direct-1'
+  )
+  expect(status).toBeLessThan(300)
+  return body.channel ?? body
+}
+async function send(context: Context, channelId: string, id: string, text: string, extra = {}) {
+  const sent = await call(
+    context,
+    'POST',
+    `/channels/${channelId}/messages`,
+    {
+      messageId: id,
+      bodySealed: await context.local.content.seal(id, 'prompt', text),
+      mentions: [],
+      leadTurn: true,
+      ...extra,
+    },
+    id
+  )
+  expect(sent.status).toBe(201)
+  return sent
+}
+
+const turnOf = (context: Context, intentId: string) =>
+  context.store.leadTurn(intentId)!.status as Record<string, any>
+const step = (context: Context, method: string, ...args: unknown[]) =>
+  context.local.invoke('turns', method, args) as Promise<any>
+/** The person presses send: the turn is prepared and started. */
+async function run(context: Context, id: string) {
+  const prepared = await step(context, 'prepare', id)
+  expect(prepared.leadTurn).toMatchObject({ state: 'prepared' })
+  const started = await step(context, 'start', id, prepared.leadTurn)
+  expect(started.leadTurn.dispatchId).toBeString()
+  await until(() => context.roam.messages.get(id))
+}
+const read = async (context: Context, id: string) =>
+  (await step(context, 'status', id, turnOf(context, id))).leadTurn
+async function answered(context: Context, channelId: string) {
+  const { messages } = (await call(context, 'GET', `/channels/${channelId}/messages?limit=50`)).body
+  const agents = messages.filter((message: any) => message.sender.kind === 'agent')
+  return Promise.all(agents.map((message: any) => context.local.content.open(message.bodySealed)))
+}
+
+describe("an agent's turn on Pi Roam", () => {
+  test('is sent once and its answer joins the conversation', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Plan the day')
+    expect(context.store.leadTurn('one')!.host).toBe('pi-roam')
+    await run(context, 'one')
+    const message = context.roam.messages.get('one')!
+    expect(message.text).toEndWith('Plan the day')
+    await until(async () => (await read(context, 'one')).state === 'running')
+    context.roam.tell('one', { state: 'answered', text: 'Tea first.', entry: 3 })
+    await until(async () => (await read(context, 'one')).state === 'completed')
+    expect(JSON.stringify(await answered(context, channel.id))).toContain('Tea first.')
+    expect(context.roam.asks).toBe(1)
+    // Neither the prompt nor the answer is kept in the open.
+    for (const name of readdirSync(context.turnsDir)) {
+      const kept = readFileSync(join(context.turnsDir, name), 'utf8')
+      expect(kept).not.toContain('Plan the day')
+      expect(kept).not.toContain('Tea first.')
+    }
+  })
+
+  test('tells its answer and its end as events the app accepts', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    const { dispatchId } = turnOf(context, 'one')
+    const request = { dispatchId, messageId: 'one', afterSeq: 0, waitMs: 5_000 }
+    const page = context.local.invoke('events', 'leadTurnEvents', [request]) as Promise<any>
+    context.roam.tell('one', { state: 'answered', text: 'Hi.', entry: 3 })
+    const { events, nextSeq, complete } = await page
+    expect(events.map(({ kind }: any) => kind)).toEqual(['turn.assistant_message', 'run.completed'])
+    expect([nextSeq, complete]).toEqual([2, true])
+    for (const event of events)
+      expect(() => decodeRuntimeEvent(event, { source: 'native' })).not.toThrow()
+  })
+
+  test('keeps one session for each conversation, and gives instructions once', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    for (const [id, text] of [
+      ['one', 'First'],
+      ['two', 'Second'],
+    ] as const) {
+      await send(context, channel.id, id, text)
+      await run(context, id)
+      context.roam.tell(id, { state: 'answered', text: 'ok', entry: 3 })
+      await until(async () => (await read(context, id)).state === 'completed')
+    }
+    expect(context.roam.sessions).toHaveLength(1)
+    const [first, second] = [...context.roam.messages.values()]
+    expect(first!.text).toEndWith('First')
+    expect(second!.text).toBe('Second')
+  })
+
+  test('finds the session again when the answer to making it was lost', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    context.roam.loseNextCreate = true
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    expect(context.roam.sessions).toHaveLength(1)
+  })
+
+  test('goes on after a restart without being sent twice', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    await until(async () => (await read(context, 'one')).state === 'running')
+    context.restart()
+    await read(context, 'one')
+    await until(() => context.roam.asks === 2)
+    context.roam.tell('one', { state: 'answered', text: 'Still here.', entry: 3 })
+    await until(async () => (await read(context, 'one')).state === 'completed')
+    expect(context.roam.messages.size).toBe(1)
+    expect(JSON.stringify(await answered(context, channel.id))).toContain('Still here.')
+  })
+
+  test('goes on when the way to Roam breaks while it is answered', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    await until(async () => (await read(context, 'one')).state === 'running')
+    context.roam.breakOff()
+    await until(() => context.roam.asks > 1)
+    context.roam.tell('one', { state: 'answered', text: 'Back.', entry: 3 })
+    await until(async () => (await read(context, 'one')).state === 'completed')
+  })
+
+  test("a person's stop stops it in Roam, and a stop nobody asked for reads as interrupted", async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    await until(async () => (await read(context, 'one')).state === 'running')
+    await step(context, 'cancel', 'one', turnOf(context, 'one'))
+    await until(async () => (await read(context, 'one')).state === 'cancelled')
+    expect(context.roam.stops).toEqual(['one'])
+
+    await send(context, channel.id, 'two', 'Again')
+    await run(context, 'two')
+    context.roam.tell('two', { state: 'stopped' })
+    await until(async () => (await read(context, 'two')).state === 'failed')
+    expect(turnOf(context, 'two').reasonCode).toBe('RUN_INTERRUPTED')
+  })
+
+  test('stopped before Roam took it, it is never sent', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    const { leadTurn } = await step(context, 'prepare', 'one')
+    context.roam.up = false
+    await step(context, 'start', 'one', leadTurn)
+    await step(context, 'cancel', 'one', turnOf(context, 'one'))
+    context.roam.up = true
+    await until(async () => (await read(context, 'one')).state === 'cancelled')
+    expect(context.roam.asks).toBe(0)
+  })
+
+  test('nothing runs while Roam is away or has no model, and it can be tried again', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    context.roam.up = false
+    const away = (await step(context, 'prepare', 'one')).leadTurn
+    expect(away).toMatchObject({ state: 'blocked', reasonCode: 'RUNTIME_UNAVAILABLE' })
+    context.roam.up = true
+    context.roam.usable = false
+    const without = (await step(context, 'prepare', 'one')).leadTurn
+    expect(without).toMatchObject({ reasonCode: 'MODEL_NOT_READY' })
+    expect(without.readinessReason).toBe('MODEL_UNAVAILABLE')
+    context.roam.usable = true
+    await run(context, 'one')
+  })
+
+  test('a failure keeps its reason', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    context.roam.tell('one', { state: 'failed', reason: 'spend_limit_reached' })
+    await until(async () => (await read(context, 'one')).state === 'failed')
+    expect(turnOf(context, 'one').reasonCode).toBe('SPEND_CAP_REACHED')
+  })
+})
+
+describe('which engine a conversation uses', () => {
+  test('the old one while the setting is off, and for a turn that names a model', async () => {
+    const off = setup({ on: false })
+    await send(off, (await direct(off)).id, 'one', 'Hello')
+    expect(off.store.leadTurn('one')!.host).toBeNull()
+    const on = setup()
+    const requestedModelSelections = { schemaVersion: 'x', selections: [] }
+    await send(on, (await direct(on)).id, 'one', 'Hello', { requestedModelSelections })
+    expect(on.store.leadTurn('one')!.host).toBeNull()
+  })
+
+  test('the one it began on, whichever way the setting is changed', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    context.state.on = false
+    await send(context, channel.id, 'two', 'Again')
+    expect(context.store.leadTurn('two')!.host).toBe('pi-roam')
+
+    const old = setup({ on: false })
+    const other = await direct(old)
+    await send(old, other.id, 'one', 'Hello')
+    old.state.on = true
+    await send(old, other.id, 'two', 'Again')
+    expect(old.store.leadTurn('two')!.host).toBeNull()
+  })
+
+  test('the workspace it began in, also while another is open', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello')
+    await run(context, 'one')
+    context.roam.tell('one', { state: 'answered', text: 'ok', entry: 3 })
+    await until(async () => (await read(context, 'one')).state === 'completed')
+    context.state.workspace = 'elsewhere'
+    await send(context, channel.id, 'two', 'Again')
+    await run(context, 'two')
+    expect(context.roam.sessions).toHaveLength(1)
+  })
+
+  test("a group's agents each have a session of their own", async () => {
+    const context = setup()
+    const { lead } = (await call(context, 'GET', '/agents/lead')).body
+    const { agent } = (
+      await call(context, 'POST', '/agents', { name: 'Researcher', roleSummary: 'Finds sources.' })
+    ).body
+    const agents = [lead, agent].map(({ id }) => ({ agentId: id, workspaceId: 'wrk_personal' }))
+    const { channel } = (
+      await call(
+        context,
+        'POST',
+        '/channels',
+        { kind: 'group', title: 'Launch', selection: { humans: [], agents } },
+        'group-1'
+      )
+    ).body
+    await send(context, channel.id, 'ask', 'Who starts?', {
+      leadTurn: undefined,
+      groupAddressRequest: {
+        schemaVersion: 'group-address/v1',
+        agentIds: agents.map(({ agentId }) => agentId),
+      },
+    })
+    const turns = context.store.channelLeadTurns(channel.id, 10)
+    expect(turns).toHaveLength(2)
+    for (const { intentId, host } of turns) {
+      expect(host).toBe('pi-roam')
+      await run(context, intentId)
+    }
+    expect(context.roam.sessions).toHaveLength(2)
+    expect(new Set([...context.roam.messages.values()].map(({ session }) => session)).size).toBe(2)
+  })
+})
