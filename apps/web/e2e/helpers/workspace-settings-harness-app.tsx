@@ -317,6 +317,8 @@ function Harness() {
       get: (_target, method) => {
         // Solid asks every value it is given whether it is a promise or an iterable; it is neither.
         if (typeof method === 'symbol' || method === 'then') return undefined
+        // The device answers for its own Home's projects.
+        if (method === 'listArchivedProjects') return () => Promise.resolve([])
         return () => {
           const root = document.querySelector('#harness-root')!
           root.setAttribute(
@@ -467,11 +469,12 @@ function Harness() {
   )
 }
 
-// The query provider is mounted only for the Control Plane and archive fixtures, so the
-// default harness still proves every section renders with no providers.
+// The query provider is mounted only where a client is given (the device's own Home, the Control
+// Plane and the archive fixtures), so the default harness still proves every section renders with no providers.
 function Providers() {
   const root = document.querySelector('#harness-root')
-  return root?.hasAttribute('data-control-plane') || root?.hasAttribute('data-archive-client') ? (
+  const asks = ['data-device-local', 'data-control-plane', 'data-archive-client']
+  return asks.some((name) => root?.hasAttribute(name)) ? (
     <AgentHqQueryProvider>
       <Harness />
     </AgentHqQueryProvider>
