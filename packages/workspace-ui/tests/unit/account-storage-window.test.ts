@@ -10,10 +10,12 @@ const { signOutAccountStorage } = await import('../../src/account-storage')
 const { launchSelectionMemory, LAUNCH_SELECTION_KEY, rememberLaunchSelection } =
   await import('../../src/launch-selection-memory')
 
-test('the next account does not start from the harness the last one picked', () => {
+test('the next account does not start from the harness the last one picked', async () => {
   rememberLaunchSelection({ harnessId: 'codex', modelId: 'model-a' })
   expect(launchSelectionMemory().last.harnessId).toBe('codex')
   signOutAccountStorage()
   expect(localStorage.getItem(LAUNCH_SELECTION_KEY)).toBeNull()
+  // Stores hear of it a microtask later.
+  await Promise.resolve()
   expect(launchSelectionMemory().last).toEqual({})
 })

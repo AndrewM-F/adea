@@ -3,11 +3,11 @@ import type { Page } from '@playwright/test'
 import { expect, test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 import { settingsLabel } from './support/pages/settings'
+import { settingsSections } from '../../../packages/workspace-ui/src/settings-section-ids'
 import {
-  settingsSections,
   workspaceSettingsSectionLabels,
   workspaceSettingsSections,
-} from '../../../packages/workspace-ui/src/settings-section'
+} from '../../../packages/workspace-ui/src/workspace-settings-section'
 import { expectInsideWindow } from './helpers/window-fit'
 
 /** Outcomes and failures are toasts, so the Providers list keeps its place while they come and go. */

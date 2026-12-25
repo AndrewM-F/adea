@@ -3,48 +3,10 @@ import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
 import { createSignal } from 'solid-js'
 
 import { takeRoamPlaceHash } from './roam/place-link'
+import { settingsSections, type SettingsSection } from './settings-section-ids'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
-/**
- * Adea's Settings sections, in the dialog's order. The shared framework dialog owns the layout,
- * navigation, `#settings/<section>` deep links and the Appearance section; these
- * are the app-owned destinations it lists. Terminal and Code sit beside Appearance and, like
- * it, open the Appearance panel on their tab. App-wide and account settings come
- * first. The Machines group is where things are set up, one machine at a time: its execution
- * mode, harnesses, providers (sign-ins, API keys, agent models), connections and permissions,
- * plus the machines themselves, and Octy's own settings on this machine (its models, who pays, and
- * whether its Pi host runs). The Workspaces group holds the directory of the member's
- * workspaces and what one workspace changes on top of that: its identity, which machines it
- * uses, its overrides and its memory.
- */
-export const settingsSections = [
-  'account',
-  'terminal',
-  'code',
-  'machines',
-  'machine-execution',
-  'machine-agents',
-  'machine-providers',
-  'machine-octy',
-  'machine-connections',
-  'machine-permissions',
-  'workspaces',
-  'workspace-general',
-  'workspace-machines',
-  'workspace-overrides',
-  'workspace-memory',
-  'agents',
-  'source-control',
-  'input-notifications',
-  'voice',
-  'prompts',
-  'keyboard',
-  'privacy-data',
-  'device-sync',
-  'archived-sessions',
-] as const
-
-export type SettingsSection = (typeof settingsSections)[number]
+export { settingsSections, type SettingsSection }
 
 /** Where the framework's Appearance section sits: after Account, in the Account group. */
 export const appearanceSettingsPlacement = { position: 1, group: 'Account' } as const
