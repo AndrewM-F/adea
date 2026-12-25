@@ -41,6 +41,21 @@ test('only the hosted dispatch and publisher use the scoped GitLab environment',
   expect(ci['desktop-github-release-admission'].environment).toBeUndefined()
 })
 
+test('Stable moves by itself on a release merge to protected main, and holds when asked', async () => {
+  const ci = Bun.YAML.parse(
+    await readFile(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8')
+  ) as Record<string, { environment?: unknown; rules?: { if?: string; when: string }[] }>
+  const { environment, rules } = ci['desktop-github-stable']
+  expect(environment).toEqual({ name: 'github-public-installers', action: 'prepare' })
+  expect(rules?.map(({ when }) => when)).toEqual(['never', 'on_success', 'manual', 'never'])
+  expect(rules?.[0]?.if).toContain('$STABLE_PROMOTION_HELD == "true"')
+  expect(rules?.[1]?.if).toContain("$CI_COMMIT_MESSAGE =~ /^Merge branch 'release-please--/")
+  for (const rule of rules?.slice(1, 3) ?? []) {
+    expect(rule.if).toContain('$CI_COMMIT_REF_PROTECTED == "true"')
+    expect(rule.if).toContain('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH')
+  }
+})
+
 test('the public runner artifact directory only accepts the exact age envelopes', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'adea-desktop-cipher-tests-'))
   try {
