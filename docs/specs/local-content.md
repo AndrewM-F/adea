@@ -741,6 +741,26 @@ add `external` (`delivery`, `failureCode`, `late`) from the relay's own record o
 - **Steering.** A newer message does not withdraw the turn, because a message handed to a provider
   cannot be taken back. Cancelling the turn keeps a later answer out of the group.
 
+### A group of this computer on Pi Roam (#460)
+
+With `roamTurns` on (off by default), a group kept on this computer answers from Pi Roam. Each agent
+has a Roam session of its own, and Roam knows nothing of the group, so the order and the shared
+context are kept here (`local-agent/roam-group.ts`).
+
+- **Order.** The agents one message addresses answer in the order it names them, each reading the
+  answers before its own. One that fails, is refused or is stopped is passed over. After ten minutes
+  the rest answer side by side. One agent takes its turns one at a time, and different messages to
+  different agents run side by side. A waiting turn goes on by itself, also with no window open and
+  after a restart.
+- **Context.** A turn's prompt holds the group and what its agent has not read there yet. What a
+  stopped or failed turn was told is told again, since it may never have arrived.
+- **Stopping.** `POST channels/:ch/turns/:id/cancel` stops one agent, and the next one goes on.
+  `POST channels/:ch/turns/cancel` stops the whole group. A stopped turn is never sent afterwards.
+- **Members.** Such a group has one person, its owner. Members' limits stay with signed-in groups,
+  which do not run on Pi Roam yet.
+
+Tests: `tests/roam-group.test.ts`.
+
 ## Device-local Home backup
 
 Home backup is admitted by the native Home workspace scope and rechecks that
