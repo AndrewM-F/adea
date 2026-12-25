@@ -28,10 +28,6 @@ export type AccountPeerLink = Readonly<{
 /** The prefix of an account machine's id in Dev View. */
 export const ACCOUNT_PEER_PREFIX = 'account:'
 
-export function isAccountPeerId(machineId: unknown): machineId is string {
-  return typeof machineId === 'string' && machineId.startsWith(ACCOUNT_PEER_PREFIX)
-}
-
 const links = new Map<string, AccountPeerLink>()
 
 /** Publishes, or with null withdraws, the relay route of one workspace. */

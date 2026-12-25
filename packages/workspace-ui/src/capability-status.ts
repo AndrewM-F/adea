@@ -33,16 +33,6 @@ export function presentCapability(status: CapabilityStatus): CapabilityPresentat
   return { id: status.id, title: status.title, ...presentCapabilityState(status.state) }
 }
 
-/** The capabilities that need the user to do something, in report order. */
-export function capabilitiesNeedingAttention(
-  snapshot: CapabilitySnapshot | undefined
-): readonly (CapabilityPresentation & { id: string; title: string })[] {
-  if (!snapshot) return []
-  return snapshot.capabilities
-    .map(presentCapability)
-    .filter((capability) => capability.tone !== 'ready')
-}
-
 /**
  * How old the reported status is. The shell caches snapshots behind a re-probe
  * floor, so the age is part of the answer rather than an implementation detail.

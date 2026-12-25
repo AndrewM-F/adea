@@ -473,21 +473,6 @@ export function deviceLaunchChoice(
   }
 }
 
-/**
- * The device launch panel's model choices. The empty choice names no model, and a launch without
- * `modelId` takes the conversation model's `initialModel`: the workspace's stored default (or a
- * block when it cannot be read), not the harness's own default. So it is labelled that way.
- */
-const WORKSPACE_DEFAULT_MODEL_LABEL = 'Default'
-export function deviceLaunchModelOptions(
-  models: LaunchInstallation['models']
-): Array<Readonly<{ value: string; label: string }>> {
-  return [
-    { value: '', label: WORKSPACE_DEFAULT_MODEL_LABEL },
-    ...models.map((model) => ({ value: model.id, label: model.displayName })),
-  ]
-}
-
 /** The launch the device panel asks the conversation model for, from the panel's choice. */
 export function deviceLaunchInput(
   facts: Pick<LaunchFacts, 'agent'>,

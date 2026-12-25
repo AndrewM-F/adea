@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 
 import type { CapabilitySnapshot, CapabilityStatus } from '../../src/platform'
 import {
-  capabilitiesNeedingAttention,
   capabilitySnapshotAge,
   presentCapability,
   presentCapabilityState,
@@ -49,26 +48,6 @@ describe('capability presentation', () => {
       tone: 'ready',
       label: 'Ready',
     })
-  })
-
-  test('lists the capabilities that need the user, and nothing else', () => {
-    const snapshot: CapabilitySnapshot = {
-      capabilities: [
-        status('localContent', { state: 'ready' }),
-        status('systemDictation', { state: 'permissionDenied', hint: 'Allow it.' }),
-        status('agentSimEngine', { state: 'missing', hint: 'Not packed.' }),
-      ],
-      servedFromCache: false,
-      ageMs: 0,
-      reProbeFloorMs: 5_000,
-    }
-
-    expect(capabilitiesNeedingAttention(snapshot).map((capability) => capability.id)).toEqual([
-      'systemDictation',
-      'agentSimEngine',
-    ])
-    // Nothing is reported before the first snapshot arrives.
-    expect(capabilitiesNeedingAttention(undefined)).toEqual([])
   })
 
   test('reports the age of a cached snapshot', () => {

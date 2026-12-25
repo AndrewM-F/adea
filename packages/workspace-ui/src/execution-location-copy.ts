@@ -11,7 +11,6 @@ import type {
   ExecutionAttemptChange,
   ExecutionAttemptSummary,
   ExecutionLocationKind,
-  TaskExecutionLocation,
 } from '@adea-ai/types'
 
 const LOCATION_LABELS: Readonly<Record<ExecutionLocationKind, string>> = {
@@ -38,9 +37,4 @@ export function executionNodeLabel(runtimeNodeId: string): string {
 export function describeExecutionAttempt(attempt: ExecutionAttemptSummary): string {
   const change = CHANGE_LABELS[attempt.change]
   return `Attempt ${attempt.attempt} — ${LOCATION_LABELS[attempt.locationKind]}, ${executionNodeLabel(attempt.runtimeNodeId)} (${change})`
-}
-
-/** The full history, oldest first — the order the persisted attempts carry. */
-export function describeExecutionHistory(execution: TaskExecutionLocation): readonly string[] {
-  return execution.attempts.map(describeExecutionAttempt)
 }

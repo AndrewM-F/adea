@@ -11,7 +11,6 @@ import {
   keyName,
   keyNameProblem,
   leadNoticeCurrent,
-  needsLeadModel,
   nextKeyName,
   providerKeyGroups,
   signInRows,
@@ -122,10 +121,6 @@ describe('Add provider', () => {
         ?.providerModel
     ).toBe('deepseek-v4.1-flash')
     expect(startingModel('xai', [connection('openai', ['gpt-5.5'])])).toBeUndefined()
-    expect(needsLeadModel({ revision: 0 })).toBe(true)
-    expect(
-      needsLeadModel({ revision: 1, lead: { connectionRef: 'mcn_x', providerModel: 'm' } })
-    ).toBe(false)
   })
 })
 

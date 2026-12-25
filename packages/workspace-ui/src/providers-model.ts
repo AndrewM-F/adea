@@ -166,11 +166,6 @@ export function startingModel(
   return ready.find((choice) => choice.providerModel === recommended) ?? ready[0]
 }
 
-/** True when the workspace has no lead model yet, so the new provider should become it. */
-export function needsLeadModel(defaults: ApiWorkspaceModelDefaults | null | undefined): boolean {
-  return !defaults?.lead
-}
-
 /** Active model connections of one provider, newest last. */
 export function providerConnections(
   provider: string,

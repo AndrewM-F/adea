@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   describeExecutionAttempt,
-  describeExecutionHistory,
   executionLocationLabel,
   executionNodeLabel,
 } from '../../src/execution-location-copy'
@@ -42,7 +41,7 @@ describe('execution-location copy (#671)', () => {
         }),
       ],
     }
-    expect(describeExecutionHistory(execution)).toEqual([
+    expect(execution.attempts.map(describeExecutionAttempt)).toEqual([
       'Attempt 1 — Machine, node 00000000… (first attempt)',
       'Attempt 2 — Machine, node 11111111… (authorized reroute)',
     ])

@@ -379,17 +379,6 @@ export function homeDisplayColumns(layout: HomeColumns, count: HomeColumnCount):
   return count === 1 ? [layout.flat()] : layout.map((ids) => [...ids])
 }
 
-/** The shown widgets per column, with empty columns removed. */
-export function homeColumns(
-  layout: HomeColumns,
-  shown: (id: HomeWidgetId) => boolean,
-  count: HomeColumnCount = 2
-): HomeWidgetId[][] {
-  return homeDisplayColumns(layout, count)
-    .map((column) => column.filter(shown))
-    .filter((column) => column.length)
-}
-
 /**
  * Moves a widget into column `column`, just before `before` (or to the end when `before` is
  * missing or is the widget itself). `single` is Home drawn in one column: the columns stack, and
