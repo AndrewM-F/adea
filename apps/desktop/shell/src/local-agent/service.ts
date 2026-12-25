@@ -384,6 +384,16 @@ function leadAdmission(turn: ReturnType<LocalAgentStore['leadTurn']>) {
     : {}
 }
 
+/**
+ * The message id a turn's prompt has on its host, which its seals there are bound to. The host takes
+ * one turn for each id, so each agent a group message addresses has its own; any other turn goes
+ * under its message's id. A turn already handed over keeps the id it went with.
+ */
+function hostMessageId(turn: StoredLeadTurn): string {
+  const named = turn.promptSealed?.messageId ?? turn.status.messageId
+  return typeof named === 'string' ? named : turn.messageId
+}
+
 /** Why a follow-up waits: its conversation's earlier turn is still running. */
 const TURN_HELD = 'CONVERSATION_BUSY'
 
@@ -1218,6 +1228,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (turn.promptSealed) return { promptSealed: turn.promptSealed, delivery: turn.delivery ?? {} }
     const text = await openedText(message.bodySealed)
     if (text === undefined) return refuse(409, 'prompt_unreadable')
+    // The host opens only a prompt, sealed for the id its intent names. A group message may be a
+    // body, and each agent it addresses has its own id there, so its text is sealed again for it.
+    const promptId = hostMessageId(turn)
+    const asked =
+      message.bodySealed.field === 'prompt' && message.bodySealed.messageId === promptId
+        ? message.bodySealed
+        : await content.seal(promptId, 'prompt', text)
     const selected = agentOfTurn(turn, channel)
     // The profile revision the turn was admitted with, never a later one: its instructions, and its
     // skills that are still installed as they were turned on.
@@ -1259,7 +1276,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           .join('\n\n') || undefined
       const sealedContext = instructions
         ? await contentOf(host).sealField(
-            message.id,
+            promptId,
             'lead-context',
             JSON.stringify({ schemaVersion: 'lead-context/v1', instructions })
           )
@@ -1272,8 +1289,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const conversationRef = messagingChannel(channel)
         ? `conv_e4087e10609a4c22${digest.slice(16)}`
         : `conv_${digest.startsWith('e4087e10609a4c22') ? '0' + digest.slice(1) : digest}`
-      kept = store.keepLeadTurnPrompt(turn.intentId, message.bodySealed, {
-        ...(await hostPrompt(message.bodySealed, host)),
+      kept = store.keepLeadTurnPrompt(turn.intentId, asked, {
+        ...(await hostPrompt(asked, host)),
         conversationRef,
         ...(sealedContext
           ? {
@@ -1317,12 +1334,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
       })
       const binding = {
         workspaceId: localWorkspace(),
-        messageId: message.id,
+        messageId: promptId,
         field: 'prompt' as const,
       }
       const sealed: SealedMessageBody =
         prompt === text
-          ? message.bodySealed
+          ? asked
           : {
               ...binding,
               ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, prompt)),
@@ -1435,7 +1452,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       (host.workspaceId === localWorkspace()
         ? { ckv, nonce, ciphertext }
         : await contentOf(host).sealField(
-            message.id,
+            input.promptSealed.messageId,
             'prompt',
             await content.open(input.promptSealed)
           ))
@@ -1451,7 +1468,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       intentId,
       workspaceId: host.workspaceId,
       projectId: null,
-      messageRef: `message:${message.id}`,
+      messageRef: `message:${input.promptSealed.messageId}`,
       authorityRevision: channel.version,
       principalRef: host.principalId,
       canonicalActorPrincipalId: host.principalId,
@@ -1488,11 +1505,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
     // The turn's own host is gone: its answer is withheld, never opened under another host's key.
     if (!source) throw new Refusal(503, 'local_agent_unavailable')
     const promptId = turn.messageId
+    const sealedFor = hostMessageId(turn)
     let bodySealed: SealedMessageBody
-    if (source.workspaceId === localWorkspace())
+    if (source.workspaceId === localWorkspace() && sealedFor === promptId)
       bodySealed = { workspaceId: source.workspaceId, messageId: promptId, field, ...seal }
     else {
-      const text = await contentOf(source).openField(promptId, field, seal)
+      const text = await contentOf(source).openField(sealedFor, field, seal)
       const sealed = await sealContent(
         await contentKey(localWorkspace(), CKV),
         { workspaceId: localWorkspace(), messageId: promptId, field },
@@ -1740,7 +1758,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const seal = memoryProposalsSealOf(answers)
     if (!seal || !source) return
     const plaintext = await contentOf(source)
-      .openField(turn.messageId, 'memory-proposals', seal)
+      .openField(hostMessageId(turn), 'memory-proposals', seal)
       .catch(() => undefined)
     if (plaintext === undefined) return
     for (const proposal of memoryProposalsOf(plaintext)) {
@@ -3286,7 +3304,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const messageId = typeof input.messageId === 'string' ? input.messageId : undefined
     if (!messageId || !SAFE_ID.test(messageId) || store.message(messageId))
       return [400, { code: 'invalid_request' }]
-    if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
+    // A group message that addresses agents is their prompt; an older app seals it as a body.
+    const asksGroup = channel.kind === 'group' && input.groupAddressRequest !== undefined
+    if (
+      !isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body') &&
+      !(asksGroup && isSealedFor(input.bodySealed, messageId, 'prompt'))
+    )
       return [400, { code: 'body_must_be_sealed' }]
     if (input.proactive !== undefined) {
       // Octy's brief, check-in or suggested task (adea#446), as on Adea: one sealed message from
@@ -3492,7 +3515,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
           status: {
             schemaVersion: 'adea-lead-turn/v1',
             intentId,
-            messageId: appended.id,
+            // The id this agent's prompt has on its host, which takes one turn for each id.
+            messageId: intentId,
             state: 'blocked',
             availability: 'available',
           },

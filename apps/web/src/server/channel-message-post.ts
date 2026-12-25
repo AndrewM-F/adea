@@ -83,13 +83,15 @@ export function postChannelMessage(
         })
         const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
         // A sealed body names the message id it was sealed for: an Octy prompt for a lead turn, a
-        // body for any other message.
+        // body for any other message. A group message that addresses an Agent is that Agent's
+        // prompt, the only field a machine opens; an older app still seals it as a body.
         const hasBodySealed = body?.bodySealed !== undefined
         if (
           hasBodySealed &&
           (!isConversationUuid(body.messageId) ||
             !isSealedMessageBody(body.bodySealed) ||
-            body.bodySealed.field !== (leadTurnMode === 'lead' ? 'prompt' : 'body') ||
+            (body.bodySealed.field !== (leadTurnMode === 'lead' ? 'prompt' : 'body') &&
+              !(body.groupAddressRequest !== undefined && body.bodySealed.field === 'prompt')) ||
             body.bodySealed.messageId !== body.messageId)
         )
           return yield* invalidRequest()

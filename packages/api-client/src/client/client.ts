@@ -2576,14 +2576,15 @@ export class AgentHqApiClient {
   ): Promise<ApiMessageResponse> {
     const { idempotencyKey, ...body } = input
     // A body is sealed here, for a message id chosen here, under the workspace content key; Adea
-    // stores it unopened and refuses plain text. An Octy prompt reaches the machine sealed.
+    // stores it unopened and refuses plain text. An Octy prompt reaches the machine sealed, and
+    // the machine opens only a prompt: a group message that addresses an Agent is one too.
     let sent: Record<string, unknown> = body
     const sealKey = `${workspaceId}\u0000${channelId}\u0000${idempotencyKey}`
     if (body.bodyText !== undefined) {
       const content = this.machineContent.get(workspaceId)
       if (!content) throw new MachineNotConnectedError()
       const { bodyText, ...rest } = body
-      const field = body.leadTurn ? 'prompt' : 'body'
+      const field = body.leadTurn || body.groupAddressRequest ? 'prompt' : 'body'
       sent = { ...rest, ...(await this.sealOnce(content, sealKey, field, bodyText)) }
     }
     const response = await this.request<ApiMessageResponse>(

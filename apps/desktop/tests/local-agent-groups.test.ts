@@ -234,7 +234,11 @@ async function answerTurn(context: ReturnType<typeof setup>, intentId: string, t
     state: 'running',
     dispatchId: `dsp-${intentId}`,
   })
-  const sealed = await context.local.content.sealField(turn.messageId, 'answer', text)
+  const sealed = await context.local.content.sealField(
+    turn.status.messageId as string,
+    'answer',
+    text
+  )
   const answers = [
     {
       operation: 'pi-durable.lead.status',
@@ -249,6 +253,9 @@ async function answerTurn(context: ReturnType<typeof setup>, intentId: string, t
   ]
   return context.call('POST', `/lead-turns/${intentId}/relay/status`, { answers })
 }
+
+/** The message id an intent names to its host, which its seals are bound to. */
+const promptIdOf = (intent: { messageRef: string }) => intent.messageRef.slice('message:'.length)
 
 const messagesOf = async (context: ReturnType<typeof setup>, channelId: string) =>
   (await context.call('GET', `/channels/${channelId}/messages?limit=50`)).body.messages as any[]
@@ -537,10 +544,21 @@ describe('a group on this machine', () => {
       await context.local.invoke('turns', 'prepare', [turn.intentId]).catch(() => null)
     const [toResearcher, toOcty, toDirect] = context.delivered
     expect(toResearcher.intentId).toBe(researcherTurn!.intentId)
+    // The host takes one turn for each message id and opens only a prompt sealed for that id.
+    expect(promptIdOf(toResearcher)).not.toBe(promptIdOf(toOcty))
+    for (const intent of [toResearcher, toOcty])
+      expect(
+        await context.local.content.openField(promptIdOf(intent), 'prompt', intent.sealedPrompt)
+      ).toBe('Researcher and Octy, go.')
+    expect(promptIdOf(toDirect)).toBe('dm-1')
     // One session per agent in the group, apart from the agent's direct chat.
     expect(new Set([toResearcher, toOcty, toDirect].map((i) => i.conversationRef)).size).toBe(3)
     const context1 = JSON.parse(
-      await context.local.content.openField('msg-2', 'lead-context', toResearcher.sealedContext)
+      await context.local.content.openField(
+        promptIdOf(toResearcher),
+        'lead-context',
+        toResearcher.sealedContext
+      )
     )
     const instructions: string = context1.instructions
     expect(instructions).toContain('You are Researcher')
@@ -553,7 +571,11 @@ describe('a group on this machine', () => {
     // Never another conversation's messages.
     expect(instructions).not.toContain('Secret plan')
     const octyContext = JSON.parse(
-      await context.local.content.openField('msg-2', 'lead-context', toOcty.sealedContext)
+      await context.local.content.openField(
+        promptIdOf(toOcty),
+        'lead-context',
+        toOcty.sealedContext
+      )
     ).instructions
     expect(octyContext).toContain('Answer only as Octy')
 
@@ -566,7 +588,11 @@ describe('a group on this machine', () => {
     const latest = context.delivered.at(-1)
     expect(latest.conversationRef).toBe(toResearcher.conversationRef)
     const since = JSON.parse(
-      await context.local.content.openField('msg-3', 'lead-context', latest.sealedContext)
+      await context.local.content.openField(
+        promptIdOf(latest),
+        'lead-context',
+        latest.sealedContext
+      )
     ).instructions
     expect(since).toContain('since your last turn')
     expect(since).toContain('Person: The budget is 10k.')
