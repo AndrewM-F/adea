@@ -434,3 +434,28 @@ test('a plain member is told who can ask, and still posts', async ({ page }) => 
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
   expect(await page.evaluate(() => window.addressingHarness.calls.mentions)).toEqual([[]])
 })
+
+test('a group left open on running turns reads them ever less often, and no message’s request again', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await open(page)
+  await guest(page).click()
+  await aria(page).click()
+  await send(page, 'Both of you, please')
+  await expect(addressed(page)).toContainText('Dispatched')
+  const calls = () =>
+    page.evaluate(() => {
+      const { list, requests } = window.addressingHarness.calls
+      return { list, requests }
+    })
+  // The reads that settle a send are over; from here on nothing changes.
+  await page.clock.runFor(10_000)
+  const settled = await calls()
+  await page.clock.runFor(120_000)
+  const later = await calls()
+  // Every three seconds was forty reads, with one more for every message shown each time.
+  expect(later.list - settled.list).toBeGreaterThan(0)
+  expect(later.list - settled.list).toBeLessThanOrEqual(6)
+  expect(later.requests).toBe(settled.requests)
+})

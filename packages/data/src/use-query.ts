@@ -80,8 +80,11 @@ export function useQuery<
     if (readsRetiredWorkspace(client, defaultedOptions.queryKey)) defaultedOptions.enabled = false
     // oxlint-disable-next-line no-underscore-dangle -- Query's own option, set as Solid Query sets it
     defaultedOptions._optimisticResults = 'optimistic'
-    // Every result is a new object, so the readers of `data` re-run on each fetch.
-    defaultedOptions.structuralSharing = false
+    // Every result is a new object, so the readers of `data` re-run on each fetch. A query's own
+    // function stays: it folds each read into what is held (addressed turns), and Query runs it only
+    // when the options an observer sets still carry it.
+    if (typeof defaultedOptions.structuralSharing !== 'function')
+      defaultedOptions.structuralSharing = false
     return defaultedOptions
   })
   // The observer is built once, from the options at setup; the effect below follows changes.

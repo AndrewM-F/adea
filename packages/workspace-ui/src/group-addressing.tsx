@@ -936,9 +936,10 @@ export function MessageTurns(props: {
   const [request, setRequest] = createSignal<AddressRequestRead>({ loading: true })
   const [reads, setReads] = createSignal(0)
   const refetch = () => setReads((count) => count + 1)
-  // The read that found every agent admitted. Nothing changes after that, so the turns being read
-  // again every few seconds does not ask again for each message shown.
-  let admitted: string | undefined
+  // The read that found no agent still pending. Nothing changes after that until the person asks to
+  // read it again, so neither the turns being read again nor another message's request asks again for
+  // each message shown: one that named an agent that cannot run used to be read on every tick.
+  let settled: string | undefined
   createEffect(
     () => {
       const read = reads()
@@ -946,13 +947,14 @@ export function MessageTurns(props: {
         ? {
             messageId: props.messageId,
             epoch: props.addressing.audienceEpoch(),
-            key: `${props.messageId}:${props.addressing.audienceEpoch()}:${props.addressing.requestRevision()}:${read}`,
+            revision: props.addressing.requestRevision(),
+            key: `${props.messageId}:${props.addressing.audienceEpoch()}:${read}`,
           }
         : undefined
     },
     (source) => {
       // Without a source the last read stays, as it did when the request stopped being read.
-      if (!source || source.key === admitted) return
+      if (!source || source.key === settled) return
       let current = true
       // The group's turns are re-read every few seconds: what is known stays shown meanwhile.
       setRequest((previous) => ({
@@ -962,7 +964,7 @@ export function MessageTurns(props: {
       props.addressing.readAddressRequest(source.messageId).then(
         (value) => {
           if (!current) return
-          if (value?.outcomes.every(({ status }) => status === 'admitted')) admitted = source.key
+          if (!value?.outcomes.some(({ status }) => status === 'pending')) settled = source.key
           setRequest({ loading: false, value: { epoch: source.epoch, value } })
         },
         (error: unknown) => {

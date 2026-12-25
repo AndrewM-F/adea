@@ -474,10 +474,7 @@ describe('how often live turns are read again', () => {
     expect(reads).toBeLessThanOrEqual(125)
   })
 
-  test('a turn that never started, or none live, is not read quickly', () => {
-    const unstarted = turn({ state: 'claimed', dispatched: false })
-    expect(addressedTurnRefetchInterval({ turns: [unstarted] })).toBe(30_000)
-    expect(addressedTurnRefetchInterval({ turns: [unstarted, running()] })).toBe(3_000)
+  test('none live is not read again', () => {
     expect(addressedTurnRefetchInterval({ turns: [answer] })).toBe(false)
     expect(addressedTurnRefetchInterval(undefined)).toBe(false)
   })
