@@ -119,6 +119,15 @@ const marketplacePluginSpecs = [
   ['linear', 'Linear', 'developer-tools', 'connector'],
 ] as const
 
+/**
+ * Switches the running app's theme through the system setting, which these tests follow. Setting
+ * the class alone keeps the colours the app wrote for the other theme.
+ */
+async function switchTheme(page: Page, theme: 'dark' | 'light') {
+  await page.emulateMedia({ colorScheme: theme })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', `adea-${theme}`)
+}
+
 function marketplaceCanonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
   if (Array.isArray(value)) return `[${value.map(marketplaceCanonicalJson).join(',')}]`
@@ -578,7 +587,7 @@ async function mockWorkspace(page: Page, empty = false) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'system' }))
       // Explicit returning-user profile for optional-view journeys.
       localStorage.setItem(
         'adea:rail-preferences:v1',
@@ -732,7 +741,7 @@ async function mockConnectedWorkspace(page: Page) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'system' }))
       // Explicit existing-user choices; fresh profiles default to Chat and Dev.
       localStorage.setItem(
         'adea:rail-preferences:v1',
@@ -3177,11 +3186,7 @@ test('supports narrow navigation, keyboard search, and dark mode', async ({ page
   await page.mouse.move(0, 0)
   await expect(page.getByRole('tooltip')).toHaveCount(0)
 
-  await page.evaluate(() => {
-    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'dark' }))
-    document.documentElement.classList.remove('light')
-    document.documentElement.classList.add('dark')
-  })
+  await switchTheme(page, 'dark')
   await expect(page).toHaveScreenshot('workspace-narrow-dark.png', { animations: 'disabled' })
 })
 
@@ -3685,11 +3690,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await expect(reloadedSettings.getByRole('switch', { name: 'Approval needed' })).not.toBeChecked()
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await expect(page).toHaveScreenshot('workspace-settings-light.png', { animations: 'disabled' })
-  await page.evaluate(() => {
-    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'dark' }))
-    document.documentElement.classList.remove('light')
-    document.documentElement.classList.add('dark')
-  })
+  await switchTheme(page, 'dark')
   await expect(page).toHaveScreenshot('workspace-settings-dark.png', { animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
   // Crossing below 48rem closes the shared navigation; that path must not
@@ -3700,11 +3701,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)
   ).toBe(true)
   await page.setViewportSize({ width: 1280, height: 720 })
-  await page.evaluate(() => {
-    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
-    document.documentElement.classList.remove('dark')
-    document.documentElement.classList.add('light')
-  })
+  await switchTheme(page, 'light')
 
   await settings.getByRole('tab', { name: 'Agents' }).focus()
   await page.keyboard.press('End')
