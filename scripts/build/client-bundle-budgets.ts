@@ -1313,15 +1313,18 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // The Agent View and folder sync fixes on top: startup 1,432,321 / 521,228; Virtual 155,025 /
   // 61,353; Chat 352,672 / 135,739.
   // The words and the check that say which spend caps stand in: total 9,992,165 / 3,450,425 / 901.
-  total: { rawBytes: 10_000_000, gzipBytes: 3_455_000, fileCount: 905 },
-  startup: { rawBytes: 1_440_000, gzipBytes: 523_500 },
+  // @adea-ai/ui 0.183.8 (keyboard, focus, names and contrast to WCAG 2.1 AA): its shared controls
+  // ride startup. Measured in CI: total 10,016,918 / 3,460,026 / 903; startup 1,441,113 / 524,510;
+  // App Library 17,720 / 6,461; Dev shell 543,091 / 201,767. The caps that grow leave under 0.5%.
+  total: { rawBytes: 10_040_000, gzipBytes: 3_468_000, fileCount: 905 },
+  startup: { rawBytes: 1_446_000, gzipBytes: 526_500 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
     // the lead turn modules, and measures 158,653 raw / 62,841 gzip.
     virtual: { rawBytes: 159_700, gzipBytes: 63_300 },
     chat: { rawBytes: 355_000, gzipBytes: 136_900 },
-    appLibrary: { rawBytes: 17_800, gzipBytes: 6_450 },
-    devShell: { rawBytes: 544_700, gzipBytes: 201_700 },
+    appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
+    devShell: { rawBytes: 544_700, gzipBytes: 202_600 },
     devUtilityPanes: { rawBytes: 625_700, gzipBytes: 225_500 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_185_300, gzipBytes: 379_600 },
