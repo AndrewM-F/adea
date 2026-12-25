@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { HarnessRun, Scope } from '@adea-ai/types/dev-runtime'
-import { buildRunHistoryRows } from '../src/history/run-history-model'
+import { buildRunHistoryRows, resumeBlockedCopy } from '../src/history/run-history-model'
 
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -123,4 +123,12 @@ test('an ended run that recorded no conversation says so, as the Agents pane doe
   expect(without!.note).toBe('This run recorded no conversation to resume')
   expect(held!.note).toBeUndefined()
   expect(live!.note).toBeUndefined()
+})
+
+test('a run that cannot resume says why in words, never the raw state', () => {
+  expect(resumeBlockedCopy('available')).toBeUndefined()
+  for (const reason of ['cancelled', 'missing_start', 'non_terminal', 'unknown_state'] as const) {
+    expect(resumeBlockedCopy(reason)).toStartWith('Can’t resume: ')
+    expect(resumeBlockedCopy(reason)).not.toContain('_')
+  }
 })

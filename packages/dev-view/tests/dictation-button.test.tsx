@@ -191,7 +191,7 @@ describe('SourceDictationButton', () => {
   })
 
   test('a host that cannot dictate shows a disabled button', () => {
-    const fake = fakeSource({ unavailable: 'Dictation is available in Adea Desktop' })
+    const fake = fakeSource({ unavailable: 'Dictation is available in ADEA Desktop' })
     const host = mount(() => <SourceDictationButton source={fake.source} />)
     expect(micOf(host).getAttribute('aria-disabled')).toBe('true')
     micOf(host).click()

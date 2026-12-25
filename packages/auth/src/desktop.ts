@@ -426,14 +426,32 @@ export type DesktopSessionState =
    */
   | Readonly<{ ended?: DesktopSessionClearReason; status: 'unauthenticated' }>
 
+/** Settles with `work`, or resolves once `timeoutMs` passed without an answer. */
+async function waitAtMost(work: Promise<void>, timeoutMs: number): Promise<void> {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timeout = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 export function createDesktopSessionManager({
   broker,
   vault,
   vaultLoadTimeoutMs = 1_500,
+  logoutTimeoutMs = 5_000,
 }: {
   broker: DesktopSessionBroker
   vault: DesktopSessionVault
   vaultLoadTimeoutMs?: number
+  /** How long a sign-out waits for the cloud. The request itself is not cancelled. */
+  logoutTimeoutMs?: number
 }) {
   if (!Number.isFinite(vaultLoadTimeoutMs) || vaultLoadTimeoutMs <= 0) {
     throw new Error('Desktop session vault timeout is invalid')
@@ -535,13 +553,22 @@ export function createDesktopSessionManager({
         return true
       })
     },
+    /**
+     * Forgets the sign-in on this computer first, then tells the cloud. A connection that never
+     * answers must not keep the account here: closing the app during the wait would leave it
+     * signed in, and the wait would hold up the next sign-in.
+     */
     signOut(): Promise<void> {
       return serialize(async () => {
+        let stored: DesktopSession | null = null
         try {
-          const stored = await vault.load()
-          if (stored) await broker.logout(stored)
+          stored = await vault.load()
         } finally {
-          await vault.clear('signed_out')
+          try {
+            await vault.clear('signed_out')
+          } finally {
+            if (stored) await waitAtMost(broker.logout(stored), logoutTimeoutMs)
+          }
         }
       })
     },

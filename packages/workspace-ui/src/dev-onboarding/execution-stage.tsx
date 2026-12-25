@@ -40,7 +40,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { canContinueWith, type HostReadiness } from './model'
@@ -171,11 +171,24 @@ export function ExecutionStage(props: {
       setReadFailed((current) => new Set([...current, target.id]))
     }
   }
-  onSettled(() => {
-    for (const target of props.targets) void read(target)
-    // A recheck, never an install: a resumed setup finds what is already there.
-    void props.fleet.refresh(ids(), { recheck: true })
-  })
+  // Each machine once, as it arrives: a setup resumed here starts before the machine list is in.
+  const seen = new Set<string>()
+  createEffect(
+    () => props.targets,
+    (targets) => {
+      const arrived = targets.filter((target) => !seen.has(target.id))
+      if (arrived.length === 0) return
+      for (const target of arrived) {
+        seen.add(target.id)
+        void read(target)
+      }
+      // A recheck, never an install: a resumed setup finds what is already there.
+      void props.fleet.refresh(
+        arrived.map((target) => target.id),
+        { recheck: true }
+      )
+    }
+  )
 
   const capabilities = (id: string) => {
     const snapshot = snapshots()[id]

@@ -1,6 +1,8 @@
 import type { ApiModelChoice } from '@adea-ai/api-client/model-connections'
 import { createSignal } from 'solid-js'
 
+import { onAccountStorageCleared } from './account-storage'
+
 /**
  * Whether the workspace's Subtasks model was picked on purpose (pinned) rather than following the
  * lead. The saved model defaults have no room for this: control-plane's
@@ -20,6 +22,7 @@ const STORAGE_PREFIX = 'adea.subtasks-model-pin.'
 const LEGACY_STORAGE_PREFIX = 'adea.threads-model-pin.'
 
 const [pins, setPins] = createSignal<Readonly<Record<string, ApiModelChoice | null>>>({})
+onAccountStorageCleared(() => setPins({}))
 
 function stored(workspaceId: string): ApiModelChoice | null {
   try {

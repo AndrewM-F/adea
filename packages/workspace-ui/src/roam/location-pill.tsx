@@ -130,7 +130,9 @@ export function RoamLocationPill(props: {
                 disabled={machineBlockedCopy(machine()) !== undefined}
                 onSelect={() => pick(machine())}
               >
-                <span class="truncate">{machine().name}</span>
+                <span class="truncate" title={machine().name}>
+                  {machine().name}
+                </span>
                 <span class="ms-auto shrink-0 text-muted-foreground">
                   {machineBlockedCopy(machine()) ??
                     (machine().status === 'unavailable' ? 'Not reached' : '')}

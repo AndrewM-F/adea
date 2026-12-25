@@ -18,7 +18,7 @@ export const ROAM_BLOCKED: Readonly<Record<string, string>> = {
     'This workspace pays for its chats, and those do not run on Pi Roam. Use another conversation.',
   spend_limit_reached: 'The spend cap is reached. Raise it in Settings, Octy, to send again.',
   spend_not_counted:
-    'Adea can’t count what is spent here, so nothing can be sent. Only an owner of this Pi Roam gets a count.',
+    'ADEA can’t count what is spent here, so nothing can be sent. Only an owner of this Pi Roam gets a count.',
 }
 
 export function spendBlocked(spend: RoamSpend | undefined): string | undefined {

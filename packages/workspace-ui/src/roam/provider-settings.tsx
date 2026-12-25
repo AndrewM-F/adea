@@ -57,7 +57,7 @@ function aboutOf(provider: RoamProvider): string {
 
 function savedText({ type, connectorRef }: RoamSavedKey): string {
   const name = keyName({ provider: type, connectorRef })
-  const which = name === 'Main' ? 'Saved in Adea' : `Saved in Adea as ${name}`
+  const which = name === 'Main' ? 'Saved in ADEA' : `Saved in ADEA as ${name}`
   return `${which}. Copy it to use it in your Pi Roam chats too.`
 }
 
@@ -83,6 +83,9 @@ export function RoamProviderSettings(props: {
     () => ({})
   )
   const [saved, setSaved] = createSignal<readonly RoamSavedKey[]>([])
+  /** What Roam calls each provider: the list and the picker show those names too. */
+  const [names, setNames] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const nameOf = (type: string) => names().get(type) ?? providerName(type)
   const [target, setTarget] = createSignal<RoamProviderTarget>()
   const [removing, setRemoving] = createSignal<RoamProvider>()
   const [busy, setBusy] = createSignal<string>()
@@ -92,10 +95,14 @@ export function RoamProviderSettings(props: {
     () => props.connection,
     (connection) => {
       const asked = new AbortController()
-      connection
-        .call('providers.saved', {}, { signal: asked.signal })
-        .then((keys) => {
-          if (!asked.signal.aborted) setSaved(keys)
+      Promise.all([
+        connection.call('providers.saved', {}, { signal: asked.signal }),
+        connection.call('providers.choices', {}, { signal: asked.signal }).catch(() => []),
+      ])
+        .then(([keys, choices]) => {
+          if (asked.signal.aborted) return
+          setNames(new Map(choices.map(({ type, name }) => [type, name])))
+          setSaved(keys)
         })
         .catch(() => {})
       return () => asked.abort()
@@ -124,7 +131,7 @@ export function RoamProviderSettings(props: {
     }
   }
   const copy = (key: RoamSavedKey) => {
-    const name = providerName(key.type)
+    const name = nameOf(key.type)
     return run(key.credentialId, `The ${name} key was not copied`, `${name} connected.`, () =>
       props.connection.call('providers.copyKey', { credentialId: key.credentialId })
     )
@@ -196,6 +203,7 @@ export function RoamProviderSettings(props: {
                                     setTarget({
                                       type: provider().type,
                                       replace: provider().provider,
+                                      signIn: provider().method === 'oauth',
                                     })
                                   }
                                 >
@@ -223,7 +231,7 @@ export function RoamProviderSettings(props: {
                 <For each={offered()} keyed={({ credentialId }) => credentialId}>
                   {(key) => (
                     <SettingsRow
-                      label={providerName(key().type)}
+                      label={nameOf(key().type)}
                       description={savedText(key())}
                       data-roam-saved-key={key().type}
                     >
@@ -231,7 +239,7 @@ export function RoamProviderSettings(props: {
                         type="button"
                         variant="outline"
                         size="sm"
-                        aria-label={`Copy the ${providerName(key().type)} key`}
+                        aria-label={`Copy the ${nameOf(key().type)} key`}
                         disabled={busy() !== undefined}
                         onClick={() => void copy(key())}
                       >
@@ -283,9 +291,13 @@ export function RoamProviderSettings(props: {
           {(provider) => (
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>{`Remove ${provider().name}?`}</AlertDialogTitle>
+                <AlertDialogTitle class="min-w-0">
+                  <span class="block truncate leading-tight" title={`Remove ${provider().name}?`}>
+                    {`Remove ${provider().name}?`}
+                  </span>
+                </AlertDialogTitle>
                 <AlertDialogDescription>
-                  Your Pi Roam chats can’t use its models any more. Keys saved elsewhere in Adea
+                  Your Pi Roam chats can’t use its models any more. Keys saved elsewhere in ADEA
                   stay.
                 </AlertDialogDescription>
               </AlertDialogHeader>

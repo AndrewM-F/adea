@@ -56,7 +56,7 @@ const scope = {
   workspaceId: '00000000-0000-4000-8000-000000000002',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
-const counts = {
+const priced = {
   inputTokens: '10',
   outputTokens: '0',
   cacheCreationTokens: '0',
@@ -73,7 +73,7 @@ const rangeStorage = (days: number) => ({
 
 type Body = { granularity: string; since?: string; until?: string; onlinePrices?: boolean }
 
-const reportFor = (body: Body) => ({
+const reportFor = (body: Body, counts = priced) => ({
   granularity: body.granularity,
   basis: 'local_transcript_estimate',
   engine: { name: 'ccusage', version: '20.0.48' },
@@ -108,6 +108,8 @@ function fakeRuntime(options: {
   holdStatus?: boolean
   unpriced?: readonly string[]
   disabled?: boolean
+  /** Every row costs nothing: no known price. */
+  noPrice?: boolean
 }) {
   let statusFailures = options.statusFailures ?? 0
   const held: Array<() => void> = []
@@ -130,7 +132,7 @@ function fakeRuntime(options: {
       return {
         ok: true,
         value: {
-          ...reportFor(command.body),
+          ...reportFor(command.body, options.noPrice ? { ...priced, costMicros: '0' } : priced),
           unpricedModels: command.body.onlinePrices ? [] : (options.unpriced ?? []),
         },
       }
@@ -403,4 +405,15 @@ describe('Usage app view (#251)', () => {
     await waitFor(() => loading.text().includes('Reading transcripts from your agents'), 'loading')
     expect(loading.text()).not.toContain('never collects')
   })
+})
+
+test('sessions with no known price say so, as the agents table does', async () => {
+  const { runtime } = fakeRuntime({ noPrice: true })
+  const { text, button } = mount(runtime)
+  await waitFor(() => text().includes('No price'), 'the agents table')
+  button('Session')!.click()
+  await waitFor(() => text().includes('Last active'), 'the sessions table')
+  const cells = [...document.querySelectorAll('td')].map((cell) => cell.textContent)
+  expect(cells).toContain('No price')
+  expect(cells).not.toContain('$0.00')
 })

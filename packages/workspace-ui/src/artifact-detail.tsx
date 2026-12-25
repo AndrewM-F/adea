@@ -91,7 +91,7 @@ export function ArtifactDetail(props: {
           <X aria-hidden="true" />
         </ActionButton>
       </header>
-      <Card class="mx-auto my-8 w-full max-w-2xl">
+      <Card class="mx-auto my-8 w-full max-w-2xl self-start">
         <CardContent>
           <div class="grid grid-cols-1 gap-3 wrap-anywhere">
             <FileText aria-hidden="true" class="size-8 text-primary" />

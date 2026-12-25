@@ -131,7 +131,9 @@ export default function SkillsPane(props: {
                     {...(props.paths?.pickFolder ? { pick: props.paths.pickFolder } : {})}
                   />
                   <Show when={folderInvalid()}>
-                    <FieldError match>Use the full path to the folder.</FieldError>
+                    <FieldError match>
+                      <span class="text-destructive">Use the full path to the folder.</span>
+                    </FieldError>
                   </Show>
                 </div>
               </Show>

@@ -7,6 +7,8 @@
 import { createDevicePreference } from '@adea-ai/state/persisted-storage'
 import { isHarnessEffort } from '@adea-ai/types'
 
+import { onAccountStorageCleared } from './account-storage'
+
 export type RememberedLaunchSelection = Readonly<{ harnessId?: string; modelId?: string }>
 export type LaunchSelectionMemory = Readonly<{
   remember: boolean
@@ -61,6 +63,8 @@ const memory = createDevicePreference<LaunchSelectionMemory>({
       ? undefined
       : JSON.stringify(value),
 })
+
+onAccountStorageCleared(() => memory.set(DEFAULT))
 
 export const launchSelectionMemory = memory.get
 export const subscribeLaunchSelectionMemory = memory.subscribe

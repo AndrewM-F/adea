@@ -385,7 +385,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       log(
         enrollment.state === 'enrolled'
           ? 'this machine is approved for the workspace'
-          : `waiting for approval of this machine (code ${enrollment.code}, expires ${enrollment.expiresAt}). ${piRelayApproversLine(enrollment.approvers, { recovery: false })} On a machine running Adea Server, run adea sessions approve ${enrollment.code} there.`
+          : `waiting for approval of this machine (code ${enrollment.code}, expires ${enrollment.expiresAt}). ${piRelayApproversLine(enrollment.approvers, { recovery: false })} On a machine running ADEA Server, run adea sessions approve ${enrollment.code} there.`
       ),
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
     fetchImpl: options.fetchImpl,
@@ -662,7 +662,7 @@ export function serveStatusLine(
     case 'pairing_revoked':
       return 'this machine was revoked from the workspace: nothing reaches it through the relay.'
     case 'pairing_update_required':
-      return 'This Adea version is too old for the workspace. Run adea update, then restart adea serve, or run adea service install again if you use a service.'
+      return 'This ADEA version is too old for the workspace. Run adea update, then restart adea serve, or run adea service install again if you use a service.'
     default:
       return status.startsWith('pairing_')
         ? `not serving: pairing failed (${status.slice('pairing_'.length)}); retrying`

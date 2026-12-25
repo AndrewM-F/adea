@@ -472,7 +472,7 @@ describe.if(unix)('adea update', () => {
         new Response('Not found', { status: 404 })) as unknown as typeof fetch,
     }
     expect(await runCli(['update', '--channel', 'daily'], io)).toBe(1)
-    expect(lines).toEqual(['There is no daily release of Adea Server yet. Nothing was changed.'])
+    expect(lines).toEqual(['There is no daily release of ADEA Server yet. Nothing was changed.'])
     // Any other answer is a failed check, not an empty channel.
     lines.length = 0
     const failing = (async () => new Response('', { status: 503 })) as unknown as typeof fetch

@@ -328,6 +328,11 @@ export type HarnessRuntimeInput = {
    */
   terminalCensus?: () => Promise<readonly Readonly<{ terminalId: string; generation: number }>[]>
   /**
+   * Watches a surviving terminal's shell again for the end of the harness typed into it before this
+   * start; its end, or that it had already quit, arrives through `observeTerminalExit`.
+   */
+  rewatchHarness?: (terminalId: string, generation: number) => Promise<void>
+  /**
    * Session sleep (adea#394): ends the terminals a sleeping session's agent ran in, through the
    * terminal runtime (the register never signals a process itself). Absent, sleep is unavailable.
    */
@@ -2682,6 +2687,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       return // Core could not be asked; absence is not proven
     }
     const running = new Map(live.map((entry) => [entry.terminalId, entry.generation]))
+    const watching: (Promise<void> | undefined)[] = []
     for (const run of runs.list()) {
       if (run.terminalId === undefined || !RUN_ACTIVE_STATES.includes(run.state)) continue
       if (observedTerminalRuns.has(run.id)) continue
@@ -2697,6 +2703,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           // Read again from the start: what was already recorded is the same events, dropped as
           // duplicates, and what the harness wrote while the app was away is caught up.
           observeNativeTranscript(run, session)
+          watching.push(input.rewatchHarness?.(run.terminalId, generation))
         }
         continue
       }
@@ -2710,6 +2717,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         /* one run that cannot be settled never stops the others */
       }
     }
+    await Promise.allSettled(watching)
   }
 
   /**

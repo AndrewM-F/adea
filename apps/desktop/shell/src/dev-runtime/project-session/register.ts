@@ -762,6 +762,7 @@ export function registerProjectSessionRuntime(input: {
    */
   let persistedSessions = new Map<string, AnyRuntimeSession>()
   let persistedRow: AuthorityRecord | undefined
+  let persisted: AuthorityRecord = record
   const rowOf = (from: AuthorityRecord): AuthorityRecord => ({ ...from, sessions: [] })
   const rowChanged = (from: AuthorityRecord) =>
     persistedRow === undefined ||
@@ -772,6 +773,7 @@ export function registerProjectSessionRuntime(input: {
   const remember = (from: AuthorityRecord) => {
     persistedSessions = new Map(from.sessions.map((session) => [session.id, session]))
     persistedRow = from
+    persisted = from
   }
   if (storedRow && !rowsFormat)
     // A version-2 store: every session moves to its own row in the same transaction that stamps
@@ -784,7 +786,9 @@ export function registerProjectSessionRuntime(input: {
   if (storedRow) remember(record)
 
   /** Writes only what changed since the last write: the sessions replaced or removed, and the
-   *  authority row when any of its other parts was replaced. `next` defaults to the record. */
+   *  authority row when any of its other parts was replaced. `next` defaults to the record. A
+   *  refused write puts the record back to what the store holds, so a change reported as failed
+   *  can be tried again and never reaches the store with a later one. */
   const save = (next: AuthorityRecord = record) => {
     const upserts: { id: string; value: AnyRuntimeSession }[] = []
     const present = new Set<string>()
@@ -796,7 +800,12 @@ export function registerProjectSessionRuntime(input: {
     const removes = [...persistedSessions.keys()].filter((id) => !present.has(id))
     const writeRow = rowChanged(next)
     if (!writeRow && upserts.length === 0 && removes.length === 0) return
-    store.commit({ ...(writeRow ? { records: [rowOf(next)] } : {}), upserts, removes })
+    try {
+      store.commit({ ...(writeRow ? { records: [rowOf(next)] } : {}), upserts, removes })
+    } catch (error) {
+      record = persisted
+      throw error
+    }
     remember(next)
   }
 

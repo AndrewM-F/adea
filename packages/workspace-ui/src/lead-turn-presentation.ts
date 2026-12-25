@@ -190,7 +190,7 @@ export function leadTurnSetupCopy(
     case 'PREPARE_FAILED':
       return 'Nothing ran. Octy couldn’t prepare this turn. Try again. (PREPARE_FAILED)'
     case 'PREPARE_NOT_RECORDED':
-      return 'Nothing ran. The prepare finished, but Adea didn’t record the turn as prepared.'
+      return 'Nothing ran. The prepare finished, but ADEA didn’t record the turn as prepared.'
     case 'RELAY_INTENT_EXPIRED':
       return 'Nothing ran. This turn expired before it reached the machine. Send again.'
     // Octy's access to the machine (octy-gate.ts): plain words and the step to take, never the code.

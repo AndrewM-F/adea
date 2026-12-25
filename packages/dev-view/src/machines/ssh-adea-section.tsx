@@ -24,7 +24,7 @@ import { AdeaSetupDialog } from './adea-setup-dialog'
 import { adeaSetupFailure } from './adea-setup'
 
 const HELP =
-  'Adea on this computer, managed over SSH: start, stop, restart, update and read its logs from here.'
+  'ADEA on this machine, managed over SSH: start, stop, restart, update and read its logs from here.'
 
 /** The state line under the row's label. */
 export function adeaServiceLine(service: MachineAdeaService | undefined): string {
@@ -108,18 +108,18 @@ export function SshAdeaSection(props: {
     </Button>
   )
   return (
-    <SettingsSection title="Adea" help={HELP} data-ssh-adea={props.machine}>
+    <SettingsSection title="ADEA" help={HELP} data-ssh-adea={props.machine}>
       <Show
         when={props.connected}
         fallback={
-          <SettingsRow label="Adea" description="Not set up">
+          <SettingsRow label="ADEA" description="Not set up">
             <Button type="button" size="sm" onClick={() => setSettingUp(true)}>
               Set up
             </Button>
           </SettingsRow>
         }
       >
-        <SettingsRow label="Adea" description={adeaServiceLine(controller.service())}>
+        <SettingsRow label="ADEA" description={adeaServiceLine(controller.service())}>
           <span class="flex flex-wrap items-center justify-end gap-2">
             <Show when={controller.service()?.installed}>
               <Show when={running()} fallback={action('start', 'Start', 'default')}>
@@ -140,7 +140,7 @@ export function SshAdeaSection(props: {
       <Show when={controller.logs()}>
         {(lines) => (
           <pre
-            aria-label={`Adea logs on ${props.title}`}
+            aria-label={`ADEA logs on ${props.title}`}
             class="max-h-64 overflow-auto p-4 font-mono text-xs text-muted-foreground"
           >
             {lines().length > 0 ? lines().join('\n') : 'No logs yet.'}

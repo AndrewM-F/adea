@@ -8,7 +8,7 @@ import {
   useWorkspaceModelDefaultsQuery,
   useSetWorkspaceModelDefaultsMutation,
 } from '@adea-ai/data/model-connections'
-import { providerName } from '@adea-ai/types/model-providers'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { dismissNotice, notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -200,12 +200,13 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return
     const workspaceId = props.workspaceId
     const verb = roles.find((item) => item.role === role)!.verb
+    const modelName = modelDisplayName(choice.providerModel)
     const message =
       role === 'child' && follow
         ? 'Saved. Tasks now follow the lead.'
         : role === 'lead' && subtasksFollowLead(page?.defaults, pinned())
-          ? `Saved. ${verb} ${choice.providerModel}. Subtasks follow the lead.`
-          : `Saved. ${verb} ${choice.providerModel}.`
+          ? `Saved. ${verb} ${modelName}. Tasks follow the lead.`
+          : `Saved. ${verb} ${modelName}.`
     // Subtasks intent is kept beside the saved defaults, which have no room for it.
     const settleSubtasks = () => {
       if (role === 'child') pinSubtasksModel(workspaceId, follow ? null : choice)
@@ -270,7 +271,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           .filter((model) => projectModelReadiness(model.readiness).ready)
           .map((model) => ({
             value: `${connection.connectionRef}\u0000${model.providerModel}`,
-            label: model.providerModel,
+            label: modelDisplayName(model.providerModel),
             provider: providerLabel(connection.provider),
             providerId: connection.provider,
             choice: {
@@ -297,7 +298,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return undefined
     return {
       value: `${choice.connectionRef}\u0000${choice.providerModel}`,
-      label: choice.providerModel,
+      label: modelDisplayName(choice.providerModel),
       provider: providerLabel(connection.provider),
       providerId: connection.provider,
       choice,
@@ -312,7 +313,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     return {
       value: FOLLOW_LEAD_VALUE,
       label: 'Same as lead',
-      provider: lead.providerModel,
+      provider: modelDisplayName(lead.providerModel),
       choice: lead,
       ...(leadOption && !leadOption.disabled ? {} : { disabled: true }),
       followsLead: true,
@@ -596,7 +597,7 @@ function ModelDefaultRow(props: {
           </SelectItem>
         )}
       >
-        <SelectTrigger class="w-58 max-w-full" aria-label={props.label}>
+        <SelectTrigger class="w-72 max-w-full" aria-label={props.label}>
           <SelectValue>
             {(state) => {
               const option = () => state.selectedOption() as ModelOption | undefined
@@ -610,7 +611,8 @@ function ModelDefaultRow(props: {
                     />
                   </Show>
                   <span class="min-w-0 truncate font-medium">{option()?.label}</span>
-                  <span class="min-w-0 shrink-99 truncate text-xs text-muted-foreground">
+                  {/* Only the room the model's name leaves, so the name is never the one cut. */}
+                  <span class="min-w-0 flex-1 basis-0 truncate text-start text-xs text-muted-foreground">
                     {option()?.provider}
                   </span>
                 </span>

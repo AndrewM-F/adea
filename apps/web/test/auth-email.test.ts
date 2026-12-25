@@ -60,10 +60,10 @@ test('Resend sends validated verification and reset messages using the existing 
   expect(requests[0]?.url).toBe('https://api.resend.com/emails')
   expect(requests[0]?.init?.redirect).toBe('manual')
   const body = JSON.parse(String(requests[0]?.init?.body))
-  expect(body.from).toBe('Adea <team@adea.dev>')
+  expect(body.from).toBe('ADEA <team@adea.dev>')
   expect(body.to).toEqual(['account@example.invalid'])
   expect(body.text).toContain('https://octy.ink/callback')
-  expect(JSON.parse(String(requests[1]?.init?.body)).subject).toBe('Reset your Adea password')
+  expect(JSON.parse(String(requests[1]?.init?.body)).subject).toBe('Reset your ADEA password')
 })
 
 test('Resend failures remain generic and do not retry', async () => {
@@ -171,12 +171,12 @@ test('verification and reset messages use the configured sender and exact valida
     })
   }
   expect(sent.map((message) => message.from)).toEqual([
-    { email: 'team@adea.dev', name: 'Adea' },
-    { email: 'team@adea.dev', name: 'Adea' },
+    { email: 'team@adea.dev', name: 'ADEA' },
+    { email: 'team@adea.dev', name: 'ADEA' },
   ])
   expect(sent.map((message) => message.subject)).toEqual([
-    'Verify your Adea email',
-    'Reset your Adea password',
+    'Verify your ADEA email',
+    'Reset your ADEA password',
   ])
   expect(sent[0]?.text).toContain('https://adea.dev/api/auth/verification?token=synthetic')
   expect(sent[1]?.text).toContain('https://adea.dev/api/auth/password-reset?token=synthetic')

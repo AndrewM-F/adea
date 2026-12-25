@@ -167,9 +167,7 @@ export function MachinePicker(props: {
             )}
           </Show>
           <DropdownMenuGroup>
-            <DropdownMenuLabel>
-              <span class="block truncate">Machine that runs Octy for this workspace</span>
-            </DropdownMenuLabel>
+            <DropdownMenuLabel>Machine that runs Octy</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={selected()?.value ?? ''}
               onChange={(value: unknown) => typeof value === 'string' && choose(value)}

@@ -16,7 +16,7 @@ import {
   DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { providerName } from '@adea-ai/types/model-providers'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { toast } from '@adea-ai/ui/components/ui/toast'
@@ -173,7 +173,7 @@ export function NewConversationSurface(props: {
     },
     ...models().map((model) => ({
       id: modelChoiceId(model.choice),
-      label: model.choice.providerModel,
+      label: modelDisplayName(model.choice.providerModel),
       provider: model.provider,
       description: model.accountRef,
     })),
@@ -404,7 +404,7 @@ export function NewConversationSurface(props: {
                       {(choice) => (
                         <DropdownMenuCheckboxItem
                           checked={alsoIds().includes(choice().id)}
-                          onSelect={(event) => event.preventDefault()}
+                          closeOnSelect={false}
                           onChange={(checked) =>
                             setAlsoIds((current) =>
                               checked

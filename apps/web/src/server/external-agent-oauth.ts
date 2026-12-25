@@ -97,7 +97,7 @@ export function externalAgentWellKnownResponse(request: Request): Response | nul
         authorization_servers: [origin],
         bearer_methods_supported: ['header'],
         scopes_supported: [SCOPE],
-        resource_name: 'Adea',
+        resource_name: 'ADEA',
       },
       { headers }
     )
@@ -245,7 +245,7 @@ function page(title: string, body: string, formAction: string | null, status = 2
 
 function problemPage(message: string, status = 400) {
   return page(
-    'Adea',
+    'ADEA',
     `<h1>This sign-in link does not work</h1><p>${escapeHtml(message)}</p>`,
     null,
     status
@@ -310,9 +310,9 @@ function consentPage(
     value === null ? '' : `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`
   const redirectOrigin = new URL(params.redirectUri).origin
   return page(
-    'Connect to Adea',
-    `<h1>Connect ${escapeHtml(client.clientName)} to Adea</h1>
-<p>Paste the connection key Adea showed when you connected this agent (Agents › Connect agent). The agent can then answer the chats you send it from Adea, and nothing else.</p>
+    'Connect to ADEA',
+    `<h1>Connect ${escapeHtml(client.clientName)} to ADEA</h1>
+<p>Paste the connection key ADEA showed when you connected this agent (Agents › Connect agent). The agent can then answer the chats you send it from ADEA, and nothing else.</p>
 <form method="post">
 ${hidden('client_id', params.clientId)}${hidden('redirect_uri', params.redirectUri)}${hidden('response_type', 'code')}${hidden('code_challenge', params.codeChallenge)}${hidden('code_challenge_method', 'S256')}${hidden('state', params.state)}${hidden('resource', params.resource)}
 <label>Connection key<input name="connection_key" type="password" autocomplete="off" spellcheck="false" placeholder="xat_…" required></label>
@@ -359,7 +359,7 @@ export async function externalAgentAuthorizeResponse(
     consentPage(
       params,
       client,
-      'That key does not match a connected agent. Copy it again from Adea.',
+      'That key does not match a connected agent. Copy it again from ADEA.',
       400
     )
   if (!EXTERNAL_AGENT_TOKEN.test(key)) return refused()

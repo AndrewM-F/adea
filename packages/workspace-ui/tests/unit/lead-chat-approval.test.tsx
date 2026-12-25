@@ -105,7 +105,8 @@ async function chat(
   mode: 'signed-in' | 'local',
   authority: LeadApprovalAuthority | undefined,
   events: () => readonly unknown[] = () => hostApprovalEvents.slice(0, 1),
-  initial = 'awaiting_input'
+  initial = 'awaiting_input',
+  children: readonly unknown[] = []
 ) {
   const { client } = await approvalClient({ workspaceId: W, mode, events })
   const turn = {
@@ -132,7 +133,18 @@ async function chat(
       events: [],
       nextSequence: 0,
     }),
-    getLeadTurnChildren: async () => ({ children: [], nextCursor: null }),
+    getLeadTurnChildren: async () =>
+      children.length
+        ? {
+            leadTurn: { ...turn, state },
+            childObservations: {
+              availability: 'available',
+              children,
+              totalChildren: children.length,
+              complete: true,
+            },
+          }
+        : { children: [], nextCursor: null },
     getModelSelectionFunding: async () => ({ funding: { state: 'unavailable' } }),
     listRuntimeNodes: async () => ({
       nodes: [
@@ -183,10 +195,10 @@ for (const mode of ['signed-in', 'local'] as const) {
     expect(decided[1]).toEqual(decision('approve'))
     expect(granted).toEqual([])
     await until(
-      () => button('Always allow type into any terminal on this machine')?.disabled === false,
+      () => button('Always allow typing into any terminal on this machine')?.disabled === false,
       'the card once more'
     )
-    button('Always allow type into any terminal on this machine')!.click()
+    button('Always allow typing into any terminal on this machine')!.click()
     await until(() => decided.length === 3, 'the kept rule')
     expect(granted).toEqual([[hostApproval.standingRule, hostApproval.requestId]])
   })
@@ -262,7 +274,7 @@ test('Always allow reaches the turn it was pressed in when another chat is opene
     alwaysAllow: () => new Promise<void>((resolve) => (saved = resolve)),
   })
   await until(() => card() !== null, 'the approval card')
-  button('Always allow type into any terminal on this machine')!.click()
+  button('Always allow typing into any terminal on this machine')!.click()
   await until(() => button('Deny')?.disabled === true, 'the rule being saved')
   leave()
   await until(() => card() === null, 'the other chat')
@@ -516,3 +528,32 @@ for (const [how, press] of [
     press()
     await until(() => document.body.textContent!.includes(answer.bodyText), 'the answer')
   })
+
+const openInDev = () =>
+  document.querySelector<HTMLButtonElement>('[aria-label="Open job in Dev: Reviewer"]')
+
+test('a child job of the chat’s turn opens in Dev where the host has one', async () => {
+  const opened: string[] = []
+  const child = {
+    delegationId: 'dlg_1',
+    childExecutionId: 'exe_1',
+    runtimeSessionId: 'ses_1',
+    role: 'Reviewer',
+    state: 'running',
+    awaitingInput: false,
+    stopRequested: false,
+    acceptedAt: '2026-12-22T17:00:00.000Z',
+    updatedAt: '2026-12-22T17:00:00.000Z',
+    revision: 1,
+  }
+  await chat(
+    'signed-in',
+    { canDecide: true, openSession: (session) => void opened.push(session) },
+    undefined,
+    undefined,
+    [child]
+  )
+  await until(() => openInDev() !== null, 'the child job')
+  openInDev()!.click()
+  expect(opened).toEqual(['ses_1'])
+})

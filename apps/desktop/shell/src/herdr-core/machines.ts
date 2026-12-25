@@ -704,7 +704,7 @@ export function createMachines(input: {
     if (!isPlainHost(lookup.host))
       throw new MachineError(
         'host_key_scan_failed',
-        `ssh resolves this host to ${lookup.host}, which Adea cannot check`
+        `ssh resolves this host to ${lookup.host}, which ADEA cannot check`
       )
     return lookup
   }

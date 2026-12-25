@@ -7,7 +7,7 @@ import { shortcutAria, shortcutTooltip } from '../shortcut-tooltip'
 
 /**
  * The Files section's bar. Expanded, it heads the section with what the shown pane acts on (the
- * workspace folder for Files, the branch for Git) and an accent Collapse control; collapsed, it
+ * workspace folder for Files, the branch for Git; the pane's own name while there is none) and an accent Collapse control; collapsed, it
  * is all that stays of the section, at the sidebar's foot, reading "Files" with the control that
  * opens it again. Same height as the Files / Git switch, so the sidebar does not jump.
  */
@@ -30,7 +30,7 @@ export function FilesSectionBar(props: {
         </Show>
       </Show>
       <span class="dev-sidebar-files__bar-label" title={props.label}>
-        {props.expanded ? (props.label ?? 'Files') : 'Files'}
+        {props.expanded ? (props.label ?? (props.icon === 'branch' ? 'Git' : 'Files')) : 'Files'}
       </span>
       <ActionButton
         type="button"

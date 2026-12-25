@@ -91,11 +91,11 @@ export function peerRefusalError(answer: PeerDevRefused, name: string): DevError
       if (answer.code === 'DIRECT_DEV_UNAVAILABLE')
         return devError(
           'capability_unavailable',
-          `Enable Dev Runtime on ${name} or update Adea there.`
+          `Enable Dev Runtime on ${name} or update ADEA there.`
         )
-      return devError('capability_unavailable', `Update Adea on ${name}`)
+      return devError('capability_unavailable', `Update ADEA on ${name}`)
     case 'host_offline':
-      return devError('remote_unavailable', `Open Adea on ${name}`, true)
+      return devError('remote_unavailable', `Open ADEA on ${name}`, true)
     case 'busy':
       return devError('remote_unavailable', `${name} is busy; try again in a moment`, true)
     case 'unreachable':
@@ -103,7 +103,7 @@ export function peerRefusalError(answer: PeerDevRefused, name: string): DevError
     case 'outcome_unknown':
       return devError(
         'remote_unavailable',
-        `Check the session on ${name} before retrying. Adea could not confirm the result.`
+        `Check the session on ${name} before retrying. ADEA could not confirm the result.`
       )
     default:
       return devError('invalid_state', `${name} refused the request (${answer.code})`)

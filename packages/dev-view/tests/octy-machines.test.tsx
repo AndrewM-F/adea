@@ -205,7 +205,7 @@ test('without the local runtime it says where to set it', async () => {
     container
   )
   await settle()
-  expect(container.textContent).toContain('Needs Adea Desktop on this computer.')
+  expect(container.textContent).toContain('Needs ADEA Desktop on this computer.')
   dispose()
   container.remove()
 })

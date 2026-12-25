@@ -433,7 +433,7 @@ export function MessagingConnectDialog(
                                     : 'Send'
                                 } this code to @${row.username} in a direct message from your own account. It expires in 10 minutes.`}
                               </p>
-                              <code class="truncate rounded-md border border-border bg-muted px-3 py-2 text-sm">
+                              <code class="wrap-anywhere rounded-md border border-border bg-muted px-3 py-2 text-sm">
                                 {code()}
                               </code>
                               <div class="flex flex-wrap justify-end gap-2">

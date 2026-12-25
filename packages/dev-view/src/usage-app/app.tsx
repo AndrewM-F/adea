@@ -365,7 +365,9 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <h1 id="usage-title" class="dev-usage__title">
                 Usage
               </h1>
-              <p class="dev-usage__subtitle">Estimated tokens and cost for agents on this Mac.</p>
+              <p class="dev-usage__subtitle">
+                Estimated tokens and cost for agents on this computer.
+              </p>
             </div>
             <div class="dev-usage__controls">
               <Show when={periods().length > 1}>
@@ -439,7 +441,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <div class="dev-usage--center">
                 <EmptyState
                   icon={<ChartColumn aria-hidden="true" />}
-                  title="No agent transcripts on this Mac yet"
+                  title="No agent transcripts on this computer yet"
                   detail="Run an agent session, then refresh."
                   action={() => setRefreshToken((token) => token + 1)}
                   actionLabel="Refresh"
@@ -869,7 +871,7 @@ function SourcesCard(props: {
         </For>
       </ul>
       <p class="dev-usage__muted dev-usage__small">
-        Agents with no transcripts on this Mac aren't listed.
+        Agents with no transcripts on this computer aren't listed.
       </p>
     </section>
   )
@@ -947,12 +949,7 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                     </TableNumericCell>
                     <Show when={props.showCost}>
                       <TableNumericCell>
-                        <Show
-                          when={row.costMicros !== '0'}
-                          fallback={<span class="dev-usage__muted">No price</span>}
-                        >
-                          {formatCost(row.costMicros)}
-                        </Show>
+                        <Cost micros={row.costMicros} />
                       </TableNumericCell>
                       <TableCell>
                         <Bar
@@ -982,7 +979,9 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                           <TableNumericCell>{formatTokens(model.cacheReadTokens)}</TableNumericCell>
                           <TableNumericCell>{formatTokens(model.totalTokens)}</TableNumericCell>
                           <Show when={props.showCost}>
-                            <TableNumericCell>{formatCost(model.costMicros)}</TableNumericCell>
+                            <TableNumericCell>
+                              <Cost micros={model.costMicros} />
+                            </TableNumericCell>
                             <TableCell />
                           </Show>
                         </TableRow>
@@ -1055,7 +1054,9 @@ function SessionTable(props: { report: UsageReport; showCost: boolean }) {
                   </TableCell>
                   <TableNumericCell>{formatTokens(row.totalTokens)}</TableNumericCell>
                   <Show when={props.showCost}>
-                    <TableNumericCell>{formatCost(row.costMicros)}</TableNumericCell>
+                    <TableNumericCell>
+                      <Cost micros={row.costMicros} />
+                    </TableNumericCell>
                   </Show>
                 </TableRow>
               )}
@@ -1064,6 +1065,15 @@ function SessionTable(props: { report: UsageReport; showCost: boolean }) {
         </Table>
       </div>
     </section>
+  )
+}
+
+/** A table row's cost; usage with no known price says so instead of reading as free. */
+function Cost(props: { micros: string }) {
+  return (
+    <Show when={props.micros !== '0'} fallback={<span class="dev-usage__muted">No price</span>}>
+      {formatCost(props.micros)}
+    </Show>
   )
 }
 
@@ -1157,7 +1167,9 @@ function BlocksList(props: { report: UsageReport; showCost: boolean }) {
                       </TableCell>
                       <TableNumericCell>{formatTokens(block.totalTokens)}</TableNumericCell>
                       <Show when={props.showCost}>
-                        <TableNumericCell>{formatCost(block.costMicros)}</TableNumericCell>
+                        <TableNumericCell>
+                          <Cost micros={block.costMicros} />
+                        </TableNumericCell>
                       </Show>
                     </TableRow>
                   )}
@@ -1184,7 +1196,7 @@ function SettingsDialog(props: {
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>Usage settings</DialogTitle>
-          <DialogDescription>Saved on this Mac.</DialogDescription>
+          <DialogDescription>Saved on this computer.</DialogDescription>
         </DialogHeader>
         <div class="dev-usage__settings">
           <Switch
@@ -1201,7 +1213,7 @@ function SettingsDialog(props: {
           />
           <div class="dev-usage__setting-row">
             <span>Time zone</span>
-            <span class="dev-usage__muted">{props.timezone} (this Mac)</span>
+            <span class="dev-usage__muted">{props.timezone} (this computer)</span>
           </div>
         </div>
         <DialogFooter>

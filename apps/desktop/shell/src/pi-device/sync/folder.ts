@@ -175,7 +175,18 @@ type PendingWrite = {
   target: string
   /** What `write` returned: the temporary file's stat identity, until the rename. */
   provisional: LocalFile
+  guard?: ChangeGuard
 }
+
+/**
+ * The file a step means to replace or remove, as it was when the step looked at it. A person may
+ * change it while the step downloads: the flush then leaves it alone and calls `onChanged`.
+ */
+export type ChangeGuard = Readonly<{
+  /** The stat identity on disk; undefined when no file was there. */
+  metadata: string | undefined
+  onChanged: () => void
+}>
 
 /** What a flushed batch put on disk. */
 export type FlushedWrites = ReadonlyMap<
@@ -204,6 +215,8 @@ export type FolderWrites = ReturnType<typeof createFolderWrites>
 export function createFolderWrites(root: string) {
   const pending = new Map<string, PendingWrite>()
   const removals = new Map<string, string | undefined>()
+  // Removals that leave a file changed meanwhile where it is.
+  const guards = new Map<string, ChangeGuard>()
   const skippedRemovals = new Set<string>()
   // Files already in place that the step adopts as written: flushed with the batch, not renamed.
   const kept = new Set<string>()
@@ -223,12 +236,29 @@ export function createFolderWrites(root: string) {
     return statFile(root, path)
   }
 
+  function isUnchanged(path: string, guard: ChangeGuard | undefined): boolean {
+    if (!guard || statFile(root, path)?.metadata === guard.metadata) return true
+    guard.onChanged()
+    return false
+  }
+
   return {
+    /** The stat identity of the file on disk that this batch would replace at `path`. */
+    onDisk(path: string): string | undefined {
+      const guard = pending.get(path)?.guard ?? guards.get(path)
+      return guard ? guard.metadata : statFile(root, path)?.metadata
+    },
+
     /**
      * Writes `bytes` for `path` into a temporary file, unflushed; it takes the path at `flush`.
      * The file is made and written with the asynchronous calls, off the main thread.
      */
-    async write(path: string, bytes: Uint8Array, mtimeMs?: number): Promise<LocalFile> {
+    async write(
+      path: string,
+      bytes: Uint8Array,
+      mtimeMs?: number,
+      guard?: ChangeGuard
+    ): Promise<LocalFile> {
       const target = resolveInRoot(root, path)
       mkdirSync(dirname(target), { recursive: true })
       // The parents now exist; check again so a link raced in between is still refused.
@@ -256,7 +286,8 @@ export function createFolderWrites(root: string) {
       discardPending(path)
       kept.delete(path)
       removals.delete(path)
-      pending.set(path, { temporary, target, provisional })
+      guards.delete(path)
+      pending.set(path, { temporary, target, provisional, ...(guard ? { guard } : {}) })
       return provisional
     },
 
@@ -276,7 +307,20 @@ export function createFolderWrites(root: string) {
       resolveInRoot(root, path)
       discardPending(path)
       kept.delete(path)
+      guards.delete(path)
       removals.set(path, expectedMetadata)
+    },
+
+    /** Removes the file at `path` when the batch is flushed, unless it changed since `guard`. */
+    removeUnchanged(path: string, guard: ChangeGuard): void {
+      this.remove(path)
+      guards.set(path, guard)
+    },
+
+    /** Takes back a removal not flushed yet. */
+    restore(path: string): void {
+      removals.delete(path)
+      guards.delete(path)
     },
 
     /** Conditional removals whose file changed before the flush reached them. */
@@ -330,6 +374,10 @@ export function createFolderWrites(root: string) {
       await eachBounded(writes, async ([path, entry]) => {
         // Checked again at the rename, so a link raced in since the write is still refused.
         resolveInRoot(root, path)
+        if (!isUnchanged(path, entry.guard)) {
+          discardPending(path)
+          return
+        }
         await rename(entry.temporary, entry.target)
         pending.delete(path)
         const file = localFile(path, await lstat(entry.target, { bigint: true }))
@@ -341,6 +389,12 @@ export function createFolderWrites(root: string) {
         const changed = new Set<string>()
         for (const [path, expectedMetadata] of removals) {
           const target = resolveInRoot(root, path)
+          if (!isUnchanged(path, guards.get(path))) {
+            removals.delete(path)
+            guards.delete(path)
+            continue
+          }
+          guards.delete(path)
           const current = expectedMetadata === undefined ? undefined : statFile(root, path)
           if (
             expectedMetadata !== undefined &&
@@ -418,6 +472,7 @@ export function createFolderWrites(root: string) {
     discard(): void {
       for (const path of pending.keys()) discardPending(path)
       removals.clear()
+      guards.clear()
       kept.clear()
     },
   }

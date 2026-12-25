@@ -301,7 +301,7 @@ describe('setting Adea up on an SSH machine', () => {
     expect(script(install)).toContain("$env:ADEA_INSTALL = 'server'")
     const returnLink = 'adea://auth/callback?code=private'
     await expect(setup.setup({ machine: 'box', step: 'signInFinish', returnLink })).rejects.toThrow(
-      'Adea sign-in did not finish.'
+      'ADEA sign-in did not finish.'
     )
     const finish = fake.runs.find((run) => script(run).includes("'--finish'"))!
     expect(finish.input).toBe(`${returnLink}\n`)
@@ -434,7 +434,7 @@ describe('the operations', () => {
           throw new MachineAdeaError('failed', 'curl: (6) Could not resolve host')
         },
         service: async () => {
-          throw new MachineAdeaError('needs_update', 'Update Adea on box first')
+          throw new MachineAdeaError('needs_update', 'Update ADEA on box first')
         },
       },
     })

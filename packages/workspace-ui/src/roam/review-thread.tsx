@@ -151,7 +151,10 @@ export function ReviewThreadCard(props: {
         {(comment) => (
           <div class="flex flex-col gap-1" data-roam-comment={comment().comment}>
             <div class="flex min-w-0 items-center gap-2">
-              <span class="min-w-0 truncate text-sm font-medium">
+              <span
+                class="min-w-0 truncate text-sm font-medium"
+                title={comment().mine ? undefined : comment().authorName}
+              >
                 {comment().mine ? 'You' : comment().authorName}
               </span>
               <Show when={comment().by === 'agent'}>

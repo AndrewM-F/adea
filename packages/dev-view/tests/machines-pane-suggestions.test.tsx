@@ -106,13 +106,13 @@ test('the picker lists this computer first, then three ways in, each explained b
   expect([...methods.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
     'SSHOptional quick start. Nothing to install there.',
     'Direct pairA pairing code. No account.',
-    'Adea ConnectThrough your Adea account.',
+    'ADEA ConnectThrough your ADEA account.',
   ])
   expect(
     [...methods.querySelectorAll('button[aria-label^="About "]')].map((button) =>
       button.getAttribute('aria-label')
     )
-  ).toEqual(['About SSH', 'About Direct pair', 'About Adea Connect'])
+  ).toEqual(['About SSH', 'About Direct pair', 'About ADEA Connect'])
   // SSH only goes one way, so it asks no direction; Direct pair offers every direction.
   ;[...methods.querySelectorAll('button')].find((b) => b.textContent?.startsWith('SSH'))!.click()
   await settle()
@@ -278,9 +278,9 @@ test('Adea Connect explains where to approve and shows the paired list', async (
   }
   document.body.append(paired)
   const { done } = renderPane()
-  await openMethod('Adea Connect')
+  await openMethod('ADEA Connect')
   expect(document.body.textContent).toContain(
-    'Sign in to Adea on the other machine with this account, then approve it here.'
+    'Sign in to ADEA on the other machine with this account, then approve it here.'
   )
   clickButton('Show paired machines')
   await settle()

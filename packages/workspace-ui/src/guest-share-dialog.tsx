@@ -443,17 +443,26 @@ function GuestShareRow(props: {
     }
   }
   return (
-    <ItemGroupEntry
-      variant="outline"
-      stackTrailing
-      data-guest-share-id={props.share.id}
-      trailing={
-        <div class="flex flex-wrap items-center justify-end gap-2">
-          <StatusChip
-            tone={live() ? (props.share.firstOpenedAt ? 'success' : 'info') : 'neutral'}
-            label={guestShareState(props.share)}
-          />
-          <Show when={live() && props.share.allowFeedback && suggestions() === undefined}>
+    <ItemGroupEntry variant="outline" data-guest-share-id={props.share.id}>
+      <div class="flex min-w-0 items-start justify-between gap-3">
+        <ItemTitle>Made {at(props.share.createdAt)}</ItemTitle>
+        <StatusChip
+          tone={live() ? (props.share.firstOpenedAt ? 'success' : 'info') : 'neutral'}
+          label={guestShareState(props.share)}
+        />
+      </div>
+      <ItemDescription clamp={false}>
+        {props.share.revokedAt
+          ? `Revoked ${at(props.share.revokedAt)}`
+          : `${live() ? 'Works until' : 'Ended'} ${at(props.share.expiresAt)}`}
+        {props.share.firstOpenedAt ? ` · First opened ${at(props.share.firstOpenedAt)}` : ''}
+        {props.share.lastOpenedAt && props.share.openCount > 1
+          ? ` · Last opened ${at(props.share.lastOpenedAt)}`
+          : ''}
+      </ItemDescription>
+      <Show when={live()}>
+        <div class="flex flex-wrap items-center gap-2 pt-1.5">
+          <Show when={props.share.allowFeedback && suggestions() === undefined}>
             <Button
               type="button"
               variant="outline"
@@ -463,30 +472,17 @@ function GuestShareRow(props: {
               Suggestions
             </Button>
           </Show>
-          <Show when={live()}>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={props.busy}
-              onClick={() => props.onRevoke()}
-            >
-              Revoke
-            </Button>
-          </Show>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={props.busy}
+            onClick={() => props.onRevoke()}
+          >
+            Revoke
+          </Button>
         </div>
-      }
-    >
-      <ItemTitle>Made {at(props.share.createdAt)}</ItemTitle>
-      <ItemDescription>
-        {props.share.revokedAt
-          ? `Revoked ${at(props.share.revokedAt)}`
-          : `${live() ? 'Works until' : 'Ended'} ${at(props.share.expiresAt)}`}
-        {props.share.firstOpenedAt ? ` · First opened ${at(props.share.firstOpenedAt)}` : ''}
-        {props.share.lastOpenedAt && props.share.openCount > 1
-          ? ` · Last opened ${at(props.share.lastOpenedAt)}`
-          : ''}
-      </ItemDescription>
+      </Show>
       <Show when={failed()}>
         <Text variant="caption" tone="muted">
           Suggestions could not be loaded.

@@ -373,7 +373,9 @@ export function RoamComposer(props: {
             <For each={props.returned ?? []} keyed={(item) => item.item}>
               {(item) => (
                 <div class="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-                  <span class="min-w-0 flex-1 truncate">Not sent: {item().text || 'Image'}</span>
+                  <span class="min-w-0 flex-1 truncate" title={item().text || undefined}>
+                    Not sent: {item().text || 'Image'}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"

@@ -82,6 +82,18 @@ test('the keys follow a rebinding, and leave the tip when the shortcut is off', 
   expect(button.hasAttribute('aria-keyshortcuts')).toBe(false)
 })
 
+test('with no branch to name, the bar over Git reads Git', () => {
+  dispose = render(
+    () => (
+      <TooltipProvider>
+        <FilesSectionBar expanded icon="branch" onToggle={() => {}} />
+      </TooltipProvider>
+    ),
+    document.body
+  )
+  expect(document.querySelector('.dev-sidebar-files__bar-label')?.textContent).toBe('Git')
+})
+
 // Up to @adea-ai/ui 0.171.x ActionButton held back the tip of any aria-expanded="true" control,
 // so "Collapse files" never showed while the section was open. Drop this gate once the pin is
 // 0.172.0 or later.

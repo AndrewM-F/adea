@@ -1,6 +1,6 @@
 /*
  * The folder typeahead every path field shares: the Add project palette and `PathPicker`. A typed
- * path that starts with `/` or `~/` (or a drive on Windows) lists its directory once through
+ * path that starts with `/` or `~/` (or a Windows drive) lists its directory once through
  * `dev.project.browse`, and later keystrokes in that directory filter the cached names, as T3
  * Code's add-project palette does. The path rules are T3's (../sidebar/t3-browse-path.ts).
  *
@@ -71,8 +71,6 @@ export function runtimePathBrowse(
   )
 }
 
-const platform = () => (typeof navigator === 'undefined' ? '' : navigator.platform)
-
 const failureMessage = (error: unknown) =>
   error instanceof Error && error.message ? error.message : 'The runtime is unavailable.'
 
@@ -115,7 +113,6 @@ export function createPathBrowser(options: {
   const path = createMemo(() =>
     getFilesystemBrowsePath(
       options.query(),
-      platform(),
       (options.enabled?.() ?? true) && Boolean(options.browse())
     )
   )

@@ -185,14 +185,14 @@ test('the dialog: two choices, then the steps with their state and the error wit
   )
   await settle()
   const dialog = document.body.querySelector('[data-adea-setup="box"]')!
-  expect(dialog.textContent).toContain('Set up Adea on Build box')
+  expect(dialog.textContent).toContain('Set up ADEA on Build box')
   const radios = () => [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
   expect(radios().map((radio) => radio.value)).toEqual(['server', 'desktop', 'account', 'direct'])
   expect(
     [...dialog.querySelectorAll('button[aria-label^="About "]')].map((b) =>
       b.getAttribute('aria-label')
     )
-  ).toEqual(['About Set up Adea', 'About Install', 'About Connect'])
+  ).toEqual(['About Set up ADEA', 'About Install', 'About Connect'])
   ;[...dialog.querySelectorAll<HTMLElement>('[role="radio"]')]
     .find((item) =>
       (item.closest('[data-slot="radio-group-item"]') ?? item.parentElement)?.textContent?.includes(
@@ -206,7 +206,7 @@ test('the dialog: two choices, then the steps with their state and the error wit
   const rows = [...dialog.querySelectorAll('[data-adea-setup-row]')].map((row) => row.textContent)
   expect(rows).toEqual([
     'Connect over SSHDone',
-    'Install Adea ServerDone',
+    'Install ADEA ServerDone',
     'Start as a serviceDone',
     'Pair directlyFailed',
   ])
@@ -253,7 +253,7 @@ test('the picker offers Set up Adea for an SSH machine just added there', async 
   setTaken(['old', 'build'])
   await settle()
   expect(container.querySelector('[data-ssh-just-added]')?.textContent).toContain('build added')
-  ;[...container.querySelectorAll('button')].find((b) => b.textContent === 'Set up Adea')!.click()
+  ;[...container.querySelectorAll('button')].find((b) => b.textContent === 'Set up ADEA')!.click()
   expect(setUp).toEqual(['build'])
   dispose()
   container.remove()
@@ -376,7 +376,7 @@ const menuItem = (text: string) =>
     (element) => element.textContent?.trim() === text
   )
 const openAdeaMenu = async (title: string) => {
-  const trigger = document.querySelector<HTMLElement>(`[aria-label="Adea on ${title}"]`)
+  const trigger = document.querySelector<HTMLElement>(`[aria-label="ADEA on ${title}"]`)
   if (!trigger) throw new Error(`no Adea menu for ${title}`)
   trigger.click()
   await settle()
@@ -420,7 +420,7 @@ test('an SSH row in Your machines offers Set up Adea, which opens the setup dial
   try {
     await openAdeaMenu('box')
     expect(menuItem('Restart')).toBeUndefined()
-    menuItem('Set up Adea')!.click()
+    menuItem('Set up ADEA')!.click()
     for (let tick = 0; tick < 3; tick += 1) await settle()
     expect(document.querySelector('[data-adea-setup="box"]')).not.toBeNull()
   } finally {
@@ -457,14 +457,14 @@ test('once Adea is connected, the row menu runs the service actions and shows th
   )
   try {
     await openAdeaMenu('Lab box')
-    expect(menuItem('Set up Adea')).toBeUndefined()
+    expect(menuItem('Set up ADEA')).toBeUndefined()
     menuItem('Restart')!.click()
     await settle()
     await openAdeaMenu('Lab box')
     menuItem('Logs')!.click()
     for (let tick = 0; tick < 3; tick += 1) await settle()
     expect(calls).toEqual(['box:restart', 'box:logs'])
-    expect(document.body.textContent).toContain('Adea logs on Lab box')
+    expect(document.body.textContent).toContain('ADEA logs on Lab box')
     expect(document.body.textContent).toContain('serve: listening')
   } finally {
     dispose()

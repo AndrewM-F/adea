@@ -345,7 +345,7 @@ const ROUTE_LABEL: Readonly<Record<DirectoryRoute['via'], string>> = {
   local: 'This computer',
   ssh: 'SSH',
   direct: 'Direct pair',
-  account: 'Adea Connect',
+  account: 'ADEA Connect',
   nearby: 'Nearby',
 }
 
@@ -360,7 +360,7 @@ export function routeSummary(entry: DirectoryEntry): string {
 const CONNECTION_LABEL: Readonly<Partial<Record<DirectoryRoute['via'], string>>> = {
   ssh: 'SSH',
   direct: 'Direct pair',
-  account: 'Adea Connect',
+  account: 'ADEA Connect',
 }
 
 /** A chip for each way a machine is connected (SSH, Direct pair, Adea Connect), strongest first. */
@@ -370,8 +370,8 @@ export function connectionLabels(entry: DirectoryEntry): readonly string[] {
 }
 
 const INSTALL_LABEL: Readonly<Record<AdeaInstall['kind'], string>> = {
-  desktop: 'Adea Desktop',
-  server: 'Adea Server',
+  desktop: 'ADEA Desktop',
+  server: 'ADEA Server',
 }
 
 /** The install of Adea a machine runs, with its version: `Adea Server v0.158.0`. */

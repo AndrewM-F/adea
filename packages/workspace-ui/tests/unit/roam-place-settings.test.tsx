@@ -194,6 +194,9 @@ describe('Roam place settings', () => {
     const view = await open('shop')
     await until(() => Boolean(view.button('Archive')), 'archive')
     view.button('Archive')!.click()
+    await until(() => Boolean(document.querySelector('[role="alertdialog"]')), 'the question')
+    const answer = [...document.querySelectorAll('[role="alertdialog"] button')].at(-1)!
+    expect(answer.className).toContain('destructive')
     await view.answer('Archive')
     await until(() => !view.text().includes('Shop'), 'it gone')
     chooseRoamPlace('web')

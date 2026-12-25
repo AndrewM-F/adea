@@ -91,11 +91,11 @@ describe('which task the lead takes next', () => {
     ).toBe('This workspace isn’t available. Reload, then retry.')
     // The fetch never got an answer.
     expect(taskWriteFailureCopy(new TypeError('Failed to fetch'), 'create')).toBe(
-      'Adea is unreachable. Try again shortly.'
+      'ADEA is unreachable. Try again shortly.'
     )
     // This Mac's own task board did not answer through the shell bridge.
     expect(taskWriteFailureCopy(new Error('local_agent_unavailable'), 'create')).toBe(
-      'This computer’s task board isn’t responding. Restart Adea.'
+      'This computer’s task board isn’t responding. Restart ADEA.'
     )
     expect(taskWriteFailureCopy(new ApiClientError('x', 428), 'save')).toBe(
       'Something changed. Try again.'

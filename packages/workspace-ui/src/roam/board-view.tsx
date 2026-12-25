@@ -834,7 +834,7 @@ export function BoardView(props: BoardViewProps) {
             <Button
               variant="ghost"
               size="sm"
-              disabled={items().length === 0 || !access().live}
+              disabled={items().length === 0 || !access().live || ended() !== undefined}
               onClick={() => setClearing(true)}
             >
               Clear

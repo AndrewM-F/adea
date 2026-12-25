@@ -34,7 +34,7 @@ export { createHostedSimController } from './hosted-agent-sim-controller'
 
 /** How the signed-out notice names the surface it stands in for. */
 const SIGN_IN_TITLE: Record<SimSurface, string> = {
-  hq: 'Sign in to use HQ',
+  hq: 'Sign in to use Agent Sim',
   'room-designer': 'Sign in to use the room designer',
   'character-designer': 'Sign in to use the character designer',
 }

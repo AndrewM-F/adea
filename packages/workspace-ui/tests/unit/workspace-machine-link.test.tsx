@@ -97,7 +97,7 @@ const leadRow = () =>
 test('Octy on This computer reads the models from this computer when no machine is connected', async () => {
   mount(thisComputer)
   await settle()
-  expect(leadRow()?.textContent).toContain('deepseek-v4.1-flash')
+  expect(leadRow()?.textContent).toContain('Deepseek V4.1 Flash')
   expect(leadRow()?.textContent).not.toContain('Unavailable')
 })
 

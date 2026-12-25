@@ -371,7 +371,7 @@ test('MiniPreview projects the designed lane label and its header contains the M
 
   const frame = page.locator('section[aria-label="Browser preview"]')
   await expect(frame).toBeVisible()
-  await expect(frame).toContainText('Mirroring Task-owned agent · gen 7')
+  await expect(frame).toContainText('Mirroring Task-owned agent')
   await expect(frame).not.toContainText('task_owned')
 
   const header = frame.locator('> header')
@@ -482,7 +482,7 @@ test('BrowserPane refreshes before surfacing a stale viewport generation error',
   })
 
   await devTool(pane, 'Lanes and ports')
-  await expect(pane).toContainText('gen 8')
+  await expect(pane.locator('[data-lane-generation="8"]')).toBeVisible()
   await expect(errorToasts(page)).toHaveCount(0)
 })
 
@@ -819,7 +819,7 @@ test('BrowserPane ignores a late screenshot success after lane generation change
 
   await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
-  await expect(pane).toContainText('gen 8')
+  await expect(pane.locator('[data-lane-generation="8"]')).toBeVisible()
   await page.evaluate(({ id, ref }) => window.browserPaneHarness.resolveScreenshot(id, ref), {
     id: deferredId,
     ref: screenshotReference('00000000-0000-4000-8000-000000000008'),
@@ -851,7 +851,7 @@ test('BrowserPane ignores a late screenshot error after lane generation changes'
 
   await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
-  await expect(pane).toContainText('gen 8')
+  await expect(pane.locator('[data-lane-generation="8"]')).toBeVisible()
   await page.evaluate(({ id, error }) => window.browserPaneHarness.rejectScreenshot(id, error), {
     id: deferredId,
     error: {
@@ -1312,7 +1312,7 @@ test('BrowserPane does not show a late cookie commit after the lane generation c
 
   await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
-  await expect(pane.getByText('gen 8', { exact: true })).toBeVisible()
+  await expect(pane.locator('[data-lane-generation="8"]')).toBeVisible()
   await expect(chromeChooseButton(pane)).toBeVisible()
   await expect(pane.locator('.dev-browser__cookies-preview')).toHaveCount(0)
 

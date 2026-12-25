@@ -1,14 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  fsyncSync,
-  linkSync,
-  openSync,
-  renameSync,
-  unlinkSync,
-  writeSync,
-} from 'node:fs'
+import { closeSync, fsyncSync, linkSync, openSync, renameSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+
+import { writeFullySync } from './durable-file'
 
 function removeQuietly(path: string): void {
   try {
@@ -35,7 +29,7 @@ function writeTemporary(path: string, content: string | Uint8Array, mode: number
   const temporary = join(dirname(path), `.adea-tmp-${randomUUID()}`)
   const fd = openSync(temporary, 'wx', mode)
   try {
-    writeSync(fd, typeof content === 'string' ? Buffer.from(content, 'utf8') : content)
+    writeFullySync(fd, typeof content === 'string' ? Buffer.from(content, 'utf8') : content)
     fsyncSync(fd)
   } catch (error) {
     closeSync(fd)

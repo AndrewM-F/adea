@@ -2,12 +2,14 @@ import type { ApiAddressedTurn, ApiAddressedTurnInput } from '@adea-ai/api-clien
 import type { AgentSummary, ChannelSummary, WorkspaceSummary } from '@adea-ai/types'
 
 import { externalDeliveryText } from './external-agent-labels'
+import { LEAD_RUN_NOT_PERMITTED_COPY } from './machine-selection'
 
 /**
  * Presentation and intent rules for addressed Agent turns in a group conversation (adea-ai/adea#1179).
  * Everything here is pure: the server decides what happened, this module only says it truthfully.
  */
 
+export { LEAD_RUN_NOT_PERMITTED_COPY }
 export { recipientsSubmissionContext } from './recipients-submission-context'
 
 const UNKNOWN_WORKSPACE = 'Another workspace'
@@ -250,14 +252,6 @@ export function turnsByTrigger(
 }
 
 export type AddressingFailure = Readonly<{ retryable: boolean; text: string }>
-
-/**
- * Asking a group's Agent starts a run as the person who asks, on a machine they command. Only
- * workspace owners and admins (`runtime.invoke`) command one: the signed sender keyring lists a
- * plain member's session for reading only and cannot list their machine at all, so a member's turn
- * could never start. Members read and write in the group.
- */
-export const LEAD_RUN_NOT_PERMITTED_COPY = 'Only workspace owners and admins can ask Agents here.'
 
 /** Whether the signed-in person may ask the group's Agents; null until their role is read. */
 export function canAskGroupAgents(role: string | undefined): boolean | null {

@@ -90,7 +90,6 @@ const tabGo = { id: 'dev.tab-go', label: 'Go to tab', keys: '1–9' } as const
 const railGo = { id: 'app.rail-go', label: 'Go to a rail view', keys: '1–9' } as const
 const channelMove = { id: 'agent.channel-move', label: 'Move between channels' } as const
 const blockStep = { id: 'dev.terminal-block', label: 'Previous or next command block' } as const
-const editorTab = { id: 'dev.editor-tab', label: 'Previous or next open file' } as const
 const railMove = { id: 'focus.rail-move', label: 'Move a rail view up or down' } as const
 const widgetMove = { id: 'focus.home-widget-move', label: 'Move a Home widget' } as const
 const hunkStep = { id: 'focus.diff-hunk', label: 'Previous or next change' } as const
@@ -321,7 +320,6 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     label: 'Previous open file',
     scope: 'dev',
     keys: 'ctrl+shift+tab',
-    group: editorTab,
     terminal: 'never',
   },
   {
@@ -329,7 +327,6 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
     label: 'Next open file',
     scope: 'dev',
     keys: 'ctrl+tab',
-    group: editorTab,
     terminal: 'never',
   },
   // The browser chords follow Chrome's own (Cmd/Ctrl+Shift+C picks an element) and work while the
@@ -1125,7 +1122,7 @@ export function chordCaps(id: string, modLabel: string): string[] {
   return chord ? chordKeys(chord, modLabel, keyLabel(chord.key), true) : []
 }
 
-/** The keys of a chord in drawing order. `tooltip` draws a Mac's ⌥ as the glyph. */
+/** The keys of a chord in drawing order. `tooltip` draws a Mac's glyphs in ⌃⌥⇧⌘ order. */
 function chordKeys(chord: Chord, modLabel: string, key: string, tooltip = false): string[] {
   if (isMacLabel(modLabel)) {
     if (tooltip)
@@ -1140,7 +1137,7 @@ function chordKeys(chord: Chord, modLabel: string, key: string, tooltip = false)
       ...(chord.ctrl ? ['⌃'] : []),
       ...(chord.meta ? ['⌘'] : []),
       ...(chord.shift ? ['⇧'] : []),
-      ...(chord.alt ? ['Alt'] : []),
+      ...(chord.alt ? ['⌥'] : []),
       key,
     ]
   }

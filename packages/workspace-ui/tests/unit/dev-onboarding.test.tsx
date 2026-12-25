@@ -19,7 +19,7 @@ GlobalRegistrator.register()
 
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
-const { flush } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
 const model = await import('../../src/dev-onboarding/model')
 const { noteDevProjects } = await import('../../src/dev-onboarding/progress')
 const { DevOnboarding } = await import('../../src/dev-onboarding/dev-onboarding')
@@ -418,6 +418,42 @@ describe('How do you want to work? (per-machine failures)', () => {
       expect(without.some((choice) => choice.pairs.includes('GitButler'))).toBe(false)
       expect(without.find((choice) => choice.recommended)?.mode).toBe('local')
     }
+  })
+
+  // A setup resumed at this stage mounts it before the machine list is in.
+  test('a machine that arrives after the stage opened is read too', async () => {
+    const reads: string[] = []
+    const fleet = createPrerequisiteFleet({
+      port: (machineId) => ({
+        status: async () => {
+          reads.push(machineId)
+          return report('ready')
+        },
+        install: async () => report('ready'),
+        cancel: async () => report('ready'),
+        defer: async () => report('ready'),
+      }),
+    })
+    const [targets, setTargets] = createSignal<readonly MachineTarget[]>([target('local')])
+    const container = mount(() => (
+      <ExecutionStage
+        targets={targets()}
+        local={localPrefs().local}
+        fleet={fleet}
+        mode="local"
+        overrides={{}}
+        onChange={() => undefined}
+        onDone={() => undefined}
+        onSkip={() => undefined}
+        onBack={() => undefined}
+      />
+    ))
+    const readiness = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-execution-machine="${id}"]`)?.dataset.readiness
+    await waitFor(() => readiness('local') === 'ready', 'this computer read')
+    setTargets([target('local'), target('direct:box', { directId: 'box' })])
+    await waitFor(() => readiness('direct:box') === 'ready', 'the late machine read')
+    expect(reads).toEqual(['local', 'direct:box'])
   })
 
   test('one machine failing its install keeps its retry; setup continues with the other', async () => {

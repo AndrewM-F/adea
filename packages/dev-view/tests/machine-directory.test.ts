@@ -220,7 +220,7 @@ describe('connection and install chips', () => {
     const [, studio] = buildMachineDirectory({ direct: [direct('d1', CODE)], peers: [peer] })
     expect(studio?.routes.map((route) => route.via)).toEqual(['direct'])
     expect(connectionLabels(studio!)).toEqual(['Direct pair'])
-    expect(installLabel(studio!.install)).toBe('Adea Server v0.158.0')
+    expect(installLabel(studio!.install)).toBe('ADEA Server v0.158.0')
   })
 
   test('an account machine keeps its install without folding in a similar SSH label', () => {
@@ -232,8 +232,8 @@ describe('connection and install chips', () => {
     })
     const enrolled = findMachineEntry(entries, 'device:node-1')!
     expect(entries).toHaveLength(3)
-    expect(connectionLabels(enrolled)).toEqual(['Adea Connect'])
-    expect(installLabel(enrolled.install)).toBe('Adea Desktop v0.158.0-dev.3')
+    expect(connectionLabels(enrolled)).toEqual(['ADEA Connect'])
+    expect(installLabel(enrolled.install)).toBe('ADEA Desktop v0.158.0-dev.3')
   })
 
   test('a machine only seen nearby has no connection chip', () => {
@@ -247,5 +247,5 @@ test('This computer carries the install of Adea it runs, for its Adea Desktop ch
     thisComputer: { os: 'macOS', install: { kind: 'desktop', version: '0.170.1' } },
   })
   expect(local).toMatchObject({ id: 'local', install: { kind: 'desktop', version: '0.170.1' } })
-  expect(installLabel(local!.install)).toBe('Adea Desktop v0.170.1')
+  expect(installLabel(local!.install)).toBe('ADEA Desktop v0.170.1')
 })

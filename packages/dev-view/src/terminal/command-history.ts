@@ -48,33 +48,54 @@ export function addProjectCommand(histories: Histories, key: string, command: st
 
 let storage: HistoryStorage | undefined
 let loaded = false
+/** The stored text `histories` stands for. */
+let known: string | null | undefined
 const [histories, setHistories] = createCurrentSignal<Histories>(new Map())
 
 function ensureLoaded(): void {
   if (loaded) return
   loaded = true
   storage = browserStorage()
+  known = storedText()
+  setHistories(parseCommandHistories(known))
+}
+
+function storedText(): string | null | undefined {
   try {
-    setHistories(parseCommandHistories(storage?.getItem(STORAGE_KEY)))
+    return storage?.getItem(STORAGE_KEY)
   } catch {
     // Storage may be blocked: history lasts for this page load.
+    return known
   }
+}
+
+/**
+ * The histories as they are stored now. A sign-out deletes them and another window adds to them
+ * while this one stays open: what this window remembered must not show, or be saved, over that.
+ */
+function currentHistories(): Histories {
+  const remembered = histories()
+  const text = storedText()
+  return text === known ? remembered : parseCommandHistories(text)
 }
 
 /** A project's commands, newest first; reactive, so every terminal of the project follows it. */
 export function projectCommandHistory(key: string): readonly string[] {
   ensureLoaded()
-  return histories().get(key) ?? []
+  return currentHistories().get(key) ?? []
 }
 
 /** Remembers a command a terminal of the project ran. */
 export function rememberProjectCommand(key: string, command: string): void {
   ensureLoaded()
   if (command.trim() === '') return
-  const next = addProjectCommand(histories(), key, command)
+  const next = addProjectCommand(currentHistories(), key, command)
+  known = storedText()
   setHistories(next)
   try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(next)))
+    const text = JSON.stringify(Object.fromEntries(next))
+    storage?.setItem(STORAGE_KEY, text)
+    if (storage) known = text
   } catch {
     // Storage may be full or blocked: the history holds for this page load.
   }
@@ -84,5 +105,6 @@ export function rememberProjectCommand(key: string, command: string): void {
 export function resetCommandHistoryForTests(source?: HistoryStorage): void {
   loaded = source !== undefined
   storage = source
-  setHistories(source ? parseCommandHistories(source.getItem(STORAGE_KEY)) : new Map())
+  known = source?.getItem(STORAGE_KEY)
+  setHistories(parseCommandHistories(known))
 }

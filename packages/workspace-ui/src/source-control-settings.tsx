@@ -253,7 +253,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                   >
                     <Caption>
                       {!props.gitbutler
-                        ? 'Available in Adea Desktop.'
+                        ? 'Available in ADEA Desktop.'
                         : "GitButler status isn't available right now."}
                     </Caption>
                   </Show>

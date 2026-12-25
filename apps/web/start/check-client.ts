@@ -5,6 +5,7 @@ import { gzipSync } from 'node:zlib'
 import {
   desktopOnlyClientModule,
   forbiddenClientModule,
+  octyPageClientModule,
   PRIVATE_ENV_NAMES,
 } from './client-policy.ts'
 import {
@@ -62,6 +63,9 @@ if (fixtureModules.length)
 const desktopOnlyWorkspaceModules = renderedModules.filter(desktopOnlyClientModule)
 if (!desktop && desktopOnlyWorkspaceModules.length)
   throw new Error(`Desktop-only workspace in web output: ${desktopOnlyWorkspaceModules.join(', ')}`)
+const octyPageModules = renderedModules.filter(octyPageClientModule)
+if (desktop && octyPageModules.length)
+  throw new Error(`Octy phone pages in desktop output: ${octyPageModules.join(', ')}`)
 
 // The trimZodLocales Vite plugin narrows zod's locales barrel to English; a
 // dependency update that routes around it must be caught here, not in a

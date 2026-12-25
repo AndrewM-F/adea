@@ -113,6 +113,10 @@ async function mockWorkspace(page: Page) {
   await page.route(`${base}/channels/*/guest-shares`, (route) =>
     route.fulfill(json({ shares: [] }))
   )
+  // An older server, which has no batched read: the machine picker then asks the routes below.
+  await page.route(`${base}/relay/machines`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '' })
+  )
   // Its main machine is paired, so a browser it has not approved can ask it.
   await page.route(`${base}/runtime-nodes`, (route) =>
     route.fulfill(json({ nodes: [{ pairingState: 'paired' }] }))

@@ -46,7 +46,7 @@ test('a GitLab remote gets a Merge request section, a draft MR and a server reba
   await pane.getByRole('button', { name: 'Create draft MR' }).click()
   const notices = page.getByRole('region', { name: 'Notifications' })
   await expect(notices.getByText('Draft merge request created.', { exact: true })).toBeVisible()
-  await expect(pane.getByText(/#12/)).toBeVisible()
+  await expect(pane.getByText(/!12/)).toBeVisible()
   const created = (await calls(page)).find(
     (call) => call.operation === 'dev.gitlab.createPullRequest'
   )

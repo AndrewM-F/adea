@@ -161,7 +161,7 @@ export function windowsTaskXml(
   const xml = [
     '<?xml version="1.0" encoding="UTF-16"?>',
     `<Task version="1.2" xmlns="${TASK_NAMESPACE}">`,
-    '  <RegistrationInfo><Description>Adea: this machine’s Pi agent (adea serve)</Description></RegistrationInfo>',
+    '  <RegistrationInfo><Description>ADEA: this machine’s Pi agent (adea serve)</Description></RegistrationInfo>',
     `  <Triggers><LogonTrigger><Enabled>true</Enabled>${user}</LogonTrigger></Triggers>`,
     '  <Principals>',
     `    <Principal id="Author">${user}<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>`,
@@ -220,7 +220,7 @@ export function servicePlan(
       path,
       contents: [
         '[Unit]',
-        'Description=Adea: this machine’s Pi agent (adea serve)',
+        'Description=ADEA: this machine’s Pi agent (adea serve)',
         'After=network-online.target',
         'Wants=network-online.target',
         '',

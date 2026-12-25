@@ -447,7 +447,7 @@ export function createRelayLeadTurn(options: {
       ])
     )
     const turnState = recorded.leadTurn
-    console.info('ADEA lead turn: Adea recorded the prepare', {
+    console.info('ADEA lead turn: ADEA recorded the prepare', {
       intentId,
       state: turnState.state,
       reasonCode: turnState.reasonCode ?? null,

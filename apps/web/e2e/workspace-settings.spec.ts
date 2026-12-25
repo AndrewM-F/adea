@@ -308,7 +308,7 @@ test('Device sync on the web is a read-only note that sync runs in the desktop a
   await tab.click()
   await expectTabControlsPanel(page, tab, 'Sync')
   const panel = settingsPanel(page, 'Sync')
-  await expect(panel).toContainText('Runs in Adea Desktop')
+  await expect(panel).toContainText('Runs in ADEA Desktop')
   await expect(panel).toContainText('Encrypted on your machines')
   await expect(panel.getByRole('switch')).toHaveCount(0)
   // Only the help icons are buttons here.
@@ -1129,7 +1129,7 @@ test('outside the desktop app providers say they stay on the workspace machine',
 }) => {
   await openControlPlaneHarness(page, 'unavailable', 'providers')
   const providers = settingsPanel(page, 'Providers')
-  await expect(providers.getByText('Manage providers in Adea Desktop.')).toBeVisible()
+  await expect(providers.getByText('Manage providers in ADEA Desktop.')).toBeVisible()
 })
 
 // Token values arrive as `#rrggbb`; computed colors as `rgb(r, g, b)`.
@@ -1153,7 +1153,7 @@ test('settings notes are plain copy and the palette resolves in the portaled pan
   // The Input & notifications section's note is always shown, so it is plain copy, never an
   // Alert bar, and it adds nothing to the page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
-  await expect(panelLocator.getByText('Applies to Adea Desktop.', { exact: true })).toBeVisible()
+  await expect(panelLocator.getByText('Applies to ADEA Desktop.', { exact: true })).toBeVisible()
   await expect(panelLocator.locator('[data-slot="alert"]')).toHaveCount(0)
   await expect(panelLocator.getByRole('alert')).toHaveCount(0)
   const probe = await page.evaluate(() => {

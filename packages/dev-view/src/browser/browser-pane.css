@@ -99,8 +99,13 @@
   max-height: 45%;
 }
 
-.dev-browser .dev-browser__menu:empty {
-  display: none;
+/* No tool open: only the toolbar's own line stays between it and the page. */
+.dev-browser .dev-browser__menu[data-empty] {
+  padding: 0;
+}
+
+.dev-browser__menu[data-empty] + .dev-browser__viewport {
+  border-block-start: 0;
 }
 
 .dev-browser__tools {
@@ -427,8 +432,10 @@
   overflow-wrap: anywhere;
 }
 
+/* Why a profile cannot be read is shown in full. */
 .dev-browser__cookies .dev-browser__row-meta {
   max-width: 100%;
+  white-space: normal;
 }
 
 .dev-browser__cookies-domain-option {
@@ -487,6 +494,7 @@
   overflow-y: auto;
   gap: 0.25rem;
   padding: 0.125rem 0.5rem 0.375rem;
+  border-block-end: 1px solid var(--border);
 }
 
 .dev-browser__annotate > * {

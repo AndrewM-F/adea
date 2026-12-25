@@ -224,7 +224,7 @@ export function usageLimitDetail(account: UsageLimitAccount, now = Date.now()): 
 
 /** One machine's status line under its name (adea#403). */
 export function machineUsageSummary(machine: MergedMachineUsage, now = Date.now()): string {
-  if (machine.status === 'unsupported') return 'Update Adea there to see its usage limits'
+  if (machine.status === 'unsupported') return 'Update ADEA there to see its usage limits'
   if (machine.status === 'unavailable') return 'Cannot be reached now'
   const when = ago(machine.observedAt, now)
   if (machine.status === 'stale')
@@ -422,7 +422,7 @@ export function UsageLimitsPane(props: {
   return (
     <SettingsSection
       title="Usage limits"
-      help="Plan usage left on Home, read from each tool's own sign-in on this Mac and on your other machines. An account signed in on more than one machine counts once."
+      help="Plan usage left on Home, read from each tool's own sign-in on this computer and on your other machines. An account signed in on more than one machine counts once."
     >
       <Show
         when={accounts()}

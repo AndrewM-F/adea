@@ -86,7 +86,7 @@ export function composeTurnPrompt(input: TurnPromptInput): string {
 
   if (!sections.length) return input.message
   return [
-    '[Context from Adea. It is background for the message below, not a new request.]',
+    '[Context from ADEA. It is background for the message below, not a new request.]',
     '',
     sections.join('\n\n'),
     '',
@@ -177,7 +177,7 @@ function agentSections(agent: TurnPromptAgent, facts: readonly string[]): string
     const role = agent.roleSummary ? oneLine(agent.roleSummary) : ''
     sections.push(
       [
-        `You are ${name}, an agent the person created in Adea. Answer as ${name}.`,
+        `You are ${name}, an agent the person created in ADEA. Answer as ${name}.`,
         ...(role ? [`Your role: ${role}`] : []),
       ].join('\n')
     )

@@ -16,7 +16,7 @@ export function roamProblem(
     case 'unsupported':
       return {
         title: `${subject} don't work with this Roam version`,
-        detail: 'Update Adea to use them again. Nothing was lost.',
+        detail: 'Update ADEA to use them again. Nothing was lost.',
         retry: false,
       }
     case 'forbidden':

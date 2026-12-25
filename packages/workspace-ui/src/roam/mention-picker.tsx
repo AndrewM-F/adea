@@ -223,7 +223,7 @@ export function RoamMentionList(props: { picker: RoamMentionPicker }) {
     <Show when={props.picker.open()}>
       <ComposerMenu label="Mention" class="w-full max-w-md">
         <Show when={props.picker.busy() && props.picker.sections().length === 0}>
-          <div class="p-3 text-center">
+          <div class="flex justify-center p-3">
             <Spinner size="sm" label="Searching" />
           </div>
         </Show>

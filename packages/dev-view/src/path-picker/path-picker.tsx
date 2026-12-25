@@ -63,6 +63,9 @@ export type PathPickerProps = Readonly<{
   readonly?: boolean
   required?: boolean
   size?: 'sm' | 'md'
+  /** The list takes room under the field instead of floating over what follows: for a field at
+   *  the end of a dialog, whose edge would cut a floating list off. */
+  inlineList?: boolean
   class?: string
   /** The Browse button's name; "Browse for a folder" or "Browse for a file" by default. */
   browseLabel?: string
@@ -328,7 +331,10 @@ export function PathPicker(props: PathPickerProps) {
         <div
           ref={(element: HTMLDivElement) => (list = element)}
           data-slot="path-picker-list"
-          class="absolute inset-x-0 top-full z-50 mt-1 flex flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-md"
+          class={cn(
+            'mt-1 flex flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground',
+            { 'absolute inset-x-0 top-full z-50 shadow-md': !props.inlineList }
+          )}
           onKeyDown={(event: KeyboardEvent) => {
             // Esc in the list closes it and returns to the field.
             if (event.key !== 'Escape') return

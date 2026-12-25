@@ -475,12 +475,13 @@ export function FilesChanged(props: {
           </Popover>
         </Show>
       </div>
-      <Show when={props.error}>
-        <StateMessage title="Changed files could not be loaded" description={props.error} />
-      </Show>
       <Show
-        when={!props.loading || props.files}
-        fallback={<LoadingRows label="Loading changed files" />}
+        when={!props.error && (!props.loading || props.files)}
+        fallback={
+          <Show when={props.error} fallback={<LoadingRows label="Loading changed files" />}>
+            <StateMessage title="Changed files could not be loaded" description={props.error} />
+          </Show>
+        }
       >
         <div class="dev-scm-files">
           <nav class="dev-scm-files__nav" aria-label="Changed files">

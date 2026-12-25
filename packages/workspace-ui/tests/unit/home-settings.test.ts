@@ -388,6 +388,9 @@ describe('reminder due dates', () => {
     expect(homeReminderDueLabel(at(14, 9), now)!.label.startsWith('Tomorrow')).toBe(true)
     expect(homeReminderDueLabel(at(13, 9), now)).toMatchObject({ overdue: true })
     expect(homeReminderDueLabel('not a date', now)).toBeUndefined()
+    // Written as Home's clock is.
+    expect(homeReminderDueLabel(at(13, 15), now, '24h')!.short).toBe('15:00')
+    expect(homeReminderDueLabel(at(13, 15), now, '12h')!.short).toMatch(/^3:00\sPM$/u)
   })
 })
 

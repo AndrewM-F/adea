@@ -730,7 +730,7 @@ async function assertSupportedWorkspaceDeletion(
     )
   if (!device)
     throw new WorkspaceCleanupRequiredError(
-      'Open this workspace in Adea Desktop to verify device-local cleanup before deletion. The browser cannot verify device resources; the workspace has been kept.'
+      'Open this workspace in ADEA Desktop to verify device-local cleanup before deletion. The browser cannot verify device resources; the workspace has been kept.'
     )
 }
 /**

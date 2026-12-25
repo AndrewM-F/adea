@@ -2,8 +2,6 @@ import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import { createSignal } from 'solid-js'
 
-import { LEAD_RUN_NOT_PERMITTED_COPY } from './addressed-turn-model'
-
 /**
  * Which of the person's machines runs Octy for a workspace. The workspace keeps one choice on Adea
  * (Settings › Octy, "Runs on"), the same in every browser and on every device; with none, its first
@@ -18,6 +16,15 @@ export const LOCAL_MACHINE_ID = 'local'
 /** This computer's agent host stopped answering: said once, wherever a turn would go. */
 export const LOCAL_HOST_UNREACHABLE_COPY =
   'This computer’s agent host isn’t responding. Nothing runs until it’s back.'
+
+/**
+ * Asking a group's Agent starts a run as the person who asks, on a machine they command. Only
+ * workspace owners and admins (`runtime.invoke`) command one: the signed sender keyring lists a
+ * plain member's session for reading only and cannot list their machine at all, so a member's turn
+ * could never start. Members read and write in the group. It lives here because every page reads this
+ * module, and only a group's composer reads addressed-turn-model.
+ */
+export const LEAD_RUN_NOT_PERMITTED_COPY = 'Only workspace owners and admins can ask Agents here.'
 
 /** A member without `runtime.invoke` commands no machine, so no machine is offered to them. */
 export const NO_OWN_MACHINE_COPY = LEAD_RUN_NOT_PERMITTED_COPY

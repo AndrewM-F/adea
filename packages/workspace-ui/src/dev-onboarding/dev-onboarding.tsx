@@ -294,7 +294,7 @@ export function DevOnboarding(props: DevOnboardingProps): JSX.Element {
                 when={harnesses()}
                 fallback={
                   <>
-                    <Text tone="muted">Agents install with Adea Desktop.</Text>
+                    <Text tone="muted">Agents install with ADEA Desktop.</Text>
                     <StageActions
                       onBack={back}
                       primary="Continue"

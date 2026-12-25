@@ -63,7 +63,7 @@ function PreviewFrame(props: { label: string; children: JSX.Element }): JSX.Elem
       role="img"
       aria-label={props.label}
       data-personalize-preview=""
-      class="flex h-16 w-28 shrink-0 overflow-hidden rounded-md border border-border bg-background text-foreground"
+      class="flex min-h-20 w-36 shrink-0 overflow-hidden rounded-md border border-border bg-background text-foreground"
     >
       {props.children}
     </div>
@@ -104,20 +104,20 @@ function LayoutPreview(props: { layout: DevSessionLayout }): JSX.Element {
 function TerminalPreview(props: { view: TerminalView }): JSX.Element {
   return (
     <PreviewFrame label={props.view === 'adea' ? 'ADEA terminal' : 'Shell prompt'}>
-      <div class="flex flex-1 flex-col gap-1 p-1.5 font-mono text-2xs leading-tight">
+      <div class="flex min-w-0 flex-1 flex-col gap-1 p-1.5 font-mono text-2xs leading-tight">
         <Show
           when={props.view === 'adea'}
           fallback={
             <>
-              <span>~ $ git status</span>
-              <span class="text-muted-foreground">nothing to commit</span>
+              <span class="truncate">~ $ git status</span>
+              <span class="truncate text-muted-foreground">nothing to commit</span>
               <span>~ $</span>
             </>
           }
         >
-          <span class="rounded-sm border border-border px-1">git status</span>
-          <span class="text-muted-foreground">nothing to commit</span>
-          <span class="mt-auto rounded-sm bg-muted px-1">Run a command</span>
+          <span class="truncate rounded-sm border border-border px-1">git status</span>
+          <span class="truncate text-muted-foreground">nothing to commit</span>
+          <span class="mt-auto truncate rounded-sm bg-muted px-1">Run a command</span>
         </Show>
       </div>
     </PreviewFrame>
@@ -127,20 +127,22 @@ function TerminalPreview(props: { view: TerminalView }): JSX.Element {
 function AgentPreview(props: { surface: SessionSurface }): JSX.Element {
   return (
     <PreviewFrame label={props.surface === 'chat' ? 'Agent as chat' : 'Agent in its terminal'}>
-      <div class="flex flex-1 flex-col gap-1 p-1.5 text-2xs leading-tight">
+      <div class="flex min-w-0 flex-1 flex-col gap-1 p-1.5 text-2xs leading-tight">
         <Show
           when={props.surface === 'chat'}
           fallback={
             <div class="flex flex-1 flex-col gap-0.5 rounded-sm border border-border p-1 font-mono">
-              <span>{'> fix the tests'}</span>
-              <span class="text-muted-foreground">Editing 2 files</span>
+              <span class="truncate">{'> fix the tests'}</span>
+              <span class="truncate text-muted-foreground">Editing 2 files</span>
             </div>
           }
         >
-          <span class="self-end rounded-md bg-primary px-1.5 text-primary-foreground">
+          <span class="max-w-full self-end truncate rounded-md bg-primary px-1.5 text-primary-foreground">
             Fix the tests
           </span>
-          <span class="self-start rounded-md bg-muted px-1.5">Editing 2 files</span>
+          <span class="max-w-full self-start truncate rounded-md bg-muted px-1.5">
+            Editing 2 files
+          </span>
         </Show>
       </div>
     </PreviewFrame>

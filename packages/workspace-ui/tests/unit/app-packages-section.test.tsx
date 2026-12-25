@@ -274,7 +274,7 @@ test('an unverified app is labelled, and its consent step warns before the permi
   await settle()
   const consent = document.querySelector('[data-step="consent"]')!.textContent ?? ''
   expect(consent).toContain('Unverified app')
-  expect(consent).toContain('It runs inside Adea with your access')
+  expect(consent).toContain('It runs inside ADEA with your access')
   expect(consent.indexOf('your access')).toBeLessThan(consent.indexOf('It will be able to'))
   button('Install')!.click()
   await settle()

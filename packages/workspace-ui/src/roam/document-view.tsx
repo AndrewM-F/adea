@@ -221,7 +221,7 @@ export function RoamDocumentView(props: {
       aria-label={props.name}
       data-roam-document=""
     >
-      <header class="flex min-w-0 items-center gap-1 border-b px-2 py-1.5">
+      <header class="flex min-w-0 flex-wrap items-center justify-end gap-1 border-b px-2 py-1.5">
         <ActionButton
           type="button"
           variant="ghost"
@@ -233,7 +233,7 @@ export function RoamDocumentView(props: {
         >
           <ArrowLeft aria-hidden="true" />
         </ActionButton>
-        <h2 class="m-0 min-w-0 flex-1 truncate text-sm font-medium" title={props.name}>
+        <h2 class="m-0 min-w-0 flex-1 basis-40 truncate text-sm font-medium" title={props.name}>
           {props.name}
         </h2>
         <Show when={ready()}>
@@ -415,7 +415,7 @@ function CommentPanel(props: {
             {(draft) => (
               <li class="flex min-w-0 items-start gap-1">
                 <div class="min-w-0 flex-1">
-                  <p class="m-0 truncate text-xs text-muted-foreground">
+                  <p class="m-0 truncate text-xs text-muted-foreground" title={draft().quote}>
                     {draft().quote === undefined
                       ? 'Whole document'
                       : `“${draft().quote}”${draft().from === undefined ? ' (deleted)' : ''}`}
@@ -439,7 +439,11 @@ function CommentPanel(props: {
           </For>
         </ul>
       </Show>
-      <p class="m-0 truncate text-xs text-muted-foreground" data-roam-comment-about="">
+      <p
+        class={{ 'm-0 text-xs text-muted-foreground': true, truncate: Boolean(props.quote) }}
+        title={props.quote || undefined}
+        data-roam-comment-about=""
+      >
         {props.quote
           ? `About “${props.quote}”`
           : 'About the whole document. Select text in Edit to comment on it.'}

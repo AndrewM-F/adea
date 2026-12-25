@@ -1606,7 +1606,7 @@ export function ConversationSurface(props: {
               <div
                 class={
                   props.titledByHost
-                    ? 'flex min-h-11 items-center justify-between gap-3'
+                    ? 'flex min-h-11 items-center justify-between gap-3 py-1'
                     : 'flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1'
                 }
               >
@@ -1635,7 +1635,7 @@ export function ConversationSurface(props: {
                 <div
                   class={cn(
                     'ml-auto flex items-center justify-end gap-1',
-                    !props.titledByHost && '@2xl:flex-1'
+                    !props.titledByHost && 'flex-wrap @2xl:flex-1'
                   )}
                 >
                   <Show when={props.titledByHost ? undefined : directAgent()}>

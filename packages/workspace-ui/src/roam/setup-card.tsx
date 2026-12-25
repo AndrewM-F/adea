@@ -102,6 +102,28 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
     }
   )
 
+  // The chosen model is known by its id; its name is in the models on offer.
+  const [offers, setOffers] = createSignal<readonly RoamProviderModels[]>()
+  createEffect(
+    () => {
+      const wanted =
+        settled() && step() === 'session' && status.value()?.model?.offered && !offers()
+      return wanted ? ([props.connection, props.workspace] as const) : undefined
+    },
+    (at) => {
+      if (!at) return undefined
+      const [connection, workspace] = at
+      const asked = new AbortController()
+      connection
+        .call('setup.models', workspace ? { workspace } : {}, { signal: asked.signal })
+        .then((read) => {
+          if (!asked.signal.aborted) setOffers(read)
+        })
+        .catch(() => {})
+      return () => asked.abort()
+    }
+  )
+
   // Not the signal: a second press can come before it has settled.
   let running = false
   const run = async (failed: string, action: () => Promise<void>) => {
@@ -138,12 +160,16 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
             <Show
               when={capped()}
               fallback={
-                <CardHeader>
-                  <CardTitle>Setup could not be read</CardTitle>
-                  <CardDescription>
-                    Your conversations and settings are not affected.
-                  </CardDescription>
-                  <CardAction>
+                <CardHeader class="flex flex-wrap items-start justify-between">
+                  <div class="flex w-min min-w-0 flex-auto flex-col gap-1">
+                    <CardTitle>
+                      <span class="block truncate leading-tight">Setup could not be read</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Your conversations and settings are not affected.
+                    </CardDescription>
+                  </div>
+                  <CardAction class="ms-auto">
                     <Button
                       type="button"
                       variant="outline"
@@ -156,10 +182,14 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
                 </CardHeader>
               }
             >
-              <CardHeader>
-                <CardTitle>{SPEND_CAP.reached}</CardTitle>
-                <CardDescription>{spendBlocked(spend.value())}</CardDescription>
-                <CardAction>
+              <CardHeader class="flex flex-wrap items-start justify-between">
+                <div class="flex w-min min-w-0 flex-auto flex-col gap-1">
+                  <CardTitle>
+                    <span class="block truncate leading-tight">{SPEND_CAP.reached}</span>
+                  </CardTitle>
+                  <CardDescription>{spendBlocked(spend.value())}</CardDescription>
+                </div>
+                <CardAction class="ms-auto">
                   <Button type="button" size="sm" onClick={openLeadTurnSpendSettings}>
                     {SPEND_CAP.raise}
                   </Button>
@@ -168,17 +198,23 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
             </Show>
           }
         >
-          <CardHeader>
-            <CardTitle>{skipped() ? 'Finish setting up' : 'Set up your agents'}</CardTitle>
-            <CardDescription>
-              {skipped()
-                ? step() === 'session'
-                  ? 'Your agents are ready. Start your first conversation.'
-                  : 'Agents need a provider and a model before they can answer.'
-                : 'Three steps to your first conversation.'}
-            </CardDescription>
+          <CardHeader class="flex flex-wrap items-start justify-between">
+            <div class="flex w-min min-w-0 flex-auto flex-col gap-1">
+              <CardTitle>
+                <span class="block truncate leading-tight">
+                  {skipped() ? 'Finish setting up' : 'Set up your agents'}
+                </span>
+              </CardTitle>
+              <CardDescription>
+                {skipped()
+                  ? step() === 'session'
+                    ? 'Your agents are ready. Start your first conversation.'
+                    : 'Agents need a provider and a model before they can answer.'
+                  : 'Three steps to your first conversation.'}
+              </CardDescription>
+            </div>
             <Show when={settled() && status.value()?.tour}>
-              <CardAction>
+              <CardAction class="ms-auto">
                 <Button
                   type="button"
                   variant={skipped() ? 'outline' : 'ghost'}
@@ -232,12 +268,13 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
                       now={step()}
                       icon={<Bot aria-hidden="true" />}
                       title="Choose a model"
-                      detail={modelDetail(current())}
+                      detail={modelDetail(current(), offers())}
                     >
                       <ModelStep
                         connection={props.connection}
                         workspace={props.workspace}
                         status={current()}
+                        onRead={setOffers}
                       />
                     </Step>
                     <Step
@@ -270,11 +307,19 @@ export function RoamSetupCard(props: RoamSetupCardProps) {
   )
 }
 
-function modelDetail(status: RoamSetupStatus): string {
+function modelDetail(
+  status: RoamSetupStatus,
+  offers: readonly RoamProviderModels[] | undefined
+): string {
   const { model } = status
   if (model && !model.offered && status.providers.length > 0)
     return `${model.model} is no longer available. Pick another one.`
-  if (model?.offered) return model.model
+  if (model?.offered)
+    return (
+      offers
+        ?.find(({ provider }) => provider === model.provider)
+        ?.models.find((each) => each.model === model.model)?.name ?? model.model
+    )
   return status.modelEditable
     ? 'New conversations start with it. You can switch at any time.'
     : 'A workspace owner chooses the model here.'
@@ -318,7 +363,9 @@ function Step(props: {
         }
       >
         <ItemTitle class="whitespace-normal">{props.title}</ItemTitle>
-        <ItemDescription clamp={false}>{props.detail}</ItemDescription>
+        <ItemDescription clamp={state() === 'done'} title={props.detail}>
+          {props.detail}
+        </ItemDescription>
       </Item>
     </li>
   )
@@ -329,6 +376,7 @@ function ModelStep(props: {
   connection: RoamConnection<RoamSetupOps>
   workspace: string | undefined
   status: RoamSetupStatus
+  onRead: (offers: readonly RoamProviderModels[]) => void
 }) {
   const [offers, setOffers] = createSignal<readonly RoamProviderModels[]>()
   const [failed, setFailed] = createSignal(false)
@@ -347,7 +395,9 @@ function ModelStep(props: {
       connection
         .call('setup.models', workspace ? { workspace } : {}, { signal: asked.signal })
         .then((read) => {
-          if (!asked.signal.aborted) setOffers(read)
+          if (asked.signal.aborted) return
+          setOffers(read)
+          props.onRead(read)
         })
         .catch(() => {
           if (!asked.signal.aborted) setFailed(true)

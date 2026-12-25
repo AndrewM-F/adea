@@ -86,7 +86,7 @@ describe('rebinding shortcuts', () => {
     ).toBe(true)
     expect(matchShortcut({ key: '3', metaKey: true }, 'dev.tab-3')).toBe(false)
     const row = shortcutRows(shortcutsForView('dev'), '⌘').find((r) => r.id === 'dev.tab-go')
-    expect(row?.keys).toEqual(['⌘', 'Alt', '1–9'])
+    expect(row?.keys).toEqual(['⌘', '⌥', '1–9'])
     // Shift turns a digit into its symbol and a bracket into a brace; the chord still matches.
     expect(setShortcutChord('dev.tab-go', { meta: true, shift: true, key: '!' })).toEqual({
       ok: true,

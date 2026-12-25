@@ -141,7 +141,7 @@ test.describe('initial offline mount', () => {
 
     const alert = appAlert(page)
     await expect(alert).toContainText('Agent Sim is offline')
-    await expect(alert).toContainText('Chat and Dev are not affected')
+    await expect(alert).toContainText('Agent and Dev are not affected')
     await expect(page.locator('iframe')).toHaveCount(0)
     expect(await grants(page)).toHaveLength(0)
 

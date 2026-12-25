@@ -113,7 +113,7 @@ export function WidgetView(props: WidgetViewProps) {
       <Show when={newest() === undefined && !ended()}>
         <LoadingBar label="Opening the widget" />
       </Show>
-      <div class="flex items-center gap-1 border-b border-border px-2 py-1">
+      <div class="flex flex-wrap items-center gap-1 border-b border-border px-2 py-1">
         <Show when={version()}>
           {(shown) => (
             <>
@@ -203,7 +203,7 @@ export function WidgetView(props: WidgetViewProps) {
               <EmptyState
                 icon={<AppWindow aria-hidden="true" />}
                 title={props.name}
-                detail="An agent wrote this page. It runs shut off from Adea, your files and the internet. What you enter in it is shared with everyone who can open it."
+                detail="An agent wrote this page. It runs shut off from ADEA, your files and the internet. What you enter in it is shared with everyone who can open it."
                 action={() => start()}
                 actionLabel="Run widget"
               />
@@ -326,7 +326,7 @@ function RunningWidget(
             }
             detail={
               phase() === 'unsupported'
-                ? 'It was made for a newer Pi Roam than this version of Adea knows. Update Adea to run it.'
+                ? 'It was made for a newer Pi Roam than this version of ADEA knows. Update ADEA to run it.'
                 : 'Pi Roam did not hand over the page. Start it again.'
             }
           />

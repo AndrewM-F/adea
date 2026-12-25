@@ -358,7 +358,7 @@ export function OctyMachinesSettings(props: {
       when={props.runtime?.state().status === 'ready' && props.runtime}
       fallback={
         <SettingsSection title="Machines" help={OCTY_MACHINES_HELP} aria-label="Octy’s machines">
-          <EmptyDescription role="status">Needs Adea Desktop on this computer.</EmptyDescription>
+          <EmptyDescription role="status">Needs ADEA Desktop on this computer.</EmptyDescription>
         </SettingsSection>
       }
     >

@@ -44,7 +44,7 @@ export function createClientOnlyDevRuntime(input: {
   return {
     registration: completeRuntimeRegistration(
       authority,
-      'This operation is unavailable in client-only mode. Use a directly paired machine or restart Adea in full mode.',
+      'This operation is unavailable in client-only mode. Use a directly paired machine or restart ADEA in full mode.',
       { action: RESTART_DESKTOP_IN_FULL_MODE }
     ),
     dispose() {

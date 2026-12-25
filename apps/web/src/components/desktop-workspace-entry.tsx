@@ -1525,7 +1525,7 @@ export function DesktopStartSurface(props: {
     >
       <main class="auth-shell">
         <section class="auth-panel" aria-labelledby="desktop-title">
-          <p class="auth-eyebrow">Adea Desktop</p>
+          <p class="auth-eyebrow">ADEA Desktop</p>
           <Heading as="h1" size="display" data-auth-title id="desktop-title">
             Your workspace, ready when you are.
           </Heading>

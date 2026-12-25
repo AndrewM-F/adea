@@ -14,6 +14,7 @@ import type {
 
 import { buildDevCommand } from '../browser/command'
 import type { DevRuntimeService } from '../platform'
+import { errorSentence } from './error-sentence'
 
 export type FolderSyncChoice = Readonly<{ id: string; label: string }>
 
@@ -36,7 +37,8 @@ async function execute<T>(
   if (!scope || runtime.state().status !== 'ready')
     throw new FolderSyncSettingsError('unavailable', 'The local runtime is not ready.')
   const reply = await runtime.execute(buildDevCommand({ operation, scope, body }))
-  if (!reply.ok) throw new FolderSyncSettingsError(reply.error.code, reply.error.message)
+  if (!reply.ok)
+    throw new FolderSyncSettingsError(reply.error.code, errorSentence(reply.error.message))
   return reply.value as T
 }
 

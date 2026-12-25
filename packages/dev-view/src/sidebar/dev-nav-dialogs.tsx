@@ -17,7 +17,6 @@ import {
 } from '@adea-ai/types/execution-mode'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
-import { FieldError } from '@adea-ai/ui/components/ui/field'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
@@ -88,7 +87,7 @@ export function DevNameDialog(props: {
   maxLength?: number
   onSubmit: (value: string) => Outcome
   /**
-   * A way out of a refusal the person can fix: shown under the error when it reads true, and run
+   * A way out of a refusal the person can fix: shown after one when it reads true, and run
    * with the typed value. Resolving undefined closes the dialog; a message keeps it open.
    */
   recovery?: Accessor<{ label: string; run: (value: string) => Outcome } | undefined>
@@ -96,6 +95,7 @@ export function DevNameDialog(props: {
 }) {
   const [value, setValue] = createSignal(untrack(() => props.initialValue ?? ''))
   const [error, setError] = createSignal<string>()
+  createNoticeToast(error, { key: 'dev-name' })
   const [busy, setBusy] = createSignal(false)
   const inputId = `dev-name-dialog-${createUniqueId()}`
   const ready = () => props.allowEmpty || value().trim() !== ''
@@ -126,7 +126,6 @@ export function DevNameDialog(props: {
             onInput={(event) => setValue(event.currentTarget.value)}
           />
         </div>
-        <Show when={error()}>{(message) => <FieldError match>{message()}</FieldError>}</Show>
         <Show when={error() ? props.recovery?.() : undefined} keyed>
           {(recovery) => (
             <Button

@@ -132,7 +132,7 @@ test('a key saved in Adea is copied only by a press, one provider at a time', as
   const on = await settings([])
   expect(document.querySelectorAll('[data-roam-saved-key]')).toHaveLength(2)
   expect(on.asked('providers.copyKey')).toEqual([])
-  expect(text()).toContain('Saved in Adea as work')
+  expect(text()).toContain('Saved in ADEA as work')
 
   button('Copy the Groq key')!.click()
   button('Copy the OpenAI key')!.click()
@@ -144,6 +144,29 @@ test('a key saved in Adea is copied only by a press, one provider at a time', as
   await settle()
   expect(document.querySelector('[data-roam-provider="groq"]')?.textContent).toContain('Connected')
   expect(document.querySelector('[data-roam-saved-key="groq"]')).toBeNull()
+})
+
+test('a saved key has the name Roam gives its provider, as in the picker', async () => {
+  await settings([], {
+    'providers.choices': () => [{ type: 'google', name: 'Google', key: true, signIn: false }],
+    'providers.saved': () => [
+      { credentialId: 'crd_3', type: 'google', connectorRef: 'connector:google' },
+    ],
+  })
+  expect(document.querySelector('[data-roam-saved-key="google"]')?.textContent).toStartWith(
+    'Google'
+  )
+  expect(text()).not.toContain('Google Gemini')
+  expect(button('Copy the Google key')).toBeDefined()
+})
+
+test('signing in again is not called replacing a key', async () => {
+  await dialog({ type: 'openai-codex', replace: 'p1', signIn: true })
+  expect(text()).toContain('Sign in to OpenAI Codex again')
+  expect(text()).not.toContain('Replace the')
+  clear()
+  await dialog({ type: 'groq', replace: 'p1' })
+  expect(text()).toContain('Replace the Groq key')
 })
 
 const notStarted = async () => ({ on: true, state: 'failed', code: 'offline' }) as const

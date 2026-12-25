@@ -1563,6 +1563,76 @@ const quietAutomations = {
   agent: { id: 'octy', name: 'Octy', ownsHostAutomations: true },
 }
 
+const automationRow = () => document.querySelector<HTMLButtonElement>('[data-automation-row]')
+const runTaskLink = (id: string) =>
+  document.querySelector<HTMLButtonElement>(`[data-run-id="${id}"] [data-run-link="task"]`)
+
+test('a run’s task opens from Automations: here when the list has it, else where the host does', async () => {
+  const automationId = 'uwf_01K9Z4M2Q8W6T3N5R7V1X0B2C1'
+  const run = (runId: string, taskId: string) => ({
+    runId,
+    automationId,
+    version: 1,
+    trigger: 'manual',
+    state: 'succeeded',
+    createdAt: '2026-12-12T19:00:00Z',
+    updatedAt: '2026-12-12T19:02:00Z',
+    finishedAt: '2026-12-12T19:02:00Z',
+    steps: [
+      {
+        stepId: 'list',
+        kind: 'agent',
+        state: 'succeeded',
+        attempts: 1,
+        outputReference: `task:${taskId}`,
+      },
+    ],
+  })
+  const elsewhere: string[] = []
+  mount({
+    tasks: source([task({ id: 't1' })]).tasks,
+    automations: {
+      ...quietAutomations,
+      service: {
+        ...(quietAutomations.service as object),
+        list: async () => [
+          {
+            automationId,
+            version: 1,
+            specDigest: 'a'.repeat(64),
+            updatedAt: '2026-12-15T10:00:00Z',
+            spec: {
+              name: 'Weekly commitments',
+              inputs: [],
+              steps: [{ id: 'list', title: 'List', kind: 'agent', prompt: 'List', maxAttempts: 1 }],
+              maxConcurrentRuns: 1,
+            },
+          },
+        ],
+        runs: async () => [run('uwr_here', 't1'), run('uwr_gone', 't9')],
+      } as never,
+    },
+    results: {
+      port: resultsPort([]) as never,
+      agent: { id: 'octy', name: 'Octy' },
+      onOpenTask: (id: string) => elsewhere.push(id),
+    },
+  })
+  await until(() => workTabs().length === 3, 'the tabs')
+  ;(workTabs()[1] as HTMLElement).click()
+  await until(() => automationRow() !== null, 'the automation')
+  automationRow()!.click()
+  await until(() => runTaskLink('uwr_gone') !== null, 'the runs')
+  runTaskLink('uwr_gone')!.click()
+  expect(elsewhere).toEqual(['t9'])
+  runTaskLink('uwr_here')!.click()
+  await until(
+    () => !document.querySelector<HTMLElement>('[data-tasks-body]')?.hidden,
+    'the Tasks tab'
+  )
+  expect(elsewhere).toEqual(['t9'])
+})
+
 test('Results is the third tab; it reads only when opened and hides the tasks (adea#447)', async () => {
   const asked: string[] = []
   mount({

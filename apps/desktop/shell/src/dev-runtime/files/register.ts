@@ -15,6 +15,7 @@
 // argv flags (the query is a single argv value, never shell text) under
 // match/file/output/time budgets.
 import { ExpiringMap } from '../bounded-map'
+import { writeFullySync } from '../../durable-file'
 import { childEnvPath, envPath } from '../../env-path'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -32,7 +33,6 @@ import {
   renameSync,
   rmdirSync,
   unlinkSync,
-  writeSync,
   fsyncSync,
   type Stats,
 } from 'node:fs'
@@ -411,7 +411,7 @@ function atomicWrite(absolute: string, content: Uint8Array, mode: number): void 
   let fd: number | undefined
   try {
     fd = openSync(temp, 'wx', mode)
-    writeSync(fd, content)
+    writeFullySync(fd, content)
     fsyncSync(fd)
   } catch (error) {
     if (fd !== undefined) closeSync(fd)
@@ -444,7 +444,7 @@ function atomicCreateNew(absolute: string, content: Uint8Array, mode: number): v
   let fd: number | undefined
   try {
     fd = openSync(temp, 'wx', mode)
-    writeSync(fd, content)
+    writeFullySync(fd, content)
     fsyncSync(fd)
   } catch (error) {
     if (fd !== undefined) closeSync(fd)
@@ -2091,7 +2091,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       try {
         requireAttachableWorktree(record, grant.resource.generation)
         if (fd === undefined) fd = openSync(temp, 'wx', 0o600)
-        writeSync(fd, frame.bytes)
+        writeFullySync(fd, frame.bytes)
         digest.update(frame.bytes)
         received += BigInt(frame.bytes.byteLength)
         if (received === record.declaredByteLength) {

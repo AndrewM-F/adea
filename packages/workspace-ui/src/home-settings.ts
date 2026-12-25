@@ -731,19 +731,24 @@ const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(),
 /**
  * A reminder's due label: "Today 15:00", "Tomorrow 09:00", a weekday within a
  * week, else a date; `short` is the part a row has room for ("15:00",
- * "Tomorrow"); `overdue` once the time has passed.
+ * "Tomorrow"); `overdue` once the time has passed. The time is written as Home's clock is;
+ * with the clock off, as the system writes it.
  */
 export function homeReminderDueLabel(
   due: string,
-  now: Date
+  now: Date,
+  clock: HomeClock = 'off'
 ): { label: string; short: string; overdue: boolean } | undefined {
   const date = new Date(due)
   if (Number.isNaN(date.getTime())) return undefined
   const days = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86_400_000)
-  const time = zonedDateFormat('home-reminder-time', undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
+  const time =
+    clock === 'off'
+      ? zonedDateFormat('home-reminder-time', undefined, {
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(date)
+      : formatHomeClock(date, clock)
   const day =
     days === 0
       ? 'Today'

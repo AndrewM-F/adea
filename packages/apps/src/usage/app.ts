@@ -6,7 +6,7 @@ import '../services'
 export const usageApp = defineApp({
   id: 'usage',
   name: 'Usage',
-  description: 'Tokens and cost for agents on this Mac.',
+  description: 'Tokens and cost for agents on this computer.',
   icon: ChartColumn,
   surface: 'dev',
   layout: fullWidth,

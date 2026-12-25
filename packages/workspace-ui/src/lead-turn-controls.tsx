@@ -5,7 +5,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { providerName } from '@adea-ai/types/model-providers'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
 import { useChannelActivityQuery } from '@adea-ai/data'
 import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
@@ -889,7 +889,7 @@ export function LeadTurnControls(props: {
                   title={`Paid by ${value().fundingOwner.displayName}`}
                 >
                   <ModelMark provider={value().provider} small />
-                  <span class="truncate">{value().providerModel}</span>
+                  <span class="truncate">{modelDisplayName(value().providerModel)}</span>
                 </div>
               </Show>
             }
@@ -897,11 +897,13 @@ export function LeadTurnControls(props: {
             <div
               aria-label="Current model and payer"
               class="flex min-w-0 flex-wrap items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5"
-              title={`${providerName(value().provider)} · account ${value().accountRef} · paid with ${fundingLabels[value().fundingSource]} · payer ${value().fundingOwner.displayName} (${value().fundingOwner.ownerRef})`}
+              title={`${providerName(value().provider)} · paid with ${fundingLabels[value().fundingSource]} · payer ${value().fundingOwner.displayName}`}
             >
               <ModelMark provider={value().provider} />
               <div class="flex min-w-0 flex-1 basis-40 flex-col">
-                <span class="truncate font-semibold">{value().providerModel}</span>
+                <span class="truncate font-semibold">
+                  {modelDisplayName(value().providerModel)}
+                </span>
                 <span class="truncate text-xs text-muted-foreground">
                   {value().fundingOwner.displayName} · {authLabels[value().authKind]}
                 </span>
@@ -993,6 +995,7 @@ export function LeadTurnControls(props: {
               view().cursor,
               turnEvents.events()
             )}
+            onOpenSession={authority()?.openSession}
           />
         )}
       </Show>

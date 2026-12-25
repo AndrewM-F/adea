@@ -7,6 +7,8 @@ import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 
+import { clearOctyAccount } from '../lib/clear-octy-account'
+
 type AuthClientModule = typeof AuthClient
 
 const LOAD_FAILURE_MESSAGE = 'Couldn’t load. Check your connection.'
@@ -89,10 +91,7 @@ export function DeleteAccountForm(props: {
       }
       setPending(true)
       await auth.createAuthClientAdapter().deleteAccount({ password })
-      // Octy may have kept some of the account in this browser.
-      await import('../lib/offline/account')
-        .then(({ clearOfflineAccount }) => clearOfflineAccount())
-        .catch(() => undefined)
+      await clearOctyAccount()
       if (!isMounted) return
       setPhase('done')
     } catch (failure) {

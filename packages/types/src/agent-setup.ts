@@ -15,6 +15,8 @@
  * The bundle holds references only; what a reference means is decided again where it is imported
  * (`previewAgentSetup`), under that place's own authority. Pure: no I/O.
  */
+import { HARNESS_EFFORT_LABELS } from './harness-launch-options'
+import { modelDisplayName } from './model-providers'
 
 import { promptHasHiddenCharacters } from './prompt-link'
 
@@ -721,6 +723,11 @@ export type AgentSetupPreview = Readonly<{
   components: readonly AgentSetupComponent[]
 }>
 
+/** An effort level as people read it; a level outside the harness catalog reads as itself. */
+const effortName = (effort: string): string =>
+  (HARNESS_EFFORT_LABELS as Readonly<Record<string, string>>)[effort] ??
+  effort.charAt(0).toUpperCase() + effort.slice(1)
+
 /** Reads a bundle against the importing place. Builds nothing and changes nothing. */
 export function previewAgentSetup(
   bundle: AgentSetupBundle,
@@ -772,13 +779,13 @@ export function previewAgentSetup(
               component: 'profile',
               status: 'comes_over',
               label: 'Model',
-              detail: profile.model,
+              detail: modelDisplayName(profile.model),
             }
           : {
               component: 'profile',
               status: 'needs_setup',
               label: 'Model',
-              detail: `Choose a model. ${profile.model} isn't confirmed here.`,
+              detail: `Choose a model. ${modelDisplayName(profile.model)} isn’t confirmed here.`,
             }
       )
     if (profile.effort)
@@ -786,7 +793,7 @@ export function previewAgentSetup(
         component: 'profile',
         status: context.models ? 'comes_over' : 'needs_setup',
         label: 'Effort',
-        detail: context.models ? profile.effort : 'Choose the effort with the model.',
+        detail: context.models ? effortName(profile.effort) : 'Choose the effort with the model.',
       })
     for (const skill of profile.skills ?? [])
       items.push(
@@ -801,7 +808,7 @@ export function previewAgentSetup(
               component: 'profile',
               status: 'needs_setup',
               label: 'Skill',
-              detail: `${skill} isn't approved here. Turn on a skill in Customize.`,
+              detail: `${skill} isn’t approved here. Turn on a skill in Customize.`,
             }
       )
   }

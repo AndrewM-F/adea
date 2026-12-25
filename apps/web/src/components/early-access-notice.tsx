@@ -1,3 +1,4 @@
+import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 /**
@@ -16,9 +17,13 @@ export function EarlyAccessNotice(props: { product?: 'ADEA' | 'Octy' }) {
         <p class="auth-introduction" role="status">
           Please open an issue on GitLab if you&apos;d like to contribute.
         </p>
-        <a href="https://gitlab.com/adea-ai/ade/adea/-/issues" target="_blank" rel="noreferrer">
+        <TextLink
+          href="https://gitlab.com/adea-ai/ade/adea/-/issues"
+          target="_blank"
+          rel="noreferrer"
+        >
           ADEA on GitLab
-        </a>
+        </TextLink>
       </section>
     </main>
   )

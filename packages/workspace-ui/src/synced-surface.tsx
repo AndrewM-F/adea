@@ -312,13 +312,14 @@ function ItemTable(props: {
                 class="border-b last:border-b-0 aria-selected:bg-muted"
                 aria-selected={item().id === props.selectedId ? 'true' : 'false'}
               >
-                <td class="px-3 py-2">
-                  <div class="flex flex-wrap items-center gap-2">
+                {/* Takes the room the other columns leave and truncates, so From stays in view. */}
+                <td class="w-full max-w-48 px-3 py-2">
+                  <div class="flex min-w-0 flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       variant="link"
                       size="sm"
-                      class="max-w-80 min-w-0"
+                      class="max-w-full min-w-0"
                       aria-pressed={item().id === props.selectedId ? 'true' : 'false'}
                       onClick={() => props.onSelect(item())}
                     >
@@ -334,7 +335,7 @@ function ItemTable(props: {
                       fallback={
                         <Show when={item().folder}>
                           <span
-                            class="text-muted-foreground max-w-80 truncate text-xs"
+                            class="text-muted-foreground max-w-full truncate text-xs"
                             title={item().folder}
                           >
                             {item().folder}
@@ -366,7 +367,7 @@ function ItemTable(props: {
                   {syncedWhen(item().modifiedAt, props.calendarDay)}
                 </td>
                 <td class="px-3 py-2">
-                  <span class="block max-w-56 truncate" title={authorLabel()(item())}>
+                  <span class="block max-w-40 truncate" title={authorLabel()(item())}>
                     {authorLabel()(item())}
                   </span>
                 </td>

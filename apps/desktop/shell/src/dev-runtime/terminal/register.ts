@@ -33,7 +33,7 @@ import {
   type TerminalViewer,
 } from './core-terminals'
 import { GUEST_HARNESS_ENV_KEYS } from '../harness/launch-options'
-import { endProcessTree, processTree } from '../harness/process-tree'
+import { endProcessTree, ownsTerminal, processTree } from '../harness/process-tree'
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
 import { prepareCredentialLaunch } from './launch-credential'
 import {
@@ -251,6 +251,13 @@ export type TerminalRuntimeRegistration = {
     | { ok: true; terminalId: string; terminalGeneration: number }
     | { ok: false; code: DevError['code']; message: string }
   >
+  /**
+   * Watches again for the end of a harness an earlier app process typed into a wrapped shell: only
+   * the host that typed it was watching, and the shell outlives the harness, so Core reports no
+   * exit. One that already quit is reported through `onTerminalExited` too, with no exit status.
+   * Does nothing for a terminal whose program is the harness itself. Settles once it is watching.
+   */
+  rewatchHarness(terminalId: string, generation: number): Promise<void>
   /**
    * #400 residue: subscribes to Core-OBSERVED terminal terminations (the notice
    * carries the observed exit code, or null when the process ended by signal —
@@ -2131,13 +2138,15 @@ export function registerTerminalRuntime(
     terminalId: string,
     generation: number,
     key: string,
-    command: string,
+    /** The line to type, or undefined when an earlier app process typed it. */
+    command: string | undefined,
     /** How long its first prompt may take before the line is typed anyway. */
     readyTimeoutMs?: number
-  ): void {
+  ): Promise<void> {
     const watcher = createHarnessShellWatcher({
       key,
-      command,
+      command: command ?? '',
+      typed: command === undefined,
       write: (text) =>
         void backend.write(terminalId, new TextEncoder().encode(text)).catch(() => undefined),
       // The harness quit and the shell is back at its prompt: the run ends with the status the
@@ -2158,16 +2167,42 @@ export function registerTerminalRuntime(
     let detach: () => void = () => undefined
     harnessWatchers.set(terminalId, { watcher, detach: () => detach() })
     // A viewer of the host's own, so the prompt and the exit are seen with no pane open.
-    void backend
+    return backend
       .attach(terminalId, {
         onData: (bytes) => watcher.onData(bytes),
         onClose: () => undefined,
       })
-      .then((viewer) => {
-        if (harnessWatchers.get(terminalId)?.watcher === watcher) detach = () => viewer.detach()
-        else viewer.detach()
+      .then(async (viewer) => {
+        const watching = () => harnessWatchers.get(terminalId)?.watcher === watcher
+        if (!watching()) return viewer.detach()
+        detach = () => viewer.detach()
+        // It quit while no app was watching: its shell will not say so again.
+        if (command !== undefined || !(await backAtShell(terminalId)) || !watching()) return
+        stopHarnessWatcher(terminalId)
+        notifyExit({ terminalId, generation, exitCode: null })
       })
       .catch(() => undefined)
+  }
+
+  /**
+   * Whether a terminal here is back at its own shell now. Never true where that cannot be asked: a
+   * sandbox pane's guest, another machine.
+   */
+  async function backAtShell(terminalId: string): Promise<boolean> {
+    const core = backend.get(terminalId)?.core
+    if (core?.pid == null || !/^t\d+$/.test(core.address) || sandboxPaneShell(core.argv))
+      return false
+    return ownsTerminal(core.pid)
+  }
+
+  async function rewatchHarness(terminalId: string, generation: number): Promise<void> {
+    const entry = backend.get(terminalId)
+    const wrapper = integration()
+    if (!entry || entry.generation !== generation || harnessWatchers.has(terminalId)) return
+    if (wrapper?.launched?.(terminalId) !== true) return
+    // Before the watcher's events, which alone would leave a later pane without the shell's kind.
+    shellStateFor(entry)
+    await watchHarnessShell(terminalId, generation, wrapper.keyFor(terminalId), undefined)
   }
 
   /**
@@ -2239,7 +2274,7 @@ export function registerTerminalRuntime(
     // profile and banner) can take longer than a host shell's start: the line is typed at that
     // prompt, never into the start-up (Andrew, Dec 13: it showed over the banner and never ran).
     if (integrated?.launched?.(terminalId))
-      watchHarnessShell(
+      void watchHarnessShell(
         terminalId,
         record.generation,
         integrated.keyFor(terminalId),
@@ -2300,7 +2335,7 @@ export function registerTerminalRuntime(
         )
       inputAuthorityFor(terminalId)
       const generation = created.generation
-      watchHarnessShell(
+      void watchHarnessShell(
         terminalId,
         generation,
         key,
@@ -2470,6 +2505,7 @@ export function registerTerminalRuntime(
     stopHarnessTerminal,
     otherScopeTerminals: () => backend.otherScopeLiveCount(),
     spawnHarnessTerminal,
+    rewatchHarness,
     onTerminalExited,
     onTerminalStatus,
     terminalStatus,

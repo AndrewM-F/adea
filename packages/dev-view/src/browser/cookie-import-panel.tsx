@@ -357,7 +357,6 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
               const state = () => cookieSourceState(source)
               return (
                 <div class="dev-browser__diagnostic">
-                  <span class="dev-browser__row-meta">{source.kind}</span>
                   <span>{cookieSourceLabel(source)}</span>
                   <Show when={state().note}>
                     {(note) => <span class="dev-browser__row-meta">{note()}</span>}

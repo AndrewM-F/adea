@@ -84,6 +84,32 @@ test('losing access clears every name at once', async () => {
   expect(host.textContent).toContain('You don’t have access to this list')
 })
 
+const options = () =>
+  [...document.querySelectorAll('[role="option"]:not([hidden])')].map((each) =>
+    each.textContent?.trim()
+  )
+
+test('the search finds a person by any part of the name, and says when no one matches', async () => {
+  const candidates = [
+    { kind: 'person', id: 'kim', name: 'Kim' },
+    { kind: 'person', id: 'bo', name: 'Bo' },
+  ]
+  show(people({ share: { invites: [], candidates: candidates as never, leaving: [] } }))
+  await settle()
+  const type = async (value: string) => {
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Add someone"]')!
+    field.value = value
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await settle()
+  }
+  await type('im')
+  expect(options()).toEqual(['Kim'])
+  expect(document.body.textContent).not.toContain('No one matches.')
+  await type('zed')
+  expect(options()).toEqual([])
+  expect(document.body.textContent).toContain('No one matches.')
+})
+
 test('a failed watch clears the list, and Try again opens a new one', async () => {
   const { host, watches, end } = show()
   await settle()

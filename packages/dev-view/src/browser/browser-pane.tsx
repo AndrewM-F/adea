@@ -102,7 +102,12 @@ import {
   DIAGNOSTICS_POLL_MS,
   type DiagnosticsTail,
 } from './diagnostics-tail'
-import { LANE_KIND_LABEL, LANE_KINDS } from './lane-kind-label'
+import {
+  LANE_CONTROL_LABEL,
+  LANE_KIND_LABEL,
+  LANE_KINDS,
+  LANE_STATE_LABEL,
+} from './lane-kind-label'
 import {
   EMPTY_BROWSER_HISTORY,
   canGoBack,
@@ -1587,6 +1592,19 @@ export function BrowserPane(props: BrowserPaneProps) {
     { key: 'browser-annotation-result', tone: 'success' }
   )
 
+  const shownScreenshot = () => {
+    const result = screenshotResult()
+    const context = screenshotContext()
+    return result &&
+      result.runtime === context.runtime &&
+      result.contextKey === screenshotContextKey(context)
+      ? result
+      : undefined
+  }
+
+  /** Nothing to see between the toolbar and the page; the lane's live region stays mounted. */
+  const menuEmpty = () => devTool() === undefined && !screenshotBusy() && !shownScreenshot()
+
   const activeInspectionResult = () => {
     const result = inspectionResult()
     const lane = activeLane()
@@ -1883,7 +1901,7 @@ export function BrowserPane(props: BrowserPaneProps) {
               onKeyDown={handleSurfaceKeyDown}
             />
             <p class="dev-browser__row-meta" role="status" aria-live="polite">
-              {describeDraft(activeDraft())}
+              {describeDraft(activeDraft(), annotateTool())}
             </p>
             <AnnotationBatchBar controller={sendToChat} />
             <div class="dev-browser__actions">
@@ -1980,21 +1998,11 @@ export function BrowserPane(props: BrowserPaneProps) {
             <p class="dev-empty-state">Browser lanes are unavailable: {unavailabilityReason()}</p>
           }
         >
-          <div class="dev-browser__menu">
+          <div class="dev-browser__menu" data-empty={menuEmpty() ? '' : undefined}>
             <Show when={screenshotBusy() && !screenshotResult()}>
               <Spinner size="inline" label="Capturing screenshot" />
             </Show>
-            <Show
-              when={(() => {
-                const result = screenshotResult()
-                const context = screenshotContext()
-                return result &&
-                  result.runtime === context.runtime &&
-                  result.contextKey === screenshotContextKey(context)
-                  ? result
-                  : undefined
-              })()}
-            >
+            <Show when={shownScreenshot()}>
               {(state) => (
                 <div
                   class="dev-browser__inspection-result"
@@ -2017,7 +2025,11 @@ export function BrowserPane(props: BrowserPaneProps) {
               )}
             </Show>
 
-            <div class={devTool() === 'lanes' ? 'dev-browser__identity' : 'sr-only'} role="status">
+            <div
+              class={devTool() === 'lanes' ? 'dev-browser__identity' : 'sr-only'}
+              role="status"
+              data-lane-generation={activeLane()?.generation}
+            >
               <Show when={devTool() === 'lanes'}>
                 <Show
                   when={activeLane()}
@@ -2026,10 +2038,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   {(lane) => (
                     <>
                       <strong>{LANE_KIND_LABEL[lane().kind]}</strong>
-                      <span>profile {lane().profileId.slice(0, 18)}…</span>
-                      <span>node {lane().scope.runtimeNodeId.slice(0, 8)}</span>
-                      <span>owner {lane().automationOwner}</span>
-                      <span>gen {lane().generation}</span>
+                      <span>{LANE_CONTROL_LABEL[lane().automationOwner]}</span>
                       <span
                         class={statusDotVariants({
                           tone: lane().automationOwner !== 'none' ? 'success' : 'neutral',
@@ -2049,8 +2058,8 @@ export function BrowserPane(props: BrowserPaneProps) {
                     <ListRowControl
                       as="button"
                       selected={lane.id === activeLane()?.id}
-                      description={`${lane.state} · takeover ${lane.automationOwner}`}
-                      class="w-full"
+                      description={`${LANE_STATE_LABEL[lane.state]} · ${LANE_CONTROL_LABEL[lane.automationOwner]}`}
+                      class="w-full text-start"
                       onClick={() => {
                         invalidateInspection()
                         clearScreenshotContext()
@@ -2102,7 +2111,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    class="w-full justify-start"
+                    class="h-auto w-full justify-start text-start"
                     disabled={!portNavigationRequest(row)}
                     onClick={() => {
                       const request = portNavigationRequest(row)
@@ -2112,10 +2121,10 @@ export function BrowserPane(props: BrowserPaneProps) {
                       void dispatchNavigation(request)
                     }}
                   >
-                    <span class="dev-browser__row-main">
+                    <span class="dev-browser__row-main py-1">
                       <span class="truncate">{row.processName ?? 'Listening'}</span>
                       <span class="dev-browser__row-meta">
-                        {row.host}:{row.port} · {row.owner}
+                        {row.host}:{row.port} · {row.owner === 'adea' ? 'ADEA' : row.owner}
                         {row.health === 'stale' ? ' · stale' : ''}
                       </span>
                     </span>

@@ -98,7 +98,7 @@ test.each([
         'Direct pairing',
         3_000
       )
-      expect(pairingMethods()?.textContent).not.toContain('Adea Connect')
+      expect(pairingMethods()?.textContent).not.toContain('ADEA Connect')
       if (readsInventory) {
         expect(requests.some((request) => request.endsWith('/runtime-nodes'))).toBe(true)
       } else {

@@ -18,6 +18,8 @@ import type {
   UsageSource,
 } from '@adea-ai/types/dev-runtime'
 
+import { agentName } from '../usage-app/model'
+
 export type ProcessRow = Readonly<{
   record: ProcessRecord
   stoppable: boolean
@@ -62,9 +64,14 @@ const USAGE_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   claude: 'Claude Code',
   codex: 'Codex',
   'device:file-stream': 'File streams',
+  'device:harness': 'Agent runs',
 }
 
+/** The transcript estimates arrive as one provider per agent: `ccusage:<agent>`. */
+const CCUSAGE_PREFIX = 'ccusage:'
+
 export function usageProviderLabel(provider: string): string {
+  if (provider.startsWith(CCUSAGE_PREFIX)) return agentName(provider.slice(CCUSAGE_PREFIX.length))
   return USAGE_PROVIDER_LABELS[provider] ?? provider
 }
 

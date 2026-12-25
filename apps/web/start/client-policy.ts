@@ -49,6 +49,13 @@ export function desktopOnlyClientModule(id: string): boolean {
   )
 }
 
+/** Octy's phone and browser pages must be absent from the rendered desktop graph, which cannot open them. */
+export function octyPageClientModule(id: string): boolean {
+  return /\/apps\/web\/src\/(?:components\/remote\/|start\/routes\/_remote(?:\/|\.tsx))/.test(
+    id.replaceAll('\\', '/')
+  )
+}
+
 export const PRIVATE_ENV_NAMES: readonly string[] = [
   'DATABASE_URL',
   'DATABASE_URL_UNPOOLED',

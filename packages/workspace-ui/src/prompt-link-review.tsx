@@ -15,9 +15,11 @@ import {
   type PromptLinkProjectCandidate,
   type PromptLinkResult,
 } from '@adea-ai/types/prompt-link'
+import { modelDisplayName } from '@adea-ai/types/model-providers'
 import { workspaceStore } from '@adea-ai/state'
 import { createSignal, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
 
+import { harnessDisplayName } from './harness-mark'
 import { requestNewConversation } from './new-conversation-intent'
 import { NEW_CONVERSATION_DRAFT } from './new-conversation-model'
 import { createStandingToast } from './standing-toast'
@@ -137,7 +139,10 @@ function Review(props: PromptLinkReviewProps & { link: PromptLink }) {
       }
   )
   const preference = () =>
-    [props.link.harness, props.link.model].filter((part): part is string => Boolean(part))
+    [
+      props.link.harness && harnessDisplayName(props.link.harness),
+      props.link.model && modelDisplayName(props.link.model),
+    ].filter((part): part is string => Boolean(part))
   const existing = () => props.existingDraft ?? currentNewConversationDraft()
   const use = (choice: PromptLinkDraftChoice) => {
     props.onUseDraft?.(promptLinkDraft(existing(), props.link.prompt, choice))

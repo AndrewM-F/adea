@@ -35,10 +35,10 @@ test('another machine, or no ids at all, is not this computer', () => {
 
 test('the install chip reads Adea Desktop or Adea Server with its version', () => {
   expect(runtimeNodeInstallLabel({ kind: 'desktop', version: '0.170.1' })).toBe(
-    'Adea Desktop v0.170.1'
+    'ADEA Desktop v0.170.1'
   )
   expect(runtimeNodeInstallLabel({ kind: 'server', version: 'v0.158.0' })).toBe(
-    'Adea Server v0.158.0'
+    'ADEA Server v0.158.0'
   )
   expect(runtimeNodeInstallLabel(undefined)).toBeUndefined()
 })

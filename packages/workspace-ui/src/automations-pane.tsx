@@ -370,7 +370,7 @@ export function AutomationsPane(props: {
                 <>
                   <Show when={props.agent}>
                     {(agent) => (
-                      <div class="p-4 pb-0">
+                      <div class="p-4">
                         <BackgroundWorkCard
                           service={props.service}
                           workspaceId={props.workspaceId}
@@ -800,6 +800,7 @@ function WebhookSetupPanel(props: { setup: AutomationWebhookSetup; onDone: () =>
         {`Sign the exact body with HMAC-SHA256 using the secret, and send sha256= followed by the hex digest in the ${props.setup.endpoint.signatureHeader} header. Keys are sorted with no spaces. sentAt must be within 5 minutes, and each deliveryId is used once. Only the approved version runs.`}
       </p>
       <CodeBlock
+        complete
         language="json"
         size="sm"
         code={webhookExample(props.setup.automation.automationId, props.setup.endpoint.workspaceId)}
@@ -968,10 +969,16 @@ function RunEntry(props: {
 function FieldProblem(props: { message: string | undefined }) {
   return (
     <Show when={props.message}>
-      {(message) => <span class="text-sm text-destructive">{message()}</span>}
+      {(message) => <p class="text-sm text-destructive">{message()}</p>}
     </Show>
   )
 }
+
+/** A saved precheck whose output field no longer qualifies stays listed, so the select never reads blank. */
+const stalePrecheck = (step: AutomationDraft['steps'][number]) =>
+  step.continueIf && !precheckFields(step).includes(step.continueIf)
+    ? [{ value: step.continueIf, label: `Pick again: ${step.continueIf} can’t be used` }]
+    : []
 
 /** The one automation editor, shared by Settings › Machines and Agent view › Automations. */
 export function AutomationEditor(props: {
@@ -1026,16 +1033,18 @@ export function AutomationEditor(props: {
         </p>
       </Show>
       <SettingsRow orientation="vertical" label="Name">
-        <Input
-          aria-label="Automation name"
-          maxlength={120}
-          value={draft().name}
-          onInput={(event) => {
-            const name = event.currentTarget.value
-            props.update((current) => ({ ...current, name }))
-          }}
-        />
-        <FieldProblem message={props.problem('name')} />
+        <div class="flex flex-col gap-3">
+          <Input
+            aria-label="Automation name"
+            maxlength={120}
+            value={draft().name}
+            onInput={(event) => {
+              const name = event.currentTarget.value
+              props.update((current) => ({ ...current, name }))
+            }}
+          />
+          <FieldProblem message={props.problem('name')} />
+        </div>
       </SettingsRow>
       <SettingsRow orientation="vertical" label="Description">
         <Textarea
@@ -1050,307 +1059,312 @@ export function AutomationEditor(props: {
         />
       </SettingsRow>
       <SettingsRow orientation="vertical" label="Steps">
-        <ol class="flex flex-col gap-3" aria-label="Steps">
-          <For each={stepIndexes()}>
-            {(index) => (
-              <li
-                data-slot="automation-step"
-                class="flex flex-col gap-2 rounded-lg border border-border p-3"
-              >
-                <div class="flex flex-wrap items-center gap-2">
-                  <Input
-                    class="min-w-40 flex-1"
-                    aria-label={`Step ${index + 1} title`}
-                    placeholder="Review the open pull requests"
-                    maxlength={200}
-                    value={draft().steps[index]?.title ?? ''}
-                    onInput={(event) => setStep(index, { title: event.currentTarget.value })}
-                  />
-                  <NativeSelect
-                    aria-label={`Step ${index + 1} kind`}
-                    size="sm"
-                    wrapperClass="max-w-full"
-                    value={draft().steps[index]?.kind ?? 'agent'}
-                    options={[
-                      { value: 'agent', label: 'Agent does it' },
-                      { value: 'approval', label: 'You approve' },
-                    ]}
-                    onChange={(event) =>
-                      setStep(index, {
-                        kind: event.currentTarget.value === 'approval' ? 'approval' : 'agent',
-                      })
-                    }
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={draft().steps.length <= 1}
-                    onClick={() =>
-                      props.update((current) => ({
-                        ...current,
-                        steps: current.steps.filter((_, at) => at !== index),
-                      }))
-                    }
-                  >
-                    Remove
-                  </Button>
-                </div>
-                <FieldProblem message={props.problem(`steps.${index}.title`)} />
-                <Show when={draft().steps[index]?.kind === 'agent'}>
-                  <Textarea
-                    aria-label={`Step ${index + 1} prompt`}
-                    placeholder="What should the agent do?"
-                    rows={3}
-                    maxlength={8000}
-                    value={draft().steps[index]?.prompt ?? ''}
-                    onInput={(event) => setStep(index, { prompt: event.currentTarget.value })}
-                  />
-                  <FieldProblem message={props.problem(`steps.${index}.prompt`)} />
-                  <ul class="flex flex-col gap-2" aria-label={`Step ${index + 1} output fields`}>
-                    <For each={(draft().steps[index]?.outputs ?? []).map((_, at) => at)}>
-                      {(at) => (
-                        <li class="flex flex-col gap-1">
-                          <div class="flex flex-wrap items-center gap-2">
-                            <Input
-                              class="min-w-40 flex-1"
-                              aria-label={`Step ${index + 1} output ${at + 1} name`}
-                              placeholder="summary"
-                              maxlength={64}
-                              value={draft().steps[index]?.outputs[at]?.name ?? ''}
-                              onInput={(event) =>
-                                setOutput(index, at, { name: event.currentTarget.value })
-                              }
-                            />
-                            <NativeSelect
-                              aria-label={`Step ${index + 1} output ${at + 1} type`}
-                              size="sm"
-                              wrapperClass="max-w-full"
-                              value={draft().steps[index]?.outputs[at]?.type ?? 'string'}
-                              options={[
-                                { value: 'string', label: 'Text' },
-                                { value: 'number', label: 'Number' },
-                                { value: 'boolean', label: 'Yes or no' },
-                              ]}
-                              onChange={(event) => {
-                                const type = event.currentTarget.value
-                                setOutput(index, at, {
-                                  type: type === 'number' || type === 'boolean' ? type : 'string',
-                                })
-                              }}
-                            />
-                            <Switch
-                              label="Required"
-                              checked={draft().steps[index]?.outputs[at]?.required ?? false}
-                              onChange={(required) => setOutput(index, at, { required })}
-                            />
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                setOutputs(index, (outputs) =>
-                                  outputs.filter((_, position) => position !== at)
-                                )
-                              }
-                            >
-                              Remove
-                            </Button>
-                          </div>
-                          <FieldProblem
-                            message={props.problem(`steps.${index}.outputs.${at}.name`)}
-                          />
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                  <FieldProblem message={props.problem(`steps.${index}.outputs`)} />
-                  <div class="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={(draft().steps[index]?.outputs.length ?? 0) >= MAX_OUTPUT_FIELDS}
-                      onClick={() =>
-                        setOutputs(index, (outputs) => [
-                          ...outputs,
-                          { name: '', type: 'string', required: true },
-                        ])
-                      }
-                    >
-                      Add output field
-                    </Button>
-                    <Show when={(draft().steps[index]?.outputs.length ?? 0) > 0}>
-                      <span class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
-                        {`Later steps can use these as {{steps.${stepIds()[index]}.<name>}}.`}
-                      </span>
-                    </Show>
-                  </div>
-                  <Show
-                    when={
-                      precheckFields(draft().steps[index]!).length > 0 ||
-                      draft().steps[index]?.continueIf
-                    }
-                  >
-                    <div class="flex flex-wrap items-center gap-2">
-                      <NativeSelect
-                        aria-label={`Step ${index + 1} precheck`}
-                        size="sm"
-                        wrapperClass="max-w-full"
-                        value={draft().steps[index]?.continueIf ?? ''}
-                        options={[
-                          { value: '', label: 'Always continue' },
-                          ...precheckFields(draft().steps[index]!).map((name) => ({
-                            value: name,
-                            label: `Continue only if ${name} is true`,
-                          })),
-                        ]}
-                        onChange={(event) =>
-                          setStep(index, { continueIf: event.currentTarget.value })
-                        }
-                      />
-                      <span class="text-sm text-muted-foreground">
-                        Otherwise the later steps are skipped.
-                      </span>
-                    </div>
-                    <FieldProblem message={props.problem(`steps.${index}.continueIf`)} />
-                  </Show>
-                </Show>
-                <Show when={draft().steps[index]?.kind === 'approval'}>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <Input
-                      class="w-32"
-                      aria-label={`Step ${index + 1} decide within minutes`}
-                      placeholder="No deadline"
-                      inputmode="numeric"
-                      maxlength={5}
-                      value={draft().steps[index]?.timeoutMinutes ?? ''}
-                      onInput={(event) =>
-                        setStep(index, { timeoutMinutes: event.currentTarget.value })
-                      }
-                    />
-                    <span class="text-sm text-muted-foreground">minutes to decide</span>
-                    <NativeSelect
-                      aria-label={`Step ${index + 1} when no one decides`}
-                      size="sm"
-                      wrapperClass="max-w-full"
-                      value={draft().steps[index]?.onTimeout ?? 'fail'}
-                      options={[
-                        { value: 'fail', label: 'Then fail the run' },
-                        { value: 'reject', label: 'Then reject' },
-                      ]}
-                      onChange={(event) =>
-                        setStep(index, {
-                          onTimeout: event.currentTarget.value === 'reject' ? 'reject' : 'fail',
-                        })
-                      }
-                    />
-                    <Switch
-                      label="Ask for a reason to reject"
-                      checked={draft().steps[index]?.reasonRequired ?? false}
-                      onChange={(reasonRequired) => setStep(index, { reasonRequired })}
-                    />
-                  </div>
-                  <FieldProblem message={props.problem(`steps.${index}.timeout`)} />
-                </Show>
-              </li>
-            )}
-          </For>
-        </ol>
-        <FieldProblem message={props.problem('steps')} />
-        <div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={draft().steps.length >= MAX_STEPS}
-            onClick={() =>
-              props.update((current) => ({ ...current, steps: [...current.steps, newStep()] }))
-            }
-          >
-            Add step
-          </Button>
-        </div>
-      </SettingsRow>
-      <SettingsRow orientation="vertical" label="Inputs">
-        <Show
-          when={draft().inputs.length > 0}
-          fallback={
-            <span class="text-sm text-muted-foreground">
-              Values a person fills in on each manual run.
-            </span>
-          }
-        >
-          <ul class="flex flex-col gap-2" aria-label="Inputs">
-            <For each={inputIndexes()}>
+        <div class="flex flex-col gap-3">
+          <ol class="flex flex-col gap-3" aria-label="Steps">
+            <For each={stepIndexes()}>
               {(index) => (
-                <li class="flex flex-col gap-1">
+                <li
+                  data-slot="automation-step"
+                  class="flex flex-col gap-2 rounded-lg border border-border p-3"
+                >
                   <div class="flex flex-wrap items-center gap-2">
                     <Input
                       class="min-w-40 flex-1"
-                      aria-label={`Input ${index + 1} name`}
-                      placeholder="branch"
-                      maxlength={64}
-                      value={draft().inputs[index]?.name ?? ''}
-                      onInput={(event) => setInput(index, { name: event.currentTarget.value })}
+                      aria-label={`Step ${index + 1} title`}
+                      placeholder="Review the open pull requests"
+                      maxlength={200}
+                      value={draft().steps[index]?.title ?? ''}
+                      onInput={(event) => setStep(index, { title: event.currentTarget.value })}
                     />
                     <NativeSelect
-                      aria-label={`Input ${index + 1} type`}
+                      aria-label={`Step ${index + 1} kind`}
                       size="sm"
                       wrapperClass="max-w-full"
-                      value={draft().inputs[index]?.type ?? 'string'}
+                      value={draft().steps[index]?.kind ?? 'agent'}
                       options={[
-                        { value: 'string', label: 'Text' },
-                        { value: 'number', label: 'Number' },
-                        { value: 'boolean', label: 'Yes or no' },
+                        { value: 'agent', label: 'Agent does it' },
+                        { value: 'approval', label: 'You approve' },
                       ]}
-                      onChange={(event) => {
-                        const type = event.currentTarget.value
-                        setInput(index, {
-                          type: type === 'number' || type === 'boolean' ? type : 'string',
+                      onChange={(event) =>
+                        setStep(index, {
+                          kind: event.currentTarget.value === 'approval' ? 'approval' : 'agent',
                         })
-                      }}
-                    />
-                    <Switch
-                      label="Required"
-                      checked={draft().inputs[index]?.required ?? false}
-                      onChange={(required) => setInput(index, { required })}
+                      }
                     />
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
+                      disabled={draft().steps.length <= 1}
                       onClick={() =>
                         props.update((current) => ({
                           ...current,
-                          inputs: current.inputs.filter((_, at) => at !== index),
+                          steps: current.steps.filter((_, at) => at !== index),
                         }))
                       }
                     >
                       Remove
                     </Button>
                   </div>
-                  <FieldProblem message={props.problem(`inputs.${index}.name`)} />
+                  <FieldProblem message={props.problem(`steps.${index}.title`)} />
+                  <Show when={draft().steps[index]?.kind === 'agent'}>
+                    <Textarea
+                      aria-label={`Step ${index + 1} prompt`}
+                      placeholder="What should the agent do?"
+                      rows={3}
+                      maxlength={8000}
+                      value={draft().steps[index]?.prompt ?? ''}
+                      onInput={(event) => setStep(index, { prompt: event.currentTarget.value })}
+                    />
+                    <FieldProblem message={props.problem(`steps.${index}.prompt`)} />
+                    <ul class="flex flex-col gap-2" aria-label={`Step ${index + 1} output fields`}>
+                      <For each={(draft().steps[index]?.outputs ?? []).map((_, at) => at)}>
+                        {(at) => (
+                          <li class="flex flex-col gap-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <Input
+                                class="min-w-40 flex-1"
+                                aria-label={`Step ${index + 1} output ${at + 1} name`}
+                                placeholder="summary"
+                                maxlength={64}
+                                value={draft().steps[index]?.outputs[at]?.name ?? ''}
+                                onInput={(event) =>
+                                  setOutput(index, at, { name: event.currentTarget.value })
+                                }
+                              />
+                              <NativeSelect
+                                aria-label={`Step ${index + 1} output ${at + 1} type`}
+                                size="sm"
+                                wrapperClass="max-w-full"
+                                value={draft().steps[index]?.outputs[at]?.type ?? 'string'}
+                                options={[
+                                  { value: 'string', label: 'Text' },
+                                  { value: 'number', label: 'Number' },
+                                  { value: 'boolean', label: 'Yes or no' },
+                                ]}
+                                onChange={(event) => {
+                                  const type = event.currentTarget.value
+                                  setOutput(index, at, {
+                                    type: type === 'number' || type === 'boolean' ? type : 'string',
+                                  })
+                                }}
+                              />
+                              <Switch
+                                label="Required"
+                                checked={draft().steps[index]?.outputs[at]?.required ?? false}
+                                onChange={(required) => setOutput(index, at, { required })}
+                              />
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setOutputs(index, (outputs) =>
+                                    outputs.filter((_, position) => position !== at)
+                                  )
+                                }
+                              >
+                                Remove
+                              </Button>
+                            </div>
+                            <FieldProblem
+                              message={props.problem(`steps.${index}.outputs.${at}.name`)}
+                            />
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                    <FieldProblem message={props.problem(`steps.${index}.outputs`)} />
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={(draft().steps[index]?.outputs.length ?? 0) >= MAX_OUTPUT_FIELDS}
+                        onClick={() =>
+                          setOutputs(index, (outputs) => [
+                            ...outputs,
+                            { name: '', type: 'string', required: true },
+                          ])
+                        }
+                      >
+                        Add output field
+                      </Button>
+                      <Show when={(draft().steps[index]?.outputs.length ?? 0) > 0}>
+                        <span class="min-w-0 text-sm wrap-anywhere text-muted-foreground">
+                          {`Later steps can use these as {{steps.${stepIds()[index]}.<name>}}.`}
+                        </span>
+                      </Show>
+                    </div>
+                    <Show
+                      when={
+                        precheckFields(draft().steps[index]!).length > 0 ||
+                        draft().steps[index]?.continueIf
+                      }
+                    >
+                      <div class="flex flex-wrap items-center gap-2">
+                        <NativeSelect
+                          aria-label={`Step ${index + 1} precheck`}
+                          size="sm"
+                          wrapperClass="max-w-full"
+                          value={draft().steps[index]?.continueIf ?? ''}
+                          options={[
+                            { value: '', label: 'Always continue' },
+                            ...precheckFields(draft().steps[index]!).map((name) => ({
+                              value: name,
+                              label: `Continue only if ${name} is true`,
+                            })),
+                            ...stalePrecheck(draft().steps[index]!),
+                          ]}
+                          onChange={(event) =>
+                            setStep(index, { continueIf: event.currentTarget.value })
+                          }
+                        />
+                        <span class="text-sm text-muted-foreground">
+                          Otherwise the later steps are skipped.
+                        </span>
+                      </div>
+                      <FieldProblem message={props.problem(`steps.${index}.continueIf`)} />
+                    </Show>
+                  </Show>
+                  <Show when={draft().steps[index]?.kind === 'approval'}>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Input
+                        class="w-32"
+                        aria-label={`Step ${index + 1} decide within minutes`}
+                        placeholder="No deadline"
+                        inputmode="numeric"
+                        maxlength={5}
+                        value={draft().steps[index]?.timeoutMinutes ?? ''}
+                        onInput={(event) =>
+                          setStep(index, { timeoutMinutes: event.currentTarget.value })
+                        }
+                      />
+                      <span class="text-sm text-muted-foreground">minutes to decide</span>
+                      <NativeSelect
+                        aria-label={`Step ${index + 1} when no one decides`}
+                        size="sm"
+                        wrapperClass="max-w-full"
+                        value={draft().steps[index]?.onTimeout ?? 'fail'}
+                        options={[
+                          { value: 'fail', label: 'Then fail the run' },
+                          { value: 'reject', label: 'Then reject' },
+                        ]}
+                        onChange={(event) =>
+                          setStep(index, {
+                            onTimeout: event.currentTarget.value === 'reject' ? 'reject' : 'fail',
+                          })
+                        }
+                      />
+                      <Switch
+                        label="Ask for a reason to reject"
+                        checked={draft().steps[index]?.reasonRequired ?? false}
+                        onChange={(reasonRequired) => setStep(index, { reasonRequired })}
+                      />
+                    </div>
+                    <FieldProblem message={props.problem(`steps.${index}.timeout`)} />
+                  </Show>
                 </li>
               )}
             </For>
-          </ul>
-        </Show>
-        <div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={draft().inputs.length >= MAX_INPUTS}
-            onClick={() =>
-              props.update((current) => ({
-                ...current,
-                inputs: [...current.inputs, { name: '', type: 'string', required: false }],
-              }))
+          </ol>
+          <FieldProblem message={props.problem('steps')} />
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={draft().steps.length >= MAX_STEPS}
+              onClick={() =>
+                props.update((current) => ({ ...current, steps: [...current.steps, newStep()] }))
+              }
+            >
+              Add step
+            </Button>
+          </div>
+        </div>
+      </SettingsRow>
+      <SettingsRow orientation="vertical" label="Inputs">
+        <div class="flex flex-col gap-3">
+          <Show
+            when={draft().inputs.length > 0}
+            fallback={
+              <span class="text-sm text-muted-foreground">
+                Values a person fills in on each manual run.
+              </span>
             }
           >
-            Add input
-          </Button>
+            <ul class="flex flex-col gap-2" aria-label="Inputs">
+              <For each={inputIndexes()}>
+                {(index) => (
+                  <li class="flex flex-col gap-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <Input
+                        class="min-w-40 flex-1"
+                        aria-label={`Input ${index + 1} name`}
+                        placeholder="branch"
+                        maxlength={64}
+                        value={draft().inputs[index]?.name ?? ''}
+                        onInput={(event) => setInput(index, { name: event.currentTarget.value })}
+                      />
+                      <NativeSelect
+                        aria-label={`Input ${index + 1} type`}
+                        size="sm"
+                        wrapperClass="max-w-full"
+                        value={draft().inputs[index]?.type ?? 'string'}
+                        options={[
+                          { value: 'string', label: 'Text' },
+                          { value: 'number', label: 'Number' },
+                          { value: 'boolean', label: 'Yes or no' },
+                        ]}
+                        onChange={(event) => {
+                          const type = event.currentTarget.value
+                          setInput(index, {
+                            type: type === 'number' || type === 'boolean' ? type : 'string',
+                          })
+                        }}
+                      />
+                      <Switch
+                        label="Required"
+                        checked={draft().inputs[index]?.required ?? false}
+                        onChange={(required) => setInput(index, { required })}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          props.update((current) => ({
+                            ...current,
+                            inputs: current.inputs.filter((_, at) => at !== index),
+                          }))
+                        }
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                    <FieldProblem message={props.problem(`inputs.${index}.name`)} />
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={draft().inputs.length >= MAX_INPUTS}
+              onClick={() =>
+                props.update((current) => ({
+                  ...current,
+                  inputs: [...current.inputs, { name: '', type: 'string', required: false }],
+                }))
+              }
+            >
+              Add input
+            </Button>
+          </div>
         </div>
       </SettingsRow>
       <SettingsRow
@@ -1358,71 +1372,73 @@ export function AutomationEditor(props: {
         label="Schedule"
         description="Runs on its own only once you approve this version."
       >
-        <Switch
-          label="Run on a schedule"
-          checked={draft().scheduled}
-          onChange={(scheduled) => props.update((current) => ({ ...current, scheduled }))}
-        />
-        <Show when={draft().scheduled}>
-          <div class="flex flex-wrap items-center gap-2">
-            <Input
-              class="min-w-40 flex-1"
-              aria-label="Cron schedule"
-              placeholder="0 9 * * 1-5"
-              maxlength={120}
-              value={draft().cron}
-              onInput={(event) => {
-                const cron = event.currentTarget.value
-                props.update((current) => ({ ...current, cron }))
-              }}
-            />
-            <Input
-              class="min-w-40 flex-1"
-              aria-label="Time zone"
-              maxlength={64}
-              value={draft().timeZone}
-              onInput={(event) => {
-                const timeZone = event.currentTarget.value
-                props.update((current) => ({ ...current, timeZone }))
-              }}
-            />
-            <NativeSelect
-              aria-label="When the last run is still going"
-              size="sm"
-              wrapperClass="max-w-full"
-              value={draft().overlap}
-              options={[
-                { value: 'skip', label: 'Skip if still running' },
-                { value: 'queue', label: 'Queue if still running' },
-              ]}
-              onChange={(event) => {
-                const overlap = event.currentTarget.value === 'queue' ? 'queue' : 'skip'
-                props.update((current) => ({ ...current, overlap }))
-              }}
-            />
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <Input
-              class="w-32"
-              aria-label="Skip a due time missed by more than minutes"
-              placeholder="Catch up"
-              inputmode="numeric"
-              maxlength={5}
-              value={draft().expireAfterMinutes}
-              onInput={(event) => {
-                const expireAfterMinutes = event.currentTarget.value
-                props.update((current) => ({ ...current, expireAfterMinutes }))
-              }}
-            />
-            <span class="text-sm text-muted-foreground">
-              minutes late at most; empty runs once to catch up after the computer was off
-            </span>
-          </div>
-          <FieldProblem message={props.problem('schedule.cron')} />
-          <FieldProblem message={props.problem('schedule.timeZone')} />
-          <FieldProblem message={props.problem('schedule.expireAfterMinutes')} />
-          <FieldProblem message={props.problem('schedule')} />
-        </Show>
+        <div class="flex flex-col gap-3">
+          <Switch
+            label="Run on a schedule"
+            checked={draft().scheduled}
+            onChange={(scheduled) => props.update((current) => ({ ...current, scheduled }))}
+          />
+          <Show when={draft().scheduled}>
+            <div class="flex flex-wrap items-center gap-2">
+              <Input
+                class="min-w-40 flex-1"
+                aria-label="Cron schedule"
+                placeholder="0 9 * * 1-5"
+                maxlength={120}
+                value={draft().cron}
+                onInput={(event) => {
+                  const cron = event.currentTarget.value
+                  props.update((current) => ({ ...current, cron }))
+                }}
+              />
+              <Input
+                class="min-w-40 flex-1"
+                aria-label="Time zone"
+                maxlength={64}
+                value={draft().timeZone}
+                onInput={(event) => {
+                  const timeZone = event.currentTarget.value
+                  props.update((current) => ({ ...current, timeZone }))
+                }}
+              />
+              <NativeSelect
+                aria-label="When the last run is still going"
+                size="sm"
+                wrapperClass="max-w-full"
+                value={draft().overlap}
+                options={[
+                  { value: 'skip', label: 'Skip if still running' },
+                  { value: 'queue', label: 'Queue if still running' },
+                ]}
+                onChange={(event) => {
+                  const overlap = event.currentTarget.value === 'queue' ? 'queue' : 'skip'
+                  props.update((current) => ({ ...current, overlap }))
+                }}
+              />
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <Input
+                class="w-32"
+                aria-label="Skip a due time missed by more than minutes"
+                placeholder="Catch up"
+                inputmode="numeric"
+                maxlength={5}
+                value={draft().expireAfterMinutes}
+                onInput={(event) => {
+                  const expireAfterMinutes = event.currentTarget.value
+                  props.update((current) => ({ ...current, expireAfterMinutes }))
+                }}
+              />
+              <span class="text-sm text-muted-foreground">
+                minutes late at most; empty runs once to catch up after the computer was off
+              </span>
+            </div>
+            <FieldProblem message={props.problem('schedule.cron')} />
+            <FieldProblem message={props.problem('schedule.timeZone')} />
+            <FieldProblem message={props.problem('schedule.expireAfterMinutes')} />
+            <FieldProblem message={props.problem('schedule')} />
+          </Show>
+        </div>
       </SettingsRow>
       <div class="flex flex-wrap items-center gap-2 p-4">
         <Button type="submit" size="sm" disabled={props.busy}>

@@ -131,7 +131,7 @@ test('settings hide cost and turn Usage off', async ({ page }) => {
 
 test('no transcripts shows the empty state', async ({ page }) => {
   await openHarness(page, 'empty')
-  await expect(page.getByText('No agent transcripts on this Mac yet')).toBeVisible()
+  await expect(page.getByText('No agent transcripts on this computer yet')).toBeVisible()
 })
 
 test('the main view has no serious accessibility violations', async ({ page }) => {

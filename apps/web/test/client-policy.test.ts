@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   desktopOnlyClientModule,
   forbiddenClientModule,
+  octyPageClientModule,
   PRIVATE_ENV_NAMES,
   PUBLIC_ENV_NAMES,
 } from '../start/client-policy.ts'
@@ -95,6 +96,16 @@ describe('pure browser dependency boundaries', () => {
     expect(desktopOnlyClientModule('/repo/packages/workspace-ui/src/runtime-nodes-pane.tsx')).toBe(
       false
     )
+  })
+
+  test.each([
+    ['<repository>/apps/web/src/components/remote/dev-page.tsx', true],
+    ['<repository>/apps/web/src/start/routes/_remote.tsx', true],
+    ['<repository>/apps/web/src/start/routes/_remote/home/index.tsx?tsr-split=component', true],
+    ['<repository>/apps/web/src/components/remote-child-dev-view.tsx', false],
+    ['<repository>/apps/web/src/start/routes/index.tsx', false],
+  ])('knows an Octy page the desktop client must not hold: %s', (path, expected) => {
+    expect(octyPageClientModule(path)).toBe(expected)
   })
 
   test('keeps private bindings out of the explicit public substitution list', () => {

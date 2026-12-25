@@ -298,7 +298,7 @@ import { connect } from 'node:net'
 import { dirname, resolve } from 'node:path'
 const path = process.env.ADEA_APP_LAUNCH_SOCKET
 if (!path) {
-  process.stderr.write('Adea app: ADEA_APP_LAUNCH_SOCKET is not set\\n')
+  process.stderr.write('ADEA app: ADEA_APP_LAUNCH_SOCKET is not set\\n')
   process.exit(1)
 }
 const own = () => {
@@ -316,7 +316,7 @@ if (!own()) {
 }
 const socket = connect(path)
 socket.on('error', (error) => {
-  process.stderr.write("Adea app: the app's sidecar is not running (" + error.message + ')\\n')
+  process.stderr.write("ADEA app: the app's sidecar is not running (" + error.message + ')\\n')
   process.exit(1)
 })
 socket.on('connect', () => {

@@ -909,7 +909,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
           unit: 'tokens',
           costMicros: total.costMicros,
           confidence: 'estimated',
-          accountLabel: `${agent} · last 30 days`,
+          accountLabel: 'Last 30 days',
           period,
           expiresInSeconds: CCUSAGE_CACHE_MS / 1000,
         }

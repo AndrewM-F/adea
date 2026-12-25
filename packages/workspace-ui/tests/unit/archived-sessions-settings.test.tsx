@@ -299,5 +299,5 @@ test('a session that was never renamed reads as the sidebar names it', async () 
 
 test('the web, with no runtime, says where archived sessions live', async () => {
   const host = mount(undefined)
-  expect(host.textContent).toContain('Archived sessions live in Adea Desktop.')
+  expect(host.textContent).toContain('Archived sessions live in ADEA Desktop.')
 })

@@ -28,16 +28,21 @@ export function RoamSessionFiles(props: RoamViewProps<RoamFilesOps & RoamSession
     }
   )
   return (
-    <Show when={start()} fallback={<LoadingBar label="Loading files" />}>
-      {(at) => (
-        <RoamFilesPane
-          roam={props.roam}
-          workspace={props.session}
-          machine={at().machine}
-          folder={at().folder}
-          runs={props.runs}
-        />
-      )}
-    </Show>
+    // The files scroll on their own and reach the edges, over the panel's padding.
+    <div class="relative h-full">
+      <div class="absolute -inset-x-4 -inset-y-3">
+        <Show when={start()} fallback={<LoadingBar label="Loading files" />}>
+          {(at) => (
+            <RoamFilesPane
+              roam={props.roam}
+              workspace={props.session}
+              machine={at().machine}
+              folder={at().folder}
+              runs={props.runs}
+            />
+          )}
+        </Show>
+      </div>
+    </div>
   )
 }

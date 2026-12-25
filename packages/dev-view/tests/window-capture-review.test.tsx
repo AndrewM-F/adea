@@ -154,6 +154,36 @@ describe('the review', () => {
     }
   })
 
+  test('finds the chat behind it, which the open dialog makes inert', async () => {
+    const page = document.createElement('div')
+    page.innerHTML =
+      '<div data-insert-text data-chat-composer data-insert-files>One</div>' +
+      '<div data-insert-text data-chat-composer data-insert-files>Two</div>'
+    document.body.append(page)
+    // happy-dom lays nothing out, so the composers say they are drawn.
+    for (const composer of page.children)
+      composer.getClientRects = () => [new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList
+    const view = mount({
+      take: async () => ({
+        contentType: 'image/png',
+        contentBase64: btoa('png'),
+        metadata: METADATA,
+      }),
+      discard: async () => undefined,
+    })
+    try {
+      await settle()
+      expect(page.closest('[inert]')).not.toBeNull()
+      buttonNamed('Attach to draft')!.click()
+      await settle()
+      expect(document.querySelector('[aria-label="Choose a chat"]')).not.toBeNull()
+      expect(buttonNamed('Chat 1')).toBeDefined()
+      expect(buttonNamed('Chat 2')).toBeDefined()
+    } finally {
+      view.dispose()
+    }
+  })
+
   test('discard closes, and closing without attaching tells the shell to forget it', async () => {
     const discarded: string[] = []
     const view = mount({

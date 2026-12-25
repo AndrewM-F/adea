@@ -43,9 +43,9 @@ export function adeaSetupRowLabel(row: AdeaSetupRow, choice: AdeaSetupChoice): s
     case 'check':
       return 'Connect over SSH'
     case 'install':
-      return choice.install === 'server' ? 'Install Adea Server' : 'Install Adea Desktop'
+      return choice.install === 'server' ? 'Install ADEA Server' : 'Install ADEA Desktop'
     case 'signIn':
-      return 'Sign in with Adea Connect'
+      return 'Sign in with ADEA Connect'
     case 'service':
       return 'Start as a service'
     case 'pair':

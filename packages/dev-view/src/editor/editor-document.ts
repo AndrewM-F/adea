@@ -81,15 +81,13 @@ function joinWithLedger(
   eols: readonly LineEnding[],
   endsWithNewline: boolean
 ): string {
+  // A line added past the ledger ends as the file's last break does.
+  const added = eols.at(-1) ?? 'lf'
   let out = ''
   for (const [index, line] of lines.entries()) {
-    const isLastLineOfText = index === lines.length - 1
-    const ending: LineEnding | undefined = eols[index] ?? (endsWithNewline ? 'lf' : undefined)
-    if (isLastLineOfText && !endsWithNewline && ending === undefined) {
-      out += line
-      break
-    }
-    out += `${line}${ending === 'crlf' ? '\r\n' : '\n'}`
+    out += line
+    if (index === lines.length - 1 && !endsWithNewline) break
+    out += (eols[index] ?? added) === 'crlf' ? '\r\n' : '\n'
   }
   return out
 }

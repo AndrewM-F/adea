@@ -96,10 +96,10 @@ test('no account: add a provider from the list, and its models are ready to choo
     await trigger.click()
     await page
       .getByRole('option')
-      .filter({ hasText: /^gpt-5(?!-)/u })
+      .filter({ hasText: /^Gpt 5(?! )/u })
       .filter({ hasText: 'OpenAI' })
       .click()
-    await expect(trigger).toContainText('gpt-5')
+    await expect(trigger).toContainText('Gpt 5')
     await expect(page.getByRole('listbox')).toHaveCount(0)
   }
   // The secret left once and is never shown again.
@@ -184,7 +184,7 @@ async function sendAndStart(page: Page, text: string) {
   // The prepared turn names its model and who pays for it before anything runs.
   const turn = page.getByRole('region', { name: 'Workspace lead turn' })
   const current = turn.getByLabel('Current model and payer')
-  await expect(current).toContainText('gpt-5')
+  await expect(current).toContainText('Gpt 5')
   await expect(current).toHaveAttribute('title', /^OpenAI · /u)
   const start = turn.getByRole('button', { name: 'Start', exact: true })
   // Start waits for the payer to be confirmed.

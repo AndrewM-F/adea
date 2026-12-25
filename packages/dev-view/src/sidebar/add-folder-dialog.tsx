@@ -197,6 +197,7 @@ export function AddFolderDialog(props: {
               placeholder="/home/me/code/app"
               disabled={busy()}
               onValueChange={setPath}
+              inlineList
               {...(props.browseMachine?.(machine())
                 ? { browse: props.browseMachine(machine())! }
                 : {})}

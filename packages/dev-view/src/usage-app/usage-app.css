@@ -352,7 +352,10 @@
 .dev-usage__skeleton {
   display: contents;
 }
+/* The tiles are cards, and a theme's card and muted colours are the same: on the library's muted
+   base a bar would show only while the wave crosses it. */
 .dev-usage__skeleton [data-slot='skeleton'] {
+  background-color: var(--surface-hover);
   background-image: linear-gradient(
     90deg,
     transparent 0%,

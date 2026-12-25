@@ -26,9 +26,7 @@ export function MiniPreview(props: { lane?: BrowserLane; onClose(): void }) {
         >
           <Show when={props.lane} fallback={<span>No lane attached</span>}>
             {(lane) => (
-              <span class="dev-terminal-muted">
-                Mirroring {LANE_KIND_LABEL[lane().kind]} · gen {lane().generation}
-              </span>
+              <span class="dev-terminal-muted">Mirroring {LANE_KIND_LABEL[lane().kind]}</span>
             )}
           </Show>
         </div>

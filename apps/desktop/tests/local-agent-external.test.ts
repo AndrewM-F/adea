@@ -37,7 +37,8 @@ import { openLocalAgentStore } from '../shell/src/local-agent/store'
 const dirs: string[] = []
 const stops: (() => void)[] = []
 afterEach(() => {
-  for (const stop of stops.splice(0)) stop()
+  // Last first: a test that sets up twice must end with the real fetch back.
+  for (const stop of stops.splice(0).toReversed()) stop()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 

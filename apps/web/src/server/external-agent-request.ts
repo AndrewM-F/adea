@@ -447,9 +447,9 @@ export async function externalAgentSubscriptionsResponse(
 
 const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const MCP_INSTRUCTIONS =
-  'Adea is a chat app. When a message from Adea reaches you, it comes with a claim (xac_...). ' +
+  'ADEA is a chat app. When a message from ADEA reaches you, it comes with a claim (xac_...). ' +
   'Answer it by calling the reply tool with that claim, your full answer, and a unique reply_id. ' +
-  'Each claim belongs to one Adea chat; never reuse it for another conversation. Agents reached ' +
+  'Each claim belongs to one ADEA chat; never reuse it for another conversation. Agents reached ' +
   `by events subscribe to ${EXTERNAL_AGENT_EVENT_NAME}.`
 /** A callback that answered a challenge is trusted again for this long. */
 const CALLBACK_VERIFIED_FOR_MS = 24 * 60 * 60 * 1000
@@ -479,8 +479,8 @@ function toolText(text: string, isError = false, structured?: Record<string, unk
 }
 
 const REFUSAL_TEXT: Record<ExternalAgentReplyRefusal, string> = {
-  connection_unknown: 'This connector is not linked to Adea.',
-  connection_revoked: 'The person disconnected this agent in Adea; replies are no longer accepted.',
+  connection_unknown: 'This connector is not linked to ADEA.',
+  connection_revoked: 'The person disconnected this agent in ADEA; replies are no longer accepted.',
   claim_unknown:
     'That claim does not belong to a message sent to you. Pass it exactly as received.',
   claim_expired: 'That message is too old to answer; the person can send it again.',
@@ -625,7 +625,7 @@ async function subscribe(
 ): Promise<Response> {
   const delivery = isRecord(params.delivery) ? params.delivery : {}
   if (params.name !== EXTERNAL_AGENT_EVENT_NAME)
-    return rpcError(id, -32602, `Unknown event; Adea offers ${EXTERNAL_AGENT_EVENT_NAME}`)
+    return rpcError(id, -32602, `Unknown event; ADEA offers ${EXTERNAL_AGENT_EVENT_NAME}`)
   if (!isEmptyArguments(params.arguments))
     return rpcError(id, -32602, `${EXTERNAL_AGENT_EVENT_NAME} takes no arguments`)
   if (delivery.mode !== 'webhook') return rpcError(id, -32602, 'Only webhook delivery is offered')
@@ -733,7 +733,7 @@ export async function externalAgentMcpResponse(
       return rpc(id, {
         protocolVersion: MCP_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false }, events: {} },
-        serverInfo: { name: 'adea', title: 'Adea', version: '1.0.0' },
+        serverInfo: { name: 'adea', title: 'ADEA', version: '1.0.0' },
         instructions: MCP_INSTRUCTIONS,
       })
     }
@@ -811,10 +811,10 @@ export async function externalAgentMcpResponse(
         id,
         toolText(
           stored === 'duplicate'
-            ? 'Already delivered to Adea.'
+            ? 'Already delivered to ADEA.'
             : target.late
-              ? 'Delivered to Adea (after the person stopped waiting; it shows as a late answer).'
-              : 'Delivered to Adea.',
+              ? 'Delivered to ADEA (after the person stopped waiting; it shows as a late answer).'
+              : 'Delivered to ADEA.',
           false,
           { outcome: stored === 'duplicate' ? 'already_delivered' : 'delivered', late: target.late }
         )

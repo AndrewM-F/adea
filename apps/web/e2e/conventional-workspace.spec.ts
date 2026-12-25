@@ -4849,6 +4849,31 @@ test.describe('touch workspace sidebar actions', () => {
       .poll(() => inlineSidebar.evaluate((element) => element.getBoundingClientRect().width))
       .toBe(320)
   })
+
+  test('a wide stored sidebar is drawn narrower in a small window and keeps its stored width', async ({
+    page,
+  }) => {
+    await mockConnectedWorkspace(page)
+    await page.setViewportSize({ width: 900, height: 640 })
+    await page.addInitScript(() => {
+      localStorage.setItem('adea:workspace-sidebar-width', '448')
+    })
+    await page.goto('/?view=agent')
+
+    const width = (selector: string) =>
+      page.locator(selector).evaluate((element) => element.getBoundingClientRect().width)
+    const sidebar = 'aside[data-contextual-sidebar="desktop"]'
+    await expect(page.locator(sidebar)).toBeVisible()
+    await expect.poll(() => width(sidebar)).toBeLessThan(448)
+    // The view beside it keeps 20rem.
+    await expect.poll(() => width('#workspace-main')).toBeGreaterThanOrEqual(320)
+
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await expect.poll(() => width(sidebar)).toBe(448)
+    expect(await page.evaluate(() => localStorage.getItem('adea:workspace-sidebar-width'))).toBe(
+      '448'
+    )
+  })
 })
 
 test('collapsed Chat navigation is absent from keyboard and accessibility navigation', async ({
@@ -5480,7 +5505,7 @@ test('optional apps open actual task and source control views without hiding the
   // instead of rendering an empty inbox.
   const sourceControl = page.getByRole('main', { name: 'Source control' })
   await expect(sourceControl).toBeVisible()
-  await expect(sourceControl).toContainText('Source control needs Adea Desktop')
+  await expect(sourceControl).toContainText('Source control needs ADEA Desktop')
   await expect(rail.getByRole('button', { name: 'Source control', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'

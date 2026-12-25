@@ -108,6 +108,13 @@ describe('T3 folder browsing', () => {
       canBrowseUp: true,
     })
     expect(getFilesystemBrowsePath('adea').isBrowsing).toBe(false)
+    // Whatever this computer runs: the folder can be on a Windows machine.
+    expect(getFilesystemBrowsePath('C:\\code\\ad')).toMatchObject({
+      isBrowsing: true,
+      directoryPath: 'C:\\code\\',
+      filterQuery: 'ad',
+      parentPath: 'C:\\',
+    })
     expect(appendBrowsePathSegment('~/Developer/ad', 'adea')).toBe('~/Developer/adea/')
   })
 

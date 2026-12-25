@@ -39,11 +39,11 @@ const ROW_STATE: Readonly<Record<AdeaSetupRowState, { label: string; tone: Statu
 const PLATFORM_LABELS = { linux: 'Linux', macos: 'macOS', windows: 'Windows', other: 'Unknown OS' }
 
 const HELP = {
-  setup: 'Runs over this SSH connection. SSH stays, to start, stop and update Adea there.',
+  setup: 'Runs over this SSH connection. SSH stays, to start, stop and update ADEA there.',
   install:
-    'Adea Server runs without a screen. On Windows, SSH setup supports Adea Server on x64 and the service needs a signed-in Windows user. Install Adea Desktop from the Windows machine.',
+    'ADEA Server runs without a screen. On Windows, SSH setup supports ADEA Server on x64 and the service needs a signed-in Windows user. Install ADEA Desktop from the Windows machine.',
   connect:
-    'Adea Connect goes through your Adea account: phone, web and Octy reach it, and it can be recovered. Direct pair links only this computer, over Tailscale or your network, with no account.',
+    'ADEA Connect goes through your ADEA account: phone, web and Octy reach it, and it can be recovered. Direct pair links only this computer, over Tailscale or your network, with no account.',
   signIn:
     'Open the page, approve the sign-in on this computer, then copy the link the page shows and paste it here.',
 } as const
@@ -69,7 +69,7 @@ export function AdeaSetupDialog(props: {
     (done) => {
       if (!done) return
       const notes = setup.notes().join(' ')
-      notifySuccess(`Adea is set up on ${props.title}.`, {
+      notifySuccess(`ADEA is set up on ${props.title}.`, {
         key: `adea-setup-done-${props.machine}`,
         ...(notes ? { description: notes } : {}),
       })
@@ -86,11 +86,11 @@ export function AdeaSetupDialog(props: {
         <DialogHeader>
           <span class="flex min-w-0 items-center gap-1">
             <DialogTitle class="min-w-0">
-              <span class="block truncate leading-tight" title={`Set up Adea on ${props.title}`}>
-                {`Set up Adea on ${props.title}`}
+              <span class="block truncate leading-tight" title={`Set up ADEA on ${props.title}`}>
+                {`Set up ADEA on ${props.title}`}
               </span>
             </DialogTitle>
-            <InfoHint label="Set up Adea" help={HELP.setup} />
+            <InfoHint label="Set up ADEA" help={HELP.setup} />
           </span>
         </DialogHeader>
         <p class={setup.platform() ? 'text-sm text-muted-foreground' : 'sr-only'} role="status">
@@ -159,10 +159,10 @@ function AdeaSetupChoices(props: { setup: AdeaSetup }) {
           <RadioGroupItem
             variant="card"
             value="server"
-            label="Adea Server"
+            label="ADEA Server"
             description="Recommended"
           />
-          <RadioGroupItem variant="card" value="desktop" label="Adea Desktop" />
+          <RadioGroupItem variant="card" value="desktop" label="ADEA Desktop" />
         </RadioGroup>
       </div>
       <Show when={choice().install === 'server'}>
@@ -181,7 +181,7 @@ function AdeaSetupChoices(props: { setup: AdeaSetup }) {
             <RadioGroupItem
               variant="card"
               value="account"
-              label="Adea Connect"
+              label="ADEA Connect"
               description="Recommended"
             />
             <RadioGroupItem variant="card" value="direct" label="Direct pair" />

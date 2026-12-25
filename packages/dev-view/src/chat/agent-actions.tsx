@@ -4,6 +4,7 @@
  * themselves load on first use. Nothing is offered unless the host supplies this machine's agents.
  */
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import { modelDisplayName } from '@adea-ai/types/model-providers'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createMemo, createSignal, lazy, Loading, onCleanup, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
@@ -11,7 +12,11 @@ import { type JSX } from '@solidjs/web'
 import type { DevRuntimeService } from '../platform'
 import type { AgentChoices } from './model/agent-switch'
 import type { ChatConversationModel } from './model/index'
-import { sessionLineageStore, type LineageTransition } from './model/session-lineage'
+import {
+  sessionLineageStore,
+  type LineageAgent,
+  type LineageTransition,
+} from './model/session-lineage'
 import type { ChatConversation } from './model/types'
 
 const AgentSwitchDialog = lazy(() =>
@@ -211,15 +216,15 @@ function lineageWords(entry: LineageTransition): string {
     : `Continued from “${entry.sourceTitle}”`
 }
 
+/** An agent and the model it was given, by the names people know them by. */
+function agentWords(agent: LineageAgent): string {
+  const model = agent.modelName ?? (agent.modelId ? modelDisplayName(agent.modelId) : undefined)
+  return model ? `${agent.harness} · ${model}` : agent.harness
+}
+
 function continuityDescription(entry: LineageTransition): string {
-  const target = entry.targetAgent.modelId
-    ? `${entry.targetAgent.harness} · ${entry.targetAgent.modelId}`
-    : entry.targetAgent.harness
-  const source = entry.sourceAgent
-    ? entry.sourceAgent.modelId
-      ? `${entry.sourceAgent.harness} · ${entry.sourceAgent.modelId}`
-      : entry.sourceAgent.harness
-    : 'another agent'
+  const target = agentWords(entry.targetAgent)
+  const source = entry.sourceAgent ? agentWords(entry.sourceAgent) : 'another agent'
   if (entry.continuity === 'native_resume') return `${target} reopened the same conversation.`
   const counts =
     entry.includedTurns !== undefined && entry.consideredTurns !== undefined

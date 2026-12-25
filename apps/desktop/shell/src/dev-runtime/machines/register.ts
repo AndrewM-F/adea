@@ -366,7 +366,7 @@ export function registerMachinesRuntime(input: {
       if (direction !== 'this-controls-it')
         throw devError(
           'invalid_state',
-          'an SSH machine is controlled from here; two-way needs Adea on that machine'
+          'an SSH machine is controlled from here; two-way needs ADEA on that machine'
         )
       if (body.nickname !== undefined && sanitizeMachineLabel(body.nickname) === undefined)
         throw devError('invalid_state', 'the nickname has nothing to show')

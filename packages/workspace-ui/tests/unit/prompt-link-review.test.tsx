@@ -136,7 +136,7 @@ test('a merge request resolves to the project bound to that exact repository', a
   expect(text).toContain('adea-ai/ade/adea!9')
   expect(text).toContain('Project adea')
   expect(text).not.toContain('fork')
-  expect(text).toContain('The link asks for codex')
+  expect(text).toContain('The link asks for Codex')
 })
 
 test('a repository nobody bound asks for setup instead of cloning', async () => {

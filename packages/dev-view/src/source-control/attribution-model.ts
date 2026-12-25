@@ -145,7 +145,7 @@ export function attributionLabel(
       return `Written by the agent in ${names.join(', ')}`
     }
     case 'human':
-      return 'Your edit, saved in Adea'
+      return 'Your edit, saved in ADEA'
     case 'unknown':
       return attribution.why === 'too_common'
         ? 'Origin unknown: the line is too common to attribute'

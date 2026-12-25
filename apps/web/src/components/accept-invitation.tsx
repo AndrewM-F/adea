@@ -6,6 +6,7 @@ import {
 import { useAcceptWorkspaceInvitationMutation } from '@adea-ai/data'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 
@@ -116,7 +117,7 @@ export function AcceptInvitation() {
           This invitation can’t be used
         </Heading>
         <p class="auth-introduction">It may be expired or used. Ask for a new link.</p>
-        <a href="/">Open ADEA</a>
+        <TextLink href="/">Open ADEA</TextLink>
       </Match>
       <Match when={status() === 'unavailable'}>
         <p class="auth-eyebrow">ADEA workspace</p>
@@ -136,7 +137,9 @@ export function AcceptInvitation() {
         <p class="auth-introduction" role="status">
           Sign in with the invited email to accept.
         </p>
-        <a href={`/auth/sign-in?returnTo=${encodeURIComponent('/invite')}`}>Sign in</a>
+        <TextLink href={`/auth/sign-in?returnTo=${encodeURIComponent('/invite')}`}>
+          Sign in
+        </TextLink>
       </Match>
       <Match when={status() === 'joined'}>
         <p class="auth-eyebrow">ADEA workspace</p>

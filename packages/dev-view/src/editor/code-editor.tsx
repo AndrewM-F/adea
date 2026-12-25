@@ -8,7 +8,16 @@
 import type { DevStreamGrant, FileEntry, FileIdentity } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { RefreshCw, Save } from '@lucide/solid'
-import { For, Show, createEffect, onCleanup, onSettled, createSignal, untrack } from 'solid-js'
+import {
+  For,
+  Show,
+  createEffect,
+  createSignal,
+  flush,
+  onCleanup,
+  onSettled,
+  untrack,
+} from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { type JSX } from '@solidjs/web'
 
@@ -146,6 +155,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   let membership: DocumentMembership<FileIdentity> | undefined
   const peer: DocumentPeer<FileIdentity> = {
     text: () => mirror()?.getText(),
+    identity: () => cas().pinnedIdentity,
     applyChanges: (changes) => mirror()?.applyRemoteChanges(changes),
     baselineChanged: (baseline) => {
       if (baseline.kind === 'reloaded') {
@@ -327,7 +337,12 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       container.innerHTML = ''
       membership?.leave()
       membership = joinDocument(documentKey, peer)
-      const sharedText = fromPeer ? membership.existing()?.text() : undefined
+      const other = fromPeer ? membership.existing() : undefined
+      const sharedText = other?.text()
+      // The other pane's text belongs to the disk copy that pane saw, not to the one just read:
+      // pinning the newer one would let a save silently replace an outside change.
+      const sharedIdentity = other?.identity?.()
+      if (sharedIdentity) setCas(editorCasAfterReload(sharedIdentity))
       const shared = membership
       const handle = createMirror({
         parent: container,
@@ -441,7 +456,21 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       .catch(() => undefined)
   }
 
-  async function save(): Promise<void> {
+  let lastSave: Promise<void> | undefined
+
+  /** One save at a time: a second one beside it would be refused for the first one's own write. */
+  function save(): Promise<void> {
+    const next = lastSave
+      ? lastSave.then(() => (disposed || !dirty() || cas().conflict ? undefined : writeNow()))
+      : writeNow()
+    const running = next.finally(() => {
+      if (lastSave === running) lastSave = undefined
+    })
+    lastSave = running
+    return running
+  }
+
+  async function writeNow(): Promise<void> {
     const currentDocument = document()
     const handle = mirror()
     const scope = props.runtime.preferenceScope?.()
@@ -510,6 +539,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         ? (await onFile<FileReadReply>('dev.files.read')).entry.identity
         : await liveIdentity()
       setCas(editorCasAfterOverwritePin(identity))
+      // The save below pins what `cas()` reads, which is the refused identity until a flush.
+      flush()
       await save()
     } catch (reply) {
       setNotice(describeError(reply))
@@ -518,19 +549,27 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
 
   /** Drops local edits and reads the file again, in every pane that shows it. */
   async function reload(options: Readonly<{ broadcast?: boolean }> = {}): Promise<void> {
-    mirror()?.destroy()
-    setMirror(undefined)
-    setDirty(false)
-    setNotice(undefined)
+    const followsPeer = options.broadcast === false
+    const dropEdits = () => {
+      mirror()?.destroy()
+      setMirror(undefined)
+      setDirty(false)
+      setNotice(undefined)
+    }
+    if (followsPeer) dropEdits()
     let identity: FileIdentity
     try {
       identity = await liveIdentity()
     } catch (reply) {
+      // The file cannot be read now, so the edits stay.
       setNotice(describeError(reply))
       return
     }
     if (disposed) return
-    await load(identity)
+    if (!followsPeer) dropEdits()
+    // Another pane still holds the edits being dropped here, so only a pane that follows one starts
+    // from its text.
+    await load(identity, followsPeer)
     const handle = mirror()
     if (options.broadcast !== false && handle)
       membership?.baseline({

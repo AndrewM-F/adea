@@ -153,7 +153,7 @@ function contextTerms(state: SourceControlState): ChangeTerms {
 function TopBarSearch(props: { state: SourceControlState; actions: AppActions }): JSX.Element {
   const [query, setQuery] = createSignal('')
   const matches = createMemo(() => {
-    const needle = query().trim().toLowerCase().replace(/^#/, '')
+    const needle = query().trim().toLowerCase().replace(/^[#!]/, '')
     if (needle.length < 2) return []
     return props.state
       .everyOpen()
@@ -175,7 +175,7 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
           </InputGroupAddon>
           <InputGroupInput
             type="search"
-            placeholder={`Search ${props.state.terms().nouns}`}
+            placeholder="Search"
             aria-label={`Search ${props.state.terms().nouns} and branches`}
             aria-keyshortcuts={searchShortcutKeyshortcuts}
             value={query()}
@@ -282,8 +282,8 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
             fallback={<LoadingBar label="Connecting to the runtime" />}
           >
             <StateMessage
-              title="Source control needs Adea Desktop"
-              description="Open Adea Desktop to review pull and merge requests."
+              title="Source control needs ADEA Desktop"
+              description="Open ADEA Desktop to review pull and merge requests."
             />
           </Show>
         </main>

@@ -224,7 +224,12 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                     and everyone who opens the project sees the same actions. ADEA runs nothing
                     until you approve it on this computer.
                   </Text>
-                  <CodeBlock code={exampleManifest} language="json" title=".adea/actions.json" />
+                  <CodeBlock
+                    code={exampleManifest}
+                    language="json"
+                    title=".adea/actions.json"
+                    complete
+                  />
                 </Show>
                 <Show
                   when={(() => {
@@ -342,6 +347,7 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
                             title={action().cwd ? `in ${action().cwd}` : 'in the worktree root'}
                             size="sm"
                             wrap
+                            complete
                           />
                           <Show when={action().envKeys.length > 0}>
                             <Text as="p" variant="caption" tone="muted">

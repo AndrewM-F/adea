@@ -249,10 +249,10 @@ test('the Always allow words say the scope the rule grants', () => {
     'draft MRs in adea and docs (project:docs)'
   )
   expect(words('type into a terminal here', 'machine:m1')).toBe(
-    'type into any terminal on this machine'
+    'typing into any terminal on this machine'
   )
   expect(words('type into a terminal here', 'machine:*')).toBe(
-    'type into a terminal here (any machine)'
+    'typing into a terminal here (any machine)'
   )
 })
 

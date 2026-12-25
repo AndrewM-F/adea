@@ -178,7 +178,7 @@ describe('sidecar', () => {
       grants: ['mcp-server', 'network:a.dev'],
       root: '/p',
     })
-    expect(() => sidecarContext({}, [])).toThrow('not started by Adea')
+    expect(() => sidecarContext({}, [])).toThrow('not started by ADEA')
   })
 })
 

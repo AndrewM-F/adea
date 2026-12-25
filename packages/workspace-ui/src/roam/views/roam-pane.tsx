@@ -133,7 +133,7 @@ export function RoamPaneView(props: {
                 class="h-full"
                 headingLevel={2}
                 title="No view for this yet"
-                detail="Adea cannot show this kind of item."
+                detail="ADEA cannot show this kind of item."
               />
             )}
           </Show>
@@ -196,7 +196,9 @@ export function RoamViewPicker(props: {
                     keywords={[row.name]}
                     onSelect={() => props.onPick({ workspace: props.workspace, thing: row.thing })}
                   >
-                    <span class="min-w-0 truncate">{row.name || 'Untitled'}</span>
+                    <span class="min-w-0 truncate" title={row.name || undefined}>
+                      {row.name || 'Untitled'}
+                    </span>
                   </CommandItem>
                 )}
               </For>

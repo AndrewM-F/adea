@@ -702,7 +702,7 @@ describe('Git mode between two checkouts', () => {
     return { rootA, rootB }
   }
 
-  test('fast-forwards the checkout behind and carries work in progress, leaving ignored files', async () => {
+  test('fast-forwards the checkout behind, leaving ignored files', async () => {
     const { rootA, rootB } = checkouts()
     const b = machineB(rootB)
     const a = machineA(rootA, b)
@@ -715,6 +715,13 @@ describe('Git mode between two checkouts', () => {
     expect(read(rootB, '.env')).toBe('SECRET=b\n')
     expect(read(rootA, '.env')).toBe('SECRET=a\n')
     expect((await listed(a, pair.pairId)).state).toBe('synced')
+    a.runtime.stop()
+  })
+
+  test('carries work in progress', async () => {
+    const { rootA, rootB } = checkouts()
+    const a = machineA(rootA, machineB(rootB))
+    const pair = await pairUp(a, 'git')
 
     // Uncommitted edits and new files travel as work in progress.
     put(rootA, 'README.md', 'three, not committed\n')
@@ -722,6 +729,17 @@ describe('Git mode between two checkouts', () => {
     await a.call('dev.sync.now', { pairId: pair.pairId })
     expect(read(rootB, 'README.md')).toBe('three, not committed\n')
     expect(read(rootB, 'new.ts')).toBe('export {}\n')
+    a.runtime.stop()
+  })
+
+  test('commits of work in progress the other machine already has fast-forward it', async () => {
+    const { rootA, rootB } = checkouts()
+    const a = machineA(rootA, machineB(rootB))
+    const pair = await pairUp(a, 'git')
+    for (const root of [rootA, rootB]) {
+      put(root, 'README.md', 'three, not committed\n')
+      put(root, 'new.ts', 'export {}\n')
+    }
 
     // Committing them on A fast-forwards B, whose identical work in progress gives way cleanly.
     put(rootB, 'b-only.txt', 'B is still working\n')
@@ -731,10 +749,15 @@ describe('Git mode between two checkouts', () => {
     expect(git(rootB, 'stash', 'list')).toBe('')
     expect(read(rootB, 'b-only.txt')).toBe('B is still working\n')
     expect(read(rootA, 'b-only.txt')).toBe('B is still working\n')
+    a.runtime.stop()
+  })
 
-    // Commits made on B come back the other way.
+  test('commits made on the other machine come back, over work in progress they hold', async () => {
+    const { rootA, rootB } = checkouts()
+    for (const root of [rootA, rootB]) put(root, 'b-only.txt', 'B was working\n')
     commitAll(rootB, 'from B')
-    await a.call('dev.sync.now', { pairId: pair.pairId })
+    const a = machineA(rootA, machineB(rootB))
+    await pairUp(a, 'git')
     expect(git(rootA, 'rev-parse', 'HEAD')).toBe(git(rootB, 'rev-parse', 'HEAD'))
     expect(git(rootA, 'status', '--porcelain')).toBe('')
     a.runtime.stop()

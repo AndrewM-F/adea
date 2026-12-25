@@ -19,10 +19,10 @@ import { For, Show, createSignal } from 'solid-js'
 import { adeaSetupFailure } from './adea-setup'
 
 const ACTIONS: readonly { action: MachineAdeaAction; label: string; done: string }[] = [
-  { action: 'start', label: 'Start', done: 'Adea started on' },
-  { action: 'restart', label: 'Restart', done: 'Adea restarted on' },
-  { action: 'stop', label: 'Stop', done: 'Adea stopped on' },
-  { action: 'update', label: 'Update', done: 'Adea updated on' },
+  { action: 'start', label: 'Start', done: 'ADEA started on' },
+  { action: 'restart', label: 'Restart', done: 'ADEA restarted on' },
+  { action: 'stop', label: 'Stop', done: 'ADEA stopped on' },
+  { action: 'update', label: 'Update', done: 'ADEA updated on' },
 ]
 
 export function SshAdeaMenu(props: {
@@ -58,17 +58,17 @@ export function SshAdeaMenu(props: {
           variant="outline"
           size="sm"
           disabled={props.disabled || working()}
-          aria-label={`Adea on ${props.title}`}
+          aria-label={`ADEA on ${props.title}`}
           data-ssh-adea-menu={props.machine}
         >
-          Adea
+          ADEA
           <ChevronDown aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent hideArrow>
           <Show
             when={props.connected}
             fallback={
-              <DropdownMenuItem onSelectAfterClose={props.onSetUp}>Set up Adea</DropdownMenuItem>
+              <DropdownMenuItem onSelectAfterClose={props.onSetUp}>Set up ADEA</DropdownMenuItem>
             }
           >
             <For each={ACTIONS}>
@@ -88,8 +88,8 @@ export function SshAdeaMenu(props: {
             <DialogContent size="lg" class="grid-cols-1">
               <DialogHeader>
                 <DialogTitle>
-                  <span class="block truncate leading-tight" title={`Adea logs on ${props.title}`}>
-                    {`Adea logs on ${props.title}`}
+                  <span class="block truncate leading-tight" title={`ADEA logs on ${props.title}`}>
+                    {`ADEA logs on ${props.title}`}
                   </span>
                 </DialogTitle>
               </DialogHeader>

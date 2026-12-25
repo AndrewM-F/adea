@@ -13,6 +13,7 @@ const { render } = await import('@solidjs/web')
 const { Loading } = await import('solid-js')
 const { FolderSyncPanel, folderSyncIssueText, folderSyncStateLabel, folderName } =
   await import('../src/machines')
+const { createFolderSyncClient } = await import('../src/machines/folder-sync')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 
 afterAll(async () => {
@@ -245,6 +246,28 @@ test('adding a pair offers only machines this computer fully controls', async ()
   })
   dispose()
   host.remove()
+})
+
+test('a refusal from the host reads as a sentence', async () => {
+  const { service } = runtime()
+  const client = createFolderSyncClient({
+    ...service,
+    execute: async (command) =>
+      ({
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: false,
+        error: {
+          code: 'remote_unavailable',
+          retryable: false,
+          message: 'update ADEA on that machine to sync folders',
+        },
+      }) as DevReply,
+  })
+  await expect(client.syncNow(ours.pairId)).rejects.toThrow(
+    'Update ADEA on that machine to sync folders.'
+  )
 })
 
 test('a runtime that cannot list pairs shows no Folders section', async () => {

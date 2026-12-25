@@ -91,6 +91,21 @@ export async function processTree(pid: number | null | undefined): Promise<Proce
 }
 
 /**
+ * Whether `pid` leads the process group in front of its terminal now, as a shell at its prompt does
+ * (what Core last saw in front can be older than a program that just started). False when it cannot
+ * be read.
+ */
+export async function ownsTerminal(pid: number): Promise<boolean> {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false
+  const { stdout } = await captureOutput(['/bin/ps', '-o', 'pgid=,tpgid=', '-p', String(pid)], {
+    timeoutMs: 5_000,
+    maxBytes: 4_096,
+  })
+  const [group, front] = stdout.trim().split(/\s+/)
+  return group === String(pid) && front === group
+}
+
+/**
  * Ends what still runs of `tree`, and what those processes started since: asked first, killed after
  * a grace. Answers whether all of it is gone.
  */

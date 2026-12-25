@@ -414,7 +414,7 @@ describe('hosted Agent Sim controller', () => {
     w.controller.setOffline()
     expect(w.phase()).toBe('offline')
     expect(w.controller.snapshot().frame).toBeNull()
-    expect(w.controller.snapshot().notice?.detail).toContain('Chat and Dev are not affected')
+    expect(w.controller.snapshot().notice?.detail).toContain('Agent and Dev are not affected')
     w.controller.start()
     expect(w.phase()).toBe('requesting')
   })

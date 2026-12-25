@@ -188,17 +188,17 @@ test('an eligible model can be chosen for a role, and the saved default names it
   await mount(page, scenario({ inventory: inventory([connection()]) }))
 
   await defaultTrigger(page, 'Lead').click()
-  await page.getByRole('option', { name: /^fixture-model/ }).click()
+  await page.getByRole('option', { name: /^Fixture Model/ }).click()
 
   await expect(
-    page.getByText('Saved. Lead now uses fixture-model. Subtasks follow the lead.', { exact: true })
+    page.getByText('Saved. Lead now uses Fixture Model. Tasks follow the lead.', { exact: true })
   ).toBeVisible()
-  await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('Fixture Model')
   await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-provider')
   // The lead's first model also becomes the child default, so the lead can delegate; Subtasks
   // follow the lead until a different Subtasks model is picked.
   await expect(defaultTrigger(page, 'Tasks')).toContainText('Same as lead')
-  await expect(defaultTrigger(page, 'Tasks')).toContainText('fixture-model')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('Fixture Model')
   await expect(page.getByText('Choose a model')).toHaveCount(1)
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
@@ -228,10 +228,10 @@ test('choosing a lead model keeps a saved child default', async ({ page }) => {
   )
 
   await defaultTrigger(page, 'Lead').click()
-  await page.getByRole('option', { name: /^fixture-model/ }).click()
+  await page.getByRole('option', { name: /^Fixture Model/ }).click()
 
-  await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
-  await expect(defaultTrigger(page, 'Tasks')).toContainText('fixture-child')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('Fixture Model')
+  await expect(defaultTrigger(page, 'Tasks')).toContainText('Fixture Child')
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
   expect(calls[0]?.input).toMatchObject({
@@ -361,7 +361,7 @@ test('a connected provider the machine lists without models asks for a refresh, 
     .toBeGreaterThan(before)
   await expect(page.getByText(/Refresh to pick its models/)).toHaveCount(0)
   await defaultTrigger(page, 'Lead').click()
-  await expect(page.getByRole('option', { name: /^fixture-model/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /^Fixture Model/ })).toBeVisible()
 })
 
 test('a provider whose models are set up raises no provider notice', async ({ page }) => {

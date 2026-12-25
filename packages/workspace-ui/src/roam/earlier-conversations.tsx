@@ -232,7 +232,7 @@ export function EarlierConversation(props: {
         aria-label="Earlier conversation"
         gutter
         header={
-          <header class="flex min-w-0 items-center gap-2 px-3 py-2">
+          <header class="flex min-w-0 flex-wrap items-center gap-2 px-3 py-2">
             <Show when={props.onBack}>
               <ActionButton
                 type="button"
@@ -245,7 +245,10 @@ export function EarlierConversation(props: {
                 <ArrowLeft aria-hidden="true" />
               </ActionButton>
             </Show>
-            <h2 class="min-w-0 flex-1 truncate text-sm font-medium">
+            <h2
+              class="min-w-0 flex-1 basis-40 truncate text-sm font-medium"
+              title={loaded()?.conversation.title}
+            >
               {loaded()?.conversation.title}
             </h2>
             <Badge variant="outline" class="shrink-0">
@@ -258,6 +261,7 @@ export function EarlierConversation(props: {
           <Show when={thread()} keyed>
             {(root) => (
               <ThreadPanel
+                class="w-full"
                 label={nameOf(root)}
                 count={root.replies}
                 root={<EarlierMessageRow message={root} />}
@@ -333,7 +337,7 @@ export function EarlierConversation(props: {
 }
 
 const nameOf = (message: EarlierMessage) =>
-  message.sender.kind === 'user' ? 'You' : (message.senderName ?? 'Adea')
+  message.sender.kind === 'user' ? 'You' : (message.senderName ?? 'ADEA')
 
 /** The app's own message row with nothing to do on it: no edit, delete, retry or reply. */
 function EarlierMessageRow(props: {

@@ -33,7 +33,9 @@ export function RoamAgentsMenu(props: {
     <For each={list} keyed={(row) => row.conversation}>
       {(row) => (
         <DropdownMenuItem onSelect={() => props.onOpen(row().conversation)}>
-          <span class="min-w-0 flex-1 truncate">{row().name}</span>
+          <span class="min-w-0 flex-1 truncate" title={row().name}>
+            {row().name}
+          </span>
           <span class="text-xs text-muted-foreground">{RUN[row().run]}</span>
           <Show when={props.current === row().conversation}>
             <Check class="size-4" aria-label="Shown now" />

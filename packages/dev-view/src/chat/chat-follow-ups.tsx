@@ -1,8 +1,8 @@
-import { createSignal, onCleanup, Show, type Accessor } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { QueueFollowUps } from '@adea-ai/ui/components/composites/queue'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { dismissNotice, notify } from '@adea-ai/app-ui/lib/notify'
 
 import {
   canDeliverNext,
@@ -57,6 +57,8 @@ export function followUpsReady(binding: FollowUpsBinding | undefined): boolean {
   return binding?.view().status === 'ready'
 }
 
+const NOTICE_KEY = 'chat-follow-ups'
+
 /**
  * The messages the person queued and the host has not delivered, with the host's own
  * words for what is and is not happening. A message the host is handing over cannot be
@@ -66,12 +68,13 @@ export function followUpsReady(binding: FollowUpsBinding | undefined): boolean {
 export function ChatFollowUps(props: { binding: FollowUpsBinding }): JSX.Element {
   const view = props.binding.view
   // The host's word on the queue floats as a toast instead of a line growing the composer.
-  createNoticeToast(() => (view().notice?.tone === 'error' ? view().notice?.message : undefined), {
-    key: 'chat-follow-ups-error',
-  })
-  createNoticeToast(
-    () => (view().notice && view().notice?.tone !== 'error' ? view().notice?.message : undefined),
-    { key: 'chat-follow-ups-status', tone: 'info' }
+  // Followed by identity, not text: a second try refused for the same reason says so again.
+  createEffect(
+    () => view().notice,
+    (notice) => {
+      if (notice) notify(notice.tone, notice.message, { key: NOTICE_KEY })
+      else dismissNotice(NOTICE_KEY)
+    }
   )
   return (
     <Show when={view().status === 'ready' ? view().snapshot : undefined}>

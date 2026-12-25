@@ -738,6 +738,8 @@ export function HomeView(props: HomeViewProps) {
               {
                 'rounded-2xl border border-foreground/10 bg-card/85 px-5 py-4 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150':
                   onScene(),
+                // In three columns the page is the window's width: the card stops at the actions.
+                'min-[900px]:me-16': onScene() && count() === 3,
               }
             )}
           >

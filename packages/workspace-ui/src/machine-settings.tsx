@@ -429,7 +429,7 @@ function OnThisComputer(props: {
         when={props.render}
         fallback={
           <EmptyDescription role="status">
-            This page needs Adea Desktop on this computer.
+            This page needs ADEA Desktop on this computer.
           </EmptyDescription>
         }
       >
@@ -570,6 +570,7 @@ function MachineExecution(props: {
     const current = snapshot()
     return current ? withReport(current.projectCapabilities) : undefined
   }
+  const sshOnly = () => props.target.id.startsWith('ssh:')
   const [readinessMode, setReadinessMode] = createSignal<ExecutionMode>()
   /** The mode whose readiness shows: the one picked here, a shortcut's, else the default. */
   const shownMode = (): ExecutionMode =>
@@ -596,8 +597,9 @@ function MachineExecution(props: {
   }
   onSettled(() => {
     void read()
-    // A read only: installs are the person's click in the readiness list.
-    void prerequisites.read(props.target.id).catch(() => undefined)
+    // A read only: installs are the person's click in the readiness list. A machine reached only
+    // over SSH has nothing that could answer, so it is never asked.
+    if (!sshOnly()) void prerequisites.read(props.target.id).catch(() => undefined)
   })
   createEffect(
     () => props.localExecutionMode,
@@ -634,7 +636,9 @@ function MachineExecution(props: {
     const current = snapshot()
     if (!current)
       return readFailed()
-        ? "This computer's execution settings aren't available right now."
+        ? local()
+          ? "This computer's execution settings aren't available right now."
+          : "This machine's execution settings aren't available right now."
         : undefined
     const text = EXECUTION_MODE_DESCRIPTIONS[current.defaultMode]
     return current.origin === 'legacy' && local()
@@ -675,23 +679,34 @@ function MachineExecution(props: {
           </Show>
         </SettingsRow>
       </SettingsSection>
-      <SettingsSection title="Readiness" bodyLayout="content">
-        <div class="flex flex-col gap-3" data-slot="machine-readiness">
-          <ChoiceGroup
-            aria-label="Readiness for"
-            size="xs"
-            value={shownMode()}
-            options={readinessOptions()}
-            onChange={(mode) => setReadinessMode(mode)}
-          />
-          <MachinePrerequisiteList
-            fleet={props.fleet}
-            machineId={props.target.id}
-            mode={shownMode()}
-            {...(props.access.writable ? {} : { readOnlyReason: props.access.why })}
-          />
-        </div>
-      </SettingsSection>
+      <Show
+        when={!sshOnly()}
+        fallback={
+          <SettingsSection title="Readiness" bodyLayout="content">
+            <EmptyDescription role="status">
+              Set up ADEA on this machine to check what it needs.
+            </EmptyDescription>
+          </SettingsSection>
+        }
+      >
+        <SettingsSection title="Readiness" bodyLayout="content">
+          <div class="flex flex-col gap-3" data-slot="machine-readiness">
+            <ChoiceGroup
+              aria-label="Readiness for"
+              size="xs"
+              value={shownMode()}
+              options={readinessOptions()}
+              onChange={(mode) => setReadinessMode(mode)}
+            />
+            <MachinePrerequisiteList
+              fleet={props.fleet}
+              machineId={props.target.id}
+              mode={shownMode()}
+              {...(props.access.writable ? {} : { readOnlyReason: props.access.why })}
+            />
+          </div>
+        </SettingsSection>
+      </Show>
       <Show when={local()}>
         <ProjectOverrides
           runtime={props.runtime}
@@ -1065,7 +1080,7 @@ function MachinePermissions(props: {
             when={props.local}
             fallback={
               <EmptyDescription role="status">
-                Permissions need Adea Desktop on this computer.
+                Permissions need ADEA Desktop on this computer.
               </EmptyDescription>
             }
           >
@@ -1082,7 +1097,7 @@ function MachinePermissions(props: {
         <Show when={props.target.ssh}>
           {(machine) => (
             <>
-              <Loading fallback={<SectionLoading label="Reading Adea" />}>
+              <Loading fallback={<SectionLoading label="Reading ADEA" />}>
                 <SshMachineAdeaSettings
                   runtime={props.runtime}
                   machine={machine()}

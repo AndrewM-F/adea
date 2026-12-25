@@ -268,6 +268,7 @@ test('damaged files can only be removed, without an export', async () => {
   const { service, calls } = fakeService({ availability: 'corrupt', releaseKeyPublished: true })
   await mount(service)
   expect(text()).toContain('Damaged')
+  expect(text()).toContain("Its files on this computer can't be read.")
   expect(button('Activate')).toBeUndefined()
   expect(button('Check for update')).toBeUndefined()
   button('Uninstall')!.click()

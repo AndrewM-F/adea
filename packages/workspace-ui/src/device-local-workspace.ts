@@ -48,15 +48,17 @@ function sanitize(value: unknown): Identity {
   return identity
 }
 
-function readAll(storage: Storage | undefined): Record<string, Identity> {
+/** What the device has saved, or undefined when it cannot be read. */
+function readAll(storage: Storage | undefined): Record<string, Identity> | undefined {
   try {
-    const raw = storage?.getItem(deviceLocalWorkspaceStorageKey)
+    if (!storage) return undefined
+    const raw = storage.getItem(deviceLocalWorkspaceStorageKey)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed)) return {}
+    if (!isRecord(parsed)) return undefined
     return Object.fromEntries(Object.entries(parsed).map(([id, value]) => [id, sanitize(value)]))
   } catch {
-    return {}
+    return undefined
   }
 }
 
@@ -70,7 +72,7 @@ export function createDeviceLocalIdentity(
 ) {
   // What was last saved, which the next update builds on: the signal's read lags its write
   // until the flush, so two updates in one turn would otherwise drop the first.
-  let saved = readAll(storage)
+  let saved = readAll(storage) ?? {}
   const [identities, setIdentities] = createSignal(saved)
   return {
     /** The workspace as this device has customized it. Reactive. */
@@ -87,7 +89,9 @@ export function createDeviceLocalIdentity(
     async update(workspaceId: string, update: WorkspaceUpdate): Promise<void> {
       const changes = sanitize(update)
       if (Object.keys(changes).length === 0) throw new Error('Nothing valid to save')
-      const next = { ...saved, [workspaceId]: { ...saved[workspaceId], ...changes } }
+      // Another window may have saved since; its change is kept.
+      const latest = readAll(storage) ?? saved
+      const next = { ...latest, [workspaceId]: { ...latest[workspaceId], ...changes } }
       if (storage) storage.setItem(deviceLocalWorkspaceStorageKey, JSON.stringify(next))
       saved = next
       setIdentities(next)

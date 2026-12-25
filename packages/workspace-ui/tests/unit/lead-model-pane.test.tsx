@@ -138,7 +138,7 @@ test('Subtasks read as following the lead while they use the lead’s model', as
   await settle()
   const threads = row('Tasks')
   expect(threads.textContent).toContain('Same as lead')
-  expect(threads.textContent).toContain('deepseek-v4.1-flash')
+  expect(threads.textContent).toContain('Deepseek V4.1 Flash')
   expect(row('Lead').textContent).not.toContain('Same as lead')
   expect(document.querySelector('[data-slot="model-setup-required"]')).toBeNull()
 })
@@ -151,7 +151,7 @@ test('an explicitly different Subtasks model is shown as itself', async () => {
   await settle()
   const threads = row('Tasks')
   expect(threads.textContent).not.toContain('Same as lead')
-  expect(threads.textContent).toContain('mimo-v2.6-flash')
+  expect(threads.textContent).toContain('Mimo V2.6 Flash')
 })
 
 test('a lead whose provider was removed keeps its model and says setup is required', async () => {
@@ -161,7 +161,7 @@ test('a lead whose provider was removed keeps its model and says setup is requir
   )
   await settle()
   const lead = row('Lead')
-  expect(lead.textContent).toContain('mimo-v2.6-flash')
+  expect(lead.textContent).toContain('Mimo V2.6 Flash')
   expect(lead.textContent).toContain('Setup required')
   expect(lead.querySelector('[data-slot="model-setup-required"]')).not.toBeNull()
   // Direct sessions have no saved model: nothing to set up.
@@ -182,7 +182,7 @@ test('a Subtasks model pinned on this device stays pinned when the lead uses the
   await settle()
   const threads = row('Tasks')
   expect(threads.textContent).not.toContain('Same as lead')
-  expect(threads.textContent).toContain('mimo-v2.6-flash')
+  expect(threads.textContent).toContain('Mimo V2.6 Flash')
 })
 
 test('a model names the harness it runs on beside its provider, so OpenCode Go reads as Pi’s', async () => {

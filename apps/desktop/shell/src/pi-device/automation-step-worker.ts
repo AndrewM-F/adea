@@ -44,6 +44,9 @@
 // report went out, the next start hands it back the same way instead of leaving it to its lease.
 // An agent outlives the app in its terminal, so handing a step back stops its agent first: the
 // next attempt would work in the same checkout beside it.
+//
+// A step that ended while the host could not be reached is not handed back: its outcome is kept with
+// the claim and reported on a later pass, so finished work is never done a second time.
 import {
   closeSync,
   constants,
@@ -146,6 +149,8 @@ type Held = Readonly<{
   leaseExpiresAt: number
   /** The agent it started, once it has: an agent outlives the app, so the next start stops it. */
   agent?: StepAgent
+  /** How the step ended, when the host could not be told yet. */
+  result?: StepResult
 }>
 
 /** One attempt's agent: its Dev session and its run there. */
@@ -278,6 +283,20 @@ function preferredInstallation(
   return undefined
 }
 
+function decodeResult(value: unknown): StepResult | undefined {
+  if (!isRecord(value) || (value.outcome !== 'succeeded' && value.outcome !== 'failed'))
+    return undefined
+  const { summary, outputReference, failureCode, output } = value
+  return {
+    outcome: value.outcome,
+    ...(typeof summary === 'string' ? { summary } : {}),
+    ...(typeof outputReference === 'string' ? { outputReference } : {}),
+    ...(typeof failureCode === 'string' ? { failureCode } : {}),
+    // The host checks the fields again against the step's declaration.
+    ...(isRecord(output) ? { output: output as OutputValues } : {}),
+  }
+}
+
 function decodeHeld(value: unknown): Held | undefined {
   if (
     !isRecord(value) ||
@@ -294,6 +313,7 @@ function decodeHeld(value: unknown): Held | undefined {
   )
     return undefined
   const agent = isRecord(value.agent) ? value.agent : {}
+  const result = decodeResult(value.result)
   return {
     workspaceId: value.workspaceId,
     runId: value.runId,
@@ -305,6 +325,7 @@ function decodeHeld(value: unknown): Held | undefined {
           agent: { runtimeSessionId: agent.runtimeSessionId, harnessRunId: agent.harnessRunId },
         }
       : {}),
+    ...(result ? { result } : {}),
   }
 }
 
@@ -956,8 +977,9 @@ export function createAutomationStepWorker(options: {
   }
 
   /**
-   * An attempt a previous run of the app held and never reported (it was killed mid-step): hand
-   * it back so the step waits for a worker again. Answers whether the worker may claim now.
+   * An attempt held and never reported. One that ended while the host was away is reported as it
+   * ended; one the app was killed in is handed back, so the step waits for a worker again. Answers
+   * whether the worker may claim now.
    */
   const releaseLeftover = async (workspaceId: string, scope: Scope): Promise<boolean> => {
     const held = settings.held
@@ -980,9 +1002,11 @@ export function createAutomationStepWorker(options: {
         runId: held.runId,
         stepId: held.stepId,
         attempt: held.attempt,
-        outcome: 'failed',
-        failureCode: 'STEP_WORKER_STOPPED',
-        summary: 'The app quit while this step ran; the step waits for a worker again.',
+        ...(held.result ?? {
+          outcome: 'failed',
+          failureCode: 'STEP_WORKER_STOPPED',
+          summary: 'The app quit while this step ran; the step waits for a worker again.',
+        }),
       })
     } catch (error) {
       // The host is not there yet: try again on the next pass. A refusal (the run moved on, was
@@ -1079,8 +1103,9 @@ export function createAutomationStepWorker(options: {
       hold(undefined)
     } catch (error) {
       // The lease lapsed or the run was cancelled meanwhile: the Control Plane already moved on.
-      // Only a host that never answered leaves the attempt held, for the next start to hand back.
+      // Only a host that never answered leaves the attempt held, to report on a later pass.
       if (isHostRefusal(error)) hold(undefined)
+      else if (settings.held) hold({ ...settings.held, result })
     }
     last = {
       runId: claim.runId,

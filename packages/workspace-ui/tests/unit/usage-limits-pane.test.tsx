@@ -407,7 +407,7 @@ test('other machines list their own accounts; one verified account on two shows 
   const headers = [...document.querySelectorAll('[data-slot="usage-limit-machine"]')]
   expect(headers.map((header) => header.textContent)).toEqual([
     'On StudioRead just now · One account counted above',
-    'On Old laptopUpdate Adea there to see its usage limits',
+    'On Old laptopUpdate ADEA there to see its usage limits',
   ])
 })
 

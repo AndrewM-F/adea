@@ -48,7 +48,7 @@ export function DesignToolsSettings(props: DesignToolsSettingsProps) {
       fallback={
         <SettingsSection title="Design tools">
           <EmptyDescription role="status">
-            Design tools need Adea Desktop on this computer.
+            Design tools need ADEA Desktop on this computer.
           </EmptyDescription>
         </SettingsSection>
       }

@@ -115,9 +115,9 @@ export function createCloudflareAuthTransport(
       const verification = kind === 'verification'
       try {
         await email.send({
-          from: { email: AUTH_EMAIL_SENDER, name: 'Adea' },
+          from: { email: AUTH_EMAIL_SENDER, name: 'ADEA' },
           to: message.email,
-          subject: verification ? 'Verify your Adea email' : 'Reset your Adea password',
+          subject: verification ? 'Verify your ADEA email' : 'Reset your ADEA password',
           text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
         })
       } catch (error) {
@@ -146,9 +146,9 @@ export function createResendAuthTransport(
           redirect: 'manual',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            from: `Adea <${AUTH_EMAIL_SENDER}>`,
+            from: `ADEA <${AUTH_EMAIL_SENDER}>`,
             to: [message.email],
-            subject: verification ? 'Verify your Adea email' : 'Reset your Adea password',
+            subject: verification ? 'Verify your ADEA email' : 'Reset your ADEA password',
             text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
           }),
         })

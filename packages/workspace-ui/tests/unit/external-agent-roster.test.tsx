@@ -259,7 +259,7 @@ describe('connecting an OpenAI dot', () => {
       `xat_${'k'.repeat(43)}`,
       DOT_SUBSCRIBE_PROMPT,
     ])
-    expect(document.body.textContent).toContain("Adea's server never sees the message")
+    expect(document.body.textContent).toContain('ADEA’s server never sees the message')
   })
 
   test('Cancel before the setup is handed over removes the link Connect made', async () => {

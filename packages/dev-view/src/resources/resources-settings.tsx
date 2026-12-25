@@ -192,7 +192,7 @@ export function ResourceSettings(props: {
         </Text>
         <FormField
           label="When something qualifies"
-          hint="Not available in this version."
+          hint="Automatic isn’t available yet."
           controlId="dev-resources-cleanup-mode"
         >
           <ChoiceGroup<ResourcePreferencesInput['cleanup']['mode']>

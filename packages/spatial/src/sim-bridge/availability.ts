@@ -207,7 +207,7 @@ const REASON_COPY: Record<SimUnavailableReason, Omit<SimAvailabilityNotice, 'ton
   },
 }
 
-const INDEPENDENCE = ' Chat and Dev are not affected.'
+const INDEPENDENCE = ' Agent and Dev are not affected.'
 
 /** Truthful copy for a state, or null when the surface has nothing to say (idle, loading, running). */
 export function describeSimAvailability(state: SimLaunchState): SimAvailabilityNotice | null {

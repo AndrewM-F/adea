@@ -5,7 +5,7 @@ import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
-import { providerName } from '@adea-ai/types/model-providers'
+import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { ComposerEffortPill } from '@adea-ai/dev-view/chat/composer-controls'
@@ -181,16 +181,20 @@ function LeadTurnModelChoicesForClient(props: {
    * The role's menu as the shared ModelSelector (the chat composer's picker): one searchable,
    * scrolling list. The lead runs on Pi Durable, so there is no harness to choose, only a model.
    */
+  const defaultName = (role: Role) => {
+    const model = defaultModel(role)
+    return model && modelDisplayName(model.choice.providerModel)
+  }
   const modelOptions = (role: Role): ModelOption[] => [
     {
       id: DEFAULT,
       label: 'Default',
       provider: 'Workspace',
-      description: defaultModel(role)?.choice.providerModel ?? 'None set yet',
+      description: defaultName(role) ?? 'None set yet',
     },
     ...models().map((model) => ({
       id: choiceId(model.choice),
-      label: model.choice.providerModel,
+      label: modelDisplayName(model.choice.providerModel),
       provider: providerName(model.provider),
       description: modelCostLatencyHint(model.costLatency) ?? model.accountRef,
     })),
