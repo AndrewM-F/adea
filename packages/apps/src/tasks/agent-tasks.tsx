@@ -28,6 +28,7 @@ export function AgentTasksView() {
           onOpenSession={tasks().onOpenSession}
           renderAgentPane={tasks().renderAgentPane}
           onClose={tasks().onClose}
+          onFullSizeChange={tasks().onFullSizeChange}
           voice={tasks().voice}
         />
       )}

@@ -2349,7 +2349,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     () => props.activeWorkspace?.id,
     () => tasksOpen()
   )
+  const [tasksFullSize, setTasksFullSize] = createSignal(false)
   const agentTasks: AppServices['agentTasks'] = {
+    onFullSizeChange: setTasksFullSize,
     get client() {
       return props.client
     },
@@ -3672,6 +3674,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       .some((item) => item.side === 'right' && item.visible && item.fullWidth)
                   ),
               })}
+              data-tasks-full-size={tasksFullSize() ? '' : undefined}
             >
               {/* The open app's left sidebar region when the app declares one (e.g. installed apps
                   with `layout.sidebar`). Built-in apps that draw their own sidebar inside main
