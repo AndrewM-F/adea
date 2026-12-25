@@ -1,7 +1,7 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, asc, eq, gt, isNull, max, sql } from 'drizzle-orm'
 
-import type { AgentHqDatabase } from './connection'
+import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { personalWorkspaceInTransaction } from './workspaces'
 import {
   authIdentities,
@@ -129,6 +129,146 @@ export async function resolveTemporaryUserSession(
   return match ? Object.freeze({ kind: 'user' as const, userId: match.userId }) : null
 }
 
+/**
+ * Lock the temporary user behind a credential for claiming. Returns null when `targetUserId`
+ * already claimed it, and refuses a session that is expired, unknown or claimed by someone else.
+ */
+async function lockClaimableTemporaryUser(
+  transaction: AgentHqTransaction,
+  credentialDigest: string,
+  targetUserId: string | undefined
+): Promise<string | null> {
+  const [temporarySession] = await transaction
+    .select({
+      claimedAt: temporaryUserSessions.claimedAt,
+      claimedByUserId: temporaryUserSessions.claimedByUserId,
+      userId: temporaryUserSessions.userId,
+    })
+    .from(temporaryUserSessions)
+    .where(
+      and(
+        eq(temporaryUserSessions.credentialDigest, credentialDigest),
+        gt(temporaryUserSessions.expiresAt, new Date())
+      )
+    )
+    .limit(1)
+    .for('update')
+  if (!temporarySession) throw new Error('Temporary workspace unavailable')
+  if (temporarySession.claimedAt) {
+    if (targetUserId && targetUserId === temporarySession.claimedByUserId) return null
+    throw new Error('Temporary workspace unavailable')
+  }
+
+  const [temporary] = await transaction
+    .select({ userId: users.id })
+    .from(users)
+    .where(
+      and(
+        eq(users.id, temporarySession.userId),
+        eq(users.isTemporary, true),
+        isNull(users.disabledAt)
+      )
+    )
+    .limit(1)
+    .for('update')
+  if (!temporary) throw new Error('Temporary workspace unavailable')
+  return temporary.userId
+}
+
+/** Move everything a temporary user owns or belongs to into an existing account, then retire it. */
+async function mergeTemporaryUser(
+  transaction: AgentHqTransaction,
+  temporaryUserId: string,
+  targetUserId: string
+): Promise<void> {
+  let targetHasPersonal = Boolean(await personalWorkspaceInTransaction(transaction, targetUserId))
+  await personalWorkspaceInTransaction(transaction, temporaryUserId)
+  const now = new Date()
+  // A claimed guest's explicit deletions remain deleted after sign-in.
+  await transaction
+    .update(workspaceDeletions)
+    .set({ ownerUserId: targetUserId })
+    .where(eq(workspaceDeletions.ownerUserId, temporaryUserId))
+  const memberships = await transaction
+    .select({ role: workspaceMemberships.role, workspaceId: workspaceMemberships.workspaceId })
+    .from(workspaceMemberships)
+    .where(eq(workspaceMemberships.userId, temporaryUserId))
+    .orderBy(asc(workspaceMemberships.sortOrder), asc(workspaceMemberships.createdAt))
+  // Claimed workspaces join the end of the account's own list, keeping the
+  // guest order among themselves.
+  const [lastPosition] = await transaction
+    .select({ value: max(workspaceMemberships.sortOrder) })
+    .from(workspaceMemberships)
+    .where(eq(workspaceMemberships.userId, targetUserId))
+  let nextSortOrder =
+    lastPosition?.value === null || lastPosition?.value === undefined ? 0 : lastPosition.value + 1
+  const rolePriority = { member: 1, admin: 2, owner: 3 } as const
+
+  for (const membership of memberships) {
+    const [workspace] = await transaction
+      .select({ ownerUserId: workspaces.ownerUserId, isPersonal: workspaces.isPersonal })
+      .from(workspaces)
+      .where(eq(workspaces.id, membership.workspaceId))
+      .limit(1)
+    const transferredRole = workspace?.ownerUserId === temporaryUserId ? 'owner' : membership.role
+    const [targetMembership] = await transaction
+      .select({ id: workspaceMemberships.id, role: workspaceMemberships.role })
+      .from(workspaceMemberships)
+      .where(
+        and(
+          eq(workspaceMemberships.workspaceId, membership.workspaceId),
+          eq(workspaceMemberships.userId, targetUserId)
+        )
+      )
+      .limit(1)
+
+    if (!targetMembership) {
+      await transaction.insert(workspaceMemberships).values({
+        role: transferredRole,
+        sortOrder: nextSortOrder,
+        userId: targetUserId,
+        workspaceId: membership.workspaceId,
+      })
+      nextSortOrder += 1
+    } else if (rolePriority[transferredRole] > rolePriority[targetMembership.role]) {
+      await transaction
+        .update(workspaceMemberships)
+        .set({ role: transferredRole, updatedAt: now })
+        .where(eq(workspaceMemberships.id, targetMembership.id))
+    }
+
+    if (workspace?.ownerUserId === temporaryUserId) {
+      await transaction
+        .update(workspaces)
+        .set({
+          isPersonal: workspace.isPersonal && !targetHasPersonal,
+          idempotencyKey: `claimed:${membership.workspaceId}`,
+          ownerUserId: targetUserId,
+          updatedAt: now,
+        })
+        .where(eq(workspaces.id, membership.workspaceId))
+      if (workspace.isPersonal) targetHasPersonal = true
+    }
+    await transaction
+      .delete(workspaceMemberships)
+      .where(
+        and(
+          eq(workspaceMemberships.workspaceId, membership.workspaceId),
+          eq(workspaceMemberships.userId, temporaryUserId)
+        )
+      )
+  }
+
+  await transaction
+    .update(temporaryUserSessions)
+    .set({ claimedAt: now, claimedByUserId: targetUserId, updatedAt: now })
+    .where(eq(temporaryUserSessions.userId, temporaryUserId))
+  await transaction
+    .update(users)
+    .set({ disabledAt: now, updatedAt: now })
+    .where(eq(users.id, temporaryUserId))
+}
+
 export async function claimTemporaryUserSession(
   database: AgentHqDatabase,
   input: Readonly<{
@@ -163,149 +303,33 @@ export async function claimTemporaryUserSession(
         .for('update')
     }
 
-    const [temporarySession] = await transaction
-      .select({
-        claimedAt: temporaryUserSessions.claimedAt,
-        claimedByUserId: temporaryUserSessions.claimedByUserId,
-        userId: temporaryUserSessions.userId,
-      })
-      .from(temporaryUserSessions)
-      .where(
-        and(
-          eq(temporaryUserSessions.credentialDigest, input.credentialDigest),
-          gt(temporaryUserSessions.expiresAt, new Date())
-        )
-      )
-      .limit(1)
-      .for('update')
-    if (!temporarySession) throw new Error('Temporary workspace unavailable')
-    if (temporarySession.claimedAt) {
-      if (existingIdentity?.userId === temporarySession.claimedByUserId) {
-        return Object.freeze({ kind: 'user' as const, userId: existingIdentity.userId })
-      }
-      throw new Error('Temporary workspace unavailable')
+    const temporaryUserId = await lockClaimableTemporaryUser(
+      transaction,
+      input.credentialDigest,
+      existingIdentity?.userId
+    )
+    if (existingIdentity) {
+      if (temporaryUserId)
+        await mergeTemporaryUser(transaction, temporaryUserId, existingIdentity.userId)
+      return Object.freeze({ kind: 'user' as const, userId: existingIdentity.userId })
     }
-
-    const [temporary] = await transaction
-      .select({ userId: users.id })
-      .from(users)
-      .where(
-        and(
-          eq(users.id, temporarySession.userId),
-          eq(users.isTemporary, true),
-          isNull(users.disabledAt)
-        )
-      )
-      .limit(1)
-      .for('update')
-    if (!temporary) throw new Error('Temporary workspace unavailable')
+    if (!temporaryUserId) throw new Error('Temporary workspace unavailable')
 
     const now = new Date()
-    if (!existingIdentity) {
-      await transaction.insert(authIdentities).values({
-        provider: input.identity.provider,
-        subject: input.identity.subject,
-        userId: temporary.userId,
-      })
-      await transaction
-        .update(users)
-        .set({ displayName: input.profile?.displayName, isTemporary: false, updatedAt: now })
-        .where(eq(users.id, temporary.userId))
-      await transaction
-        .update(temporaryUserSessions)
-        .set({ claimedAt: now, claimedByUserId: temporary.userId, updatedAt: now })
-        .where(eq(temporaryUserSessions.userId, temporary.userId))
-      return Object.freeze({ kind: 'user' as const, userId: temporary.userId })
-    }
-
-    const targetUserId = existingIdentity.userId
-    let targetHasPersonal = Boolean(await personalWorkspaceInTransaction(transaction, targetUserId))
-    await personalWorkspaceInTransaction(transaction, temporary.userId)
-    // A claimed guest's explicit deletions remain deleted after sign-in.
-    await transaction
-      .update(workspaceDeletions)
-      .set({ ownerUserId: targetUserId })
-      .where(eq(workspaceDeletions.ownerUserId, temporary.userId))
-    const memberships = await transaction
-      .select({ role: workspaceMemberships.role, workspaceId: workspaceMemberships.workspaceId })
-      .from(workspaceMemberships)
-      .where(eq(workspaceMemberships.userId, temporary.userId))
-      .orderBy(asc(workspaceMemberships.sortOrder), asc(workspaceMemberships.createdAt))
-    // Claimed workspaces join the end of the account's own list, keeping the
-    // guest order among themselves.
-    const [lastPosition] = await transaction
-      .select({ value: max(workspaceMemberships.sortOrder) })
-      .from(workspaceMemberships)
-      .where(eq(workspaceMemberships.userId, targetUserId))
-    let nextSortOrder =
-      lastPosition?.value === null || lastPosition?.value === undefined ? 0 : lastPosition.value + 1
-    const rolePriority = { member: 1, admin: 2, owner: 3 } as const
-
-    for (const membership of memberships) {
-      const [workspace] = await transaction
-        .select({ ownerUserId: workspaces.ownerUserId, isPersonal: workspaces.isPersonal })
-        .from(workspaces)
-        .where(eq(workspaces.id, membership.workspaceId))
-        .limit(1)
-      const transferredRole =
-        workspace?.ownerUserId === temporary.userId ? 'owner' : membership.role
-      const [targetMembership] = await transaction
-        .select({ id: workspaceMemberships.id, role: workspaceMemberships.role })
-        .from(workspaceMemberships)
-        .where(
-          and(
-            eq(workspaceMemberships.workspaceId, membership.workspaceId),
-            eq(workspaceMemberships.userId, targetUserId)
-          )
-        )
-        .limit(1)
-
-      if (!targetMembership) {
-        await transaction.insert(workspaceMemberships).values({
-          role: transferredRole,
-          sortOrder: nextSortOrder,
-          userId: targetUserId,
-          workspaceId: membership.workspaceId,
-        })
-        nextSortOrder += 1
-      } else if (rolePriority[transferredRole] > rolePriority[targetMembership.role]) {
-        await transaction
-          .update(workspaceMemberships)
-          .set({ role: transferredRole, updatedAt: now })
-          .where(eq(workspaceMemberships.id, targetMembership.id))
-      }
-
-      if (workspace?.ownerUserId === temporary.userId) {
-        await transaction
-          .update(workspaces)
-          .set({
-            isPersonal: workspace.isPersonal && !targetHasPersonal,
-            idempotencyKey: `claimed:${membership.workspaceId}`,
-            ownerUserId: targetUserId,
-            updatedAt: now,
-          })
-          .where(eq(workspaces.id, membership.workspaceId))
-        if (workspace.isPersonal) targetHasPersonal = true
-      }
-      await transaction
-        .delete(workspaceMemberships)
-        .where(
-          and(
-            eq(workspaceMemberships.workspaceId, membership.workspaceId),
-            eq(workspaceMemberships.userId, temporary.userId)
-          )
-        )
-    }
-
-    await transaction
-      .update(temporaryUserSessions)
-      .set({ claimedAt: now, claimedByUserId: targetUserId, updatedAt: now })
-      .where(eq(temporaryUserSessions.userId, temporary.userId))
+    await transaction.insert(authIdentities).values({
+      provider: input.identity.provider,
+      subject: input.identity.subject,
+      userId: temporaryUserId,
+    })
     await transaction
       .update(users)
-      .set({ disabledAt: now, updatedAt: now })
-      .where(eq(users.id, temporary.userId))
-    return Object.freeze({ kind: 'user' as const, userId: targetUserId })
+      .set({ displayName: input.profile?.displayName, isTemporary: false, updatedAt: now })
+      .where(eq(users.id, temporaryUserId))
+    await transaction
+      .update(temporaryUserSessions)
+      .set({ claimedAt: now, claimedByUserId: temporaryUserId, updatedAt: now })
+      .where(eq(temporaryUserSessions.userId, temporaryUserId))
+    return Object.freeze({ kind: 'user' as const, userId: temporaryUserId })
   })
 }
 
@@ -328,131 +352,12 @@ export async function claimTemporaryUserSessionForUser(
       .for('update')
     if (!target) throw new Error('Target user unavailable')
 
-    const [temporarySession] = await transaction
-      .select({
-        claimedAt: temporaryUserSessions.claimedAt,
-        claimedByUserId: temporaryUserSessions.claimedByUserId,
-        userId: temporaryUserSessions.userId,
-      })
-      .from(temporaryUserSessions)
-      .where(
-        and(
-          eq(temporaryUserSessions.credentialDigest, input.credentialDigest),
-          gt(temporaryUserSessions.expiresAt, new Date())
-        )
-      )
-      .limit(1)
-      .for('update')
-    if (!temporarySession) throw new Error('Temporary workspace unavailable')
-    if (temporarySession.claimedAt) {
-      if (temporarySession.claimedByUserId === target.userId) {
-        return Object.freeze({ kind: 'user' as const, userId: target.userId })
-      }
-      throw new Error('Temporary workspace unavailable')
-    }
-
-    const [temporary] = await transaction
-      .select({ userId: users.id })
-      .from(users)
-      .where(
-        and(
-          eq(users.id, temporarySession.userId),
-          eq(users.isTemporary, true),
-          isNull(users.disabledAt)
-        )
-      )
-      .limit(1)
-      .for('update')
-    if (!temporary) throw new Error('Temporary workspace unavailable')
-
-    let targetHasPersonal = Boolean(
-      await personalWorkspaceInTransaction(transaction, target.userId)
+    const temporaryUserId = await lockClaimableTemporaryUser(
+      transaction,
+      input.credentialDigest,
+      target.userId
     )
-    await personalWorkspaceInTransaction(transaction, temporary.userId)
-    const now = new Date()
-    await transaction
-      .update(workspaceDeletions)
-      .set({ ownerUserId: target.userId })
-      .where(eq(workspaceDeletions.ownerUserId, temporary.userId))
-    const memberships = await transaction
-      .select({ role: workspaceMemberships.role, workspaceId: workspaceMemberships.workspaceId })
-      .from(workspaceMemberships)
-      .where(eq(workspaceMemberships.userId, temporary.userId))
-      .orderBy(asc(workspaceMemberships.sortOrder), asc(workspaceMemberships.createdAt))
-    // Claimed workspaces join the end of the account's own list, keeping the
-    // guest order among themselves.
-    const [lastPosition] = await transaction
-      .select({ value: max(workspaceMemberships.sortOrder) })
-      .from(workspaceMemberships)
-      .where(eq(workspaceMemberships.userId, target.userId))
-    let nextSortOrder =
-      lastPosition?.value === null || lastPosition?.value === undefined ? 0 : lastPosition.value + 1
-    const rolePriority = { member: 1, admin: 2, owner: 3 } as const
-
-    for (const membership of memberships) {
-      const [workspace] = await transaction
-        .select({ ownerUserId: workspaces.ownerUserId, isPersonal: workspaces.isPersonal })
-        .from(workspaces)
-        .where(eq(workspaces.id, membership.workspaceId))
-        .limit(1)
-      const transferredRole =
-        workspace?.ownerUserId === temporary.userId ? 'owner' : membership.role
-      const [targetMembership] = await transaction
-        .select({ id: workspaceMemberships.id, role: workspaceMemberships.role })
-        .from(workspaceMemberships)
-        .where(
-          and(
-            eq(workspaceMemberships.workspaceId, membership.workspaceId),
-            eq(workspaceMemberships.userId, target.userId)
-          )
-        )
-        .limit(1)
-
-      if (!targetMembership) {
-        await transaction.insert(workspaceMemberships).values({
-          role: transferredRole,
-          sortOrder: nextSortOrder,
-          userId: target.userId,
-          workspaceId: membership.workspaceId,
-        })
-        nextSortOrder += 1
-      } else if (rolePriority[transferredRole] > rolePriority[targetMembership.role]) {
-        await transaction
-          .update(workspaceMemberships)
-          .set({ role: transferredRole, updatedAt: now })
-          .where(eq(workspaceMemberships.id, targetMembership.id))
-      }
-
-      if (workspace?.ownerUserId === temporary.userId) {
-        await transaction
-          .update(workspaces)
-          .set({
-            isPersonal: workspace.isPersonal && !targetHasPersonal,
-            idempotencyKey: `claimed:${membership.workspaceId}`,
-            ownerUserId: target.userId,
-            updatedAt: now,
-          })
-          .where(eq(workspaces.id, membership.workspaceId))
-        if (workspace.isPersonal) targetHasPersonal = true
-      }
-      await transaction
-        .delete(workspaceMemberships)
-        .where(
-          and(
-            eq(workspaceMemberships.workspaceId, membership.workspaceId),
-            eq(workspaceMemberships.userId, temporary.userId)
-          )
-        )
-    }
-
-    await transaction
-      .update(temporaryUserSessions)
-      .set({ claimedAt: now, claimedByUserId: target.userId, updatedAt: now })
-      .where(eq(temporaryUserSessions.userId, temporary.userId))
-    await transaction
-      .update(users)
-      .set({ disabledAt: now, updatedAt: now })
-      .where(eq(users.id, temporary.userId))
+    if (temporaryUserId) await mergeTemporaryUser(transaction, temporaryUserId, target.userId)
     return Object.freeze({ kind: 'user' as const, userId: target.userId })
   })
 }

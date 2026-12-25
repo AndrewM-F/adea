@@ -1,7 +1,5 @@
-// Conversation internals shared by channels and messages: row types, stable hashing, and the
+// Conversation internals shared by channels and messages: row types, and the
 // membership, project, agent and group-admission checks both sides enforce.
-import { createHash } from 'node:crypto'
-
 import type {
   ConversationParticipantRef,
   MessageSenderRef,
@@ -24,6 +22,7 @@ import {
   projects,
   workspaceMemberships,
 } from '../schema'
+import { isWorkspaceMember } from '../workspace-membership'
 
 export type Database = AgentHqDatabase | AgentHqTransaction
 export type ChannelRow = typeof channels.$inferSelect
@@ -57,56 +56,13 @@ export type PortableExportMessageProofPage = Readonly<{
   messages: readonly MessageSummary[]
 }>
 
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableValue)
-  if (value && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, entry]) => entry !== undefined)
-        .toSorted(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, stableValue(entry)])
-    )
-  return value
-}
-
-export function hashPayload(value: unknown) {
-  return createHash('sha256')
-    .update(JSON.stringify(stableValue(value)))
-    .digest('hex')
-}
-
-/**
- * Canonical key for a structurally-identical value. `JSON.stringify` alone is
- * key-ORDER dependent, so two equal mentions written `{ kind, userId }` and
- * `{ userId, kind }` produced different strings: the participant/mention
- * de-duplication below would keep both, and the sorts would order them by
- * spelling rather than by value. `stableValue` sorts keys first, so equal
- * values always produce one key.
- */
-export function stableKey(value: unknown): string {
-  return JSON.stringify(stableValue(value))
-}
-
-export function compareByStableKey(left: unknown, right: unknown): number {
-  return stableKey(left).localeCompare(stableKey(right))
-}
-
 export async function requireMembership(
   database: Database,
   workspaceId: string,
   principal: UserPrincipalRef
 ) {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) throw new Error('Channel unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal)))
+    throw new Error('Channel unavailable')
 }
 
 export async function requireActiveProject(

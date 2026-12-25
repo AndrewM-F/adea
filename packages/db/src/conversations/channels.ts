@@ -28,6 +28,7 @@ import {
   requireProjectWrite,
   visibleProjectCondition,
 } from '../project-access'
+import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
   channelParticipants,
@@ -43,13 +44,10 @@ import {
   ChannelParticipantOverflowError,
   assertGroupAuthorizationBound,
   assertGroupAuthorizationBounds,
-  compareByStableKey,
-  hashPayload,
   requireActiveAgent,
   requireActiveProject,
   requireGroupMutationStanding,
   requireMembership,
-  stableKey,
   validateParticipant,
 } from './shared'
 import type { ChannelRow, Database } from './shared'

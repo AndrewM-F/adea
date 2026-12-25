@@ -19,6 +19,7 @@
  */
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { filterVisibleMessageRows } from './message-visibility'
@@ -242,6 +243,118 @@ export async function readVisibleTopLevelFrontiers(
   return frontiers
 }
 
+type UnreadReplyScope = Readonly<{
+  channelIds?: readonly string[]
+  groupHistory?: ReadonlyMap<string, GroupHistoryAccess>
+  workspaceIds: readonly string[]
+}>
+
+/** Limits a group channel's messages to the history this reader was granted. */
+function groupReplyVisibleCondition(
+  access: ReadonlyMap<string, GroupHistoryAccess> | undefined,
+  checkReplyParent: boolean
+): SQL | undefined {
+  if (!access?.size) return undefined
+  const channelId = sql`${messages.channelId}`
+  const sequence = sql`${messages.sequence}`
+  return sql`(${channels.kind} <> 'group' or (
+        ${groupHistoryMessageAndThreadVisibleCondition({
+          channelId,
+          sequence,
+          threadRootMessageId: sql`${messages.threadRootMessageId}`,
+          ...(checkReplyParent ? { replyToMessageId: sql`${messages.replyToMessageId}` } : {}),
+          access,
+        })}
+        and ${groupSummaryMessageVisibleCondition({ channelId, sequence, access })}
+      ))`
+}
+
+/**
+ * Unread top-level replies in message sequence order, one keyset page at a time, with the ids in
+ * the page whose whole ancestry the reader can see. A message mentions a user at most once, so
+ * `mentionsOnly` narrows the rows without repeating any.
+ */
+async function* unreadReplyPages(
+  database: Database,
+  principal: UserPrincipalRef,
+  scope: UnreadReplyScope,
+  options: Readonly<{ checkReplyParent?: boolean; mentionsOnly?: boolean }> = {}
+): AsyncGenerator<Readonly<{ rows: readonly MessageFact[]; visibleIds: ReadonlySet<string> }>> {
+  if (!scope.workspaceIds.length || scope.channelIds?.length === 0) return
+  const groupVisible = groupReplyVisibleCondition(
+    scope.groupHistory,
+    options.checkReplyParent === true
+  )
+  let after = 0
+  for (;;) {
+    const unread = database
+      .select(messageFact)
+      .from(channels)
+      .leftJoin(
+        channelReadStates,
+        and(
+          eq(channelReadStates.workspaceId, channels.workspaceId),
+          eq(channelReadStates.userId, principal.userId),
+          eq(channelReadStates.channelId, channels.id)
+        )
+      )
+      .innerJoin(
+        messages,
+        and(
+          eq(messages.channelId, channels.id),
+          eq(messages.workspaceId, channels.workspaceId),
+          sql`${messages.sequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`
+        )
+      )
+      .$dynamic()
+    const rows: MessageFact[] = await (
+      options.mentionsOnly
+        ? unread.innerJoin(
+            messageMentions,
+            and(
+              eq(messageMentions.workspaceId, messages.workspaceId),
+              eq(messageMentions.messageId, messages.id),
+              eq(messageMentions.principalKind, 'user'),
+              eq(messageMentions.userId, principal.userId)
+            )
+          )
+        : unread
+    )
+      .where(
+        and(
+          inArray(channels.workspaceId, [...scope.workspaceIds]),
+          ...(scope.channelIds ? [inArray(channels.id, [...scope.channelIds])] : []),
+          sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
+          isNull(messages.threadRootMessageId),
+          isNull(messages.deletedAt),
+          isNotNull(messages.replyToMessageId),
+          ...(groupVisible ? [groupVisible] : []),
+          gt(messages.sequence, after)
+        )
+      )
+      .orderBy(asc(messages.sequence))
+      .limit(UNREAD_REPLY_PAGE)
+    if (!rows.length) return
+    const visibleIds = new Set(
+      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
+    )
+    yield { rows, visibleIds }
+    if (rows.length < UNREAD_REPLY_PAGE) return
+    after = rows.at(-1)!.sequence
+  }
+}
+
+/** Counts the hidden rows per channel, page by page, so no rows are held between pages. */
+async function countHiddenReplies(
+  pages: ReturnType<typeof unreadReplyPages>
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>()
+  for await (const { rows, visibleIds } of pages)
+    for (const row of rows)
+      if (!visibleIds.has(row.id)) counts.set(row.channelId, (counts.get(row.channelId) ?? 0) + 1)
+  return counts
+}
+
 /**
  * Unread top-level replies whose ancestry the reader cannot see, counted per channel. Only the
  * counts are kept, page by page, so the memory held does not grow with the number of replies.
@@ -249,230 +362,36 @@ export async function readVisibleTopLevelFrontiers(
 export async function readHiddenUnreadCounts(
   database: Database,
   principal: UserPrincipalRef,
-  scope: Readonly<{
-    channelIds?: readonly string[]
-    groupHistory?: ReadonlyMap<string, GroupHistoryAccess>
-    workspaceIds: readonly string[]
-  }>
+  scope: UnreadReplyScope
 ): Promise<Map<string, number>> {
-  const counts = new Map<string, number>()
-  if (!scope.workspaceIds.length || scope.channelIds?.length === 0) return counts
-  let after = 0
-  const groupVisible = scope.groupHistory?.size
-    ? sql`(${channels.kind} <> 'group' or (
-        ${groupHistoryMessageAndThreadVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          threadRootMessageId: sql`${messages.threadRootMessageId}`,
-          access: scope.groupHistory,
-        })}
-        and ${groupSummaryMessageVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          access: scope.groupHistory,
-        })}
-      ))`
-    : undefined
-  for (;;) {
-    const rows: MessageFact[] = await database
-      .select(messageFact)
-      .from(channels)
-      .leftJoin(
-        channelReadStates,
-        and(
-          eq(channelReadStates.workspaceId, channels.workspaceId),
-          eq(channelReadStates.userId, principal.userId),
-          eq(channelReadStates.channelId, channels.id)
-        )
-      )
-      .innerJoin(
-        messages,
-        and(
-          eq(messages.channelId, channels.id),
-          eq(messages.workspaceId, channels.workspaceId),
-          sql`${messages.sequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`
-        )
-      )
-      .where(
-        and(
-          inArray(channels.workspaceId, [...scope.workspaceIds]),
-          ...(scope.channelIds ? [inArray(channels.id, [...scope.channelIds])] : []),
-          sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
-          isNull(messages.threadRootMessageId),
-          isNull(messages.deletedAt),
-          isNotNull(messages.replyToMessageId),
-          ...(groupVisible ? [groupVisible] : []),
-          gt(messages.sequence, after)
-        )
-      )
-      .orderBy(asc(messages.sequence))
-      .limit(UNREAD_REPLY_PAGE)
-    if (!rows.length) break
-    const visibleIds = new Set(
-      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
-    )
-    for (const row of rows)
-      if (!visibleIds.has(row.id)) counts.set(row.channelId, (counts.get(row.channelId) ?? 0) + 1)
-    if (rows.length < UNREAD_REPLY_PAGE) break
-    after = rows.at(-1)!.sequence
-  }
-  return counts
+  return countHiddenReplies(unreadReplyPages(database, principal, scope))
 }
 
 /** Hidden unread top-level messages mentioning this user, counted for account summaries. */
 export async function readHiddenUnreadMentionCounts(
   database: Database,
   principal: UserPrincipalRef,
-  scope: Readonly<{
-    channelIds?: readonly string[]
-    groupHistory?: ReadonlyMap<string, GroupHistoryAccess>
-    workspaceIds: readonly string[]
-  }>
+  scope: UnreadReplyScope
 ): Promise<Map<string, number>> {
-  const counts = new Map<string, number>()
-  if (!scope.workspaceIds.length || scope.channelIds?.length === 0) return counts
-  let after = 0
-  const groupVisible = scope.groupHistory?.size
-    ? sql`(${channels.kind} <> 'group' or (
-        ${groupHistoryMessageAndThreadVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          threadRootMessageId: sql`${messages.threadRootMessageId}`,
-          access: scope.groupHistory,
-        })}
-        and ${groupSummaryMessageVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          access: scope.groupHistory,
-        })}
-      ))`
-    : undefined
-  for (;;) {
-    const rows = await database
-      .select({ ...messageFact, mentionId: messageMentions.id })
-      .from(channels)
-      .leftJoin(
-        channelReadStates,
-        and(
-          eq(channelReadStates.workspaceId, channels.workspaceId),
-          eq(channelReadStates.userId, principal.userId),
-          eq(channelReadStates.channelId, channels.id)
-        )
-      )
-      .innerJoin(
-        messages,
-        and(
-          eq(messages.channelId, channels.id),
-          eq(messages.workspaceId, channels.workspaceId),
-          sql`${messages.sequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`
-        )
-      )
-      .innerJoin(
-        messageMentions,
-        and(
-          eq(messageMentions.workspaceId, messages.workspaceId),
-          eq(messageMentions.messageId, messages.id),
-          eq(messageMentions.principalKind, 'user'),
-          eq(messageMentions.userId, principal.userId)
-        )
-      )
-      .where(
-        and(
-          inArray(channels.workspaceId, [...scope.workspaceIds]),
-          ...(scope.channelIds ? [inArray(channels.id, [...scope.channelIds])] : []),
-          sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
-          isNull(messages.threadRootMessageId),
-          isNull(messages.deletedAt),
-          isNotNull(messages.replyToMessageId),
-          ...(groupVisible ? [groupVisible] : []),
-          gt(messages.sequence, after)
-        )
-      )
-      .orderBy(asc(messages.sequence))
-      .limit(UNREAD_REPLY_PAGE)
-    if (!rows.length) break
-    const visibleIds = new Set(
-      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
-    )
-    for (const row of rows)
-      if (!visibleIds.has(row.id)) counts.set(row.channelId, (counts.get(row.channelId) ?? 0) + 1)
-    if (rows.length < UNREAD_REPLY_PAGE) break
-    after = rows.at(-1)!.sequence
-  }
-  return counts
+  return countHiddenReplies(unreadReplyPages(database, principal, scope, { mentionsOnly: true }))
 }
 
 /** Channels with an unread top-level reply whose full reference chain is visible. */
 export async function readChannelsWithVisibleUnreadMessage(
   database: Database,
   principal: UserPrincipalRef,
-  scope: Readonly<{
-    channelIds: readonly string[]
-    groupHistory?: ReadonlyMap<string, GroupHistoryAccess>
-    workspaceIds: readonly string[]
-  }>
+  scope: UnreadReplyScope & Readonly<{ channelIds: readonly string[] }>
 ): Promise<Set<string>> {
-  const pending = new Set(scope.channelIds)
+  const channelIds = [...new Set(scope.channelIds)]
   const found = new Set<string>()
-  if (!pending.size || !scope.workspaceIds.length) return found
-  let after = 0
-  const groupVisible = scope.groupHistory?.size
-    ? sql`(${channels.kind} <> 'group' or (
-        ${groupHistoryMessageAndThreadVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          threadRootMessageId: sql`${messages.threadRootMessageId}`,
-          replyToMessageId: sql`${messages.replyToMessageId}`,
-          access: scope.groupHistory,
-        })}
-        and ${groupSummaryMessageVisibleCondition({
-          channelId: sql`${messages.channelId}`,
-          sequence: sql`${messages.sequence}`,
-          access: scope.groupHistory,
-        })}
-      ))`
-    : undefined
-  for (;;) {
-    const rows: MessageFact[] = await database
-      .select(messageFact)
-      .from(channels)
-      .leftJoin(
-        channelReadStates,
-        and(
-          eq(channelReadStates.workspaceId, channels.workspaceId),
-          eq(channelReadStates.userId, principal.userId),
-          eq(channelReadStates.channelId, channels.id)
-        )
-      )
-      .innerJoin(
-        messages,
-        and(
-          eq(messages.channelId, channels.id),
-          eq(messages.workspaceId, channels.workspaceId),
-          sql`${messages.sequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`
-        )
-      )
-      .where(
-        and(
-          inArray(channels.workspaceId, [...scope.workspaceIds]),
-          inArray(channels.id, [...pending]),
-          sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
-          isNull(messages.threadRootMessageId),
-          isNull(messages.deletedAt),
-          isNotNull(messages.replyToMessageId),
-          ...(groupVisible ? [groupVisible] : []),
-          gt(messages.sequence, after)
-        )
-      )
-      .orderBy(asc(messages.sequence))
-      .limit(UNREAD_REPLY_PAGE)
-    if (!rows.length) break
-    const visibleIds = new Set(
-      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
-    )
+  for await (const { rows, visibleIds } of unreadReplyPages(
+    database,
+    principal,
+    { ...scope, channelIds },
+    { checkReplyParent: true }
+  )) {
     for (const row of rows) if (visibleIds.has(row.id)) found.add(row.channelId)
-    if (found.size === pending.size || rows.length < UNREAD_REPLY_PAGE) break
-    after = rows.at(-1)!.sequence
+    if (found.size === channelIds.length) break
   }
   return found
 }

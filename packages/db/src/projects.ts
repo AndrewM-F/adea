@@ -13,8 +13,9 @@ import {
 } from './project-access'
 import { archiveProjectChannels, lockProjectForStateChange } from './project-state-policy'
 import { projectSummary } from './project-summary'
-import { projects, workspaceMemberships } from './schema'
+import { projects } from './schema'
 import { appendWorkspaceEvent } from './transactions'
+import { isWorkspaceMember } from './workspace-membership'
 
 type ProjectCreateInput = Readonly<{
   iconKey: string
@@ -51,17 +52,8 @@ async function requireMembership(
   workspaceId: string,
   principal: UserPrincipalRef
 ): Promise<void> {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) throw new Error('Project unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal)))
+    throw new Error('Project unavailable')
 }
 
 /** Active, non-deleted projects of one workspace. */

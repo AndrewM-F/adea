@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { readArtifactRetentionFence } from './artifact-retention-fence'
 import { artifactReferenceGrants, artifacts, workspaceMemberships, workspaces } from './schema'
+import { isWorkspaceMember } from './workspace-membership'
 
 /**
  * Durable store for artifact-reference grants (M15.03 #1180).
@@ -240,17 +241,7 @@ async function requireMembership(
   workspaceId: string,
   principal: UserPrincipalRef
 ) {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) reject('grant_unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal))) reject('grant_unavailable')
 }
 
 /**

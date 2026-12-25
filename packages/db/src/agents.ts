@@ -15,6 +15,7 @@ import {
   workspaces,
 } from './schema'
 import { appendWorkspaceEvent } from './transactions'
+import { isWorkspaceMember } from './workspace-membership'
 
 type AgentCreateInput = Readonly<{
   avatarRef?: string
@@ -115,17 +116,8 @@ async function requireMembership(
   workspaceId: string,
   principal: UserPrincipalRef
 ) {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) throw new Error('Agent unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal)))
+    throw new Error('Agent unavailable')
 }
 
 async function requireActiveProject(

@@ -67,6 +67,7 @@ import {
 } from '@adea-ai/types'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
+import { stableIdOf } from './migration-snapshot-identity'
 import {
   captureNativeSessionSection,
   type NativeSessionInventorySource,
@@ -611,86 +612,6 @@ export function migrationSnapshotEventPayloadDigestField(payload: unknown): stri
 }
 
 // ─── Stable record identity (order only) ─────────────────────────────────────
-
-/**
- * Escape one composite-key part. Mirrors the comparator's collision-safe
- * tuple encoding so capture orders records by exactly the identity the
- * comparator will use.
- */
-function escapeKeyPart(part: string): string {
-  return part.replaceAll('\\', '\\\\').replaceAll(':', '\\:')
-}
-
-function tupleKey(...parts: readonly (string | null)[]): string {
-  const fields: string[] = []
-  for (const part of parts) {
-    if (part === null) {
-      fields.push('0', '')
-      continue
-    }
-    fields.push(escapeKeyPart(part))
-  }
-  return fields.join(':')
-}
-
-/** The comparator's stable identity for one record, per family. */
-function stableIdOf(record: MigrationSnapshotRecord): string {
-  switch (record.family) {
-    case 'agents':
-      return record.agentId
-    case 'channelParticipants':
-      return tupleKey(record.channelId, record.principalKind, record.principalId)
-    case 'channels':
-      return record.channelId
-    case 'contentRefs':
-      return record.contentRefId
-    case 'events':
-      return record.eventId
-    case 'executionAttempts':
-      return tupleKey(record.taskId, String(record.attempt))
-    case 'groupAdmissions':
-      return tupleKey(record.channelId, record.principalKind, record.principalId)
-    case 'groupAudienceGrants':
-    case 'groupEnlistmentGrants':
-    case 'groupSharingGrants':
-      return tupleKey(record.channelId, record.grantId)
-    case 'identityBindings':
-      return tupleKey(record.provider, record.subject)
-    case 'invitations':
-      return record.invitationId
-    case 'memberships':
-      return tupleKey(record.workspaceId, record.userId)
-    case 'messages':
-      return record.messageId
-    case 'projectMembers':
-      return tupleKey(record.projectId, record.userId)
-    case 'projects':
-      return record.projectId
-    case 'readState':
-      return tupleKey(
-        record.workspaceId,
-        record.userId,
-        record.channelId,
-        record.threadRootMessageId
-      )
-    case 'tasks':
-      return record.taskId
-    case 'temporarySessions':
-      return record.sessionId
-    case 'workspaces':
-      return record.workspaceId
-    case 'artifactReferenceGrants':
-      return record.grantId
-    case 'leadTurnRuntime':
-      return record.intentId
-    case 'legacyAudienceQuarantine':
-      return record.sourceParticipantId
-    case 'nativeSessions':
-      return record.sessionRef
-    case 'runtimeNodes':
-      return record.runtimeNodeId
-  }
-}
 
 /**
  * Plain code-unit sort over the comparator's stable identity: unique per
