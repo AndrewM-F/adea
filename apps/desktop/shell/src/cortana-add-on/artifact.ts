@@ -7,6 +7,8 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 
+import { isRecord } from '../is-record'
+
 export const CORTANA_ADD_ON_ENTRY_ID = 'adea.addon.cortana'
 export const CORTANA_ADD_ON_CONTRACT_VERSION = 'cortana.addon.v1'
 export const CORTANA_ADD_ON_DATA_LOCATION = 'addons/cortana'
@@ -94,10 +96,6 @@ const MANIFEST_KEYS = [
   'required',
 ] as const
 const SHA256_HEX = /^[0-9a-f]{64}$/
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const present = Object.keys(value)

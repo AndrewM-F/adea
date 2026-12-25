@@ -27,6 +27,7 @@ import {
   isPermissionGrant,
   isSemver,
 } from './manifest'
+import { isRecord } from '../is-record'
 
 const APP_CATALOG_SCHEMA = 'adea.app-catalog/v1'
 const SIGNING_PREFIX = `${APP_CATALOG_SCHEMA}:`
@@ -118,10 +119,6 @@ function catalogDigest(body: CatalogBody): string {
 /** The exact bytes a source signs. */
 export function catalogSigningPayload(body: CatalogBody): Buffer {
   return Buffer.from(`${SIGNING_PREFIX}${catalogDigest(body)}`, 'ascii')
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 const HEX64 = /^[a-f0-9]{64}$/

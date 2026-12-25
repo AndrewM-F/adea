@@ -9,6 +9,7 @@
 // request or the turn's end is never seen ahead of text the harness sent before it. Text is only
 // joined, never dropped, reordered or changed. Updates other than text chunks pass straight
 // through, failures included.
+import { isRecord } from '../../is-record'
 
 /** How long later chunks of a message wait to be joined. Below one 30 Hz frame. */
 const DELTA_COALESCE_WINDOW_MS = 24
@@ -16,9 +17,6 @@ const DELTA_COALESCE_WINDOW_MS = 24
 const DELTA_COALESCE_MAX_CHARS = 4_096
 
 type Json = Record<string, unknown>
-
-const isRecord = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** The text of a reply chunk the producer would record, or undefined for any other update. */
 function chunkText(update: unknown): string | undefined {

@@ -36,6 +36,7 @@ import type { ChannelAuthority } from '../channel/authority'
 import { randomUUID } from 'node:crypto'
 import { startDirectPreview } from '../peer/preview-controller'
 import { parsePlacementPlan, planDirectPlacement, type PlacementProof } from './placement-plan'
+import { devError } from '../dev-error'
 
 /** How long one machine's `peer.hello` answer stands before the list asks again. */
 const HELLO_TTL_MS = 30_000
@@ -44,10 +45,6 @@ type Seen = {
   at: number
   grant: PeerMachine['grant']
   hello?: PeerHello
-}
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
 }
 
 function placementRefusal(answer: PeerDevAnswer, name: string): DevError | undefined {

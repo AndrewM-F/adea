@@ -25,6 +25,7 @@ import {
   type FolderSyncIssue,
 } from '../../../../../../packages/types/src/folder-sync'
 import type { PairBase } from './round'
+import { isRecord } from '../../is-record'
 
 const SCHEMA_VERSION = 1
 
@@ -73,9 +74,6 @@ export function folderSyncDir(dataDir: string): string {
 const text = (value: unknown, max: number) =>
   typeof value === 'string' && value.length > 0 && value.length <= max
 const isMode = (value: unknown) => value === 'git' || value === 'files'
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 function validIssue(value: unknown): value is FolderSyncIssue {
   if (!isRecord(value)) return false
   return (

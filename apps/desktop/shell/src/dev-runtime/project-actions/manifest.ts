@@ -28,6 +28,7 @@ import {
   type ProjectActionProblem,
 } from '../../../../../../packages/types/src/dev-runtime-project-actions'
 import { stepExecutableName } from '../worktrees/bootstrap'
+import { isRecord } from '../../is-record'
 
 const PROJECT_ACTIONS_MANIFEST_VERSION = 1
 /** The manifest file is read whole; anything larger is refused unread. */
@@ -111,10 +112,6 @@ const SECRET_ASSIGNMENT =
 
 function problem(problems: ProjectActionProblem[], path: string, message: string): void {
   if (problems.length < PROJECT_ACTION_PROBLEMS_MAX) problems.push({ path, message })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function unknownKeys(

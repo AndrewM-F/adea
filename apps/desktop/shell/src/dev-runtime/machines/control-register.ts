@@ -14,7 +14,6 @@
 // grant on this machine it was made from, and not one approved again since.
 import type {
   DevCommand,
-  DevError,
   DevOperation,
   MachineControlGrant,
   Scope,
@@ -35,6 +34,7 @@ import {
 import type { DirectMachines } from '../../pi-device/direct-machines'
 import { octyAccess, setOctyAccess } from '../../pi-device/octy-gate'
 import type { ChannelAuthority } from '../channel/authority'
+import { devError } from '../dev-error'
 
 /** One store of grants and how a grant in it is revoked. */
 export type ControlGrantSource = Readonly<{
@@ -77,10 +77,6 @@ export function controlGrantSources(
     })
   }
   return sources
-}
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
 }
 
 function sameScope(left: Scope, right: Scope): boolean {

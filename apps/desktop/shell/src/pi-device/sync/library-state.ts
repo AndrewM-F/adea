@@ -30,6 +30,7 @@ import {
 import { compactSyncedEntries, type SyncedSource } from '@adea-ai/api-client/synced-library'
 
 import { createPiSyncStateWriter, type StateBytes } from './state'
+import { isRecord } from '../../is-record'
 
 const FORMAT = 'adea.pi-sync-library'
 /**
@@ -104,8 +105,6 @@ type Body = {
 /** Why a kept state was set aside; logged as `SYNC_LIBRARY_<reason>`. */
 class SetAside extends Error {}
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 

@@ -45,6 +45,7 @@ import {
   str,
 } from '../github/untrusted'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { devError } from '../dev-error'
 
 export const DEFAULT_HOST = 'gitlab.com'
 export const PLAN_TTL_MS = 10 * 60_000
@@ -67,10 +68,6 @@ const PATH_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/
 export const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 export const LOGIN_PATTERN = /^[A-Za-z0-9_.-]{1,255}$/
 const DRAFT_PREFIX = /^\s*(?:\[draft\]|\(draft\)|draft:|draft\s-|draft\s)\s*/i
-
-export function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
 
 export function iso(at: number): string {
   return new Date(at).toISOString()

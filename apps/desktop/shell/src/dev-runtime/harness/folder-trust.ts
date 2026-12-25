@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { writeFileAtomicSync } from '../../atomic-file'
 import { claudeGlobalConfigPath } from './claude-workspace-trust'
+import { isRecord } from '../../is-record'
 
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -57,10 +58,6 @@ function readText(path: string): string | undefined {
   } catch {
     return undefined
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function writeText(path: string, text: string): void {

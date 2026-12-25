@@ -10,13 +10,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import type {
-  DevError,
   ResourcePreferences,
   ResourcePreferencesInput,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { createDurableJsonStore } from '../host-store'
 import { normalizeSearchFolders } from './janitor-model'
 import { HARNESS_EXECUTABLES } from './machine-inventory'
+import { devError } from '../dev-error'
 
 const PREFERENCES_FILE = join('dev-runtime', 'resources', 'preferences.json')
 const MAX_LIST = 32
@@ -209,10 +209,6 @@ export type ResourcePreferenceStore = Readonly<{
   current(): ResourcePreferences
   update(expectedVersion: number, input: ResourcePreferencesInput): ResourcePreferences
 }>
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
 
 /** In-memory store (tests, and hosts without a data directory). */
 export function createMemoryResourcePreferenceStore(

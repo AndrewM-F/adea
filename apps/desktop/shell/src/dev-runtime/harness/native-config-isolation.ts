@@ -51,6 +51,7 @@ import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { isRecord } from '../../is-record'
 
 const PROBE_TIMEOUT_MS = 20_000
 const PROBE_MAX_BYTES = 4 * 1024 * 1024
@@ -130,10 +131,6 @@ export function opencodeConfigContent(
     }
   }
   return JSON.stringify({ ...base, mcp })
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 /** MCP server names from `codex mcp list --json`, or undefined when the output is not that list. */

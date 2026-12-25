@@ -12,7 +12,6 @@ import { join } from 'node:path'
 
 import type {
   DevCommand,
-  DevError,
   DevOperation,
   Project,
   Scope,
@@ -40,10 +39,7 @@ import {
   type FolderSyncPairStore,
   type StoredPair,
 } from './store'
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
+import { devError } from '../dev-error'
 
 function sameScope(left: Scope, right: Scope): boolean {
   return (

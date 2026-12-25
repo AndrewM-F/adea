@@ -6,11 +6,9 @@
 import type { RelayLeadAnswer } from '@adea-ai/api-client/relay-lead'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { DEVICE_LEAD_UNSERVABLE_REFUSAL_CODES } from '../../../../../packages/types/src/device-lead-profile'
+import { isRecord } from '../is-record'
 
 type Json = Record<string, unknown>
-const isRecord = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 const STATES = new Set([
   'starting',
   'running',

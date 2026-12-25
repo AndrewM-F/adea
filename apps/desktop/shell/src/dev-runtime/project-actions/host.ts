@@ -25,7 +25,6 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
 import type {
-  DevError,
   ProjectAction,
   ProjectActionApprovalState,
   ProjectActionKind,
@@ -61,6 +60,7 @@ import {
   type ManifestAction,
   type ProjectActionsManifest,
 } from './manifest'
+import { devError } from '../dev-error'
 
 /** A non-dev run that prints more than this is stopped (the bootstrap output cap). */
 const PROJECT_ACTION_OUTPUT_CAP_BYTES = 10 * 1024 * 1024
@@ -117,10 +117,6 @@ export type ReadManifest =
   | Readonly<{ state: 'absent' }>
   | Readonly<{ state: 'invalid'; problems: readonly ProjectActionProblem[] }>
   | Readonly<{ state: 'valid'; manifest: ProjectActionsManifest; digest: string }>
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
 
 const DEFAULT_OVERRIDES: ProjectActionsOverrides = {
   defaultActionIds: [],

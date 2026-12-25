@@ -6,7 +6,6 @@
 // that is listed. The direction is chosen when a machine is added and is not changed here.
 import type {
   DevCommand,
-  DevError,
   DevOperation,
   MachineKind,
   Scope,
@@ -18,10 +17,7 @@ import {
 import type { ExecutionMode } from '../../../../../../packages/types/src/execution-mode'
 import type { MachineMeta } from '../../herdr-core/machine-meta'
 import type { ChannelAuthority } from '../channel/authority'
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
+import { devError } from '../dev-error'
 
 export function registerMachineMetaRuntime(input: {
   authority: Pick<ChannelAuthority, 'registerCommandProvider'>

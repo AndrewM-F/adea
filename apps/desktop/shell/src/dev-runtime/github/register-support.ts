@@ -24,7 +24,6 @@
 // raw `--force` in this universe: the only force path is the explicit
 // `--force-with-lease=<ref>:<expectedSha>` flow, which refuses protected and
 // default branches outright.
-import { createHash } from 'node:crypto'
 
 import type {
   DevError,
@@ -39,6 +38,7 @@ import { GIT_CHILD_TIMEOUT_MS, gitChildEnv, resolveCliExecutable } from '../work
 import type { FileIdentityValue } from '../worktrees/identity'
 import { UntrustedError, arr, isoTimestamp, literal, num, obj, optStr, str } from './untrusted'
 import { withTelemetryOptOut } from '../../telemetry-opt-out'
+import { devError } from '../dev-error'
 
 export const PLAN_TTL_MS = 10 * 60_000
 export const CACHE_TTL_MS = 30_000
@@ -69,18 +69,10 @@ export const DEFAULT_HOST = 'github.com'
 export const GH_EXIT_AUTH = 4
 export const NUL = '\u0000'
 
-export function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
-
 /** Remote URLs and any embedded user-info are redacted before an error
  *  message, log, or DTO ever sees them (shared convention with the git lane). */
 export function redactCredentials(text: string): string {
   return text.replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, '$1<redacted>@')
-}
-
-export function sha256Text(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
 export function iso(at: number): string {

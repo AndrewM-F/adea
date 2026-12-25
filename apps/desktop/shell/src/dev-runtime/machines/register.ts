@@ -37,6 +37,7 @@ import type { MachineMeta } from '../../herdr-core/machine-meta'
 import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
 import { mapCoreError } from '../terminal/core-terminals'
+import { devError } from '../dev-error'
 
 export type MachinesRuntimeRegistration = Readonly<{
   commands: readonly DevOperation[]
@@ -68,10 +69,6 @@ const ROOT_ERROR_CODE: Record<RootErrorCode, DevError['code']> = {
   not_git_repo: 'not_git_repo',
   gitdir_unproven: 'gitdir_unproven',
   unavailable: 'remote_unavailable',
-}
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
 }
 
 /**

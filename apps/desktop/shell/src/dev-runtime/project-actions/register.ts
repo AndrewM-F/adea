@@ -13,10 +13,7 @@ import type { ChannelAuthority } from '../channel/authority'
 import type { DevScope } from '../authority'
 import type { WorktreeService } from '../worktrees/service'
 import type { ActionTarget, ProjectActionsHost } from './host'
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
+import { devError } from '../dev-error'
 
 function mapError(error: unknown): unknown {
   const candidate = error as { code?: unknown; message?: unknown; retryable?: unknown }

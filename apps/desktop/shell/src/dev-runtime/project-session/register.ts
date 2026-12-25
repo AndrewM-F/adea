@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
@@ -57,6 +57,8 @@ import {
   storedSessionGroupsValid,
   type SessionGroupPut,
 } from './session-groups'
+import { sha256Text } from '../sha256-text'
+import { devError } from '../dev-error'
 
 type ProjectRepoBindingView = Readonly<{
   repoId: string
@@ -502,14 +504,6 @@ function page<T>(items: readonly T[], nextCursor?: string): DevRuntimePage<T> {
 function requireScope(command: DevCommand, scope: Scope): void {
   if (!sameScope(command.scope, scope))
     throw new DevAuthorityError('unauthorized', 'project/session scope is not authorized')
-}
-
-function devError(code: DevError['code'], message: string): DevError {
-  return { code, retryable: false, message }
-}
-
-function sha256Text(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
 }
 
 function scopeKey(scope: Scope): string {

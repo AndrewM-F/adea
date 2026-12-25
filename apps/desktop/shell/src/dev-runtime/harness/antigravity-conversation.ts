@@ -14,6 +14,7 @@ import { join } from 'node:path'
 
 import { shellWord } from '../terminal/harness-in-shell'
 import { sessionLaunchFilePath, writeSessionLaunchFile } from './launch-files'
+import { isRecord } from '../../is-record'
 
 /** agy names a conversation by a UUID; anything else is not one. */
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -23,9 +24,6 @@ const POLL_MS = 1000
 function isAntigravityConversationId(value: string): boolean {
   return CONVERSATION_ID.test(value)
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
  * The status line command: writes the report's `conversation_id` and `cwd` pairs to `report`

@@ -12,6 +12,7 @@ import { writeFileDurably } from '../durable-file'
 import type { CatalogKey } from './catalog'
 import type { SourceAuth } from './fetch'
 import { THIRD_PARTY_SOURCE_ID } from './third-party-origin'
+import { isRecord } from '../is-record'
 
 type AppSourceKind = 'adea' | 'community' | 'third-party' | 'private'
 
@@ -96,10 +97,6 @@ const KEY_ID = /^[a-z0-9][a-z0-9.-]{1,63}$/
 const APP_SOURCE_TOKEN_SERVICE = 'com.adea.desktop.app-sources'
 
 type SourcesFile = Readonly<{ schemaVersion: 1; sources: readonly AppSource[] }>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** Validates a source an admin entered or the sources file holds. */
 export function parseAppSource(raw: unknown): AppSource | null {

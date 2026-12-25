@@ -47,6 +47,7 @@ import {
   processEndedFailure,
   type ClaudeLimitState,
 } from './provider-failure'
+import { isRecord } from '../../is-record'
 
 type Json = Record<string, unknown>
 
@@ -133,10 +134,6 @@ function claudeLoggedArgs(args: readonly string[]): string {
       args[index - 1] === '--mcp-config' ? '(inline config)' : arg === '' ? "''" : arg
     )
     .join(' ')
-}
-
-function isRecord(value: unknown): value is Json {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 /** Maps one Claude stream message to the updates it stands for. Anything else maps to none. */

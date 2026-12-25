@@ -26,6 +26,7 @@ import {
 import { piHostAssertionIssuer, signPiDeviceAssertion } from '../../pi-device/assertion'
 import { PI_DEVICE_LOCAL_KEY_ID, type PiDeviceLocalHost } from '../../pi-device/local-credentials'
 import { DevAuthorityError } from '../authority'
+import { isRecord } from '../../is-record'
 
 const SESSIONS_PATH = '/v3/pi-durable/lead-dispatches/sessions'
 const SESSION_EVENTS_PATH = '/v3/pi-durable/lead-dispatches/session-events'
@@ -454,10 +455,6 @@ function decodePage(page: RuntimeEventHistoryPage): RuntimeEventHistoryPage {
   } catch {
     throw new DevAuthorityError('unavailable', 'the Pi session transcript is out of contract')
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function isInstant(value: unknown): value is string {
