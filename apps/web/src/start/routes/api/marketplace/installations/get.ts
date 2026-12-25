@@ -12,7 +12,6 @@ function post(request: Request) {
       authorizeWorkspaceEffect(principal, permission, workspaceId, { database: database() }),
     resolvePrincipal: (incoming, { database, environment }) =>
       resolveWorkspacePrincipalAtEdgeEffect(incoming, {
-        createTemporary: true,
         database: database(),
         environment,
       }),

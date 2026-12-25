@@ -124,9 +124,8 @@ export type BetterAuthBrowserClient = {
 }
 
 function browserProviderError(error: unknown): AuthProviderError {
-  // Better Auth 1.6.23's verification endpoint rate limiter returns HTTP 429
-  // with a message-only body. Preserve the actionable rate-limit state without
-  // forwarding that provider message (which may contain request details).
+  // Better Auth's rate limiter returns HTTP 429 with a message-only body. Preserve the actionable
+  // rate-limit state without forwarding that provider message (which may contain request details).
   if (
     error &&
     typeof error === 'object' &&
@@ -168,7 +167,7 @@ export function createAuthClientAdapter(
     call: () => CredentialCallResult
   ): Promise<{ data: ProviderSessionInput | null; error: unknown }> => {
     const result = await call()
-    if (result.error) return { data: null, error: result.error }
+    if (result.error) return { data: null, error: browserProviderError(result.error) }
     const payload = readCredentialPayload(result.data)
     if (!payload.token) {
       // Verification-pending signup: the account was created but no session was

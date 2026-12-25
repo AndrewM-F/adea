@@ -22,6 +22,7 @@ const address = 'https://fcm.googleapis.com/fcm/send/abc'
 
 const fixtures = {
   principal: true,
+  sessionId: 'session-one' as string | undefined,
   device: { id: deviceId, platform: 'web' } as unknown,
   notices: [] as unknown,
   opened: { state: 'unavailable' } as unknown,
@@ -42,6 +43,7 @@ mock.module(
         ? {
             clearTemporaryCredential: false,
             principal: { kind: 'user' as const, userId: 'user-one' },
+            ...(fixtures.sessionId ? { sessionId: fixtures.sessionId } : {}),
             sessionRotated: false,
             temporary: false,
           }
@@ -99,6 +101,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   fixtures.principal = true
+  fixtures.sessionId = 'session-one'
   fixtures.device = { id: deviceId, platform: 'web' }
   fixtures.notices = []
   fixtures.opened = { state: 'unavailable' }
@@ -175,6 +178,17 @@ describe('notification routes', () => {
     expect((await register({ platform: 'web', address })).status).toBe(200)
     fixtures.device = null
     expect((await register({ platform: 'web', address })).status).toBe(401)
+  })
+
+  test('register only for a sign-in whose end can end the registration', async () => {
+    process.env.PUSH_VAPID_KEY = webKey
+    // A desktop session names no sign-in of a browser or phone app.
+    fixtures.sessionId = undefined
+    expect((await register({ platform: 'web', address })).status).toBe(403)
+    expect(fixtures.calls).toEqual([])
+    fixtures.sessionId = 'session-one'
+    expect((await register({ platform: 'web', address })).status).toBe(200)
+    expect(fixtures.calls[0]?.[2]).toMatchObject({ sessionId: 'session-one' })
   })
 
   test('tell a device that was removed to stop', async () => {

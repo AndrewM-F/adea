@@ -32,6 +32,7 @@ import {
   visibleTaskCondition,
 } from './project-access'
 import { taskExecutionFromAttempts } from './task-execution'
+import { readVisibleLeadJobCondition, requireVisibleLeadJob } from './task-visibility'
 import type { WorkspaceEventType } from './event-contract'
 import {
   appendWorkspaceEvent,
@@ -672,6 +673,7 @@ export async function listTasksForUser(
       and(
         eq(tasks.workspaceId, workspaceId),
         visibleProjectCondition(tasks.projectId, scope),
+        await readVisibleLeadJobCondition(database, workspaceId, scope),
         ...(options.includeArchived ? [] : [not(eq(tasks.lifecycleState, 'archived'))])
       )
     )
@@ -725,6 +727,12 @@ export async function getTaskForUser(
     )
     .limit(1)
   if (!row || !canReadProject(scope, row.task.projectId)) return null
+  try {
+    await requireVisibleLeadJob(database, row.task, scope, 'Task unavailable')
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Task unavailable') return null
+    throw error
+  }
   return forReader(scope, await summarize(database, row.task))
 }
 
@@ -753,12 +761,14 @@ async function mutateExisting(
         const row = await requireTask(transaction, workspaceId, taskId)
         // A hidden project's task is answered like a missing one; a viewer of a
         // members-only project cannot change its tasks.
-        requireTaskWrite(
-          await requireProjectAccessScope(transaction, workspaceId, principal, 'Task unavailable'),
-          row.projectId,
-          command,
+        const scope = await requireProjectAccessScope(
+          transaction,
+          workspaceId,
+          principal,
           'Task unavailable'
         )
+        requireTaskWrite(scope, row.projectId, command, 'Task unavailable')
+        await requireVisibleLeadJob(transaction, row, scope, 'Task unavailable')
         requireExpectedVersion(row, command)
         if (row.lifecycleState === 'archived') throw new Error('Task unavailable')
         return summarize(transaction, await mutate(transaction, row))

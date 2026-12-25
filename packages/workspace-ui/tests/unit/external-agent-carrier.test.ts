@@ -39,6 +39,9 @@ function message(
 const person = { kind: 'user', userId: 'usr' } as const
 const agent = { kind: 'agent', agentId: 'agt' } as const
 
+/** The linked agent as the workspace lists it: it answers on `usr`'s account. */
+const linkedAgent = { id: 'agt', name: 'Grok', external: { ownerUserId: 'usr' } } as never
+
 const group = (extra: object = {}) =>
   ({
     id: 'grp',
@@ -94,12 +97,13 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       message(5, person, undefined),
       message(6, person, 'In a thread', { threadRootMessageId: 'msg-2' }),
       message(7, person, 'New'),
+      message(8, { kind: 'user', userId: 'usr-2' }, 'From a coworker'),
     ]
     const handedOut = new Map([
       ['msg-2', 'sent'],
       ['msg-4', 'queued'],
     ])
-    expect(messagesToDeliver(page, handedOut, NOW).map((entry) => entry.id)).toEqual([
+    expect(messagesToDeliver(page, handedOut, NOW, 'usr').map((entry) => entry.id)).toEqual([
       'msg-4',
       'msg-7',
     ])
@@ -126,6 +130,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
     const done = Promise.withResolvers<void>()
     const stop = startExternalAgentCarrier({
       workspaceId: 'wrk',
+      agents: () => [linkedAgent],
       now: () => NOW,
       client: {
         signedInExternalAgentLinks: async () => [
@@ -220,6 +225,37 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       signedInExternalAgentLinks: async () => [link],
       ...over,
     }) as never
+
+  /** The direct-chat messages one pass hands over. */
+  const directPass = async (agents: () => readonly never[]) => {
+    const delivered: string[] = []
+    const done = Promise.withResolvers<void>()
+    const stop = startExternalAgentCarrier({
+      agents,
+      client: groupClient({
+        deliverExternalAgentMessage: async (_: string, input: { messageId: string }) =>
+          void delivered.push(input.messageId),
+        heldExternalAgentReplies: async () => {
+          done.resolve()
+          return []
+        },
+        listChannels: async () => [
+          { agentId: 'agt', id: 'chn', kind: 'direct_agent', lifecycleState: 'active' },
+        ],
+      }),
+      now: () => NOW,
+      workspaceId: 'wrk',
+    })
+    await done.promise
+    stop()
+    return delivered
+  }
+
+  test('in its direct chat, only messages of the person who linked it are handed over', async () => {
+    expect(await directPass(() => [linkedAgent])).toEqual(['msg-3', 'msg-4'])
+    // Until the workspace says whose agent it is, nothing is handed over.
+    expect(await directPass(() => [])).toEqual([])
+  })
 
   test('in a group, only a live turn that asks the agent is handed over, with who said what', async () => {
     const delivered: { messageId: string }[] = []
@@ -346,6 +382,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       reads: [] as string[],
     }
     const stop = startExternalAgentCarrier({
+      agents: () => [linkedAgent],
       channels: () => state.chats as never,
       client: groupClient({
         channelExternalDeliveries: async () => ({
@@ -435,6 +472,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       }
       const stop = startExternalAgentCarrier({
         activity: () => options.activity?.(at - NOW) ?? 0,
+        agents: () => [linkedAgent],
         channels: () => options.channels ?? [direct],
         client: groupClient({
           listChannels: async () => count('channels', () => []),

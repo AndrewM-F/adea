@@ -113,12 +113,16 @@ function keyringPathFrom(
 const APPROVALS_KEY = 'session-approvals'
 const CONTENT_KEYS_KEY = 'content-key-wraps'
 const PRESENCE_KEY = 'machine-presence'
+/** The most machines one presence list names: what `parsePiDeviceRelayPresence` accepts. */
+export const PRESENCE_MACHINES = 256
 /** The workspace's Octy host choice (Settings › Octy, "Runs on"): {@link PiDeviceOctyHost}. */
 const OCTY_HOST_KEY = 'octy-host'
 /** One agent's background work, by its Adea id: {@link PiDeviceBackgroundHold} (adea#442). */
 const BACKGROUND_PREFIX = 'background:'
 const QUEUE_PREFIX = 'queue:'
 const RESULT_PREFIX = 'result:'
+/** When each kept answer expires, `<time>:<command id>`, so a sweep never reads the answers. */
+const RESULT_EXPIRY_PREFIX = 'result-expiry:'
 /** A queued command that is out to its machine now, by command id, until its answer is kept. */
 const FLIGHT_PREFIX = 'flight:'
 /** How long past the answer wait a marker still stands: one left by a restarted object lapses. */
@@ -193,6 +197,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     socket.serializeAttachment({ runtimeNodeRefId, expiresAt })
     this.state.acceptWebSocket(socket, [runtimeNodeRefId])
     this.#retain(runEffectPromise(this.#seenEffect(runtimeNodeRefId)))
+    this.#retain(runEffectPromise(this.#sweepResultsEffect()))
   }
   /**
    * Hands a newly connected machine the newest keyring and waits for its answer. True when the
@@ -595,7 +600,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
   /**
    * Each machine the relay has seen: online while it holds a live socket, with the time it last
-   * connected or disconnected. The relay records only that time; it is routing metadata.
+   * connected or disconnected. The relay records only that time; it is routing metadata. The list
+   * is bounded: machines online now come first, then those seen most recently.
    */
   presenceEffect(): Effect.Effect<PiDeviceRelayPresence[]> {
     return Effect.gen({ self: this }, function* () {
@@ -603,6 +609,12 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       const online = new Set(this.connectedDevices())
       for (const deviceId of online) seen[deviceId] ??= new Date(this.now()).toISOString()
       return Object.entries(seen)
+        .toSorted(
+          ([left, leftSeen], [right, rightSeen]) =>
+            Number(online.has(right)) - Number(online.has(left)) ||
+            Date.parse(rightSeen) - Date.parse(leftSeen)
+        )
+        .slice(0, PRESENCE_MACHINES)
         .toSorted(([left], [right]) => left.localeCompare(right))
         .map(([deviceId, lastSeenAt]) => ({ deviceId, online: online.has(deviceId), lastSeenAt }))
     })
@@ -674,7 +686,10 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       if (!storage) return
       const seen = yield* this.#presenceEffect()
       seen[deviceId] = new Date(this.now()).toISOString()
-      yield* settledStep(async () => storage.put(PRESENCE_KEY, seen))
+      const kept = Object.entries(seen)
+        .toSorted(([, left], [, right]) => Date.parse(right) - Date.parse(left))
+        .slice(0, PRESENCE_MACHINES)
+      yield* settledStep(async () => storage.put(PRESENCE_KEY, Object.fromEntries(kept)))
     })
   }
   /**
@@ -922,6 +937,12 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
           body: answer.body,
           expiresAt: this.now() + PI_DEVICE_RELAY_RESULT_TTL_MS,
         }
+        yield* settledStep(async () =>
+          storage.put(
+            `${RESULT_EXPIRY_PREFIX}${String(result.expiresAt).padStart(15, '0')}:${entry.commandId}`,
+            true
+          )
+        )
         yield* settledStep(async () => storage.put(`${RESULT_PREFIX}${entry.commandId}`, result))
         yield* settledStep(async () => storage.delete(key))
         yield* settledStep(async () => storage.delete(flight))
@@ -1015,6 +1036,26 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         return undefined
       }
       return flight
+    })
+  }
+  /**
+   * Deletes the answers whose time is up, collected or not. It runs whenever a machine connects,
+   * which each does again before its connect assertion expires, so none outlives its time by long.
+   */
+  #sweepResultsEffect(): Effect.Effect<void> {
+    return Effect.gen({ self: this }, function* () {
+      const storage = this.state.storage
+      if (!storage) return
+      const expiries = yield* settledStep(async () =>
+        storage.list({ prefix: RESULT_EXPIRY_PREFIX })
+      )
+      for (const key of expiries.keys()) {
+        const [time, commandId] = key.slice(RESULT_EXPIRY_PREFIX.length).split(':')
+        if (this.now() < Number(time)) continue
+        // Reading an answer past its time deletes it; one kept later under the same id stays.
+        yield* this.#resultEffect(commandId!)
+        yield* settledStep(async () => storage.delete(key))
+      }
     })
   }
   #resultEffect(commandId: string): Effect.Effect<QueuedResult | undefined> {

@@ -35,6 +35,7 @@ import {
   externalAgentAuthorizeResponse,
   type ExternalAgentOAuthStore,
   externalAgentRegisterResponse,
+  externalAgentRegisterTooManyResponse,
   externalAgentTokenResponse,
 } from '../external-agent-oauth'
 import {
@@ -58,6 +59,7 @@ import {
   WorkspaceRouteGuardRefused,
   WorkspaceRouteUnauthenticated,
 } from './error-catalogue'
+import { takeAddressRequest } from './guest-shares'
 import { RequestAuthority } from './request-authority'
 import { RuntimeConfig } from './runtime-config'
 
@@ -192,7 +194,8 @@ const oauthHandlers = {
 
 /**
  * The OAuth endpoints a provider's connector signs in with: no session; the person approves with
- * the connection key Adea showed them, which names the link.
+ * the connection key Adea showed them, which names the link. Registering a client needs no
+ * credential and writes a row, so it draws from a per-address budget first.
  */
 export function externalAgentOAuthProgram(
   request: Request,
@@ -200,6 +203,10 @@ export function externalAgentOAuthProgram(
 ): ExternalAgentProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
+      if (endpoint === 'register') {
+        const budget = yield* takeAddressRequest(request, 'external-agent-register')
+        if (!budget.allowed) return externalAgentRegisterTooManyResponse(budget.retryAfterSeconds)
+      }
       const database = yield* RequestDatabase
       return yield* database.use((db) =>
         oauthHandlers[endpoint](request, externalAgentOAuthStore(db))

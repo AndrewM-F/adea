@@ -6,6 +6,7 @@
 // (`refreshSession`) on the path that grants workspace access, and never the cacheable read.
 import { withNativeAuthorityPorts } from './helpers/native-authority-ports'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
 
 const ACCOUNT_SESSION = {
   identity: { provider: 'better-auth', subject: 'account-1' },
@@ -56,6 +57,7 @@ const dependencies = {
   authConnectionString: () => undefined,
   environment: process.env,
   now: () => Date.now(),
+  takeGuestCreation: () => Effect.die(new Error('an account draws nothing from the guest budget')),
 }
 
 // A browser cookie session: no desktop credential and no temporary credential.
@@ -75,7 +77,10 @@ beforeEach(() => {
 describe('workspace principal session reads', () => {
   test('authorizes a cookie session from the durable session row, not the cookie cache', async () => {
     durableSession = ACCOUNT_SESSION
-    const resolution = await resolveWorkspacePrincipal(cookieRequest(), { dependencies })
+    const resolution = await resolveWorkspacePrincipal(cookieRequest(), {
+      createTemporary: true,
+      dependencies,
+    })
 
     expect(resolution).toMatchObject({
       email: 'owner@example.test',

@@ -57,6 +57,7 @@ function Harness() {
   const pendingFunding: (() => void)[] = []
   const client = new AgentHqApiClient()
   client.getChannelLeadTurn = async () => ({ leadTurn: turn })
+  client.getChannelLeadTurns = async () => ({ leadTurns: [turn] })
   client.getLeadTurnStatus = async () => ({ leadTurn: turn })
   client.getLeadTurnProgress = async () => ({ leadTurn: turn, events: [], nextSequence: 0 })
   client.prepareLeadTurn = async () => {

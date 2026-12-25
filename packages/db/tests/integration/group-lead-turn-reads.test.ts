@@ -29,8 +29,10 @@ import {
   getLeadTurnForUser,
   listRecentLeadTurnsForChannel,
 } from '../../src/lead-turns'
+import { setProjectMember, setProjectVisibility } from '../../src/project-sharing'
 import { createProject } from '../../src/projects'
 import * as schema from '../../src/schema'
+import { getTaskForUser, listTasksForUser, recordLeadJobTasks } from '../../src/tasks'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedBody, sealedPrompt } from '../fixtures/sealed-body'
 
@@ -253,6 +255,39 @@ describe.skipIf(!connectionUrl)('group lead-turn reads (#1825)', () => {
     ).rejects.toThrow(UNAVAILABLE)
   }
 
+  T('a job is on the board for exactly the people who may read its turn', async () => {
+    const f = await fixture()
+    const latecomer = await user('board-latecomer')
+    await f.join(latecomer)
+    const later = await f.addressLead(f.owner, 'later')
+    const turns = [f.first, later]
+    for (const [index, turn] of turns.entries())
+      await recordLeadJobTasks(db(), f.workspace.id, f.owner, turn.intentId, [
+        {
+          childExecutionId: `exe_${String(index).padStart(26, '0')}`,
+          delegationId: `dlg_${String(index).padStart(26, '0')}`,
+          role: 'reviewer',
+          state: 'running',
+        },
+      ])
+    const listed = async (who: UserPrincipalRef) =>
+      (await listTasksForUser(db(), f.workspace.id, who)).map((task) => task.job?.intentId)
+    const [firstTask] = await listTasksForUser(db(), f.workspace.id, f.owner)
+    for (const who of [f.owner, f.member])
+      expect(await listed(who)).toEqual(turns.map((turn) => turn.intentId))
+    // The latecomer joined after the first turn, so only the later one's job is theirs to see.
+    expect(await listed(latecomer)).toEqual([later.intentId])
+    expect(await getTaskForUser(db(), f.workspace.id, firstTask!.id, latecomer)).toBeNull()
+    expect(await listed(f.outsider)).toEqual([])
+    await revokeGroupGrant(db(), f.workspace.id, f.channelId, f.owner, {
+      grantId: 'gra_member',
+      kind: 'audience',
+      revokedAt: LATER,
+    })
+    expect(await listed(f.member)).toEqual([])
+    expect(await getTaskForUser(db(), f.workspace.id, firstTask!.id, f.member)).toBeNull()
+  })
+
   T(
     'a granted member reads the turns and their child-job binding, before and after dispatch',
     async () => {
@@ -472,5 +507,33 @@ describe.skipIf(!connectionUrl)('group lead-turn reads (#1825)', () => {
       await expect(
         listRecentLeadTurnsForChannel(db(), f.workspace.id, projectChannel!.id, who, 20)
       ).rejects.toThrow(UNAVAILABLE)
+  })
+
+  T('a group filed in a members-only project is read only by people on the project', async () => {
+    const f = await fixture()
+    const project = await createProject(db(), f.workspace.id, f.owner, {
+      iconKey: 'folder',
+      name: 'Filed group',
+    })
+    await db()
+      .update(schema.channels)
+      .set({ projectId: project.id })
+      .where(eq(schema.channels.id, f.channelId))
+    const recent = async (who: UserPrincipalRef) =>
+      (await listRecentLeadTurnsForChannel(db(), f.workspace.id, f.channelId, who, 20)).map(
+        (receipt) => receipt.intentId
+      )
+    expect(await recent(f.member)).toEqual([f.first.intentId])
+    await setProjectVisibility(db(), f.workspace.id, project.id, f.owner, 'members')
+    await expect(recent(f.member)).rejects.toThrow(UNAVAILABLE)
+    await expect(
+      resolveLeadTurnAuthority(db(), f.workspace.id, f.first.intentId, f.member)
+    ).rejects.toThrow(UNAVAILABLE)
+    expect(await recent(f.owner)).toEqual([f.first.intentId])
+    await setProjectMember(db(), f.workspace.id, project.id, f.owner, {
+      role: 'viewer',
+      userId: f.member.userId,
+    })
+    expect(await recent(f.member)).toEqual([f.first.intentId])
   })
 })

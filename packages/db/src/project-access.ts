@@ -1,8 +1,12 @@
 import type { ProjectMemberRole, UserPrincipalRef } from '@adea-ai/types'
-import { and, eq, inArray, isNull, notInArray, or, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
+import {
+  groupHistoryAccessByUser,
+  groupHistoryMessageAndThreadVisibleCondition,
+} from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
 import { isReadSnapshot } from './transactions'
 import {
@@ -244,10 +248,51 @@ export async function isMembersProjectEditorForConversation(
   return Boolean(scope && isMembersProjectEditor(scope, row.projectId))
 }
 
+/** A message column that keeps its outer-table qualifier inside a condition's subqueries. */
+const messageColumn = (name: string) => sql`${messages}.${sql.identifier(name)}`
+
 /**
- * Whether a content ref belongs to a project the user can see. A ref follows
- * its task, or its message's channel; an unattached ref belongs to no project.
- * Metadata of a hidden project's content stays hidden too.
+ * Which of these group messages the user may read: their admission is in force and the message,
+ * its thread root and its reply parent are inside the history it covers. A group's participant
+ * rows are not proof of access, because they outlast a revoked or expired grant.
+ */
+async function groupMessageIdsInHistory(
+  database: Database,
+  workspaceId: string,
+  userId: string,
+  messageIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  if (!messageIds.length) return new Set()
+  const access = await groupHistoryAccessByUser(
+    database,
+    userId,
+    new Date().toISOString(),
+    workspaceId
+  )
+  if (!access.size) return new Set()
+  const rows = await database
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.workspaceId, workspaceId),
+        inArray(messages.id, [...messageIds]),
+        groupHistoryMessageAndThreadVisibleCondition({
+          access,
+          channelId: messageColumn('channel_id'),
+          replyToMessageId: messageColumn('reply_to_message_id'),
+          sequence: messageColumn('sequence'),
+          threadRootMessageId: messageColumn('thread_root_message_id'),
+        })
+      )
+    )
+  return new Set(rows.map((row) => row.id))
+}
+
+/**
+ * Whether a content ref belongs to content the user can see. A ref follows its task, or its
+ * message's channel; an unattached ref belongs to no project. Metadata of a hidden project's
+ * content stays hidden too, and so does that of a group message outside the user's admission.
  */
 export async function isContentRefVisible(
   database: Database,
@@ -298,6 +343,7 @@ export async function isContentRefVisible(
   const [channel] = await database
     .select({
       id: channels.id,
+      kind: channels.kind,
       lifecycleState: channels.lifecycleState,
       projectId: channels.projectId,
       visibility: channels.visibility,
@@ -313,7 +359,10 @@ export async function isContentRefVisible(
     .limit(1)
     .for('share')
   if (!channel || !canReadProject(scope, channel.projectId)) return false
-  if (channel.visibility === 'participants') {
+  if (channel.kind === 'group') {
+    const readable = await groupMessageIdsInHistory(database, workspaceId, userId, [message.id])
+    if (!readable.has(message.id)) return false
+  } else if (channel.visibility === 'participants') {
     const [participant] = await database
       .select({ id: channelParticipants.id })
       .from(channelParticipants)
@@ -339,9 +388,10 @@ export async function isContentRefVisible(
  *
  * Each ref passes the same checks in the same order, against reads made once for the set: the
  * user's project scope, the ref, its task's project, its message, that message's live channel and
- * project, a participants-only channel's roster, and the message's reply and thread ancestry. The
- * same rows are share-locked. The ancestry gate runs per channel, as each single check ran it on
- * one message, so a reference is judged only against its own message's channel.
+ * project, a participants-only channel's roster or a group's admission and history, and the
+ * message's reply and thread ancestry. The same rows are share-locked. The ancestry gate runs per
+ * channel, as each single check ran it on one message, so a reference is judged only against its
+ * own message's channel.
  */
 export async function filterVisibleContentRefIds(
   database: Database,
@@ -400,6 +450,7 @@ export async function filterVisibleContentRefIds(
       ? await database
           .select({
             id: channels.id,
+            kind: channels.kind,
             projectId: channels.projectId,
             visibility: channels.visibility,
           })
@@ -419,7 +470,7 @@ export async function filterVisibleContentRefIds(
     canReadProject(scope, channel.projectId)
   )
   const participantChannelIds = readableChannels
-    .filter((channel) => channel.visibility === 'participants')
+    .filter((channel) => channel.kind !== 'group' && channel.visibility === 'participants')
     .map((channel) => channel.id)
   const participating = new Set(
     (participantChannelIds.length
@@ -440,12 +491,25 @@ export async function filterVisibleContentRefIds(
   )
   const openChannels = new Set(
     readableChannels
-      .filter((channel) => channel.visibility !== 'participants' || participating.has(channel.id))
+      .filter(
+        (channel) =>
+          channel.kind === 'group' ||
+          channel.visibility !== 'participants' ||
+          participating.has(channel.id)
+      )
       .map((channel) => channel.id)
+  )
+  const inGroup = (message: (typeof messageRows)[number]) =>
+    openChannels.has(message.channelId) && liveChannels.get(message.channelId)?.kind === 'group'
+  const groupReadable = await groupMessageIdsInHistory(
+    database,
+    workspaceId,
+    userId,
+    messageRows.filter(inGroup).map((message) => message.id)
   )
   const byChannel = new Map<string, (typeof messageRows)[number][]>()
   for (const message of messageRows)
-    if (openChannels.has(message.channelId))
+    if (openChannels.has(message.channelId) && (!inGroup(message) || groupReadable.has(message.id)))
       byChannel.set(message.channelId, [...(byChannel.get(message.channelId) ?? []), message])
   const visibleMessages = new Set<string>()
   for (const rows of byChannel.values())

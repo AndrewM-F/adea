@@ -27,6 +27,14 @@ describe('workspace response credentials', () => {
     )
     expect(browser.headers.get('set-cookie')).toContain('agent_hq_temporary_session=adea_tmp_')
     expect(browser.headers.get('set-cookie')).toContain('HttpOnly')
+    expect(browser.headers.get('set-cookie')).not.toContain('Secure')
+
+    const hosted = workspaceJsonResponse(
+      { ok: true },
+      resolution,
+      new Request('https://app.example.test/api/workspaces/bootstrap', { method: 'POST' })
+    )
+    expect(hosted.headers.get('set-cookie')).toEndWith('; Secure')
 
     const desktop = workspaceJsonResponse(
       { ok: true },

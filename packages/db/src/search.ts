@@ -10,6 +10,7 @@ import {
 import { accessibleChannelPredicate } from './read-state'
 import { searchPageWindow } from './search-paging'
 import { agents, artifacts, channels, projects, tasks } from './schema'
+import { readVisibleLeadJobCondition } from './task-visibility'
 import { inReadSnapshot } from './transactions'
 
 type Database = AgentHqDatabase | AgentHqTransaction
@@ -74,6 +75,7 @@ async function searchWorkspaceForUserInSnapshot(
     requireProjectAccessScope(database, workspaceId, principal, 'Search unavailable'),
     accessibleChannelPredicate(database, workspaceId, principal, 'Search unavailable'),
   ])
+  const visibleLeadJob = await readVisibleLeadJobCondition(database, workspaceId, scope)
   const like = pattern(normalized)
 
   const [projectRows, channelRows, agentRows, taskRows, artifactRows] = await Promise.all([
@@ -123,6 +125,7 @@ async function searchWorkspaceForUserInSnapshot(
           eq(tasks.workspaceId, workspaceId),
           visibleProjectCondition(tasks.projectId, scope),
           not(eq(tasks.lifecycleState, 'archived')),
+          visibleLeadJob,
           or(ilike(tasks.title, like), ilike(tasks.objective, like))
         )
       )

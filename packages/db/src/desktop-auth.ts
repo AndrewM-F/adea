@@ -1,7 +1,8 @@
-import { and, eq, gt, isNull, type SQL } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, type SQL } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
-import { desktopAuthorizationCodes, desktopSessions, users } from './schema'
+import type { AuthIdentityKey } from './identity'
+import { authIdentities, desktopAuthorizationCodes, desktopSessions, users } from './schema'
 import { statementParameters } from './statement-parameters'
 
 export type StoredDesktopAuthorizationCode = Readonly<{
@@ -220,4 +221,37 @@ export async function revokeDesktopSessionRecord(
     )
     .returning({ sessionId: desktopSessions.sessionId })
   return Boolean(row)
+}
+
+/**
+ * Ends every desktop sign-in of the account an auth identity names: its live sessions are revoked
+ * and its unused authorization codes go. Runs when the account's password is reset, as the web
+ * sessions end then too. Answers the ids of the sessions it ended.
+ */
+export async function revokeDesktopSessionsForAuthIdentity(
+  database: AgentHqDatabase,
+  identity: AuthIdentityKey,
+  now: Date = new Date()
+): Promise<readonly string[]> {
+  return database.transaction(async (transaction) => {
+    const owner = transaction
+      .select({ userId: authIdentities.userId })
+      .from(authIdentities)
+      .where(
+        and(
+          eq(authIdentities.provider, identity.provider),
+          eq(authIdentities.subject, identity.subject)
+        )
+      )
+    // Codes first, so none is left to exchange for a new session once the sessions have ended.
+    await transaction
+      .delete(desktopAuthorizationCodes)
+      .where(inArray(desktopAuthorizationCodes.userId, owner))
+    const ended = await transaction
+      .update(desktopSessions)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(and(inArray(desktopSessions.userId, owner), isNull(desktopSessions.revokedAt)))
+      .returning({ sessionId: desktopSessions.sessionId })
+    return ended.map((row) => row.sessionId)
+  })
 }

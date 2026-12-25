@@ -399,6 +399,15 @@ describe('Better Auth browser client adapter', () => {
     expect(requests).toEqual(['POST /api/auth/send-verification-email'])
     expect(failure).toMatchObject({ code: 'over_request_rate_limit' })
     expect((failure as Error).message).not.toContain('private rate-limit detail')
+
+    const credentials = { email: user.email, password: 'test password long enough' }
+    const adapter = createAuthClientAdapter(client)
+    for (const refused of [
+      adapter.signIn(credentials),
+      adapter.signUp({ ...credentials, name: user.name }),
+      adapter.requestPasswordReset({ email: user.email, redirectTo: '/auth/reset-password' }),
+    ])
+      expect(await capture(refused)).toMatchObject({ code: 'over_request_rate_limit' })
   })
 
   test('a reset request sends only the email and the landing URL, and never reads a session', async () => {

@@ -7,7 +7,6 @@ import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
-import { useChannelActivityQuery } from '@adea-ai/data'
 import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
 import {
   createEffect,
@@ -563,38 +562,6 @@ export function LeadTurnControls(props: {
       document.removeEventListener('visibilitychange', tick)
     }
   })
-  // A message sent from somewhere else (a task's reply, another window) starts a newer turn than
-  // the ended one shown. A receipt without `sent` pins its own turn, as in a group.
-  const activity = useChannelActivityQuery(() => props.workspaceId)
-  const endedTurn = createMemo(() =>
-    leadTurnEnded(currentTurn()) ? currentTurn()?.intentId : undefined
-  )
-  createEffect(
-    () =>
-      active() && endedTurn() && !(props.receipt && !props.sent)
-        ? {
-            at: activity.dataUpdatedAt,
-            ended: endedTurn(),
-            workspaceId: props.workspaceId,
-            channelId: props.channelId,
-          }
-        : undefined,
-    (input) => {
-      if (!input) return
-      let superseded = false
-      props.client
-        .getChannelLeadTurn(input.workspaceId, input.channelId)
-        .then(({ leadTurn }) => {
-          if (superseded || !leadTurn || leadTurn.intentId === input.ended) return
-          controller.reset(leadTurn)
-          void controller.refresh()
-        })
-        .catch(() => undefined)
-      return () => {
-        superseded = true
-      }
-    }
-  )
   createEffect(
     active,
     () => {

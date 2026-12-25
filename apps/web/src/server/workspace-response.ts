@@ -5,9 +5,8 @@ import {
   withDesktopWorkspaceCors,
 } from './desktop-workspace'
 import { TEMPORARY_SESSION_COOKIE } from './temporary-session'
-import { runtimeEnvironment } from './effect/runtime-config'
 
-function temporarySessionCookie(value: string, expires: Date): string {
+function temporarySessionCookie(value: string, expires: Date, request: Request): string {
   // Mirrors the Set-Cookie serialization Next's response cookies produced for
   // this attribute set: value, Path, Expires, HttpOnly, SameSite, Secure.
   const attributes = [
@@ -16,7 +15,7 @@ function temporarySessionCookie(value: string, expires: Date): string {
     `Expires=${expires.toUTCString()}`,
     'HttpOnly',
     'SameSite=Lax',
-    ...(runtimeEnvironment().NODE_ENV === 'production' ? ['Secure'] : []),
+    ...(new URL(request.url).protocol === 'https:' ? ['Secure'] : []),
   ]
   return attributes.join('; ')
 }
@@ -39,7 +38,7 @@ function withSessionHeaders(
   if (resolution.createdCredential && resolution.expiresAt && !desktopRequest) {
     response.headers.append(
       'set-cookie',
-      temporarySessionCookie(resolution.createdCredential, resolution.expiresAt)
+      temporarySessionCookie(resolution.createdCredential, resolution.expiresAt, request)
     )
   } else if (resolution.clearTemporaryCredential) {
     response.headers.append('set-cookie', expiredTemporarySessionCookie())

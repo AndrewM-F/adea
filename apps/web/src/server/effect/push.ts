@@ -60,6 +60,10 @@ export function pushRegisterProgram(request: Request): AccountProgram {
     Effect.gen(function* () {
       yield* guard(request)
       const resolution = yield* accountPrincipal(request)
+      // A registration ends with its sign-in. A desktop session names none, and the desktop app shows
+      // its own notifications.
+      const { sessionId } = resolution
+      if (!sessionId) return yield* Effect.fail(new WorkspaceRouteForbidden())
       const read = yield* readBoundedJsonEffect(request, PUSH_BODY_LIMIT)
       const input = read.ok ? pushDeviceInput(read.value) : undefined
       if (!input) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
@@ -69,7 +73,7 @@ export function pushRegisterProgram(request: Request): AccountProgram {
       const device = yield* database.use((db) =>
         registerPushDevice(db, resolution.principal, {
           ...input,
-          sessionId: resolution.sessionId ?? null,
+          sessionId,
         })
       )
       if (!device) return yield* Effect.fail(new WorkspaceRouteUnauthenticated())

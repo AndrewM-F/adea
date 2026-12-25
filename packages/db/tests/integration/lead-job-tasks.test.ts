@@ -2,12 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import { ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
-import { createDirectAgentTopic } from '../../src/conversations'
+import { createDirectAgentTopic, requireVisibleTask } from '../../src/conversations'
+import { classifyWorkspaceEventsForUser } from '../../src/event-visibility'
+import { listWorkspaceEventsAfter } from '../../src/event-log'
 import { createTemporaryUserSession } from '../../src/identity'
 import { createLeadTurn } from '../../src/lead-turns'
-import { workspaceEvents } from '../../src/schema'
+import { exportPortableWorkspace } from '../../src/portable-export'
+import { workspaceEvents, workspaceMemberships } from '../../src/schema'
+import { searchWorkspaceForUser } from '../../src/search'
 import {
   completeTask,
+  createTask,
   getTaskForUser,
   listTasksForUser,
   recordLeadJobTasks,
@@ -285,4 +290,70 @@ describe.skipIf(!connectionUrl)('every job the lead spins off is a Task', () => 
     )
     expect(done.followUps?.map((entry) => entry.state)).toEqual(['fired', 'cancelled'])
   })
+
+  test.each(['member', 'admin'] as const)(
+    'a job is on the board only for people who can read its conversation (%s)',
+    async (role) => {
+      const f = await fixture()
+      const other = await createTemporaryUserSession(connection.db, {
+        credentialDigest: `lead-job-${crypto.randomUUID()}`,
+        expiresAt: new Date(Date.now() + 60_000),
+      })
+      await connection.db
+        .insert(workspaceMemberships)
+        .values({ role, userId: other.principal.userId, workspaceId: f.workspace.id })
+      await recordLeadJobTasks(connection.db, f.workspace.id, f.owner.principal, f.intentId, [
+        job(7, 'running', 'Compare the quarterly forecast'),
+      ])
+      const [task] = await listTasksForUser(connection.db, f.workspace.id, f.owner.principal)
+      const shared = await createTask(
+        connection.db,
+        f.workspace.id,
+        f.owner.principal,
+        { title: 'Publish the quarterly forecast', objective: 'For everyone' },
+        { idempotencyKey: crypto.randomUUID(), requestId: crypto.randomUUID() }
+      )
+      const seen = async (principal: typeof f.owner.principal) => ({
+        events: (await classifyWorkspaceEventsForUser(
+          connection.db,
+          f.workspace.id,
+          principal.userId,
+          (await listWorkspaceEventsAfter(connection.db, f.workspace.id, 0)).filter(
+            (event) => event.aggregateType === 'task'
+          )
+        ))!.map((delivery) => delivery.kind),
+        exported: JSON.stringify(
+          await exportPortableWorkspace(connection.db, { principal, workspaceId: f.workspace.id })
+        ).includes('Compare the quarterly forecast'),
+        found: (
+          await searchWorkspaceForUser(connection.db, f.workspace.id, principal, 'quarterly')
+        ).results.map((result) => result.id),
+        listed: (await listTasksForUser(connection.db, f.workspace.id, principal)).map(
+          (entry) => entry.id
+        ),
+        read: (await getTaskForUser(connection.db, f.workspace.id, task!.id, principal))?.id,
+      })
+
+      const own = await seen(f.owner.principal)
+      expect(own.events).toEqual(['deliver', 'deliver'])
+      expect(own.exported).toBe(true)
+      expect(own.found.toSorted()).toEqual([task!.id, shared.id].toSorted())
+      expect(own.listed).toEqual([task!.id, shared.id])
+      expect(own.read).toBe(task!.id)
+
+      expect(await seen(other.principal)).toEqual({
+        events: ['withheld', 'deliver'],
+        exported: false,
+        found: [shared.id],
+        listed: [shared.id],
+        read: undefined,
+      })
+      await expect(
+        completeTask(connection.db, f.workspace.id, task!.id, other.principal, write(task!.version))
+      ).rejects.toThrow('Task unavailable')
+      await expect(
+        requireVisibleTask(connection.db, f.workspace.id, task!.id, other.principal)
+      ).rejects.toThrow('Task unavailable')
+    }
+  )
 })

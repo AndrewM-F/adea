@@ -440,7 +440,8 @@ test('a turn started on another device shows its request in the open chat', asyn
   await until(() => latestReads === 1, 'its latest turn')
   // The other device's message reaches this window the way every live message does.
   elsewhere = true
-  await queries.invalidateQueries()
+  // Not awaited: reads this client does not answer retry for seconds.
+  void queries.invalidateQueries()
   await until(() => document.body.textContent!.includes('Message 2'), 'the message sent elsewhere')
   await until(() => card()?.textContent?.includes(PROMPT) === true, 'its turn’s request')
   expect(latestReads).toBe(2)

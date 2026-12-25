@@ -1,9 +1,11 @@
 import { describe, expect, mock, test } from 'bun:test'
+import { Effect } from 'effect'
 
 mock.module('server-only', () => ({}))
 const { WorkspacePrincipalUnavailableError, principalFailureLog, resolveWorkspacePrincipal } =
   await import('../src/server/workspace-principal')
 const inertDatabase = () => ({}) as never
+const unusedBudget = () => Effect.die(new Error('no guest is created here'))
 
 // The resolver takes its database, auth connection, environment and clock from the caller (adea#284
 // C1). A caller that does not provide them is refused as unavailable: it never falls back.
@@ -31,6 +33,7 @@ describe('workspace principal dependencies', () => {
           database: inertDatabase,
           environment: { ADEA_ALLOWED_EMAILS: 'listed@example.invalid' },
           now: () => Date.now(),
+          takeGuestCreation: unusedBudget,
         },
       })
       expect(resolution).toBeNull()
@@ -60,6 +63,7 @@ describe('workspace principal dependencies', () => {
             },
             environment: {},
             now: () => Date.now(),
+            takeGuestCreation: unusedBudget,
           },
         }
       ).catch((caught: unknown) => caught)

@@ -91,6 +91,17 @@ const workspaceRoute = (await import('../../src/start/routes/api/workspaces/$wor
   .Route as unknown as RouteModule
 const archiveRoute = (await import('../../src/start/routes/api/workspaces/$workspaceId/archive'))
   .Route as unknown as RouteModule
+const marketplaceRoutes = {
+  catalog: (await import('../../src/start/routes/api/marketplace/catalog')).Route,
+  install: (await import('../../src/start/routes/api/marketplace/install')).Route,
+  'installations/list': (await import('../../src/start/routes/api/marketplace/installations/list'))
+    .Route,
+  'installations/get': (await import('../../src/start/routes/api/marketplace/installations/get'))
+    .Route,
+  'installations/uninstall': (
+    await import('../../src/start/routes/api/marketplace/installations/uninstall')
+  ).Route,
+} as unknown as Record<string, RouteModule>
 const leadRoute = (
   await import('../../src/start/routes/api/v1/workspaces/$workspaceId/agents/lead')
 ).Route as unknown as RouteModule
@@ -154,6 +165,16 @@ const createWorkspace = (
     }),
     params: {},
   })
+
+/** Bootstraps from one address (TEST-NET-3) no other test uses, so its guest budget is its own. */
+const bootstrapFromAddress = (credential?: string) => {
+  const url = 'https://adea.test/api/workspaces/bootstrap'
+  const init = { headers: { 'cf-connecting-ip': '203.0.113.77' }, method: 'POST' }
+  return bootstrapRoute.server.handlers.POST!({
+    request: credential ? authorized(credential, url, init) : new Request(url, init),
+    params: {},
+  })
+}
 
 const readWorkspace = (credential: string, workspaceId: string) =>
   workspaceRoute.server.handlers.GET!({
@@ -549,6 +570,88 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     expect(malformed.status).toBe(400)
     expect((await malformed.json()) as { code: string }).toMatchObject({ code: 'invalid_request' })
     expect(outbound).toBe(0)
+  })
+
+  test('an address past its budget of new guests is answered 429 and nothing is stored', async () => {
+    const caller = await session('budget-guest')
+    for (let created = 0; created < 30; created += 1) {
+      // An existing guest between the new ones draws nothing from the budget.
+      if (created < 3) expect((await bootstrapFromAddress(caller.credential)).status).toBe(200)
+      const response = await bootstrapFromAddress()
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as BootstrapResponse
+      fixtureUsers.push(body.principal.userId!)
+      for (const workspace of body.workspaces) fixtureWorkspaces.push(workspace.id)
+    }
+
+    const before = await connection.db.$count(users)
+    // A credential the store does not know would create a guest too, so it draws as well.
+    for (const credential of [undefined, createTemporaryCredential()]) {
+      const refused = await bootstrapFromAddress(credential)
+      expect(refused.status).toBe(429)
+      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
+      expect(refused.headers.get('cache-control')).toBe('no-store')
+      expect(refused.headers.get('set-cookie')).toBeNull()
+      expect(await refused.json()).toEqual({
+        code: 'too_many_requests',
+        message: 'Too many requests',
+      })
+    }
+    expect(await connection.db.$count(users)).toBe(before)
+
+    // The existing guest behind the same address still opens its workspace.
+    expect((await bootstrapFromAddress(caller.credential)).status).toBe(200)
+    await bootstrapHome(caller.credential)
+  })
+
+  test('a marketplace route serves an existing guest and never creates one', async () => {
+    const caller = await session('marketplace-guest')
+    const outsider = await session('marketplace-outsider')
+    const home = (await bootstrapHome(caller.credential)).workspaces[0]!
+    const before = await connection.db.$count(users)
+    const installation = {
+      installationId: 'ins_0123456789abcdef0123456789',
+      workspaceId: home.id,
+    }
+    const bodies: Record<string, unknown> = {
+      install: {
+        canonicalContentDigest: `sha256:${'a'.repeat(64)}`,
+        idempotencyKey: 'idempotency-key-0001',
+        pluginId: 'plugin:acme:tool',
+        releaseId: `release:${'b'.repeat(64)}`,
+        requestedHarness: 'pi',
+        workspaceIdentity: { userId: caller.principal.userId, workspaceId: home.id },
+      },
+      'installations/get': installation,
+      'installations/uninstall': installation,
+    }
+
+    for (const [name, route] of Object.entries(marketplaceRoutes)) {
+      const call = (credential?: string) => {
+        const url = `https://adea.test/api/marketplace/${name}`
+        const init = {
+          body: JSON.stringify(bodies[name] ?? { workspaceId: home.id }),
+          headers: { 'content-type': 'application/json' },
+          method: 'POST',
+        }
+        return route.server.handlers.POST!({
+          request: credential ? authorized(credential, url, init) : new Request(url, init),
+          params: {},
+        })
+      }
+      // No session, or one the store does not know: the signed-out answer, and no new session.
+      for (const credential of [undefined, createTemporaryCredential()]) {
+        const signedOut = await call(credential)
+        expect([name, signedOut.status]).toEqual([name, 401])
+        expect(signedOut.headers.get('set-cookie')).toBeNull()
+        expect(await signedOut.json()).toMatchObject({ code: 'workspace_unavailable' })
+      }
+      // A guest that already exists is still recognized: past both refusals in its own
+      // workspace, and refused only by authorization in another's.
+      expect([400, 401, 403]).not.toContain((await call(caller.credential)).status)
+      expect([name, (await call(outsider.credential)).status]).toEqual([name, 403])
+    }
+    expect(await connection.db.$count(users)).toBe(before)
   })
 
   test('the bootstrap fails closed when the reserved root key is held by a row that is not a root', async () => {

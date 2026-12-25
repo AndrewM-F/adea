@@ -701,6 +701,28 @@ test('a subscription is refused for a callback that fails the challenge or is no
     )
   ).json()) as { error: { code: number } }
   expect(moved.error.code).toBe(-32015)
+  // An answer longer than a challenge needs is cut off, not read to its end.
+  let sent = 0
+  const endless = (async () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          sent += 1
+          if (sent > 64) controller.close()
+          else controller.enqueue(new Uint8Array(1024))
+        },
+      })
+    )) as unknown as typeof fetch
+  const long = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, subscribeBody()),
+      memory.store,
+      undefined,
+      endless
+    )
+  ).json()) as { error: { data: { reason: string } } }
+  expect(long.error.data.reason).toBe('challenge_failed')
+  expect(sent).toBeLessThan(10)
   let called = 0
   const counting = (async () => {
     called += 1
@@ -740,6 +762,59 @@ test('a subscription is refused for a callback that fails the challenge or is no
   ).json()) as { error: { code: number } }
   expect(grokRefused.error.code).toBe(-32602)
   expect(memory.subscriptions).toHaveLength(0)
+})
+
+test('a subscription past the link’s limit is refused with a clear error', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory, 'openai_dot')
+  const echo = (async (_url: string, init: RequestInit) =>
+    Response.json({
+      challenge: (JSON.parse(String(init.body)) as { challenge: string }).challenge,
+    })) as unknown as typeof fetch
+  const full = {
+    ...memory.store,
+    saveSubscription: async () => {
+      throw Object.assign(new Error('full'), { name: 'ExternalAgentSubscriptionLimitError' })
+    },
+  }
+  const response = await externalAgentMcpResponse(
+    mcp(link.token, subscribeBody()),
+    full,
+    undefined,
+    echo
+  )
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({
+    jsonrpc: '2.0',
+    id: 7,
+    error: {
+      code: -32000,
+      message: 'Too many live subscriptions; unsubscribe one or let one expire first',
+    },
+  })
+})
+
+test('a reply past its claim’s limit is refused as the tool’s answer', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory)
+  const claim = await deliver(memory, link.connection.id, 'delivery-1')
+  const response = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'reply', arguments: { claim, text: 'Again', reply_id: 'r-51' } },
+    }),
+    { ...memory.store, store: async () => ({ refused: 'reply_limit' as const }) }
+  )
+  const { result } = (await response.json()) as { result: Record<string, unknown> }
+  expect(result).toEqual({
+    content: [
+      { type: 'text', text: 'That message already has as many replies as Adea takes for one.' },
+    ],
+    isError: true,
+    structuredContent: { refused: 'reply_limit' },
+  })
 })
 
 function oauthStore(memory: ReturnType<typeof memoryStore>) {

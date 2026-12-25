@@ -51,6 +51,7 @@ import type {
 } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
+import { readBoundedRequestBytes } from './bounded-request-body'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse } from './workspace-response'
 import { isRecord } from './is-record'
@@ -127,6 +128,7 @@ export type ExternalAgentStore = Readonly<{
       sealed: ExternalAgentSeal
       refreshBefore: Date
       verifiedAt: Date
+      now: Date
     }>
   ): Promise<ExternalAgentSubscriptionRecord>
   deleteSubscription(input: Readonly<{ connectionId: string; id: string }>): Promise<void>
@@ -146,6 +148,8 @@ const NO_STORE = { 'cache-control': 'private, no-store' }
 
 /** Thrown by a store whose person already has the most links allowed. */
 const CONNECTION_LIMIT = 'ExternalAgentConnectionLimitError'
+/** Thrown by a store whose link already has the most live subscriptions allowed. */
+const SUBSCRIPTION_LIMIT = 'ExternalAgentSubscriptionLimitError'
 /** Thrown by a store when a delivery key comes back with another claim. */
 const DELIVERY_CONFLICT = 'ExternalAgentDeliveryConflictError'
 
@@ -454,6 +458,7 @@ const MCP_INSTRUCTIONS =
 /** A callback that answered a challenge is trusted again for this long. */
 const CALLBACK_VERIFIED_FOR_MS = 24 * 60 * 60 * 1000
 const CALLBACK_TIMEOUT_MS = 10_000
+const CALLBACK_ANSWER_MAX_BYTES = 4096
 const SUBSCRIPTION_MIN_TTL_MS = 60_000
 const CALLBACK_URL_MAX_CHARS = 2048
 
@@ -486,6 +491,7 @@ const REFUSAL_TEXT: Record<ExternalAgentReplyRefusal, string> = {
   claim_expired: 'That message is too old to answer; the person can send it again.',
   delivery_cancelled: 'The person withdrew that message.',
   reply_id_conflict: 'That reply id already belongs to a different message.',
+  reply_limit: 'That message already has as many replies as Adea takes for one.',
 }
 
 /** Where an MCP client finds how to sign in to this endpoint (RFC 9728). */
@@ -594,9 +600,10 @@ async function verifyCallback(
     return 'challenge_failed'
   }
   try {
-    const text = await response.text()
-    if (text.length > 4096) return 'challenge_failed'
-    const parsed: unknown = JSON.parse(text)
+    // The answer comes from an address the caller chose, so it is cut off while it arrives.
+    const received = await readBoundedRequestBytes(response, CALLBACK_ANSWER_MAX_BYTES)
+    if (!received) return 'challenge_failed'
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(received))
     return isRecord(parsed) &&
       typeof parsed.challenge === 'string' &&
       constantTimeEqual(parsed.challenge, challenge)
@@ -675,16 +682,27 @@ async function subscribe(
       secret: delivery.secret,
     },
   })
-  await store.saveSubscription({
-    id: subscriptionId,
-    connectionId: link.id,
-    eventName: EXTERNAL_AGENT_EVENT_NAME,
-    callbackDigest,
-    sealed,
-    refreshBefore,
-    // A callback trusted from the cache keeps the time it was last checked.
-    verifiedAt: known ? new Date(0) : at,
-  })
+  try {
+    await store.saveSubscription({
+      id: subscriptionId,
+      connectionId: link.id,
+      eventName: EXTERNAL_AGENT_EVENT_NAME,
+      callbackDigest,
+      sealed,
+      refreshBefore,
+      // A callback trusted from the cache keeps the time it was last checked.
+      verifiedAt: known ? new Date(0) : at,
+      now: at,
+    })
+  } catch (error) {
+    if (errorName(error) === SUBSCRIPTION_LIMIT)
+      return rpcError(
+        id,
+        -32000,
+        'Too many live subscriptions; unsubscribe one or let one expire first'
+      )
+    throw error
+  }
   return rpc(id, {
     id: subscriptionId,
     refreshBefore: refreshBefore.toISOString(),
@@ -816,7 +834,10 @@ export async function externalAgentMcpResponse(
               ? 'Delivered to ADEA (after the person stopped waiting; it shows as a late answer).'
               : 'Delivered to ADEA.',
           false,
-          { outcome: stored === 'duplicate' ? 'already_delivered' : 'delivered', late: target.late }
+          {
+            outcome: stored === 'duplicate' ? 'already_delivered' : 'delivered',
+            late: target.late,
+          }
         )
       )
     }

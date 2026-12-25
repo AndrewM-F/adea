@@ -32,7 +32,10 @@ export interface WorkerBindings {
   CF_VERSION_METADATA?: { id?: string }
   AUTH_EMAIL?: SendEmail
   HYPERDRIVE?: { connectionString?: string | undefined }
-  /** The per-address budget of the guest link routes (`server/effect/guest-shares`, #409). */
+  /**
+   * The per-address budgets of the guest link routes (#409), of registering an external agent's
+   * OAuth client and of creating a guest identity (`takeAddressRequest` in `server/effect/guest-shares`).
+   */
   GUEST_SHARE_LIMITER?: GuestShareLimiter
   /** The Workers VPC service that reaches the Control Plane privately (`server/control-plane-transport`). */
   CONTROL_PLANE_API?: { fetch: typeof fetch }

@@ -9,6 +9,7 @@ import {
   inspectDesktopSessionRecord,
   resolveDesktopSessionRecord,
   revokeDesktopSessionRecord,
+  revokeDesktopSessionsForAuthIdentity,
   rotateDesktopSessionRecord,
   saveDesktopAuthorizationCode,
 } from '../../src/desktop-auth'
@@ -108,6 +109,62 @@ describe.skipIf(!connectionUrl)('desktop auth persistence', () => {
     ).toBeNull()
 
     await connection.db.delete(users).where(eq(users.id, principal.userId))
+  })
+
+  test('ends every desktop sign-in of one account and leaves other accounts signed in', async () => {
+    const now = Date.now()
+    const account = async () => {
+      const identity = { provider: 'better-auth', subject: `desktop-${crypto.randomUUID()}` }
+      const { userId } = await createUserWithAuthIdentity(connection.db, { identity })
+      const session = () => ({
+        credentialDigest: crypto.randomUUID(),
+        email: null,
+        expiresAt: now + 900_000,
+        providerExpiresAt: now + 900_000,
+        providerSessionId: 'provider-session',
+        revokedAt: null,
+        sessionId: crypto.randomUUID(),
+        userId,
+      })
+      const sessions = [session(), session()]
+      for (const record of sessions) await createDesktopSessionRecord(connection.db, record)
+      const codeDigest = crypto.randomUUID()
+      await saveDesktopAuthorizationCode(connection.db, {
+        codeChallenge: 'challenge',
+        codeDigest,
+        email: null,
+        expiresAt: now + 60_000,
+        nonce: 'nonce',
+        providerExpiresAt: now + 900_000,
+        providerSessionId: 'provider-session',
+        redirectUri: 'adea://auth/callback',
+        userId,
+      })
+      return { codeDigest, identity, sessions, userId }
+    }
+    const reset = await account()
+    const other = await account()
+
+    const ended = await revokeDesktopSessionsForAuthIdentity(connection.db, reset.identity)
+    expect([...ended].toSorted()).toEqual(reset.sessions.map((one) => one.sessionId).toSorted())
+
+    for (const session of reset.sessions) {
+      expect(await resolveDesktopSessionRecord(connection.db, { ...session, now })).toBeNull()
+      expect(
+        await rotateDesktopSessionRecord(connection.db, {
+          ...session,
+          nextCredentialDigest: crypto.randomUUID(),
+          now,
+        })
+      ).toBeNull()
+    }
+    expect(await consumeDesktopAuthorizationCode(connection.db, reset.codeDigest)).toBeNull()
+    for (const session of other.sessions)
+      expect(await resolveDesktopSessionRecord(connection.db, { ...session, now })).not.toBeNull()
+    expect(await consumeDesktopAuthorizationCode(connection.db, other.codeDigest)).not.toBeNull()
+
+    for (const { userId } of [reset, other])
+      await connection.db.delete(users).where(eq(users.id, userId))
   })
 
   // adea#292: the lookup binds its parameters with their column types (uuid, text, timestamptz,
