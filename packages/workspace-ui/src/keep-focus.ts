@@ -25,12 +25,20 @@ export function keepFocus(
       if (held === left && left && usable(left) && document.activeElement !== left) held = undefined
     })
   }
-  const observer = new MutationObserver(() => {
-    if (!held || held === document.activeElement) return
+  const observer = new MutationObserver((records) => {
+    const lost = held
+    if (!lost || lost === document.activeElement) return
+    // Any other change can come while the person is leaving the control: for a moment between two
+    // controls nothing has focus.
+    const back = records.some(({ type, target, addedNodes }) =>
+      (type === 'attributes' ? [target] : [...addedNodes]).some((node) => node.contains(lost))
+    )
     if (!focusDropped()) held = undefined
-    else if (usable(held)) held.focus()
+    else if (usable(lost)) {
+      if (back) lost.focus()
+    }
     // Only disabled: it is given back when its action is done.
-    else if (!held.isConnected) landing(held)?.focus()
+    else if (!lost.isConnected) landing(lost)?.focus()
   })
   root.addEventListener('focusin', take)
   root.addEventListener('focusout', leave)

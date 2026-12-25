@@ -56,7 +56,12 @@ export function keepFocus(root: HTMLElement): void {
   new MutationObserver((records) => {
     if (!held || held !== latest || byPointer) return
     if (held.isConnected) {
-      if (dropped() && !held.matches(':disabled')) held.focus()
+      // Only a control that was enabled again or put back. Any other change can come while the
+      // person is leaving it: for a moment between two controls nothing has focus.
+      const back = records.some(({ type, target, addedNodes }) =>
+        (type === 'attributes' ? [target] : [...addedNodes]).some((node) => node.contains(held!))
+      )
+      if (back && dropped() && !held.matches(':disabled')) held.focus()
       return
     }
     let place: MutationRecord | undefined
