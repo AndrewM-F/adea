@@ -117,6 +117,10 @@ async function mockWorkspace(page: Page) {
   await page.route(`${base}/runtime-nodes`, (route) =>
     route.fulfill(json({ nodes: [{ pairingState: 'paired' }] }))
   )
+  // Answers as a server without the batched read, so the app asks the routes mocked here one by one.
+  await page.route(`${base}/relay/machines`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '' })
+  )
   await page.route(`${base}/relay/presence`, (route) =>
     route.fulfill(
       json({ machines: [{ deviceId: 'primary-machine', online: true, lastSeenAt: timestamp }] })
