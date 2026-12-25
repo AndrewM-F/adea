@@ -226,7 +226,7 @@ const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string |
     credential: ['SCOOP_BUCKET_TOKEN', 'SCOOP_BUCKET_DEPLOY_KEY_B64'],
   },
   apt: {
-    publisher: 'release feed upload under the APT repository',
+    publisher: 'linux-package-feeds job: scripts/release/linux-package-feeds.sh',
     credential: 'ADEA_PACKAGING_GPG_KEY_B64',
   },
   pacman: {
@@ -238,7 +238,7 @@ const DESTINATIONS: Record<ChannelId, { publisher: string; credential?: string |
     credential: 'AUR_SSH_PRIVATE_KEY_B64',
   },
   rpm: {
-    publisher: 'release feed upload of the built, signed RPM and repodata',
+    publisher: 'linux-package-feeds job: scripts/release/linux-package-feeds.sh',
     credential: 'ADEA_PACKAGING_GPG_KEY_B64',
   },
   flatpak: {
@@ -320,6 +320,8 @@ export function publishPlanEffect(
       }
       if (channel.id === 'pacman' || channel.id === 'aur')
         blockedBy.push('published by the release lane, not this script')
+      if (channel.id === 'apt' || channel.id === 'rpm')
+        blockedBy.push('published by the linux-package-feeds job, not this script')
       if (env.ADEA_CHANNELS_PUBLISH !== '1') blockedBy.push('ADEA_CHANNELS_PUBLISH is not 1')
       const credentials = [destination.credential ?? []].flat()
       if (credentials.length && !credentials.some((name) => env[name]))

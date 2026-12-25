@@ -52,7 +52,8 @@
       "packageName": "adea-bin",
       "repository": "adea",
       "base": "https://adea.dev/releases/arch/adea/",
-      "keyUrl": "https://adea.dev/releases/arch/adea/x86_64/adea.gpg"
+      "keyUrl": "https://adea.dev/releases/arch/adea/x86_64/adea.gpg",
+      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659"
     },
     "rpm": {
       "packageName": "adea",

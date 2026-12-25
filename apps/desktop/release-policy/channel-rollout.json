@@ -41,7 +41,7 @@
       "waitingOn": [
         "Developer ID signed and notarized DMG",
         "native Homebrew install and upgrade receipt",
-        "Adea-controlled tap repository and push token"
+        "tap push token (HOMEBREW_TAP_TOKEN or HOMEBREW_TAP_DEPLOY_KEY_B64) in the release context"
       ]
     },
     {
@@ -70,7 +70,7 @@
       "asset": "Adea-{tag}-linux-x64.deb",
       "generator": "stage-apt-repository",
       "repository": "https://adea.dev/releases/apt/adea/",
-      "keyFingerprint": null,
+      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
         "sudo install -d -m 0755 /etc/apt/keyrings",
         "curl -fsSL https://adea.dev/releases/apt/adea/adea.gpg | sudo tee /etc/apt/keyrings/adea.gpg >/dev/null",
@@ -83,10 +83,8 @@
       "uninstall": "sudo apt remove adea-desktop",
       "updates": "manager",
       "waitingOn": [
-        "Linux x64 .deb in the release (adea#290)",
-        "APT repository signing key (GPG) in the release context",
-        "apt/ key family served from the release feed Worker",
-        "Ubuntu and Debian install, upgrade and removal receipt from a real release (scripts/release/package-channel-proof.ts apt --feed)"
+        "ADEA_PACKAGING_GPG_KEY_B64 confirmed in the linux-package-feeds job",
+        "Ubuntu and Debian install, upgrade and removal receipt from two Stable releases (scripts/release/package-channel-proof.ts apt --feed)"
       ]
     },
     {
@@ -98,7 +96,7 @@
       "asset": "Adea-{tag}-linux-x64.tar.zst",
       "generator": "pacman-repo",
       "repository": "https://adea.dev/releases/arch/adea/",
-      "keyFingerprint": null,
+      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
         "curl -fsSL https://adea.dev/releases/arch/adea/x86_64/adea.gpg -o /tmp/adea.gpg",
         "gpg --show-keys --with-fingerprint --with-colons /tmp/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:'",
@@ -110,7 +108,7 @@
       "uninstall": "sudo pacman -R adea-bin",
       "updates": "manager",
       "waitingOn": [
-        "packaging key fingerprint pinned as archPackage.repository.keyFingerprint in release-config.json",
+        "a publisher in the GitHub-hosted release route (publish_pacman_repo runs only in the GitLab lane)",
         "Omarchy install and upgrade receipt from the signed repository"
       ]
     },
@@ -136,11 +134,11 @@
       "name": "DNF",
       "platform": "linux-x64",
       "track": "stable",
-      "state": "deferred",
+      "state": "staged",
       "asset": "Adea-{tag}-linux-x64.tar.zst",
-      "generator": "none",
+      "generator": "linux-package-feeds",
       "repository": "https://adea.dev/releases/rpm/adea/",
-      "keyFingerprint": null,
+      "keyFingerprint": "E15A193599C3C24DCCD4215DFBC3062429902659",
       "setup": [
         "curl -fsSL https://adea.dev/releases/rpm/adea/adea.gpg -o /tmp/adea.gpg && gpg --show-keys --with-colons /tmp/adea.gpg | grep -q '^fpr:::::::::{fingerprint}:' && sudo rpm --import /tmp/adea.gpg",
         "sudo curl -fsSLo /etc/yum.repos.d/adea.repo https://adea.dev/releases/rpm/adea/adea.repo"
@@ -150,9 +148,8 @@
       "uninstall": "sudo dnf remove adea",
       "updates": "manager",
       "waitingOn": [
-        "release-lane rpmbuild and createrepo_c from the planned adea.spec (the build is proved in a Fedora container by scripts/release/package-channel-proof.ts rpm)",
-        "RPM repository signing key",
-        "Fedora install, upgrade and removal receipt from a real release (scripts/release/package-channel-proof.ts rpm --feed)"
+        "ADEA_PACKAGING_GPG_KEY_B64 confirmed in the linux-package-feeds job",
+        "Fedora install, upgrade and removal receipt from two Stable releases (scripts/release/package-channel-proof.ts rpm --feed)"
       ]
     },
     {

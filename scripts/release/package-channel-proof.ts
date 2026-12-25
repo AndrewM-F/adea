@@ -141,7 +141,7 @@ function fixturePayloadEffect(
     const compressed = yield* hostSync(() => Bun.zstdCompressSync(tarBytes))
     yield* hostNative(() => writeFile(tarball, compressed))
     yield* hostNative(() => rm(`${tarball}.tar`))
-    // The fixture .deb installs the same payload under /opt with /usr/bin/adea, like the release one.
+    // The fixture .deb starts the same payload from /usr/bin/adea-desktop, as the release one does.
     const deb = join(work, `deb-${tag}`)
     yield* hostNative(() => mkdir(join(deb, 'DEBIAN'), { recursive: true }))
     yield* hostNative(() => mkdir(join(deb, 'opt'), { recursive: true }))
@@ -149,11 +149,11 @@ function fixturePayloadEffect(
     yield* hostNative(() => cp(join(tree, 'Adea'), join(deb, 'opt/Adea'), { recursive: true }))
     yield* hostNative(() =>
       writeFile(
-        join(deb, 'usr/bin/adea'),
+        join(deb, 'usr/bin/adea-desktop'),
         '#!/bin/sh\nexport ADEA_LINUX_PACKAGE_FORMAT=deb\nexec /opt/Adea/bin/launcher "$@"\n'
       )
     )
-    yield* hostNative(() => chmod(join(deb, 'usr/bin/adea'), 0o755))
+    yield* hostNative(() => chmod(join(deb, 'usr/bin/adea-desktop'), 0o755))
     yield* hostNative(() =>
       writeFile(
         join(deb, 'DEBIAN/control'),
@@ -282,13 +282,20 @@ function planOnceEffect(
     const policy = yield* hostSync(() => JSON.parse(policyText))
     const track = manifest.channel === 'stable' ? 'stable' : 'daily'
     policy.channels.apt = { ...policy.channels.apt, suite: track }
-    // The proof key stands in for the pinned packaging key; no real fingerprint is involved.
-    if (policy.channels.pacman && !policy.channels.pacman.keyFingerprint)
-      policy.channels.pacman.keyFingerprint = '0'.repeat(40)
+    // Only the two repository channels are proved, so a release without another platform's files
+    // still plans.
+    delete policy.downloads
     const policyPath = join(work, `policy-${release.tag}.json`)
     yield* hostNative(() => writeFile(policyPath, JSON.stringify(policy)))
     const out = join(work, `plan-${release.tag}`)
-    yield* mustEffect(releaseCli, ['package-channels', policyPath, release.manifest, out])
+    yield* mustEffect(releaseCli, [
+      'package-channels',
+      policyPath,
+      release.manifest,
+      out,
+      'apt',
+      'rpm',
+    ])
     return { out, track }
   })
 }
@@ -351,10 +358,10 @@ function inContainerEffect(
 
 // A fixture launcher prints its version and package format. A real release is a desktop app that
 // cannot start in a container, so there the proof checks the installed launcher instead.
-const assertRun = (step: string, expected: string, fixture: boolean) =>
+const assertRun = (step: string, command: string, expected: string, fixture: boolean) =>
   fixture
-    ? `out=$(adea) && echo "$out" && case "$out" in *'${expected}'*) ;; *) echo "${step}: unexpected output" >&2; exit 1;; esac`
-    : `test -x "$(command -v adea)"`
+    ? `out=$(${command}) && echo "$out" && case "$out" in *'${expected}'*) ;; *) echo "${step}: unexpected output" >&2; exit 1;; esac`
+    : `test -x "$(command -v ${command})"`
 
 function proveAptEffect(
   work: string,
@@ -434,14 +441,14 @@ ln -s /repo-from /repo
 step update; apt-get update -o APT::Update::Error-Mode=any
 step install; apt-get install -y adea-desktop
 test "$(dpkg-query -W -f='\${Version}' adea-desktop)" = '${from}'
-step launch-from; ${assertRun('launch-from', from!, fixture)}
+step launch-from; ${assertRun('launch-from', 'adea-desktop', from!, fixture)}
 rm /repo && ln -s /repo-to /repo
 step upgrade; apt-get update -o APT::Update::Error-Mode=any && apt-get upgrade -y
 test "$(dpkg-query -W -f='\${Version}' adea-desktop)" = '${to}'
-step launch-to; ${assertRun('launch-to', to!, fixture)}
+step launch-to; ${assertRun('launch-to', 'adea-desktop', to!, fixture)}
 step remove; apt-get remove -y adea-desktop
 ! dpkg-query -W -f='\${Status}' adea-desktop 2>/dev/null | grep -q 'install ok installed'
-! command -v adea
+! command -v adea-desktop
 step done
 `,
         ca
@@ -595,11 +602,11 @@ rm /repo && dnf clean all >/dev/null
 ln -s /srv/from /repo
 step install; dnf -y install adea
 test "$(rpm -q --qf '%{VERSION}' adea)" = '${from}'
-step launch-from; ${assertRun('launch-from', `${from} rpm`, fixture)}
+step launch-from; ${assertRun('launch-from', 'adea', `${from} rpm`, fixture)}
 rm /repo && ln -s /srv/to /repo
 step upgrade; dnf -y --refresh upgrade adea
 test "$(rpm -q --qf '%{VERSION}' adea)" = '${to}'
-step launch-to; ${assertRun('launch-to', `${to} rpm`, fixture)}
+step launch-to; ${assertRun('launch-to', 'adea', `${to} rpm`, fixture)}
 step remove; dnf -y remove adea
 ! rpm -q adea
 ! command -v adea
