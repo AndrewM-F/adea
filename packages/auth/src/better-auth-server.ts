@@ -8,7 +8,7 @@ import { createAuthAdapter, type AuthAdapter } from './adapter'
 import { createBetterAuthDriver } from './better-auth-driver'
 import { createBetterAuthOptions, type BetterAuthOptionSources } from './better-auth-options'
 import type { BetterAuthConfig } from './config'
-import { AuthSessionUnavailableError, isSessionRefusal } from './errors'
+import { AuthSessionUnavailableError, isAuthSessionUnavailable, isSessionRefusal } from './errors'
 import { assertTrustedOrigin } from './security'
 import { authDatabasePoolOptions } from './database-pool'
 import type { ProviderSessionInput } from './session'
@@ -311,11 +311,17 @@ export async function hasSessionEnded(
   auth: BetterAuthInstance,
   headers: Headers
 ): Promise<boolean> {
-  const { data, error } = await createServerApi(auth, headersOnly(headers)).getSession({
-    disableCookieCache: true,
-    disableRefresh: true,
-  })
-  return !error && !data
+  try {
+    const { data, error } = await createServerApi(auth, headersOnly(headers)).getSession({
+      disableCookieCache: true,
+      disableRefresh: true,
+    })
+    return !error && !data
+  } catch (error) {
+    // A store that did not answer has not said that the session is over.
+    if (isAuthSessionUnavailable(error)) return false
+    throw error
+  }
 }
 
 export type BetterAuthServerOptions = BetterAuthOptionSources

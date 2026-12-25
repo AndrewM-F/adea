@@ -500,6 +500,8 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
     const { principal: person } = await user()
     const phone = await device(person)
     const laptop = await device(person)
+    // A summary goes out only for an update that may still be seen.
+    await record(person, 'held update')
     await connection.db.update(pushDevices).set({ held: 2 }).where(eq(pushDevices.id, laptop.id))
     await connection.db.transaction(async (transaction) => {
       await registerPushDevice(
