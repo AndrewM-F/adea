@@ -21,6 +21,7 @@ import {
   loadGroupSharingGrants,
 } from '../group-participation-store'
 import { filterVisibleMessageRows } from '../message-visibility'
+import { compareByStableKey, hashPayload, stableKey } from '../stable-hash'
 import { reopenTasksForChannelMessage } from '../tasks'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
@@ -34,14 +35,11 @@ import {
 import { requireChannelAccess, requireVisibleTask } from './channels'
 import {
   assertGroupAuthorizationBound,
-  compareByStableKey,
-  hashPayload,
   requireGroupAgentSender,
   requireGroupMutationStanding,
   requireGroupSender,
   requireGroupUserAdmission,
   requireMembership,
-  stableKey,
   validateParticipant,
   validateSender,
 } from './shared'

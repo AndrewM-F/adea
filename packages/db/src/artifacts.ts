@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import type {
   ArtifactLocation,
   ArtifactReferenceEvidence,
@@ -17,7 +15,9 @@ import {
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { agents, artifacts, tasks, workspaceMemberships } from './schema'
 import type { JsonObject } from './schema'
+import { hashPayload } from './stable-hash'
 import { appendWorkspaceEvent } from './transactions'
+import { isWorkspaceMember } from './workspace-membership'
 
 type Database = AgentHqDatabase | AgentHqTransaction
 const ARTIFACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -42,24 +42,6 @@ export type ArtifactCreateInput = Readonly<{
   sourcePrincipal: PrincipalRef
   taskId?: string
 }>
-
-function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stableValue)
-  if (value && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, entry]) => entry !== undefined)
-        .toSorted(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, stableValue(entry)])
-    )
-  return value
-}
-
-function hashPayload(value: unknown): string {
-  return createHash('sha256')
-    .update(JSON.stringify(stableValue(value)))
-    .digest('hex')
-}
 
 const SECRET_KEY =
   /(?:authorization|cookie|credential|password|private.?key|secret|token|api.?key|access.?key)/i
@@ -173,17 +155,8 @@ async function requireMembership(
   workspaceId: string,
   principal: UserPrincipalRef
 ) {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) throw new Error('Artifact unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal)))
+    throw new Error('Artifact unavailable')
 }
 
 async function requireSourcePrincipal(

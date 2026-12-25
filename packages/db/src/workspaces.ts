@@ -702,6 +702,50 @@ async function assertVerifiedWorkspaceCleanupCompletion(): Promise<void> {
   )
 }
 
+/**
+ * Lock the owner and the workspace, and check that this owner may delete this version of it.
+ * Returns null when an earlier deletion already finished.
+ */
+async function lockWorkspaceForDeletion(
+  transaction: AgentHqTransaction,
+  workspaceId: string,
+  principal: UserPrincipalRef,
+  input: Readonly<{ confirmationName: string; expectedVersion: number }>
+) {
+  await transaction
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, principal.userId))
+    .for('update')
+  const [protectedRoot] = await transaction
+    .select({ isPersonal: workspaces.isPersonal, idempotencyKey: workspaces.idempotencyKey })
+    .from(workspaces)
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.ownerUserId, principal.userId)))
+    .limit(1)
+  if (protectedRoot && isPersonalWorkspace(protectedRoot))
+    throw new WorkspacePersonalProtectedError()
+  const [receipt] = await transaction
+    .select()
+    .from(workspaceDeletions)
+    .where(eq(workspaceDeletions.workspaceId, workspaceId))
+    .limit(1)
+  if (receipt) {
+    if (receipt.ownerUserId !== principal.userId) throw new Error('Workspace unavailable')
+    if (protectedRoot) await assertVerifiedWorkspaceCleanupCompletion()
+    return null
+  }
+  const [workspace] = await transaction
+    .select()
+    .from(workspaces)
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.ownerUserId, principal.userId)))
+    .for('update')
+    .limit(1)
+  if (!workspace) throw new Error('Workspace unavailable')
+  if (workspace.version !== input.expectedVersion || workspace.name !== input.confirmationName)
+    throw new WorkspaceVersionConflictError()
+  return workspace
+}
+
 /** Validate preparation; refuse new intent until cleanup completion can be verified. */
 export async function beginWorkspaceDeletion(
   database: AgentHqDatabase,
@@ -710,37 +754,8 @@ export async function beginWorkspaceDeletion(
   input: Readonly<{ confirmationName: string; expectedVersion: number }>
 ): Promise<void> {
   await database.transaction(async (transaction) => {
-    await transaction
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.id, principal.userId))
-      .for('update')
-    const [protectedRoot] = await transaction
-      .select({ isPersonal: workspaces.isPersonal, idempotencyKey: workspaces.idempotencyKey })
-      .from(workspaces)
-      .where(and(eq(workspaces.id, workspaceId), eq(workspaces.ownerUserId, principal.userId)))
-      .limit(1)
-    if (protectedRoot && isPersonalWorkspace(protectedRoot))
-      throw new WorkspacePersonalProtectedError()
-    const [receipt] = await transaction
-      .select()
-      .from(workspaceDeletions)
-      .where(eq(workspaceDeletions.workspaceId, workspaceId))
-      .limit(1)
-    if (receipt) {
-      if (receipt.ownerUserId !== principal.userId) throw new Error('Workspace unavailable')
-      if (protectedRoot) await assertVerifiedWorkspaceCleanupCompletion()
-      return
-    }
-    const [workspace] = await transaction
-      .select()
-      .from(workspaces)
-      .where(and(eq(workspaces.id, workspaceId), eq(workspaces.ownerUserId, principal.userId)))
-      .for('update')
-      .limit(1)
-    if (!workspace) throw new Error('Workspace unavailable')
-    if (workspace.version !== input.expectedVersion || workspace.name !== input.confirmationName)
-      throw new WorkspaceVersionConflictError()
+    const workspace = await lockWorkspaceForDeletion(transaction, workspaceId, principal, input)
+    if (!workspace) return
     await assertSupportedWorkspaceDeletion(transaction, workspace, true)
     await assertVerifiedWorkspaceCleanupCompletion()
     if (!workspace.deletionRequestedAt) {
@@ -807,37 +822,8 @@ export async function deleteWorkspace(
   }>
 ): Promise<void> {
   await database.transaction(async (transaction) => {
-    await transaction
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.id, principal.userId))
-      .for('update')
-    const [protectedRoot] = await transaction
-      .select({ isPersonal: workspaces.isPersonal, idempotencyKey: workspaces.idempotencyKey })
-      .from(workspaces)
-      .where(and(eq(workspaces.id, workspaceId), eq(workspaces.ownerUserId, principal.userId)))
-      .limit(1)
-    if (protectedRoot && isPersonalWorkspace(protectedRoot))
-      throw new WorkspacePersonalProtectedError()
-    const [receipt] = await transaction
-      .select()
-      .from(workspaceDeletions)
-      .where(eq(workspaceDeletions.workspaceId, workspaceId))
-      .limit(1)
-    if (receipt) {
-      if (receipt.ownerUserId !== principal.userId) throw new Error('Workspace unavailable')
-      if (protectedRoot) await assertVerifiedWorkspaceCleanupCompletion()
-      return
-    }
-    const [workspace] = await transaction
-      .select()
-      .from(workspaces)
-      .where(and(eq(workspaces.id, workspaceId), eq(workspaces.ownerUserId, principal.userId)))
-      .for('update')
-      .limit(1)
-    if (!workspace) throw new Error('Workspace unavailable')
-    if (workspace.version !== input.expectedVersion || workspace.name !== input.confirmationName)
-      throw new WorkspaceVersionConflictError()
+    const workspace = await lockWorkspaceForDeletion(transaction, workspaceId, principal, input)
+    if (!workspace) return
     // `device` selects an explanatory refusal only; it is never completion proof.
     await assertSupportedWorkspaceDeletion(transaction, workspace, Boolean(input.device))
     await assertVerifiedWorkspaceCleanupCompletion()

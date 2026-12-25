@@ -4,6 +4,7 @@ import { and, eq, isNull, or } from 'drizzle-orm'
 import { isContentRefVisible } from './project-access'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { contentRefs, workspaceMemberships } from './schema'
+import { isWorkspaceMember } from './workspace-membership'
 
 type Database = AgentHqDatabase | AgentHqTransaction
 type ContentRefRow = typeof contentRefs.$inferSelect
@@ -37,17 +38,8 @@ async function requireMembership(
   workspaceId: string,
   principal: UserPrincipalRef
 ) {
-  const [membership] = await database
-    .select({ id: workspaceMemberships.id })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        eq(workspaceMemberships.userId, principal.userId)
-      )
-    )
-    .limit(1)
-  if (!membership) throw new Error('Content unavailable')
+  if (!(await isWorkspaceMember(database, workspaceId, principal)))
+    throw new Error('Content unavailable')
 }
 
 function validateCreate(input: ContentRefCreateInput) {
