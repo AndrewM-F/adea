@@ -80,8 +80,11 @@ export function roamTerminalConnect(
     let terminalSize: Size | undefined
     let box: Size | undefined = context.size
 
-    const frames: { sequence: bigint; link: number; total: number }[] = []
-    let ackDue: { link: number; total: number } | undefined
+    // Each attachment counts its links from 1, so a link alone does not tell whose bytes these are.
+    type Drawn = Readonly<{ attachment: string; link: number; total: number }>
+    const frames: { sequence: bigint; drawn: Drawn }[] = []
+    let ackDue: Drawn | undefined
+    const isCurrent = (drawn: Drawn) => drawn.attachment === attachment && drawn.link === link
     let acking = false
     let typed: Uint8Array[] = []
     let typing = false
@@ -94,10 +97,16 @@ export function roamTerminalConnect(
       clearInterval(heartbeat)
       stopWatch?.()
     }
+    const dropTyped = () => {
+      if (typed.length === 0) return
+      typed = []
+      events.onInputLost()
+    }
     /** Lets the pane open a new stream, after its own growing wait. */
     const reopen = () => {
       if (closed) return
       stop()
+      dropTyped()
       handlers.onClose()
     }
     const finish = () => {
@@ -193,13 +202,13 @@ export function roamTerminalConnect(
           const due = ackDue
           ackDue = undefined
           try {
-            await roam.call('terminals.ack', { attachment, ...due })
+            await roam.call('terminals.ack', due)
           } catch {
             // Totals only grow, so a newer one makes this good. Without one, output would stall.
             ackDue ??= due
             await new Promise((resolve) => setTimeout(resolve, ACK_RETRY_MS))
           }
-          if (ackDue && ackDue.link !== link) ackDue = undefined
+          if (ackDue && !isCurrent(ackDue)) ackDue = undefined
         }
       } finally {
         acking = false
@@ -207,7 +216,7 @@ export function roamTerminalConnect(
     }
 
     const draw = (bytes: Uint8Array) => {
-      frames.push({ sequence, link, total: received })
+      frames.push({ sequence, drawn: { attachment, link, total: received } })
       handlers.onFrame({ type: 'data', sequence: String(sequence++), bytes })
     }
 
@@ -253,6 +262,8 @@ export function roamTerminalConnect(
           case 'size':
             terminalSize = { cols: event.cols, rows: event.rows }
             showGrid()
+            // It can be the answer to an older resize, with this view's box changed again since.
+            if (drive !== null) void resize()
             return
           case 'driving':
             drive = event.drive
@@ -297,15 +308,17 @@ export function roamTerminalConnect(
           if (drive !== null) void resize()
         } else if (frame.type === 'ack') {
           const through = BigInt(frame.throughSequence)
-          let last: (typeof frames)[number] | undefined
-          while (frames[0] && frames[0].sequence <= through) last = frames.shift()
-          if (!last || last.link !== link || last.total === 0) return
-          ackDue = { link: last.link, total: last.total }
+          let last: Drawn | undefined
+          while (frames[0] && frames[0].sequence <= through) last = frames.shift()!.drawn
+          if (!last || !isCurrent(last) || last.total === 0) return
+          ackDue = last
           void flushAck()
         }
       },
       close() {
-        if (!closed) stop()
+        if (closed) return
+        stop()
+        dropTyped()
       },
     }
     return socket

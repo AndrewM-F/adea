@@ -112,6 +112,12 @@ import { chatTranscriptActionDisabledReason } from './transcript-availability'
 import { observeVisibleReply, type ReplyPaintTarget } from './model/renderer-first-reply'
 import { useChatReadAloud } from '@adea-ai/app-ui/lib/read-aloud'
 
+export type ChatUserDetails = Readonly<{
+  /** Shown above the prompt; left out for the reader's own. */
+  author?: string
+  content?: () => JSX.Element
+}>
+
 export type ChatTranscriptProps = Readonly<{
   events: readonly RuntimeEvent[]
   /** Canonical session and generation scope; never inferred from display content. */
@@ -181,6 +187,11 @@ export type ChatTranscriptProps = Readonly<{
   clampProse?: boolean
   /** Leave the person's prompts out: the host shows them as messages of their own. */
   hideUser?: boolean
+  /**
+   * For a conversation of several people: who wrote a prompt, by its event id, and what the host
+   * draws under its text, such as pictures. Absent, every prompt is the reader's own.
+   */
+  userDetails?: (eventId: string) => ChatUserDetails | undefined
   /**
    * Draw the turns in place, without the scrolling thread: the host already scrolls (a turn's
    * work shown under its message). History, older turns and the reading position do not apply.
@@ -724,18 +735,31 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
     setAnswers: props.setAnswers,
   }
 
+  const details = createMemo(() => {
+    const id = props.turn().user?.id
+    return id === undefined ? undefined : props.chat.userDetails?.(id)
+  })
+
   return (
     <>
       <Show when={!props.chat.hideUser && props.turn().user}>
         {(user) => (
           <Message
             role="user"
-            label="You"
+            label={details()?.author ?? 'You'}
             anchorId={`${props.turn().key}:user`}
             data-entry-id={user().id}
             data-event-id={user().id}
           >
+            <Show when={details()?.author}>
+              {(author) => (
+                <span class="px-1 text-xs text-muted-foreground" data-chat-message-author>
+                  {author()}
+                </span>
+              )}
+            </Show>
             <Bubble>{user().body ?? user().text ?? user().label}</Bubble>
+            {details()?.content?.()}
             <Show when={showTimes() && messageTimeLabel(user().event?.occurredAt)}>
               {(time) => (
                 <time

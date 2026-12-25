@@ -1,7 +1,10 @@
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
+import { PathPicker } from '@adea-ai/dev-view/path-picker'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamFilesOps } from '@adea-ai/types/roam/files'
 import type { RoamMachine, RoamMachineOps } from '@adea-ai/types/roam/machines'
+import type { RoamSessionOps } from '@adea-ai/types/roam/sessions'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   Dialog,
@@ -19,9 +22,8 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { FormField } from '@adea-ai/ui/components/ui/field'
-import { Input } from '@adea-ai/ui/components/ui/input'
 import { Monitor } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
 
 import { createRoamValue } from './live-value'
 import {
@@ -30,6 +32,7 @@ import {
   machineBlockedCopy,
   machineErrorCopy,
 } from './machines-model'
+import { browseRoamFolders } from './session-controls'
 
 /**
  * Where this chat works, in the composer bar: the machine's name, and a menu of the workspace's
@@ -37,7 +40,7 @@ import {
  * leaves the chat where it was.
  */
 export function RoamLocationPill(props: {
-  roam: RoamConnection<RoamMachineOps>
+  roam: RoamConnection<RoamMachineOps & RoamFilesOps & RoamSessionOps>
   session: string
   conversation?: string
   disabled?: boolean
@@ -58,6 +61,10 @@ export function RoamLocationPill(props: {
   )
   const [picked, setPicked] = createSignal<RoamMachine>()
   const [folder, setFolder] = createSignal('')
+  const browse = createMemo(() => {
+    const machine = picked()
+    return machine && browseRoamFolders(props.roam, machine.machine, props.session)
+  })
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
 
@@ -94,11 +101,16 @@ export function RoamLocationPill(props: {
     }
   }
 
+  const worksIn = () => {
+    const now = location.value()
+    return now?.kind === 'machine' ? `${locationText(now)}: ${now.folder}` : 'Machine'
+  }
+
   return (
     <>
       <ComposerMenuPill
         label="Machine this chat works on"
-        title="Machine"
+        title={worksIn()}
         text={locationText(location.value())}
         icon={<Monitor aria-hidden="true" />}
         disabled={props.disabled === true || !machines.value()}
@@ -156,12 +168,12 @@ export function RoamLocationPill(props: {
                 }}
               >
                 <FormField label="Folder" error={problem() ?? ''}>
-                  <Input
+                  <PathPicker
+                    aria-label="Folder"
+                    placeholder="Type / or ~/ to look through the folders"
                     value={folder()}
-                    placeholder="~/projects/app"
-                    autocomplete="off"
-                    spellcheck={false}
-                    onInput={(event) => setFolder(event.currentTarget.value)}
+                    onValueChange={setFolder}
+                    browse={browse()}
                   />
                 </FormField>
               </form>

@@ -954,7 +954,8 @@ export function shortcutBindings(): ShortcutBindings {
 
 /**
  * Replaces every change with `bindings`, chosen on another of the person's devices. An id this
- * version does not have, or keys it cannot use, are left out. Listeners hear only a real change.
+ * version does not have, or keys it cannot use, are left out. So is the later of two shortcuts
+ * that were given the same keys on two devices. Listeners hear only a real change.
  */
 export function replaceShortcutBindings(bindings: ShortcutBindings): void {
   load()
@@ -972,6 +973,14 @@ export function replaceShortcutBindings(bindings: ShortcutBindings): void {
     } catch {
       // Unreadable keys mean the default.
     }
+  }
+  const kept: ShortcutDefinition[] = []
+  for (const definition of shortcutRegistry) {
+    const chord = next.get(definition.id)
+    if (!chord) continue
+    if (kept.some((other) => sameChord(next.get(other.id)!, chord) && overlap(other, definition)))
+      next.delete(definition.id)
+    else kept.push(definition)
   }
   const same =
     next.size === state.overrides.size &&

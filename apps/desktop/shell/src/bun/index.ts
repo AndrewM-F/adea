@@ -36,7 +36,7 @@ import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electro
 import * as electrobunBun from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -245,6 +245,7 @@ import {
   developerLaunchHandoff,
   requestDeveloperStart,
 } from '../developer-handoff'
+import { createDeviceLegacyArchive } from '../local-agent/archive-host'
 import { createDeviceLocalAgent } from '../local-agent'
 import { createExternalAgentSecrets } from '../local-agent/external-agent-secrets'
 import {
@@ -269,8 +270,14 @@ import {
   roamQualificationAllowsInvoke,
   selectDesktopAgentOwner,
 } from '../pi-device/desktop-agent-owner'
+import { createRoamRoutes } from '../local-agent/roam-routes'
+import { placeRoamBridge, shippedRoamBridge } from '../pi-device/roam-bridge-file'
 import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
 import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
+import { createRoamChats } from '../pi-device/roam-chats'
+import { createRoamMemory } from '../pi-device/roam-memory'
+import { createRoamOwner, roamRight } from '../pi-device/roam-owner'
+import { createRoamRuntime } from '../pi-device/roam-runtime-install'
 import { createRoamShellLifecycle } from '../pi-device/roam-shell-lifecycle'
 import {
   loadPackagedRoamRelease,
@@ -1307,9 +1314,66 @@ const piHostControl = {
   setSpendCapUsd: async (workspaceId: string, capUsd: OctySpendCapUsd) => {
     if (!piDevice) return 'disabled' as const
     piHostSpendCaps.setCapUsd(workspaceId, capUsd)
+    roamOwner?.limitChanged()
     return piDevice.reconcile()
   },
 }
+/** The person's own saved choice, never a default. */
+function roamTurnedOn(): boolean {
+  const saved = savedDesktopPreferences.load() as { roamRuntime?: unknown } | null
+  return saved?.roamRuntime === true
+}
+/** Settings › Machines › Pi Roam: the workspace's own chats run in this computer's Roam. The Pi
+ * host above goes on with what Roam does not do: automations, standing rules, phones, messaging. */
+function createDesktopRoamOwner() {
+  mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
+  const dataDir = realpathSync(DATA_DIR)
+  return createRoamOwner({
+    dataDir,
+    profile: ACTIVE_DESKTOP_PROFILE,
+    runtime: createRoamRuntime({ dataDir }),
+    bridge: (release) =>
+      placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
+    host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
+    ...roamRight(identity, roamTurnedOn),
+    capUsd: (workspaceId) => Number(piHostSpendCaps.capUsd(workspaceId)),
+    log: shellLog,
+  })
+}
+const roamOwner = agentOwner === 'legacy' ? createDesktopRoamOwner() : undefined
+const roamMemory = createRoamMemory({
+  cortana: (workspaceId) => cortanaAddOn.access(workspaceId),
+  // This is the memory of the computer's own workspace. An account's workspace never reads it or
+  // adds to it: there, long-term memory needs Cortana.
+  device: (workspaceId) =>
+    identity.identityKind() === 'guest' && identity.currentScope().workspaceId === workspaceId
+      ? localAgent?.roamMemory
+      : undefined,
+  log: (code) => shellLog(`desktop shell: Pi Roam memory (${code})`),
+})
+/** Every caller of Roam goes through here, so no chat starts without its memory. */
+const roamChats = roamOwner
+  ? createRoamChats({
+      file: join(DATA_DIR, 'roam-chats.json'),
+      session: roamOwner.session,
+      current: () => identity.currentScope().workspaceId,
+      memory: roamMemory,
+      log: (code) => shellLog(`desktop shell: Pi Roam chats (${code})`),
+    })
+  : undefined
+const workspacePaused = (workspaceId: string) =>
+  Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
+// Old conversations stay readable from a closed copy, whichever runtime new ones use. Nothing is
+// copied until somebody opens them.
+const legacyArchive = createDeviceLegacyArchive({
+  dataDir: DATA_DIR,
+  credentialStore,
+  assertReadable: (workspaceId) => {
+    if (workspacePaused(workspaceId)) throw new Error('workspace_cleanup_pending')
+  },
+  projects: createProjectConversationAuthorization(identity, workspacePaused),
+  log: shellLog,
+})
 /** How long the boot waits on the Cortana add-on before starting the Pi host without its lane. */
 const PI_HOST_BOOT_FALLBACK_MS = 15_000
 // Machines paired directly (`adea serve --listen`): one store, shared by Settings › Machines and
@@ -1332,6 +1396,7 @@ function createLegacyLocalAgent() {
   return createDeviceLocalAgent({
     dataDir: DATA_DIR,
     credentialStore,
+    legacyArchive,
     trustedTaskWorkspaceId: () =>
       identity.identityKind() === 'cloud' ? undefined : identity.currentScope().workspaceId,
     ...(messagingSecrets ? { messagingSecrets } : {}),
@@ -1349,6 +1414,16 @@ function createLegacyLocalAgent() {
     },
     host: () => piDevice?.localHost(),
     hostControl: piHostControl,
+    ...(roamOwner && roamChats
+      ? {
+          roam: createRoamRoutes({
+            session: roamChats.session,
+            host: roamOwner.control,
+            keys: machineProviderKeys,
+          }),
+          roamHistory: () => roamChats.history,
+        }
+      : {}),
     machineKeys: machineProviderKeys,
     direct: directMachines,
     boundProjects: () => {
@@ -1364,12 +1439,11 @@ function createLegacyLocalAgent() {
         events: host?.harness?.events.events() ?? [],
       }
     },
-    authorizeProjectConversations: createProjectConversationAuthorization(identity, (workspaceId) =>
-      Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
+    authorizeProjectConversations: createProjectConversationAuthorization(
+      identity,
+      workspacePaused
     ),
-    authorizeProjects: createLocalProjectAuthorization(identity, (workspaceId) =>
-      Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
-    ),
+    authorizeProjects: createLocalProjectAuthorization(identity, workspacePaused),
     // Agents that live with a provider (#387) reach Adea's relay as the signed-in person.
     externalAgentCloud: () => {
       const session = loadDesktopSession()
@@ -1983,6 +2057,8 @@ function composeHost(scope = identity.currentScope()): {
         dataDir: DATA_DIR,
         credentialStore,
         directMachines,
+        // Phones, browsers and other machines use the chats the window uses, so theirs get memory too.
+        ...(roamChats ? { roam: () => roamChats.session(scope.workspaceId) } : {}),
         serveDataDir: cliDataDir(),
         scope,
         identity,
@@ -2390,6 +2466,7 @@ function createLegacyPiDevice() {
     deviceSync: () => deviceSyncSettings.target(),
     // Its harness sessions (Claude Code, Codex) join the synced session history too.
     harnessSessions: () => host?.harness,
+    ...(roamChats ? { roamHistory: () => roamChats.history } : {}),
     // Dev work the person's other machines ask of this one through the relay (adea#315).
     peerDevHost: () => host?.accountPeerDev,
     // Researcher children read the workspace's project folders, read-only (workspace-folders.ts).
@@ -2427,6 +2504,7 @@ onUserSessionWritten = (write) => {
   // Signing out stops that account's chat connections now, not at the next check.
   localAgent?.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
+  if (write.change === 'cleared') void roamOwner?.apply()
 }
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
@@ -2584,7 +2662,7 @@ const exitShell = installShellExit({
           }
           const confirmed = await roamLifecycle.drain()
           shellLog(`desktop shell: Roam owned drain ${confirmed ? 'confirmed' : 'unconfirmed'}`)
-        } else await piDevice?.stop()
+        } else await Promise.all([piDevice?.stop(), roamOwner?.close(), roamMemory.stop()])
       },
       async () => shellVoice.dispose()
     )
@@ -2662,8 +2740,10 @@ identity.onBindingChanged((reason) => {
   queueBootSteps()
   localAgent?.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
+  void roamOwner?.apply()
 })
 queueBootSteps()
+void roamOwner?.apply()
 void host
 
 /**

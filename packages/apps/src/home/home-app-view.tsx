@@ -33,5 +33,5 @@ export function HomeAppView() {
       ),
     }))
   )
-  return <HomeView widgets={widgets()} userName={home()?.userName} />
+  return <HomeView widgets={widgets()} userName={home()?.userName} setup={home()?.setup} />
 }

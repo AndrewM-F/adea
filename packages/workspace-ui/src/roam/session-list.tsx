@@ -1,6 +1,7 @@
 /* The Roam sessions of a workspace, as a section of Agent view's sidebar. */
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   SidebarNavItem,
   SidebarNavLabel,
@@ -9,10 +10,12 @@ import {
 } from '@adea-ai/ui/components/layout/sidebar-nav'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Dynamic } from '@solidjs/web'
-import { createMemo, For, Loading, Show, untrack } from 'solid-js'
+import { Archive, Plus } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, Loading, Show, untrack } from 'solid-js'
 
 import { ROAM_LIST_SECTIONS, type RoamListSection } from './areas'
 import type { RoamHost, RoamOpened } from './session-host'
+import { RoamArchivedDialog, RoamSessionMenu } from './session-row-menu'
 
 const STATUS: Readonly<
   Record<Exclude<RoamSessionRow['status'], 'idle'>, Readonly<{ tone: StatusTone; label: string }>>
@@ -27,14 +30,39 @@ export const byActivity = (sessions: readonly RoamSessionRow[]): RoamSessionRow[
   sessions.toSorted((a, b) => Math.max(b.touchedAt, b.madeAt) - Math.max(a.touchedAt, a.madeAt))
 
 export function RoamSessionList(props: {
-  host: Pick<RoamHost, 'sessions' | 'opened'>
+  host: Pick<RoamHost, 'roam' | 'sessions' | 'opened'>
   client: AgentHqApiClient
   workspaceId: string
   onOpen: (opened: RoamOpened) => void
   sections?: readonly RoamListSection[]
 }) {
-  const { sessions, opened } = untrack(() => props.host)
-  const rows = createMemo(() => byActivity(sessions.value()?.sessions ?? []))
+  const { roam, sessions, opened } = untrack(() => props.host)
+  const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set())
+  const [archive, setArchive] = createSignal(false)
+  const rows = createMemo(() =>
+    byActivity((sessions.value()?.sessions ?? []).filter(({ id }) => !hidden().has(id)))
+  )
+  const hide = (id: string, gone: boolean) => {
+    // The open session leaves with its row.
+    if (gone && session() === id) props.onOpen({ kind: 'new' })
+    setHidden((now) => {
+      const next = new Set(now)
+      if (gone) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+  // Once Roam left it out, it is not hidden here any more: a restored one shows again.
+  createEffect(
+    () => sessions.value()?.sessions,
+    (all) => {
+      if (!all) return
+      setHidden((now) => {
+        const kept = [...now].filter((id) => all.some((row) => row.id === id))
+        return kept.length === now.size ? now : new Set(kept)
+      })
+    }
+  )
   const session = () => {
     const now = opened()
     return now?.kind === 'session' ? now.session : undefined
@@ -45,7 +73,37 @@ export function RoamSessionList(props: {
   }
   return (
     <>
-      <SidebarNavSection label="Pi Roam" headingAs="h2" role="region" aria-label="Pi Roam">
+      <SidebarNavSection
+        label="Pi Roam"
+        headingAs="h2"
+        role="region"
+        aria-label="Pi Roam"
+        actionVisibility="always"
+        action={
+          <>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Archived Pi Roam conversations"
+              tooltip="Archived"
+              onClick={() => setArchive(true)}
+            >
+              <Archive aria-hidden="true" />
+            </ActionButton>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="New Pi Roam conversation"
+              tooltip="New conversation"
+              onClick={() => props.onOpen({ kind: 'new' })}
+            >
+              <Plus aria-hidden="true" />
+            </ActionButton>
+          </>
+        }
+      >
         <Show when={sessions.ended()}>
           <SidebarNavItem as="button" type="button" onClick={() => sessions.retry()}>
             <SidebarNavLabel>Not connected. Try again</SidebarNavLabel>
@@ -53,7 +111,19 @@ export function RoamSessionList(props: {
         </Show>
         <For each={rows()} keyed={(row) => row.id}>
           {(row) => (
-            <SidebarNavRow>
+            <SidebarNavRow
+              actions={
+                <Show when={roam()}>
+                  {(connection) => (
+                    <RoamSessionMenu
+                      roam={connection()}
+                      session={row()}
+                      onHidden={(gone) => hide(row().id, gone)}
+                    />
+                  )}
+                </Show>
+              }
+            >
               <SidebarNavItem
                 as="button"
                 type="button"
@@ -72,6 +142,11 @@ export function RoamSessionList(props: {
           )}
         </For>
       </SidebarNavSection>
+      <Show when={archive() && roam()}>
+        {(connection) => (
+          <RoamArchivedDialog roam={connection()} onClose={() => setArchive(false)} />
+        )}
+      </Show>
       <For each={props.sections ?? ROAM_LIST_SECTIONS}>
         {(section) => (
           <SidebarNavSection

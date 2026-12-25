@@ -27,6 +27,7 @@ import {
 import { coreTarget, readCorePin, stageHerdrCore } from './herdr-core.ts'
 import { hostedIntelVoiceRoot } from '../../apps/desktop/scripts/hosted-intel-voice-root.ts'
 import { readSandboxToolsPin, stageSandboxTools, stageSrtWin } from './sandbox-tools.ts'
+import { stageRoamBridge } from './roam-bridge.ts'
 import { stageVoicePackageHelper as stageVoicePackage, type VoiceRun } from './voice-package.ts'
 import {
   HostOperationFailure,
@@ -119,6 +120,10 @@ function stageShellBuildInputsEffect(
       )
     )
     yield* stagePiHostBundleEffect({})
+    // A development build can take the bridge from a plugins checkout; a release only from the pin.
+    const source =
+      env.ADEA_DESKTOP_RELEASE_BUILD === 'true' ? undefined : env.ADEA_ROAM_BRIDGE_SOURCE
+    yield* hostNative(() => stageRoamBridge({ source: source || undefined }))
     yield* stageVoiceHelpersEffect(env, stageAppVoiceHelpers)
   })
 }

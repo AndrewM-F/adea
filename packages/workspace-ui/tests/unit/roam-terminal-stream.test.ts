@@ -203,3 +203,62 @@ test('a lost connection opens again; an ended or refused terminal does not', () 
   expect(changed.frames.at(-1)).toMatchObject({ type: 'error', error: { retryable: false } })
   expect(changed.closes()).toBe(0)
 })
+
+test('what a lost connection drew is never acknowledged on the next one', async () => {
+  let refuse = true
+  const view = attach(({ op }) => {
+    if (op === 'terminals.ack' && refuse) throw new RoamError('unavailable')
+  })
+  view.emit(attached(), snapshot(1, 'a long screen'))
+  view.socket.send({ type: 'ack', throughSequence: '7', availableCreditBytes: 13 })
+  await settle()
+  // The connection starts the watch again by itself, and the new attachment counts from 1 too.
+  view.emit({ type: 'output', link: 1, data: base64('more') })
+  view.emit({ ...attached(), attachment: 'a2' } as RoamTerminalEvent, snapshot(1, 'hi'))
+  refuse = false
+  view.socket.send({ type: 'ack', throughSequence: '8', availableCreditBytes: 4 })
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  view.socket.send({ type: 'ack', throughSequence: '9', availableCreditBytes: 2 })
+  await settle()
+  expect(view.calls.map(({ input }) => input)).toEqual([
+    { attachment: 'a1', link: 1, total: 13 },
+    { attachment: 'a2', link: 1, total: 2 },
+  ])
+})
+
+test('keys still waiting when the connection drops or the view closes are said to be lost', async () => {
+  for (const leave of ['reconnecting', 'close'] as const) {
+    let release: (() => void) | undefined
+    const view = attach(({ op }) =>
+      op === 'terminals.input' ? new Promise<void>((resolve) => (release = resolve)) : undefined
+    )
+    view.emit(attached(), snapshot(1, ''), { type: 'driving', drive: 1 })
+    await settle()
+    view.type('a')
+    view.type('b')
+    await settle()
+    if (leave === 'close') view.socket.close(1000, 'closed')
+    else view.emit({ type: 'reconnecting' })
+    release?.()
+    await settle()
+    expect(view.typed()).toEqual(['a'])
+    expect(view.seen.filter((each) => each === 'input lost')).toEqual(['input lost'])
+  }
+})
+
+test('a size changed and changed back leaves the terminal at the size of the view', async () => {
+  const view = attach()
+  view.emit(attached(), snapshot(1, ''), { type: 'driving', drive: 1 })
+  view.emit({ type: 'size', cols: 100, rows: 30 })
+  await settle()
+  const resize = (cols: number) =>
+    view.socket.send({ type: 'resize', sequence: '0', generation: 1, cols, rows: 30 })
+  resize(60)
+  await settle()
+  // Roam's word of the new size comes after the view is back at its first one.
+  resize(100)
+  await settle()
+  view.emit({ type: 'size', cols: 60, rows: 30 })
+  await settle()
+  expect(view.calls.at(-1)).toMatchObject({ op: 'terminals.resize', input: { cols: 100 } })
+})

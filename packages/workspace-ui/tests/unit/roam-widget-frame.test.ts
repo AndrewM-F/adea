@@ -62,6 +62,7 @@ function running(answers: Record<string, (input: never) => unknown> = {}) {
   const phases: string[] = []
   const requests: (WidgetSendRequest | undefined)[] = []
   let revoked = 0
+  const clock = { at: 0 }
   const session = createWidgetSession({
     roam: fake.roam,
     workspace: 'w',
@@ -73,13 +74,14 @@ function running(answers: Record<string, (input: never) => unknown> = {}) {
     onPhase: (phase) => phases.push(phase),
     onSendRequest: (request) => requests.push(request),
     onRevoked: () => (revoked += 1),
+    now: () => clock.at,
   })
   const start = async () => {
     session.received({ kind: 'adea.widget-holder-ready' })
     await promisesSettled()
     session.received({ channel, kind: 'ready' })
   }
-  return { fake, posted, phases, requests, session, start, revoked: () => revoked }
+  return { clock, fake, posted, phases, requests, session, start, revoked: () => revoked }
 }
 
 test('a widget gets the shared state once it is ready, and its changes go to Roam', async () => {
@@ -97,7 +99,7 @@ test('a widget gets the shared state once it is ready, and its changes go to Roa
 })
 
 test('a widget sends to the agent only what the person allows, one at a time', async () => {
-  const { fake, posted, requests, session, start } = running()
+  const { clock, fake, posted, requests, session, start } = running()
   await start()
   session.received({ channel, kind: 'send', id: '1', json: '"a"' })
   session.received({ channel, kind: 'send', id: '2', json: '"b"' })
@@ -106,10 +108,36 @@ test('a widget sends to the agent only what the person allows, one at a time', a
   expect(fake.made('widgets.send')).toEqual([])
   await session.answerSend('1', false)
   expect(fake.made('widgets.send')).toEqual([])
+  clock.at += 5_000
   session.received({ channel, kind: 'send', id: '3', json: '"c"' })
   await session.answerSend('3', true)
   expect(fake.made('widgets.send')).toMatchObject([{ json: '"c"', version: 2 }])
   expect(posted.at(-1)).toMatchObject({ kind: 'sent', id: '3', ok: true })
+})
+
+test('a widget cannot ask again right after the person refused, and waits longer each time', async () => {
+  const { clock, posted, requests, session, start } = running()
+  await start()
+  let id = 0
+  const asks = () => {
+    id += 1
+    session.received({ channel, kind: 'send', id: String(id), json: '1' })
+    return requests.at(-1)?.id === String(id)
+  }
+  for (const wait of [5_000, 10_000, 20_000]) {
+    expect(asks()).toBe(true)
+    await session.answerSend(String(id), false)
+    clock.at += wait - 1
+    expect(asks()).toBe(false)
+    expect(posted.at(-1)).toMatchObject({ kind: 'sent', id: String(id), ok: false })
+    clock.at += 1
+  }
+  expect(asks()).toBe(true)
+  await session.answerSend(String(id), true)
+  expect(asks()).toBe(true)
+  await session.answerSend(String(id), false)
+  clock.at += 5_000
+  expect(asks()).toBe(true)
 })
 
 test('only an answer to something Roam asked is passed on, once per ask', async () => {
@@ -122,7 +150,20 @@ test('only an answer to something Roam asked is passed on, once per ask', async 
   fake.push('widgets.watchFrame', asks)
   expect(posted.filter(({ kind }) => kind === 'run')).toHaveLength(1)
   session.received({ channel, kind: 'answer', id: 'q', ok: true, json: '2' })
+  session.received({ channel, kind: 'answer', id: 'q', ok: true, json: '3' })
   expect(fake.made('widgets.answer')).toHaveLength(1)
+})
+
+test('a widget that tells its presence in a loop has one call on its way, then the latest', async () => {
+  const { fake, session, start } = running()
+  await start()
+  session.seen({ width: 1, height: 1, visible: true })
+  await promisesSettled()
+  for (let at = 0; at < 50; at += 1)
+    session.received({ channel, kind: 'presence-set', json: String(at) })
+  expect(fake.made('widgets.present')).toHaveLength(1)
+  await promisesSettled()
+  expect(fake.made('widgets.present')).toMatchObject([{ json: '0' }, { json: '49' }])
 })
 
 test('repeated errors are reported once and at most twenty times', async () => {
@@ -131,6 +172,34 @@ test('repeated errors are reported once and at most twenty times', async () => {
   for (let at = 0; at < 50; at += 1)
     session.received({ channel, kind: 'error', source: 'console', text: `e${at % 30}` })
   expect(fake.made('widgets.report')).toHaveLength(20)
+})
+
+test('a frame Roam forgot is told again once the connection is back', async () => {
+  const { fake, session, start } = running()
+  await start()
+  const seen = { width: 10, height: 10, visible: true }
+  session.seen(seen)
+  await promisesSettled()
+  session.received({ channel, kind: 'presence-set', json: '{"at":1}' })
+  for (const back of [[false, true], [true]]) {
+    const before = fake.made('widgets.seen').length
+    for (const live of back) fake.push('widgets.watchFrame', { kind: 'access', live })
+    await promisesSettled()
+    expect(fake.made('widgets.seen')).toHaveLength(before + 1)
+    expect(fake.made('widgets.seen').at(-1)).toMatchObject({ seen })
+    expect(fake.calls.at(-1)).toMatchObject({ op: 'widgets.present', input: { json: '{"at":1}' } })
+  }
+})
+
+test('a page cannot hold up the app with what it begins or says', () => {
+  const began = performance.now()
+  widgetLoad(`${'<!---->'.repeat(28)}<p>`, 'A')
+  expect(performance.now() - began).toBeLessThan(200)
+  const error = { toString: 1, valueOf: 1 }
+  expect(widgetMessage({ channel, kind: 'answer', id: '1', ok: false, error })).toEqual({
+    kind: 'answer',
+    answer: { id: '1', ok: false, error: '' },
+  })
 })
 
 test('a page of an unknown version does not run, and lost access ends the widget', async () => {

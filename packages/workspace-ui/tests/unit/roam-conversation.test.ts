@@ -137,6 +137,21 @@ const decoded = (events: readonly RuntimeEvent[]) => {
   return events
 }
 
+const resultOf = (stop: 'aborted' | 'error') =>
+  decoded(
+    createRoamTranscript(target)({
+      entries: [said(1, 'go'), { ...answered(2, 'half'), stop } as RoamEntry],
+      live: quiet,
+    })
+  )
+    .filter(({ kind }) => kind === 'turn.result')
+    .map(({ payload }) => payload)
+
+test('a stopped answer is not shown as an error, a failed one is', () => {
+  expect(resultOf('aborted')).toMatchObject([{ summary: 'Stopped.', isError: false }])
+  expect(resultOf('error')).toMatchObject([{ summary: 'The model failed.', isError: true }])
+})
+
 test('an answer keeps its names from the first word to its entry', () => {
   const draw = createRoamTranscript(target)
   const parts = [
@@ -274,4 +289,58 @@ test('a long answer is cut between lines and keeps its code blocks', () => {
     .filter((line) => !line.startsWith('```'))
   expect(lines).toEqual(['Before', ...code, 'After'])
   expect(textPieces('short')).toEqual(['short'])
+})
+
+const shownAs = (text: string) =>
+  (
+    createRoamTranscript(target)({ entries: [said(1, text)], live: quiet })[0]!.payload as {
+      text: string
+    }
+  ).text
+
+test('what a view sent for the person reads as words', () => {
+  expect(
+    shownAs(
+      '<canvas-send board="b1" name="Plan &amp; map">\n<region x="0" y="0" w="329.5" h="616"/>\n<note>Why &lt;here&gt;?</note>\n</canvas-send>'
+    )
+  ).toBe('From the board “Plan & map”\n\nWhy <here>?')
+  expect(
+    shownAs(
+      '<canvas-send board="b1" name="Plan">\n<region x="0" y="0" w="1" h="1"/>\n</canvas-send>'
+    )
+  ).toBe('From the board “Plan”')
+  expect(
+    shownAs(
+      '<widget-send widget="w1" name="Counter" version="2">{"a":1,"text":"&lt;b&gt;"}</widget-send>'
+    )
+  ).toBe('From the widget “Counter”\n\n{"a":1,"text":"<b>"}')
+  expect(
+    shownAs(
+      '<review-comments root="/w">\n<comment id="1" path="a.txt" side="new" lines="5">\n<quote>\nfive\n</quote>\n<text>Use digits &lt;b&gt;</text>\n</comment>\n<comment id="2" path="b.txt" side="old" lines="3-4">\n<text>Why?</text>\n</comment>\n</review-comments>'
+    )
+  ).toBe(
+    'Comments on changes\n\na.txt, line 5\n“five”\nUse digits <b>\n\nb.txt, old lines 3-4\nWhy?'
+  )
+  // Words that only look like one stay as they were written.
+  expect(shownAs('What does <canvas-send> do?')).toBe('What does <canvas-send> do?')
+  expect(shownAs('<review-comments root="/w">\n?\n</review-comments>')).toBe(
+    '<review-comments root="/w">\n?\n</review-comments>'
+  )
+})
+
+test('the note that a request was answered draws no message', () => {
+  const note: RoamEntry = {
+    id: 2,
+    at,
+    type: 'input',
+    author: { kind: 'system' },
+    text: '',
+    images: [],
+    mentions: [],
+  }
+  const events = createRoamTranscript(target)({
+    entries: [said(1, 'go'), note, answered(3, 'done')],
+    live: quiet,
+  })
+  expect(events.map(({ kind }) => kind)).toEqual(['turn.user_input', 'turn.assistant_message'])
 })

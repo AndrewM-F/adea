@@ -13,6 +13,7 @@ import type {
   BoardRect,
   BoardStroke,
   BoardViewer,
+  RoamCaller,
   RoamCanvasOps,
 } from '@adea-ai/types/roam/canvas'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
@@ -114,10 +115,18 @@ const ZOOM_MAX = 8
 type Drag =
   | { kind: 'pencil'; id: string; points: BoardPoint[]; told: number }
   | { kind: 'rect' | 'ellipse' | 'line'; id: string; from: BoardPoint; to: BoardPoint }
-  | { kind: 'move'; items: readonly BoardItem[]; from: BoardPoint; to: BoardPoint }
+  | {
+      kind: 'move'
+      items: readonly BoardItem[]
+      from: BoardPoint
+      to: BoardPoint
+      told: boolean
+    }
   | { kind: 'pan'; x: number; y: number; view: BoardRect }
   | { kind: 'eraser'; items: Set<string> }
   | { kind: 'edit'; item: BoardItem }
+
+type Moved = Readonly<{ place: BoardPlacement; who?: RoamCaller }>
 
 const newId = () => crypto.randomUUID()
 /** Presence is told on a best effort: the next one replaces a lost one. */
@@ -147,7 +156,8 @@ export function BoardView(props: BoardViewProps) {
   const [here, setHere] = createSignal<readonly BoardViewer[]>([])
   const [cursors, setCursors] = createSignal<ReadonlyMap<string, BoardPoint>>(new Map())
   const [sketches, setSketches] = createSignal<readonly LiveSketch[]>([])
-  const [moved, setMoved] = createSignal<ReadonlyMap<string, BoardPlacement>>(new Map())
+  /** Dragged by someone else, or dropped here and not answered yet (without `who`). */
+  const [moved, setMoved] = createSignal<ReadonlyMap<string, Moved>>(new Map())
   /** Drawn here and not answered yet. */
   const [drafts, setDrafts] = createSignal<readonly BoardNewItem[]>([])
 
@@ -183,11 +193,11 @@ export function BoardView(props: BoardViewProps) {
   const selection = createMemo(() => items().find((item) => item.id === selected()))
   /** An item where it is seen: dragged here, dragged by someone else, or as stored. */
   const shown = (item: BoardItem): BoardItem => {
-    const elsewhere = moved().get(item.id)
-    if (elsewhere) return { ...item, ...elsewhere }
-    if (item.id !== selected()) return item
+    const place = moved().get(item.id)?.place
+    const base = place ? { ...item, ...place } : item
+    if (item.id !== selected()) return base
     const { x, y } = offset()
-    return x === 0 && y === 0 ? item : { ...item, x: item.x + x, y: item.y + y }
+    return x === 0 && y === 0 ? base : { ...base, x: base.x + x, y: base.y + y }
   }
 
   const received = (event: BoardEvent) => {
@@ -196,16 +206,20 @@ export function BoardView(props: BoardViewProps) {
       if (!event.more) setRead(true)
       const touched = new Set([...event.gone, ...event.put.map(({ id }) => id)])
       setDrafts((before) => before.filter(({ id }) => !touched.has(id)))
-      setSketches((before) => before.filter((one) => !touched.has(one.item)))
-      setMoved((before) => new Map([...before].filter(([id]) => !touched.has(id))))
+      // A board told from the start: how what was under way went on is not known.
+      setSketches((before) => (event.reset ? [] : before.filter((one) => !touched.has(one.item))))
+      setMoved((before) =>
+        event.reset ? new Map() : new Map([...before].filter(([id]) => !touched.has(id)))
+      )
     } else if (event.kind === 'here') {
       setHere(event.here)
       // Someone who left mid-stroke never says that it ended.
-      setSketches((before) =>
-        before.filter((one) => event.here.some((viewer) => sameCaller(viewer.by, one.who)))
-      )
+      const isHere = (who: RoamCaller) => event.here.some(({ by }) => sameCaller(by, who))
+      setSketches((before) => before.filter((one) => isHere(one.who)))
+      setMoved((before) => new Map([...before].filter(([, { who }]) => !who || isHere(who))))
     } else if (event.kind === 'access') {
-      if (event.live && !access().live) queueMicrotask(look)
+      // Also when it was live before: a watch that starts over is a new viewer in Roam.
+      if (event.live) queueMicrotask(look)
       setAccess(event)
     } else {
       const { motion } = event
@@ -217,7 +231,12 @@ export function BoardView(props: BoardViewProps) {
       } else if (motion.kind === 'transform')
         setMoved(
           (before) =>
-            new Map([...before, ...motion.placements.map((one) => [one.item, one] as const)])
+            new Map([
+              ...before,
+              ...motion.placements.map(
+                (place) => [place.item, { place, who: motion.who }] as const
+              ),
+            ])
         )
       else setSketches((before) => liveSketches(before, motion, motion.who))
     }
@@ -278,16 +297,19 @@ export function BoardView(props: BoardViewProps) {
     return { x: x + (event.clientX - box.left) / zoom, y: y + (event.clientY - box.top) / zoom }
   }
 
+  /** Whether it is on the board. */
   const add = async (made: readonly BoardNewItem[]) => {
-    if (made.length === 0) return
+    if (made.length === 0) return true
     setDrafts((before) => [...before, ...made])
     try {
       const taken = await props.roam.call('canvas.add', { ...at(), items: made })
       history.did({ kind: 'add', items: taken })
       noteHistory()
+      return true
     } catch (error) {
       setDrafts((before) => before.filter(({ id }) => !made.some((one) => one.id === id)))
       roamNotice('That was not added.', error)
+      return false
     }
   }
   const erase = async (ids: readonly string[]) => {
@@ -301,6 +323,7 @@ export function BoardView(props: BoardViewProps) {
       roamNotice('That was not erased.', error)
     }
   }
+  /** The items changed; nothing when the change failed. */
   const change = async (changes: readonly BoardItemChange[]) => {
     const before = changeBefore(items(), changes)
     try {
@@ -313,8 +336,10 @@ export function BoardView(props: BoardViewProps) {
           after: changes.filter(applied),
         })
       noteHistory()
+      return taken
     } catch (error) {
       roamNotice('That was not changed.', error)
+      return undefined
     }
   }
   const replay = async (direction: 'undo' | 'redo') => {
@@ -327,6 +352,9 @@ export function BoardView(props: BoardViewProps) {
           await props.roam.call('canvas.change', { ...at(), changes: next.changes })
       } else await props.roam.call(`canvas.${next.kind}`, { ...at(), items: next.items })
     } catch (error) {
+      // It is still to be undone, or redone.
+      history[direction === 'undo' ? 'redo' : 'undo'](items())
+      noteHistory()
       roamNotice(direction === 'undo' ? 'That was not undone.' : 'That was not redone.', error)
     }
   }
@@ -340,16 +368,17 @@ export function BoardView(props: BoardViewProps) {
       roamNotice('The board was not cleared.', error)
     }
   }
+  /** What was last sent without an answer: sent again it is the same request, and starts one run. */
+  let unanswered: Readonly<{ id: string; what: string }> | undefined
   const send = async () => {
     const text = note().trim()
+    const message = { ...at(), region: viewport(), ...(text ? { note: text } : {}) }
+    const what = JSON.stringify([message, items()])
+    if (unanswered?.what !== what) unanswered = { id: newId(), what }
     setSending(true)
     try {
-      await props.roam.call('canvas.send', {
-        ...at(),
-        region: viewport(),
-        ...(text ? { note: text } : {}),
-        requestId: newId(),
-      })
+      await props.roam.call('canvas.send', { ...message, requestId: unanswered.id })
+      unanswered = undefined
       setNote('')
     } catch (error) {
       roamNotice('The board was not sent to the agent.', error)
@@ -376,7 +405,7 @@ export function BoardView(props: BoardViewProps) {
       drag = { kind: 'eraser', items: new Set() }
       wipe(from)
     } else if (tool() === 'select') {
-      const hit = itemAt(items(), from, 6 / view().zoom)
+      const hit = itemAt(items().map(shown), from, 6 / view().zoom)
       // A second press on the same words edits them; touch has no double click of its own.
       const again = hit && lastPress?.id === hit.id && event.timeStamp - lastPress.at < 400
       lastPress = hit && { id: hit.id, at: event.timeStamp }
@@ -385,7 +414,7 @@ export function BoardView(props: BoardViewProps) {
       if (hit && again && hit.body.kind === 'text') drag = { kind: 'edit', item: hit }
       else
         drag = hit
-          ? { kind: 'move', items: [hit], from, to: from }
+          ? { kind: 'move', items: [hit], from, to: from, told: false }
           : { kind: 'pan', x: event.clientX, y: event.clientY, view: viewport() }
     } else {
       const kind = tool() as 'rect' | 'ellipse' | 'line'
@@ -434,13 +463,23 @@ export function BoardView(props: BoardViewProps) {
       drag.to = point
       const [dx, dy] = [point.x - drag.from.x, point.y - drag.from.y]
       setOffset({ x: dx, y: dy })
-      if (tell) sketch({ kind: 'transform', placements: placements(drag.items, dx, dy) })
+      if (!tell) return
+      drag.told = true
+      sketch({ kind: 'transform', placements: placements(drag.items, dx, dy) })
     } else if (drag.kind !== 'edit') {
       drag.to = point
       const item = shapeItem(drag.kind, drag.from, point, style(), drag.id)
       setPreview(item)
       if (tell && item) sketch({ kind: 'shape', item })
     }
+  }
+  /** What was dragged is where it was, here and for the others. */
+  const putBack = (done: Extract<Drag, { kind: 'move' }>) => {
+    setOffset({ x: 0, y: 0 })
+    tellBack(done)
+  }
+  const tellBack = ({ items: held, told }: Extract<Drag, { kind: 'move' }>) => {
+    if (told) sketch({ kind: 'transform', placements: placements(held, 0, 0) })
   }
   const up = (event: PointerEvent) => {
     const done = drag
@@ -459,7 +498,7 @@ export function BoardView(props: BoardViewProps) {
       done.kind === 'line'
     if (event.type === 'pointercancel') {
       if (drew) sketch({ kind: 'cancel', item: done.id })
-      setOffset({ x: 0, y: 0 })
+      if (done.kind === 'move') putBack(done)
       return
     }
     if (done.kind === 'pencil') {
@@ -473,13 +512,28 @@ export function BoardView(props: BoardViewProps) {
     else if (done.kind === 'edit') rewrite(done.item)
     else if (done.kind === 'move') {
       const [dx, dy] = [done.to.x - done.from.x, done.to.y - done.from.y]
-      if (Math.hypot(dx, dy) * view().zoom < 3) return void setOffset({ x: 0, y: 0 })
-      void change(done.items.map(({ id, x, y }) => ({ item: id, x: x + dx, y: y + dy }))).finally(
-        () => setOffset({ x: 0, y: 0 })
+      if (Math.hypot(dx, dy) * view().zoom < 3) return putBack(done)
+      const dropped = placements(done.items, dx, dy)
+      setOffset({ x: 0, y: 0 })
+      setMoved(
+        (before) =>
+          new Map([...before, ...dropped.map((one) => [one.item, { place: one }] as const)])
       )
+      void change(dropped.map(({ item, x, y }) => ({ item, x, y }))).then((taken) => {
+        // One that was taken shows here until the board says so itself.
+        const lost = dropped.filter(({ item }) => !taken?.includes(item))
+        if (lost.length === 0) return
+        setMoved((before) => {
+          const next = new Map(before)
+          for (const { item } of lost) if (!next.get(item)?.who) next.delete(item)
+          return next
+        })
+        if (!taken) tellBack(done)
+      })
     } else if (done.kind !== 'pan') {
       const item = shapeItem(done.kind, done.from, done.to, style(), done.id)
       if (item) void add([item]).then(() => sketch({ kind: 'end', item: done.id }))
+      else sketch({ kind: 'cancel', item: done.id })
     }
   }
 
@@ -526,8 +580,10 @@ export function BoardView(props: BoardViewProps) {
     if (!wrote) return
     setWriting(undefined)
     const text = wrote.text.trimEnd().slice(0, TEXT_MAX)
+    const keep = () => setWriting((before) => before ?? wrote)
     if (wrote.item === undefined) {
-      if (text.trim() !== '') void add([textItem(wrote.at, text, style(), newId())])
+      if (text.trim() !== '')
+        void add([textItem(wrote.at, text, style(), newId())]).then((added) => added || keep())
       setTool('select')
       return
     }
@@ -535,7 +591,7 @@ export function BoardView(props: BoardViewProps) {
     if (!item || item.body.kind !== 'text' || item.body.text === text) return
     if (text.trim() === '') return void erase([item.id])
     const h = textLines(text, item.body.size, item.w).length * item.body.size * TEXT_LINE
-    void change([{ item: item.id, text, h }])
+    void change([{ item: item.id, text, h }]).then((taken) => taken || keep())
   }
 
   /** The board has the keyboard after a press on it, until the person presses or tabs elsewhere. */
@@ -544,7 +600,9 @@ export function BoardView(props: BoardViewProps) {
     engaged = event.target instanceof Node && !!surface?.contains(event.target)
   }
   const key = (event: KeyboardEvent) => {
-    if (!engaged || event.defaultPrevented || event.target !== document.body) return
+    if (!engaged || event.defaultPrevented) return
+    // A press on the board gives the focus to nothing, or to the region around it that can take it.
+    if (!surface || !(event.target instanceof Node) || !event.target.contains(surface)) return
     const command = event.metaKey || event.ctrlKey
     if (command && event.key.toLowerCase() === 'z' && canDraw()) {
       event.preventDefault()
@@ -587,7 +645,9 @@ export function BoardView(props: BoardViewProps) {
             if (!text) return
             const { x, y, w, h } = viewport()
             setWords('')
-            void add([textItem({ x: x + w / 3, y: y + h / 3 }, text, style(), newId())])
+            void add([textItem({ x: x + w / 3, y: y + h / 3 }, text, style(), newId())]).then(
+              (added) => added || setWords((before) => before || text)
+            )
           }}
         >
           <Input

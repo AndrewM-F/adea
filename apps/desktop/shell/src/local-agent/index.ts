@@ -103,6 +103,8 @@ export function createDeviceLocalAgent(
     legacyArchive?: LocalAgentOptions['legacyArchive']
     /** Backend-only disposable Roam pilot; normal startup does not install one. */
     roamPilot?: LocalAgentOptions['roamPilot']
+    /** This computer's Pi Roam, for the window's own chats. */
+    roam?: LocalAgentOptions['roam']
     authorizeMessaging?: (workspaceId: string) => boolean
     signedInMessaging?: LocalAgentOptions['signedInMessaging']
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
@@ -141,6 +143,7 @@ export function createDeviceLocalAgent(
     messagingSecrets: options.messagingSecrets,
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
     roamPilot: options.roamPilot,
+    ...(options.roam ? { roam: options.roam } : {}),
     legacyArchive: options.legacyArchive,
     authorizeMessaging: options.authorizeMessaging,
     ...(options.signedInMessaging ? { signedInMessaging: options.signedInMessaging } : {}),

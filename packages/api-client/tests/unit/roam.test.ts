@@ -12,21 +12,21 @@ interface Ops {
 type Body = Record<string, unknown>
 
 /** A machine whose `next` answers are fed by the test. */
-function machine(answers: Partial<Record<RoamRequestKind, (body: Body) => unknown>> = {}) {
+function machine(
+  answers: Partial<Record<RoamRequestKind, (body: Body) => unknown>> = {},
+  retryMs: (attempt: number) => number = () => 1
+) {
   const sent: { kind: RoamRequestKind; body: Body }[] = []
   const waiting: ((answer: unknown) => void)[] = []
   const queued: unknown[] = []
-  const roam: RoamConnection<Ops> = createRoamConnection<Ops>(
-    async (kind, body) => {
-      sent.push({ kind, body })
-      const answer = answers[kind]
-      if (answer) return answer(body)
-      if (kind !== 'next') return { ok: true }
-      if (queued.length > 0) return queued.shift()
-      return new Promise((resolve) => waiting.push(resolve))
-    },
-    () => 1
-  )
+  const roam: RoamConnection<Ops> = createRoamConnection<Ops>(async (kind, body) => {
+    sent.push({ kind, body })
+    const answer = answers[kind]
+    if (answer) return answer(body)
+    if (kind !== 'next') return { ok: true }
+    if (queued.length > 0) return queued.shift()
+    return new Promise((resolve) => waiting.push(resolve))
+  }, retryMs)
   const next = (answer: unknown) => {
     const resolve = waiting.shift()
     if (resolve) resolve(answer)
@@ -134,6 +134,49 @@ test('a watch goes on by itself when its stream or the bridge was lost', async (
   expect(ends).toEqual([])
 })
 
+test('a watch that keeps ending right after it opened waits longer each time', async () => {
+  const waited: number[] = []
+  const frames: Body[] = []
+  let seq = 0
+  const roam = createRoamConnection<Ops>(
+    async (kind, body) => {
+      if (kind === 'watch') {
+        if (waited.length === 3) frames.push({ seq: ++seq, id: body.id, event: 'e' })
+        if (waited.length < 5)
+          frames.push({ seq: ++seq, id: body.id, end: true, error: { code: 'unavailable' } })
+      }
+      if (kind !== 'next') return { ok: true }
+      await Bun.sleep(2)
+      return { frames: frames.splice(0) }
+    },
+    (attempt) => (waited.push(attempt), 1)
+  )
+  const stop = roam.watch('a.watch', { n: 1 }, { onEvent: () => {} })
+  await until(() => waited.length === 5)
+  stop()
+  // The event of the fourth opening starts the count again.
+  expect(waited).toEqual([0, 1, 2, 0, 1])
+})
+
+test('a watch opened after a time without any does not reuse the old stream', async () => {
+  const { roam, next, of } = machine()
+  const seen: string[] = []
+  const stop = roam.watch('a.watch', { n: 1 }, { onEvent: (event) => seen.push(event) })
+  await until(() => of('next').length === 1)
+  next({ frames: [{ seq: 5, id: of('watch')[0]?.body.id, event: 'first' }] })
+  await until(() => of('next').length === 2)
+  stop()
+  next({ frames: [] })
+  await Bun.sleep(5)
+  // The machine has dropped the stream by now, so it counts its events from one again.
+  roam.watch('a.watch', { n: 1 }, { onEvent: (event) => seen.push(event) })
+  await until(() => of('next').length === 3)
+  expect(of('next')[2]?.body.after).toBe(0)
+  next({ frames: [{ seq: 1, id: of('watch')[1]?.body.id, event: 'again' }] })
+  await until(() => of('next').length === 4)
+  expect(seen).toEqual(['first', 'again'])
+})
+
 test('a refused or finished watch ends once', async () => {
   const refused = machine({ watch: () => ({ error: { code: 'forbidden' } }) })
   const ends: (string | undefined)[] = []
@@ -170,6 +213,12 @@ test('the client asks this machine only, and is off without one', async () => {
     content: async () => undefined,
     call: async () => undefined,
   })
+  // Signed in, the workspace's conversations are Adea's and only its Roam is asked here.
+  client.useSignedInRoam(port({ handled: true, status: 200, body: { ok: { on: false } } }))
+  expect(await client.roamHost('wrk 1', 'apply')).toEqual({ on: false } as never)
+  expect(client.hasLocalAgent('wrk 1')).toBe(false)
+  expect(paths.splice(0)).toEqual(['/v1/workspaces/wrk%201/roam/host'])
+  client.useSignedInRoam(null)
   client.useLocalAgent('wrk 1', port({ handled: false }))
   expect(await codeOf(roam.call('roam.place', { workspace: '' }))).toBe('off')
   client.useLocalAgent('wrk 1', port({ handled: true, status: 200, body: { ok: 1 } }))

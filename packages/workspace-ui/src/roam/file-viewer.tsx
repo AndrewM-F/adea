@@ -48,6 +48,8 @@ export function RoamFileViewer(props: {
   onBack?: () => void
   /** Puts a mention of the file into the message being written. */
   onMention?: (part: RoamMentionPart) => void
+  /** The machine is asked about the file again each time this changes. */
+  runs?: number
 }) {
   const name = () => props.path.slice(props.path.lastIndexOf('/') + 1)
   const [shown, setShown] = createSignal<Shown>({ kind: 'reading' })
@@ -88,6 +90,15 @@ export function RoamFileViewer(props: {
           setShown(refusal(ended))
         },
       })
+    }
+  )
+
+  // The watch above hears the answer too, and keeps what is shown when nothing changed.
+  createEffect(
+    () => ({ at: target(), via: props.roam, runs: props.runs }),
+    ({ at, via, runs }, before) => {
+      if (before === undefined || runs === before.runs) return
+      return via.watch('files.shown', { ...at, refresh: true }, { onEvent() {} })
     }
   )
 

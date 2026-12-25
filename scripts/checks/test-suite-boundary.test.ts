@@ -984,6 +984,7 @@ describe('test suite boundaries', () => {
       'utf8'
     )
     expect(electrobunConfig).toContain("'build/pi-host': 'pi-host'")
+    expect(electrobunConfig).toContain("'build/roam-bridge': 'roam-bridge'")
     expect(electrobunConfig).toContain("'build/herdr-core': 'herdr-core'")
     expect(electrobunConfig).toContain("import desktopPackage from '../package.json'")
     expect(electrobunConfig).toContain(

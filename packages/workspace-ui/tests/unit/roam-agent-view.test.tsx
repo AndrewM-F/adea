@@ -1,11 +1,12 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RoamAgentOps } from '../../src/roam/areas'
 import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
 import { Files } from '@lucide/solid'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
 
-import type { RoamAgentOps, RoamListSection } from '../../src/roam/areas'
+import type { RoamListSection } from '../../src/roam/areas'
 import type { RoamHost, RoamOpened } from '../../src/roam/session-host'
 
 GlobalRegistrator.register()
@@ -34,6 +35,14 @@ const show = (view: () => unknown) => {
   mounted.push(render(view as never, root))
   return root
 }
+const part = (id: string, title: string, fills?: boolean) =>
+  roamSideView<RoamAgentOps>({
+    id,
+    title,
+    icon: Files,
+    ...(fills ? { fills } : {}),
+    component: () => <p>{`Shown ${id}`}</p>,
+  })
 const button = (root: HTMLElement, name: string) =>
   [...root.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === name
@@ -105,6 +114,53 @@ describe('the Roam session view', () => {
     expect(root.textContent).toContain('Hello agent')
   })
 
+  test('a link opens its view, and one that fills can take the conversation’s place', async () => {
+    const { roam } = open()
+    const [side, setSide] = createSignal<string | undefined>('views')
+    const root = show(() => (
+      <RoamAgentView
+        roam={roam}
+        session="s1"
+        conversation="1"
+        title="T"
+        side={side()}
+        sideViews={[part('files', 'Files'), part('views', 'Views', true)]}
+      />
+    ))
+    await until(() => root.textContent?.includes('Shown views') === true)
+    button(root, 'Expand views')!.click()
+    flush()
+    expect(button(root, 'Show the conversation')?.getAttribute('aria-pressed')).toBe('true')
+    // The conversation keeps its place in the page: only what lies over it changed.
+    expect(root.textContent).toContain('Shown views')
+    setSide('files')
+    await until(() => root.textContent?.includes('Shown files') === true)
+    expect(button(root, 'Expand files')).toBeUndefined()
+  })
+
+  test('offers the views in one menu too, for a pane without room for their buttons', async () => {
+    const { roam } = open()
+    const view = roamSideView<RoamAgentOps>({
+      id: 'files',
+      title: 'Files',
+      icon: Files,
+      component: (props) => <p>Files of {props.session}</p>,
+    })
+    const root = show(() => (
+      <RoamAgentView roam={roam} session="s1" conversation="1" title="T" sideViews={[view]} />
+    ))
+    await until(() => button(root, 'Views of this session') !== undefined)
+    const trigger = button(root, 'Views of this session')!
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    trigger.click()
+    await until(() => document.querySelector('[role=menuitem]') !== null)
+    const item = document.querySelector<HTMLElement>('[role=menuitem]')!
+    expect(item.textContent).toBe('Files')
+    item.focus()
+    item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await until(() => root.textContent?.includes('Files of s1') === true)
+  })
+
   test('says why it did not open and opens it again', async () => {
     let round = 0
     const { roam } = fakeRoam<RoamAgentOps>(
@@ -137,6 +193,12 @@ describe('the Roam session view', () => {
       roamStatus({ ...state, live: { ...idle, working: true, retry: { at: 1, error: 'x' } } }).label
     ).toBe('Trying again')
     expect(roamStatus({ ...state, status: 'waiting' }).label).toBe('Reconnecting')
+    expect(roamStatus({ ...state, live: { ...idle, failure: { reason: 'no_model' } } }).label).toBe(
+      'Stopped by an error'
+    )
+    expect(roamStatus({ ...state, live: { ...idle, failure: { reason: 'aborted' } } }).label).toBe(
+      'Ready'
+    )
     expect(othersHere(people(1, 'me'), 'me')).toBeUndefined()
     expect(othersHere(people(5, 'me', 'Ada', 'Bo'), 'me')).toBe('Ada, Bo and 2 more also here')
   })
@@ -205,26 +267,16 @@ test('a session that is not in the workspace is not opened', async () => {
   expect(watches).toEqual([])
 })
 
-test('Roam is used only while the preference is on, and a session stays in its workspace', async () => {
-  const made: string[] = []
+test('Roam is used only while the workspace has one, and a session stays in its workspace', async () => {
   const { roam } = fakeRoam<RoamAgentOps>({})
-  const client = {
-    roam: (id: string) => {
-      made.push(id)
-      return roam
-    },
-  }
-  for (const roamRuntime of [undefined, false, true]) {
+  for (const served of [false, true]) {
     let asked = 0
     const [workspace, setWorkspace] = createSignal('w1')
-    const [active, setActive] = createSignal(true)
     const { host, dispose } = createRoot((end) => ({
       dispose: end,
       host: createRoamHost({
-        client,
+        roam: () => (served ? roam : undefined),
         workspaceId: workspace,
-        active,
-        settings: () => ({ load: async () => ({ roamRuntime }) as never }),
         onAsked: () => {
           asked += 1
         },
@@ -234,9 +286,8 @@ test('Roam is used only while the preference is on, and a session stays in its w
     await settle()
     host.open({ kind: 'session', session: 's' })
     flush()
-    expect(host.roam() !== undefined).toBe(roamRuntime === true)
-    expect(host.opened()).toEqual(roamRuntime ? { kind: 'session', session: 's' } : undefined)
-    if (!roamRuntime) expect(made).toEqual([])
+    expect(host.roam() !== undefined).toBe(served)
+    expect(host.opened()).toEqual(served ? { kind: 'session', session: 's' } : undefined)
     setWorkspace('w2')
     flush()
     expect(host.opened()).toBeUndefined()
@@ -244,15 +295,54 @@ test('Roam is used only while the preference is on, and a session stays in its w
     openRoamSession('w1', { session: 'linked', entry: 7 })
     flush()
     expect(host.opened()).toBeUndefined()
-    setActive(false)
-    flush()
-    setActive(true)
-    flush()
-    await settle()
     setWorkspace('w1')
     flush()
-    expect(asked).toBe(roamRuntime ? 1 : 0)
-    if (roamRuntime) expect(host.opened()).toEqual({ kind: 'session', session: 'linked', entry: 7 })
+    expect(asked).toBe(served ? 1 : 0)
+    if (served) expect(host.opened()).toEqual({ kind: 'session', session: 'linked', entry: 7 })
     dispose()
   }
+})
+
+test('the session list is not read again when only the other services changed', async () => {
+  const { roam } = fakeRoam<RoamAgentOps>({})
+  let opened = 0
+  const counted = {
+    ...roam,
+    watch: ((...input: Parameters<typeof roam.watch>) => {
+      opened += 1
+      return roam.watch(...input)
+    }) as typeof roam.watch,
+  }
+  const [services, setServices] = createSignal({ roam: counted })
+  const dispose = createRoot((end) => {
+    createRoamHost({ roam: () => services().roam, workspaceId: () => 'w1', onAsked: () => {} })
+    return end
+  })
+  flush()
+  expect(opened).toBe(1)
+  setServices({ roam: counted })
+  flush()
+  expect(opened).toBe(1)
+  dispose()
+})
+
+test('a deleted session leaves the list at once and is deleted when its Undo ends', async () => {
+  const { deleteRoamSession } = await import('../../src/roam/session-row-menu')
+  const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
+  let fail = false
+  const { roam, made } = fakeRoam<RoamAgentOps>({
+    'sessions.remove': () => {
+      if (fail) throw new Error('no')
+      return {}
+    },
+  })
+  const root = show(() => <Toaster />)
+  const hidden: boolean[] = []
+  deleteRoamSession(roam, { id: 'a', name: 'Kept' }, (value) => hidden.push(value))
+  await until(() => button(document.body, 'Undo') !== undefined)
+  button(document.body, 'Undo')!.click()
+  await settle()
+  expect(hidden).toEqual([true, false])
+  expect(made).toEqual([])
+  expect(root).toBeDefined()
 })

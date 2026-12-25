@@ -5,6 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { RoamReviews } = await import('../../src/roam/reviews')
+const { forgetRoamLeft } = await import('../../src/roam/left')
 const { parsePatch } = await import('@adea-ai/dev-view/diff-view')
 const { hunksOf, placeOf, rangeChoices } = await import('../../src/roam/reviews-model')
 const { RoamError } = await import('@adea-ai/types/roam/core')
@@ -65,6 +66,7 @@ beforeEach(() => {
   }
 })
 afterEach(() => {
+  forgetRoamLeft()
   dispose?.()
   document.body.innerHTML = ''
 })
@@ -160,6 +162,49 @@ test('a comment that was not saved keeps its text', async () => {
   expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label]')?.value).toBe('keep it')
 })
 
+const field = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label]')
+
+test('a comment being written stays with its line when the changes are read again', async () => {
+  await show()
+  await press('Comment on a.txt line 2')
+  await write('keep it')
+  await press('Refresh')
+  expect(field()?.value).toBe('keep it')
+  // The agent added a line above, then took the commented one away.
+  answers['reviews.patch'] = () => ({
+    text: PATCH.replace('@@ -1,3 +1,3 @@', '@@ -1,3 +1,4 @@\n+zero'),
+    cut: false,
+  })
+  await press('Refresh')
+  expect(field()?.value).toBe('keep it')
+  expect(field()?.getAttribute('aria-label')).toBe('Comment on a.txt line 3')
+  answers['reviews.patch'] = () => ({ text: PATCH.replace('+TWO', '+2'), cut: false })
+  await press('Refresh')
+  expect(field()?.value).toBe('keep it')
+  await press('Add comment')
+  expect(calls.find(({ op }) => op === 'reviews.comment')?.input).toMatchObject({
+    anchor: { side: 'new', line: 2, quote: ['TWO'] },
+    body: 'keep it',
+  })
+  expect(field()).toBeNull()
+})
+
+test('a comment names the changes its line was read from, not ones still being read', async () => {
+  await show()
+  answers['reviews.patch'] = () => new Promise(() => {})
+  const choose = document.querySelector<HTMLSelectElement>('select')!
+  choose.value = 'c1'
+  choose.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  await press('Comment on a.txt line 2')
+  await write('why?')
+  await press('Add comment')
+  expect(calls.find(({ op }) => op === 'reviews.comment')?.input.anchor).toMatchObject({
+    quote: ['TWO'],
+    range: { from: 'c1', to: 'w' },
+  })
+})
+
 test('a comment far down a long diff shows at its line, not as outdated', async () => {
   const lines = Array.from({ length: 2100 }, (_, index) => `+line ${index + 1}`)
   answers['reviews.patch'] = () => ({
@@ -225,4 +270,26 @@ test('says when there is nothing to review', async () => {
   answers['reviews.stack'] = () => ({ kind: 'none', at: { machine: 'm', folder: '/x' } })
   await show()
   expect(text()).toContain('Nothing to review')
+})
+
+const texts = () => [...document.querySelectorAll('textarea')].map((each) => each.value)
+
+test('a half-written comment and reply are there again after another session was shown', async () => {
+  comments = [comment({ comment: 'c1', state: 'open' })]
+  await show()
+  await press('Comment on a.txt line 3')
+  await write('almost done')
+  await press('Reply')
+  const reply = document.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply"]')!
+  reply.value = 'me too'
+  reply.dispatchEvent(new Event('input', { bubbles: true }))
+  dispose?.()
+  document.body.innerHTML = ''
+  await show()
+  expect(texts().toSorted()).toEqual(['almost done', 'me too'])
+  for (const cancel of ['Cancel', 'Cancel']) await press(cancel)
+  dispose?.()
+  document.body.innerHTML = ''
+  await show()
+  expect(texts()).toEqual([])
 })

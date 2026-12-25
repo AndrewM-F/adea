@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 
 import {
   deriveContentKey,
@@ -29,11 +30,12 @@ import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import { createLegacyArchiveReader, legacyArchiveUnavailable } from './legacy-archive'
 import type { ProjectConversationAccess } from './project-conversations'
 import type { LocalAgentRequest, LocalAgentResponse } from './service'
-import { archiveDigest, localAgentStorePath, openLocalAgentStore } from './store'
+import { archiveDigest, localAgentStorePath, openLocalAgentStore, warmArchiveDigest } from './store'
 
 type Copy = Readonly<{ path: string; sha256: string }>
 type CopyRecord = Readonly<{ source: string; file: string; sha256: string }>
 
+const LOOK_MS = 10_000
 const COPY = /^conversations-[0-9a-f-]{36}\.sqlite$/
 
 /** Changes whenever the store does, including writes that are still only in its log. An empty log
@@ -61,30 +63,64 @@ function readRecord(path: string): CopyRecord | undefined {
   }
 }
 
+/** Writes a closed copy of the store. Its text also runs by itself in another thread, so it uses
+ * nothing from around it. */
+function writeCopy(Sqlite: typeof Database, store: string, path: string): void {
+  const live = new Sqlite(store, { readonly: true })
+  try {
+    live.exec('PRAGMA busy_timeout = 2000')
+    live.query('VACUUM INTO ?').run(path)
+  } finally {
+    live.close()
+  }
+}
+
+/** Copies in another thread: a long history takes seconds, and the app must not stand still. */
+async function copyStore(store: string, path: string): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<'done' | 'failed' | 'no_thread'>()
+  try {
+    const worker = new Worker(
+      `const { parentPort, workerData } = require('node:worker_threads')
+       const { Database } = require('bun:sqlite')
+       let said = 'done'
+       try { (${writeCopy.toString()})(Database, workerData.store, workerData.path) }
+       catch { said = 'failed' }
+       parentPort.postMessage(said)`,
+      { eval: true, workerData: { store, path } }
+    )
+    worker.once('message', resolve)
+    worker.once('error', () => resolve('no_thread'))
+    worker.once('exit', () => resolve('no_thread'))
+  } catch {
+    resolve('no_thread')
+  }
+  const said = await promise
+  if (said === 'failed') throw new Error('archive_copy_failed')
+  if (said === 'done') return
+  rmSync(path, { force: true })
+  writeCopy(Database, store, path)
+}
+
 /**
  * The current closed copy of `store` in `folder`, made only when there is none or the store has
  * changed since. A copy brought up to the present layout is also how a store from an older Adea
  * becomes readable. Undefined when this machine has no old conversations.
  */
-function archiveCopy(store: string, folder: string): Copy | undefined {
+async function archiveCopy(store: string, folder: string): Promise<Copy | undefined> {
   if (!existsSync(store)) return undefined
   const index = join(folder, 'archive.json')
   const source = stampOf(store)
   const kept = readRecord(index)
-  if (kept?.source === source && existsSync(join(folder, kept.file)))
-    return { path: join(realpathSync(folder), kept.file), sha256: kept.sha256 }
+  if (kept?.source === source && existsSync(join(folder, kept.file))) {
+    const path = join(realpathSync(folder), kept.file)
+    return { path, sha256: kept.sha256 }
+  }
 
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   const file = `conversations-${randomUUID()}.sqlite`
   const path = join(realpathSync(folder), file)
   try {
-    const live = new Database(store, { readonly: true })
-    try {
-      live.exec('PRAGMA busy_timeout = 2000')
-      live.query('VACUUM INTO ?').run(path)
-    } finally {
-      live.close()
-    }
+    await copyStore(store, path)
     chmodSync(path, 0o600)
     openLocalAgentStore(path).close()
     const copy = new Database(path)
@@ -95,6 +131,7 @@ function archiveCopy(store: string, folder: string): Copy | undefined {
       copy.close()
     }
     chmodSync(path, 0o400)
+    await warmArchiveDigest(path)
     const sha256 = archiveDigest(path)
     const next = join(folder, `archive-${randomUUID()}.json`)
     writeFileSync(next, JSON.stringify({ source, file, sha256 } satisfies CopyRecord), {
@@ -103,7 +140,13 @@ function archiveCopy(store: string, folder: string): Copy | undefined {
     renameSync(next, index)
     // Only copies made here: the store they came from still holds everything.
     for (const name of readdirSync(folder)) {
-      if (COPY.test(name) && name !== file) rmSync(join(folder, name), { force: true })
+      if (!COPY.test(name) || name === file) continue
+      try {
+        chmodSync(join(folder, name), 0o600)
+        rmSync(join(folder, name), { force: true })
+      } catch {
+        // Still open, or already gone: the next copy tries again.
+      }
     }
     return { path, sha256 }
   } catch (error) {
@@ -114,8 +157,6 @@ function archiveCopy(store: string, folder: string): Copy | undefined {
 
 export type LegacyArchiveHost = Readonly<{
   request(request: LocalAgentRequest): Promise<LocalAgentResponse>
-  /** Looks at the store again at the next read, after the old conversations may have changed. */
-  refresh(): void
 }>
 
 /**
@@ -132,19 +173,35 @@ export function createLegacyArchiveHost(
     assertReadable: (workspaceId: string) => void
     /** The owner's own project scope; refused, project conversations stay hidden. */
     projects: (workspaceId: string) => Promise<ProjectConversationAccess>
+    /** How long a look at the store counts. Left out, one that took long counts for longer. */
+    lookMs?: number
     log?: (line: string) => void
   }>
 ): LegacyArchiveHost {
   let copy: Copy | undefined
-  let looked = false
+  let copying: Promise<Copy | undefined> | undefined
+  let lookAt = 0
   const keys = new Map<number, Promise<ContentKey>>()
 
-  const current = () => {
-    if (!looked) {
-      copy = archiveCopy(options.store, options.folder)
-      looked = true
+  async function look(): Promise<Copy | undefined> {
+    const from = performance.now()
+    try {
+      copy = await archiveCopy(options.store, options.folder)
+    } catch (error) {
+      // What was readable before stays readable, such as while something holds the store.
+      if (!copy || !existsSync(copy.path)) throw error
+      options.log?.('local agent: old conversations could not be copied again for reading')
     }
+    const now = performance.now()
+    lookAt = now + (options.lookMs ?? Math.max(LOOK_MS, (now - from) * 10))
     return copy
+  }
+  const current = async () => {
+    if (!copying && performance.now() < lookAt) return copy
+    copying ??= look().finally(() => {
+      copying = undefined
+    })
+    return copying
   }
 
   async function text(sealed: unknown): Promise<string | null> {
@@ -176,9 +233,6 @@ export function createLegacyArchiveHost(
   }
 
   return {
-    refresh: () => {
-      looked = false
-    },
     async request(request) {
       let workspaceId: string
       try {
@@ -187,33 +241,45 @@ export function createLegacyArchiveHost(
       } catch {
         return { handled: true, status: 403, body: { code: 'archive_unavailable' } }
       }
-      let source: Copy | undefined
+      // A list is read when Roam comes back on, right after the store may have changed.
+      if (/\/channels(?:\?|$)/.test(request.path)) lookAt = 0
+      const admitted = await options.projects(workspaceId).catch(() => undefined)
+      const scope = admitted?.scope ?? { accountId: '', workspaceId, runtimeNodeId: '' }
+      const readFrom = async (source: Copy) => {
+        await warmArchiveDigest(source.path)
+        return createLegacyArchiveReader(
+          {
+            path: source.path,
+            snapshotSha256: source.sha256,
+            scope,
+            contentWorkspaceId: options.content().workspaceId,
+          },
+          async ({ snapshotSha256 }) => ({
+            scope,
+            snapshotSha256,
+            assertCurrent: () => {
+              options.assertReadable(workspaceId)
+              admitted?.assertCurrent()
+            },
+          })
+        ).request(request)
+      }
+      const answered = async () => {
+        const source = await current()
+        if (!source) return undefined
+        const answer = await readFrom(source).catch(legacyArchiveUnavailable)
+        // Another read may have replaced the copy meanwhile.
+        const replaced = answer.handled && answer.status === 503 && copy && copy !== source
+        return replaced ? readFrom(copy!) : answer
+      }
+      let answer: LocalAgentResponse | undefined
       try {
-        source = current()
+        answer = await answered()
       } catch {
         options.log?.('local agent: old conversations could not be copied for reading')
         return legacyArchiveUnavailable()
       }
-      if (!source) return { handled: true, status: 404, body: { code: 'not_found' } }
-
-      const admitted = await options.projects(workspaceId).catch(() => undefined)
-      const scope = admitted?.scope ?? { accountId: '', workspaceId, runtimeNodeId: '' }
-      const answer = await createLegacyArchiveReader(
-        {
-          path: source.path,
-          snapshotSha256: source.sha256,
-          scope,
-          contentWorkspaceId: options.content().workspaceId,
-        },
-        async ({ snapshotSha256 }) => ({
-          scope,
-          snapshotSha256,
-          assertCurrent: () => {
-            options.assertReadable(workspaceId)
-            admitted?.assertCurrent()
-          },
-        })
-      ).request(request)
+      if (!answer) return { handled: true, status: 404, body: { code: 'not_found' } }
       const exported = /\/archive-export(?:\?|$)/.test(request.path)
       if (!answer.handled || answer.status !== 200 || exported) return answer
       const { source: from, value } = answer.body as { source: string; value: unknown }

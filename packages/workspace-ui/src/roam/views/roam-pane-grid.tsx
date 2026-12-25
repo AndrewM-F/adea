@@ -63,6 +63,8 @@ export type RoamPaneGridProps = Readonly<{
   address?: RoamAddress | undefined
   /** Another view has focus. `replace` when it is no step for Back to return from. */
   onNavigate: (address: RoamAddress | undefined, options: Readonly<{ replace: boolean }>) => void
+  /** Whether `render` has a view for this kind. Roam also lists its own settings as things. */
+  canShow?: (kind: string) => boolean
   render: RenderRoamView
   /** The full link to a view, for Copy link. */
   linkTo?: (address: RoamAddress) => string
@@ -201,6 +203,11 @@ function PaneGrid(props: RoamPaneGridProps & Readonly<{ storageKey: string }>) {
     commit(next, false)
     focusRegion(next.focusedLeafId)
   }
+  const clear = (id: string) =>
+    commit(
+      updatePane(layout(), id, (current) => ({ ...current, address: null, pinned: false })),
+      true
+    )
   const togglePin = (id: string) =>
     setLayout(updatePane(layout(), id, (current) => ({ ...current, pinned: !current.pinned })))
   const copyLink = async (address: RoamAddress) => {
@@ -325,6 +332,7 @@ function PaneGrid(props: RoamPaneGridProps & Readonly<{ storageKey: string }>) {
         <RoamViewPicker
           roam={props.roam}
           workspace={props.workspace}
+          canShow={props.canShow}
           onPick={(address) => pick(own.leaf().id, address)}
         />
       }
@@ -342,6 +350,7 @@ function PaneGrid(props: RoamPaneGridProps & Readonly<{ storageKey: string }>) {
               return next
             })
           }
+          onBack={() => clear(own.leaf().id)}
           onClose={() => close(own.leaf().id)}
         />
       )}

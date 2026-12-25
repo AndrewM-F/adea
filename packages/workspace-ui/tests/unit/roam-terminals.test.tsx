@@ -4,7 +4,16 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 // The pane needs a browser's fonts and canvas; what it draws has its own tests.
-mock.module('@adea-ai/dev-view/terminal', () => ({ TerminalPane: () => <div data-pane /> }))
+let attach: () => void = () => {}
+mock.module('@adea-ai/dev-view/terminal', () => ({
+  TerminalPane: (props: {
+    connect: import('@adea-ai/dev-view/terminal').TerminalPaneProps['connect']
+  }) => {
+    attach = () =>
+      void props.connect({ onFrame: () => {}, onClose: () => {} }, { fromSequence: '0' })
+    return <div data-pane />
+  },
+}))
 
 const { render } = await import('@solidjs/web')
 const { RoamTerminals } = await import('../../src/roam/terminals')
@@ -72,7 +81,7 @@ const settle = async () => {
   for (let index = 0; index < 10; index += 1) await new Promise((next) => setTimeout(next, 0))
 }
 const show = async () => {
-  dispose = render(() => <RoamTerminals roam={roam} workspace="w" session="s" />, document.body)
+  dispose = render(() => <RoamTerminals roam={roam} session="s" />, document.body)
   await settle()
 }
 const text = () => document.body.textContent ?? ''
@@ -140,7 +149,7 @@ test('a terminal whose chat is gone is listed and can be stopped', async () => {
   await show()
   await press('Running on Studio')
   const watch = watches.find(({ op }) => op === 'terminals.watchMachine')!
-  expect(watch.input).toEqual({ workspace: 'w', machine: 'm' })
+  expect(watch.input).toEqual({ workspace: 's', machine: 'm' })
   const kept = { name: '', folder: '/work/site', startedAt: 0 }
   watch.handlers.onEvent({
     terminals: [
@@ -155,7 +164,7 @@ test('a terminal whose chat is gone is listed and can be stopped', async () => {
   expect(calls).toEqual([])
   await press('Stop')
   expect(calls).toEqual([
-    { op: 'terminals.killOnMachine', input: { workspace: 'w', machine: 'm', kept: 'k1' } },
+    { op: 'terminals.killOnMachine', input: { workspace: 's', machine: 'm', kept: 'k1' } },
   ])
 })
 
@@ -173,4 +182,15 @@ test('a changed Roam is said in words', async () => {
   watches[0]!.handlers.onEnd?.(new RoamError('unsupported'))
   await settle()
   expect(text()).toContain("Terminals don't work with this Roam version")
+})
+
+test('a terminal that failed for now can be tried again', async () => {
+  listed = { ...listed, terminals: [row()] }
+  await show()
+  attach()
+  watches.find(({ op }) => op === 'terminals.attach')!.handlers.onEnd?.(new RoamError('failed'))
+  await settle()
+  expect(document.querySelector('[data-pane]')).toBeNull()
+  await press('Try again')
+  expect(document.querySelector('[data-pane]')).not.toBeNull()
 })

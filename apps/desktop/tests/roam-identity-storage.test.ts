@@ -16,9 +16,15 @@ import { join } from 'node:path'
 import {
   createSecretsKeychainPort,
   createMemoryKeychainPort,
+  createSystemKeychainPort,
 } from '../shell/src/desktop-auth-store'
 import { isolatedCredentialServiceName } from '../shell/src/desktop-profile'
-import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
+import {
+  classifySecurityFailure,
+  KeychainAccessError,
+  type BunSecretsApi,
+  type SecurityCommandRunner,
+} from '../shell/src/dev-runtime/vault'
 import { ROAM_NATIVE_SIGN_IN_ACCOUNT } from '../shell/src/pi-device/roam-identity-binding'
 import {
   createRoamHandoffFence,
@@ -423,5 +429,113 @@ test('a missing, malformed or foreign marker never admits a fake slot and cannot
     assert.equal(readFileSync(foreignMarker, 'utf8'), '{"kind":"cleared"}')
   } finally {
     rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+// A stand-in for `/usr/bin/security` as it answers outside a login session: the default keychain
+// is the System keychain, which reads as empty and refuses writes; a named keychain works.
+function securityOutsideLogin() {
+  const items = new Map<string, string>()
+  const state = { refuseDelete: false }
+  const fail = (exitCode: number, stderr: string): never => {
+    const { reason, message } = classifySecurityFailure({ exitCode, stderr })
+    throw new KeychainAccessError(reason, message, exitCode)
+  }
+  const run: SecurityCommandRunner = (args) => {
+    const last = args.at(-1)
+    const named = last?.endsWith('.keychain-db') ? last : undefined
+    const key = [named, args[args.indexOf('-s') + 1], args[args.indexOf('-a') + 1]].join('|')
+    if (args[0] === 'add-generic-password') {
+      if (!named)
+        fail(
+          195,
+          'security: SecKeychainItemCreateFromContent (<default>): Write permissions error.'
+        )
+      items.set(key, args[args.indexOf('-w') + 1]!)
+      return Buffer.alloc(0)
+    }
+    const value = items.get(key)
+    if (value === undefined)
+      return fail(44, 'security: The specified item could not be found in the keychain.')
+    if (args[0] === 'find-generic-password') return Buffer.from(`${value}\n`)
+    if (state.refuseDelete) fail(195, 'security: SecKeychainItemDelete: Write permissions error.')
+    items.delete(key)
+    return Buffer.alloc(0)
+  }
+  return { items, state, run }
+}
+
+test('a Mac process with no keychain of its own refuses a sign-in and leaves nothing admitted', async () => {
+  const security = securityOutsideLogin()
+  const fence = memoryFence()
+  const reasons: unknown[] = []
+  const open = async (config?: { service?: string }) => {
+    const port = createSystemKeychainPort({ ...config, runSecurity: security.run })
+    return {
+      ...port,
+      problem: null,
+      set: (account: string, value: string) => {
+        try {
+          port.set(account, value)
+        } catch (error) {
+          reasons.push((error as Error).message)
+          throw error
+        }
+      },
+    }
+  }
+  const binding = await openPlatformRoamIdentityBinding(options, open, () => fence)
+  assert.ok(binding)
+  assert.equal((await binding.bind('synthetic-credential', signal())).kind, 'unavailable')
+  assert.deepEqual(reasons, ['credential store unavailable (no_writable_keychain)'])
+  assert.equal(security.items.size, 0)
+  assert.equal(fence.read()?.kind, 'pending')
+  let dispatched = false
+  const reopened = await openPlatformRoamIdentityBinding(options, open, () => fence)
+  const read = await reopened!.read(signal(), async () => {
+    dispatched = true
+    return undefined
+  })
+  assert.equal(read.kind, 'unavailable')
+  assert.equal(dispatched, false)
+})
+
+test('a named Mac keychain keeps the sign-in across opens and refuses it after an interrupted removal', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-roam-keychain-'))
+  try {
+    const keychain = join(dir, 'job.keychain-db')
+    writeFileSync(keychain, '')
+    const security = securityOutsideLogin()
+    const fence = memoryFence()
+    const open = async () => {
+      const binding = await openPlatformRoamIdentityBinding(
+        options,
+        async (config) =>
+          Object.assign(
+            createSystemKeychainPort({ ...config, keychain, runSecurity: security.run }),
+            { problem: null }
+          ),
+        () => fence
+      )
+      assert.ok(binding)
+      return binding
+    }
+    const read = async () =>
+      (await (await open()).read(signal(), async () => ({ identity: person, value: true }))).kind
+
+    assert.equal((await (await open()).bind('synthetic-credential', signal())).kind, 'available')
+    assert.equal(await read(), 'available')
+
+    security.state.refuseDelete = true
+    assert.equal(await (await open()).clear(), false)
+    assert.equal(security.items.size, 1)
+    assert.equal(await read(), 'unavailable')
+
+    security.state.refuseDelete = false
+    assert.equal(await (await open()).clear(), true)
+    assert.equal(security.items.size, 0)
+    assert.equal(await read(), 'unavailable')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -156,6 +156,12 @@
       "development": "./src/chat/chat-transcript.tsx",
       "import": "./dist/chat/chat-transcript.js"
     },
+    "./chat/chat-usage": {
+      "types": "./dist/chat/chat-usage.d.ts",
+      "solid": "./src/chat/chat-usage.tsx",
+      "development": "./src/chat/chat-usage.tsx",
+      "import": "./dist/chat/chat-usage.js"
+    },
     "./chat/output-detail": {
       "types": "./dist/chat/output-detail.d.ts",
       "solid": "./src/chat/output-detail.ts",

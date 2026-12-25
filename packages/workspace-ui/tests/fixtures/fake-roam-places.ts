@@ -229,7 +229,10 @@ export function fakeRoamPlaces(roles: Partial<Record<string, Role | null>> = {})
       const owner = chain(node).find((each) => each.tools.has(set))!
       node.tools.set(set, new Map(owner.tools.get(set)))
     },
-    'placeTools.switch': ({ place, set, tool, on }) => void at(place).tools.get(set)!.set(tool, on),
+    'placeTools.switch': ({ place, set, tool, on }) => {
+      if (tool === 'manage' && on) throw new RoamError('refused', 'manageStaysOff')
+      at(place).tools.get(set)!.set(tool, on)
+    },
     'preferences.pin': ({ session, pinned }) =>
       void (pinned ? pins.add(session) : pins.delete(session)),
   }
@@ -246,7 +249,16 @@ export function fakeRoamPlaces(roles: Partial<Record<string, Role | null>> = {})
       if (op !== 'places.archived' && op !== 'places.movePreview') changed()
       return result
     },
-    watch(op: keyof typeof read, input: any, handlers: { onEvent(event: unknown): void }) {
+    watch(
+      op: keyof typeof read,
+      input: any,
+      handlers: { onEvent(event: unknown): void; onEnd?(error?: RoamError): void }
+    ) {
+      // The page's other sections, such as MCP servers, watch what this Roam does not have.
+      if (!read[op]) {
+        queueMicrotask(() => handlers.onEnd?.(new RoamError('unsupported')))
+        return () => {}
+      }
       const send = () => handlers.onEvent(read[op](input))
       watchers.add(send)
       queueMicrotask(send)

@@ -52,6 +52,8 @@ export type PeerDevCaller = Readonly<{
   peerLabel: string
   peerCode?: string
   access: PeerAccess
+  /** The key is one of this machine's own person, not of another member of the workspace. */
+  own?: true
 }>
 
 /** Runs one admitted request in this machine's Dev Runtime. */
@@ -247,6 +249,7 @@ export function createDirectDevHandler(
           peerLabel: grant.peerLabel,
           ...(grant.peerCode ? { peerCode: grant.peerCode } : {}),
           access,
+          ...(opened.sender.principalId === input.principalId ? { own: true } : {}),
         }
       } catch (error) {
         if (error instanceof ControlGrantStoreError)

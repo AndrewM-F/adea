@@ -10,7 +10,7 @@ import type { RoamConnection } from '@adea-ai/types/roam/core'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Item, ItemEmpty, ItemTitle } from '@adea-ai/ui/components/ui/item'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import { agentMessagesFailure } from './agent-messages-setting'
 
@@ -38,8 +38,14 @@ export function RoamSessionAgentMessages(props: {
   const [failed, setFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   let latest = 0
+  let reading = false
+  let gone = false
+  onCleanup(() => {
+    gone = true
+  })
   const read = async (roam: RoamConnection<RoamAgentMessagesOps>, session: string) => {
     const mine = ++latest
+    reading = true
     setFailed(false)
     try {
       const [inbox, page] = await Promise.all([
@@ -49,6 +55,8 @@ export function RoamSessionAgentMessages(props: {
       if (mine === latest) setLoaded({ inbox, ...page })
     } catch {
       if (mine === latest) setFailed(true)
+    } finally {
+      if (mine === latest) reading = false
     }
   }
   createEffect(
@@ -67,26 +75,33 @@ export function RoamSessionAgentMessages(props: {
       }
     }
   )
-  const run = async (work: (mine: number) => Promise<void>) => {
+  const run = async (work: (mine: number, here: () => boolean) => Promise<void>) => {
     if (busy()) return
+    const { roam, session } = props
+    const here = () => !gone && roam === props.roam && session === props.session
+    const cut = reading
     const mine = ++latest
+    reading = false
     setBusy(true)
     try {
-      await work(mine)
+      await work(mine, here)
     } finally {
-      setBusy(false)
+      if (here()) {
+        setBusy(false)
+        // Something new came just before or during it, and one of the two answers was not used.
+        if (cut || mine !== latest) void read(roam, session)
+      }
     }
   }
   const choose = (inbox: 'open' | 'replies') =>
-    run(async (mine) => {
+    run(async (mine, here) => {
       const { roam, session } = props
       try {
         const next = await roam.call('agentMessages.setInbox', { session, inbox })
         const current = loaded()
         if (mine === latest && current) setLoaded({ ...current, inbox: next })
       } catch (error) {
-        if (mine === latest)
-          notifyError(agentMessagesFailure(error), { key: 'roam-agent-messages-failed' })
+        if (here()) notifyError(agentMessagesFailure(error), { key: 'roam-agent-messages-failed' })
       }
     })
   const more = (before: number) =>
@@ -137,7 +152,7 @@ export function RoamSessionAgentMessages(props: {
           <>
             <SettingsRow
               flush
-              label="Messages from other agents"
+              label="Who can message this session"
               description={
                 now().inbox.private
                   ? 'This session is private, so other agents can’t start a conversation with it.'

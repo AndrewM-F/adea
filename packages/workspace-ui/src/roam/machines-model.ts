@@ -13,6 +13,10 @@ export function machineErrorCopy(error: unknown): string {
       return 'The machine refused the sign-in. Check its SSH key and user.'
     case 'host':
       return 'The host didn’t answer. Check the address, and that SSH is on there.'
+    case 'windows':
+      return 'SSH machines aren’t available on Windows yet.'
+    case 'ssh':
+      return 'This computer has no SSH client. Install OpenSSH, then try again.'
     case 'machine':
       return code === 'forbidden'
         ? 'You can see this machine but not work on it.'

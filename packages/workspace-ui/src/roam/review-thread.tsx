@@ -7,8 +7,9 @@ import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamReviewComment, RoamReviewOps } from '@adea-ai/types/roam/reviews'
 import { Pencil, Trash2 } from '@lucide/solid'
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show, untrack } from 'solid-js'
 
+import { roamLeft } from './left'
 import { roamActionFailed } from './roam-problem'
 import { linesLabel, type RoamReviewThread } from './reviews-model'
 
@@ -20,6 +21,8 @@ export function ReviewComposer(props: {
   placeholder: string
   action: string
   initial?: string
+  /** Each change of the text, for an owner that outlives this field. */
+  onText?(text: string): void
   /** Resolves true once the text is saved. */
   onSave(body: string): Promise<boolean>
   onCancel(): void
@@ -44,7 +47,10 @@ export function ReviewComposer(props: {
         placeholder={props.placeholder}
         aria-label={props.label}
         value={text()}
-        onInput={(event) => setText(event.currentTarget.value)}
+        onInput={(event) => {
+          setText(event.currentTarget.value)
+          props.onText?.(event.currentTarget.value)
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
@@ -83,8 +89,20 @@ export function ReviewThreadCard(props: {
   /** Says where it was written, for a thread not under its own line. */
   detached?: boolean
 }) {
-  const [editing, setEditing] = createSignal<string>()
-  const [replying, setReplying] = createSignal(false)
+  type Editing = Readonly<{ comment: string; text: string }>
+  const at = untrack(() => `${props.session}:${props.thread.id}`)
+  const edit = roamLeft<Editing>(`edit:${at}`)
+  const reply = roamLeft<string>(`reply:${at}`)
+  const [editing, setEditing] = createSignal(edit.get()?.comment)
+  const [replying, setReplying] = createSignal(reply.get() !== undefined)
+  const edited = () => {
+    edit.set(undefined)
+    setEditing(undefined)
+  }
+  const replied = () => {
+    reply.set(undefined)
+    setReplying(false)
+  }
   const [busy, setBusy] = createSignal(false)
   const start = () => props.thread.start
   const run = async (failed: string, action: () => Promise<unknown>): Promise<boolean> => {
@@ -151,7 +169,10 @@ export function ReviewThreadCard(props: {
                   tooltip="Edit comment"
                   aria-label="Edit comment"
                   disabled={busy()}
-                  onClick={() => setEditing(comment().comment)}
+                  onClick={() => {
+                    edit.set(undefined)
+                    setEditing(comment().comment)
+                  }}
                 >
                   <Pencil aria-hidden="true" />
                 </ActionButton>
@@ -187,8 +208,9 @@ export function ReviewThreadCard(props: {
                 label="Edit comment"
                 placeholder="Say what should change"
                 action="Save"
-                initial={comment().body}
-                onCancel={() => setEditing(undefined)}
+                initial={edit.get()?.text ?? comment().body}
+                onText={(text) => edit.set({ comment: comment().comment, text })}
+                onCancel={edited}
                 onSave={async (body) => {
                   const saved = await run('The comment was not changed', () =>
                     props.roam.call('reviews.edit', {
@@ -197,7 +219,7 @@ export function ReviewThreadCard(props: {
                       body,
                     })
                   )
-                  if (saved) setEditing(undefined)
+                  if (saved) edited()
                   return saved
                 }}
               />
@@ -241,7 +263,9 @@ export function ReviewThreadCard(props: {
           label={`Reply, ${linesLabel(start().anchor)}`}
           placeholder="Reply"
           action="Add reply"
-          onCancel={() => setReplying(false)}
+          initial={reply.get()}
+          onText={(text) => reply.set(text)}
+          onCancel={replied}
           onSave={async (body) => {
             const saved = await run('The reply was not added', () =>
               props.roam.call('reviews.reply', {
@@ -250,7 +274,7 @@ export function ReviewThreadCard(props: {
                 body,
               })
             )
-            if (saved) setReplying(false)
+            if (saved) replied()
             return saved
           }}
         />

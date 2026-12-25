@@ -25,11 +25,15 @@ import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamInboxOps, RoamRequestSource } from '@adea-ai/types/roam/inbox'
 import { CircleCheck } from '@lucide/solid'
-import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, For, lazy, Loading, Match, Show, Switch } from 'solid-js'
 import { HarnessTile } from './harness-mark'
 import type { HomeApproval } from './home-view'
-import { RoamRequestInbox } from './roam/request-inbox'
 import { createRoamWaiting } from './roam/waiting'
+
+/** Loaded only where Pi Roam is in use. */
+const RoamRequestInbox = lazy(() =>
+  import('./roam/request-inbox').then((module) => ({ default: module.RoamRequestInbox }))
+)
 
 /** How long ago, in one short unit: `now`, `4m`, `3h`, `2d`. Undefined when not known. */
 export function notificationAge(since: string | undefined, now: number): string | undefined {
@@ -207,7 +211,9 @@ export function NotificationsSheet(props: NotificationsSheetProps) {
           </Show>
           <Show when={props.roam}>
             {(roam) => (
-              <RoamRequestInbox roam={roam()} now={props.now} onOpen={props.onOpenRequest} />
+              <Loading>
+                <RoamRequestInbox roam={roam()} now={props.now} onOpen={props.onOpenRequest} />
+              </Loading>
             )}
           </Show>
         </SheetBody>

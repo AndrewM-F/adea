@@ -102,6 +102,13 @@
       "import": "./dist/roam/agent-view.js",
       "default": "./dist/roam/agent-view.js"
     },
+    "./roam/composer": {
+      "types": "./dist/roam/session-composer.d.ts",
+      "solid": "./src/roam/session-composer.tsx",
+      "development": "./src/roam/session-composer.tsx",
+      "import": "./dist/roam/session-composer.js",
+      "default": "./dist/roam/session-composer.js"
+    },
     "./roam/session-follow": {
       "types": "./dist/roam/session-follow.d.ts",
       "solid": "./src/roam/session-follow.ts",
@@ -115,6 +122,13 @@
       "development": "./src/global-workspace-rail.tsx",
       "import": "./dist/global-workspace-rail.js",
       "default": "./dist/global-workspace-rail.js"
+    },
+    "./roam/session-host": {
+      "types": "./dist/roam/session-host.d.ts",
+      "solid": "./src/roam/session-host.ts",
+      "development": "./src/roam/session-host.ts",
+      "import": "./dist/roam/session-host.js",
+      "default": "./dist/roam/session-host.js"
     },
     "./roam/request-card": {
       "types": "./dist/roam/request-card.d.ts",
@@ -617,6 +631,13 @@
       "development": "./src/home-view.tsx",
       "import": "./dist/home-view.js",
       "default": "./dist/home-view.js"
+    },
+    "./roam/home-setup": {
+      "types": "./dist/roam/home-setup.d.ts",
+      "solid": "./src/roam/home-setup.tsx",
+      "development": "./src/roam/home-setup.tsx",
+      "import": "./dist/roam/home-setup.js",
+      "default": "./dist/roam/home-setup.js"
     },
     "./notifications-sheet": {
       "types": "./dist/notifications-sheet.d.ts",

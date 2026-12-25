@@ -24,9 +24,7 @@ import type {
   WorkspaceMemorySnapshot,
 } from '@adea-ai/types'
 import type { ExecutionMode } from '@adea-ai/types/execution-mode'
-import type { RoamConnection } from '@adea-ai/types/roam/core'
-import type { RoamPlaceOps } from '@adea-ai/types/roam/places'
-import type { RoamPreferenceOps } from '@adea-ai/types/roam/preferences'
+import type { RoamConnection, RoamHostAction, RoamHostStatus, RoamOps } from '@adea-ai/types/roam'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { HarnessInstallPort } from '@adea-ai/dev-view/harness-install'
 import type {
@@ -728,11 +726,11 @@ export type WorkspacePlatformServices = Readonly<{
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
   /** Desktop-only workspace memory; omitted on the web. */
   memory?: WorkspaceMemoryService
-  /**
-   * This workspace's Pi Roam. Present only while Roam is in use here (the `roamRuntime` device
-   * preference, off by default); without it nothing of Roam is shown.
-   */
-  roam?: RoamConnection<RoamPlaceOps & RoamPreferenceOps>
+  /** This workspace's Pi Roam. Present only while its chats run there (`roamRuntime`, off by
+   * default); without it nothing of Roam is shown. The same object for as long as it is present. */
+  roam?: RoamConnection<RoamOps>
+  /** Desktop-only: this computer's Pi Roam itself, for Settings. */
+  roamHost?: (action: RoamHostAction) => Promise<RoamHostStatus>
   privateContent?: PrivateContentResolver
   /** Desktop-only: the main machine's approvals of members' sessions. */
   relayApprovals?: RelayApprovalService

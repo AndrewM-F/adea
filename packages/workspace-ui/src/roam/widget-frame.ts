@@ -84,7 +84,9 @@ const WIDGET_GUARD = `<script>(() => {
 
 /** The page with our guard before its first script; a doctype stays first, so the page keeps its mode. */
 export function widgetLoad(html: string, title: string) {
-  const doctype = /^(?:\s|<!--[\s\S]*?-->)*<!doctype\s+html\b[^>]*>/i.exec(html)?.[0] ?? ''
+  // A comment may match in one way only: many of them would hold up the app otherwise.
+  const doctype =
+    /^(?:\s|<!--(?:(?!-->)[\s\S])*-->)*<!doctype\s+html\b[^>]*>/i.exec(html)?.[0] ?? ''
   return { kind: LOAD, html: doctype + WIDGET_GUARD + html.slice(doctype.length), title }
 }
 export const isHolderReady = (data: unknown): boolean =>
@@ -111,6 +113,8 @@ const PRESENCE_MAX = 4 * 1024
 const SEND_MAX = 64 * 1024
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 64
+/** `String` of an object from a widget may throw. */
+const words = (value: unknown): string => (typeof value === 'object' ? '' : String(value ?? ''))
 const isText = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max
 
@@ -134,7 +138,7 @@ export function widgetMessage(data: unknown): WidgetMessage | undefined {
       if (message.ok === false)
         return {
           kind: 'answer',
-          answer: { id, ok: false, error: String(message.error ?? '').slice(0, ERROR_MAX) },
+          answer: { id, ok: false, error: words(message.error).slice(0, ERROR_MAX) },
         }
       if (message.ok !== true) return undefined
       if (message.json === undefined) return { kind: 'answer', answer: { id, ok: true } }

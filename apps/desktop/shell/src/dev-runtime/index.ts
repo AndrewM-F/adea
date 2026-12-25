@@ -105,6 +105,7 @@ import {
   folderSyncDir,
 } from './folder-sync/store'
 import { createPeerDevRuntimeHost, peerCommand } from './peer/peer-host'
+import type { RoamSession } from '../local-agent/roam-routes'
 import type { PeerDevHost } from '../pi-device/direct-dev'
 import { startPeerDevBridge, type PeerDevBridge } from '../pi-device/peer-dev-bridge'
 import { directPairLabel } from '../pi-device/direct-machines'
@@ -329,6 +330,8 @@ export type CreateDevRuntimeHostInput = {
    * `peer.usage.limits` over a direct pairing and the account relay. Absent, neither offers it.
    */
   usageLimitsSnapshot?: () => Promise<PeerUsageSnapshot>
+  /** This machine's Pi Roam while it is in use, for the person's other devices (adea#472). */
+  roam?: () => RoamSession | undefined
   /** This machine's running Pi host, whose sessions Dev reads (read-only) for its own workspace. */
   piHost?: () => PiDeviceLocalHost | undefined
   /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
@@ -1656,6 +1659,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       },
       ...(folderSyncPeer ? { folderSync: folderSyncPeer } : {}),
       ...(input.usageLimitsSnapshot ? { usageLimits: input.usageLimitsSnapshot } : {}),
+      ...(input.roam ? { roam: input.roam } : {}),
       audit: (line) => console.info(`[peer-dev] ${line}`),
     })
   }

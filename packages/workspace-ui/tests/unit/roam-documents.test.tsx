@@ -5,8 +5,11 @@ GlobalRegistrator.register()
 
 const { clearRecordedToasts, recordedTitles } = await import('./toast-recorder')
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { RoamDocuments } = await import('../../src/roam/documents')
 const model = await import('../../src/roam/documents-model')
+const { forgetRoamLeft } = await import('../../src/roam/left')
+const { documentCommentsText } = await import('../../src/roam/document-comments')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 type List = import('@adea-ai/types/roam/documents').RoamDocumentList
 type Event = import('@adea-ai/types/roam/documents').RoamDocumentEvent
@@ -19,6 +22,7 @@ type Handlers = {
 let dispose: (() => void) | undefined
 beforeEach(() => clearRecordedToasts())
 afterEach(() => {
+  forgetRoamLeft()
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
@@ -212,7 +216,10 @@ test('comments are sent together, and stay when they are refused', async () => {
   expect(fake.asked('documents.comment').at(-1)).toMatchObject({
     session: 's1',
     version: 0,
-    comments: [{ text: 'Shorter' }, { text: 'Friendlier' }],
+    comments: [
+      { from: 0, to: 3, text: 'Shorter' },
+      { from: 0, to: 3, text: 'Friendlier' },
+    ],
   })
   expect(document.querySelector('[data-roam-document-comments]')).toBeNull()
 })
@@ -227,16 +234,147 @@ test('leaving a document closes it in Roam before the watch stops', async () => 
   expect(fake.stopped).toEqual(['documents.open'])
 })
 
-test('a comment follows its text, and is about the document once the text is gone', () => {
+/** The code editor on screen, to type and select in. */
+const editor = () => {
+  const content = document.querySelector('.cm-content') as unknown as {
+    cmTile: { view: { dispatch(change: object): void } }
+  }
+  return content.cmTile.view
+}
+const write = async (said: string) => {
+  const area = document.querySelector<HTMLTextAreaElement>('textarea')!
+  area.value = said
+  area.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as globalThis.Event)
+  await settle()
+}
+
+test('leaving waits until Roam has the last edits', async () => {
+  const fake = roam({ 'documents.push': () => ({ accepted: true, version: 1 }) })
+  await show(fake)
+  await open(fake, 'One')
+  button('Edit').click()
+  await settle()
+  editor().dispatch({ changes: { from: 3, insert: ' two' } })
+  await settle()
+  const { id, changes } = fake.asked('documents.push')[0]
+  fake.say({ kind: 'changes', version: 1, changes, id })
+  button('All documents').click()
+  await settle()
+  expect(fake.asked('documents.close')).toEqual([{ session: 's1' }])
+  // A stopped watch takes its unsent edits with it.
+  expect(fake.stopped).toEqual([])
+  fake.end('documents.open')
+  await settle()
+  expect(fake.stopped).toEqual(['documents.open'])
+})
+
+test('a comment names the text selected now, not the first letters of it', async () => {
+  const fake = roam()
+  await show(fake)
+  await open(fake, 'One two three')
+  button('Edit').click()
+  await settle()
+  button('Comment to the agent').click()
+  await settle()
+  editor().dispatch({ selection: { anchor: 0, head: 1 } })
+  await settle()
+  editor().dispatch({ selection: { anchor: 0, head: 7 } })
+  await settle()
+  expect(document.querySelector('[data-roam-comment-about]')!.textContent).toBe('About “One two”')
+})
+
+test('a comment sent again after no answer is the same request', async () => {
+  let lost = true
+  const fake = roam({
+    'documents.comment': () => {
+      if (lost) throw new RoamError('unavailable')
+      return null
+    },
+  })
+  await show(fake)
+  await open(fake, 'One')
+  button('Comment to the agent').click()
+  await settle()
+  await write('Shorter')
+  button('Send comment').click()
+  await settle()
+  button('Send comment').click()
+  await settle()
+  await write('Friendlier')
+  lost = false
+  button('Send 2 comments').click()
+  await settle()
+  const [first, second, third] = fake.asked('documents.comment').map(({ requestId }) => requestId)
+  expect(second).toBe(first)
+  expect(third).not.toBe(first)
+})
+
+test('a Pi Roam that cannot open documents says so instead of loading for ever', async () => {
+  const fake = roam()
+  await show(fake)
+  button('Plan').click()
+  for (let turn = 0; turn < 100 && !document.querySelector('[data-roam-document]'); turn += 1)
+    await settle(10)
+  fake.end('documents.open', new RoamError('unsupported'))
+  await settle()
+  expect(text()).toContain('This version of Pi Roam cannot open documents here.')
+})
+
+test('an open document stays open when the same connection is given again', async () => {
+  const fake = roam()
+  const [given, setGiven] = createSignal({ connection: fake.connection })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <RoamDocuments connection={given().connection} workspace="w1" />, root)
+  await settle()
+  fake.list(LIST)
+  await settle()
+  await open(fake, 'One')
+  setGiven({ connection: fake.connection })
+  await settle()
+  expect(document.querySelector('[data-roam-document]')).not.toBeNull()
+  expect(fake.stopped).toEqual([])
+})
+
+test('a comment follows its text, and says so once the text is gone', () => {
   const draft = { id: 'a', text: 'Why?', quote: 'two', from: 4, to: 7 }
   const moved = model.mapDrafts([draft], { mapPos: (at) => at + 2 })
   expect(moved).toEqual([{ ...draft, from: 6, to: 9 }])
   const gone = model.mapDrafts(moved, { mapPos: () => 6 })
-  expect(gone.map(model.toComment)).toEqual([{ text: 'Why?' }])
+  expect(gone.map((each) => model.toComment(each, 9))).toEqual([{ text: 'Why?' }])
 })
 
 test('a download name is a file name', () => {
   expect(model.downloadName('Q1/Q2: plan')).toBe('Q1-Q2- plan.md')
   expect(model.downloadName('notes.md')).toBe('notes.md')
   expect(model.downloadName(' ')).toBe('Document.md')
+})
+
+test('comments read as words in the conversation', () => {
+  const message = [
+    '<document-comments document="d1" name="R&amp;D">',
+    '<comment>\n<quote>a &lt;b&gt;\nc</quote>\n<text>Say &amp;lt; here</text>\n</comment>',
+    '<comment deleted="true">\n<text>Why?</text>\n</comment>',
+    '</document-comments>',
+  ].join('\n')
+  expect(documentCommentsText(message)).toBe(
+    'Comments on R&D\n\n“a <b> c”\nSay &lt; here\n\nText deleted since\nWhy?'
+  )
+  expect(documentCommentsText('Hello <document-comments>')).toBe('Hello <document-comments>')
+})
+
+test('the open document is open again after another session was shown', async () => {
+  await show(roam())
+  button('Plan').click()
+  await settle()
+  dispose?.()
+  const later = roam()
+  await show(later)
+  expect(text()).toContain('Plan')
+  expect(text()).not.toContain('House rules')
+  button('All documents').click()
+  await settle()
+  dispose?.()
+  await show(roam())
+  expect(text()).toContain('House rules')
 })

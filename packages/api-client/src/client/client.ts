@@ -37,7 +37,7 @@ import type {
   ApiModelConnectionResponse,
 } from '../model-connections.js'
 
-import type { RoamConnection, RoamOps } from '@adea-ai/types/roam'
+import type { RoamConnection, RoamHostAction, RoamHostStatus, RoamOps } from '@adea-ai/types/roam'
 import type {
   AgentSummary,
   ArtifactSummary,
@@ -63,7 +63,7 @@ import {
   type ApiRuntimeNodeConnectionsResponse,
   type ApiRuntimeNodesResponse,
 } from '../runtime-connections'
-import { createRoamConnection } from '../roam'
+import { createRoamConnection, roamAnswer, type RoamRequestKind } from '../roam'
 import { createBusyBackoff, waitUnlessAborted } from './busy-backoff'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
 import type {
@@ -189,7 +189,7 @@ function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
 }
 
 /** A recorded status, as the timeline shows it. */
-function statusText(status: MessageBodyStatus): string {
+export function messageStatusText(status: MessageBodyStatus): string {
   if (status.state === 'completed') return `Child ${status.role} completed.`
   if (status.state === 'failed') return `Child ${status.role} failed.`
   return `Child ${status.role} was cancelled.`
@@ -295,6 +295,7 @@ export class AgentHqApiClient {
   private readonly roamConnections = new Map<string, RoamConnection<RoamOps>>()
   private signedInExternalAgents: SignedInExternalAgentPort | undefined
   private signedInMessaging: Pick<LocalAgentPort, 'request'> | undefined
+  private signedInRoam: Pick<LocalAgentPort, 'request'> | undefined
   /** The server answered `relay/machines` as a route it does not have; see `readRelayMachines`. */
   private relayMachinesUnsupported = false
   private readonly localAgentListeners = new Set<(workspaceId: string) => void>()
@@ -680,6 +681,14 @@ export class AgentHqApiClient {
   }
 
   /**
+   * The desktop's Roam for signed-in workspaces, whose conversations are Adea's. The shell decides
+   * which of them it serves, and a switch turned off reaches it here. Null drops it.
+   */
+  useSignedInRoam(port: Pick<LocalAgentPort, 'request'> | null) {
+    this.signedInRoam = port ?? undefined
+  }
+
+  /**
    * The desktop's own chat-app connections, for signed-in workspaces: the bots' tokens and their
    * connections stay on this computer (adea#493). Null drops it.
    */
@@ -730,20 +739,28 @@ export class AgentHqApiClient {
   roam(workspaceId: string): RoamConnection<RoamOps> {
     const held = this.roamConnections.get(workspaceId)
     if (held) return held
-    const connection = createRoamConnection(async (kind, body) => {
-      const port = this.localAgentPort(workspaceId)
-      if (!port) return ROAM_OFF
-      const answer = await port.request({
-        method: 'POST',
-        path: `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam/${kind}`,
-        body,
-      })
-      // An answer from the port served before must not count for the workspace's new route.
-      if (this.localAgentPort(workspaceId) !== port) throw new Error('local_agent_changed')
-      return answer.handled ? answer.body : ROAM_OFF
-    })
+    const connection = createRoamConnection((kind, body) => this.askRoam(workspaceId, kind, body))
     this.roamConnections.set(workspaceId, connection)
     return connection
+  }
+
+  /** This computer's Roam itself: whether it runs, and what Settings asks of it. */
+  async roamHost(workspaceId: string, action: RoamHostAction): Promise<RoamHostStatus> {
+    return roamAnswer(await this.askRoam(workspaceId, 'host', { action })) as RoamHostStatus
+  }
+
+  private async askRoam(workspaceId: string, kind: RoamRequestKind, body: object) {
+    const roamPort = () => this.localAgentPort(workspaceId) ?? this.signedInRoam
+    const port = roamPort()
+    if (!port) return ROAM_OFF
+    const answer = await port.request({
+      method: 'POST',
+      path: `/v1/workspaces/${encodeURIComponent(workspaceId)}/roam/${kind}`,
+      body,
+    })
+    // An answer from the port served before must not count for the workspace's new route.
+    if (roamPort() !== port) throw new Error('local_agent_changed')
+    return answer.handled ? answer.body : ROAM_OFF
   }
 
   /** @public Discover the opt-in Roam sessions on the registered local workspace port only. */
@@ -1030,7 +1047,7 @@ export class AgentHqApiClient {
    */
   private async opened(workspaceId: string, served: OpenedMessage): Promise<OpenedMessage> {
     const { bodyText: _served, ...message } = served
-    if (message.bodyStatus) return { ...message, bodyText: statusText(message.bodyStatus) }
+    if (message.bodyStatus) return { ...message, bodyText: messageStatusText(message.bodyStatus) }
     const content = this.machineContent.get(workspaceId)
     if (!message.bodySealed || !content) return message
     try {

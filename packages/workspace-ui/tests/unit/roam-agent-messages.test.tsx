@@ -5,6 +5,7 @@ import type { RoamAgentMessagesOps } from '@adea-ai/types/roam/agent-messages'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { RoamAgentMessagesSetting } = await import('../../src/roam/agent-messages-setting')
@@ -145,4 +146,61 @@ test('a private session cannot be opened to other agents', async () => {
   named('Any agent')!.click()
   await settle()
   expect(roam.calls.some((call) => call.op === 'agentMessages.setInbox')).toBe(false)
+})
+
+test('a refusal is said even when something new came meanwhile', async () => {
+  const answer = Promise.withResolvers<never>()
+  const roam = fakeRoam<RoamAgentMessagesOps>({
+    'agentMessages.inbox': () => ({ inbox: 'replies', set: true, private: false }),
+    'agentMessages.received': () => ({ messages: [] }),
+    'agentMessages.setInbox': () => answer.promise,
+  })
+  const [revision, setRevision] = createSignal(1)
+  dispose = render(
+    () => (
+      <>
+        <RoamSessionAgentMessages roam={roam.connection} session="s1" revision={revision()} />
+        <Toaster />
+      </>
+    ),
+    document.body
+  )
+  await settle()
+  named('Any agent')!.click()
+  await settle()
+  setRevision(2)
+  await settle()
+  answer.reject(new RoamError('forbidden', 'spend_limit_reached'))
+  await settle()
+  expect(text()).toContain('Your spending limit is reached')
+})
+
+test('a message that arrives while the choice is saved is still shown', async () => {
+  const answer = Promise.withResolvers<unknown>()
+  const page = Promise.withResolvers<unknown>()
+  let reads = 0
+  const roam = fakeRoam<RoamAgentMessagesOps>({
+    'agentMessages.inbox': () => ({ inbox: 'open', set: true, private: false }),
+    'agentMessages.received': () => {
+      reads += 1
+      return reads === 2 ? page.promise : { messages: reads === 1 ? [] : [late] }
+    },
+    'agentMessages.setInbox': () => answer.promise,
+  })
+  const late = { entry: 3, from: { session: 's3', name: 'Tester' }, text: 'Just in' }
+  const [revision, setRevision] = createSignal(1)
+  dispose = render(
+    () => <RoamSessionAgentMessages roam={roam.connection} session="s1" revision={revision()} />,
+    document.body
+  )
+  await settle()
+  setRevision(2)
+  await settle()
+  named('Only replies')!.click()
+  await settle()
+  page.resolve({ messages: [late] })
+  await settle()
+  answer.resolve({ inbox: 'replies', set: true, private: false })
+  await settle()
+  expect(text()).toContain('Just in')
 })

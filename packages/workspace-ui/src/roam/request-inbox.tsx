@@ -10,7 +10,7 @@ import type {
 } from '@adea-ai/types/roam/inbox'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ItemEmpty } from '@adea-ai/ui/components/ui/item'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
 
 import { keyedRows } from '../keyed-rows'
 import { RoamRequestCard } from './request-card'
@@ -45,10 +45,22 @@ export function RoamRequestInbox(props: {
     const mine = ++latest
     setLoadingMore(false)
     try {
-      const page = await roam.call('inbox.list', { section: list, limit: PAGE })
-      if (mine !== latest) return
+      // As far as the person had read: a row that goes takes the answer being written with it.
+      const held = untrack(loaded)?.rows.length ?? 0
+      const found: RoamRequest[] = []
+      let next: string | undefined
+      do {
+        const page = await roam.call('inbox.list', {
+          section: list,
+          limit: PAGE,
+          ...(next ? { after: next } : {}),
+        })
+        if (mine !== latest) return
+        found.push(...page.rows)
+        next = page.next
+      } while (next && found.length < held)
       setFailed(undefined)
-      setLoaded(page)
+      setLoaded({ rows: found, next })
     } catch (error) {
       if (mine === latest) setFailed(requestFailure(error, 'read'))
     }

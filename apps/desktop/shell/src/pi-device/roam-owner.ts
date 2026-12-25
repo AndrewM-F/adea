@@ -1,0 +1,521 @@
+// This computer's Pi Roam while the person has it turned on: installs the release, starts the
+// profile's instance (roam-selected-host.ts), signs in, maps the workspace to a place in it, and
+// keeps one bridge open. Nothing can run an agent before every start-up step has passed.
+//
+// Roam works on after its page is gone, so it must never outlive Adea with a run in it: the bridge
+// stops every run and then Roam when its stdin closes, whether Adea quit, was turned off or died.
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { writeFileDurably } from '../durable-file'
+import type { Scope } from '../dev-runtime/channel/identity'
+import type { RoamSession } from '../local-agent/roam-routes'
+import { captureOutput } from '../supervision/capture'
+import { buildComponentEnv } from '../supervision/process-adapter'
+import { createRoamBridgeProcess } from './roam-bridge-process'
+import type { LocalRoamHostBinding } from './roam-identity-binding'
+import { roamReleaseCommand, type StagedRoamRelease } from './roam-release'
+import type { RoamHostAction, RoamHostStatus } from '../../../../../packages/types/src/roam/host'
+
+type SelectedHost = Readonly<{
+  currentHost: () => LocalRoamHostBinding | undefined
+  refresh: () => Promise<LocalRoamHostBinding | undefined>
+  start: () => Promise<LocalRoamHostBinding | undefined>
+  stop: () => Promise<boolean>
+  dispose: () => void
+}>
+
+type InstallStatus = Readonly<{
+  state: string
+  phase?: RoamHostStatus['phase']
+  receivedBytes?: number
+  totalBytes?: number
+}>
+
+type Options = Readonly<{
+  /** The profile's data directory, by its real path. */
+  dataDir: string
+  profile: string | null
+  runtime: Readonly<{
+    status: () => InstallStatus
+    ensure: (input?: Readonly<{ reinstall?: boolean }>) => Promise<StagedRoamRelease>
+    cancel: () => void
+  }>
+  /** The bridge file, ready to run on this release's Node. */
+  bridge: (release: StagedRoamRelease) => string
+  host: (release: StagedRoamRelease) => SelectedHost | undefined
+  /** The person's saved choice, read by this shell itself. */
+  wanted: () => boolean
+  /** The workspace whose chats run here on the person's own account, or undefined when the active
+   * one is paid for or governed by somebody else. */
+  scope: () => Scope | undefined
+  capUsd: (workspaceId: string) => number
+  /** Asks again for the right to run here when it lapses within this time, or already has. */
+  renew?: (withinMs: number) => Promise<void>
+  /** How often it is renewed while Roam is turned on. */
+  renewMs?: number
+  /** How long Roam may take to get ready once it is installed, over all tries. */
+  startMs?: number
+  log?: (line: string) => void
+}>
+
+/** Every unsafe default of Roam, put right before an agent can run. Each is safe to repeat and
+ * keeps what the person chose later. One that fails keeps agents off. */
+const STARTUP_STEPS: readonly Readonly<{ op: string; input: (place: string) => unknown }>[] = [
+  { op: 'modelTools.prepare', input: (workspace) => ({ workspace }) },
+  { op: 'agentMessages.prepare', input: () => ({}) },
+  { op: 'placeTools.prepare', input: () => ({}) },
+]
+
+/** A first start is slow: a system's scan of new files alone has taken a minute and a half. */
+const START_MS = 180_000
+/** The right to run in an account's workspace lasts a day, so an hour offline costs nothing. */
+const RENEW_MS = 60 * 60_000
+/** A renewal that gets no answer must not hold up a stop for longer. */
+const RENEW_WAIT_MS = 10_000
+const RETRY_MS = 1_000
+const RETRY_LIMIT_MS = 30_000
+const OWNER_LINK = /http:\/\/127\.0\.0\.1:(\d{1,5})(\/_pi-roam\/sign-in\/owner\/)#([^\s#]+)/
+
+class RoamFailure extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
+
+type Run = {
+  readonly scope: Scope
+  readonly key: string
+  readonly life: AbortController
+  bridge: ReturnType<typeof createRoamBridgeProcess> | undefined
+  host: SelectedHost | undefined
+  /** Stops this instance without asking first what it is doing: one that is starting has no launch
+   * to check yet. */
+  halt: (() => Promise<boolean>) | undefined
+  /** Whether a bridge of this start has answered, and so stops the runs and Roam when it closes. */
+  answered: boolean
+  ready: boolean
+  done: Promise<void>
+}
+
+const scopeKey = (scope: Scope) =>
+  [scope.accountId, scope.workspaceId, scope.runtimeNodeId].join('\n')
+const nameOf = (workspaceId: string) =>
+  createHash('sha256').update(workspaceId).digest('hex').slice(0, 16)
+const notReady = { error: { code: 'unavailable', reason: 'starting' } } as const
+
+function env() {
+  const runtimeDir = process.env.XDG_RUNTIME_DIR
+  return buildComponentEnv(process.env, runtimeDir ? { XDG_RUNTIME_DIR: runtimeDir } : {})
+}
+
+function privateFolder(...parts: [string, ...string[]]): string {
+  const path = join(...parts)
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  return path
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+    if (signal.aborted) done()
+  })
+}
+
+/**
+ * The workspace whose chats run in this computer's Roam, on the person's own account. Two rules, and
+ * the second one never follows from a default: the computer's own workspace, and the signed-in
+ * person's personal workspace when they turned Roam on themselves. A shared workspace can be paid
+ * for or governed by somebody else, so its chats stay on the Pi host.
+ */
+export function roamScope(
+  identity: Readonly<{
+    identityKind: () => string
+    personalWorkspace: () => boolean
+    currentScope: () => Scope
+  }>,
+  turnedOn: () => boolean
+): Scope | undefined {
+  const own = identity.identityKind() === 'guest' || (turnedOn() && identity.personalWorkspace())
+  return own ? identity.currentScope() : undefined
+}
+
+/** The right to run here as the desktop's identity knows it, and how it is asked for again. */
+export function roamRight(
+  identity: Parameters<typeof roamScope>[0] &
+    Readonly<{ renewMembership: (withinMs: number) => Promise<void> }>,
+  turnedOn: () => boolean
+): Pick<Options, 'wanted' | 'scope' | 'renew'> {
+  return {
+    wanted: turnedOn,
+    scope: () => roamScope(identity, turnedOn),
+    renew: (withinMs) => identity.renewMembership(withinMs),
+  }
+}
+
+export function createRoamOwner(options: Options) {
+  const { runtime, dataDir } = options
+  const instance = join(dataDir, 'roam', options.profile ?? 'default')
+  let run: Run | undefined
+  /** The workspace to be served, also while an earlier start is still being stopped. */
+  let serving: string | undefined
+  let work: Promise<void> = Promise.resolve()
+  let closed = false
+  let reinstall = false
+  let state: RoamHostStatus['state'] = 'off'
+  let code: string | undefined
+
+  function set(next: RoamHostStatus['state'], reason?: string): void {
+    if (state !== next || code !== reason)
+      options.log?.(`desktop shell: Pi Roam ${next}${reason ? ` (${reason})` : ''}`)
+    state = next
+    code = reason
+  }
+
+  /** Which place in Roam each workspace has. Kept with the instance: both are of no use alone. */
+  function places(): Record<string, string> {
+    try {
+      const value = JSON.parse(readFileSync(join(instance, 'adea-places.json'), 'utf8')) as unknown
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, string>)
+        : {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      // Making new places over an unreadable file would hide every chat the old ones hold.
+      throw new RoamFailure('places_unreadable')
+    }
+  }
+
+  /** The credential stays in this process and the bridge's: any later start gets a new one. */
+  async function signIn(command: readonly [string, string], port: number): Promise<string> {
+    const { exitCode, stdout } = await captureOutput(
+      [...command, 'start', '--port', '0', '--dir', instance],
+      { timeoutMs: START_MS, maxBytes: 64 * 1024, env: env(), windowsHide: true }
+    )
+    const link = OWNER_LINK.exec(stdout)
+    if (exitCode !== 0 || !link || Number(link[1]) !== port) throw new RoamFailure('sign_in_failed')
+    const answer = await fetch(`http://127.0.0.1:${port}${link[2]}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: link[3] }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(START_MS),
+    })
+    const body = (await answer.json().catch(() => undefined)) as { token?: unknown } | undefined
+    if (!answer.ok || typeof body?.token !== 'string') throw new RoamFailure('sign_in_failed')
+    return body.token
+  }
+
+  async function bring(current: Run): Promise<void> {
+    const { scope, life } = current
+    const { workspaceId } = scope
+    set('installing')
+    const release = await runtime.ensure(reinstall ? { reinstall } : {}).catch((error: unknown) => {
+      const known = (error as { code?: unknown }).code
+      throw new RoamFailure(typeof known === 'string' ? known : 'install_failed')
+    })
+    reinstall = false
+    if (life.signal.aborted) return
+    set('starting')
+    const platform = process.platform as Parameters<typeof roamReleaseCommand>[0]
+    const command = roamReleaseCommand(platform, release.releaseRoot, release.layout)
+    const [node, cli] = command
+    const script = options.bridge(release)
+    const host = options.host(release)
+    if (!host) throw new RoamFailure('unsupported')
+    current.host = host
+    current.halt = async () => {
+      const { exitCode } = await captureOutput(
+        [...command, 'stop', '--wait', '10', '--dir', instance],
+        { timeoutMs: START_MS, maxBytes: 64 * 1024, env: env(), windowsHide: true }
+      ).catch(() => ({ exitCode: 1 }))
+      return exitCode === 0
+    }
+    let credential: Readonly<{ generation: string; value: string }> | undefined
+    let place: string | undefined
+    /** The limit that the last bridge was opened with. */
+    let capUsd: number | undefined
+    const target = async (nativeWorkspaceId: string) => {
+      if (life.signal.aborted) return undefined
+      let bound = await host.refresh()
+      if (life.signal.aborted) return undefined
+      bound ??= await host.start()
+      if (!bound || life.signal.aborted) return undefined
+      if (credential?.generation !== bound.generation)
+        credential = {
+          generation: bound.generation,
+          value: await signIn(command, bound.port),
+        }
+      const { value } = credential
+      capUsd = options.capUsd(workspaceId)
+      return {
+        command: [node, script] as const,
+        cwd: instance,
+        env: env(),
+        open: {
+          port: bound.port,
+          credential: value,
+          nativeWorkspaceId,
+          authority: 'own_account' as const,
+          spend: {
+            capUsd,
+            file: join(privateFolder(dataDir, 'roam-spend'), `${nameOf(workspaceId)}.json`),
+          },
+          stop: [cli, 'stop', '--wait', '10', '--dir', instance],
+          claim: join(instance, 'adea-bridge'),
+          // Until a bridge of this start has answered, a run that Roam holds is a left-over: nobody
+          // here counts what it spends, so the first bridge stops it.
+          ...(current.answered ? { takeOver: true as const } : {}),
+        },
+        current: () => !life.signal.aborted && scopeKey(bound.scope) === current.key,
+      }
+    }
+    const onClosed = (reason: string) => {
+      if (reason === 'signed_out') credential = undefined
+    }
+
+    async function map(): Promise<string> {
+      const known = places()[workspaceId]
+      if (known) return known
+      const top = createRoamBridgeProcess({ target: () => target(''), onClosed })
+      current.bridge = top
+      const folder = privateFolder(dataDir, 'roam-files', nameOf(workspaceId))
+      const made = await top.call('roam.makePlace', { name: 'Adea', folder }, life.signal)
+      const workspace = 'ok' in made && (made.ok as { workspace?: unknown } | null)?.workspace
+      if (typeof workspace !== 'string' || !workspace) throw new RoamFailure('start_failed')
+      current.answered = true
+      writeFileDurably(
+        join(instance, 'adea-places.json'),
+        `${JSON.stringify({ ...places(), [workspaceId]: workspace }, null, 2)}\n`,
+        { mode: 0o600, directoryMode: 0o700 }
+      )
+      top.replace()
+      await top.close()
+      return workspace
+    }
+
+    let since = performance.now()
+    for (let attempt = 0; !life.signal.aborted; attempt += 1) {
+      try {
+        place ??= await map()
+        const at = place
+        const bridge = (current.bridge = createRoamBridgeProcess({
+          target: () => target(at),
+          onClosed,
+        }))
+        for (const step of STARTUP_STEPS) {
+          const answer = await bridge.call(step.op, step.input(at), life.signal)
+          if ('error' in answer)
+            throw new RoamFailure(
+              answer.error.code === 'unavailable' ? 'start_failed' : 'prepare_failed'
+            )
+          current.answered = true
+        }
+        if (life.signal.aborted) return
+        // The limit changed while this bridge was opening: it would count against the old one.
+        if (capUsd !== options.capUsd(workspaceId)) {
+          bridge.replace()
+          continue
+        }
+        attempt = 0
+        current.ready = true
+        set('ready')
+        // Open for as long as the bridge is. Its end means that the bridge, Roam or the sign-in is
+        // gone, and with it the count of what is spent, so another is opened at once.
+        await new Promise<void>((resolve) => {
+          const stop = bridge.watch(
+            'roam.watchPlace',
+            { workspace: at },
+            { event: () => {}, end: () => resolve() }
+          )
+          life.signal.addEventListener('abort', () => (stop(), resolve()), { once: true })
+        })
+        current.ready = false
+        if (life.signal.aborted) return
+        // Only the watch may have ended, as when the place is gone. The bridge must not stay behind.
+        bridge.replace()
+        since = performance.now()
+        set('starting')
+      } catch (error) {
+        if (life.signal.aborted) return
+        const known = error instanceof RoamFailure ? error.code : 'start_failed'
+        // A step that is refused is refused again; only a Roam that did not answer is tried again,
+        // which may also be one that an earlier start of Adea is still stopping.
+        const again = known === 'start_failed' || known === 'sign_in_failed'
+        if (!again || performance.now() - since >= (options.startMs ?? START_MS)) throw error
+        current.bridge?.replace()
+      }
+      await pause(Math.min(RETRY_MS * 2 ** attempt, RETRY_LIMIT_MS), life.signal)
+    }
+  }
+
+  /** Ends every run and then Roam, and says whether that is sure. */
+  async function finish(ending: Run): Promise<boolean> {
+    ending.ready = false
+    ending.life.abort()
+    // Before a bridge has answered there may be a Roam that is still starting, and a start that
+    // waits for it. Stopping it ends both.
+    const { answered } = ending
+    if (!answered) await ending.halt?.()
+    // The bridge stops every run and says whether it could.
+    const quiet = (await ending.bridge?.close()) ?? true
+    const stopped = !ending.host || (await ending.host.stop()) || (await ending.halt?.()) === true
+    ending.host?.dispose()
+    return stopped && (quiet || !answered)
+  }
+
+  async function end(ending: Run): Promise<void> {
+    if (state === 'installing') runtime.cancel()
+    set('stopping')
+    ending.life.abort()
+    await ending.done
+    if (await finish(ending)) set('off')
+    else set('failed', 'stop_unconfirmed')
+  }
+
+  const served = () => (!closed && options.wanted() ? options.scope() : undefined)
+
+  let renewing: ReturnType<typeof setInterval> | undefined
+  const quitting = new AbortController()
+  async function renew(withinMs: number): Promise<void> {
+    if (closed || !options.renew) return
+    const waited = new AbortController()
+    const asked = options.renew(withinMs).catch(() => {})
+    await Promise.race([
+      asked,
+      pause(RENEW_WAIT_MS, AbortSignal.any([quitting.signal, waited.signal])),
+    ])
+    waited.abort()
+  }
+  /** Goes on while Roam is on, also without a run: one that ended offline comes back. */
+  function keepRenewing(): void {
+    const on = !closed && options.wanted() && options.renew !== undefined
+    if (!on) {
+      clearInterval(renewing)
+      renewing = undefined
+    } else if (!renewing) {
+      renewing = setInterval(async () => {
+        await renew(Number.POSITIVE_INFINITY)
+        const scope = served()
+        if ((scope && scopeKey(scope)) !== run?.key) void apply()
+      }, options.renewMs ?? RENEW_MS)
+      renewing.unref?.()
+    }
+  }
+
+  async function follow(): Promise<void> {
+    keepRenewing()
+    // The right may only have lapsed: nothing is ended before that was asked.
+    if (!served() && !closed && options.wanted()) await renew(0)
+    const scope = served()
+    const key = scope && scopeKey(scope)
+    if (run && (run.key !== key || state === 'failed')) {
+      const ending = run
+      run = undefined
+      await end(ending)
+    }
+    if (!scope || !key || run) return
+    const next: Run = {
+      scope: { ...scope },
+      key,
+      life: new AbortController(),
+      bridge: undefined,
+      host: undefined,
+      halt: undefined,
+      answered: false,
+      ready: false,
+      done: Promise.resolve(),
+    }
+    run = next
+    next.done = bring(next).catch(async (error: unknown) => {
+      next.ready = false
+      if (next.life.signal.aborted) return
+      set('failed', error instanceof RoamFailure ? error.code : 'start_failed')
+      // Nothing of a start that failed stays behind: a step may have left an unsafe default in
+      // place, and work in Roam can start by itself.
+      if (!(await finish(next))) options.log?.('desktop shell: Pi Roam stop unconfirmed')
+    })
+  }
+
+  /** Makes what runs match what the person chose and the workspace they are in. */
+  function apply(): Promise<void> {
+    serving = served()?.workspaceId
+    work = work.then(follow, follow)
+    return work
+  }
+
+  /** The workspace's Roam for the window: undefined while its chats do not run here. */
+  function session(workspaceId: string): RoamSession | undefined {
+    const current = run?.scope.workspaceId === workspaceId ? run : undefined
+    // `off` ends a watch for good, so it is not said while an earlier start is only being stopped.
+    if (!current && serving !== workspaceId) return undefined
+    // The right to run here can lapse with no event: a sign-out, or an account that was not
+    // checked for too long. Then nobody gets in, and what runs is ended.
+    const scope = served()
+    if (scope?.workspaceId !== workspaceId || (current && scopeKey(scope) !== current.key)) {
+      void apply()
+      return undefined
+    }
+    const open = () => (current && current === run && current.ready ? current.bridge : undefined)
+    return {
+      call: async (op, input, signal) => open()?.call(op, input, signal) ?? notReady,
+      watch: (op, input, handlers) => {
+        const bridge = open()
+        if (bridge) return bridge.watch(op, input, handlers)
+        queueMicrotask(() => handlers.end(notReady.error))
+        return () => {}
+      },
+    }
+  }
+
+  function status(): RoamHostStatus {
+    const { phase, receivedBytes, totalBytes } = runtime.status()
+    return {
+      on: served() !== undefined,
+      state,
+      ...(code ? { code } : {}),
+      ...(state === 'installing' && totalBytes !== undefined
+        ? { receivedBytes: receivedBytes ?? 0, totalBytes, ...(phase ? { phase } : {}) }
+        : {}),
+    }
+  }
+  /** Tries again after a failure. `reinstall` also replaces Roam's own files. */
+  function retry(input: Readonly<{ reinstall?: boolean }> = {}): Promise<void> {
+    if (input.reinstall) reinstall = true
+    return apply()
+  }
+
+  return {
+    session,
+    apply,
+    status,
+    retry,
+    /** What Settings asks. Answers at once: a first start can take minutes. */
+    control(action: RoamHostAction): RoamHostStatus {
+      // The right to run here can also come with no event: the account server's word is renewed
+      // for the workspace that is already open.
+      if (action === 'apply' || (action === 'status' && state === 'off' && options.wanted()))
+        void apply()
+      else if (action !== 'status') void retry({ reinstall: action === 'reinstall' })
+      return status()
+    },
+    /** After a change of the limit: the next bridge counts against the new one. */
+    limitChanged(): void {
+      if (run?.ready) run.bridge?.replace()
+    },
+    /** Adea quits. What this cannot wait for goes on in the bridge, which outlives this process. */
+    async close(): Promise<void> {
+      closed = true
+      quitting.abort()
+      keepRenewing()
+      await apply()
+    },
+  }
+}

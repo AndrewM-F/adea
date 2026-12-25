@@ -8,7 +8,7 @@ import {
   type RoamOps,
 } from '@adea-ai/types/roam'
 
-export type RoamRequestKind = 'call' | 'cancel' | 'watch' | 'unwatch' | 'next'
+export type RoamRequestKind = 'call' | 'cancel' | 'watch' | 'unwatch' | 'next' | 'host'
 export type RoamFailure = Readonly<{ error: Readonly<{ code: string; reason?: string }> }>
 /** One event of a watch, or its end. `seq` counts up within a stream. */
 export type RoamFrame = Readonly<{
@@ -44,6 +44,13 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
     ? (value as Record<string, unknown>)
     : undefined
 
+/** The value of an answered request, or a RoamError. */
+export function roamAnswer(answer: unknown): unknown {
+  const error = failure(answer)
+  if (error) throw error
+  return record(answer)?.ok
+}
+
 function failure(answer: unknown): RoamError | undefined {
   const row = record(answer)
   if (!row) return new RoamError('unavailable')
@@ -64,6 +71,8 @@ type Watch = {
   /** The id of the current opening. Each opening has a new one, so late frames are ignored. */
   wire: string
   opened: boolean
+  /** Openings since its last event. One that opens and ends at once waits longer each time. */
+  tries: number
 }
 
 /** One view's mistake is reported as uncaught and does not stop the other views' events. */
@@ -101,7 +110,7 @@ export function createRoamConnection<Ops = RoamOps>(
   }
 
   async function open(watch: Watch): Promise<void> {
-    for (let attempt = 0; ; attempt += 1) {
+    for (;;) {
       watches.delete(watch.wire)
       const wire = crypto.randomUUID()
       const on = stream
@@ -121,7 +130,7 @@ export function createRoamConnection<Ops = RoamOps>(
         void poll()
         return
       }
-      await pause(attempt)
+      await pause(watch.tries++)
       if (!watches.has(wire)) return
     }
   }
@@ -129,7 +138,7 @@ export function createRoamConnection<Ops = RoamOps>(
   async function reopen(watch: Watch): Promise<void> {
     const { wire } = watch
     watch.opened = false
-    await pause(0)
+    await pause(watch.tries++)
     if (watches.has(wire)) await open(watch)
   }
 
@@ -139,10 +148,18 @@ export function createRoamConnection<Ops = RoamOps>(
     after = frame.seq
     const watch = watches.get(frame.id)
     if (!watch) return
-    if (frame.end !== true) return tell(() => watch.onEvent(frame.event as never))
+    if (frame.end !== true) {
+      watch.tries = 0
+      return tell(() => watch.onEvent(frame.event as never))
+    }
     const error = failure(frame)
     if (error?.code === 'unavailable') void reopen(watch)
     else end(watch, error)
+  }
+
+  function renew(): void {
+    stream = crypto.randomUUID()
+    after = 0
   }
 
   async function poll(): Promise<void> {
@@ -155,12 +172,14 @@ export function createRoamConnection<Ops = RoamOps>(
         continue
       }
       // The machine no longer knows this stream, or was not reached: start a new one.
-      stream = crypto.randomUUID()
-      after = 0
+      renew()
       for (const watch of watches.values()) if (watch.opened) void reopen(watch)
-      break
+      polling = false
+      return
     }
     polling = false
+    // The machine drops a stream that nobody reads, and would count a later one from the start.
+    renew()
   }
 
   return {
@@ -176,15 +195,13 @@ export function createRoamConnection<Ops = RoamOps>(
       signal?.addEventListener('abort', abort, { once: true })
       try {
         const answer = await Promise.race([ask('call', { id, op, input }), aborted.promise])
-        const error = failure(answer)
-        if (error) throw error
-        return record(answer)?.ok as never
+        return roamAnswer(answer) as never
       } finally {
         signal?.removeEventListener('abort', abort)
       }
     },
     watch(op, input, { onEvent, onEnd }) {
-      const watch: Watch = { op, input, onEvent, onEnd, wire: '', opened: false }
+      const watch: Watch = { op, input, onEvent, onEnd, wire: '', opened: false, tries: 0 }
       void open(watch)
       return () => {
         if (watches.delete(watch.wire) && watch.opened)

@@ -8,9 +8,11 @@ import { withTelemetryOptOut } from '../telemetry-opt-out'
 
 const PROTOCOL = 1
 const MAX_LINE = 8 * 1024 * 1024
-const READY_MS = 45_000
-/** Longer than the bridge's own six seconds to leave. */
-const EXIT_MS = 8_000
+/** Longer than a bridge takes to wait for an earlier one, connect to a Roam that is busy starting,
+ * and stop what that Roam still ran. */
+const READY_MS = 120_000
+/** Longer than the bridge takes to stop every run and then Roam. */
+const EXIT_MS = 75_000
 
 type RoamBridgeTarget = Readonly<{
   /** The release's own Node and the bridge file. */
@@ -23,6 +25,15 @@ type RoamBridgeTarget = Readonly<{
     nativeWorkspaceId: string
     /** Who pays for runs, from the desktop's own state. Left out, no run can be started. */
     authority?: 'own_account'
+    /** The person's soft limit, and the file that keeps the count. */
+    spend?: Readonly<{ capUsd: number; file: string }>
+    /** What the release's Node runs to stop this Roam, once the bridge has stopped every run. */
+    stop: readonly string[]
+    /** One file for this Roam, the same for every bridge. A bridge that finds another one still
+     * stopping it waits, and then ends as `unavailable`: that Roam is gone. */
+    claim: string
+    /** Goes on with the runs it finds. Only true for a bridge that follows one of this process. */
+    takeOver?: true
   }>
   /** Whether the scope, the instance and its launch are still those this target was made for. */
   current: () => boolean
@@ -48,10 +59,11 @@ const unavailable = (reason?: string): RoamAnswer => ({
 })
 const gone = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null
 
-/** Lets the bridge end by itself, and ends it when it does not. */
-function leave(child: ChildProcess): void {
-  if (gone(child)) return
-  child.stdin?.end()
+/** Lets the bridge end by itself, and ends it when it does not. The end of stdin tells it to stop
+ * every run and Roam, as it does when this process dies; `keep` leaves both to the next bridge. */
+function leave(child: ChildProcess, keep = false): void {
+  if (gone(child) || child.stdin?.writableEnded) return
+  child.stdin?.end(keep ? '{"keep":true}\n' : undefined)
   const timer = setTimeout(() => child.kill('SIGKILL'), EXIT_MS)
   child.once('exit', () => clearTimeout(timer))
 }
@@ -65,7 +77,13 @@ export function createRoamBridgeProcess(
     onClosed?: (code: string) => void
     readyMs?: number
   }>
-): RoamSession & Readonly<{ close: () => Promise<void> }> {
+): RoamSession &
+  Readonly<{
+    /** Ends this bridge and leaves Roam running: the next request opens another with a new target. */
+    replace: () => void
+    /** Stops every run, then Roam. False when that was not confirmed. */
+    close: () => Promise<boolean>
+  }> {
   let link: Link | undefined
   let opening: Promise<Link | undefined> | undefined
   let closed = false
@@ -76,9 +94,9 @@ export function createRoamBridgeProcess(
     if (to.child.stdin?.writable) to.child.stdin.write(`${JSON.stringify(value)}\n`)
   }
 
-  function lose(lost: Link, reason?: string): void {
+  function lose(lost: Link, reason?: string, keep = false): void {
     if (link === lost) link = undefined
-    leave(lost.child)
+    leave(lost.child, keep)
     const requests = [...lost.requests.values()]
     lost.requests.clear()
     for (const { done } of requests) done(unavailable(reason))
@@ -229,21 +247,24 @@ export function createRoamBridgeProcess(
         done: (answer) => end(answer && 'error' in answer ? answer.error : undefined),
       })
     },
-    /** Resolves once every bridge process has ended. */
+    replace() {
+      if (link) lose(link, undefined, true)
+    },
     async close() {
       closed = true
       if (link) lose(link)
       for (const child of children) leave(child)
       await opening
-      await Promise.all(
+      const codes = await Promise.all(
         [...children].map(
           (child) =>
-            new Promise<void>((resolve) => {
-              if (gone(child)) resolve()
-              else child.once('close', () => resolve())
+            new Promise<number | null>((resolve) => {
+              if (gone(child)) resolve(child.exitCode)
+              else child.once('close', resolve)
             })
         )
       )
+      return codes.every((code) => code === 0)
     },
   }
 }

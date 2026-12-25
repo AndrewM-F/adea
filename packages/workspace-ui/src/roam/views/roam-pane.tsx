@@ -26,7 +26,9 @@ import {
 export type ReadyLocation = Extract<RoamLocation, { kind: 'ready' }>
 /** Draws a view, or returns undefined for a kind this app has no view for. */
 export type RenderRoamView = (
-  view: Accessor<Readonly<{ address: RoamAddress; location: ReadyLocation }>>
+  view: Accessor<Readonly<{ address: RoamAddress; location: ReadyLocation }>>,
+  /** Back leaves the view for the list of them, in the same pane. */
+  pane: Readonly<{ onBack: () => void }>
 ) => JSX.Element | undefined
 
 type Watched<Value> =
@@ -90,6 +92,7 @@ export function RoamPaneView(props: {
   address: RoamAddress
   render: RenderRoamView
   onName: (name: string | undefined) => void
+  onBack: () => void
   onClose: () => void
 }) {
   // Keyed by the address's parts: a layout change that keeps the address keeps the watch.
@@ -123,7 +126,9 @@ export function RoamPaneView(props: {
               />
             }
           >
-            {props.render(() => ({ address: props.address, location: location() })) ?? (
+            {props.render(() => ({ address: props.address, location: location() }), {
+              onBack: () => props.onBack(),
+            }) ?? (
               <EmptyState
                 class="h-full"
                 headingLevel={2}
@@ -155,6 +160,7 @@ export function RoamPaneView(props: {
 export function RoamViewPicker(props: {
   roam: RoamConnection<RoamViewOps>
   workspace: string
+  canShow?: ((kind: string) => boolean) | undefined
   onPick: (address: RoamAddress) => void
 }) {
   const watched = createWatched<readonly RoamThing[]>((handlers) =>
@@ -163,7 +169,9 @@ export function RoamViewPicker(props: {
   watched.follow(() => props.workspace)
   const things = () => {
     const state = watched.state()
-    return state.kind === 'value' ? state.value.filter(({ openable }) => openable) : undefined
+    return state.kind === 'value'
+      ? state.value.filter(({ openable, kind }) => openable && props.canShow?.(kind) !== false)
+      : undefined
   }
   return (
     <Switch fallback={<PaneSkeleton />}>

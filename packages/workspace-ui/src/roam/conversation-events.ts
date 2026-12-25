@@ -16,6 +16,7 @@ import type {
 } from '@adea-ai/types/roam/conversation'
 
 import type { RoamConversationState } from './conversation-store'
+import { sentText } from './sent-text'
 
 /** The transcript draws this much of one text, and an event holds this many bytes. */
 const TEXT_MAX = 32_000
@@ -199,18 +200,22 @@ const entryEvents = (entry: RoamEntry, place: Place, calls: Map<string, string>)
   const id = eventOfEntry(entry.id)
   switch (entry.type) {
     case 'input':
-    case 'chat':
+    case 'chat': {
+      // Roam's own note that a request was answered has no words; the request itself is drawn.
+      if (entry.author.kind === 'system' && !entry.text.trim()) return []
+      const said = sentText(entry.text)
       return [
         {
           kind: 'turn.user_input',
           id,
           payload: {
             text:
-              wellFormed(fits(entry.text) ? entry.text : entry.text.slice(0, 16_000)) ||
+              wellFormed(fits(said) ? said : said.slice(0, 16_000)) ||
               (entry.type === 'input' && entry.images.length ? 'Image' : 'Message'),
           },
         },
       ]
+    }
     case 'answer': {
       const made = answer(entry.parts, place, calls, false)
       const failed = failureText(entry.stop, entry.error)
@@ -218,7 +223,12 @@ const entryEvents = (entry: RoamEntry, place: Place, calls: Map<string, string>)
         made.push({
           kind: 'turn.result',
           id,
-          payload: { messageId: id, summary: wellFormed(failed.slice(0, 8_000)), isError: true },
+          payload: {
+            messageId: id,
+            summary: wellFormed(failed.slice(0, 8_000)),
+            // A person's stop went as it should.
+            isError: entry.stop !== 'aborted',
+          },
         })
       return made
     }
@@ -353,4 +363,16 @@ export function createRoamTranscript(
       )
     return events
   }
+}
+
+/** The event to scroll to for an entry. An answer has one for each part: its first words count. */
+export function eventForEntry(
+  target: RoamConversationTarget,
+  entries: readonly RoamEntry[],
+  id: number
+): string | undefined {
+  const events = createRoamTranscript(target)({ entries }).filter(
+    ({ seq }) => Math.floor(Number(seq) / 1000) === id
+  )
+  return (events.find(({ kind }) => kind === 'turn.assistant_message') ?? events[0])?.eventId
 }

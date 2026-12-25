@@ -95,6 +95,15 @@ describe('security CLI failure classification (pure)', () => {
     expect(
       classifySecurityFailure({ exitCode: 1, stderr: 'errSecAuthFailed: authentication failed' })
     ).toMatchObject({ reason: 'access_denied' })
+    // A missing or unwritable keychain is never an absent item, though the text is alike.
+    for (const stderr of [
+      'security: SecKeychainItemCreateFromContent (<default>): Write permissions error.',
+      'security: SecKeychainCopyDefault: A default keychain could not be found.',
+      'security: SecKeychainSearchCopyNext: The specified keychain could not be found.',
+    ])
+      expect(classifySecurityFailure({ exitCode: 1, stderr })).toMatchObject({
+        reason: 'no_writable_keychain',
+      })
     expect(classifySecurityFailure({ exitCode: 70, stderr: 'segmentation fault' })).toMatchObject({
       reason: 'process_failure',
     })
@@ -151,6 +160,7 @@ describe('vault key store adapter (injected runner)', () => {
   for (const [reason, message] of [
     ['keychain_locked', 'the keychain is locked'],
     ['access_denied', 'ACL denied the read'],
+    ['no_writable_keychain', 'no keychain to write to'],
     ['process_failure', 'security exited 70'],
     ['timeout', 'security hung and was killed'],
     ['unavailable_executable', '/usr/bin/security is missing'],

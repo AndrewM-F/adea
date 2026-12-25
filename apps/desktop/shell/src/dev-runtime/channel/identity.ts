@@ -133,6 +133,8 @@ type LocalIdentityRecord = Readonly<{
 type MembershipRecord = Readonly<{
   principal: string
   workspaceId: string
+  /** The account server named it the personal workspace of the account that is signed in. */
+  personal?: true
   verifiedAt: string
   expiresAt: string
 }>
@@ -190,6 +192,19 @@ export type DesktopIdentityAuthority = Readonly<{
    *  UI surfaces read this to keep sign-in an optional upgrade, never a
    *  gate. */
   identityKind(): DesktopIdentityKind
+  /**
+   * Whether the active workspace is the signed-in person's own personal one, by the account
+   * server's word and not a window's. False for every other workspace, for a word that is missing
+   * or has lapsed, and once nobody is signed in.
+   */
+  personalWorkspace(): boolean
+  /**
+   * Asks the account server about the active device workspace again with the saved sign-in, when
+   * its membership lapses within `withinMs` or already has. The active scope never changes. An
+   * answer of no removes the membership at once; no answer leaves it as it was, so offline it
+   * still lapses. Never throws.
+   */
+  renewMembership(withinMs: number): Promise<void>
   /**
    * The gate's admission check. Synchronous and total: it must run before
    * capability derivation and dispatch, and it fails closed on a mismatch
@@ -474,6 +489,8 @@ export function createDesktopIdentityAuthority(options: {
   const now = options.now ?? (() => Date.now())
   const localScope = loadOrCreateLocalIdentity(options.dataDir, now)
   let selectionGeneration = 0
+  /** The sign-in and workspace that a renewal was refused for: not asked again until a selection. */
+  let denied: string | undefined
   function assertCurrentSelection(request: number) {
     if (request !== selectionGeneration)
       throw new ChannelRejection(
@@ -521,16 +538,31 @@ export function createDesktopIdentityAuthority(options: {
     )
   }
 
+  /** Only an account has a personal workspace; a temporary credential's is never marked so. */
+  async function verifiedWorkspaces(
+    proof: MembershipProof
+  ): Promise<readonly CloudWorkspaceEntry[]> {
+    const { verifier } = options
+    if (proof.session && verifier.listWorkspaces) return verifier.listWorkspaces(proof)
+    return (await verifier.verifySession(proof)).map((id) => ({ id }))
+  }
+
   /** The cloud listing is authoritative for its principal: it replaces every
    *  cached membership of that credential, so a removed membership stops
    *  admitting offline selection at the next online check. */
-  function recordMemberships(principal: string, workspaceIds: readonly string[]): void {
+  function recordMemberships(principal: string, entries: readonly CloudWorkspaceEntry[]): void {
     const at = now()
     const verifiedAt = new Date(at).toISOString()
     const expiresAt = new Date(at + IDENTITY_LIMITS.membershipCacheTtlMs).toISOString()
-    const fresh = [...new Set(workspaceIds)]
-      .filter((id) => UUID_PATTERN.test(id))
-      .map((workspaceId) => ({ principal, workspaceId, verifiedAt, expiresAt }))
+    const fresh = [...new Map(entries.map((entry) => [entry.id, entry])).values()]
+      .filter(({ id }) => UUID_PATTERN.test(id))
+      .map(({ id, personal }) => ({
+        principal,
+        workspaceId: id,
+        ...(personal ? { personal } : {}),
+        verifiedAt,
+        expiresAt,
+      }))
     const others = liveMemberships().filter((record) => record.principal !== principal)
     const merged = [...others, ...fresh]
       .toSorted((left, right) => Date.parse(right.verifiedAt) - Date.parse(left.verifiedAt))
@@ -614,6 +646,57 @@ export function createDesktopIdentityAuthority(options: {
     },
     identityKind() {
       return activeIdentity().kind
+    },
+    personalWorkspace() {
+      const active = activeIdentity()
+      if (active.kind !== 'device') return false
+      const { principal, workspaceId } = active.selection
+      if (cachedMembership(principal, workspaceId)?.personal !== true) return false
+      try {
+        return Boolean(options.readSession())
+      } catch {
+        // A store that can't be read now, as while a renewed sign-in is being saved, says nothing
+        // about a sign-out. The membership above still ends the right by itself.
+        return true
+      }
+    },
+    async renewMembership(withinMs) {
+      const active = activeIdentity()
+      if (active.kind !== 'device') return
+      const { principal, workspaceId } = active.selection
+      const known = cachedMembership(principal, workspaceId)
+      if (known && Date.parse(known.expiresAt) - now() > withinMs) return
+      const saved = () => {
+        try {
+          return options.readSession() ?? undefined
+        } catch {
+          return undefined
+        }
+      }
+      const session = saved()
+      if (!session) return
+      const renewing = credentialDigest('desktop', session.credential)
+      if (denied === `${renewing}\n${workspaceId}`) return
+      const request = selectionGeneration
+      // A selection, a sign-out or a rotated credential since then makes the answer count for nothing.
+      const current = () =>
+        request === selectionGeneration &&
+        loadSelection()?.workspaceId === workspaceId &&
+        saved()?.credential === session.credential
+      try {
+        const workspaces = await verifiedWorkspaces({ session })
+        if (!current()) return
+        recordMemberships(renewing, workspaces)
+      } catch (error) {
+        const refused = error instanceof ChannelRejection && error.code === 'unauthenticated'
+        if (!refused || !current()) return
+        forgetPrincipal(renewing)
+      }
+      // The credential may have been rotated since the selection; what it proved then ends here.
+      if (principal !== renewing) forgetPrincipal(principal)
+      if (cachedMembership(renewing, workspaceId))
+        selectionStore.save([{ ...active.selection, principal: renewing }])
+      else denied = `${renewing}\n${workspaceId}`
     },
     assertCommandScope(scope) {
       const active = activeIdentity().scope
@@ -716,7 +799,7 @@ export function createDesktopIdentityAuthority(options: {
         throw new ChannelRejection('unauthenticated', 'the desktop session has expired', 401)
       }
       try {
-        const workspaces = await options.verifier.verifySession(credential.proof)
+        const workspaces = await verifiedWorkspaces(credential.proof)
         assertCurrentSelection(request)
         recordMemberships(credential.principal, workspaces)
       } catch (error) {
@@ -756,6 +839,7 @@ export function createDesktopIdentityAuthority(options: {
           409
         )
       }
+      denied = undefined
       const previous = activeIdentity().scope
       selectionStore.save([
         {

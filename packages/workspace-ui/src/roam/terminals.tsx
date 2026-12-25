@@ -101,6 +101,9 @@ function AttachedTerminal(props: { roam: Roam; session: string; row: RoamTermina
         <EmptyState
           title={roamProblem(failure(), 'Terminals').title}
           detail={roamProblem(failure(), 'Terminals').detail}
+          {...(roamProblem(failure(), 'Terminals').retry
+            ? { action: () => setFailure(undefined), actionLabel: 'Try again' }
+            : {})}
         />
       }
     >
@@ -126,17 +129,18 @@ function AttachedTerminal(props: { roam: Roam; session: string; row: RoamTermina
   )
 }
 
-/** Everything Roam still runs on one machine, so a terminal whose chat is gone can be stopped. */
+/** Everything Roam still runs on one machine, of any chat, so a terminal whose chat is gone can be
+ * stopped. Roam answers the same for each place that has the machine; the session is one. */
 function MachineTerminals(props: {
   roam: Roam
-  workspace: string
+  session: string
   machine: string
   onStop(stopping: Stopping): void
 }) {
   const [kept, setKept] = createSignal<readonly RoamKeptTerminal[]>()
   const [failure, setFailure] = createSignal<RoamError>()
   createEffect(
-    () => ({ roam: props.roam, workspace: props.workspace, machine: props.machine }),
+    () => ({ roam: props.roam, workspace: props.session, machine: props.machine }),
     ({ roam, ...place }) =>
       roam.watch('terminals.watchMachine', place, {
         onEvent: (event) => setKept(event.terminals),
@@ -187,7 +191,7 @@ function MachineTerminals(props: {
                           program: name(),
                           stop: () =>
                             props.roam.call('terminals.killOnMachine', {
-                              workspace: props.workspace,
+                              workspace: props.session,
                               machine: props.machine,
                               kept: row().kept,
                             }),
@@ -208,7 +212,7 @@ function MachineTerminals(props: {
 }
 
 /** A Roam session's terminals. They keep running when this view, the app or Roam closes. */
-export function RoamTerminals(props: { roam: Roam; workspace: string; session: string }) {
+export function RoamTerminals(props: { roam: Roam; session: string }) {
   const [listed, setListed] = createSignal<Listed>()
   const [failure, setFailure] = createSignal<RoamError>()
   const [attempt, setAttempt] = createSignal(0)
@@ -376,7 +380,7 @@ export function RoamTerminals(props: { roam: Roam; workspace: string; session: s
                     <div class="px-2 pb-2">
                       <MachineTerminals
                         roam={props.roam}
-                        workspace={props.workspace}
+                        session={props.session}
                         machine={on().machine}
                         onStop={setStopping}
                       />

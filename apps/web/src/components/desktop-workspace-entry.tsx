@@ -27,6 +27,7 @@ import { devPullStatus } from '../lib/dev-pull'
 import { showChatConversation } from '../lib/dev-chat-open'
 import type { StartSurfaceSettingsProps } from '@adea-ai/workspace-ui/start-surface-settings'
 import type { WorkspaceSummary } from '@adea-ai/types'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam'
 import {
   currentDesktopWindow,
   invoke,
@@ -55,12 +56,7 @@ import {
   type DesktopDevScopeSelector,
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
-import {
-  createDesktopLocalAgentPort,
-  createDesktopSignedInExternalAgents,
-  createDesktopThisMachineModels,
-  localAgentServesWorkspace,
-} from '../lib/desktop-local-agent'
+import { createDesktopThisMachineModels, routeDesktopWorkspace } from '../lib/desktop-local-agent'
 import { createDesktopAppPackages } from '../lib/desktop-app-packages'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
@@ -993,24 +989,27 @@ function DesktopWorkspace(props: {
   // machine's port the first time they connect (a memo computes when it is created; an effect
   // would only apply once the surfaces had already connected).
   createMemo(() => {
-    const client = props.client
-    const workspaceId = props.activeWorkspace.id
-    if (!localAgentServesWorkspace({ signedIn: signedIn(), deviceLocal: props.deviceLocal })) {
-      client.useLocalAgent(workspaceId, null)
-      // Agents that live with a provider are still linked from this machine: it carries the link,
-      // and the workspace's chat with the agent is Adea's.
-      client.useSignedInExternalAgents(createDesktopSignedInExternalAgents())
-      // So are the bots that reach the workspace's agents from a chat app (adea#493).
-      client.useSignedInMessaging(createDesktopLocalAgentPort())
-      onCleanup(() => {
-        client.useSignedInExternalAgents(null)
-        client.useSignedInMessaging(null)
+    onCleanup(
+      routeDesktopWorkspace(props.client, {
+        workspaceId: props.activeWorkspace.id,
+        signedIn: signedIn(),
+        deviceLocal: props.deviceLocal,
       })
-      return
-    }
-    client.useLocalAgent(workspaceId, createDesktopLocalAgentPort())
-    onCleanup(() => client.useLocalAgent(workspaceId, null))
+    )
   })
+  // Whether the workspace's chats run in this computer's Pi Roam. The shell decides, from the saved
+  // choice and the identity it holds; every answer to Settings says it again.
+  const [roamOn, setRoamOn] = createSignal<string>()
+  const roamHost = async (action: RoamHostAction): Promise<RoamHostStatus> => {
+    const workspaceId = props.activeWorkspace.id
+    const status = await props.client.roamHost(workspaceId, action)
+    if (props.activeWorkspace.id === workspaceId) setRoamOn(status.on ? workspaceId : undefined)
+    return status
+  }
+  createEffect(
+    () => [props.activeWorkspace.id, signedIn(), props.deviceLocal],
+    () => void roamHost('status').catch(() => setRoamOn(undefined))
+  )
   const accountLabel = () => (signedIn() ? (props.accountLabel ?? 'Account') : 'Not signed in')
   // Invariant services are built once: rebuilding the object per evaluation
   // would also rebuild the dev runtime service on every busy/version update.
@@ -1257,6 +1256,11 @@ function DesktopWorkspace(props: {
     deviceSync: desktopDeviceSyncService,
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,
+    get roam() {
+      const { id } = props.activeWorkspace
+      return roamOn() === id ? props.client.roam(id) : undefined
+    },
+    roamHost,
     privateContent: localContentAuthority,
     voice,
     // Voice mode in Agent conversations runs here only, over the shell's voice helpers.

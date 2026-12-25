@@ -1,0 +1,535 @@
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RoamAgentOps } from '../../src/roam/areas'
+import type { RoamReturned } from '@adea-ai/types/roam/conversation'
+import type { RoamMentionPart } from '@adea-ai/types/roam/mentions'
+import type { RoamSpend } from '@adea-ai/types/roam/spend'
+
+GlobalRegistrator.register()
+
+const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
+const { RoamError } = await import('@adea-ai/types/roam/core')
+const { EMPTY_DRAFT, messageParts, returnedDraft, RoamComposer } =
+  await import('../../src/roam/conversation-composer')
+const { RoamSessionComposer } = await import('../../src/roam/session-composer')
+const { RoamNewSession } = await import('../../src/roam/new-session')
+const { browseRoamFolders, firstModel } = await import('../../src/roam/session-controls')
+const { roamFailure, spendBlocked, spendWords } = await import('../../src/roam/session-words')
+const { fakeRoam, settle } = await import('./roam-fake')
+const { until } = await import('./until')
+
+const mounted: (() => void)[] = []
+afterEach(() => {
+  for (const dispose of mounted.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+const show = (view: () => unknown) => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  mounted.push(render(view as never, root))
+  return root
+}
+const button = (root: HTMLElement, name: string) =>
+  [...root.querySelectorAll('button')].find(
+    (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === name
+  )
+const field = (root: HTMLElement) =>
+  root.querySelector<HTMLTextAreaElement>('textarea[data-slot="composer-input"]')!
+const type = (root: HTMLElement, text: string) => {
+  field(root).value = text
+  field(root).dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
+}
+
+const mention = (label: string): RoamMentionPart => ({
+  kind: 'mention',
+  type: 'pi.mentions.party',
+  subject: { kind: 'person', id: label },
+  label,
+})
+const spend = (more: Partial<RoamSpend> = {}): RoamSpend => ({
+  state: 'open',
+  spentUsd: 0,
+  capUsd: 50,
+  unpricedTokens: 0,
+  ...more,
+})
+
+describe('a draft and the message it becomes', () => {
+  test('a picked name is a mention where it stands, and plain text once it was edited', () => {
+    const [ada, adaL] = [mention('Ada'), mention('Ada Lee')]
+    expect(messageParts({ text: 'ask @Ada Lee or @Ada now ', mentions: [ada, adaL] }, [])).toEqual([
+      'ask ',
+      adaL,
+      ' or ',
+      ada,
+      ' now',
+    ])
+    expect(messageParts({ text: 'ask @Ad', mentions: [ada] }, [])).toEqual(['ask @Ad'])
+  })
+
+  test('files follow the words, and can be a message alone', () => {
+    const [a, b] = [mention('a.md'), mention('b.md')]
+    expect(messageParts({ text: '', mentions: [] }, [a, b])).toEqual([a, ' ', b])
+    expect(messageParts({ text: 'read', mentions: [] }, [a])).toEqual(['read', '\n', a])
+  })
+
+  test('a message that came back stands before what was typed since', () => {
+    const returned = {
+      item: 1,
+      text: 'first @Ada',
+      mentions: [
+        { type: 'pi.mentions.party', subject: { kind: 'person', id: 'Ada' }, label: 'Ada' },
+      ],
+    } as unknown as RoamReturned
+    expect(returnedDraft({ text: 'second', mentions: [] }, returned)).toEqual({
+      text: 'first @Ada\n\nsecond',
+      mentions: [mention('Ada')],
+    })
+    expect(returnedDraft(EMPTY_DRAFT, returned).text).toBe('first @Ada')
+  })
+})
+
+test('the spend words promise no hard end', () => {
+  expect(spendWords(spend({ spentUsd: 1.5 }))).toBe(
+    '$1.50 of $50.00 spent. Chats on your own key stop near this limit. They can go slightly over.'
+  )
+  expect(spendBlocked(spend())).toBeUndefined()
+  expect(spendBlocked(spend({ state: 'counting' }))).toContain('You can send in a moment')
+  expect(roamFailure(new RoamError('forbidden', 'spend_not_counted'), 'send')).toContain(
+    'Only an owner of this Pi Roam gets a count.'
+  )
+  expect(spendBlocked(spend({ state: 'reached', spentUsd: 51 }))).toContain('Raise it in Settings')
+})
+
+test('the folder field reads every folder and says when one is not there', async () => {
+  const { roam, made, live } = fakeRoam<RoamAgentOps>(
+    {
+      'sessions.folders': ({ folder }) => {
+        if (folder === '/nope') throw new RoamError('invalid')
+        return { folder: folder ?? '/home/me', folders: ['src'] }
+      },
+    },
+    ({ input, handlers }) => {
+      if (input.path !== '/home/me') return handlers.onEvent({ kind: 'failed', why: 'forbidden' })
+      handlers.onEvent({ kind: 'reading' })
+      handlers.onEvent({
+        kind: 'read',
+        total: 2,
+        entries: [
+          { name: 'src', kind: 'directory' },
+          { name: 'more', kind: 'directory' },
+        ],
+      })
+    }
+  )
+  const browse = browseRoamFolders(roam, 'm1')
+  expect(await browse('~/')).toEqual({
+    parentPath: '/home/me',
+    entries: [
+      { name: 'more', fullPath: '/home/me/more' },
+      { name: 'src', fullPath: '/home/me/src' },
+    ],
+  })
+  // Without the listing, what Roam found by name still shows.
+  expect(await browse('~/src')).toEqual({
+    parentPath: '/home/me/src',
+    entries: [{ name: 'src', fullPath: '/home/me/src/src' }],
+  })
+  expect(made.at(-1)?.input).toEqual({ machine: 'm1', folder: '/home/me/src' })
+  await expect(browse('/nope')).rejects.toThrow('There is no such folder on this machine.')
+  expect(live('files.list')).toHaveLength(0)
+})
+
+const composer = (
+  onSend: Parameters<typeof RoamComposer>[0]['onSend'],
+  more: Partial<Parameters<typeof RoamComposer>[0]> = {}
+) => {
+  const [draft, setDraft] = createSignal(EMPTY_DRAFT)
+  const { roam } = fakeRoam<RoamAgentOps>({})
+  const root = show(() => (
+    <RoamComposer
+      roam={roam}
+      conversationKey="s:1"
+      draft={draft()}
+      onDraftChange={setDraft}
+      onSend={onSend}
+      working={false}
+      workspace={() => undefined}
+      location={() => undefined}
+      {...more}
+    />
+  ))
+  return { root, draft }
+}
+
+describe('sending', () => {
+  test('the same words keep their id until they are taken, so a retry cannot send twice', async () => {
+    const ids: string[] = []
+    let answer = false
+    const { root, draft } = composer(async ({ requestId }) => {
+      ids.push(requestId)
+      if (!answer) throw new RoamError('unavailable')
+    })
+    type(root, 'hello')
+    button(root, 'Send message')!.click()
+    await until(() => ids.length === 1)
+    await settle()
+    expect(draft().text).toBe('hello')
+    answer = true
+    button(root, 'Send message')!.click()
+    await until(() => draft().text === '')
+    type(root, 'hello')
+    button(root, 'Send message')!.click()
+    await until(() => ids.length === 3)
+    expect(ids[1]).toBe(ids[0]!)
+    expect(ids[2]).not.toBe(ids[0]!)
+  })
+
+  test('steer and queue are offered during a run, and nothing is sent while blocked', async () => {
+    const modes: string[] = []
+    const { root } = composer(async ({ whenBusy }) => void modes.push(whenBusy), {
+      working: true,
+      onStop: async () => void modes.push('stop'),
+    })
+    type(root, 'left')
+    button(root, 'Steer')!.click()
+    await until(() => modes.length === 1)
+    await settle()
+    type(root, 'later')
+    button(root, 'Queue')!.click()
+    await until(() => modes.length === 2)
+    button(root, 'Stop')!.click()
+    await until(() => modes.length === 3)
+    expect(modes).toEqual(['steer', 'followUp', 'stop'])
+
+    const held = composer(async () => void modes.push('sent'), {
+      working: true,
+      blocked: 'No',
+      onStop: async () => void modes.push('stop'),
+    })
+    type(held.root, 'x')
+    button(held.root, 'Steer')!.click()
+    button(held.root, 'Queue')!.click()
+    // Stopping is never held back.
+    button(held.root, 'Stop')!.click()
+    await until(() => modes.length > 3)
+    expect(modes.slice(3)).toEqual(['stop'])
+  })
+})
+
+test('sending and stopping follow the person’s role in the session, as it is now', async () => {
+  const { roam, made, live } = fakeRoam<RoamAgentOps>({ 'conversation.stop': () => ({}) })
+  const root = show(() => (
+    <RoamSessionComposer
+      roam={roam}
+      target={{ session: 's', conversation: '1' }}
+      state={{
+        status: 'live',
+        entries: [],
+        older: 'idle',
+        live: { working: true, parts: [], tools: [], compactions: [] },
+      }}
+      agent={undefined}
+      self="me"
+    />
+  ))
+  const scope = (may: string[]) =>
+    live('commands.scope')[0]!.handlers.onEvent({ may, working: true })
+  await until(() => live('commands.scope').length === 1)
+  scope(['read'])
+  type(root, 'go')
+  await until(() => root.innerHTML.includes('Your role in this session does not allow this.'))
+  button(root, 'Steer')!.click()
+  button(root, 'Queue')!.click()
+  await settle()
+  expect(button(root, 'Stop')).toBeUndefined()
+  expect(made.some(({ op }) => op === 'conversation.send')).toBe(false)
+
+  scope(['read', 'send', 'stop'])
+  await until(() => button(root, 'Stop') !== undefined)
+  expect(root.innerHTML).not.toContain('Your role in this session')
+  button(root, 'Stop')!.click()
+  await until(() => made.some(({ op }) => op === 'conversation.stop'))
+})
+
+const live = () => ({
+  status: 'live' as const,
+  entries: [],
+  older: 'idle' as const,
+  live: { working: false, parts: [], tools: [], compactions: [] },
+})
+const agentIn = (session: string) => ({
+  session,
+  main: '1',
+  subagents: [],
+  archivedSubagents: [],
+  location: { machine: 'm1', folder: '/w' },
+  may: { configure: true, archive: true },
+})
+
+const inSession = (calls: Record<string, (input: any) => unknown>) => {
+  const fake = fakeRoam<RoamAgentOps>(calls, ({ op, handlers }) => {
+    if (op === 'commands.scope') handlers.onEvent({ may: ['read', 'send', 'stop'], working: false })
+    if (op === 'spend.watch') handlers.onEvent(spend())
+  })
+  const [session, setSession] = createSignal('a')
+  const root = show(() => (
+    <RoamSessionComposer
+      roam={fake.roam}
+      target={{ session: session(), conversation: '1' }}
+      state={live()}
+      agent={agentIn(session()) as never}
+      self="me"
+    />
+  ))
+  const go = async (to: string) => {
+    setSession(to)
+    await settle()
+  }
+  return { ...fake, root, go }
+}
+
+describe('going from one conversation to another', () => {
+  test('a message taken after the person left is no longer a draft', async () => {
+    let take!: () => void
+    const view = inSession({
+      'conversation.send': () => new Promise((done) => (take = () => done({}))),
+    })
+    await settle()
+    type(view.root, 'sent once')
+    button(view.root, 'Send message')!.click()
+    await until(() => view.made.some(({ op }) => op === 'conversation.send'))
+    await view.go('b')
+    expect(field(view.root).value).toBe('')
+    take()
+    await settle()
+    await view.go('a')
+    expect(field(view.root).value).toBe('')
+  })
+
+  test('a send without an answer keeps its id when the person comes back to it', async () => {
+    const ids: string[] = []
+    const view = inSession({
+      'conversation.send': ({ requestId }) => {
+        ids.push(requestId)
+        if (ids.length === 1) throw new RoamError('unavailable')
+        return {}
+      },
+    })
+    await settle()
+    type(view.root, 'maybe sent')
+    button(view.root, 'Send message')!.click()
+    await until(() => ids.length === 1)
+    await settle()
+    await view.go('b')
+    await view.go('a')
+    expect(field(view.root).value).toBe('maybe sent')
+    button(view.root, 'Send message')!.click()
+    await until(() => ids.length === 2)
+    expect(ids[1]).toBe(ids[0]!)
+  })
+
+  test('files added in one conversation do not go with a message in another', async () => {
+    const view = inSession({
+      'files.attach': () => new Promise(() => {}),
+      'conversation.send': () => ({}),
+    })
+    await settle()
+    const input = view.root.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'private.md')] })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await until(() => view.root.innerHTML.includes('private.md'))
+    await view.go('b')
+    expect(view.root.innerHTML).not.toContain('private.md')
+  })
+})
+
+const ops = (made: { op: string }[]) =>
+  made.map(({ op }) => op).filter((op) => !/models|machines/.test(op))
+
+describe('a new session', () => {
+  const models = {
+    complete: true,
+    providers: [
+      { id: 'off', name: 'Off', available: false, models: [{ id: 'x', name: 'X' }] },
+      { id: 'p', name: 'P', available: true, models: [{ id: 'm', name: 'M', reasoning: true }] },
+    ],
+  }
+  const machines = {
+    machines: [{ id: 'm1', name: 'This', access: 'use', agentsWork: true, ready: true }],
+  }
+  const start = (
+    over: Record<string, (input: any) => unknown> = {},
+    ended?: InstanceType<typeof RoamError>
+  ) => {
+    const opened: unknown[] = []
+    const fake = fakeRoam<RoamAgentOps>(
+      {
+        'sessions.models': () => models,
+        'sessions.machines': () => machines,
+        'sessions.create': () => ({ session: 's', conversation: '1' }),
+        'sessions.remove': () => ({}),
+        'conversation.send': () => ({}),
+        ...over,
+      },
+      ({ op, handlers }) => {
+        if (op === 'files.list') handlers.onEvent({ kind: 'failed', why: 'forbidden' })
+        if (op !== 'spend.watch') return
+        if (ended) handlers.onEnd?.(ended)
+        else handlers.onEvent(spend())
+      }
+    )
+    const root = show(() => (
+      <RoamNewSession roam={fake.roam} onMade={(made) => opened.push(made)} />
+    ))
+    return { ...fake, root, opened, leave: () => mounted.pop()!() }
+  }
+  test('at the spend cap it says so instead of asking for a model, and reads them again after', async () => {
+    let offered: unknown = { complete: true, providers: [] }
+    const view = start({ 'sessions.models': () => offered })
+    await settle()
+    const tell = async (change: Partial<RoamSpend>) => {
+      for (const { handlers } of view.live('spend.watch')) handlers.onEvent(spend(change))
+      await settle()
+    }
+    expect(view.root.innerHTML).toContain('Add a provider first')
+    await tell({ state: 'reached', spentUsd: 51 })
+    expect(view.root.innerHTML).toContain('$51.00 of the $50.00')
+    expect(view.root.innerHTML).not.toContain('Add a provider first')
+    expect(view.root.textContent).not.toContain('No models available')
+    expect(button(view.root, 'Model: Spend cap reached')).toBeDefined()
+    offered = models
+    await tell({ state: 'counting', capUsd: 100 })
+    await tell({ state: 'open', capUsd: 100 })
+    await until(() => button(view.root, 'Model: M') !== undefined)
+    expect(view.root.innerHTML).not.toContain('Spend cap reached')
+  })
+
+  test('the first usable model is chosen', () => {
+    expect(firstModel(models as never)).toEqual({ provider: 'p', model: 'm', thinking: 'medium' })
+  })
+
+  test('is made with its first message, once, and leaves nothing when nothing was sent', async () => {
+    const unused = start()
+    await settle()
+    unused.leave()
+    await settle()
+    expect(ops(unused.made)).toEqual([])
+
+    const used = start()
+    await until(() => used.made.some(({ op }) => op === 'sessions.machines'))
+    await settle()
+    type(used.root, 'go')
+    button(used.root, 'Send message')!.click()
+    await until(() => used.opened.length === 1)
+    used.leave()
+    await settle()
+    expect(ops(used.made)).toEqual(['sessions.create', 'conversation.send'])
+    expect(used.made.find(({ op }) => op === 'sessions.create')?.input).toEqual({
+      model: { provider: 'p', model: 'm', thinking: 'medium' },
+      location: { kind: 'scratch', machine: 'm1' },
+    })
+  })
+
+  test('a send without an answer keeps the session, and sending again uses it', async () => {
+    let round = 0
+    const view = start({
+      'conversation.send': () => {
+        round += 1
+        if (round === 1) throw new RoamError('unavailable')
+        return {}
+      },
+    })
+    await settle()
+    type(view.root, 'go')
+    button(view.root, 'Send message')!.click()
+    await until(() => round === 1)
+    await settle()
+    button(view.root, 'Send message')!.click()
+    await until(() => view.opened.length === 1)
+    const sent = view.made.filter(({ op }) => op === 'conversation.send').map(({ input }) => input)
+    expect(sent[1].requestId).toBe(sent[0].requestId)
+    view.leave()
+    await settle()
+    expect(ops(view.made)).toEqual(['sessions.create', 'conversation.send', 'conversation.send'])
+  })
+
+  test('a first message taken after the person left does not take them back to it', async () => {
+    let take!: () => void
+    const view = start({
+      'conversation.send': () => new Promise((done) => (take = () => done({}))),
+    })
+    await settle()
+    type(view.root, 'go')
+    button(view.root, 'Send message')!.click()
+    await until(() => view.made.some(({ op }) => op === 'conversation.send'))
+    view.leave()
+    take()
+    await settle()
+    expect(view.opened).toEqual([])
+    expect(ops(view.made)).toEqual(['sessions.create', 'conversation.send'])
+  })
+
+  test('a folder Roam did not move to holds the first message back until it did', async () => {
+    let moves = 0
+    const view = start({
+      'sessions.folders': ({ folder }) => ({ folder: folder ?? '/home/me', folders: [] }),
+      'sessions.moveLocation': () => {
+        moves += 1
+        if (moves < 3) throw new RoamError('busy')
+        return {}
+      },
+      'conversation.send': () => {
+        if (moves === 0) throw new RoamError('busy')
+        return {}
+      },
+    })
+    await settle()
+    type(view.root, 'go')
+    button(view.root, 'Send message')!.click()
+    await until(() => view.made.some(({ op }) => op === 'conversation.send'))
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label^="Folder"]')!.click()
+    await settle()
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((each) =>
+      each.textContent?.includes('Choose a folder')
+    )!
+    for (const press of ['pointerdown', 'pointerup'])
+      item.dispatchEvent(
+        new PointerEvent(press, { bubbles: true, pointerType: 'mouse', button: 0 })
+      )
+    item.click()
+    await until(() => document.querySelector('[role="dialog"] input') !== null, 'the folder field')
+    const path = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
+    path.value = '/work'
+    path.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    button(document.body, 'Use this folder')!.click()
+    await until(() => moves === 1, 'one move')
+    const sent = () => view.made.filter(({ op }) => op === 'conversation.send').length
+    button(view.root, 'Send message')!.click()
+    await until(() => moves === 2)
+    await settle()
+    expect(sent()).toBe(1)
+    button(view.root, 'Send message')!.click()
+    await until(() => view.opened.length === 1)
+    expect([moves, sent()]).toEqual([3, 2])
+  })
+
+  test('a chat its workspace pays for cannot start here, and says so', async () => {
+    const view = start({}, new RoamError('forbidden', 'workspace_spend_unavailable'))
+    await settle()
+    type(view.root, 'go')
+    expect(
+      button(view.root, 'Send message')!.getAttribute('title') ?? view.root.innerHTML
+    ).toContain('This workspace pays for its chats')
+    button(view.root, 'Send message')!.click()
+    await settle()
+    expect(ops(view.made)).toEqual([])
+  })
+})

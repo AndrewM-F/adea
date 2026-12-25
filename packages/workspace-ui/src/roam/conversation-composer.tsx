@@ -1,0 +1,397 @@
+/*
+ * The composer of a Roam conversation: Agent view's own chat input, with Roam's mentions, files,
+ * queue and stop. A message is sent once: the same draft keeps its request id until it is taken, so
+ * sending again after a lost answer cannot send it twice.
+ */
+import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
+import { ChatUsage } from '@adea-ai/dev-view/chat/chat-usage'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { RoamError } from '@adea-ai/types/roam/core'
+import type {
+  RoamConversationOps,
+  RoamQueued,
+  RoamReturned,
+  RoamSendPart,
+} from '@adea-ai/types/roam/conversation'
+import type { RoamConnection } from '@adea-ai/types/roam/core'
+import type { RoamFilesOps } from '@adea-ai/types/roam/files'
+import type { RoamMentionPart, RoamMentionsOps } from '@adea-ai/types/roam/mentions'
+import { QueueFollowUps } from '@adea-ai/ui/components/composites/queue'
+import { ComposerAttachmentButton } from '@adea-ai/ui/components/conversation'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import { PromptInputButton } from '@adea-ai/ui/components/composites/prompt-input'
+import { ListPlus, Square, Target } from '@lucide/solid'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+  type Accessor,
+} from 'solid-js'
+import type { JSX } from '@solidjs/web'
+
+import { createClientRequestId } from '../request-id'
+import { RoamAttachmentRow } from './attachment-row'
+import { createRoamAttachments } from './attachments'
+import { createRoamMentionPicker, RoamMentionList } from './mention-picker'
+import { roamFailure } from './session-words'
+
+export type RoamComposerConnection = RoamConnection<
+  RoamConversationOps & RoamFilesOps & RoamMentionsOps
+>
+export type RoamMessage = Readonly<{
+  parts: readonly RoamSendPart[]
+  whenBusy: 'steer' | 'followUp'
+  requestId: string
+}>
+export type RoamDraft = Readonly<{ text: string; mentions: readonly RoamMentionPart[] }>
+/** The words last sent without an answer, and the id they went under. */
+export type RoamUnanswered = { last?: Readonly<{ words: string; id: string }> }
+export const EMPTY_DRAFT: RoamDraft = { text: '', mentions: [] }
+
+/** The draft as Roam takes it: each picked name still in the text becomes its mention. */
+export function messageParts(draft: RoamDraft, files: readonly RoamMentionPart[]): RoamSendPart[] {
+  const parts: RoamSendPart[] = []
+  let rest = draft.text.trim()
+  const waiting = [...draft.mentions]
+  while (rest) {
+    let at = -1
+    let next: RoamMentionPart | undefined
+    for (const mention of waiting) {
+      const found = rest.indexOf(`@${mention.label}`)
+      // At the same place the longer name is the one that was picked.
+      if (
+        found < 0 ||
+        (at >= 0 && (found > at || (found === at && mention.label.length <= next!.label.length)))
+      )
+        continue
+      at = found
+      next = mention
+    }
+    if (!next) {
+      parts.push(rest)
+      break
+    }
+    if (at > 0) parts.push(rest.slice(0, at))
+    parts.push(next)
+    rest = rest.slice(at + 1 + next.label.length)
+    waiting.splice(waiting.indexOf(next), 1)
+  }
+  for (const file of files) {
+    if (parts.length > 0) parts.push(parts.length > 1 || files[0] !== file ? ' ' : '\n')
+    parts.push(file)
+  }
+  return parts
+}
+
+/** A message that came back, as a draft: its words and the mentions in them. */
+export function returnedDraft(draft: RoamDraft, returned: RoamReturned): RoamDraft {
+  const text = [returned.text, draft.text].filter((each) => each.trim()).join('\n\n')
+  return {
+    text,
+    mentions: [
+      ...returned.mentions.map(({ type, subject, label }) => ({
+        kind: 'mention' as const,
+        type,
+        subject,
+        label,
+      })),
+      ...draft.mentions,
+    ],
+  }
+}
+
+const setAttribute = (element: Element | undefined, name: string, value: string | undefined) => {
+  if (value === undefined) element?.removeAttribute(name)
+  else element?.setAttribute(name, value)
+}
+
+const authorOf = (item: RoamQueued) =>
+  item.author.kind === 'person' || item.author.kind === 'agent' ? `${item.author.name}: ` : ''
+
+export function RoamComposer(props: {
+  roam: RoamComposerConnection
+  /** Names the draft: another conversation starts with its own. */
+  conversationKey: string
+  draft: RoamDraft
+  onDraftChange: (draft: RoamDraft) => void
+  /** Kept by a host whose draft outlives this field, so that sending again later is the same send. */
+  unanswered?: RoamUnanswered
+  /** Rejects when it was not taken; the draft then stays. */
+  onSend: (message: RoamMessage) => Promise<void>
+  onStop?: () => Promise<void>
+  working: boolean
+  /** Why nothing can be sent now. */
+  blocked?: string
+  placeholder?: string
+  queue?: readonly RoamQueued[]
+  /** Messages a stop took out of the queue. */
+  returned?: readonly RoamReturned[]
+  self?: string
+  onWithdraw?: (item: number) => void
+  onTake?: (item: number) => void
+  /** Where files go and where names are looked up. */
+  workspace: Accessor<string | undefined>
+  location: Accessor<Readonly<{ machine: string; folder: string }> | undefined>
+  /** Runs before the first file is added, for a session that is not made yet. */
+  beforeFiles?: () => Promise<void>
+  /** The model, folder and other choices. */
+  controls?: JSX.Element
+  usage?: Parameters<typeof ChatUsage>[0]['usage']
+  /** Rarer actions, in the options menu. */
+  menuItems?: JSX.Element
+}) {
+  let field: HTMLTextAreaElement | undefined
+  const [picker, setPicker] = createSignal<HTMLInputElement>()
+  const [caret, setCaret] = createSignal<number>()
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const [sending, setSending] = createSignal(false)
+  const [stopping, setStopping] = createSignal(false)
+  const [notice, setNotice] = createSignal<string>()
+  createNoticeToast(notice, { key: `roam-composer:${untrack(() => props.conversationKey)}` })
+  const unanswered = untrack(() => props.unanswered) ?? {}
+
+  const attach = async (added: readonly File[]) => {
+    if (!added.length) return
+    try {
+      await props.beforeFiles?.()
+    } catch (error) {
+      if (!disposed) setNotice(roamFailure(error, 'attach files'))
+      return
+    }
+    if (!disposed) files.add(added)
+  }
+  const files = createRoamAttachments({
+    roam: untrack(() => props.roam),
+    place: () => {
+      const workspace = props.workspace()
+      const machine = props.location()?.machine
+      return workspace && machine ? { workspace, machine } : undefined
+    },
+    onNotice: setNotice,
+  })
+  const beforeCaret = () => props.draft.text.slice(0, caret())
+  const query = () => /(?:^|\s)@([^\s@]*)$/.exec(beforeCaret())?.[1]
+  const mentions = createRoamMentionPicker({
+    roam: untrack(() => props.roam),
+    query,
+    workspace: props.workspace,
+    location: props.location,
+    onPick: (part) => {
+      const typed = untrack(beforeCaret)
+      const start = typed.replace(/@[^\s@]*$/, `@${part.label} `)
+      const { text, mentions: picked } = untrack(() => props.draft)
+      setCaret(start.length)
+      props.onDraftChange({
+        text: start + text.slice(typed.length),
+        mentions: [...picked, part],
+      })
+      queueMicrotask(() => {
+        field?.focus()
+        field?.setSelectionRange(start.length, start.length)
+      })
+    },
+  })
+  // Before the field sees it: an open list takes the arrows, Enter and Escape.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.target === field && mentions.onKeyDown(event)) event.stopPropagation()
+  }
+  // The field keeps focus while the list is open, so it says which row is lit.
+  createEffect(
+    () => (mentions.open() ? { list: mentions.listId, active: mentions.activeId() } : undefined),
+    (shown) => {
+      setAttribute(field, 'aria-controls', shown?.list)
+      setAttribute(field, 'aria-activedescendant', shown?.active)
+    }
+  )
+
+  const ready = () =>
+    props.draft.text.trim().length > 0 || files.items().some(({ status }) => status !== 'failed')
+  const send = async (whenBusy: 'steer' | 'followUp') => {
+    if (!ready() || sending() || props.blocked) return
+    const draft = props.draft
+    setSending(true)
+    setNotice(undefined)
+    try {
+      const staged = await files.ready().catch(() => {
+        throw new RoamError('invalid', 'files')
+      })
+      const parts = messageParts(draft, staged)
+      const words = JSON.stringify([props.conversationKey, parts])
+      // The id belongs to the words, not to the press: steering what may have been queued is still
+      // the same message.
+      if (unanswered.last?.words !== words) unanswered.last = { words, id: createClientRequestId() }
+      await props.onSend({ parts, whenBusy, requestId: unanswered.last.id })
+      unanswered.last = undefined
+      if (disposed) return
+      files.clear()
+      if (props.draft.text === draft.text) props.onDraftChange(EMPTY_DRAFT)
+    } catch (error) {
+      if (disposed) return
+      setNotice(
+        error instanceof RoamError && error.reason === 'files'
+          ? 'A file did not upload. Try it again or take it off.'
+          : error instanceof RoamError && error.code === 'unavailable'
+            ? 'Pi Roam did not answer. Send again: the message is never taken twice.'
+            : roamFailure(error, 'send this message')
+      )
+    } finally {
+      if (!disposed) setSending(false)
+    }
+  }
+  const stop = async () => {
+    if (!props.onStop || stopping()) return
+    setStopping(true)
+    try {
+      await props.onStop()
+    } catch (error) {
+      if (!disposed) setNotice(roamFailure(error, 'stop'))
+    } finally {
+      if (!disposed) setStopping(false)
+    }
+  }
+  const waiting = createMemo(() =>
+    (props.queue ?? []).map((item) => ({
+      id: String(item.item),
+      text: `${item.author.kind === 'person' && item.author.id === props.self ? '' : authorOf(item)}${item.text || 'Image'}`,
+      ...(props.onWithdraw &&
+      (props.self === undefined || (item.author.kind === 'person' && item.author.id === props.self))
+        ? { onRemove: () => props.onWithdraw?.(item.item) }
+        : {}),
+    }))
+  )
+  const byMode = (mode: RoamQueued['mode']) => {
+    const ids = new Set(
+      (props.queue ?? []).filter((item) => item.mode === mode).map(({ item }) => String(item))
+    )
+    return waiting().filter(({ id }) => ids.has(id))
+  }
+
+  return (
+    <ChatInput
+      label="Message composer"
+      dataset={{ 'data-roam-composer': '' }}
+      ref={(element) => {
+        element.addEventListener('keydown', onKeyDown, true)
+      }}
+      onPaste={(event) => {
+        const pasted = [...(event.clipboardData?.files ?? [])]
+        if (!pasted.length) return
+        event.preventDefault()
+        void attach(pasted)
+      }}
+      inputRef={(element) => {
+        field = element
+      }}
+      inputId={`composer-${props.conversationKey}`}
+      resetKey={props.conversationKey}
+      value={props.draft.text}
+      onValueChange={(text) => {
+        setCaret(field?.selectionStart ?? text.length)
+        props.onDraftChange({ text, mentions: props.draft.mentions })
+      }}
+      onSubmit={({ action }) => send(action === 'steer' ? 'steer' : 'followUp')}
+      sendableActions={{ send: ready() }}
+      blockedReason={props.blocked}
+      readOnly={sending()}
+      placeholder={props.placeholder ?? 'Type something...'}
+      menuItems={props.menuItems}
+      mentions={mentions.open() ? <RoamMentionList picker={mentions} /> : undefined}
+      attachments={files.items().length ? <RoamAttachmentRow attachments={files} /> : undefined}
+      followUps={
+        <Show when={waiting().length || props.returned?.length}>
+          <div class="flex flex-col gap-1" data-roam-queue="">
+            <QueueFollowUps title="Steering at the next step" items={byMode('steer')} />
+            <QueueFollowUps title="Waiting for this run" items={byMode('followUp')} />
+            <For each={props.returned ?? []} keyed={(item) => item.item}>
+              {(item) => (
+                <div class="flex items-center gap-2 px-1 text-xs text-muted-foreground">
+                  <span class="min-w-0 flex-1 truncate">Not sent: {item().text || 'Image'}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => props.onTake?.(item().item)}
+                  >
+                    Edit
+                  </Button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+      }
+      leadingActions={
+        <>
+          <ComposerAttachmentButton
+            count={files.items().length}
+            aria-label="Attach files"
+            disabled={props.blocked !== undefined || (!props.location() && !props.beforeFiles)}
+            onClick={() => picker()?.click()}
+          />
+          {/* The system's file picker needs a file field; the button above is what people see. */}
+          <Input
+            ref={setPicker}
+            type="file"
+            multiple
+            class="hidden"
+            tabindex={-1}
+            aria-label="Files to attach"
+            onChange={(event) => {
+              void attach([...(event.currentTarget.files ?? [])])
+              event.currentTarget.value = ''
+            }}
+          />
+          {/* On a narrow screen the run's own buttons take this room until it ends. */}
+          <div class={props.working ? 'hidden min-w-0 @xs/composer:contents' : 'contents'}>
+            {props.controls}
+          </div>
+        </>
+      }
+      trailingActions={
+        <>
+          {/* The first to go where there is no room for all: it is only read. */}
+          <div class="hidden @[17rem]/composer:contents">
+            <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
+          </div>
+          <Show when={props.working}>
+            <Show when={props.onStop}>
+              <PromptInputButton
+                aria-label="Stop"
+                tooltip="Stop"
+                aria-busy={stopping() ? 'true' : undefined}
+                disabled={stopping()}
+                onClick={() => void stop()}
+              >
+                <Square class="fill-current" />
+              </PromptInputButton>
+            </Show>
+            <PromptInputButton
+              aria-label="Steer"
+              tooltip="Steer: the agent takes it at its next step"
+              disabled={props.blocked !== undefined || sending() || !ready()}
+              onClick={() => void send('steer')}
+            >
+              <Target />
+            </PromptInputButton>
+            <PromptInputButton
+              aria-label="Queue"
+              tooltip="Queue: runs after the current work"
+              disabled={props.blocked !== undefined || sending() || !ready()}
+              onClick={() => void send('followUp')}
+            >
+              <ListPlus />
+            </PromptInputButton>
+          </Show>
+        </>
+      }
+    />
+  )
+}

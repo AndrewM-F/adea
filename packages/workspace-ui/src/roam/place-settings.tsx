@@ -287,9 +287,12 @@ function GeneralRows(props: PageProps & { settings: RoamPlaceSettings }) {
             label="Name"
             value={place().name}
             disabled={!props.settings.can.rename}
-            save={(name) =>
-              props.change(() => props.roam.call('places.rename', { place: place().id, name }))
-            }
+            save={(name) => {
+              // It can wait behind another change, and the page may show another place by then.
+              const { roam } = props
+              const { id } = place()
+              return props.change(() => roam.call('places.rename', { place: id, name }))
+            }}
           />
         </SettingsRow>
         <SettingsRow
@@ -364,14 +367,12 @@ function PinRow(props: PageProps & { session: string }) {
 function DefaultsSection(props: PageProps & { place: string; defaults: RoamPlaceDefaults }) {
   const value = () => props.defaults.value
   const locked = () => props.busy || !props.defaults.can.edit
-  const set = (change: RoamPlaceOps['places.setDefaults']['input']['change']) =>
-    props.change(() =>
-      props.roam.call('places.setDefaults', {
-        place: props.place,
-        thing: props.defaults.thing,
-        change,
-      })
-    )
+  const set = (change: RoamPlaceOps['places.setDefaults']['input']['change']) => {
+    // It can wait behind another change, and the page may show another place by then.
+    const { place, roam } = props
+    const { thing } = props.defaults
+    return props.change(() => roam.call('places.setDefaults', { place, thing, change }))
+  }
   const folder = () => {
     const { location } = value()
     return location?.kind === 'folder' ? location.location : undefined
@@ -509,13 +510,17 @@ function ToolsSection(props: PageProps & { place: string; tools: RoamPlaceTools 
               <SettingsRow
                 label={roamToolText(set().set, tool().name)}
                 {...(tool().name === 'manage'
-                  ? { help: 'Agents can turn these tools on and off themselves.' }
+                  ? {
+                      help: 'Agents can turn these tools on and off themselves. Once off, it stays off here.',
+                    }
                   : {})}
               >
                 <Switch
                   aria-label={`${roamToolSetText[set().set]}: ${roamToolText(set().set, tool().name)}`}
                   checked={tool().on}
-                  disabled={props.busy || !set().can.edit}
+                  disabled={
+                    props.busy || !set().can.edit || (tool().name === 'manage' && !tool().on)
+                  }
                   onChange={(on) =>
                     void props.change(() =>
                       props.roam.call('placeTools.switch', {

@@ -95,6 +95,157 @@ function tempDir(): string {
   return dir
 }
 
+describe('the personal workspace of the signed-in account', () => {
+  const desktop: WorkspaceMembershipCredential = { kind: 'desktop', session: SESSION }
+  function signedIn() {
+    const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
+    const state = {
+      session: SESSION as typeof SESSION | null,
+      personal: true,
+      at: Date.now(),
+      unreadable: false,
+      removed: false,
+      /** Holds an answer of the account server back. */
+      answering: undefined as Promise<void> | undefined,
+    }
+    const identity = createDesktopIdentityAuthority({
+      readSession: () => {
+        if (state.unreadable) throw new Error('credential store operation pending')
+        return state.session
+      },
+      dataDir: tempDir(),
+      now: () => state.at,
+      verifier: {
+        ...cloud.verifier,
+        listWorkspaces: async (proof) => {
+          const { answering } = state
+          await cloud.verifier.verifySession(proof)
+          await answering
+          if (state.removed) return [{ id: WORKSPACE_B }]
+          return [
+            { id: WORKSPACE_A, ...(state.personal ? { personal: true as const } : {}) },
+            { id: WORKSPACE_B },
+          ]
+        },
+      },
+    })
+    const select = (workspaceId: string, credential = desktop) =>
+      identity.selectWorkspace({ workspaceId, credential })
+    return { cloud, state, identity, select }
+  }
+
+  test('is told apart from a shared one, and lost at sign-out', async () => {
+    const { identity, select, state } = signedIn()
+    expect(identity.personalWorkspace()).toBe(false)
+    await select(WORKSPACE_A)
+    expect(identity.personalWorkspace()).toBe(true)
+    await select(WORKSPACE_B)
+    expect(identity.personalWorkspace()).toBe(false)
+    await select(WORKSPACE_A)
+    state.session = null
+    expect(identity.personalWorkspace()).toBe(false)
+  })
+
+  test('is kept while the saved sign-in cannot be read, as during its renewal', async () => {
+    const { identity, select, state } = signedIn()
+    await select(WORKSPACE_A)
+    state.unreadable = true
+    expect(identity.personalWorkspace()).toBe(true)
+    await select(WORKSPACE_B)
+    expect(identity.personalWorkspace()).toBe(false)
+  })
+
+  test('lapses when the account server has not answered for a day', async () => {
+    const { identity, select, state, cloud } = signedIn()
+    await select(WORKSPACE_A)
+    cloud.state.unreachable = true
+    await select(WORKSPACE_A)
+    expect(identity.personalWorkspace()).toBe(true)
+    state.at += IDENTITY_LIMITS.membershipCacheTtlMs + 1
+    expect(identity.personalWorkspace()).toBe(false)
+  })
+
+  const HOUR = 60 * 60_000
+  test('is renewed with the saved sign-in, also after it lapsed or the credential rotated', async () => {
+    const { identity, select, state, cloud } = signedIn()
+    await select(WORKSPACE_A)
+    let changes = 0
+    identity.onBindingChanged(() => (changes += 1))
+    const { calls } = cloud.state
+    await identity.renewMembership(HOUR)
+    expect(cloud.state.calls).toBe(calls)
+    state.at += 23.5 * HOUR
+    state.session = { ...SESSION, credential: 'd'.repeat(43) }
+    await identity.renewMembership(HOUR)
+    state.at += 23 * HOUR
+    expect(identity.personalWorkspace()).toBe(true)
+    state.at += 30 * HOUR
+    expect(identity.personalWorkspace()).toBe(false)
+    await identity.renewMembership(0)
+    expect(identity.personalWorkspace()).toBe(true)
+    expect(changes).toBe(0)
+  })
+
+  test('is not renewed offline, and is not lost by it before it lapses', async () => {
+    const { identity, select, state, cloud } = signedIn()
+    await select(WORKSPACE_A)
+    cloud.state.unreachable = true
+    await identity.renewMembership(Number.POSITIVE_INFINITY)
+    expect(identity.personalWorkspace()).toBe(true)
+    state.at += IDENTITY_LIMITS.membershipCacheTtlMs + 1
+    await identity.renewMembership(0)
+    expect(identity.personalWorkspace()).toBe(false)
+  })
+
+  test('is lost at once when a renewal is refused or the person was removed, asked only once', async () => {
+    for (const how of ['refused', 'removed'] as const) {
+      const { identity, select, state, cloud } = signedIn()
+      await select(WORKSPACE_A)
+      if (how === 'refused') cloud.state.refused.add(SESSION.credential)
+      else state.removed = true
+      await identity.renewMembership(Number.POSITIVE_INFINITY)
+      expect(identity.personalWorkspace()).toBe(false)
+      const { calls } = cloud.state
+      await identity.renewMembership(0)
+      expect(cloud.state.calls).toBe(calls)
+    }
+  })
+
+  test('a renewal answered after a sign-out or another selection changes nothing', async () => {
+    for (const how of ['sign-out', 'selection'] as const) {
+      const { identity, select, state } = signedIn()
+      await select(WORKSPACE_A)
+      const { promise, resolve } = Promise.withResolvers<void>()
+      state.answering = promise
+      state.at += IDENTITY_LIMITS.membershipCacheTtlMs + 1
+      const renewing = identity.renewMembership(0)
+      state.answering = undefined
+      if (how === 'sign-out') state.session = null
+      else await select(WORKSPACE_B)
+      resolve()
+      await renewing
+      state.session = SESSION
+      expect(identity.personalWorkspace()).toBe(false)
+      if (how === 'selection') expect(identity.currentScope().workspaceId).toBe(WORKSPACE_B)
+    }
+  })
+
+  test('is no longer one once the account server stops saying so', async () => {
+    const { identity, select, state } = signedIn()
+    await select(WORKSPACE_A)
+    state.personal = false
+    await select(WORKSPACE_A)
+    expect(identity.personalWorkspace()).toBe(false)
+  })
+
+  test('is never the workspace of a temporary credential', async () => {
+    const { identity, select } = signedIn()
+    await select(WORKSPACE_A, guest())
+    expect(identity.identityKind()).toBe('device')
+    expect(identity.personalWorkspace()).toBe(false)
+  })
+})
+
 describe('device workspace scope selection', () => {
   test('a verified member selects its cloud workspace on the local account and node', async () => {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })

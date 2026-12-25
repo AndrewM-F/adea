@@ -2,6 +2,7 @@
 // workspace's channels, messages and lead turns on this machine and runs each turn on its own Pi
 // host, so the Agent view works with no Adea account; this is the port the API client asks first.
 // Nothing here holds a key or a conversation: every call crosses the authenticated bridge.
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { LocalAgentPort, SignedInExternalAgentPort } from '@adea-ai/api-client/local-agent'
 import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 
@@ -18,7 +19,7 @@ export function createDesktopLocalAgentPort(): LocalAgentPort {
 }
 
 /** This machine's links to agents that live with a provider, in a signed-in workspace. */
-export function createDesktopSignedInExternalAgents(): SignedInExternalAgentPort {
+function createDesktopSignedInExternalAgents(): SignedInExternalAgentPort {
   return {
     call: (method, args) =>
       invoke('external_agent_invoke', { method, args: [...args] }) as ReturnType<
@@ -54,4 +55,47 @@ export function localAgentServesWorkspace(
   state: Readonly<{ signedIn: boolean; deviceLocal: boolean }>
 ): boolean {
   return !state.signedIn || state.deviceLocal
+}
+
+type DesktopRoute = Readonly<{ workspaceId: string; here: boolean }>
+/** The last route each client was given. */
+const routed = new WeakMap<object, DesktopRoute>()
+
+/**
+ * Points the client at what this machine serves for the workspace. Returns what undoes it, which
+ * a computation that runs again calls only after its next run: what that run has set stays.
+ */
+export function routeDesktopWorkspace(
+  client: Pick<
+    AgentHqApiClient,
+    'useLocalAgent' | 'useSignedInExternalAgents' | 'useSignedInMessaging' | 'useSignedInRoam'
+  >,
+  state: Readonly<{ workspaceId: string; signedIn: boolean; deviceLocal: boolean }>
+): () => void {
+  const { workspaceId } = state
+  const here = localAgentServesWorkspace(state)
+  const route: DesktopRoute = { workspaceId, here }
+  routed.set(client, route)
+  if (here) client.useLocalAgent(workspaceId, createDesktopLocalAgentPort())
+  else {
+    client.useLocalAgent(workspaceId, null)
+    // Agents that live with a provider are still linked from this machine: it carries the link,
+    // and the workspace's chat with the agent is Adea's.
+    client.useSignedInExternalAgents(createDesktopSignedInExternalAgents())
+    // So are the bots that reach the workspace's agents from a chat app (adea#493).
+    client.useSignedInMessaging(createDesktopLocalAgentPort())
+    // The person's own Pi Roam may run here all the same: the shell says for which workspace.
+    client.useSignedInRoam(createDesktopLocalAgentPort())
+  }
+  return () => {
+    const last = routed.get(client)
+    const replaced = last !== undefined && last !== route && last.here === here
+    if (here) {
+      if (!replaced || last.workspaceId !== workspaceId) client.useLocalAgent(workspaceId, null)
+    } else if (!replaced) {
+      client.useSignedInExternalAgents(null)
+      client.useSignedInMessaging(null)
+      client.useSignedInRoam(null)
+    }
+  }
 }

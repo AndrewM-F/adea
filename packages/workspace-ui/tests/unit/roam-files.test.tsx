@@ -10,6 +10,7 @@ const { RoamError } = await import('@adea-ai/types/roam/core')
 const { RoamFilesPane } = await import('../../src/roam/files-pane')
 const { RoamMentionList, createRoamMentionPicker } = await import('../../src/roam/mention-picker')
 const { fakeRoam, settle } = await import('./roam-files-fake')
+const { forgetRoamLeft } = await import('../../src/roam/left')
 type FilesOps = import('@adea-ai/types/roam/files').RoamFilesOps
 type MentionsOps = import('@adea-ai/types/roam/mentions').RoamMentionsOps
 type Machine = import('@adea-ai/types/roam/files').RoamMachine
@@ -17,6 +18,7 @@ type Reach = import('@adea-ai/types/roam/files').RoamReach
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  forgetRoamLeft()
   clearRecordedToasts()
   dispose?.()
   dispose = undefined
@@ -69,7 +71,7 @@ type World = {
   why?: 'unavailable'
 }
 
-function mount(world: World, onMention?: (part: unknown) => void) {
+function mount(world: World, onMention?: (part: unknown) => void, runs?: () => number) {
   const { machines = [DESK], reach = OWNER, folders = {}, files = {}, links = {} } = world
   const fake = fakeRoam<FilesOps>(
     {
@@ -112,7 +114,12 @@ function mount(world: World, onMention?: (part: unknown) => void) {
   )
   dispose = render(
     () => (
-      <RoamFilesPane roam={fake.roam} workspace="session-1" {...(onMention ? { onMention } : {})} />
+      <RoamFilesPane
+        roam={fake.roam}
+        workspace="session-1"
+        runs={runs?.()}
+        {...(onMention ? { onMention } : {})}
+      />
     ),
     document.body
   )
@@ -194,6 +201,32 @@ test('a machine that stops answering is named, and the folder and the file are r
   Object.defineProperty(files, '/home/sam/a.txt', { value: 'back again' })
   await again()
   expect(text()).toContain('back again')
+})
+
+test('the folder and the open file are read again when a run ends', async () => {
+  const files = { '/home/sam/a.txt': 'before' }
+  const [runs, setRuns] = createSignal(0)
+  const fake = mount(
+    { folders: { '/home/sam': [entry('/home/sam/a.txt')] }, files },
+    undefined,
+    runs
+  )
+  await settle()
+  const asked = (op: string) => fake.watches.filter((each) => each.op === op && each.input.refresh)
+  expect(asked('files.list')).toHaveLength(0)
+  setRuns(1)
+  await settle()
+  expect(asked('files.list')).toHaveLength(1)
+  expect(asked('files.shown')).toHaveLength(0)
+
+  await row('a.txt')
+  expect(text()).toContain('before')
+  expect(asked('files.shown')).toHaveLength(0)
+  setRuns(2)
+  await settle()
+  expect(asked('files.shown').map(({ input }) => input.path)).toEqual(['/home/sam/a.txt'])
+  // Nothing about the file changed, so it stays as it is.
+  expect(fake.made.filter(({ op }) => op === 'files.read')).toHaveLength(1)
 })
 
 test('an offline machine is asked for nothing', async () => {
@@ -301,6 +334,58 @@ test('a name that is taken is replaced only after the person says so', async () 
   replace.click()
   await settle()
   expect(asked[1]).toMatchObject({ name: 'a.txt', replace: true })
+})
+
+test('one name that is taken, or one file that fails, does not drop the files after it', async () => {
+  const asked: string[] = []
+  mount({
+    folders: { '/home/sam': [entry('/home/sam/a.txt')] },
+    upload: ({ name, replace }) => {
+      asked.push(replace ? `${name} replaced` : name)
+      if (name === 'big.bin') throw new RoamError('too_large')
+      if (name.startsWith('taken') && !replace) throw new RoamError('conflict')
+      return { upload: 'u1', path: `/home/sam/${name}`, chunk: 100 }
+    },
+  })
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Files to upload"]')!
+  const names = ['taken1.txt', 'big.bin', 'taken2.txt', 'last.txt']
+  const files = names.map((name) => new File(['x'], name))
+  Object.defineProperty(input, 'files', { value: files, configurable: true })
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  const answer = async (label: string) => {
+    const found = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent?.trim() === label
+    )
+    if (!found) throw new Error(`Nothing asks to ${label}`)
+    found.click()
+    await settle()
+  }
+  await answer('Replace')
+  await answer('Keep the old file')
+  expect(asked).toEqual(['taken1.txt', 'taken1.txt replaced', 'big.bin', 'taken2.txt', 'last.txt'])
+  expect(recordedTitles().join()).toContain('big.bin: This file is too large.')
+})
+
+test('a machine whose access ended does not speak for the next one', async () => {
+  const away: Machine = { ...DESK, machine: 'lab', name: 'Lab' }
+  const fake = fakeRoam<FilesOps>({}, ({ op, input, handlers }) => {
+    if (op === 'files.machines') handlers.onEvent([DESK, away])
+    if (op === 'files.reach' && input.machine === 'desk') handlers.onEvent(OWNER)
+  })
+  const [machine, setMachine] = createSignal('desk')
+  dispose = render(
+    () => <RoamFilesPane roam={fake.roam} workspace="session-1" machine={machine()} />,
+    document.body
+  )
+  await settle()
+  fake.end('files.reach', new RoamError('forbidden'))
+  await settle()
+  expect(text()).toContain('You no longer have access to these files.')
+  setMachine('lab')
+  await settle()
+  expect(text()).not.toContain('You no longer have access to these files.')
 })
 
 test('finding a file asks once for the last text and says when matches may be missing', async () => {
@@ -414,4 +499,33 @@ test('mentions: Escape closes the list until the next mention', async () => {
   list.setQuery('v')
   await settle(200)
   expect(list.picker.open()).toBe(true)
+})
+
+test('the folder and the open file are there again after another session was shown', async () => {
+  const world: World = {
+    folders: {
+      '/home/sam': [entry('/home/sam/src', 'directory')],
+      '/home/sam/src': [entry('/home/sam/src/a.txt'), entry('/home/sam/src/b.txt')],
+    },
+    files: { '/home/sam/src/a.txt': 'hello' },
+  }
+  mount(world)
+  await settle()
+  await row('src')
+  await row('a.txt')
+  dispose?.()
+  document.body.innerHTML = ''
+  mount(world)
+  await settle()
+  expect(text()).toContain('hello')
+  await press('Back to the folder')
+  expect(text()).toContain('b.txt')
+
+  // Access that changed meanwhile wins.
+  await row('a.txt')
+  dispose?.()
+  document.body.innerHTML = ''
+  mount({ ...world, reach: READER })
+  await settle()
+  expect(text()).not.toContain('hello')
 })
