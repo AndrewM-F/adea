@@ -138,11 +138,10 @@
   flex-direction: column;
   min-height: 0;
 }
-.workspace-tasks__message-thread:has(> [data-slot='thread-panel']) {
+.workspace-tasks__message-thread:not(:empty) {
   display: flex;
 }
-.workspace-tasks:has(> .workspace-tasks__message-thread > [data-slot='thread-panel'])
-  > .workspace-tasks__body {
+.workspace-tasks__message-thread:not(:empty) ~ .workspace-tasks__body {
   display: none;
 }
 .workspace-tasks__message-thread > [data-slot='thread-panel'] {
@@ -560,10 +559,6 @@
   background: var(--cw-surface, var(--card));
   pointer-events: auto;
 }
-.conventional-workspace:has(> [data-conventional-sidebar][data-open='true']:not([data-kept-hidden]))
-  .conventional-mobile-menu {
-  display: none;
-}
 
 .conventional-main {
   position: relative;
@@ -874,11 +869,11 @@
 .conventional-conversation-row
   > [data-slot='sidebar-nav-row']:is(:hover, :focus-within, :has([aria-expanded='true']))
   > [data-slot='sidebar-nav-item']
-  > :last-child:not([data-slot='sidebar-nav-label']),
+  > .conventional-unread-badge,
 .conventional-conversation-row
   > [data-slot='sidebar-nav-row']
   > [data-slot='sidebar-nav-item'][aria-current]
-  > :last-child:not([data-slot='sidebar-nav-label']) {
+  > .conventional-unread-badge {
   visibility: hidden;
 }
 /* A row action's open menu belongs to the top layer, but it stays a child of the actions in the
@@ -1147,15 +1142,13 @@
   }
 }
 
-/* Sidebar collapse works at every width: a closed navigation aside collapses
-   its grid column instead of only sliding off-canvas on small screens. */
-.conventional-workspace:has(
-  > [data-conventional-sidebar][data-contextual-sidebar='desktop']:not(
-      [data-open='true'],
-      [data-kept-hidden]
-    )
-) {
-  grid-template-columns: 0 minmax(0, 1fr);
+/* A closed navigation aside collapses its grid column. At narrow widths the navigation is a
+   sheet and the grid has one column. The shell says so itself (conventional-workspace-shell.tsx):
+   a `:has()` here would make every inserted message restyle the whole view. */
+@media not (max-width: 48rem) {
+  .conventional-workspace[data-sidebar-closed] {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
 }
 [data-conventional-sidebar][data-contextual-sidebar='desktop']:not([data-open='true']) {
   visibility: hidden;

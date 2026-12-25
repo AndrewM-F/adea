@@ -362,8 +362,12 @@ export function AgentTasks(props: {
   // ---- The list ------------------------------------------------------------------------------
   const [now, setNow] = createSignal(Date.now())
   onSettled(() => visibleInterval(() => setNow(Date.now()), 30_000))
-  const items = createMemo((): readonly TaskOverviewItem[] =>
-    (props.tasks?.list() ?? []).map((task) => {
+  // A re-read list keeps the record of every task that did not change, so the row drawn from it is
+  // kept too: one changed task redraws one row, not all of them.
+  let drawn = new Map<string, { turn: TaskTurnSignal; item: TaskOverviewItem }>()
+  const items = createMemo((): readonly TaskOverviewItem[] => {
+    const next: typeof drawn = new Map()
+    const list = (props.tasks?.list() ?? []).map((task) => {
       const channel = task.job ? undefined : task.conversation.channelId
       const turn =
         channel && awaiting().has(channel)
@@ -373,13 +377,21 @@ export function AgentTasks(props: {
             : undefined
       // Only a task with a follow-up reads the clock, so the list is not redrawn every 30s for nothing.
       const note = props.tasks?.note?.(task.id)
-      return taskOverviewItem(task, {
-        turn,
-        ...(note ? { note } : {}),
-        ...(task.followUps?.length ? { now: now() } : {}),
-      })
+      const previous = note || task.followUps?.length ? undefined : drawn.get(task.id)
+      const item =
+        previous && !previous.item.note && previous.item.task === task && previous.turn === turn
+          ? previous.item
+          : taskOverviewItem(task, {
+              turn,
+              ...(note ? { note } : {}),
+              ...(task.followUps?.length ? { now: now() } : {}),
+            })
+      next.set(task.id, { turn, item })
+      return item
     })
-  )
+    drawn = next
+    return list
+  })
   const [query, setQuery] = createSignal<TaskOverviewQuery>(DEFAULT_TASK_OVERVIEW_QUERY)
   const groups = createMemo(() => groupTaskOverview(items(), query()))
   const [importantOpen, setImportantOpen] = createSignal(true)

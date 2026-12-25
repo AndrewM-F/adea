@@ -36,12 +36,21 @@ export const TASK_STATUS_TEXT: Readonly<Record<TaskOverviewStatus, string>> = {
 
 export function TaskStatusRing(props: { kind: TaskRingKind; size?: 'sm' | 'md'; class?: string }) {
   const size = () => (props.size === 'sm' ? 'size-4' : 'size-5')
+  const turning = () => props.kind === 'working' || props.kind === 'current'
   return (
     <svg
       viewBox="0 0 20 20"
       aria-hidden="true"
       data-task-ring={props.kind}
-      class={cn('shrink-0', size(), TONE[props.kind], props.class)}
+      // The whole ring turns, not a shape inside it: the compositor can turn an element's box, while
+      // a shape inside an svg restyles and repaints on the main thread every frame.
+      class={cn(
+        'shrink-0',
+        size(),
+        TONE[props.kind],
+        turning() && 'workspace-task-ring__spin',
+        props.class
+      )}
       fill="none"
       stroke="currentColor"
       stroke-width="2"
@@ -56,11 +65,9 @@ export function TaskStatusRing(props: { kind: TaskRingKind; size?: 'sm' | 'md'; 
           <circle cx="10" cy="10" r="8" />
           <path d="M7.5 7.5 12.5 12.5M12.5 7.5 7.5 12.5" stroke-width="1.8" />
         </Match>
-        <Match when={props.kind === 'working' || props.kind === 'current'}>
-          <g class="workspace-task-ring__spin">
-            <circle cx="10" cy="10" r="8" stroke-dasharray="0.5 3.6" opacity="0.6" />
-            <path d="M10 2a8 8 0 0 0-7.6 5.5" />
-          </g>
+        <Match when={turning()}>
+          <circle cx="10" cy="10" r="8" stroke-dasharray="0.5 3.6" opacity="0.6" />
+          <path d="M10 2a8 8 0 0 0-7.6 5.5" />
         </Match>
         <Match when={props.kind === 'on_hold' || props.kind === 'upcoming'}>
           <circle cx="10" cy="10" r="8" stroke-dasharray="0.5 3.6" />
