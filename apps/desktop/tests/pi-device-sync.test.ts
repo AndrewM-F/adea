@@ -2050,6 +2050,44 @@ describe('primary rewrap on a content key rotation', () => {
     expect(view).not.toContain('report.md')
   })
 
+  test('a damaged view is set aside and read from the log again; one failing item holds back no other', async () => {
+    const w = await world()
+    const browser = w.rawB()
+    const items = [newSyncItemId(), newSyncItemId(), newSyncItemId()]
+    for (const item of items)
+      await browser.putObject('artifacts', item, new Uint8Array([1]), { path: `${item}.md` })
+    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-heads-'))
+    const statePath = join(directory, 'heads.json')
+    writeFileSync(statePath, '{"version":1,"cursor":2,"items":{"sit')
+    const codes: string[] = []
+    const rewrapper = createPiSyncRewrapper({ statePath, log: (code) => codes.push(code) })
+    const primary = w.raw('a', () => [w.ck2, w.ck1])
+    let refusals = 0
+    const first = {
+      ...primary,
+      rewrap: async (...args: Parameters<typeof primary.rewrap>) => {
+        if (args[1] === items[0]) {
+          refusals += 1
+          throw new Error('SYNC_KEY_UNAVAILABLE')
+        }
+        return primary.rewrap(...args)
+      },
+    }
+    expect(await rewrapper.rewrap(first)).toBe(true)
+    const rewrapped = async () =>
+      (await primary.pull(0)).entries
+        .filter((entry) => entry.kind === 'rewrap')
+        .map((entry) => entry.itemId)
+        .toSorted()
+    expect(await rewrapped()).toEqual(items.slice(1).toSorted())
+    expect(refusals).toBe(1)
+    expect(codes).toEqual(['SYNC_VIEW_SET_ASIDE', 'SYNC_KEY_UNAVAILABLE'])
+    expect(readdirSync(directory).filter((name) => name.includes('.corrupt-'))).toHaveLength(1)
+    // It is tried again in the next round.
+    expect(await rewrapper.rewrap(primary)).toBe(true)
+    expect(await rewrapped()).toEqual(items.toSorted())
+  })
+
   test('a primary that starts on an existing log catches its view up and rewraps only live versions', async () => {
     const w = await world()
     const browser = w.rawB()

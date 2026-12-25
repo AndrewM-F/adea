@@ -108,6 +108,7 @@ function fakeRuntime(options: { holdImport?: boolean; refuseFirstImport?: boolea
 async function pickWithFinder(
   runtime: Runtime,
   extra: {
+    folder?: string
     onCreateProject?: (
       name: string,
       options?: { id?: string; sourceKind?: string }
@@ -128,7 +129,7 @@ async function pickWithFinder(
         scope={SCOPE}
         execute={runtime.execute}
         announce={() => undefined}
-        pickFolder={async () => '/Users/me/Code/site'}
+        pickFolder={async () => extra.folder ?? '/Users/me/Code/site'}
         {...(extra.onCreateProject ? { onCreateProject: extra.onCreateProject } : {})}
         {...(extra.releaseBoundRoot ? { releaseBoundRoot: extra.releaseBoundRoot } : {})}
         onAddStarted={(add) => started.push(add)}
@@ -184,12 +185,44 @@ describe('Project picker, instant add', () => {
   test('a failed workspace create still binds the folder and says it failed', async () => {
     const runtime = fakeRuntime()
     const picker = await pickWithFinder(runtime, {
+      folder: '/Users/me/Code/offline',
       onCreateProject: () => Promise.reject(new Error('offline')),
     })
     const add = picker.started[0]!
     expect(await add.created).toBe('failed')
     expect((await add.bound).ok).toBe(true)
     picker.dispose()
+  })
+
+  test('adding it again after a lost answer is the same project, bound once', async () => {
+    const runtime = fakeRuntime()
+    const ids: (string | undefined)[] = []
+    const failures: Error[] = [
+      new Error('offline'),
+      Object.assign(new Error('refused'), { status: 409 }),
+    ]
+    const again = async () => {
+      const picker = await pickWithFinder(runtime, {
+        folder: '/Users/me/Code/lost',
+        onCreateProject: async (_name, options) => {
+          ids.push(options?.id)
+          const failure = failures.shift()
+          if (failure) throw failure
+          return options!.id!
+        },
+      })
+      const add = picker.started[0]!
+      expect((await add.bound).ok).toBe(true)
+      picker.dispose()
+      return add.created
+    }
+    expect(await again()).toBe('failed')
+    expect(await again()).toBe('failed')
+    expect(ids[1]).toBe(ids[0]!)
+    expect(runtime.calls.filter((call) => call.startsWith('import:'))).toHaveLength(1)
+    // Refused, not lost: nothing was made under that id, so the next add is a new one.
+    expect(await again()).toBe('created')
+    expect(ids[2]).not.toBe(ids[0]!)
   })
 
   test('a folder a removed project still holds is freed, authorized again and bound', async () => {

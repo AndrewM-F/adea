@@ -216,6 +216,22 @@ describe('sending', () => {
     expect(await send([[503], [410]])).toEqual(['gone', 2, [1000]])
   })
 
+  test('a service that cannot be reached is asked again', async () => {
+    const pair = await generateKeyPair('ES256', { extractable: true })
+    const keys = pushKeys({ PUSH_VAPID_KEY: JSON.stringify(await exportJWK(pair.privateKey)) })
+    const target = { ...push, platform: 'web' as const, address: web, channel: null }
+    const send = async (failures: number) => {
+      let asked = 0
+      const net = transport(() => {
+        if (++asked <= failures) throw new TypeError('connection reset')
+        return new Response(null, { status: 201 })
+      })
+      return [await sendPush(keys, target, { ...net, wait: async () => undefined }), asked]
+    }
+    expect(await send(1)).toEqual(['sent', 2])
+    expect(await send(9)).toEqual(['busy', 3])
+  })
+
   test('a slow busy service is given up on while the work after a response may still run', async () => {
     const pair = await generateKeyPair('ES256', { extractable: true })
     const keys = pushKeys({ PUSH_VAPID_KEY: JSON.stringify(await exportJWK(pair.privateKey)) })

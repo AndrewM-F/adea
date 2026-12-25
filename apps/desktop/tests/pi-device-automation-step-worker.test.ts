@@ -61,6 +61,7 @@ function harness(
     root?: string
     /** What the agent does in the checkout when its session is launched. */
     onLaunch?: (command: DevCommand) => void
+    onSave?: (value: unknown) => void
     /** An attempt a previous run of the app held, as the settings file kept it. */
     held?: unknown
     /** Which built-in the host says the automation is; an Error when it does not answer. */
@@ -126,6 +127,7 @@ function harness(
       save: (value) => {
         if (options.saveError) throw options.saveError
         saved.push(value)
+        options.onSave?.(value)
       },
     },
     lane: {
@@ -662,6 +664,25 @@ describe('the automation step worker', () => {
           output: { title: 'Login bug', count: 3 },
         },
       ])
+      expect(existsSync(file(root))).toBe(false)
+    })
+
+    test('keeps the values before the file goes, so an app killed in between runs nothing again', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'adea-step-'))
+      const withFile: unknown[] = []
+      const { worker } = harness({
+        chosen: 'wt_1',
+        claims: [{ ...claim(), output }],
+        root,
+        onLaunch: writes(root, JSON.stringify({ title: 'Login bug', count: 3 })),
+        onSave: (value) => {
+          if (existsSync(file(root))) withFile.push(value)
+        },
+      })
+      await worker.tick()
+      expect(withFile.at(-1)).toMatchObject({
+        held: { result: { outcome: 'succeeded', output: { title: 'Login bug', count: 3 } } },
+      })
       expect(existsSync(file(root))).toBe(false)
     })
 

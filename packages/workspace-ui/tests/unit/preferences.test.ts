@@ -198,4 +198,27 @@ describe('workspace preferences boundary', () => {
       normalizeWorkspacePreferences({ worktreeLocation: 'custom', worktreeFolder: '\\Trees' })
     ).toMatchObject({ worktreeLocation: 'project', worktreeFolder: '' })
   })
+
+  test('a window on an older version keeps what a newer one saved', async () => {
+    const key = 'adea:workspace-preferences:v1'
+    const saved = new Map([
+      [key, JSON.stringify({ later: { on: true }, executionMode: 'orbit', worktrees: 'off' })],
+    ])
+    const provider = createBrowserSettingsProvider({
+      getItem: (name) => saved.get(name) ?? null,
+      setItem: (name, value) => void saved.set(name, value),
+    })
+    expect(await provider.update({ worktrees: 'on' })).toMatchObject({ worktrees: 'on' })
+    expect(JSON.parse(saved.get(key)!)).toMatchObject({
+      later: { on: true },
+      executionMode: 'orbit',
+      worktrees: 'on',
+    })
+    await provider.update({ executionMode: 'local' })
+    expect(JSON.parse(saved.get(key)!)).toMatchObject({
+      later: { on: true },
+      executionMode: 'local',
+      worktrees: 'on',
+    })
+  })
 })

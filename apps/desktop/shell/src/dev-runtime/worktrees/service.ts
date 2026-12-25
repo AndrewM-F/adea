@@ -633,7 +633,8 @@ async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[
       [changes, stashes, commits].some((result) => result.exitCode !== 0) ||
       changes.stdout.trim() !== '' ||
       stashes.stdout.trim() !== '' ||
-      commits.stdout.trim() !== '0'
+      commits.stdout.trim() !== '0' ||
+      (await onlyTagged(root))
     ) {
       work.push(path)
       continue
@@ -648,29 +649,58 @@ async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[
     // One that was never cloned from anywhere (a test's scratch repository) has nowhere to push to.
     const remotes = await runGit(['remote'], { cwd: root })
     if (remotes.exitCode === 0 && remotes.stdout.trim() === '') continue
-    const [stashes, commits] = await Promise.all([
+    const [changes, stashes, commits] = await Promise.all([
+      runGit(['status', '--porcelain', '--untracked-files=normal'], { cwd: root }),
       runGit(['stash', 'list'], { cwd: root }),
       runGit(['rev-list', '--count', 'HEAD', '--branches', '--not', '--remotes', '--tags'], {
         cwd: root,
       }),
     ])
-    if (stashes.stdout.trim() !== '' || Number(commits.stdout.trim()) > 0) work.push(path)
+    if (
+      changes.stdout.trim() !== '' ||
+      stashes.stdout.trim() !== '' ||
+      Number(commits.stdout.trim()) > 0 ||
+      (await onlyTagged(root))
+    )
+      work.push(path)
   }
   // A submodule the checked-out branch no longer has keeps its commits here all the same.
   const gitDir = (await proveWorktreeRegistration(cwd))?.gitDir
   for (const { name, dir } of gitDir ? submoduleGitDirs(join(gitDir, 'modules')) : []) {
     if (work.includes(name) || [...read].some((known) => isPathInside(known, dir))) continue
+    const env = { GIT_DIR: dir, GIT_WORK_TREE: '.' }
     const commits = await runGit(['rev-list', '--count', '--all', '--not', '--remotes', '--tags'], {
       cwd: dir,
-      env: { GIT_DIR: dir, GIT_WORK_TREE: '.' },
+      env,
     })
-    if (commits.stdout.trim() !== '0') work.push(name)
+    if (commits.stdout.trim() !== '0' || (await onlyTagged(dir, env))) work.push(name)
   }
   return work
 }
 
-/** How deep below an ignored folder a clone is looked for: `vendor/<host>/<owner>/<name>`. */
+/**
+ * Whether a tag alone holds a commit made in this repository. Its history tells such a tag from one
+ * that was fetched: a release is often tagged on a commit no remote branch has.
+ */
+async function onlyTagged(cwd: string, env?: Record<string, string>): Promise<boolean> {
+  const at = env ? { cwd, env } : { cwd }
+  const tagged = await runGit(['rev-list', '--tags', '--not', '--remotes', '--branches'], at)
+  if (tagged.stdout.trim() === '') return false
+  const commits = new Set(tagged.stdout.trim().split('\n'))
+  const history = await runGit(['log', '--walk-reflogs', '--all', '--format=%H %gs'], at)
+  return history.stdout
+    .split('\n')
+    .some(
+      (line) =>
+        /^\S+ (commit|cherry-pick|revert|am|rebase \(pick\))\b/.test(line) &&
+        commits.has(line.slice(0, line.indexOf(' ')))
+    )
+}
+
+/** How deep every ignored folder is looked through: `vendor/<host>/<owner>/<name>`. */
 const IGNORED_CLONE_DEPTH = 3
+/** Folders read in all; past it, only those above that depth are, so a build cache takes no minute. */
+const IGNORED_FOLDERS_READ = 5_000
 
 /** The clones in a worktree's ignored folders, which git status says nothing about. */
 async function ignoredClones(cwd: string): Promise<string[]> {
@@ -680,19 +710,22 @@ async function ignoredClones(cwd: string): Promise<string[]> {
   )
   if (ignored.exitCode !== 0) return []
   const clones: string[] = []
-  const look = async (path: string, depth: number): Promise<void> => {
-    if (path.endsWith('node_modules')) return
-    const entries = await readdir(join(cwd, path), { withFileTypes: true }).catch(() => [])
-    if (entries.some((entry) => entry.name === '.git' && entry.isDirectory())) {
-      clones.push(path)
-      return
+  let level = ignored.stdout
+    .split('\0')
+    .flatMap((path) => (path.endsWith('/') ? [path.slice(0, -1)] : []))
+  let read = 0
+  for (let depth = 0; level.length; depth++) {
+    const below: string[] = []
+    for (const path of level) {
+      if (path.endsWith('node_modules')) continue
+      if (depth > IGNORED_CLONE_DEPTH && read >= IGNORED_FOLDERS_READ) return clones
+      read++
+      const entries = await readdir(join(cwd, path), { withFileTypes: true }).catch(() => [])
+      if (entries.some((entry) => entry.name === '.git' && entry.isDirectory())) clones.push(path)
+      else for (const entry of entries) if (entry.isDirectory()) below.push(`${path}/${entry.name}`)
     }
-    if (depth === 0) return
-    for (const entry of entries)
-      if (entry.isDirectory()) await look(`${path}/${entry.name}`, depth - 1)
+    level = below
   }
-  for (const path of ignored.stdout.split('\0'))
-    if (path.endsWith('/')) await look(path.slice(0, -1), IGNORED_CLONE_DEPTH)
   return clones
 }
 

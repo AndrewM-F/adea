@@ -1359,6 +1359,24 @@ test('a run is still found after a reload when the kept runs had been damaged', 
   expect(service.task('t1').lifecycleState).toBe('in_review')
 })
 
+test('a task whose run cannot be kept, on a full disk, stays queued and says why', async () => {
+  const service = adea([makeTask({ id: 't1' })])
+  const kept = globalThis.localStorage
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: kept.getItem,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError')
+      },
+    },
+  })
+  const window = openWindow(service)
+  await window.look()
+  expect(service.task('t1').lifecycleState).toBe('queued')
+  expect(service.starts).toEqual([])
+})
+
 const stops = (service: Adea) => service.calls.filter((call) => call.startsWith('stop:'))
 
 describe('a task cancelled while its turn runs', () => {

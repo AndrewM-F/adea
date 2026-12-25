@@ -50,3 +50,21 @@ export async function showSpendCapStandIn(
     persistent: true,
   })
 }
+
+/** Says at a start that settings on this computer were damaged, and so are at their defaults. */
+export async function showDamagedSettings(
+  read: () => Promise<readonly string[] | null> = () =>
+    invoke<readonly string[] | null>('desktop_damaged_settings')
+): Promise<void> {
+  // A shell without the command has nothing to say here.
+  const files = await read().catch(() => null)
+  if (!files?.length) return
+  notifyError('ADEA could not read some settings saved on this computer.', {
+    key: 'damaged-settings',
+    description:
+      files.length === 1
+        ? `They are back to their defaults. The damaged file is ${files[0]}`
+        : `They are back to their defaults. The damaged files are ${files.join(', ')}`,
+    persistent: true,
+  })
+}

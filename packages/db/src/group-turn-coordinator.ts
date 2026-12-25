@@ -844,20 +844,27 @@ export async function cancelTurnsOfRemovedMembers(
   database: AgentHqDatabase | AgentHqTransaction,
   workspaceId: string,
   channelId: string,
-  userIds: readonly string[]
+  userIds: readonly string[],
+  /** Leaves a turn another transaction holds, for a caller that must not wait for one. */
+  onlyFree = false
 ): Promise<void> {
   if (userIds.length === 0) return
-  await asStore(database)
+  const store = asStore(database)
+  const live = and(
+    eq(addressedAgentTurns.workspaceId, workspaceId),
+    eq(addressedAgentTurns.channelId, channelId),
+    inArray(addressedAgentTurns.addresserUserId, [...userIds]),
+    sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
+  )
+  const free = store
+    .select({ id: addressedAgentTurns.id })
+    .from(addressedAgentTurns)
+    .where(live)
+    .for('update', { skipLocked: true })
+  await store
     .update(addressedAgentTurns)
     .set({ state: 'cancelled' })
-    .where(
-      and(
-        eq(addressedAgentTurns.workspaceId, workspaceId),
-        eq(addressedAgentTurns.channelId, channelId),
-        inArray(addressedAgentTurns.addresserUserId, [...userIds]),
-        sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
-      )
-    )
+    .where(onlyFree ? inArray(addressedAgentTurns.id, free) : live)
 }
 
 /**

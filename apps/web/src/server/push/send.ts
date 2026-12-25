@@ -214,6 +214,9 @@ function iosRequest(keys: NonNullable<PushKeys['ios']>, push: PushDelivery, send
   })
 }
 
+const isBusy = ({ status }: Response) => status === 429 || status >= 500
+const SERVICE_BUSY = new Error('PUSH_SERVICE_BUSY')
+
 async function androidToken(keys: NonNullable<PushKeys['android']>, send: Send): Promise<string> {
   return reused(`android:${keys.clientEmail}`, send.now, 50 * 60_000, async () => {
     const issued = Math.floor(send.now / 1000)
@@ -235,6 +238,7 @@ async function androidToken(keys: NonNullable<PushKeys['android']>, send: Send):
       redirect: 'error',
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     })
+    if (isBusy(answer)) throw SERVICE_BUSY
     const body: unknown = await answer.json()
     if (!answer.ok || !record(body) || typeof body.access_token !== 'string')
       throw new Error('PUSH_TOKEN_REFUSED')
@@ -290,7 +294,7 @@ function request(
 /**
  * - `sent`: the service accepted it.
  * - `gone`: the address will never work again (uninstalled, permission withdrawn, token rotated).
- * - `busy`: the service could not take it now, nor when it was asked again.
+ * - `busy`: the service could not be reached or take it now, nor when it was asked again.
  * - `failed`: anything else; the notice stays readable when Octy is opened.
  */
 export type PushOutcome = 'sent' | 'gone' | 'busy' | 'failed'
@@ -299,7 +303,7 @@ const GONE_REASONS = /BadDeviceToken|DeviceTokenNotForTopic|ExpiredToken|Unregis
 
 async function outcomeOf(push: PushAddress, answer: Response): Promise<PushOutcome> {
   if (answer.ok) return 'sent'
-  if (answer.status === 429 || answer.status >= 500) return 'busy'
+  if (isBusy(answer)) return 'busy'
   if (push.platform === 'web')
     return answer.status === 404 || answer.status === 410 ? 'gone' : 'failed'
   const body = await answer.text().catch(() => '')
@@ -314,14 +318,26 @@ function retryAfterMs(answer: Response, now: number): number | undefined {
   return Number.isFinite(ms) ? Math.max(0, ms) : undefined
 }
 
+/** `request`; a sign-in service that is busy counts as the push service being busy. */
+const requestOrBusy = async (keys: PushKeys, push: PushDelivery, send: Send) => {
+  try {
+    return await request(keys, push, send)
+  } catch (error) {
+    if (error === SERVICE_BUSY) return new Response(null, { status: 503 })
+    throw error
+  }
+}
+
 /** Sends one push, a few times to a busy service. It never throws or reports the address. */
 export async function sendPush(
   keys: PushKeys,
   push: PushDelivery,
   options: Partial<Send> = {}
 ): Promise<PushOutcome> {
+  const ask = options.fetch ?? ((input, init) => fetch(input, init))
   const send: Send = {
-    fetch: options.fetch ?? ((input, init) => fetch(input, init)),
+    // One that never answered is asked again like a busy one: the notice's id replaces its repeat.
+    fetch: (input, init) => ask(input, init).catch(() => new Response(null, { status: 503 })),
     now: options.now ?? Date.now(),
     wait: options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   }
@@ -329,7 +345,7 @@ export async function sendPush(
   const started = Date.now()
   try {
     for (const pause of [...BUSY_WAITS_MS, undefined]) {
-      const answer = await request(keys, push, send)
+      const answer = await requestOrBusy(keys, push, send)
       if (!answer) return 'failed'
       const outcome = await outcomeOf(push, answer)
       if (outcome !== 'busy' || pause === undefined) return outcome

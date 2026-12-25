@@ -612,6 +612,77 @@ test('sign out reports keyring refusal to the renderer', async () => {
   }
 })
 
+test('a sign-out the keyring refused still holds at the next start, until the next sign-in', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-signed-out-'))
+  try {
+    const { api, items } = fakeSecrets({
+      [`${DESKTOP_AUTH_SERVICE}/${DESKTOP_AUTH_ACCOUNTS.userSession}`]: JSON.stringify(SESSION),
+    })
+    const locked = {
+      ...api,
+      delete: async () => {
+        throw new Error('locked')
+      },
+    }
+    const start = async (secrets: BunSecretsApi) => {
+      const port = await createSecretsKeychainPort({ secrets })
+      return { port, store: createDesktopAuthStore({ dataDir, port }) }
+    }
+    const first = await start(locked)
+    first.store.clearUserSession()
+    await expect(first.port.flushed()).rejects.toThrow('credential store unavailable')
+    // Locked at the next start too: the session is still in the keyring, and signs nobody in.
+    const second = await start(locked)
+    expect(second.store.loadUserSession()).toBeNull()
+    expect(items.size).toBe(1)
+    // Unlocked: the start after removes it.
+    const third = await start(api)
+    expect(third.store.loadUserSession()).toBeNull()
+    await third.port.flushed()
+    expect(items.size).toBe(0)
+    third.store.saveUserSession(SESSION)
+    await third.port.flushed()
+    expect(third.store.loadUserSession()).toEqual(SESSION)
+    expect((await start(api)).store.loadUserSession()).toEqual(SESSION)
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('after a refused write the keyring is used again once it takes one', async () => {
+  const { api, items } = fakeSecrets()
+  let locked = true
+  const port = await createSecretsKeychainPort({
+    recoverEveryMs: 5,
+    secrets: {
+      ...api,
+      set: async (entry) => {
+        if (locked) throw new Error('locked')
+        await api.set(entry)
+      },
+    },
+  })
+  const account = DESKTOP_AUTH_ACCOUNTS.userSession
+  port.set(account, 'first')
+  await expect(port.flushed()).rejects.toThrow('credential store unavailable')
+  await Bun.sleep(20)
+  expect(() => port.set(account, 'second')).toThrow('credential store unavailable')
+  locked = false
+  const usable = () => {
+    try {
+      return port.get(account) === undefined
+    } catch {
+      return false
+    }
+  }
+  for (let tries = 0; tries < 200 && !usable(); tries += 1) await Bun.sleep(5)
+  port.set(account, 'second')
+  await port.flushed()
+  expect(port.get(account)).toBe('second')
+  // The write asked with leaves nothing behind.
+  expect([...items.keys()]).toEqual([`${DESKTOP_AUTH_SERVICE}/${account}`])
+})
+
 test('migration retains the sealed value when durable read-back disagrees', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-readback-'))
   try {

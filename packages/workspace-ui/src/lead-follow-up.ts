@@ -8,16 +8,15 @@ import { leadRefusalCode } from './lead-turn-state'
 /** The longest follow-up the machine takes into a running turn, in characters. */
 const FOLLOW_UP_MAX_CHARS = 8192
 
+type AskedTurn = Pick<ApiLeadTurnStatus, 'dispatchId' | 'messageId' | 'state'>
+
 /**
  * The turn a follow-up typed now can join: one whose lead run is working on its machine. A turn
  * that is still being prepared, waits for an answer or has settled is not one.
  */
-function steerableLeadTurn(
-  turn: ApiLeadTurnStatus | null | undefined
-): (ApiLeadTurnStatus & { dispatchId: string }) | null {
-  return turn?.state === 'running' && typeof turn.dispatchId === 'string' && turn.messageId
-    ? (turn as ApiLeadTurnStatus & { dispatchId: string })
-    : null
+function steerableLeadTurn(turn: AskedTurn | null | undefined) {
+  const { dispatchId, messageId, state } = turn ?? {}
+  return state === 'running' && dispatchId && messageId ? { dispatchId, messageId } : null
 }
 
 /** The steer was sent on and its answer never came back, or could not be read. */
@@ -53,7 +52,7 @@ const machineNotAsked = (code: string | undefined) =>
 export async function steerLeadFollowUp(
   client: Pick<AgentHqApiClient, 'messageLeadTurn'>,
   workspaceId: string,
-  shown: ApiLeadTurnStatus | null | undefined,
+  shown: AskedTurn | null | undefined,
   submission: Readonly<{
     bodyText: string
     idempotencyKey: string

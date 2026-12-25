@@ -270,6 +270,14 @@ function RemoteMark(props: { remote: PickerRemote }) {
   )
 }
 
+/** Adds whose workspace project may or may not have been made, by workspace and source. */
+const unansweredAdds = new Map<string, { projectId: string; bound: Promise<ProjectAddOutcome> }>()
+/** Whether the server refused the create, so nothing was made. A lost answer has no such status. */
+const answered = (error: unknown) => {
+  const status = (error as { status?: unknown } | undefined)?.status
+  return typeof status === 'number' && status >= 400 && status < 500
+}
+
 export function ProjectPicker(props: ProjectPickerProps) {
   const [view, setView] = createSignal<View>('sources')
   const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ''))
@@ -443,6 +451,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
    */
   const add = async (
     name: string,
+    /** Which source it is, so adding it again after a lost answer is the same add. */
+    source: string,
     bind: (projectId: string) => Promise<DevReply>,
     done: string | ((value: unknown) => string)
   ): Promise<void> => {
@@ -457,24 +467,41 @@ export function ProjectPicker(props: ProjectPickerProps) {
       // Instant: the picker closes now and the host shows the project while the workspace
       // project is created and the source bound, side by side (the binding is keyed by the
       // client-minted id, so neither waits for the other).
-      const projectId = props.project?.id ?? createdProjectId ?? crypto.randomUUID()
+      // An add whose workspace project may have been made although its answer was lost is taken up
+      // again: the same id gets the project that is there, and a source already bound stays bound.
+      const fresh = !props.project && !createdProjectId
+      const attempt = `${props.scope?.workspaceId}:${source}`
+      const before = fresh ? unansweredAdds.get(attempt) : undefined
+      const projectId =
+        props.project?.id ?? createdProjectId ?? before?.projectId ?? crypto.randomUUID()
       const createProject = props.onCreateProject
+      const bindNow = () =>
+        bind(projectId)
+          .catch(() =>
+            unavailable('dev.project.import', 'The runtime answered with something unexpected.')
+          )
+          .then((reply): ProjectAddOutcome =>
+            reply.ok
+              ? { ok: true, message: describe(reply.value) }
+              : { ok: false, message: `Could not add ${projectName}: ${reply.error.message}` }
+          )
+      const bound = before
+        ? before.bound.then((outcome) => (outcome.ok ? outcome : bindNow()))
+        : bindNow()
       const created: ProjectAddStarted['created'] =
-        props.project || createdProjectId || !createProject
+        !fresh || !createProject
           ? Promise.resolve('none')
           : createProject(projectName, { id: projectId, sourceKind: 'repository' }).then(
-              () => 'created' as const,
-              () => 'failed' as const
+              () => {
+                unansweredAdds.delete(attempt)
+                return 'created' as const
+              },
+              (reason: unknown) => {
+                if (answered(reason)) unansweredAdds.delete(attempt)
+                else unansweredAdds.set(attempt, { projectId, bound })
+                return 'failed' as const
+              }
             )
-      const bound = bind(projectId)
-        .catch(() =>
-          unavailable('dev.project.import', 'The runtime answered with something unexpected.')
-        )
-        .then((reply): ProjectAddOutcome =>
-          reply.ok
-            ? { ok: true, message: describe(reply.value) }
-            : { ok: false, message: `Could not add ${projectName}: ${reply.error.message}` }
-        )
       props.onAddStarted({
         projectId,
         name: projectName,
@@ -568,12 +595,18 @@ export function ProjectPicker(props: ProjectPickerProps) {
 
   const addFolder = (absolutePath: string) => {
     const name = inferProjectTitleFromPath(absolutePath)
-    return add(name, (projectId) => bindFolder(projectId, absolutePath), `Added ${name}.`)
+    return add(
+      name,
+      `folder:${absolutePath}`,
+      (projectId) => bindFolder(projectId, absolutePath),
+      `Added ${name}.`
+    )
   }
 
   const addAuthorizedFolder = (folder: ScanBookmarkRow) =>
     add(
       inferProjectTitleFromPath(folder.canonicalRoot) || folder.label,
+      `folder:${folder.canonicalRoot}`,
       (projectId) => bindFolder(projectId, folder.canonicalRoot, folder.id),
       `Added ${folder.label}.`
     )
@@ -595,6 +628,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
   const cloneRepository = (row: GitHubImportRow, forge: HostedForge) =>
     add(
       projectNameFromRepository(row.nameWithOwner),
+      `${forge}:${row.nameWithOwner}`,
       async (projectId) => {
         const body = managedCloneBodyFor(row, projectId, forge)
         return body ? run('dev.project.clone', { ...body }) : unavailable('dev.project.clone')
@@ -605,6 +639,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
   const cloneRemote = (remote: PickerRemote) =>
     add(
       projectNameFromRemote(remote),
+      `remote:${JSON.stringify(remote)}`,
       (projectId) =>
         run('dev.project.clone', { projectId, mode: 'managed', remote: { ...remote } }),
       `Cloned ${remote.ownerPath}/${remote.repository}.`
@@ -615,6 +650,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
     const projectName = clampProjectName(name)
     return add(
       projectName,
+      `new:${projectName}`,
       (projectId) => run('dev.project.createNew', { projectId, name: projectName }),
       (value) => {
         const created = value as { workspaceRoot?: string; commitError?: string }

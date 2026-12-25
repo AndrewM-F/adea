@@ -251,6 +251,32 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('names the settings files that turned out damaged since this start', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const stateDir = join(dataDir, 'desktop-state')
+      const surface = createCommandSurface(dataDir)
+      expect(await surface('desktop_damaged_settings')).toEqual({ ok: true, value: [] })
+      const now = Date.now()
+      for (const [name, text] of [
+        ['device-sync.json', '{"enabled":tr'],
+        ['window.json', '{}'],
+        [`usage.json.corrupt-${now}`, '{'],
+        // Told at the start it was found in.
+        ['usage.json.corrupt-1700000000000', '{'],
+      ] as const)
+        writeFileSync(join(stateDir, name), text)
+      expect(await surface('desktop_damaged_settings')).toEqual({
+        ok: true,
+        value: ['device-sync.json', `usage.json.corrupt-${now}`].map((name) =>
+          join(stateDir, name)
+        ),
+      })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('answers what stands in for unreadable spend caps, or null when they are fine', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {

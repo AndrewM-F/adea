@@ -743,7 +743,9 @@ type AddressedTurnPublication = Readonly<{
 async function loadAddressedTurnPublication(
   database: GroupStoreDatabase,
   workspaceId: string,
-  intentId: string
+  intentId: string,
+  /** The publishing transaction locks the claims: a cancel takes only its own claim's lock. */
+  forUpdate = false
 ): Promise<AddressedTurnPublication | null> {
   const [intent] = await database
     .select({ agentId: leadTurnIntents.agentId, channelId: leadTurnIntents.channelId })
@@ -753,7 +755,7 @@ async function loadAddressedTurnPublication(
   if (!intent) return null
   // EVERY claim that carries the intent, never one of them: the binding is
   // canonical only when they all agree.
-  const claims = await database
+  const read = database
     .select()
     .from(addressedAgentTurns)
     .where(
@@ -762,6 +764,8 @@ async function loadAddressedTurnPublication(
         eq(addressedAgentTurns.intentId, intentId)
       )
     )
+    .orderBy(addressedAgentTurns.id)
+  const claims = await (forUpdate ? read.for('update') : read)
   if (claims.length === 0) return null
   const [channel] = await database
     .select({ kind: channels.kind })
@@ -852,7 +856,7 @@ export async function assertAddressedTurnClaimsPublishable(
   intentId: string,
   now: string
 ): Promise<void> {
-  const current = await loadAddressedTurnPublication(transaction, workspaceId, intentId)
+  const current = await loadAddressedTurnPublication(transaction, workspaceId, intentId, true)
   if (!current) return
   await assertAddressedTurnPublication(transaction, workspaceId, current, now)
   if (current.withdrawn) throw new Error('PUBLICATION_WITHHELD')
@@ -997,12 +1001,14 @@ export async function publishLeadTurnResult(
           // dispatch that waited for the channel lock can bind a legacy claim
           // to this intent after that snapshot was read, and the claims for
           // one intent only authorize together when they all agree. Claims
-          // appear only through writers that take the channel lock first, so
-          // what is read here cannot change before this transaction commits.
+          // appear only through writers that take the channel lock first, and
+          // a cancel waits for the claim locks taken here, so what is read
+          // cannot change before this transaction commits.
           const current = await loadAddressedTurnPublication(
             publicationTx,
             workspaceId,
-            admitted.id
+            admitted.id,
+            true
           )
           // The preflight proved claims existed: none now is not a state to
           // publish under.

@@ -1,5 +1,6 @@
-import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { TaskSummary } from '@adea-ai/types'
+
+import type { TaskTurnClient } from './task-turn-stop'
 
 /**
  * Cancels a task, then stops the turn working on it, as the phone does. The record goes first: it
@@ -7,7 +8,7 @@ import type { TaskSummary } from '@adea-ai/types'
  * not waited for; the person is told when the agent may still be working.
  */
 export async function cancelTaskAndTurn<T>(
-  client: Pick<AgentHqApiClient, 'cancelLeadTurn' | 'getChannelLeadTurns'>,
+  client: TaskTurnClient,
   task: TaskSummary,
   cancel: () => Promise<T>
 ): Promise<T> {

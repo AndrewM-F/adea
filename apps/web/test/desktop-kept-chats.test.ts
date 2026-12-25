@@ -1,7 +1,11 @@
 import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 
-import { showKeptChats, showSpendCapStandIn } from '../src/lib/desktop-kept-chats'
+import {
+  showDamagedSettings,
+  showKeptChats,
+  showSpendCapStandIn,
+} from '../src/lib/desktop-kept-chats'
 
 const shown: Array<Parameters<typeof toast.show>[0]> = []
 const show = spyOn(toast, 'show').mockImplementation((options) => shown.push(options))
@@ -40,5 +44,14 @@ test('unreadable spend caps are said, with the cap that applies', async () => {
   expect(shown.map(({ description }) => description)).toEqual([
     'The last caps you set still apply. Pick a cap in Settings › Octy to save it again.',
     'No cap applies until you pick one in Settings › Octy.',
+  ])
+})
+
+test('damaged settings are said, with the files that hold them', async () => {
+  await showDamagedSettings(async () => ['/data/device-sync.json'])
+  await showDamagedSettings(async () => [])
+  await showDamagedSettings(() => Promise.reject(new Error('unknown command')))
+  expect(shown.map(({ description }) => description)).toEqual([
+    'They are back to their defaults. The damaged file is /data/device-sync.json',
   ])
 })

@@ -51,6 +51,7 @@ import {
   keptContentRecords,
 } from './content-index-recovery'
 import { removeDeadTemporaries } from './dead-temporaries'
+import { damagedSettings } from './damaged-settings'
 import { readJsonStateForUpdate } from './json-state-file'
 import { readStateFile } from './state-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
@@ -1763,6 +1764,7 @@ export function createCommandSurface(
     },
     pi_spend_alert: () => options?.piSpend?.alert() ?? null,
     local_agent_kept_store: () => options?.keptChats?.() ?? null,
+    desktop_damaged_settings: () => damagedSettings(stateDir),
     pi_spend_cap_stand_in: () => options?.spendCapStandIn?.() ?? null,
     // The personal workspace's conversations, served by this machine (local-agent/service.ts).
     local_agent_request: async (args) => {

@@ -62,9 +62,15 @@ export function createComposerSubmissionIdentity(
 
 /**
  * What a lead conversation's message was sent with: its picks, as `leadRequestedChoicesKey`, and how
- * it went. A run that `joined` took it answers it; one posted as its own `turn` may have it.
+ * it went. A run that `joined` took it answers it; one posted as its own `turn` may have it. A
+ * running turn that was asked to take it and whose answer was lost is `unsure`: it is asked again,
+ * also once that run ended, before the message may go as a turn of its own.
  */
-type LeadAttempt = Readonly<{ choices: string; as?: 'joined' | 'turn' }>
+type LeadAttempt = Readonly<{
+  choices: string
+  as?: 'joined' | 'turn'
+  unsure?: Readonly<{ dispatchId: string; messageId: string }>
+}>
 
 const ATTEMPTS_LIMIT = 64
 

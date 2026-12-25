@@ -49,7 +49,7 @@ const {
   remoteIsElsewhere,
   remoteSource,
 } = await import('../src/lib/remote-dev-review')
-const { RemoteDevError } = await import('../src/lib/remote-dev')
+const { RemoteDevError, startRemoteSession } = await import('../src/lib/remote-dev')
 
 const machine = { machineId: 'account:m', name: 'Studio' }
 const HEAD = 'a'.repeat(40)
@@ -312,4 +312,50 @@ test('a conversation left for a while comes back without a hole in it', async ()
   const far = await catchUpRemoteEvents(later.events, read)
   expect(seqs(far.events)).toEqual(run(351, 400))
   expect(far.restarted).toEqual({ older: '351' })
+})
+
+const startOnce = () =>
+  startRemoteSession('w', machine, {
+    checkout: { projectId: 'project', repoId: 'repo', worktreeId: 'wt', headSha: HEAD } as never,
+    agent: 'shell',
+    newWorktree: true,
+    requestKey: 'key',
+  })
+const askedFor = (operation: string) => asked.filter((request) => request.operation === operation)
+
+test('a session start whose answer was lost, tried again, starts nothing a second time', async () => {
+  // The machine keeps what each key made, as its own registers do.
+  const made = new Map<string, { id: string; generation: number; lifecycle: string }>()
+  let lose = true
+  answers = {
+    'dev.worktree.create': (request) => {
+      made.set(request.idempotencyKey!, { id: 'wt-new', generation: 1, lifecycle: 'ready' })
+      return {
+        worktree: {
+          id: 'wt-new',
+          kind: 'managed',
+          lifecycle: 'ready',
+          repoId: 'repo',
+          projectId: 'project',
+        },
+      }
+    },
+    'dev.session.create': (request) => {
+      const key = request.idempotencyKey!
+      if (!made.has(key)) made.set(key, { id: 'session', generation: 1, lifecycle: 'preparing' })
+      return { ...made.get(key) }
+    },
+    'dev.terminal.create': () => {
+      for (const session of made.values())
+        if (session.id === 'session') session.lifecycle = 'active'
+      if (lose) throw new TypeError('the connection dropped')
+      return {}
+    },
+  }
+  await expect(startOnce()).rejects.toThrow()
+  lose = false
+  expect(await startOnce()).toEqual({ runtimeSessionId: 'session' })
+  expect(askedFor('dev.terminal.create')).toHaveLength(1)
+  for (const operation of ['dev.worktree.create', 'dev.session.create'])
+    expect(askedFor(operation)[1]).toEqual(askedFor(operation)[0]!)
 })

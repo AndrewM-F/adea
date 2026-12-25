@@ -258,9 +258,6 @@ const dayFormatter = deviceDateFormat('transcript-day', {
 /** How far this device's clock may run ahead of the server's when matching a message being sent. */
 const SEND_CLOCK_SKEW_MS = 60_000
 
-/** Messages a running turn may have taken, their answer lost: sent again, each asks that turn. */
-const unsureSteers = new Map<string, ApiLeadTurnStatus>()
-
 /** How long voice mode waits for an Agent's reply before it stops waiting. */
 const VOICE_REPLY_TIMEOUT_MS = 5 * 60_000
 
@@ -1350,10 +1347,11 @@ export function ConversationSurface(props: {
       // A follow-up typed while the chat's lead turn runs joins that run, as in Pi: the run takes it
       // at its next step and answers both. The message is then only a transcript entry, never a
       // second turn. When the run does not take it, it goes as its own turn, which waits.
-      const unsure = unsureSteers.get(submission.idempotencyKey)
+      const attempt = leadAttempts.get(submission.idempotencyKey)
+      const unsure = attempt?.unsure && { ...attempt.unsure, state: 'running' as const }
       const running = unsure ?? (useLead && !toGroup ? shownLeadTurn() : null)
       // A send the run took before its post failed stays taken once that run has ended.
-      const sentAs = leadAttempts.get(submission.idempotencyKey)?.as
+      const sentAs = attempt?.as
       let steered = sentAs === 'joined'
       const sendingAs = (as: 'joined' | 'turn') =>
         leadAttempts.set(submission.idempotencyKey, {
@@ -1364,19 +1362,20 @@ export function ConversationSurface(props: {
       // would have the message answered twice.
       if (sentAs !== 'turn' && !steered && running?.state === 'running' && running.dispatchId) {
         const module = await import('./lead-chat')
-        try {
-          steered = await module.steerLeadFollowUp(
-            submittedClient,
-            submittedWorkspaceId,
-            running,
-            submission,
-            unsure !== undefined
-          )
-        } catch (error) {
-          unsureSteers.set(submission.idempotencyKey, running)
-          throw error
+        const asked = {
+          choices: leadRequestedChoicesKey(composed),
+          unsure: { dispatchId: running.dispatchId, messageId: running.messageId },
         }
-        unsureSteers.delete(submission.idempotencyKey)
+        // Before it goes: the page can go away while the answer is on its way.
+        leadAttempts.set(submission.idempotencyKey, asked)
+        steered = await module.steerLeadFollowUp(
+          submittedClient,
+          submittedWorkspaceId,
+          running,
+          submission,
+          unsure !== undefined
+        )
+        leadAttempts.set(submission.idempotencyKey, { choices: asked.choices })
         if (steered) sendingAs('joined')
       } else if (sentAs !== 'turn' && !steered && running?.state === 'awaiting_input') {
         // The run waits on an answer, so this message is that answer, posted like a follow-up.

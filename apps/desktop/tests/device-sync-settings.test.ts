@@ -120,6 +120,18 @@ describe('device sync settings in the shell', () => {
     }
   })
 
+  test('what a newer version keeps beside the choice stays', async () => {
+    const h = harness()
+    try {
+      const path = join(h.stateDir, 'device-sync.json')
+      writeFileSync(path, JSON.stringify({ enabled: false, later: ['x'] }))
+      await h.invoke('device_sync_set_enabled', { enabled: true })
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ enabled: true, later: ['x'] })
+    } finally {
+      h.cleanup()
+    }
+  })
+
   test('turning sync on persists, reconciles and reports the engine with storage', async () => {
     const h = harness()
     try {

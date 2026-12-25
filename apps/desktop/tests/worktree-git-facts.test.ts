@@ -621,8 +621,28 @@ describe('submodules of a worktree', () => {
       git(inner, ['push', '-q', 'origin', 'HEAD:refs/heads/work'])
       expect(await submoduleWork()).toEqual([])
       writeFileSync(join(inner, 'README.md'), 'set aside\n')
+      expect(await submoduleWork()).toEqual(['vendor/org/library'])
       git(inner, ['stash', '-q'])
       expect(await submoduleWork()).toEqual(['vendor/org/library'])
+      git(inner, ['stash', 'drop', '-q'])
+      expect(await submoduleWork()).toEqual([])
+
+      // Six folders down.
+      const deep = join(worktree.canonicalRoot, 'vendor', 'a', 'b', 'c', 'd', 'library')
+      git(worktree.canonicalRoot, ['clone', '-q', library, deep])
+      expect(await submoduleWork()).toEqual([])
+      git(deep, ['commit', '-q', '--allow-empty', '-m', 'deep work'])
+      expect(await submoduleWork()).toEqual(['vendor/a/b/c/d/library'])
+      // A tag made here is all that names the work.
+      git(deep, ['tag', 'kept'])
+      git(deep, ['reset', '-q', '--hard', 'origin/HEAD'])
+      expect(await submoduleWork()).toEqual(['vendor/a/b/c/d/library'])
+      // A release fetched as a tag is saved where it came from.
+      git(deep, ['push', '-q', 'origin', 'kept'])
+      rmSync(deep, { recursive: true })
+      git(worktree.canonicalRoot, ['clone', '-q', library, deep])
+      git(deep, ['checkout', '-q', 'kept'])
+      expect(await submoduleWork()).toEqual([])
     } finally {
       f.cleanup()
     }

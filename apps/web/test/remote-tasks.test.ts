@@ -249,6 +249,19 @@ describe('writes', () => {
     expect(settled).toEqual(['cancelled'])
   })
 
+  test('cancel never stops other work of the same conversation', async () => {
+    const leadTurns = [
+      { intentId: 'other', state: 'running' },
+      { intentId: 'check', state: 'running' },
+    ]
+    const { actions, names, calls } = writer({ getChannelLeadTurns: async () => ({ leadTurns }) })
+    expect(await actions.cancel(task('a', '1'))).toEqual({ stopped: false })
+    expect(names()).toEqual(['cancel'])
+    const followUps = [{ id: 'f', intentId: 'check' }] as unknown as TaskSummary['followUps']
+    expect(await actions.cancel({ ...task('a', '1'), followUps })).toEqual({ stopped: true })
+    expect(calls.at(-1)).toEqual(['stop', 'a', 'check'])
+  })
+
   test('a turn that is still stopping when its answer runs out was reached', async () => {
     let state = 'running'
     const { actions } = writer({

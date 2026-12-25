@@ -21,6 +21,7 @@ import {
   createTemporaryUserSession,
   createUserWithAuthIdentity,
 } from '../../src/identity'
+import { createTask } from '../../src/tasks'
 import { postGroupChannelMessage } from '../../src/group-channels'
 import { resolveLeadTurnAuthority } from '../../src/lead-turn-runtime'
 import { createLeadTurn, getLatestLeadTurnForChannel } from '../../src/lead-turns'
@@ -136,6 +137,16 @@ function countingStatements<T extends object>(target: T, tally: { statements: nu
 
 const backendOf = async (transaction: Pick<DatabaseConnection['db'], 'execute'>) =>
   Number((await transaction.execute(sql`select pg_backend_pid() as pid`))[0]!.pid)
+
+const followUpCheck = (id: string, scheduledByUserId?: string) => ({
+  id,
+  title: id,
+  dueAt: '2027-01-01T00:00:00.000Z',
+  state: 'scheduled' as const,
+  author: 'person' as const,
+  createdAt: '2026-12-25T00:00:00.000Z',
+  ...(scheduledByUserId ? { scheduledByUserId } : {}),
+})
 
 describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () => {
   let connection: DatabaseConnection
@@ -1049,6 +1060,44 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
     expect(
       await findAccountConversation(connection.db, account.principal, channel.id)
     ).toMatchObject({ topLevelUnreadCount: 0, unread: false })
+  })
+
+  test('claiming a guest keeps the checks they scheduled theirs', async () => {
+    const { db } = connection
+    const account = (await registered()).principal
+    const temporary = await guest()
+    const [home] = await ensureBootstrapWorkspaces(db, temporary.principal)
+    const task = await createTask(
+      db,
+      home!.id,
+      temporary.principal,
+      { title: 'Nightly backup', objective: 'Look at the backup.' },
+      { idempotencyKey: crypto.randomUUID(), requestId: crypto.randomUUID() }
+    )
+    const other = crypto.randomUUID()
+    await db
+      .update(tasks)
+      .set({
+        followUps: [
+          followUpCheck('first', temporary.principal.userId),
+          followUpCheck('old'),
+          followUpCheck('last', other),
+        ],
+      })
+      .where(eq(tasks.id, task.id))
+    await claimTemporaryUserSessionForUser(db, {
+      credentialDigest: temporary.credentialDigest,
+      target: account,
+    })
+    const [kept] = await db
+      .select({ followUps: tasks.followUps })
+      .from(tasks)
+      .where(eq(tasks.id, task.id))
+    expect(kept!.followUps).toEqual([
+      followUpCheck('first', account.userId),
+      followUpCheck('old'),
+      followUpCheck('last', other),
+    ])
   })
 
   test('claiming a guest while a turn runs keeps the turn, its author and what the agent remembers', async () => {

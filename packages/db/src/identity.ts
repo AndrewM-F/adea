@@ -23,6 +23,7 @@ import {
   messageMentions,
   messages,
   projectMembers,
+  tasks,
   temporaryUserSessions,
   threadReadStates,
   users,
@@ -362,6 +363,23 @@ async function moveAuthoredWork(
     where moved.audience @> jsonb_build_array(${guestRef}::text)
       and not moved.audience @> jsonb_build_array(${accountRef}::text)
       and ${inWorkspaces} and ${notDenied}
+  `)
+  // A check the person scheduled runs without asking only while its id is theirs.
+  await transaction.execute(sql`
+    update ${tasks} as moved
+    set follow_ups = (
+      select jsonb_agg(
+        case when entry.value ->> 'scheduledByUserId' = ${temporaryUserId}
+          then entry.value || jsonb_build_object('scheduledByUserId', ${targetUserId}::text)
+          else entry.value end
+        order by entry.position
+      )
+      from jsonb_array_elements(moved.follow_ups) with ordinality as entry (value, position)
+    )
+    where moved.follow_ups @> jsonb_build_array(
+        jsonb_build_object('scheduledByUserId', ${temporaryUserId}::text)
+      )
+      and ${inWorkspaces}
   `)
   await transaction.execute(sql`
     update ${agentMemory} as moved
