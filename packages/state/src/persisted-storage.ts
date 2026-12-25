@@ -34,10 +34,9 @@ export type PersistedRead<T> = Readonly<{
  * environment without a DOM). Reading `window.localStorage` directly throws
  * outside a browser, which is why every caller goes through this.
  */
-export function browserStorage(): PersistedStorage | undefined {
-  if (typeof window === 'undefined') return undefined
+export function browserStorage(): Storage | undefined {
   try {
-    return window.localStorage
+    return typeof window === 'undefined' ? globalThis.localStorage : window.localStorage
   } catch {
     // Access can throw when storage is disabled by policy.
     return undefined
@@ -107,5 +106,67 @@ export function writePersisted(
   } catch {
     // Private browsing or storage pressure must not break the surface.
     return false
+  }
+}
+
+export type DevicePreference<T> = Readonly<{
+  /** The current value; the first call reads the saved one. */
+  get(): T
+  /** Applies, saves and announces a value. Refused storage keeps it for this session only. */
+  set(next: T): void
+  /** Calls `listener` after the value changes; returns the way to stop. */
+  subscribe(listener: () => void): () => void
+}>
+
+type State<T> = { value: T | undefined; listeners: Set<() => void> }
+
+/**
+ * One preference kept on this device in `localStorage`, read once and followed live.
+ *
+ * A preference can reach the page from more than one bundle, so its state is one shared copy under
+ * `shared`, a global symbol.
+ */
+export function createDevicePreference<T>(
+  options: Readonly<{
+    key: string
+    shared: symbol
+    /** The value of a saved text; `null` (nothing saved, or unreadable storage) is the default. */
+    parse(saved: string | null): T
+    /** The text to save, or `undefined` for the default, which removes the key. */
+    serialize(value: T): string | undefined
+  }>
+): DevicePreference<T> {
+  const state = ((globalThis as Record<symbol, unknown>)[options.shared] ??= {
+    value: undefined,
+    listeners: new Set<() => void>(),
+  }) as State<T>
+  return {
+    get() {
+      if (state.value === undefined) {
+        let saved: string | null = null
+        try {
+          saved = browserStorage()?.getItem(options.key) ?? null
+        } catch {
+          // Unreadable storage means the default.
+        }
+        state.value = options.parse(saved)
+      }
+      return state.value
+    },
+    set(next) {
+      state.value = next
+      try {
+        const saved = options.serialize(next)
+        if (saved === undefined) browserStorage()?.removeItem(options.key)
+        else browserStorage()?.setItem(options.key, saved)
+      } catch {
+        // The choice still applies for this session.
+      }
+      for (const listener of state.listeners) listener()
+    },
+    subscribe(listener) {
+      state.listeners.add(listener)
+      return () => state.listeners.delete(listener)
+    },
   }
 }

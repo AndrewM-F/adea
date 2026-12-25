@@ -6,6 +6,8 @@
 // The preferences reach the page from more than one bundle (the editor chunk and the Settings
 // panel), so the state is one shared copy under a global symbol.
 
+import { createDevicePreference } from '@adea-ai/state/persisted-storage'
+
 /** Never saves on its own, after a pause in typing, or when the editor loses focus. */
 export type EditorAutosave = 'off' | 'delay' | 'blur'
 
@@ -30,21 +32,6 @@ export const DEFAULT_EDITOR_PREFERENCES: EditorPreferences = {
   highlightActiveLine: true,
 }
 
-type State = { value: EditorPreferences | undefined; listeners: Set<() => void> }
-const STATE_KEY = Symbol.for('adea.dev-view.editor-preferences')
-const state: State = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  value: undefined,
-  listeners: new Set<() => void>(),
-}) as State
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /** Reads a saved value, keeping what is valid and defaulting the rest. */
 export function parseEditorPreferences(raw: string | null | undefined): EditorPreferences {
   if (!raw) return DEFAULT_EDITOR_PREFERENCES
@@ -62,43 +49,28 @@ export function parseEditorPreferences(raw: string | null | undefined): EditorPr
   }
 }
 
-export function editorPreferences(): EditorPreferences {
-  if (state.value === undefined) {
-    let saved: string | null = null
-    try {
-      saved = storage()?.getItem(EDITOR_PREFERENCES_KEY) ?? null
-    } catch {
-      // Unreadable storage means the defaults.
-    }
-    state.value = parseEditorPreferences(saved)
-  }
-  return state.value
-}
-
-export function setEditorPreferences(patch: Partial<EditorPreferences>): void {
-  const next = { ...editorPreferences(), ...patch }
-  state.value = next
-  try {
+const preference = createDevicePreference<EditorPreferences>({
+  key: EDITOR_PREFERENCES_KEY,
+  shared: Symbol.for('adea.dev-view.editor-preferences'),
+  parse: parseEditorPreferences,
+  serialize: (value) => {
+    const isDefault =
+      !value.wordWrap && value.autosave === 'off' && value.lineNumbers && value.highlightActiveLine
+    if (isDefault) return undefined
     // The two newer switches are stored only when off, so a record that never touched them
     // keeps the bytes it always had.
-    const saved = {
-      wordWrap: next.wordWrap,
-      autosave: next.autosave,
-      ...(next.lineNumbers ? {} : { lineNumbers: false }),
-      ...(next.highlightActiveLine ? {} : { highlightActiveLine: false }),
-    }
-    const isDefault =
-      !next.wordWrap && next.autosave === 'off' && next.lineNumbers && next.highlightActiveLine
-    if (isDefault) storage()?.removeItem(EDITOR_PREFERENCES_KEY)
-    else storage()?.setItem(EDITOR_PREFERENCES_KEY, JSON.stringify(saved))
-  } catch {
-    // The choice still applies for this session.
-  }
-  for (const listener of state.listeners) listener()
-}
+    return JSON.stringify({
+      wordWrap: value.wordWrap,
+      autosave: value.autosave,
+      ...(value.lineNumbers ? {} : { lineNumbers: false }),
+      ...(value.highlightActiveLine ? {} : { highlightActiveLine: false }),
+    })
+  },
+})
 
-/** Calls `listener` after a preference changes; returns the way to stop. */
-export function subscribeEditorPreferences(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
+export const editorPreferences = preference.get
+export const subscribeEditorPreferences = preference.subscribe
+
+export function setEditorPreferences(patch: Partial<EditorPreferences>): void {
+  preference.set({ ...editorPreferences(), ...patch })
 }

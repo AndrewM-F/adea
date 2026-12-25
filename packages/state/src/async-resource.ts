@@ -1,7 +1,3 @@
-// A promise read shown in place for Plugins › Skills, the same helper as the web app's
-// `apps/web/src/lib/async-resource.ts` (which this package cannot import). The skills views show
-// their own loading, empty and error states and keep the last answer on screen while they read
-// again, so they have no `<Loading>` boundary to suspend into.
 import { type Accessor, createEffect, createSignal, untrack } from 'solid-js'
 
 /** Where a read stands: never asked, first load, settled, re-reading, or failed. */
@@ -23,30 +19,30 @@ export type AsyncResourceActions = {
 
 type Snapshot<T> = Readonly<{ state: AsyncResourceState; value: T | undefined; error: unknown }>
 
-type Options<T> = Readonly<{ initialValue?: T }>
+type Options<T> = Readonly<{ initialValue?: T; eager?: boolean }>
 
 /**
  * A promise read shown in place, for pages that show their own loading, empty and error states.
  *
- * Solid 2's async reads suspend into `<Loading>` and surface failures to `<Errored>`. These views
- * have no boundary to suspend into and branch on the read's state in their own markup, so this
- * keeps the explicit state Solid 1's `createResource` gave them: `loading`, `error`, `latest` and
- * `state` beside the value, with the value kept while a re-read runs. A read whose source changed
- * before it settled is dropped.
+ * Solid 2's async reads suspend into `<Loading>` and surface failures to `<Errored>`. The views
+ * that use this (the remote shell, the hosted sim, the Dev launch page, Plugins › Skills) have no boundary to suspend into and
+ * branch on the read's state in their own markup, so this keeps the explicit state Solid 1's
+ * `createResource` gave them: `loading`, `error`, `latest` and `state` beside the value, with the
+ * value kept while a re-read runs. A read whose source changed before it settled is dropped.
  *
  * With a source, the read follows it once the owner has settled, and an unset source (`false`,
  * `null` or `undefined`) reads nothing. Without one, the read starts at once.
  */
-export function createSkillsResource<T>(
+export function createAsyncResource<T>(
   fetcher: () => Promise<T>,
   options?: Options<T>
 ): [AsyncResource<T>, AsyncResourceActions]
-export function createSkillsResource<S, T>(
+export function createAsyncResource<S, T>(
   source: Accessor<S | false | null | undefined>,
   fetcher: (source: S) => Promise<T>,
   options?: Options<T>
 ): [AsyncResource<T>, AsyncResourceActions]
-export function createSkillsResource<S, T>(
+export function createAsyncResource<S, T>(
   ...args:
     | [fetcher: () => Promise<T>, options?: Options<T>]
     | [
@@ -96,10 +92,23 @@ export function createSkillsResource<S, T>(
   }
 
   if (source) {
+    let startedEagerly = false
+    if (options?.eager) {
+      const initialSource = untrack(source)
+      if (initialSource !== false && initialSource !== null && initialSource !== undefined) {
+        current = { source: initialSource }
+        read(initialSource)
+        startedEagerly = true
+      }
+    }
     createEffect(source, (next) => {
       if (next === false || next === null || next === undefined) {
         current = undefined
         generation++
+        return
+      }
+      if (startedEagerly && current?.source === next) {
+        startedEagerly = false
         return
       }
       current = { source: next }

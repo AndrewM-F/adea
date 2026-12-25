@@ -1,4 +1,4 @@
-import { createAsyncResource } from '../../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createSignal, Match, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ShieldCheck } from '@lucide/solid'

@@ -5,19 +5,13 @@
  * order is kept per project on this device.
  */
 
+import { browserStorage } from '@adea-ai/state/persisted-storage'
+
 const ORDER_KEY = 'adea:dev-tab-order:v1'
 /** Ids kept per project beyond the tabs on show (sessions that come back after a reload). */
 const MAX_REMEMBERED = 200
 
 type OrderStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-const defaultStorage = (): OrderStorage | undefined => {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
 
 export type TabOrder = Readonly<{
   /**
@@ -29,7 +23,7 @@ export type TabOrder = Readonly<{
   replace(projectId: string, from: string, to: string): void
 }>
 
-export function createTabOrder(storage: OrderStorage | undefined = defaultStorage()): TabOrder {
+export function createTabOrder(storage: OrderStorage | undefined = browserStorage()): TabOrder {
   let orders: Record<string, readonly string[]> | undefined
   const load = (): Record<string, readonly string[]> => {
     if (orders) return orders

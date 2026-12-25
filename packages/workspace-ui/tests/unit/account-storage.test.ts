@@ -398,7 +398,11 @@ describe('the storage key inventory', () => {
         const path = relative(root, file)
         if (SERVER_ONLY.test(`/${path}`)) continue
         const text = readFileSync(file, 'utf8')
-        if (!/localStorage|sessionStorage|browserStorage\(|readPersisted|Pick<Storage/.test(text))
+        if (
+          !/localStorage|sessionStorage|browserStorage\(|createDevicePreference|readPersisted|Pick<Storage/.test(
+            text
+          )
+        )
           continue
         for (const match of text.matchAll(/(?<!Symbol\.for\()['`](adea[:.][A-Za-z0-9:._-]+)/g)) {
           const key = match[1]!

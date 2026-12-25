@@ -6,26 +6,13 @@
 // The choice reaches the page from more than one bundle (the pane and the Settings panel), so the
 // state is one shared copy under a global symbol.
 
+import { createDevicePreference } from '@adea-ai/state/persisted-storage'
+
 export type FilesPreferences = Readonly<{ showHidden: boolean }>
 
 export const FILES_PREFERENCES_KEY = 'adea:files-view:v1'
 
 export const DEFAULT_FILES_PREFERENCES: FilesPreferences = { showHidden: true }
-
-type State = { value: FilesPreferences | undefined; listeners: Set<() => void> }
-const STATE_KEY = Symbol.for('adea.dev-view.files-preferences')
-const state: State = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  value: undefined,
-  listeners: new Set<() => void>(),
-}) as State
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 /** Reads a saved value; only an explicit `false` hides, anything else keeps the default. */
 export function parseFilesPreferences(raw: string | null | undefined): FilesPreferences {
@@ -38,35 +25,18 @@ export function parseFilesPreferences(raw: string | null | undefined): FilesPref
   }
 }
 
-export function filesPreferences(): FilesPreferences {
-  if (state.value === undefined) {
-    let saved: string | null = null
-    try {
-      saved = storage()?.getItem(FILES_PREFERENCES_KEY) ?? null
-    } catch {
-      // Unreadable storage means the defaults.
-    }
-    state.value = parseFilesPreferences(saved)
-  }
-  return state.value
-}
+const preference = createDevicePreference<FilesPreferences>({
+  key: FILES_PREFERENCES_KEY,
+  shared: Symbol.for('adea.dev-view.files-preferences'),
+  parse: parseFilesPreferences,
+  serialize: (value) =>
+    // The default is the absence of a choice, so a person who goes back to it keeps nothing.
+    value.showHidden === DEFAULT_FILES_PREFERENCES.showHidden ? undefined : JSON.stringify(value),
+})
+
+export const filesPreferences = preference.get
+export const subscribeFilesPreferences = preference.subscribe
 
 export function setFilesPreferences(patch: Partial<FilesPreferences>): void {
-  const next = { ...filesPreferences(), ...patch }
-  state.value = next
-  try {
-    // The default is the absence of a choice, so a person who goes back to it keeps nothing.
-    if (next.showHidden === DEFAULT_FILES_PREFERENCES.showHidden)
-      storage()?.removeItem(FILES_PREFERENCES_KEY)
-    else storage()?.setItem(FILES_PREFERENCES_KEY, JSON.stringify(next))
-  } catch {
-    // The choice still applies for this session.
-  }
-  for (const listener of state.listeners) listener()
-}
-
-/** Calls `listener` after a preference changes; returns the way to stop. */
-export function subscribeFilesPreferences(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
+  preference.set({ ...filesPreferences(), ...patch })
 }

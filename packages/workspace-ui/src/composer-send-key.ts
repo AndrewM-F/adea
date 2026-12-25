@@ -6,56 +6,23 @@
 // the composer's own handler. The browser still inserts the line break, and ⌘/Ctrl+Enter reaches
 // the composer unchanged, so sending, the busy-run choices and the IME rules stay the composer's.
 
+import { createDevicePreference } from '@adea-ai/state/persisted-storage'
+
 export type ComposerSendKey = 'enter' | 'mod-enter'
 
 const STORAGE_KEY = 'adea:composer-send-key:v1'
 
-// One shared copy, because the preference reaches the page from more than one bundle.
-type SendKeyState = { value: ComposerSendKey | undefined; listeners: Set<() => void> }
-const STATE_KEY = Symbol.for('adea.workspace-ui.composer-send-key')
-const state: SendKeyState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  value: undefined,
-  listeners: new Set<() => void>(),
-}) as SendKeyState
-
-function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
+const preference = createDevicePreference<ComposerSendKey>({
+  key: STORAGE_KEY,
+  shared: Symbol.for('adea.workspace-ui.composer-send-key'),
+  parse: (saved) => (saved === 'mod-enter' ? 'mod-enter' : 'enter'),
+  serialize: (value) => (value === 'enter' ? undefined : value),
+})
 
 /** The key that sends: Enter unless the person chose ⌘/Ctrl+Enter. */
-export function composerSendKey(): ComposerSendKey {
-  if (state.value === undefined) {
-    let saved: string | null = null
-    try {
-      saved = storage()?.getItem(STORAGE_KEY) ?? null
-    } catch {
-      // Unreadable storage means the default.
-    }
-    state.value = saved === 'mod-enter' ? 'mod-enter' : 'enter'
-  }
-  return state.value
-}
-
-export function setComposerSendKey(value: ComposerSendKey): void {
-  state.value = value
-  try {
-    if (value === 'enter') storage()?.removeItem(STORAGE_KEY)
-    else storage()?.setItem(STORAGE_KEY, value)
-  } catch {
-    // The choice still applies for this session.
-  }
-  for (const listener of state.listeners) listener()
-}
-
-/** Calls `listener` after the choice changes; returns the way to stop. */
-export function subscribeComposerSendKey(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
-}
+export const composerSendKey = preference.get
+export const setComposerSendKey = preference.set
+export const subscribeComposerSendKey = preference.subscribe
 
 /** The line under a composer that says how to send. */
 export function composerSendHint(value: ComposerSendKey, modLabel: string): string {

@@ -4,6 +4,8 @@
 // or the pick the main window saw: without this it showed the harness's default ("Claude Code
 // default · High") while the main window showed what the session really runs on. Each window
 // writes what it knows; another window uses it only when it knows nothing newer itself.
+import { browserStorage } from '@adea-ai/state/persisted-storage'
+
 const PREFIX = 'adea:dev-live-settings:v1:'
 /** The most runs remembered; the oldest go first. */
 export const MAX_SHARED_LIVE_SETTINGS = 50
@@ -13,14 +15,6 @@ export type SharedLiveSettings = Readonly<{ modelId?: string; effort?: string }>
 type Stored = SharedLiveSettings & Readonly<{ at: number }>
 
 type SettingsStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
-
-function browserStorage(): SettingsStorage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
 
 function parse(raw: string | null): Stored | undefined {
   if (raw === null) return undefined

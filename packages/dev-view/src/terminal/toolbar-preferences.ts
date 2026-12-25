@@ -2,6 +2,7 @@
 // layout, and the shell a new terminal starts with. Preferences
 // are a presentation default for this device; the host still decides which
 // shells exist, and nothing here is authority over what a terminal runs.
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createCurrentSignal } from '../current-signal'
 
 /**
@@ -377,14 +378,6 @@ export function setDefaultShellProfile(
 }
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>
-
-function browserStorage(): PreferenceStorage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
 
 export function readToolbarPreferences(
   storage: PreferenceStorage | undefined = browserStorage()

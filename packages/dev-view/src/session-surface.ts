@@ -1,3 +1,4 @@
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createRoot } from 'solid-js'
 
 import { createCurrentSignal } from './current-signal'
@@ -143,19 +144,11 @@ export function withDefaultSessionSurface(
   return { version: 1, defaultSurface: surface, sessions: {} }
 }
 
-function readStorage(): Storage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
-
 // One device-wide record shared by Settings and every mounted Dev view; other
 // windows follow through the storage event.
 const store = createRoot(() => {
   const [preferences, setPreferences] = createCurrentSignal(
-    parseSessionSurfacePreferences(readStorage()?.getItem(SESSION_SURFACE_STORAGE_KEY) ?? null)
+    parseSessionSurfacePreferences(browserStorage()?.getItem(SESSION_SURFACE_STORAGE_KEY) ?? null)
   )
   if (typeof window !== 'undefined')
     window.addEventListener('storage', (event) => {
@@ -165,7 +158,7 @@ const store = createRoot(() => {
   const write = (next: SessionSurfacePreferencesV1) => {
     setPreferences(next)
     try {
-      readStorage()?.setItem(SESSION_SURFACE_STORAGE_KEY, JSON.stringify(next))
+      browserStorage()?.setItem(SESSION_SURFACE_STORAGE_KEY, JSON.stringify(next))
     } catch {
       // Storage refused (private window, quota): the choice lasts for this session only.
     }

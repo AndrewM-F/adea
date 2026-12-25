@@ -1,3 +1,4 @@
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createCurrentSignal } from '../current-signal'
 
 /**
@@ -15,15 +16,9 @@ export const FILES_SECTION_DEFAULT: FilesSectionState = { open: true, pane: 'fil
 
 type SectionStorage = Pick<Storage, 'getItem' | 'setItem'>
 
-function storage(): SectionStorage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
-export function readFilesSection(from: SectionStorage | undefined = storage()): FilesSectionState {
+export function readFilesSection(
+  from: SectionStorage | undefined = browserStorage()
+): FilesSectionState {
   try {
     const current = from?.getItem(FILES_SECTION_STORAGE_KEY) ?? null
     const legacy =
@@ -48,7 +43,7 @@ export function setFilesSection(change: Partial<FilesSectionState>): void {
   const next = { ...filesSectionState(), ...change }
   setFilesSectionState(next)
   try {
-    storage()?.setItem(FILES_SECTION_STORAGE_KEY, JSON.stringify(next))
+    browserStorage()?.setItem(FILES_SECTION_STORAGE_KEY, JSON.stringify(next))
   } catch {
     // Blocked or full storage: the section holds for this page load.
   }

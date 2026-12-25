@@ -2,6 +2,7 @@
 // Dictation and read aloud keep their choices in the framework's per-device Voice settings; the
 // composer's old `dictationLocale` preference and the `adea:dictation-auto-send:v1` flag are read
 // once here, folded in with `withLegacyDictationPreferences`, and never read again.
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import { withLegacyDictationPreferences } from '@adea-ai/voice/settings'
 import type { WorkspaceSettingsProvider } from '@adea-ai/workspace-ui/platform'
@@ -11,14 +12,6 @@ const MIGRATED_KEY = 'adea:voice-legacy-dictation-migrated:v1'
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-function deviceStorage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * Folds the legacy dictation language and auto-send flag into `client`'s settings, once per
  * device. A choice already made in the Voice settings wins. When the stored preferences cannot be
@@ -27,7 +20,7 @@ function deviceStorage(): Storage | undefined {
 export async function migrateLegacyDictationPreferences(
   client: VoiceClient,
   preferences: Pick<WorkspaceSettingsProvider, 'load'> | undefined,
-  storage: Storage | undefined = deviceStorage()
+  storage: Storage | undefined = browserStorage()
 ): Promise<void> {
   try {
     if (storage?.getItem(MIGRATED_KEY) === 'done') return

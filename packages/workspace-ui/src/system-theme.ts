@@ -10,6 +10,7 @@
  * imported from its own colours, and a plain freedesktop session needs nothing beyond System.
  * Following never writes a light or dark mode, so the appearance keeps reading System.
  */
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import {
   APPEARANCE_STORAGE_KEY,
   defaultAppearancePreferences,
@@ -225,14 +226,6 @@ export function systemThemeDocument(
  * a Linux desktop says nothing about another machine.
  */
 
-function storage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * Whether the stored appearance names a theme or mode the user picked: a mode other than System,
  * or a light or dark theme other than the defaults. An unreadable document counts as a choice, so
@@ -301,7 +294,7 @@ export function followAfterSelectionChange(
 }
 
 const [snapshot, setSnapshot] = createSignal<SystemThemeSnapshot | undefined>(undefined)
-const [follow, setFollow] = createSignal(readFollowSystemTheme(storage()))
+const [follow, setFollow] = createSignal(readFollowSystemTheme(browserStorage()))
 
 /**
  * The selection change following makes for a report: the mode back to System (an older build wrote
@@ -347,7 +340,7 @@ export function followSystemTheme(): boolean {
 export function setFollowSystemTheme(next: boolean): void {
   setFollow(next)
   try {
-    storage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, next ? '1' : '0')
+    browserStorage()?.setItem(FOLLOW_SYSTEM_THEME_STORAGE_KEY, next ? '1' : '0')
   } catch {
     // Following still holds for this session.
   }

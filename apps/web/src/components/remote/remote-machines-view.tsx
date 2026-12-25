@@ -1,6 +1,6 @@
 import { ApiClientError } from '@adea-ai/api-client'
 
-import { createAsyncResource } from '../../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { createSignal, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Ellipsis, Laptop, RefreshCw } from '@lucide/solid'

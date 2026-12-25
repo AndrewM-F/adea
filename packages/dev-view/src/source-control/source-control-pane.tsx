@@ -8,6 +8,7 @@
  * PR/check state, and update-branch — every mutation through its plan/commit
  * pair, all provider text rendered as untrusted bounded plain text.
  */
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import type {
   DiffHunk,
   GitStatus,
@@ -220,14 +221,6 @@ type ReviewComposerAt =
 /** A DOM text selection inside the diff, as hunk-local line indexes. */
 type DiffSelection = Readonly<{ hunk: number; from: number; to: number }>
 
-function reviewStorage(): Storage | undefined {
-  try {
-    return typeof window === 'undefined' ? undefined : window.localStorage
-  } catch {
-    return undefined
-  }
-}
-
 /** The `[data-review-line]` element a selection boundary sits in. */
 function reviewLineOf(node: Node | null): { hunk: number; line: number } | undefined {
   const element = node instanceof Element ? node : node?.parentElement
@@ -391,7 +384,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       agentEvidence = { key, at: Date.now(), ...read }
     }
     const human = model.loadHumanEvidence(
-      reviewStorage(),
+      browserStorage(),
       model.humanLedgerKey(activeScope, context.worktreeId),
       new Date()
     )
@@ -447,7 +440,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   function setNotes(next: readonly ReviewNote[]): void {
     setNotesSignal(next)
     const key = notesKey()
-    if (key && !saveReviewNotes(reviewStorage(), key, next))
+    if (key && !saveReviewNotes(browserStorage(), key, next))
       setReviewNotice('Notes could not be saved on this device; they last until the pane closes.')
   }
   const reviewStates = createMemo(() => {
@@ -493,7 +486,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const activeScope = scope()
     const key = activeScope ? reviewNotesStorageKey(activeScope, context.worktreeId) : undefined
     setNotesKey(key)
-    setNotesSignal(key ? loadReviewNotes(reviewStorage(), key, new Date()) : [])
+    setNotesSignal(key ? loadReviewNotes(browserStorage(), key, new Date()) : [])
   }
 
   /** The numbered lines of one hunk of the open diff page. */
@@ -742,9 +735,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         if (notesKey() === key) setNotes(acknowledgeNotes(notes(), composed.sent))
         else
           saveReviewNotes(
-            reviewStorage(),
+            browserStorage(),
             key,
-            acknowledgeNotes(loadReviewNotes(reviewStorage(), key, new Date()), composed.sent)
+            acknowledgeNotes(loadReviewNotes(browserStorage(), key, new Date()), composed.sent)
           )
       }
       reviewToast(

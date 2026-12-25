@@ -14,7 +14,7 @@ import {
   Show,
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
-import { createAsyncResource } from '../lib/async-resource'
+import { createAsyncResource } from '@adea-ai/state/async-resource'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
 import type { DesktopSession, DesktopSessionState } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'

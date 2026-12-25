@@ -197,6 +197,8 @@
       "disposition": "protected:state",
       "entries": {
         ".": "client",
+        "./async-resource": "client",
+        "./persisted-storage": "client",
         "./visible-interval": "client"
       }
     },

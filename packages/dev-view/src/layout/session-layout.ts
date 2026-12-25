@@ -1,3 +1,4 @@
+import { browserStorage } from '@adea-ai/state/persisted-storage'
 import { createCurrentSignal } from '../current-signal'
 
 /**
@@ -15,14 +16,6 @@ export const DEV_SESSION_LAYOUT_STORAGE_KEY = 'adea.dev-sessions.layout.v1'
 const LEGACY_TABS_KEY = 'adea.dev-tabs.enabled.v1'
 
 type LayoutStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-
-function browserStorage(): LayoutStorage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage
-  } catch {
-    return undefined
-  }
-}
 
 /** Reads the saved layout, carrying the old Tabs switch over once. */
 export function readDevSessionLayout(
