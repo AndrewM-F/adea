@@ -401,6 +401,38 @@ describe('desktop session lane for an old build on the legacy origin', () => {
     })
   })
 
+  test('answers a lost refresh again for the device that names its key, and nobody else', async () => {
+    process.env.AUTH_SECRET = 's'.repeat(32)
+    try {
+      const code = await signInOnCanonicalOrigin()
+      const exchange = await (
+        await handler('exchange', 'POST')
+      )({ request: exchangeRequest(code, { origin: SHELL_ORIGIN }) })
+      const session = (await exchange.json()) as { credential: string; sessionId: string }
+      const handle = await handler('refresh', 'POST')
+      const refresh = (key?: string) =>
+        handle({
+          request: post('refresh', {
+            headers: {
+              ...sessionHeaders(session),
+              ...(key ? { 'x-adea-refresh-retry-key': key } : {}),
+            },
+          }),
+        })
+      const lost = await (await refresh('k'.repeat(43))).json()
+      const again = await refresh('k'.repeat(43))
+      expect(again.status).toBe(200)
+      expect(await again.json()).toEqual(lost)
+      for (const key of [undefined, 'x'.repeat(43), 'short']) {
+        const refused = await refresh(key)
+        expect(refused.status).toBe(401)
+        expect(await refused.json()).toMatchObject({ reason: 'superseded' })
+      }
+    } finally {
+      delete process.env.AUTH_SECRET
+    }
+  })
+
   test('refuses every origin that is not the shell page, including both web origins', async () => {
     const code = await signInOnCanonicalOrigin()
     const consumedBefore = calls.consume

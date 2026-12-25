@@ -224,6 +224,22 @@ describe('desktop server-side code exchange', () => {
   })
 })
 
+const retryableSession = async () => {
+  const clock = { now: Date.parse('2026-12-25T12:00:00.000Z') }
+  const service = createDesktopSessionService({
+    now: () => clock.now,
+    store: memorySessionStore(() => clock.now),
+    retrySecret: 's'.repeat(32),
+  })
+  const session = await service.issue({
+    email: null,
+    providerExpiresAt: clock.now + 3_600_000,
+    providerSessionId: 'provider-session-1',
+    userId: 'user-1',
+  })
+  return { clock, service, session }
+}
+
 const reasonOf = (promise: Promise<unknown>) =>
   promise.then(
     () => 'accepted',
@@ -463,5 +479,54 @@ describe('desktop application sessions', () => {
     await expect(service.refresh(session)).rejects.toMatchObject({ reason: 'superseded' })
     await expect(service.resolve(session)).resolves.toBeNull()
     await expect(service.resolve(current)).resolves.toMatchObject({ userId: 'user-1' })
+  })
+
+  describe('a refresh whose answer was lost', () => {
+    const DEVICE = 'k'.repeat(43)
+    test('is answered again for the same device, for five minutes', async () => {
+      const { clock, service, session } = await retryableSession()
+      const lost = await service.refresh(session, DEVICE)
+      expect(lost.credential).not.toBe(session.credential)
+      clock.now += 5 * 60_000
+      expect(await service.refresh(session, DEVICE)).toEqual(lost)
+      expect(await service.resolve(lost)).toMatchObject({ userId: 'user-1' })
+      clock.now += 1
+      expect(await reasonOf(service.refresh(session, DEVICE))).toBe('superseded')
+      // The credential it made is still good.
+      expect((await service.refresh(lost, DEVICE)).credential).not.toBe(lost.credential)
+    })
+
+    test('is refused to anyone who holds only the retired credential', async () => {
+      const { service, session } = await retryableSession()
+      const current = await service.refresh(session, DEVICE)
+      expect(await reasonOf(service.refresh(session))).toBe('superseded')
+      expect(await reasonOf(service.refresh(session, 'x'.repeat(43)))).toBe('superseded')
+      expect(await service.resolve(session)).toBeNull()
+      expect(await service.resolve(current)).toMatchObject({ userId: 'user-1' })
+    })
+
+    test('is refused once the new credential was refreshed, or the session ended', async () => {
+      const { service, session } = await retryableSession()
+      const second = await service.refresh(session, DEVICE)
+      const third = await service.refresh(second, DEVICE)
+      expect(await reasonOf(service.refresh(session, DEVICE))).toBe('superseded')
+      await service.logout(third)
+      expect(await reasonOf(service.refresh(second, DEVICE))).toBe('revoked')
+    })
+
+    test('is not answered again when the refresh named no key, or the server has no secret', async () => {
+      const older = await retryableSession()
+      await older.service.refresh(older.session)
+      expect(await reasonOf(older.service.refresh(older.session, DEVICE))).toBe('superseded')
+      const bare = createDesktopSessionService({ store: memorySessionStore() })
+      const session = await bare.issue({
+        email: null,
+        providerExpiresAt: Date.now() + 3_600_000,
+        providerSessionId: 'provider-session-1',
+        userId: 'user-1',
+      })
+      await bare.refresh(session, DEVICE)
+      expect(await reasonOf(bare.refresh(session, DEVICE))).toBe('superseded')
+    })
   })
 })

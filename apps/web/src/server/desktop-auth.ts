@@ -19,6 +19,7 @@ import {
   desktopCorsHeaders,
   DesktopSessionRefusedError,
   parseDesktopExchangeRequest,
+  parseDesktopRefreshRetryKey,
   parseDesktopSessionRequest,
   type DesktopAuthorizationCodeStore,
   type DesktopSessionStore,
@@ -119,8 +120,15 @@ function sessionStore(database: AgentHqDatabase, read?: SessionLookupRead): Desk
 }
 
 /** The desktop session service over `database`, the request's client. */
-export function desktopSessionService(database: AgentHqDatabase, read?: SessionLookupRead) {
-  return createDesktopSessionService({ store: sessionStore(database, read) })
+export function desktopSessionService(
+  database: AgentHqDatabase,
+  read?: SessionLookupRead,
+  retrySecret?: string
+) {
+  return createDesktopSessionService({
+    store: sessionStore(database, read),
+    ...(retrySecret && retrySecret.length >= 32 ? { retrySecret } : {}),
+  })
 }
 
 export async function resolveDesktopSessionPrincipal(
@@ -237,7 +245,8 @@ export function desktopExchangeResponseEffect(
  * superseded or from an untrusted origin), with the refusal's `reason`: the desktop signs out on a
  * definitive one and says why. Any other failure, such as a database outage, answers 503, which the
  * desktop keeps its session through and retries. A successful rotation retires the previous
- * credential, including when the client did not receive the response.
+ * credential, including when the client did not receive the response; for five minutes the device
+ * that asked, and names its retry key, gets the same response again.
  */
 export async function desktopSessionResponse(
   request: Request,
@@ -253,9 +262,13 @@ export async function desktopSessionResponse(
     // dropped again once the action settles, in case a read kept it meanwhile.
     sessionId = credential.sessionId
     forgetRelayAccess(sessionId)
-    const service = desktopSessionService(ports.database())
+    const service = desktopSessionService(
+      ports.database(),
+      undefined,
+      ports.environment.AUTH_SECRET
+    )
     if (action === 'refresh') {
-      const session = await service.refresh(credential)
+      const session = await service.refresh(credential, parseDesktopRefreshRetryKey(request))
       return Response.json(session, { headers: desktopCorsHeaders(origin, trustedOrigins) })
     }
     await service[action](credential)

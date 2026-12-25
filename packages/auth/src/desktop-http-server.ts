@@ -1,4 +1,8 @@
-import { isDesktopCallbackUri, type DesktopSessionExchangeInput } from './desktop'
+import {
+  DESKTOP_REFRESH_RETRY_HEADER,
+  isDesktopCallbackUri,
+  type DesktopSessionExchangeInput,
+} from './desktop'
 import { DesktopSessionRefusedError, type DesktopSessionCredential } from './desktop-server'
 
 const BASE64_URL = /^[A-Za-z0-9_-]+$/u
@@ -178,6 +182,15 @@ export function parseDesktopSessionRequest(
     throw new DesktopSessionRefusedError('Desktop session credential is invalid', 'invalid')
   }
   return Object.freeze({ credential, sessionId })
+}
+
+/**
+ * The device's own secret for this refresh, so it can ask again when the answer is lost. Undefined
+ * when absent (an older app) or malformed: the refresh then works, but only once.
+ */
+export function parseDesktopRefreshRetryKey(request: Request): string | undefined {
+  const key = request.headers.get(DESKTOP_REFRESH_RETRY_HEADER)
+  return bounded(key, 43, 43) ? key : undefined
 }
 
 export function desktopCorsHeaders(origin: string, trustedOrigins: readonly string[]) {

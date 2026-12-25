@@ -118,6 +118,7 @@ import {
   type DesktopAuthKeychainPort,
 } from '../desktop-auth-store'
 import { createDesktopSessionRefresher } from '../desktop-session-refresh'
+import { deriveRefreshRetryKey, loadPiDeviceSeed } from '../pi-device/identity'
 import {
   observeUserSessionWrites,
   userSessionWriteLine,
@@ -1115,6 +1116,7 @@ const sessionRefresher =
         load: loadDesktopSession,
         save: (session) => authStore.saveUserSession(session),
         flushed: authStore.flushed,
+        retryKey: (session) => deriveRefreshRetryKey(loadPiDeviceSeed(credentialStore), session),
       })
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
