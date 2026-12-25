@@ -1109,6 +1109,8 @@ export function createLeadTurnViewController(options: {
                 `START_ANSWERED_${String(started.leadTurn.state).toUpperCase()}`)
         )
         accept(started.leadTurn, started.machineRefusal ?? null)
+        // Another turn of the conversation went first: this one waits, and is read again until then.
+        queue(started.machineQueue)
         return
       }
     } catch (error) {
