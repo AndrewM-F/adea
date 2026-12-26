@@ -22,9 +22,12 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   type FSWatcher,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   statSync,
   watch,
   writeFileSync,
@@ -47,6 +50,7 @@ import {
   DEVELOPER_APP_RESTART_EXIT_CODE,
   developerAppIdentity,
 } from '@adea-ai/app-framework/developer-app'
+import { iconHeaderBytes, isCurrentLiveIcon, liveIconSlots } from './live-icon.ts'
 import {
   type LiveRunResult,
   createLiveWorkspaceLifecycle,
@@ -122,33 +126,40 @@ function runSync(command: string, args: readonly string[], cwd: string): LiveRun
 const exitProcess = (code: number): Effect.Effect<never> =>
   Effect.sync(() => process.exit(code) as never)
 
-/**
- * The live app's icon: the violet colourway at every iconset size (macOS sips). Sized once and
- * again only when the colourway changes, not on every launch.
- */
+// Older runs wrote a 512px image into the 1024px slot, even with a current timestamp.
+function cachedLiveIcon(out: string, pixels: number, sourceTime: number): boolean {
+  try {
+    const stat = statSync(out, { throwIfNoEntry: false })
+    if (!stat?.isFile() || stat.size < iconHeaderBytes) return false
+    const fd = openSync(out, 'r')
+    try {
+      const header = Buffer.alloc(iconHeaderBytes)
+      const count = readSync(fd, header, 0, header.length, 0)
+      return isCurrentLiveIcon(pixels, sourceTime, stat.mtimeMs, header.subarray(0, count))
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    // A missing or unreadable cache entry can be regenerated.
+    return false
+  }
+}
+
 const stageLiveIconEffect: Effect.Effect<void, HostOperationFailure> = Effect.gen(function* () {
   const iconset = join(shellRoot, 'build', 'live-icon.iconset')
   yield* hostSync(() => mkdirSync(iconset, { recursive: true }))
   const violet = join(shellRoot, 'resources', 'app-icons', 'violet.png')
   const violetTime =
     (yield* hostSync(() => statSync(violet, { throwIfNoEntry: false })))?.mtimeMs ?? Infinity
-  for (const size of [16, 32, 128, 256, 512]) {
-    for (const [scale, suffix] of [
-      [1, ''],
-      [2, '@2x'],
-    ] as const) {
-      const pixels = Math.min(size * scale, 512)
-      const out = join(iconset, `icon_${size}x${size}${suffix}.png`)
-      const fresh =
-        ((yield* hostSync(() => statSync(out, { throwIfNoEntry: false })))?.mtimeMs ?? -1) >=
-        violetTime
-      if (process.platform === 'darwin' && !fresh)
-        yield* hostSync(() =>
-          spawnSync('sips', ['-z', String(pixels), String(pixels), violet, '--out', out], {
-            stdio: 'ignore',
-          })
-        )
-    }
+  if (process.platform !== 'darwin') return
+  for (const { name, pixels } of liveIconSlots) {
+    const out = join(iconset, name)
+    if (yield* hostSync(() => cachedLiveIcon(out, pixels, violetTime))) continue
+    yield* hostSync(() =>
+      spawnSync('sips', ['-z', String(pixels), String(pixels), violet, '--out', out], {
+        stdio: 'ignore',
+      })
+    )
   }
 })
 
