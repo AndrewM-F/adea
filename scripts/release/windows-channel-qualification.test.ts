@@ -153,8 +153,7 @@ test('the qualification workflow runs on the free hosted Windows runner and need
 const assetNames = (name: string) =>
   [
     'macos-arm64.dmg',
-    'windows-x64-Setup.exe',
-    'windows-x64-Setup.zip',
+    'windows-x64-Setup.exe', // The intermediate Setup ZIP is absent from the GitHub release.
     'linux-x64.deb',
     'linux-x64.AppImage',
     'windows-x64.tar.zst',
@@ -201,7 +200,7 @@ test.skipIf(!hasPlanner())(
       tag: stableTag,
       sourceSha,
       winget: assetOf(release, names[1]!),
-      scoop: assetOf(release, names[5]!),
+      scoop: assetOf(release, names[4]!),
     }
     const receipts = join(dir, 'receipts')
     mkdirSync(receipts)
@@ -393,10 +392,29 @@ test.skipIf(!hasPlanner())(
           ? Response.json(feedRelease(tag))
           : Response.json({ commit: { id: 'd'.repeat(40) } }),
       async (calls) => {
-        expect(await main(['plan', tag, out, '--previous', previous])).toBe(0)
+        const printed = spyOn(console, 'log')
+        try {
+          expect(await main(['plan', tag, out, '--previous', previous])).toBe(0)
+          expect(JSON.parse(printed.mock.calls.at(-1)![0])).toMatchObject({ tag, previous: null })
+        } finally {
+          printed.mockRestore()
+        }
         expect(calls.some((call) => call.url.endsWith(`/${previous}/release.json`))).toBeTrue()
         expect(readdirSync(join(out, 'manifests'))).toEqual([tag])
       }
     )
+  }
+)
+
+test.skipIf(!hasPlanner())(
+  'refuse a missing, invalid, same or newer explicit Windows predecessor before planning',
+  async () => {
+    for (const older of [[], ['daily'], [tag], ['v0.168.0']]) {
+      const out = scratch('windows-plan-test-')
+      await expect(main(['plan', tag, out, '--previous', ...older])).rejects.toThrow(
+        'Expected --previous to name a release older than'
+      )
+      expect(readdirSync(out)).toEqual([])
+    }
   }
 )

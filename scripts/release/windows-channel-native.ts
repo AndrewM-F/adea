@@ -32,6 +32,11 @@ function installedVersion(): string {
   ).out
 }
 
+const ownsUpdates = () =>
+  ps(
+    `if ((Get-Content -Raw "${appRoot}\\app\\.package-manager" -ErrorAction SilentlyContinue).Trim() -eq 'winget') { exit 0 } else { exit 1 }`
+  ).ok
+
 function wingetInstall(manifestDir: string): boolean {
   return ps(`winget install --manifest ${quote(manifestDir)} ${wingetFlags}`).ok
 }
@@ -59,7 +64,7 @@ function launch(): boolean {
 export function observe(
   plan: Plan,
   files: ReturnType<typeof writePlan>,
-  previous?: ReturnType<typeof writePlan>
+  previous?: ReturnType<typeof writePlan> & { tag: string }
 ): Observed {
   const host = ps(
     `$os = Get-CimInstance Win32_OperatingSystem; "GitHub-hosted windows-2025 runner: $($os.Caption) build $($os.BuildNumber) (Windows Server, the Windows 11 24H2 base)"`
@@ -89,9 +94,7 @@ export function observe(
   const want = plan.tag.slice(1)
   const fresh = wingetInstall(files.wingetDir)
   const freshInstall = fresh && installedVersion() === want
-  const managerOwnsUpdates = ps(
-    `if ((Get-Content -Raw "${appRoot}\\app\\.package-manager" -ErrorAction SilentlyContinue).Trim() -eq 'winget') { exit 0 } else { exit 1 }`
-  ).ok
+  let managerOwnsUpdates = ownsUpdates()
   const launched = freshInstall && launch()
   const uninstall = wingetUninstall()
   let upgrade: boolean | null = null
@@ -99,12 +102,14 @@ export function observe(
   let upgradeUnattended = true
   if (previous) {
     const before = wingetInstall(previous.wingetDir)
+    const fromExpectedVersion = before && installedVersion() === previous.tag.slice(1)
     ps(
       `New-Item -ItemType Directory -Force "${appRoot}" | Out-Null; Set-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Value '${plan.tag}'`
     )
     const after = wingetInstall(files.wingetDir)
     upgradeUnattended = before && after
-    upgrade = before && after && installedVersion() === want
+    managerOwnsUpdates = managerOwnsUpdates && ownsUpdates()
+    upgrade = fromExpectedVersion && after && installedVersion() === want
     profileRetained = ps(
       `if ((Get-Content -Raw "${appRoot}\\qualification-sentinel" -ErrorAction SilentlyContinue).Trim() -eq '${plan.tag}') { exit 0 } else { exit 1 }`
     ).ok

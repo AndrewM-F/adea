@@ -15,7 +15,7 @@
     {
       "platform": "windows-x64",
       "label": "Windows x64",
-      "artifact": "Adea-{tag}-windows-x64-Setup.zip"
+      "artifact": "Adea-{tag}-windows-x64-Setup.exe"
     },
     {
       "platform": "linux-x64",

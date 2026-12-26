@@ -316,23 +316,29 @@ export async function main(argv: readonly string[]): Promise<number> {
   if ((command === 'plan' || command === 'run') && first && second) {
     const { rollout } = (await loadPolicies()) as unknown as { rollout: { feed: string } }
     const tag = await resolveTag(rollout.feed, first)
+    const requested = option('--previous')
+    const prior = requested && version(requested)
+    if (argv.includes('--previous') && (!prior || compare(prior, version(tag)!) >= 0))
+      throw new Error(`Expected --previous to name a release older than ${tag}`)
     const out = resolve(second)
     mkdirSync(out, { recursive: true })
     writeFileSync(join(out, 'tag.txt'), tag)
     const plan = await planTag(tag)
     const files = writePlan(plan, join(out, 'manifests'))
     const previousName =
-      option('--previous') ??
-      previousTag(await getJson(`${rollout.feed}index.json`).catch(() => null), tag)
-    let previous: ReturnType<typeof writePlan> | undefined
+      requested ?? previousTag(await getJson(`${rollout.feed}index.json`).catch(() => null), tag)
+    let previous: (ReturnType<typeof writePlan> & { tag: string }) | undefined
     if (previousName) {
       try {
-        previous = writePlan(await planTag(previousName), join(out, 'manifests'))
+        previous = {
+          ...writePlan(await planTag(previousName), join(out, 'manifests')),
+          tag: previousName,
+        }
       } catch (error) {
         console.error(`no upgrade run: ${previousName} does not plan (${(error as Error).message})`)
       }
     }
-    console.log(JSON.stringify({ tag, previous: previousName ?? null, ...files }, null, 2))
+    console.log(JSON.stringify({ tag, previous: previous?.tag ?? null, ...files }, null, 2))
     if (command === 'plan') return 0
     if (process.platform !== 'win32') throw new Error('run needs Windows')
     const { observe } = await import('./windows-channel-native.ts')
