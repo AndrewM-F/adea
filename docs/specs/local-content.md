@@ -772,18 +772,27 @@ context are kept here (`local-agent/roam-group.ts`).
 
 Tests: `tests/roam-group.test.ts`.
 
-### A signed-in group on Pi Roam (#460)
+### A signed-in chat or group on Pi Roam (#460)
 
 The window seals every step of a signed-in turn to the machine through Adea's relay, and Adea takes
 only answers that machine signed. With `roamTurns` on, the desktop app opens an envelope before the Pi
 host gets it and answers the steps of a turn that runs in Roam, signed as the same machine
-(`pi-device/roam-relay.ts`). The window, the server and the database are unchanged. Every other
+(`pi-device/roam-relay.ts`). The server and the database are unchanged. Every other
 envelope goes to the Pi host as it came. With the setting off, and no such turn kept, nothing is
 opened.
 
-- **Which turns.** Those of a group. The text the window seals beside the prompt says who is in it.
-  What does not read exactly like it goes to the Pi host, as do direct chats and turns with a chosen
-  model.
+- **Which turns.** Those of a group, and of a person's own chat with one agent. The text the window
+  seals beside the prompt says who is in the group, or that such a chat starts with this message: a
+  blank `context` (`RELAY_FIRST_DIRECT_MESSAGE`), which the Pi host reads as none. Anything else goes
+  to the Pi host, as does a conversation that starts with a chosen model.
+- **A chat of one's own.** Only the computer's owner's, in their personal workspace, with the agent's
+  tools. An older chat stays on the Pi host. One that began in Roam stays there, also while
+  Roam is off: it then waits, because the Pi host would answer without knowing what was said.
+- **While a turn works.** Its asker can say more, answer its question and decide an approval. As on
+  the Pi host, only the owner's own approved session decides an approval.
+- **Memory.** The window tells an agent what it keeps. What an agent proposes to remember is sealed
+  with its turn and goes back with the turn's end, so the person reviews it as before. With
+  Cortana set up, proposals go to Cortana.
 - **With other people, agents only answer.** A group with other people, one somebody else asks in, and
   every group of a shared workspace runs in a closed session (`local-agent/roam-closed-session.ts`):
   no tools, files, memory or other chats, checked again before each message. Nothing is sent when it
@@ -804,7 +813,7 @@ opened.
   before it starts.
 - **Whose turn.** Only its asker can read or stop it. The group's people can follow the answer of a
   closed one by its message, as on the Pi host.
-- **Not yet.** Following up a running turn.
+- **Not yet.** A turn's subagents are not listed.
 
 Tests: `tests/roam-relay.test.ts`, which runs the window's own client on one side and Adea's own checks
 on the other.

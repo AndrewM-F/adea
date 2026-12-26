@@ -64,6 +64,42 @@ async function instructionsFor(agent: object, calls: unknown[][]) {
   return context && (JSON.parse(context) as { instructions: string }).instructions
 }
 
+test('only the first message of a chat of one’s own says that the chat starts there', async () => {
+  const messages = [{ id: 'msg_a' }, { id: 'msg_b' }].map((message, index) => ({
+    ...message,
+    sequence: 40 + index,
+    channelId: 'ch_new',
+    sender: { kind: 'user' },
+  }))
+  let reads = 0
+  const contextOf = async (id: string, channel: object) => {
+    const base = fakeClient(channel)
+    const source = withAgentMemoryContext({
+      client: {
+        ...base,
+        getMessage: async () => ({ message: messages.find((message) => message.id === id) }),
+        listMessages: async (_ws: string, _ch: string, page: { beforeSequence: number }) => {
+          reads += 1
+          return { messages: messages.filter(({ sequence }) => sequence < page.beforeSequence) }
+        },
+      } as unknown as AgentMemoryRelayClient,
+      workspaceId: 'ws_1',
+    })
+    const text = await source({ messageId: id } as never)
+    return text && (JSON.parse(text) as { context?: string }).context
+  }
+  const chat = { ...direct, id: 'ch_new', kind: 'direct_agent' }
+  expect(await contextOf('msg_a', chat)).toBe('\n')
+  expect(await contextOf('msg_b', chat)).toBeUndefined()
+  expect(await contextOf('msg_a', chat)).toBe('\n')
+  expect(reads).toBe(1)
+  expect(await contextOf('msg_b', { ...chat, id: 'ch_older' })).toBeUndefined()
+  // A project's channel is read by others.
+  expect(await contextOf('msg_a', { ...chat, id: 'ch_p', kind: 'project' })).toBeUndefined()
+  const users = [1, 2].map((user) => ({ kind: 'user', userId: `usr_${user}` }))
+  expect(await contextOf('msg_a', { ...chat, id: 'ch_two', participants: users })).toBeUndefined()
+})
+
 describe('signed-in Agent memory on the relay (adea#440)', () => {
   test("a turn's Agent is the direct chat's, or a group's only Agent", () => {
     expect(turnAgentOf(direct as unknown as Channel)).toBe('agt_1')

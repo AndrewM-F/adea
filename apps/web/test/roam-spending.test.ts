@@ -216,7 +216,7 @@ test('asks nobody when it is off, not allowed or not listed', async () => {
     [{ allowed: false }, 'WorkspaceRouteUnavailable'],
     [
       { environment: { ...environment, ROAM_SPENDING_WORKSPACE_IDS: OTHER } },
-      'workspace_spending_not_approved',
+      'workspace_spending_not_set_up',
     ],
   ] as const) {
     const result = await ticket(options)

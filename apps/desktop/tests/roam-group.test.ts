@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { RoamAskState } from '../../../packages/types/src/roam/sessions'
+import type { RoamTurnState } from '../../../packages/types/src/roam/turns'
 import type { RoamSession } from '../shell/src/local-agent/roam-routes'
 import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
 import { GROUP_ORDER_MS, GROUP_START_MS } from '../shell/src/local-agent/roam-group'
@@ -34,35 +34,45 @@ function fakeRoam() {
     id: string
     session: string
     text: string
-    state: RoamAskState
+    state: RoamTurnState
     tell: () => void
   }
   const roam = {
     up: true,
     /** Set to keep Roam from saying whether it has a model, so a prepare stays on its way. */
     gate: undefined as Promise<void> | undefined,
-    sessions: [] as { id: string; name: string }[],
+    sessions: [] as { id: string; requestId: string }[],
     messages: [] as Message[],
     stops: [] as string[],
-    end(id: string, state: RoamAskState) {
+    end(id: string, state: RoamTurnState) {
       const message = roam.messages.find((each) => each.id === id)!
       message.state = state
       message.tell()
     },
   }
   const session: RoamSession = {
-    async call(_op, input) {
-      const id = `chat-${roam.sessions.length + 1}`
-      roam.sessions.push({ id, name: (input as { name: string }).name })
-      return { ok: { session: id, conversation: 'main' } }
+    async call(op, input) {
+      const { requestId } = input as { requestId: string }
+      if (op === 'turns.stop') {
+        const message = roam.messages.find(({ id }) => id === requestId)
+        if (!message) return { error: { code: 'not_found', reason: 'not_sent' } }
+        if (message.state.state === 'working') {
+          roam.stops.push(requestId)
+          roam.end(requestId, { state: 'stopped', entry: 1 })
+        }
+        return { ok: message.state }
+      }
+      expect(op).toBe('turns.create')
+      let chat = roam.sessions.find((each) => each.requestId === requestId)
+      if (!chat) {
+        chat = { id: `chat-${roam.sessions.length + 1}`, requestId }
+        roam.sessions.push(chat)
+      }
+      return { ok: { session: chat.id, conversation: 'main' } }
     },
     watch(op, input, { event, end }) {
       if (!roam.up) {
         queueMicrotask(() => end({ code: 'unavailable' }))
-        return () => {}
-      }
-      if (op === 'sessions.list') {
-        queueMicrotask(() => event({ sessions: roam.sessions }))
         return () => {}
       }
       if (op === 'setup.status') {
@@ -70,26 +80,24 @@ function fakeRoam() {
         void Promise.resolve(roam.gate).then(() => event({ ready: true, model }))
         return () => {}
       }
-      const asked = input as { session: { id: string }; text: string; requestId: string }
+      expect(op).toBe('turns.run')
+      const asked = input as { session: string; text: string; requestId: string }
       let message = roam.messages.find(({ id }) => id === asked.requestId)
       if (!message) {
         message = {
           id: asked.requestId,
-          session: asked.session.id,
+          session: asked.session,
           text: asked.text,
-          state: { state: 'working' },
+          state: { state: 'working', entry: 1 },
           tell: () => {},
         }
         roam.messages.push(message)
       }
       const mine = message
-      mine.tell = () => event(mine.state)
+      mine.tell = () => event({ type: 'state', ...mine.state })
       queueMicrotask(() => mine.tell())
       return () => {
         mine.tell = () => {}
-        if (mine.state.state !== 'working') return
-        roam.stops.push(mine.id)
-        mine.state = { state: 'stopped' }
       }
     },
   }
@@ -279,7 +287,7 @@ describe("a group's agents on Pi Roam", () => {
     const failing = await write(context, 'm1', 'One', [octy, researcher])
     await press(context, failing)
     await until(() => asked(context).length === 1)
-    context.roam.end(failing[0]!, { state: 'failed', reason: 'spend_limit_reached' })
+    context.roam.end(failing[0]!, { state: 'failed', reason: 'spend_limit_reached', entry: 1 })
     await until(() => asked(context).length === 2)
     answer(context, failing[1]!, 'Fine.')
     await settled(context, failing[1]!)

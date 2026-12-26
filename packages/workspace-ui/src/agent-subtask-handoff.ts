@@ -5,9 +5,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * What the lead asked one child job to do, read from the lead's own events: the lead's
- * `subagent.observed` call for the child (`subagent:<delegationId>`) names the `delegate_child`
- * call that started it, and that call's input carries the objective. Undefined until both have
- * arrived, or when the input was not sent inline.
+ * `subagent.observed` call for the child (`subagent:<delegationId>`) names the call that gave it its
+ * work, and that call's input carries the words: the objective of the Pi host's `delegate_child`,
+ * the task of Pi Roam's `spawn` or the message of its `send`. Undefined until both have arrived, or
+ * when the input was not sent inline.
  */
 export function childHandoff(
   events: readonly RuntimeEvent[],
@@ -26,7 +27,7 @@ export function childHandoff(
     if (event.payload.callId !== parentCallId) continue
     const input = event.payload.input
     if (!isRecord(input) || input.type !== 'inline' || !isRecord(input.value)) continue
-    const objective = input.value.objective
+    const { objective = input.value.task ?? input.value.message } = input.value
     if (typeof objective === 'string' && objective.trim()) return objective.trim()
   }
   return undefined

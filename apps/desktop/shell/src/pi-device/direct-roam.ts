@@ -19,33 +19,12 @@ const errorOf = (error: unknown) =>
 /** The machine that runs an operation checks its name and input, so any name passes here. */
 type Any<Kind extends object> = RoamConnection<Record<string, Readonly<{ input: unknown }> & Kind>>
 
-/**
- * That Roam for ADEA's own turns, which must not end because the link did: the machine would stop a
- * run nobody follows for a minute. So an ask leaves its run going, and only closing it, which is how
- * a turn is stopped, asks once more under the same request id to stop it.
- */
-function forTurns(roam: RoamSession): RoamSession {
-  return {
-    call: roam.call,
-    watch(op, input, handlers) {
-      if (op !== 'sessions.ask') return roam.watch(op, input, handlers)
-      const ask = input as Readonly<Record<string, unknown>>
-      const leave = roam.watch(op, { ...ask, onCancel: 'leave' }, handlers)
-      return () => {
-        leave()
-        // Once the machine has taken it, letting go of it is what stops the run or the message.
-        const taken = Promise.withResolvers<void>()
-        const close = roam.watch(
-          op,
-          { ...ask, onCancel: 'stop' },
-          { event: () => taken.resolve(), end: () => taken.resolve() }
-        )
-        void taken.promise.then(close)
-      }
-    },
-  }
-}
-
+const NO_TURNS: ReadonlySet<string> = new Set([
+  'unknown_op',
+  'unsupported',
+  'unavailable',
+  'cancelled',
+])
 /** How long a machine may take to say whether its Roam takes a new chat. */
 const READY_MS = 5_000
 
@@ -89,12 +68,15 @@ export function createDirectRoam(
     }
   }
 
-  /** Whether that machine's Roam is on and has a model for new chats. */
-  function ready(id: string): Promise<boolean> {
+  /** Whether that machine's Roam is on, runs turns (an older app's does not) and has a model for new
+   * chats. */
+  async function ready(id: string): Promise<boolean> {
     const roam = session(id)
-    if (!roam) return Promise.resolve(false)
+    if (!roam) return false
+    const wait = AbortSignal.timeout(options.readyMs ?? READY_MS)
     const { promise, resolve } = Promise.withResolvers<boolean>()
-    const timer = setTimeout(() => resolve(false), options.readyMs ?? READY_MS)
+    const late = () => resolve(false)
+    wait.addEventListener('abort', late)
     const stop = roam.watch(
       'setup.status',
       {},
@@ -106,10 +88,15 @@ export function createDirectRoam(
         end: () => resolve(false),
       }
     )
-    return promise.finally(() => {
-      clearTimeout(timer)
+    try {
+      if (!(await promise)) return false
+      // Nothing has this id. A Roam that runs turns says so; an older one does not know the question.
+      const answer = await roam.call('turns.status', { session: 'none', requestId: 'none' }, wait)
+      return 'error' in answer && !NO_TURNS.has(answer.error.code)
+    } finally {
+      wait.removeEventListener('abort', late)
       stop()
-    })
+    }
   }
 
   return { session, ready }
@@ -135,10 +122,7 @@ export function createPairedRoamTurns(
           dir: join(options.dir, machineId),
           // A paired machine has one Roam, so the machine stands where a workspace does here.
           current: () => machineId,
-          session: (id) => {
-            const roam = direct.session(id)
-            return roam && forTurns(roam)
-          },
+          session: (id) => direct.session(id),
           ...(options.log ? { log: options.log } : {}),
         })
         turns.set(machineId, there)

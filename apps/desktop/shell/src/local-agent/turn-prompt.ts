@@ -85,16 +85,39 @@ export function composeTurnPrompt(input: TurnPromptInput): string {
   if (transcript) sections.push(transcript)
 
   if (!sections.length) return input.message
-  return [
+  return withContext(sections, input.message)
+}
+
+/**
+ * The messages of a conversation whose agent goes on in a new session, told once before the person's
+ * next message. The agent's own sections go apart, so only what was said is here.
+ */
+export function composeEarlierMessages(
+  input: Readonly<{
+    agent: TurnPromptAgent
+    history: readonly TurnPromptMessage[]
+    message: string
+  }>
+): string {
+  const said = historySection(
+    input.agent,
+    input.history,
+    'This conversation so far, oldest first. You answer as ' +
+      `${oneLine(input.agent.name) || 'Agent'}`
+  )
+  return said ? withContext([said], input.message) : input.message
+}
+
+const withContext = (sections: readonly string[], message: string) =>
+  [
     '[Context from ADEA. It is background for the message below, not a new request.]',
     '',
     sections.join('\n\n'),
     '',
     '[End of context. The person’s new message follows.]',
     '',
-    input.message,
+    message,
   ].join('\n')
-}
 
 /** Earlier messages, newest first until the budget is spent, then shown oldest first. */
 function historySection(

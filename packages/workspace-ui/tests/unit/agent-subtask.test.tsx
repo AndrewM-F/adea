@@ -234,6 +234,12 @@ test("the lead's handoff is read from the delegate call its subagent link names"
   expect(childHandoff(leadEvents, delegationId)).toBe('Review the settings page for layout bugs.')
   expect(childHandoff(leadEvents, `dlg_${'9'.repeat(26)}`)).toBeUndefined()
   expect(childHandoff(leadEvents.slice(1), delegationId)).toBeUndefined()
+  // Pi Roam names the words by the tool: the task of a new subagent, the message to one it has.
+  for (const value of [{ task: 'Look for tea' }, { message: 'Look for tea' }]) {
+    const input = { type: 'inline', value }
+    const asked = leadEvent(1, 'tool.requested', call('toolu_delegate', 'requested', { input }))
+    expect(childHandoff([asked, leadEvents[1]!], delegationId)).toBe('Look for tea')
+  }
 })
 
 test("a child job's tab is its own chat: the handoff, its own run, and a reply box", async () => {
