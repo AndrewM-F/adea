@@ -489,3 +489,47 @@ describe('Back to the last pane or tab (Hyprland focuscurrentorlast, former work
     setShortcutPlatform('mac')
   })
 })
+
+describe('App-wide chords in a terminal', () => {
+  test('Linux yields app-wide shortcuts from a terminal and respects rebinds and off', () => {
+    setShortcutPlatform('linux')
+    try {
+      expect(isDevChordInTerminal({ key: 'k', ctrlKey: true }, false)).toBe(true)
+      expect(isDevChordInTerminal({ key: ',', ctrlKey: true }, false)).toBe(true)
+      expect(isDevChordInTerminal({ key: 'b', ctrlKey: true }, false)).toBe(true)
+      expect(isDevChordInTerminal({ key: '/', ctrlKey: true }, false)).toBe(true)
+      expect(
+        isDevChordInTerminal({ key: '!', code: 'Digit1', ctrlKey: true, shiftKey: true }, false)
+      ).toBe(true)
+      expect(
+        isDevChordInTerminal({ key: 'T', code: 'KeyT', altKey: true, shiftKey: true }, false)
+      ).toBe(true)
+      // Turning off or rebinding an app chord gives the old keys back to the terminal.
+      expect(setShortcutChord('app.sidebar', null)).toEqual({ ok: true })
+      expect(isDevChordInTerminal({ key: 'b', ctrlKey: true }, false)).toBe(false)
+      expect(setShortcutChord('app.search', { key: 'o', ctrl: true, shift: true })).toEqual({
+        ok: true,
+      })
+      expect(isDevChordInTerminal({ key: 'k', ctrlKey: true }, false)).toBe(false)
+      expect(isDevChordInTerminal({ key: 'O', ctrlKey: true, shiftKey: true }, false)).toBe(true)
+    } finally {
+      resetShortcuts()
+      setShortcutPlatform('mac')
+    }
+  })
+
+  test('macOS yields Cmd app-wide chords from a terminal while keeping bare Ctrl with the program', () => {
+    setShortcutPlatform('mac')
+    expect(isDevChordInTerminal({ key: 'k', metaKey: true }, true)).toBe(true)
+    expect(isDevChordInTerminal({ key: ',', metaKey: true }, true)).toBe(true)
+    expect(isDevChordInTerminal({ key: 'b', metaKey: true }, true)).toBe(true)
+    expect(isDevChordInTerminal({ key: '/', metaKey: true }, true)).toBe(true)
+    expect(
+      isDevChordInTerminal({ key: '1', code: 'Digit1', ctrlKey: true, metaKey: true }, true)
+    ).toBe(true)
+    // Bare Ctrl+K / Ctrl+B / Ctrl+/ stay with readline/tmux on a Mac.
+    expect(isDevChordInTerminal({ key: 'k', ctrlKey: true }, true)).toBe(false)
+    expect(isDevChordInTerminal({ key: 'b', ctrlKey: true }, true)).toBe(false)
+    expect(isDevChordInTerminal({ key: '/', ctrlKey: true }, true)).toBe(false)
+  })
+})

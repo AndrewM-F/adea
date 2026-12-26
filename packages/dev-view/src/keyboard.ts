@@ -151,14 +151,17 @@ function devChordFromTerminal(
 }
 
 /**
- * True for a keydown the terminal must leave alone because it is a Dev view chord. The terminal
- * pane asks this before it encodes a key, so the chord is not also typed into the program.
+ * True for a keydown the terminal must leave alone because it is a Dev view or app-wide chord.
+ * The terminal pane asks this before it encodes a key, so the chord is not also typed into the
+ * program and xterm does not call `preventDefault()` before window-level handlers run.
  */
 export function isDevChordInTerminal(
   event: Pick<KeyboardEvent, 'key'> & ModifierEvent,
   mac = isMacPlatform()
 ): boolean {
-  return devChordFromTerminal(event, mac) !== undefined
+  return (
+    devChordFromTerminal(event, mac) !== undefined || matchingShortcut(event, 'app') !== undefined
+  )
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {

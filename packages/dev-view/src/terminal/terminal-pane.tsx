@@ -1892,8 +1892,9 @@ export function TerminalPane(props: TerminalPaneProps) {
         if (event.type === 'keydown') runPaneKeyAction(paneAction, event)
         return false
       }
-      // A Dev view chord (new terminal, split, close) is handled by the workspace as the key
-      // bubbles; the terminal must not also encode it for the program.
+      // A Dev view or app-wide chord (search, sidebar, settings, new terminal, split, close) is
+      // handled by the workspace as the key bubbles; the terminal must not also encode it for the
+      // program or preventDefault it before the window listeners run.
       if (isDevChordInTerminal(event)) return false
       return !runGridKey(event)
     })
