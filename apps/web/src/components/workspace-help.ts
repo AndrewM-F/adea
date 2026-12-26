@@ -53,6 +53,6 @@ export const workspaceHelpLinks: readonly HelpLink[] = [
   {
     label: 'Release notes',
     description: 'What changed in every shipped version.',
-    url: 'https://gitlab.com/adea-ai/ade/adea/-/releases',
+    url: 'https://github.com/AndrewM-F/adea/releases',
   },
 ]

@@ -5,6 +5,7 @@ import { afterAll, beforeEach, expect, test } from 'bun:test'
 import {
   frameworkListsSearch,
   movedSettingsKeys,
+  workspaceHelpLinks,
   workspaceHelpShortcuts,
 } from '../src/components/workspace-help'
 
@@ -45,4 +46,10 @@ test('a shortcut that is off is left out', () => {
   expect(keysOf('Toggle focus mode')).toEqual(['Ctrl ⇧ Z'])
   setShortcutChord('dev.focus-mode', null)
   expect(keysOf('Toggle focus mode')).toEqual([])
+})
+
+test('Help opens the public release notes on GitHub', () => {
+  expect(workspaceHelpLinks.find((link) => link.label === 'Release notes')?.url).toBe(
+    'https://github.com/AndrewM-F/adea/releases'
+  )
 })
