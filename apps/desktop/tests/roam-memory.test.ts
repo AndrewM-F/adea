@@ -2,13 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test'
 
 import type { CortanaWorkspaceAccess } from '../shell/src/cortana-add-on/host'
 import {
-  attachRoamMemory,
   createRoamMemory,
   ROAM_MEMORY_SERVER,
   type RoamDeviceMemory,
-  type RoamMcpSession,
   type RoamMemoryProposal,
 } from '../shell/src/pi-device/roam-memory'
+import { attachRoamTools, type RoamMcpSession } from '../shell/src/pi-device/roam-tools'
 
 const SCOPE = `sha256:${'a'.repeat(64)}`
 /** Control Plane's own golden Cortana answer (packages/cortana-context-adapter/fixtures/golden). */
@@ -302,9 +301,9 @@ describe('memory for Pi Roam chats', () => {
         return () => void (watching -= 1)
       },
     }
-    const memory = { address: () => 'http://127.0.0.1:5000/chat/one' }
     const transport = { kind: 'http', url: 'http://127.0.0.1:5000/chat/one' }
-    const attach = () => attachRoamMemory(roam, memory, 'workspace-1', 'chat-a')
+    const wanted = [{ name: ROAM_MEMORY_SERVER, url: transport.url }]
+    const attach = () => attachRoamTools(roam, 'chat-a', wanted)
     await attach()
     const mine = (url: string) => ({
       name: ROAM_MEMORY_SERVER,
@@ -328,17 +327,13 @@ describe('memory for Pi Roam chats', () => {
         return () => undefined
       },
     }
-    await expect(attachRoamMemory(off, memory, 'workspace-1', 'chat-a')).rejects.toThrow(
-      'ROAM_MCP_UNAVAILABLE'
-    )
+    await expect(attachRoamTools(off, 'chat-a', wanted)).rejects.toThrow('ROAM_MCP_UNAVAILABLE')
     expect(calls).toHaveLength(2)
     servers = []
     const refused: RoamMcpSession = {
       ...roam,
       call: async () => ({ error: { code: 'forbidden' } }),
     }
-    await expect(attachRoamMemory(refused, memory, 'workspace-1', 'chat-a')).rejects.toThrow(
-      'ROAM_MCP_FORBIDDEN'
-    )
+    await expect(attachRoamTools(refused, 'chat-a', wanted)).rejects.toThrow('ROAM_MCP_FORBIDDEN')
   })
 })

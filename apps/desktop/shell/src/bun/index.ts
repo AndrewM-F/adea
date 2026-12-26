@@ -303,12 +303,13 @@ import {
   selectDesktopAgentOwner,
 } from '../pi-device/desktop-agent-owner'
 import { createRoamRoutes } from '../local-agent/roam-routes'
-import { createRoamTurns } from '../local-agent/roam-turns'
+import { createRoamTurns, type RoamTurns } from '../local-agent/roam-turns'
 import { placeRoamBridge, shippedRoamBridge } from '../pi-device/roam-bridge-file'
 import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
 import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
 import { createRoamChats } from '../pi-device/roam-chats'
 import type { RoamRelay } from '../pi-device/roam-relay'
+import { createRoamMachines } from '../pi-device/roam-machines'
 import { createRoamMemory } from '../pi-device/roam-memory'
 import { createRoamOwner, roamBegun, roamRight } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
@@ -1548,6 +1549,18 @@ const roamMemory = createRoamMemory({
   },
   log: (code) => shellLog(`desktop shell: Pi Roam memory (${code})`),
 })
+/** The turns that this computer runs in Roam, in any workspace: a chat's own is where its agent's
+ * tools ask the person. */
+let deviceTurns: RoamTurns | undefined
+let signedInTurns: Readonly<{ workspaceId: string; turns: RoamTurns }> | undefined
+const roamMachines = createRoamMachines({
+  machines: (workspaceId) => piDevice?.octyMachines(workspaceId),
+  turn: (workspaceId, chatId) =>
+    (signedInTurns?.workspaceId === workspaceId ? signedInTurns.turns.turnIn(chatId) : undefined) ??
+    deviceTurns?.turnIn(chatId),
+  conversationOf: (chatId) => roamChats?.conversationOf(chatId),
+  rules: (workspaceId, profileId) => standingRules.call(workspaceId, 'list', { profileId }),
+})
 /** Every caller of Roam goes through here, so no chat starts without its memory. */
 const roamChats = roamOwner
   ? createRoamChats({
@@ -1555,6 +1568,7 @@ const roamChats = roamOwner
       session: roamOwner.session,
       current: () => identity.currentScope().workspaceId,
       memory: roamMemory,
+      machines: roamMachines,
       log: (code) => shellLog(`desktop shell: Pi Roam chats (${code})`),
     })
   : undefined
@@ -1620,12 +1634,12 @@ function createLegacyLocalAgent() {
           }),
           roamHistory: () => roamChats.history,
           roamTurns: {
-            ...createRoamTurns({
+            ...(deviceTurns = createRoamTurns({
               dir: join(DATA_DIR, 'roam-turns'),
               session: roamChats.session,
               current: () => identity.currentScope().workspaceId,
               log: shellLog,
-            }),
+            })),
             on: roamTurnsOn,
             paired: createPairedRoamTurns({
               machines: directMachines,
@@ -2752,8 +2766,8 @@ function createLegacyPiDevice() {
             started: (workspaceId, relay) => {
               signedInRoam = { workspaceId, relay }
             },
-            turns: (workspaceId) =>
-              createRoamTurns({
+            turns: (workspaceId) => {
+              const turns = createRoamTurns({
                 dir: join(DATA_DIR, 'roam-relay', 'runs', workspaceId),
                 // Past the list of chats: a shared workspace must not be told the personal one's.
                 session: (id, given) =>
@@ -2762,7 +2776,10 @@ function createLegacyPiDevice() {
                 current: () => workspaceId,
                 members: true,
                 log: shellLog,
-              }),
+              })
+              signedInTurns = { workspaceId, turns }
+              return turns
+            },
           },
         }
       : {}),
@@ -2969,7 +2986,13 @@ const exitShell = installShellExit({
           }
           const confirmed = await roamLifecycle.drain()
           shellLog(`desktop shell: Roam owned drain ${confirmed ? 'confirmed' : 'unconfirmed'}`)
-        } else await Promise.all([piDevice?.stop(), roamOwner?.close(), roamMemory.stop()])
+        } else
+          await Promise.all([
+            piDevice?.stop(),
+            roamOwner?.close(),
+            roamMemory.stop(),
+            roamMachines.stop(),
+          ])
         await sidecarsStopped
       },
       async () => Promise.all([host?.stopActions?.(), shellVoice.dispose()])
