@@ -1802,9 +1802,9 @@ describe.each([
     }
   )
 
-  test.skipIf(folder !== '.')(
-    'a repository with very many files has a status, and its changes can be committed',
-    async () => {
+  // The size of the repository is what counts here, so once is enough.
+  if (folder === '.') {
+    test('a repository with very many files has a status, and its changes can be committed', async () => {
       const repo = repoWith({ 'a.txt': 'one\n' })
       const plumb = (args: string[], stdin = '') => {
         const ran = Bun.spawnSync(['git', ...args], { cwd: repo.root, stdin: Buffer.from(stdin) })
@@ -1828,9 +1828,8 @@ describe.each([
       const { indexSha } = await repo.call('dev.git.stage', { paths: [repo.path('a.txt')] })
       await repo.call('dev.git.commit', { message: 'one change', expectedIndexSha: indexSha })
       expect(plumb(['show', '--name-only', '--format=%s', 'HEAD'])).toBe('one change\n\na.txt')
-    },
-    30_000
-  )
+    }, 30_000)
+  }
 
   test('the diff of a conflicted file shows the conflict, not an empty diff', async () => {
     const repo = repoWith({ 'c.txt': 'a\nb\nc\n' })
