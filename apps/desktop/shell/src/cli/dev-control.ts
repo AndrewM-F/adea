@@ -1,15 +1,7 @@
 // `adea dev` / `adea-dev`: control a running Adea (Dev) desktop instance from any terminal or agent.
 import { closeSync, openSync, readSync, statSync, watch } from 'node:fs'
 
-import {
-  callDevControl,
-  DevControlClientError,
-  filterDevLogLines,
-  resolveDevControlSocketPath,
-  waitForDevControlReady,
-  type ReadDevLogOptions,
-} from '../dev-control'
-import { runDevMcpServer } from './dev-mcp'
+import type { ReadDevLogOptions } from '../dev-control'
 
 const DEV_CONTROL_USAGE = `adea-dev: control a running Adea (Dev) instance without killing Herdr agents
 
@@ -75,7 +67,8 @@ function stripFlags(args: readonly string[], valueFlags: readonly string[]): str
 function followDevLogFile(
   logPath: string,
   opts: ReadDevLogOptions,
-  out: (line: string) => void
+  out: (line: string) => void,
+  filterDevLogLines: typeof import('../dev-control').filterDevLogLines
 ): Promise<number> {
   let offset = 0
   try {
@@ -133,12 +126,20 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
     return 0
   }
 
+  const {
+    callDevControl,
+    DevControlClientError,
+    filterDevLogLines,
+    resolveDevControlSocketPath,
+    waitForDevControlReady,
+  } = await import('../dev-control')
   const socketOverride = flagValue(argv, '--socket')
   const socketPath = socketOverride ?? resolveDevControlSocketPath(io.environment ?? process.env)
   const asJson = argv.includes('--json')
   const rest = argv.slice(1)
 
   if (subcommand === 'mcp') {
+    const { runDevMcpServer } = await import('./dev-mcp')
     return await runDevMcpServer(socketPath)
   }
 
@@ -271,7 +272,7 @@ export async function runDevControlCli(argv: readonly string[], io: DevCliIo): P
         } else {
           for (const line of result.lines) io.out(line)
           if (follow) {
-            return await followDevLogFile(result.path, logOpts, io.out)
+            return await followDevLogFile(result.path, logOpts, io.out, filterDevLogLines)
           }
         }
         return 0
