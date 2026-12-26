@@ -68,6 +68,18 @@ test('the proof refuses a relative output and a feed without both tags', async (
   ).rejects.toThrow('--feed needs --from <tag> and --to <tag>')
 })
 
+test('a no-op or downgrade cannot pass as a package upgrade', async () => {
+  for (const tags of [
+    ['v1.0.0', 'v1.0.0'],
+    ['v1.10.0', 'v1.9.1'],
+    ['v2.0.0', 'v1.99.99'],
+  ]) {
+    await expect(
+      prove({ channels: ['apt'], out: '/nonexistent/out', feed: '/nonexistent/feed', tags })
+    ).rejects.toThrow('--from must be older than --to')
+  }
+})
+
 test('the proof command line names its channels', async () => {
   const errors: string[] = []
   const error = console.error
@@ -96,7 +108,7 @@ for arg; do
       find "$repo/dists" -name Packages -perm 0644 | grep -q . || exit 1 ;;
   esac
 done
-cat >/dev/null
+cat >>"$here/native.sh"
 if [ -f "$here/docker-fail" ]; then printf '::step install\\nE: broken\\n'; exit 1; fi
 printf '::step install\\n::step done\\n'
 `,
@@ -208,6 +220,26 @@ test('a feed proof checks each asset against its release manifest', async () => 
     const releaseCli = join(bin, 'adea-release')
     const proof = await prove({ channels: ['apt'], out: join(base, 'ok'), feed, tags, releaseCli })
     expect(proof).toMatchObject({ mode: 'release', feed, from: 'v1.0.0', to: 'v1.0.1', ok: true })
+
+    const native = await readFile(join(bin, 'native.sh'), 'utf8')
+    expect(native.match(/marker=\$\(cat/g)).toHaveLength(PROOF_IMAGES.apt.length * 2)
+    expect(native).toContain('if command -v adea-desktop; then exit 1; fi')
+    expect(native).toContain('test ! -e /usr/lib/adea-desktop/Resources/app/.adea-linux-package')
+    const saved = JSON.parse(await readFile(join(base, 'ok/proof.json'), 'utf8'))
+    expect(saved.inputs.map((row: { tag: string }) => row.tag)).toEqual(tags)
+    for (const [index, tag] of tags.entries()) {
+      const manifest = JSON.parse(await readFile(join(feed, tag, 'release.json'), 'utf8'))
+      expect(saved.inputs[index].assets).toEqual(manifest.assets)
+    }
+    const path = join(feed, 'v1.0.1', 'release.json')
+    const original = await readFile(path, 'utf8')
+    const duplicate = JSON.parse(original)
+    duplicate.assets.push(duplicate.assets[0])
+    await writeFile(path, JSON.stringify(duplicate))
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'duplicate'), feed, tags, releaseCli })
+    ).rejects.toThrow('is duplicated')
+    await writeFile(path, original)
 
     // A tampered asset, a missing one and a manifest for another tag are each refused.
     await writeFile(join(feed, 'v1.0.1', 'Adea-v1.0.1-linux-x64.deb'), 'tampered')
