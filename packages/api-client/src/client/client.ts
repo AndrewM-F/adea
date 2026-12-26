@@ -3004,6 +3004,26 @@ export class AgentHqApiClient {
   }
 
   /**
+   * Seals the names Adea stored before the workspace began to seal them, those this person may
+   * change, and answers how many records it did. Safe to repeat, and from several devices at once.
+   */
+  sealStoredNames(workspaceId: string): Promise<number> {
+    const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/relay/readable-names`
+    return this.names.sealStored(workspaceId, {
+      read: (after) =>
+        this.request(after === null ? path : `${path}?${new URLSearchParams({ after })}`),
+      write: async (records) => {
+        const { sealed } = await this.request<Readonly<{ sealed: number }>>(path, {
+          body: JSON.stringify({ records }),
+          headers: { 'Content-Type': 'application/json' },
+          method: 'POST',
+        })
+        return sealed
+      },
+    })
+  }
+
+  /**
    * Whether every machine of the workspace opens sealed names. A server from before them, or one
    * that carries no relay, has no machine that could, and answers so for good.
    */

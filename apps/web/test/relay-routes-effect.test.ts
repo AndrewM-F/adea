@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'b
 import {
   parsePiDeviceRelayPresence,
   piRelayDeviceDenialSigningInput,
+  SEALED_NAMES_MINIMUM_SOFTWARE_VERSION,
 } from '@adea-ai/types/pi-device-relay'
 import {
   generateRelaySigningKeyPair,
@@ -135,10 +136,24 @@ mock.module('@adea-ai/db', () => ({
       failing('listNodes')
       const primarySigningPublicKey = failures.get('primarySigningPublicKey')
       return typeof primarySigningPublicKey === 'string'
-        ? [{ ...NODE, keys: [{ ...NODE.keys[0]!, publicKey: primarySigningPublicKey }] }]
+        ? [
+            {
+              ...NODE,
+              keys: [{ ...NODE.keys[0]!, publicKey: primarySigningPublicKey }],
+              softwareVersion: failures.get('softwareVersion') ?? null,
+            },
+          ]
         : [NODE]
     }
   ),
+  listReadableNames: through(realDb, 'listReadableNames', async (...args: unknown[]) => {
+    record('listReadableNames', args.slice(1))
+    return { next: null, records: [] }
+  }),
+  resealNames: through(realDb, 'resealNames', async (...args: unknown[]) => {
+    record('resealNames', args.slice(1))
+    return (args[3] as unknown[]).length
+  }),
   readLeadTurnRuntime: through(realDb, 'readLeadTurnRuntime', async (...args: unknown[]) => {
     record('readLeadTurnRuntime', args.slice(1))
     failing('bindRead')
@@ -429,6 +444,7 @@ const octyHostRoute = await load(`${base}/relay/octy-host`)
 const backgroundRoute = await load(`${base}/relay/background`)
 const queuedRoute = await load(`${base}/relay/queued/$commandId`)
 const keyringRoute = await load(`${base}/relay/keyring`)
+const readableNamesRoute = await load(`${base}/relay/readable-names`)
 const contentKeysRoute = await load(`${base}/relay/content-keys/index`)
 const contentKeyRoute = await load(`${base}/relay/content-keys/$recipientKeyId`)
 const approvalsRoute = await load(`${base}/relay/session-approvals/index`)
@@ -876,6 +892,100 @@ describe('relay queued', () => {
     })
     expect(await snapshot(response)).toMatchObject({ body: invalid, status: 400 })
     expect(names()).not.toContain('relayObject')
+  })
+})
+
+/** The workspace's machine signed its keyring and runs this release. */
+const machineRuns = async (softwareVersion: string) => {
+  const machine = await generateRelaySigningKeyPair('device')
+  failures.set('primarySigningPublicKey', machine.publicKey)
+  failures.set('softwareVersion', softwareVersion)
+  const deviceId = NODE.controlPlaneRuntimeNodeRefId
+  const keyring = await signAuthorizedSenderKeyring(
+    {
+      keyringVersion: 1,
+      workspaceId: CP_WORKSPACE,
+      revision: 1,
+      issuedAt: '2031-01-01T00:00:00.000Z',
+      primaryDeviceId: deviceId,
+      primarySigningKeyId: machine.keyId,
+      entries: [
+        {
+          senderKeyId: machine.keyId,
+          kind: 'device',
+          principalId: 'user:user-1',
+          deviceId,
+          signingPublicKey: machine.publicKey,
+          approvedAt: '2031-01-01T00:00:00.000Z',
+        },
+      ],
+    },
+    machine
+  )
+  objectReply = () => json(200, keyring)
+}
+/** Whether a request reached the stored names. */
+const touched = () =>
+  names().filter((name) => name === 'listReadableNames' || name === 'resealNames')
+
+describe('names stored before the workspace sealed them', () => {
+  const path = `${relayPath}/readable-names`
+  const stored = { id: NODE_ID, kind: 'channel', title: 'sealed', version: 1 }
+  const post = (body: unknown) =>
+    readableNamesRoute.POST!({ params, request: send('POST', path, { body }) })
+  const list = (search = '') =>
+    readableNamesRoute.GET!({ params, request: send('GET', path, { search }) })
+
+  test('are listed and sealed for the asking member once every machine opens sealed names', async () => {
+    await machineRuns(SEALED_NAMES_MINIMUM_SOFTWARE_VERSION)
+    const after = `task:${NODE_ID}`
+    expect(await snapshot(await list(`?after=${after}`))).toMatchObject({
+      body: { next: null, records: [] },
+      cacheControl: 'private, no-store',
+      status: 200,
+    })
+    expect(callsNamed('listReadableNames')[0]!.args).toEqual([WORKSPACE_ID, PRINCIPAL, after])
+    expect(await snapshot(await post({ records: [stored] }))).toMatchObject({
+      body: { sealed: 1 },
+      status: 200,
+    })
+    expect(callsNamed('resealNames')[0]!.args).toEqual([WORKSPACE_ID, PRINCIPAL, [stored]])
+  })
+
+  test('are left alone while a machine is too old, the keyring is missing or does not verify', async () => {
+    await machineRuns('0.1.0')
+    const tooOld = objectReply
+    for (const reply of [tooOld, () => text(404, ''), () => json(200, { revision: 1 })]) {
+      objectReply = reply
+      expect((await list()).status).toBe(404)
+      expect((await post({ records: [stored] })).status).toBe(404)
+    }
+    objectReply = () => text(500, '')
+    expect((await list()).status).toBe(503)
+    expect((await post({ records: [stored] })).status).toBe(503)
+    expect(touched()).toEqual([])
+  })
+
+  test('are left alone by a request of another shape or without membership', async () => {
+    await machineRuns(SEALED_NAMES_MINIMUM_SOFTWARE_VERSION)
+    for (const search of ['?after=task', '?after=message:1', `?after=task:${NODE_ID}:x`])
+      expect((await list(search)).status).toBe(400)
+    for (const body of [
+      '{',
+      {},
+      { records: [] },
+      { records: Array.from({ length: 11 }, () => stored) },
+      { records: [null] },
+      { records: [{ ...stored, kind: 'message' }] },
+      { records: [{ ...stored, id: 'x' }] },
+      { records: [{ ...stored, version: '1' }] },
+      { records: [{ ...stored, followUps: [null] }] },
+    ])
+      expect((await post(body)).status).toBe(400)
+    failures.set('authorize', true)
+    expect((await list()).status).toBe(404)
+    expect((await post({ records: [stored] })).status).toBe(404)
+    expect(touched()).toEqual([])
   })
 })
 

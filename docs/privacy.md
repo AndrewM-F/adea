@@ -225,8 +225,10 @@ setting and so also applies to the GitButler app. Keep leaves it as it is.
 
 In a signed-in workspace, your devices encrypt chat titles, task titles, objectives and checks, and
 artifact file names before they send them, with the same workspace key as your messages. This starts
-once every computer in the workspace runs a version that can read them. Names written before then
-stay readable to Adea, and so do names in a workspace with no approved computer.
+once every computer in the workspace runs a version that can read them. After
+that, the desktop app also encrypts the names written before, each by someone who may change it. A name
+that nobody still in the workspace may change stays readable to Adea, and so do names in a workspace
+with no approved computer. Database backups keep the old names until they expire.
 
 Adea can still read project, workspace and agent names, an agent's role and model, the links on a
 task, file types and sizes, states, times and who did what. It can also read the titles of jobs an
