@@ -309,6 +309,32 @@ describe('version probe parsing and comparison', () => {
 })
 
 describe('local harness discovery', () => {
+  test.each([
+    ['nothing saved', null, {}, 'required'],
+    ['the OpenCode 1 sign-in file', '.local/share/opencode/auth.json', {}, 'ready'],
+    ['the OpenCode 2 database', '.local/share/opencode/opencode.db', {}, 'ready'],
+    ['a moved data folder', 'data/opencode/opencode.db', { XDG_DATA_HOME: 'data' }, 'ready'],
+    ['a key in the environment', null, { OPENCODE_API_KEY: 'test-value' }, 'ready'],
+  ])('OpenCode with %s', async (_name, file, extra, auth) => {
+    const home = tempDirectory()
+    try {
+      fakeDevice(home, ['opencode'])
+      if (file) installAuthMarker(home, file)
+      const env: Record<string, string> = { HOME: home, PATH: `${home}/bin`, ...extra }
+      if (env.XDG_DATA_HOME) env.XDG_DATA_HOME = join(home, env.XDG_DATA_HOME)
+      const report = await localSource({
+        env,
+        versionProbe: fakeVersionProbe({ [identityOf(join(home, 'bin', 'opencode'))]: '2.6.5' }),
+        modelListing: async () => null,
+      }).discover({ scope, now: new Date().toISOString() })
+      expect(report.connections.map((entry) => [entry.family, entry.auth])).toEqual([
+        ['opencode', auth],
+      ])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('discovers an installed harness with normalized fields and a stable identity', async () => {
     const home = tempDirectory()
     const dataDir = tempDirectory()
