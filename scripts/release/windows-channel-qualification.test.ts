@@ -359,3 +359,44 @@ test.skipIf(!hasPlanner())(
     expect(readdirSync(join(out, 'manifests')).toSorted()).toEqual(['v0.166.0', tag])
   }
 )
+
+test.skipIf(!hasPlanner())(
+  'a missing source commit blocks both manifests until a retry resolves the tag',
+  async () => {
+    const out = scratch('windows-plan-test-')
+    let resolved = false
+    await withMirror(
+      (requested) => {
+        if (requested.endsWith('/release.json')) return Response.json(feedRelease(tag))
+        if (requested.endsWith('/index.json')) return Response.json({ releases: [] })
+        return Response.json(resolved ? { commit: { id: 'd'.repeat(40) } } : {})
+      },
+      async () => {
+        await expect(main(['plan', tag, out])).rejects.toThrow(`No source commit for ${tag}`)
+        expect(readdirSync(out)).not.toContain('manifests')
+        resolved = true
+        expect(await main(['plan', tag, out])).toBe(0)
+        expect(readdirSync(join(out, 'manifests', tag)).toSorted()).toEqual(['bucket', 'manifests'])
+      }
+    )
+  }
+)
+
+test.skipIf(!hasPlanner())(
+  'a mismatched previous release leaves only the current install plan',
+  async () => {
+    const out = scratch('windows-plan-test-')
+    const previous = 'v0.166.0'
+    await withMirror(
+      (requested) =>
+        requested.endsWith('/release.json')
+          ? Response.json(feedRelease(tag))
+          : Response.json({ commit: { id: 'd'.repeat(40) } }),
+      async (calls) => {
+        expect(await main(['plan', tag, out, '--previous', previous])).toBe(0)
+        expect(calls.some((call) => call.url.endsWith(`/${previous}/release.json`))).toBeTrue()
+        expect(readdirSync(join(out, 'manifests'))).toEqual([tag])
+      }
+    )
+  }
+)
