@@ -156,6 +156,9 @@ const assetNames = (name: string) =>
     'windows-x64-Setup.exe', // The intermediate Setup ZIP is absent from the GitHub release.
     'linux-x64.deb',
     'linux-x64.AppImage',
+    'macos-x64.dmg',
+    'linux-arm64.deb',
+    'linux-arm64.AppImage',
     'windows-x64.tar.zst',
   ].map((suffix) => `Adea-${name}-${suffix}`)
 
@@ -200,7 +203,7 @@ test.skipIf(!hasPlanner())(
       tag: stableTag,
       sourceSha,
       winget: assetOf(release, names[1]!),
-      scoop: assetOf(release, names[4]!),
+      scoop: assetOf(release, `Adea-${stableTag}-windows-x64.tar.zst`),
     }
     const receipts = join(dir, 'receipts')
     mkdirSync(receipts)
