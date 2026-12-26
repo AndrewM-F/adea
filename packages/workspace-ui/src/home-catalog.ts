@@ -32,7 +32,10 @@ export const homeCatalog: readonly HomeCatalogEntry[] = Object.freeze([
   scene('seaside-balcony', 'Seaside balcony', 'light'),
 ])
 
+const darkScenes = Object.freeze(homeCatalog.filter((entry) => entry.theme === 'dark'))
+const lightScenes = Object.freeze(homeCatalog.filter((entry) => entry.theme === 'light'))
+
 /** The scenes drawn for a theme, default first. */
 export function homeCatalogFor(theme: HomeTheme): readonly HomeCatalogEntry[] {
-  return homeCatalog.filter((entry) => entry.theme === theme)
+  return theme === 'dark' ? darkScenes : theme === 'light' ? lightScenes : []
 }

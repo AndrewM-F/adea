@@ -10,6 +10,7 @@ import {
 
 import type {
   WorkspacePlugin,
+  WorkspacePluginSurface,
   WorkspacePluginInstallationStatus,
   WorkspacePluginsProviderState,
 } from './platform'
@@ -548,6 +549,7 @@ export function mapRegistryCatalog(
   compiledMarks: ReadonlyMap<string, string> = new Map()
 ): readonly WorkspacePlugin[] {
   const states = new Map(installations.map((installation) => [installation.pluginId, installation]))
+  const categories = new Map<string, string>()
   return catalog.plugins.map((plugin) => {
     const release = plugin.availableReleases.find(
       (candidate) => candidate.releaseId === plugin.currentReleaseId
@@ -584,15 +586,20 @@ export function mapRegistryCatalog(
       : installable
         ? 'available'
         : 'unavailable'
-    const capabilities = release.capabilities.map((capability) => capability.name)
-    const capabilityTypes = new Set(release.capabilities.map((capability) => capability.type))
-    const connector =
-      capabilityTypes.has('connector') ||
-      capabilityTypes.has('mcp-server') ||
-      release.requiredConnectors.length > 0
-    const surfaces = [
-      ...new Set(release.capabilities.map((capability) => surfaceForCapability(capability.type))),
-    ]
+    const categoryKey = plugin.categories[0] ?? 'other'
+    let category = categories.get(categoryKey)
+    if (category === undefined) {
+      category = categoryLabel(categoryKey)
+      categories.set(categoryKey, category)
+    }
+    const capabilities: string[] = []
+    const surfaces: WorkspacePluginSurface[] = []
+    for (const capability of release.capabilities) {
+      capabilities.push(capability.name)
+      const surface = surfaceForCapability(capability.type)
+      if (!surfaces.includes(surface)) surfaces.push(surface)
+    }
+    const connector = surfaces.includes('mcp') || release.requiredConnectors.length > 0
     return {
       auth:
         release.requiredCredentials.length > 0
@@ -603,7 +610,7 @@ export function mapRegistryCatalog(
       authenticationPolicy: release.requiredCredentials.length > 0 ? 'on-install' : 'on-use',
       capabilities: capabilities.length > 0 ? capabilities : ['Plugin metadata'],
       categories: plugin.categories,
-      category: categoryLabel(plugin.categories[0] ?? 'other'),
+      category,
       contentResolution: release.contentResolution,
       description: plugin.description,
       harnessCompatibility: plugin.harnessCompatibility,
