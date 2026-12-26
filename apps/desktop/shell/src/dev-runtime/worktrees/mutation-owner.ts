@@ -29,6 +29,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 
 import { writeFullySync } from '../../durable-file'
+import { processAlive } from '../../process-alive'
 import { createDurableJsonStore } from '../host-store'
 import { WorktreeError } from './errors'
 
@@ -62,14 +63,7 @@ function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 
-export function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
+export { processAlive }
 
 /** Nonces of the locks operations of this process hold right now. */
 const heldHere = new Set<string>()

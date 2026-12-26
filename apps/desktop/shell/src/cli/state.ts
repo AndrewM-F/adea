@@ -20,10 +20,13 @@ import { homedir } from 'node:os'
 import { dirname, join, posix, win32 } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
+import { processAlive } from '../process-alive'
 import type { PiDeviceRelayAdmission } from '../pi-device'
 import type { PiSyncKind } from '../pi-device/sync/surface'
 import type { CliSecretStoreKind } from './secret-store'
 import type { CliUpdateChannel } from './update'
+
+export { processAlive }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -250,16 +253,6 @@ export function requestServeStop(dataDir: string, stopRequestId: string): void {
 
 export function isServeStopRequested(dataDir: string, stopRequestId: string): boolean {
   return readJson(serveStopPath(dataDir)) === stopRequestId
-}
-
-/** Whether a process id is alive on this machine. */
-export function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
 }
 
 /** How long a serve lock may go untouched before another serve may take it (serve touches it every 30 s). */

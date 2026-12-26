@@ -36,6 +36,7 @@ import { dirname, join } from 'node:path'
 
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { DESKTOP_DATA_DIR_ENV, isolatedDesktopDataDir } from '../desktop-profile'
+import { linuxProcessStartedAt, processAlive } from '../process-alive'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import { windowsOwnerAcl } from '../windows-owner-acl'
 import { piHostAssertionIssuer } from './assertion'
@@ -79,6 +80,8 @@ export const PI_HOST_READY_TIMEOUT_MS = 30_000
 export const PI_HOST_READY_RECHECK_MS = 10_000
 const READY_PROBE_MS = [100, 250, 500, 1_000, 2_000, 5_000] as const
 const READY_PROBE_TIMEOUT_MS = 2_000
+/** `/proc` gives the boot time in whole seconds, so a start time can read this much late. */
+const PROCESS_START_SLACK_MS = 2_000
 
 /** The machine kinds the Pi host's decision layer knows. */
 export type PiHostMachine = 'desktop' | 'vps'
@@ -856,6 +859,8 @@ export function startPiHost(
     shutdownTimeoutMs?: number
     /** True only if the recorded process is proven absent; unknown is treated as still present. */
     processGone?: (pid: number) => boolean
+    /** When a process started, in ms since the epoch; undefined when that cannot be known. */
+    processStartedAt?: (pid: number) => number | undefined
     /** Mixed-version store inspection; throws and unsupported platforms remain unavailable. */
     legacyHosts?: (
       dataDir: string,
@@ -878,16 +883,23 @@ export function startPiHost(
     localServicePublicKey: input.identity.localServicePublicKey,
   })
   const signal = input.signal ?? ((pid, name) => process.kill(pid, name))
-  const processGone =
-    input.processGone ??
-    ((pid: number) => {
-      try {
-        process.kill(pid, 0)
-        return false
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === 'ESRCH'
-      }
-    })
+  const processGone = input.processGone ?? ((pid: number) => !processAlive(pid))
+  const processStartedAt =
+    input.processStartedAt ??
+    ((pid: number) => (process.platform === 'linux' ? linuxProcessStartedAt(pid) : undefined))
+  /**
+   * The recorded id belongs to a process that started after the record was written, as after a power
+   * cut or a killed container: not the recorded host. The store is still inspected before a launch.
+   */
+  const recordOutlivedProcess = (owner: PiHostOwner): boolean => {
+    try {
+      const written = statSync(piHostOwnerPath(input.dataDir)).mtimeMs
+      const started = processStartedAt(owner.pid)
+      return started !== undefined && started > written + PROCESS_START_SLACK_MS
+    } catch {
+      return false
+    }
+  }
   // The host's stderr and its stdout warnings are the only place a refused inference or read names
   // its code; they stay on this machine.
   const errorLog = input.errorLog ?? piHostLogWriter(piHostLogPath(input.dataDir))
@@ -1004,7 +1016,7 @@ export function startPiHost(
         return false
       if (await previousAnswers(owner)) return false
     }
-    if (!processGone(owner.pid)) return false
+    if (!processGone(owner.pid) && !recordOutlivedProcess(owner)) return false
     clearPiHostOwner(input.dataDir, owner.instanceId)
     return true
   }
