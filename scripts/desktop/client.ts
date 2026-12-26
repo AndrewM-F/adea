@@ -5,7 +5,7 @@
 // consumer in the desktop lane derives from one literal.
 //
 // The host module for apps/desktop/scripts/client.ts, whose IO runs on Effect.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Effect } from 'effect'
@@ -73,6 +73,14 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure> {
     yield* hostSync(() => mkdirSync(clientRoot, { recursive: true }))
     yield* hostSync(() =>
       writeFileSync(join(clientRoot, DESKTOP_TARGET_FILE), serializeDesktopTarget(target))
+    )
+    // Require a fresh Vite map before generating preloads. Keep it with the build
+    // evidence, outside the client directory Electrobun copies into the app.
+    yield* hostSync(() =>
+      renameSync(
+        join(clientRoot, '.vite/manifest.json'),
+        join(webRoot, 'dist-desktop/.checks/vite-manifest.json')
+      )
     )
     const preloadStatus = yield* runStepEffect(
       'bun',
