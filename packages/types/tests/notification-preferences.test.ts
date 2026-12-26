@@ -7,6 +7,7 @@ import {
   defaultNotificationPreferences,
   defaultQuietHours,
   normalizeNotificationPreferences,
+  quietHoursActive,
 } from '../src/notification-preferences'
 
 describe('notification preference projection', () => {
@@ -51,6 +52,28 @@ describe('notification preference projection', () => {
         quietHours: { enabled: 'yes', from: '25:00', to: '7am', timeZone: 'Mars/Olympus' },
       }).quietHours
     ).toEqual(defaultQuietHours)
+  })
+
+  test('quiet hours start and end twice when New York repeats the 1 am hour', () => {
+    const quiet = { enabled: true, from: '01:00', to: '01:30', timeZone: 'America/New_York' }
+    const active = (utc: string) => quietHoursActive(quiet, new Date(utc), 'UTC')
+
+    expect(active('2026-11-01T04:59:00Z')).toBe(false)
+    expect(active('2026-11-01T05:00:00Z')).toBe(true)
+    expect(active('2026-11-01T05:30:00Z')).toBe(false)
+    expect(active('2026-11-01T06:00:00Z')).toBe(true)
+    expect(active('2026-11-01T06:30:00Z')).toBe(false)
+  })
+
+  test('overnight quiet hours follow the computer across local midnight in Kathmandu', () => {
+    const quiet = { enabled: true, from: '23:30', to: '00:30', timeZone: '' }
+    const active = (utc: string) => quietHoursActive(quiet, new Date(utc), 'Asia/Kathmandu')
+
+    // Nepal is 5 hours and 45 minutes ahead of UTC.
+    expect(active('2026-07-01T17:44:00Z')).toBe(false)
+    expect(active('2026-07-01T17:45:00Z')).toBe(true)
+    expect(active('2026-07-01T18:15:00Z')).toBe(true)
+    expect(active('2026-07-01T18:45:00Z')).toBe(false)
   })
 
   test('keeps per-agent choices, defaults missing switches, and refuses malformed agent ids', () => {
