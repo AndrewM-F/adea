@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.173.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.1...v0.173.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **release:** unpack the Voice helpers of a Windows build ([c291903](https://gitlab.com/adea-ai/ade/adea/commit/c29190313632ba1f29df3e09f23e659aa682f5f9))
+
+
+### Tests
+
+* **desktop:** do not count timer ticks while a worktree is removed ([c8600c6](https://gitlab.com/adea-ai/ade/adea/commit/c8600c61ef33feb3acc84dbd3d81f45fb32d2ff5))
+
 ## [0.173.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.0...v0.173.1) (2026-12-26)
 
 
