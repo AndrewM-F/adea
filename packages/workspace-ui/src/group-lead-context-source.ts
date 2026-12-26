@@ -44,20 +44,24 @@ const contextMessage = (message: OpenedMessage): GroupContextMessage => ({
 })
 
 /**
- * The first sequence every person now in the group reads without an explicit share. An Agent's answer
- * is posted to all of them, so it is told nothing earlier: when a direct chat becomes a group, what
+ * The first sequence that every person now in the group reads without an explicit share, and that the
+ * asked Agent was there for. An Agent's answer is posted to all of them, and an Agent added later is a
+ * new member like any other, so it is told nothing earlier: when a direct chat becomes a group, what
  * was said before the others joined stays out.
  */
 export async function groupReadableFrom(
   client: Pick<AgentHqApiClient, 'getGroupStanding'>,
   workspaceId: string,
-  channelId: string
+  channelId: string,
+  agentId: string
 ): Promise<number> {
   const { standing } = await client.getGroupStanding(workspaceId, channelId)
   return Math.max(
     0,
     ...standing.members.flatMap((member) =>
-      member.participant.kind === 'user' && member.inForce ? [member.joinedSequence] : []
+      (member.participant.kind === 'user' ? member.inForce : member.participant.agentId === agentId)
+        ? [member.joinedSequence]
+        : []
     )
   )
 }
@@ -113,7 +117,7 @@ export function groupLeadContextSource(input: {
         beforeSequence: trigger.sequence + 1,
         limit: HISTORY_PAGE,
       }),
-      groupReadableFrom(client, workspaceId, channel.id),
+      groupReadableFrom(client, workspaceId, channel.id, agentId),
       client
         .listWorkspaceMembers(workspaceId)
         .then((listed) => listed.members)

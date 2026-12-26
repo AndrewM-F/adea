@@ -289,9 +289,10 @@ export function startExternalAgentCarrier(
         beforeSequence: message.sequence,
         limit: PAGE,
       }),
-      groupReadableFrom(client, workspaceId, channel.id),
+      groupReadableFrom(client, workspaceId, channel.id, turn.agentId),
     ])
-    // The answer is posted to everyone, so the agent is told only what everyone here reads.
+    // The answer is posted to everyone, so the agent is told only what everyone here reads,
+    // from when it joined.
     const shared = before.messages.filter((entry) => entry.sequence >= readableFrom)
     const agents = names()
     const named = (agentId: string) => agents.get(agentId)?.name ?? 'Agent'
