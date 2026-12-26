@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.173.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.172.1...v0.173.0) (2026-12-26)
+
+
+### Features
+
+* **desktop:** agents in Pi Roam work on the workspace's computers ([9e24ce3](https://gitlab.com/adea-ai/ade/adea/commit/9e24ce3b2dd570ce4de263b9fbd841013d7a793b))
+* **desktop:** run chats, groups and subagents in Pi Roam ([1f547e9](https://gitlab.com/adea-ai/ade/adea/commit/1f547e94f34f7b380fc8cedab8de9a6811eda2a6))
+* **desktop:** turn Pi Roam on by default for this computer's own chats ([a6c0dc1](https://gitlab.com/adea-ai/ade/adea/commit/a6c0dc1dcb3e8f2180762e16b4b3a3ed938c1afc))
+
+
+### Bug Fixes
+
+* **automations:** let webhooks be turned on in the app ([44af271](https://gitlab.com/adea-ai/ade/adea/commit/44af271c15001608cb1d9384315c9c0a61e50e66))
+* **deps:** update adea-ai design system ([cd3df4c](https://gitlab.com/adea-ai/ade/adea/commit/cd3df4c88d7f0263356d9902f783f3c686b2c788))
+* **deps:** update adea-ai design system ([eaf2bcc](https://gitlab.com/adea-ai/ade/adea/commit/eaf2bcc14a49b85c9a08633e367d88380bdf3c60))
+* **deps:** update adea-ai design system ([4cae82a](https://gitlab.com/adea-ai/ade/adea/commit/4cae82aa1cccdc1df89179f0843b8dbae49b9eb6))
+* **deps:** update dependency @adea-ai/ui to v0.183.20 ([26afd89](https://gitlab.com/adea-ai/ade/adea/commit/26afd8987561cd6e54c6b55a6bc74630c4e5f79f))
+* **deps:** update dependency @adea-ai/ui to v0.183.22 ([228ae15](https://gitlab.com/adea-ai/ade/adea/commit/228ae158bb7f4e7290cfec7fecd7ceedd1c95540))
+* **deps:** update dependency @adea-ai/ui to v0.183.33 ([fd33ae0](https://gitlab.com/adea-ai/ade/adea/commit/fd33ae0a6b2d0ed372a6947d7c3fc15aaa70241f))
+* **desktop:** correct the live shell Retina icon and refresh stale sizes ([d477417](https://gitlab.com/adea-ai/ade/adea/commit/d477417e03552e4d05613c7a9bd1d89226e779c4))
+* **desktop:** do not bring back the old folder of a moved project ([3b47e51](https://gitlab.com/adea-ai/ade/adea/commit/3b47e514a502987f33b4e21981f1885a5a22820b))
+* **dev-view:** keep merge conflicts unstaged by Stage all with newer Git ([b98e63d](https://gitlab.com/adea-ai/ade/adea/commit/b98e63d5f0422ff04239955893158cca59a75400))
+* **help:** open release notes on the official GitHub mirror ([a4e0c51](https://gitlab.com/adea-ai/ade/adea/commit/a4e0c5195a922914c2bec5bd90d7ffba1b04b5d2))
+* **release:** align synthetic Debian and portable bundle layouts ([88da4ec](https://gitlab.com/adea-ai/ade/adea/commit/88da4ec8956db2e5a241b4986924b58653b2cf46))
+* **release:** preserve feed directory links and clean failed proof staging ([72482b1](https://gitlab.com/adea-ai/ade/adea/commit/72482b1a617b2987c8371300a669dfb2d1f40bd0))
+* **release:** verify Linux package ownership, upgrade and removal ([d263783](https://gitlab.com/adea-ai/ade/adea/commit/d263783cc4f27cab96c304d0376646651e6641ec))
+* **release:** verify Windows upgrade cleanup and client coverage ([bd311c9](https://gitlab.com/adea-ai/ade/adea/commit/bd311c9b3ef37c7c53f71aa4daf8532c18d5a44d))
+* **serve:** start again after a hard stop when an old process id is in use ([ce04d8e](https://gitlab.com/adea-ai/ade/adea/commit/ce04d8e6649d677a7ff4674e349de2a3bcd4c6ad))
+
+
+### Performance
+
+* **build:** resolve static imports once per bundle inspection ([0128c56](https://gitlab.com/adea-ai/ade/adea/commit/0128c5648e778e9a1b23e0ca6986b596418c5e9d))
+* **cli:** avoid regex splits when parsing long options ([ca069a7](https://gitlab.com/adea-ai/ade/adea/commit/ca069a781066974b459c0612e5199c827d2b569a))
+* **cli:** defer dev help imports and avoid redundant model scans ([c822fd3](https://gitlab.com/adea-ai/ade/adea/commit/c822fd33638a322eac8a4533fbd75765b992ba0b))
+* **cli:** defer Roam runtime imports for local status and model lists ([e60792a](https://gitlab.com/adea-ai/ade/adea/commit/e60792a18a88f09476d6d14e96559f81b41f2086))
+* **desktop:** keep the Vite build map outside the packaged client ([2b65f67](https://gitlab.com/adea-ai/ade/adea/commit/2b65f67fbc5c52d8fd5ac1e09629f5c5019ba29a))
+* **release:** bound local package staging memory and reproduce fixtures ([1cfc761](https://gitlab.com/adea-ai/ade/adea/commit/1cfc76159fd4ca9c5de0eed274b223cd2c8b6aac))
+* **tasks:** avoid repeated scope filtering and timestamp parsing ([8ba98c4](https://gitlab.com/adea-ai/ade/adea/commit/8ba98c444fb1503f64cc402390004351eedfad4d))
+* **web:** compress the terminal symbol font with WOFF2 ([c9f01dc](https://gitlab.com/adea-ai/ade/adea/commit/c9f01dc6a12a5d553a512a1410f08b82e0cde543))
+* **workspace-ui:** format day dividers only for mounted transcript rows ([1e342fb](https://gitlab.com/adea-ai/ade/adea/commit/1e342fb68d3b4e2cca0b82b90cdf804faddbdd2f))
+
+
+### Tests
+
+* accept both outcomes of an older Pi host, and wait for a returned message ([a862c17](https://gitlab.com/adea-ai/ade/adea/commit/a862c177ae9580bde85199fddc8cb13b14638422))
+* **app-sdk:** find the app under test by its id ([26f306a](https://gitlab.com/adea-ai/ade/adea/commit/26f306ab2c5da0920a5b17bcd91b70df86f96ca3))
+* **cli:** cover output precedence and shutdown polling cleanup ([bbd5a64](https://gitlab.com/adea-ai/ade/adea/commit/bbd5a64e5a375ad45916bff505d72f6998d71476))
+* **desktop:** cover writing the preloads into the built client ([1952f80](https://gitlab.com/adea-ai/ade/adea/commit/1952f803472302e1b8749be98fcc21fcf05cb9c3))
+* **desktop:** register the 100,000-file case only where it runs ([04d448b](https://gitlab.com/adea-ai/ade/adea/commit/04d448bf7fa72c79e55ba9561ea1620b0a9f6cad))
+* **types:** cover repeated and overnight quiet hours ([c5602e2](https://gitlab.com/adea-ai/ade/adea/commit/c5602e23951e8417cddd72867779194f8cb80106))
+* **web:** follow the Sync text and wait for the saved Dev layout ([87e3cc9](https://gitlab.com/adea-ai/ade/adea/commit/87e3cc9b466a56b577063ab89b2a8d82700ee199))
+
+
+### Maintenance
+
+* **deps:** update dependency adea-ai/ade/control-plane to v10.32.8 ([4d9fc52](https://gitlab.com/adea-ai/ade/adea/commit/4d9fc527f8c5d56d26681074dd26962f6c17d287))
+
 ## [0.172.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.172.0...v0.172.1) (2026-12-26)
 
 
