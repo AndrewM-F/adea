@@ -62,6 +62,8 @@ case "$1" in
   port) echo "127.0.0.1:54329"; exit 0 ;;
   exec) exit 0 ;;
   inspect)
+    # Interrupt the fixture while it is waiting for this inspection, before docker rm.
+    if [ "$SHIM_INSPECT" = "interrupt" ]; then kill -INT "$PPID"; fi
     for last; do :; done
     case "$SHIM_INSPECT" in
       absent) echo "Error response from daemon: No such object: $last" >&2; exit 1 ;;
@@ -479,6 +481,19 @@ describe('capture provisioning helper', () => {
     repeated.child.kill('SIGTERM')
     await repeated.child.exited
     expect(removals(signalled.log)).toEqual([`rm -f ${repeated.name}`])
+  })
+
+  test('a second signal during inspection cannot interrupt removal or replace the first signal', async () => {
+    const { environment, log } = environmentFor('ok', { SHIM_INSPECT: 'interrupt' })
+    const { child, name } = await startChild('idle', environment)
+    try {
+      child.kill('SIGTERM')
+      await waitForChildExit(child, 5_000)
+      expect(removals(log)).toEqual([`rm -f ${name}`])
+      expect(child.signalCode).toBe('SIGTERM')
+    } finally {
+      await terminateChild(child)
+    }
   })
 
   test('a container Docker reports as absent counts as removed', async () => {

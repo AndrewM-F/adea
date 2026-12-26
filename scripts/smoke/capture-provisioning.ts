@@ -560,12 +560,14 @@ function attachRemoval(
   const signalListeners: [NodeJS.Signals, () => void][] = interruptSignals.map((signal) => [
     signal,
     () => {
-      for (const [other, listener] of signalListeners) process.off(other, listener)
       try {
         handle.stop()
       } catch (error) {
         console.error((error as Error).message)
       }
+      // Keep both signals handled through synchronous inspection and removal. Otherwise a
+      // second signal can terminate the process before Docker receives the removal request.
+      for (const [other, listener] of signalListeners) process.off(other, listener)
       process.kill(process.pid, signal)
     },
   ])
