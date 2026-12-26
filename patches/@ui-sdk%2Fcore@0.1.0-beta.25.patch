@@ -1,0 +1,26 @@
+diff --git a/dist/components/toast/toast-api.js b/dist/components/toast/toast-api.js
+--- a/dist/components/toast/toast-api.js
++++ b/dist/components/toast/toast-api.js
+@@ -221,6 +221,7 @@
+       });
+     }
+     if (!findItem(store.get().items, toastId)) {
++      heights.delete(toastId);
+       dropButtons(toastId);
+     }
+     releasePointer(toastId);
+@@ -253,10 +254,10 @@
+       if (store.get().hovered && pointedToast === toastId) {
+         closingUnderPointer.add(toastId);
+       }
+-      exits.set(
+-        toastId,
+-        animateOut(el, () => finish(toastId))
+-      );
++      // Without motion, animateOut calls finish before returning its cleanup.
++      let cancel;
++      exits.set(toastId, () => cancel?.());
++      cancel = animateOut(el, () => finish(toastId));
+     }
+     layout();
+   }

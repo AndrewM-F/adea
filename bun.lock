@@ -368,6 +368,7 @@
     "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch",
     "@adea-ai/voice@0.8.55": "patches/@adea-ai%2Fvoice@0.8.55.patch",
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
+    "@ui-sdk/core@0.1.0-beta.25": "patches/@ui-sdk%2Fcore@0.1.0-beta.25.patch",
   },
   "overrides": {
     "@capacitor/android": "9.2.0",
