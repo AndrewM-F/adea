@@ -4129,7 +4129,7 @@ type RuntimeUsageObservedPayload = {
 
 ### Conversation checkpoint evidence and restore (#1390)
 
-Conversation checkpoints are distinct from terminal replay checkpoints and Git
+Conversation checkpoints are distinct from Herdr Core scrollback and Git
 file snapshots. Restoring one MUST NOT truncate, rewrite, or delete the
 canonical conversation event log. `packages/types/src/dev-runtime-checkpoints.ts`
 owns their strict versioned DTOs. A `checkpoint.observed` payload with
@@ -7752,11 +7752,13 @@ carrying the worktree root resource, expected file identity, byte range, and
 grant's `maxFrameBytes`; a write whose received bytes fail the declared
 length/digest is discarded and reports `file_changed`.
 
-Save uses content SHA-256 plus stat identity/version compare-and-swap, then an
-owner-only same-directory temporary file, write, fsync file, preserve reviewed
-permissions, atomic rename where supported, and directory fsync. Revalidate
-before replacement. On mismatch return current identity/digest and no write;
-the UI offers Reload or an explicit Overwrite.
+Save compares the expected size and modification time with the current file,
+plus device, inode and birth time when supplied. The stream digest checks the
+incoming bytes. The host writes an owner-only temporary file in the same
+directory, preserves reviewed permissions, fsyncs the file, revalidates the
+target before replacement, renames atomically where supported and fsyncs the
+directory. A mismatch returns `file_changed` without replacing the file.
+The UI offers Reload or an explicit Overwrite.
 
 An editor runs one save of a file at a time, across every pane that shows it. A pane that opens on
 another pane's unsaved edits also takes the identity those edits were made on. Overwrite of a file
@@ -10360,10 +10362,9 @@ listing without a source is truthful-empty rather than fabricated:
   deltas), `rss` the resident set size. Rows `ps` did not report are absent
   from the reply — never numeric zero.
 - The retained-data breakdown is a read-only byte projection over the owning
-  slices' stores — terminal checkpoint segments under the owner-only runtime
-  root (`protected: true`; deletion stays the terminal's own re-proved
-  path), the browser lanes' bounded screenshot retention, and the
-  dependency-template cache's promoted records. Each source is
+  slices' stores. It counts retained browser screenshots and promoted
+  dependency-template records. Herdr Core owns terminal scrollback, so the
+  projection has no Adea terminal checkpoints to count. Each source is
   independently best-effort: an unreadable source contributes nothing
   (absent, never zero) and is never rewritten or moved by the projection.
 - Cleanup-policy evaluation facts come from a read-only adapter over the
