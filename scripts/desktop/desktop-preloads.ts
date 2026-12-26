@@ -5,7 +5,7 @@
 // window otherwise finds once the entry has run.
 //
 // Usage: bun scripts/desktop/desktop-preloads.ts <client directory>
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -62,10 +62,10 @@ export function addDesktopPreloads(html: string, files: readonly string[]): stri
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const client = process.argv[2]
   if (!client) throw new Error('Usage: bun scripts/desktop/desktop-preloads.ts <client directory>')
-  const manifest = JSON.parse(readFileSync(join(client, '.vite/manifest.json'), 'utf8')) as Record<
-    string,
-    ClientManifestEntry
-  >
+  // A standalone Vite build still has its map under the client directory.
+  const viteMap = join(client, '.vite/manifest.json')
+  const map = existsSync(viteMap) ? viteMap : join(client, '../.checks/vite-manifest.json')
+  const manifest = JSON.parse(readFileSync(map, 'utf8')) as Record<string, ClientManifestEntry>
   const document = join(client, 'index.html')
   const files = desktopStartChunks(manifest)
   writeFileSync(document, addDesktopPreloads(readFileSync(document, 'utf8'), files))
