@@ -8,11 +8,15 @@ import {
   previewReleasePolicy,
 } from '../scripts/github-release-config.ts'
 import legacy from '../release-config.json'
+import packages from '../release-policy/package-channels.json'
 
 test('GitHub desktop-v2 plans exactly the native platform cohort and its signed installers', () => {
   const config = githubReleaseConfig(legacy)
   const plan = planDailyReleaseMatrix(config, 'v1.2.3')
   expect(plan.profile).toBe('desktop-v2')
+  expect(
+    packages.downloads.map(({ artifact }) => artifact.replace('{tag}', 'v1.2.3')).toSorted()
+  ).toEqual(plan.assets.filter((name) => /\.(dmg|exe|deb|AppImage)$/.test(name)).toSorted())
   expect(plan.installerSigning).toBe(true)
   expect([...new Set(plan.checks.map((check) => check.platform))]).toEqual([
     ...hostedDesktopPlatforms,

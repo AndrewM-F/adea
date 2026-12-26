@@ -820,6 +820,9 @@ function windowsFeed() {
     'windows-x64-Setup.exe',
     'linux-x64.deb',
     'linux-x64.AppImage',
+    'macos-x64.dmg',
+    'linux-arm64.deb',
+    'linux-arm64.AppImage',
     'windows-x64.tar.zst',
   ].map((suffix) => `Adea-${tag}-${suffix}`)
   const assets = names.map((name) => {
