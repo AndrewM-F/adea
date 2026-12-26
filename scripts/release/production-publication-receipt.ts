@@ -2,6 +2,9 @@
 import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Effect } from 'effect'
+import { HostOperationFailure, hostSync } from '../tooling/host-effect.ts'
+import { scopedHostReader, scopedHostResponse } from '../tooling/host-http.ts'
 import type { PreviewContext, PreviewAsset } from './github-unsigned-preview-publish.ts'
 
 type Json = Record<string, unknown>
@@ -11,6 +14,53 @@ const object = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
+}
+
+const maximumEvidenceBytes = 1_000_000
+
+/** Read bounded evidence and release its response even if the headers or body are refused. */
+export function readPublicationEvidenceEffect(
+  url: string,
+  headers: Record<string, string>,
+  dispatch: (url: string, options: RequestInit) => Promise<Response> = fetch
+) {
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const { response, abort } = yield* scopedHostResponse((signal) =>
+        dispatch(url, {
+          headers,
+          redirect: 'error',
+          cache: 'no-store',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+        })
+      )
+      if (
+        !response.ok ||
+        !response.body ||
+        response.headers.get('x-next-page') ||
+        /rel="next"/i.test(response.headers.get('link') ?? '')
+      ) {
+        return yield* Effect.fail(new Error('Publication evidence request refused'))
+      }
+      const reader = yield* scopedHostReader(response.body, abort)
+      const chunks: Uint8Array[] = []
+      let size = 0
+      for (;;) {
+        const part = yield* Effect.tryPromise({
+          try: () => reader.read(),
+          catch: (error) => new HostOperationFailure(error),
+        })
+        if (part.done) break
+        size += part.value.byteLength
+        if (size > maximumEvidenceBytes)
+          return yield* Effect.fail(new Error('Publication evidence is oversized'))
+        chunks.push(part.value)
+      }
+      return yield* hostSync(
+        () => JSON.parse(new TextDecoder().decode(Buffer.concat(chunks, size))) as unknown
+      )
+    })
+  ).pipe(Effect.mapError(() => new Error('Publication evidence readback failed')))
 }
 
 /** Build the exact cross-project receipt from independently read public evidence. */
