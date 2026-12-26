@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -652,6 +653,8 @@ test.skipIf(!hasPlanner() || !hasTool('gpg') || !hasTool('dpkg-deb'))(
     // A real .deb and a throwaway key; the GnuPG home is short so its agent socket fits.
     const root = join(dir, 'deb')
     mkdirSync(join(root, 'DEBIAN'), { recursive: true })
+    // dpkg-deb requires a traversable control directory even under a private umask.
+    chmodSync(join(root, 'DEBIAN'), 0o755)
     writeFileSync(
       join(root, 'DEBIAN/control'),
       'Package: adea-desktop\nVersion: 1.2.3\nArchitecture: amd64\nMaintainer: Adea <team@adea.dev>\nDescription: fixture\n'
