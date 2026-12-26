@@ -30,36 +30,44 @@ export function wingetCommand(action: 'uninstall' | { manifestDir: string }): st
     : `winget install --manifest ${quote(action.manifestDir)} ${wingetFlags} --accept-package-agreements`
 }
 
-function installedVersion(): string {
-  return ps(
-    `$keys = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
-     Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Adea*' } | Select-Object -First 1 -ExpandProperty DisplayVersion`
-  ).out
+type Run = (script: string) => { ok: boolean; out: string }
+
+// Distinguish an empty registration list from a failed query or a missing DisplayVersion.
+function installedVersion(run: Run): string | undefined {
+  const result = run(
+    `$ErrorActionPreference = 'Stop'
+     $keys = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+     $apps = @(foreach ($key in $keys) {
+       if (Test-Path -LiteralPath $key) {
+         Get-ItemProperty "$key\\*" | Where-Object { $_.DisplayName -like 'Adea*' }
+       }
+     })
+     if ($apps.Count -eq 0) { 'absent' }
+     elseif ($apps.Count -eq 1 -and $apps[0].DisplayVersion -match '^[0-9]+[.][0-9]+[.][0-9]+$') { $apps[0].DisplayVersion }
+     else { exit 1 }`
+  )
+  return result.ok ? result.out : undefined
 }
 
-const ownsUpdates = () =>
-  ps(
-    `if ((Get-Content -Raw "${appRoot}\\app\\.package-manager" -ErrorAction SilentlyContinue).Trim() -eq 'winget') { exit 0 } else { exit 1 }`
+const ownsUpdates = (run: Run) =>
+  run(
+    `$ErrorActionPreference = 'Stop'
+     if ((Get-Content -LiteralPath "${appRoot}\\app\\.package-manager" -Raw).Trim() -eq 'winget') { exit 0 } else { exit 1 }`
   ).ok
 
-function wingetInstall(manifestDir: string): boolean {
-  return ps(wingetCommand({ manifestDir })).ok
+function wingetUninstall(run: Run): boolean {
+  if (!run(wingetCommand('uninstall')).ok || installedVersion(run) !== 'absent') return false
+  const path = run(`Test-Path -LiteralPath "${appRoot}\\app" -ErrorAction Stop`)
+  return path.ok && path.out === 'False'
 }
 
-function wingetUninstall(): boolean {
-  const removed = ps(wingetCommand('uninstall')).ok
-  return (
-    removed && installedVersion() === '' && !ps(`Test-Path "${appRoot}\\app"`).out.includes('True')
-  )
-}
-
-function launch(): boolean {
-  return ps(
+function launch(run: Run): boolean {
+  return run(
     `$exe = Get-ChildItem -Path "${appRoot}\\app" -Recurse -Filter launcher.exe -ErrorAction SilentlyContinue | Select-Object -First 1
      if (-not $exe) { exit 1 }
-     $p = Start-Process -FilePath $exe.FullName -PassThru
+     $p = Start-Process -FilePath $exe.FullName -PassThru -ErrorAction Stop
      Start-Sleep -Seconds 30
-     $alive = -not $p.HasExited
+     $alive = $null -ne $p -and $p.HasExited -eq $false
      Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("${appRoot}") } | Stop-Process -Force -ErrorAction SilentlyContinue
      if ($alive) { exit 0 } else { exit 1 }`
   ).ok
@@ -67,65 +75,80 @@ function launch(): boolean {
 
 /** Windows only: the native Scoop and WinGet runs. */
 export function observe(
-  plan: Plan,
+  plan: Pick<Plan, 'tag' | 'winget'>,
   files: ReturnType<typeof writePlan>,
-  previous?: ReturnType<typeof writePlan> & { tag: string }
+  previous?: ReturnType<typeof writePlan> & { tag: string },
+  run: Run = ps
 ): Observed {
-  const host = ps(
-    `$os = Get-CimInstance Win32_OperatingSystem; "GitHub-hosted windows-2025 runner: $($os.Caption) build $($os.BuildNumber) (Windows Server, the Windows 11 24H2 base)"`
-  ).out
-  const windowsBuild = Number(ps('[Environment]::OSVersion.Version.Build').out) || 0
+  const os = run(
+    `$os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+     [pscustomobject]@{ caption = $os.Caption; productType = [int]$os.ProductType; build = [int]$os.BuildNumber; architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } | ConvertTo-Json -Compress`
+  )
+  if (!os.ok) throw new Error('Cannot determine the Windows host')
+  const windows: Observed['windows'] = JSON.parse(os.out)
+  const host = `${windows.caption} build ${windows.build} (${windows.architecture}, ProductType ${windows.productType})`
 
-  ps(
+  run(
     `if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) { iex "& {$(irm get.scoop.sh)} -RunAsAdmin" }; ${scoopPath} scoop install 7zip zstd`
   )
-  const installed = ps(`${scoopPath} scoop install ${quote(files.scoopManifest)}`).ok
-  const shim = ps(
+  const installed = run(`${scoopPath} scoop install ${quote(files.scoopManifest)}`).ok
+  const shim = run(
     `${scoopPath} if (Get-Command adea -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }`
   ).ok
-  const managerMarker = ps(
+  const managerMarker = run(
     `${scoopPath} $dir = scoop prefix adea; if ((Get-Content -Raw (Join-Path $dir '.package-manager')) -eq 'scoop') { exit 0 } else { exit 1 }`
   ).ok
   const uninstalled =
-    ps(`${scoopPath} scoop uninstall adea`).ok &&
-    !ps(
-      `${scoopPath} if (Test-Path "$env:USERPROFILE\\scoop\\apps\\adea") { 'present' }`
-    ).out.includes('present')
+    run(`${scoopPath} scoop uninstall adea`).ok &&
+    run(
+      `if (Test-Path -LiteralPath "$env:USERPROFILE\\scoop\\apps\\adea" -ErrorAction Stop) { exit 1 } else { exit 0 }`
+    ).ok
 
-  ps(
+  run(
     'winget --version; if ($LASTEXITCODE -ne 0) { Install-PackageProvider NuGet -Force | Out-Null; Install-Module Microsoft.WinGet.Client -Force -Scope AllUsers; Repair-WinGetPackageManager -AllUsers -Latest }'
   )
-  ps('winget settings --enable LocalManifestFiles')
+  run('winget settings --enable LocalManifestFiles')
   const want = plan.tag.slice(1)
-  const fresh = wingetInstall(files.wingetDir)
-  const freshInstall = fresh && installedVersion() === want
-  let managerOwnsUpdates = ownsUpdates()
-  const launched = freshInstall && launch()
-  const uninstall = wingetUninstall()
+  const fresh = run(wingetCommand({ manifestDir: files.wingetDir })).ok
+  const freshInstall = fresh && installedVersion(run) === want
+  let managerOwnsUpdates = freshInstall && ownsUpdates(run)
+  let launched = freshInstall && launch(run)
+  let uninstall = wingetUninstall(run)
   let upgrade: boolean | null = null
   let profileRetained: boolean | null = null
-  let upgradeUnattended = true
-  if (previous) {
-    const before = wingetInstall(previous.wingetDir)
-    const fromExpectedVersion = before && installedVersion() === previous.tag.slice(1)
-    ps(
-      `New-Item -ItemType Directory -Force "${appRoot}" | Out-Null; Set-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Value '${plan.tag}'`
-    )
-    const after = wingetInstall(files.wingetDir)
+  let upgradeUnattended = false
+  if (previous && uninstall) {
+    const before = run(wingetCommand({ manifestDir: previous.wingetDir })).ok
+    const fromExpectedVersion = before && installedVersion(run) === previous.tag.slice(1)
+    const predecessorOwned = fromExpectedVersion && ownsUpdates(run)
+    const seeded =
+      predecessorOwned &&
+      run(
+        `Set-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Value '${plan.tag}' -ErrorAction Stop`
+      ).ok
+    const after = seeded && run(wingetCommand({ manifestDir: files.wingetDir })).ok
     upgradeUnattended = before && after
-    managerOwnsUpdates = managerOwnsUpdates && ownsUpdates()
-    upgrade = fromExpectedVersion && after && installedVersion() === want
-    profileRetained = ps(
-      `if ((Get-Content -Raw "${appRoot}\\qualification-sentinel" -ErrorAction SilentlyContinue).Trim() -eq '${plan.tag}') { exit 0 } else { exit 1 }`
-    ).ok
-    wingetUninstall()
+    upgrade = after && installedVersion(run) === want
+    const targetOwned = upgrade && ownsUpdates(run)
+    managerOwnsUpdates = managerOwnsUpdates && predecessorOwned && targetOwned
+    const relaunched = upgrade && launch(run)
+    launched = launched && relaunched
+    profileRetained =
+      upgrade &&
+      run(
+        `$ErrorActionPreference = 'Stop'
+       if ((Get-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Raw).Trim() -eq '${plan.tag}') { exit 0 } else { exit 1 }`
+      ).ok
+    // Always attempt cleanup, including after a failed launch or profile check.
+    uninstall = wingetUninstall(run)
   }
-  const authenticode = ps(
+  const signature = run(
     `$f = Join-Path $env:TEMP ${quote(plan.winget.name)}; Invoke-WebRequest -UseBasicParsing -Uri ${quote(`https://adea.dev/releases/adea/${plan.tag}/${plan.winget.name}`)} -OutFile $f; (Get-AuthenticodeSignature $f).Status`
-  ).out.endsWith('Valid')
+  )
+  const authenticode = signature.ok && signature.out === 'Valid'
   return {
     host,
-    windowsBuild,
+    windows,
     scoop: { installed, shim, managerMarker, uninstalled },
     winget: {
       freshInstall,

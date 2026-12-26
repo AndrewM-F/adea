@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hasPlanner, stage } from './package-channels.ts'
-import { wingetCommand } from './windows-channel-native.ts'
+import { observe, wingetCommand } from './windows-channel-native.ts'
 import {
   acceptReceipt,
   ARTIFACT_PREFIX,
@@ -17,6 +17,7 @@ import {
   previousTag,
   scoopReceipt,
   version,
+  wingetPassed,
   wingetReceipt,
 } from './windows-channel-qualification.ts'
 
@@ -27,8 +28,13 @@ const exe = { name: `Adea-${tag}-windows-x64-Setup.exe`, size: 10, sha256: 'a'.r
 const zst = { name: `Adea-${tag}-windows-x64.tar.zst`, size: 20, sha256: 'b'.repeat(64) }
 const plan = { tag, sourceSha: 'c'.repeat(40), winget: exe, scoop: zst }
 const allGood: Observed = {
-  host: 'GitHub-hosted windows-2025 runner: Microsoft Windows Server 2025 Datacenter build 26100',
-  windowsBuild: 26100,
+  host: 'Microsoft Windows 11 Pro build 26100',
+  windows: {
+    caption: 'Microsoft Windows 11 Pro',
+    productType: 1,
+    build: 26100,
+    architecture: 'X64',
+  },
   scoop: { installed: true, shim: true, managerMarker: true, uninstalled: true },
   winget: {
     freshInstall: true,
@@ -66,7 +72,7 @@ test('a release asset must be listed exactly once with a size and digest', () =>
   expect(() => assetOf({ tag, assets: [] }, exe.name)).toThrow()
 })
 
-test('an unsigned Windows run on Server 2025 makes passing Scoop and WinGet receipts', () => {
+test('an unsigned Windows 11 workstation run makes passing Scoop and WinGet receipts', () => {
   const scoop = scoopReceipt(plan, allGood)
   expect(scoop).toMatchObject({ tag, passed: true, asset: zst })
   const winget = wingetReceipt(plan, allGood)
@@ -79,9 +85,9 @@ test('an unsigned Windows run on Server 2025 makes passing Scoop and WinGet rece
     windows11: true,
     authenticode: false,
   })
-  // Windows 10 is never claimed, and the host is stated in the receipt.
+  // Windows 10 is not claimed for this host, and the host is stated in the receipt.
   expect('windows10' in winget).toBeFalse()
-  expect(winget.host).toContain('windows-2025')
+  expect(winget.host).toContain('Windows 11')
   // No silent flags: the catalog writes the standalone Setup.exe's package-manager switch itself.
   expect('silent' in winget).toBeFalse()
 })
@@ -95,7 +101,7 @@ test('every failed check is recorded as false, never as passing', () => {
   noUpgrade.winget.profileRetained = null
   expect(wingetReceipt(plan, noUpgrade)).toMatchObject({ upgrade: false, profileRetained: false })
   const old = structuredClone(allGood)
-  old.windowsBuild = 19045
+  old.windows.build = 19045
   expect(wingetReceipt(plan, old).windows11).toBeFalse()
 })
 
@@ -150,6 +156,138 @@ test('only WinGet install accepts package agreements and both commands run unatt
     expect(command).toContain('--accept-source-agreements')
     expect(command).toContain('--disable-interactivity')
   }
+})
+
+// Exercise the actual observer with a stateful PowerShell double. No OS commands run.
+function rehearsal(failure = '', windows = allGood.windows) {
+  const events: string[] = []
+  let phase = 'fresh'
+  let removed = false
+  const seen = observe(
+    plan,
+    { scoopManifest: 'bucket', wingetDir: 'target' },
+    { scoopManifest: 'older', wingetDir: 'previous', tag: 'v0.166.0' },
+    (script) => {
+      function result(check: string, out = '') {
+        const event = phase + ':' + check
+        events.push(event)
+        return { ok: event !== failure, out }
+      }
+      if (script.includes('Win32_OperatingSystem')) {
+        expect(script).toContain('$os.ProductType')
+        return result('host', JSON.stringify(windows))
+      }
+      if (script.startsWith('winget install ')) {
+        if (script.includes("'previous'")) phase = 'previous'
+        else if (phase === 'previous') phase = 'upgraded'
+        removed = false
+        return result('install')
+      }
+      if (script.startsWith('winget uninstall ')) {
+        removed = true
+        return result('uninstall')
+      }
+      if (script.includes('DisplayVersion')) {
+        if (removed)
+          return result(
+            'registration',
+            failure === 'leftover entry' && phase === 'upgraded' ? '0.167.0' : 'absent'
+          )
+        return result('version', phase === 'previous' ? '0.166.0' : '0.167.0')
+      }
+      if (script.startsWith('Test-Path -LiteralPath'))
+        return result(
+          'path',
+          failure === 'leftover files' && phase === 'upgraded' ? 'True' : 'False'
+        )
+      if (script.includes('Start-Process')) {
+        expect(script).toContain('-PassThru -ErrorAction Stop')
+        return result('launch')
+      }
+      if (script.includes('qualification-sentinel'))
+        return result(script.includes('Set-Content') ? 'seed' : 'profile')
+      if (script.includes('.package-manager') && !script.includes('scoop')) return result('owner')
+      if (script.includes('Get-AuthenticodeSignature')) return result('signature', 'NotSigned')
+      if (script.includes('scoop') || script.startsWith('winget ')) return { ok: true, out: '' }
+      throw new Error('Unexpected observer command: ' + script)
+    }
+  )
+  return { seen, events, receipt: wingetReceipt(plan, seen) }
+}
+
+test('the native observer checks ownership and launch at the correct install phases', () => {
+  const { events, receipt } = rehearsal()
+  expect(wingetPassed(receipt)).toBeTrue()
+  expect(events).toEqual([
+    'fresh:host',
+    'fresh:install',
+    'fresh:version',
+    'fresh:owner',
+    'fresh:launch',
+    'fresh:uninstall',
+    'fresh:registration',
+    'fresh:path',
+    'previous:install',
+    'previous:version',
+    'previous:owner',
+    'previous:seed',
+    'upgraded:install',
+    'upgraded:version',
+    'upgraded:owner',
+    'upgraded:launch',
+    'upgraded:profile',
+    'upgraded:uninstall',
+    'upgraded:registration',
+    'upgraded:path',
+    'upgraded:signature',
+  ])
+})
+
+test('no WinGet failure can be hidden by a successful fresh install or later cleanup', () => {
+  for (const [failure, field] of [
+    ['fresh:launch', 'launch'],
+    ['fresh:uninstall', 'uninstall'],
+    ['fresh:owner', 'managerOwnsUpdates'],
+    ['previous:owner', 'managerOwnsUpdates'],
+    ['previous:version', 'upgrade'],
+    ['previous:seed', 'profileRetained'],
+    ['upgraded:owner', 'managerOwnsUpdates'],
+    ['upgraded:launch', 'launch'],
+    ['upgraded:profile', 'profileRetained'],
+    ['upgraded:uninstall', 'uninstall'],
+    ['upgraded:registration', 'uninstall'],
+    ['upgraded:path', 'uninstall'],
+    ['leftover entry', 'uninstall'],
+    ['leftover files', 'uninstall'],
+  ] as const) {
+    const { events, receipt } = rehearsal(failure)
+    expect(receipt[field], failure).toBeFalse()
+    expect(wingetPassed(receipt), failure).toBeFalse()
+    if (failure === 'upgraded:launch') expect(events).toContain('upgraded:uninstall')
+    if (failure === 'previous:owner') expect(events).toContain('previous:uninstall')
+  }
+})
+
+test('Server, domain controllers and unknown hosts cannot supply client evidence', () => {
+  for (const productType of [3, 2, 0]) {
+    const { seen, receipt } = rehearsal('', {
+      ...allGood.windows,
+      productType,
+      caption: 'Microsoft Windows Server 2025',
+    })
+    expect(receipt.host).toContain('Server 2025 build 26100')
+    expect(receipt.windows11).toBeFalse()
+    expect(receipt.windows10).not.toBeTrue()
+    expect(wingetPassed(receipt)).toBeFalse()
+    expect(scoopReceipt(plan, seen).passed).toBeFalse()
+    expect(acceptReceipt('winget.json', { ...receipt, windows11: true }, tag)).toBeFalse()
+  }
+  const legacy = { ...wingetReceipt(plan, allGood), windows: undefined, host: 'Server 2025' }
+  expect(acceptReceipt('winget.json', legacy, tag)).toBeFalse()
+  const ten = rehearsal('', { ...allGood.windows, build: 19045, caption: 'Microsoft Windows 10' })
+  expect(ten.receipt).toMatchObject({ windows10: true, windows11: false })
+  expect(wingetPassed(ten.receipt)).toBeFalse()
+  expect(rehearsal('', { ...allGood.windows, architecture: 'Arm64' }).receipt.windows11).toBeFalse()
 })
 
 test('the qualification workflow runs on the free hosted Windows runner and needs no signing input', () => {
@@ -240,6 +378,24 @@ test.skipIf(!hasPlanner())(
     expect(installer).toContain('InstallerType: exe')
     expect(installer).toContain('Silent: "--package-manager=winget"')
     expect(installer).toContain(`InstallerSha256: ${run.winget.sha256.toUpperCase()}`)
+
+    for (const [name, seen] of [
+      [
+        'server',
+        rehearsal('', { ...allGood.windows, productType: 3, caption: 'Windows Server 2025' }).seen,
+      ],
+      ['missing-owner', rehearsal('previous:owner').seen],
+      ['failed-relaunch', rehearsal('upgraded:launch').seen],
+      ['failed-removal', rehearsal('upgraded:uninstall').seen],
+    ] as const) {
+      writeFileSync(join(receipts, 'winget.json'), JSON.stringify(wingetReceipt(run, seen)))
+      const rejected = await stage(
+        { tag: stableTag, out: join(dir, name), phase: 'published-stable', feed, receipts },
+        {},
+        async () => Response.json({ name: stableTag, protected: true, commit: { id: sourceSha } })
+      )
+      expect(rejected.channels.find((r) => r.id === 'winget')?.status, name).toBe('failed')
+    }
   }
 )
 
