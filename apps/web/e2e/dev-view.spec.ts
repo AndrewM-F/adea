@@ -1043,11 +1043,15 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
     })
     .toBeLessThanOrEqual(2)
 
+  // A change waits under a longer key (`…:pending-patch…`) until it is in the layout itself.
   await expect
     .poll(() =>
-      page.evaluate(() =>
-        Object.keys(localStorage).some((item) => item.startsWith('adea.dev-layout.v2:'))
-      )
+      page.evaluate(() => {
+        const keys = Object.keys(localStorage).filter((item) =>
+          item.startsWith('adea.dev-layout.v2:')
+        )
+        return keys.length > 0 && !keys.some((item) => item.includes(':pending-patch.'))
+      })
     )
     .toBe(true)
   const savedLayout = await page.evaluate(() => {
