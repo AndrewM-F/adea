@@ -309,7 +309,7 @@ import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
 import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
 import { createRoamChats } from '../pi-device/roam-chats'
 import { createRoamMemory } from '../pi-device/roam-memory'
-import { createRoamOwner, roamRight } from '../pi-device/roam-owner'
+import { createRoamOwner, roamBegun, roamRight } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
 import { createRoamWorkspaceLaunch } from '../pi-device/roam-workspace-launch'
 import { createRoamShellLifecycle } from '../pi-device/roam-shell-lifecycle'
@@ -1478,15 +1478,16 @@ const piHostControl = {
     return piDevice.reconcile()
   },
 }
-/** The person's own saved choice, never a default. */
-function roamTurnedOn(): boolean {
+/** The person's own saved choice; undefined when there is none. */
+function roamChoice(): boolean | undefined {
   const saved = savedDesktopPreferences.load() as { roamRuntime?: unknown } | null
-  return saved?.roamRuntime === true
+  return typeof saved?.roamRuntime === 'boolean' ? saved.roamRuntime : undefined
 }
-/** New conversations with ADEA's agents run in Roam too. It needs Roam itself to be on. */
+/** New conversations with ADEA's agents run in Roam too. It needs the person to have turned Roam on
+ * themselves: what is on by default runs no agent turns. */
 function roamTurnsOn(): boolean {
   const saved = savedDesktopPreferences.load() as { roamTurns?: unknown } | null
-  return saved?.roamTurns === true && roamTurnedOn()
+  return saved?.roamTurns === true && roamChoice() === true
 }
 /** Settings › Machines › Pi Roam: the workspace's own chats run in this computer's Roam. The Pi
  * host above goes on with what Roam does not do: automations, standing rules, phones, messaging. */
@@ -1500,7 +1501,7 @@ function createDesktopRoamOwner() {
     bridge: (release) =>
       placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
-    ...roamRight(identity, roamTurnedOn),
+    ...roamRight(identity, roamChoice, roamBegun(dataDir, shellLog)),
     // Groups of a workspace shared with others, by agents that only answer (roam-relay.ts).
     closed: () => {
       const home =

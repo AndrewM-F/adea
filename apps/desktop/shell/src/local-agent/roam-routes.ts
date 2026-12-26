@@ -54,6 +54,7 @@ const HOST_ACTIONS: ReadonlySet<unknown> = new Set<RoamHostAction>([
   'apply',
   'retry',
   'reinstall',
+  'begin',
 ])
 /** Provider keys on this computer. Only its own window gets them, never another device. */
 export type RoamKeys = Readonly<{

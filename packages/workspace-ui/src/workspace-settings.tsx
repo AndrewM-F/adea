@@ -785,7 +785,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           {(host) => (
             <Loading fallback={<LoadingBar label="Loading Pi Roam" />}>
               <RoamHostSection
-                enabled={preferences().roamRuntime === true}
+                enabled={preferences().roamRuntime}
                 onEnabledChange={(roamRuntime) =>
                   preferenceSaver.saveOrRevert((current) => ({ ...current, roamRuntime }))
                 }
