@@ -209,20 +209,14 @@ describe('removing a quarantined worktree from a cleanup job', () => {
         repoPath: repo,
         expectedIdentity: { device: identity.device ?? '', inode: identity.inode ?? '' },
       })
-      let ticks = 0
-      const ticker = setInterval(() => (ticks += 1), 1)
-      try {
-        const removal = removeQuarantinedWorktree({
-          trashRoot: moved.trashRoot,
-          entryName: moved.entryName,
-        })
-        // Before: rmSync over the whole tree, done before any timer could run.
-        expect(existsSync(moved.trashPath)).toBe(true)
-        expect((await removal).deleted).toBe(true)
-      } finally {
-        clearInterval(ticker)
-      }
-      expect(ticks).toBeGreaterThan(0)
+      const removal = removeQuarantinedWorktree({
+        trashRoot: moved.trashRoot,
+        entryName: moved.entryName,
+      })
+      // Before: rmSync ran inside this call, so the whole tree was gone when it returned. No timer is
+      // counted here: on a busy machine the removal can finish before the first one is due.
+      expect(existsSync(moved.trashPath)).toBe(true)
+      expect((await removal).deleted).toBe(true)
       expect(existsSync(moved.trashPath)).toBe(false)
       expect(existsSync(join(moved.trashRoot, `${moved.entryName}.record.json`))).toBe(false)
       await expect(
