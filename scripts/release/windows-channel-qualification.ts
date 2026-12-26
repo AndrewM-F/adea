@@ -1,10 +1,7 @@
 #!/usr/bin/env bun
-// Windows package-channel qualification (adea#291). Windows ships unsigned for good (Andrew,
-// 2026-12-19), so the only proof Scoop and WinGet need is a native install run of the exact
-// published bytes. It runs on the free GitHub-hosted windows-2025 runner
-// (.github/workflows/windows-channel-qualification.yml), which is Windows Server 2025: the same
-// 24H2 base as Windows 11. Its receipts say so plainly (`host`), and Windows 10, out of support
-// since 2025-10-14, is not claimed.
+// Windows package-channel qualification (adea#291). The hosted windows-2025 runner
+// exercises Server smoke checks. Only a Windows workstation can establish client coverage.
+// WinGet still requires Windows 11, independently of the unsigned installer policy.
 //
 //   bun scripts/release/windows-channel-qualification.ts plan <tag|daily> <out> [--previous <tag>]
 //       Any OS. Writes the Scoop manifest and the WinGet manifests the channel planner makes for
@@ -83,7 +80,7 @@ export function assetOf(release: Release, name: string): Asset {
 /** What one native run observed; every field is what the check saw, not what was hoped for. */
 export type Observed = {
   host: string
-  windowsBuild: number
+  windows: { caption: string; productType: number; build: number; architecture: string }
   scoop: { installed: boolean; shim: boolean; managerMarker: boolean; uninstalled: boolean }
   winget: {
     freshInstall: boolean
@@ -97,24 +94,39 @@ export type Observed = {
   }
 }
 
+// Win32_OperatingSystem.ProductType is 1 for workstations. Server 2025 and
+// Windows 11 share build 26100, so the build alone cannot identify a client.
+function clientVersion(os: Observed['windows'] | undefined): 10 | 11 | undefined {
+  if (
+    os?.productType !== 1 ||
+    os.architecture !== 'X64' ||
+    !Number.isSafeInteger(os.build) ||
+    os.build < 10240
+  )
+    return undefined
+  return os.build >= 22000 ? 11 : 10
+}
+
 /** The Scoop receipt `stage --receipts` reads: passing only when every Scoop check held. */
 export function scoopReceipt(plan: Pick<Plan, 'tag' | 'scoop'>, seen: Observed) {
   const { installed, shim, managerMarker, uninstalled } = seen.scoop
   return {
     schema: 'adea/scoop-qualification/v1',
     tag: plan.tag,
-    passed: installed && shim && managerMarker && uninstalled,
+    passed:
+      clientVersion(seen.windows) !== undefined &&
+      installed &&
+      shim &&
+      managerMarker &&
+      uninstalled,
     asset: plan.scoop,
     host: seen.host,
+    windows: seen.windows,
     checks: seen.scoop,
   }
 }
 
-/**
- * The stable-catalog.v1 receipt for the standalone Setup.exe. Windows 11 is claimed from the
- * hosted Server 2025 run (build 22000 or later), stated in `host`; Windows 10 is not claimed.
- * Without a previous release there is no upgrade run, so upgrade and profileRetained are false.
- */
+/** Record the observed client only. Without a predecessor no upgrade is proven. */
 export function wingetReceipt(plan: Pick<Plan, 'tag' | 'sourceSha' | 'winget'>, seen: Observed) {
   const w = seen.winget
   return {
@@ -125,16 +137,31 @@ export function wingetReceipt(plan: Pick<Plan, 'tag' | 'sourceSha' | 'winget'>, 
     sourceSha: plan.sourceSha,
     asset: plan.winget,
     host: seen.host,
+    windows: seen.windows,
     freshInstall: w.freshInstall,
     launch: w.launch,
     upgrade: w.upgrade === true,
     profileRetained: w.profileRetained === true,
     managerOwnsUpdates: w.managerOwnsUpdates,
-    windows11: seen.windowsBuild >= 22000,
+    windows11: clientVersion(seen.windows) === 11,
+    ...(clientVersion(seen.windows) === 10 ? { windows10: true } : {}),
     unattended: w.unattended,
     uninstall: w.uninstall,
     authenticode: w.authenticode,
   }
+}
+
+export function wingetPassed(receipt: ReturnType<typeof wingetReceipt>): boolean {
+  return (
+    receipt.windows11 &&
+    receipt.freshInstall &&
+    receipt.launch &&
+    receipt.upgrade &&
+    receipt.profileRetained &&
+    receipt.managerOwnsUpdates &&
+    receipt.unattended &&
+    receipt.uninstall
+  )
 }
 
 /**
@@ -178,10 +205,23 @@ export function pickArtifact(
 
 /** A downloaded receipt is kept only if it is the right kind for exactly this tag. */
 export function acceptReceipt(name: string, value: unknown, tag: string): boolean {
-  const doc = value as { tag?: unknown; schema?: unknown; channel?: unknown } | null
-  if (!doc || doc.tag !== tag) return false
+  const doc = value as {
+    tag?: unknown
+    schema?: unknown
+    channel?: unknown
+    windows?: Observed['windows']
+    windows11?: unknown
+  } | null
+  // Legacy receipts inferred client coverage from Server build numbers.
+  if (!doc || doc.tag !== tag || !clientVersion(doc.windows)) return false
   if (name === 'scoop.json') return doc.schema === 'adea/scoop-qualification/v1'
-  if (name === 'winget.json') return doc.schema === 'stable-catalog.v1' && doc.channel === 'winget'
+  if (name === 'winget.json')
+    return (
+      doc.schema === 'stable-catalog.v1' &&
+      doc.channel === 'winget' &&
+      doc.windows11 === true &&
+      clientVersion(doc.windows) === 11
+    )
   return false
 }
 
@@ -350,10 +390,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     writeFileSync(join(receipts, 'scoop.json'), JSON.stringify(scoop, null, 2) + '\n')
     writeFileSync(join(receipts, 'winget.json'), JSON.stringify(winget, null, 2) + '\n')
     console.log(JSON.stringify({ scoop, winget }, null, 2))
-    const wingetPassed = Object.entries(winget).every(
-      ([key, value]) => typeof value !== 'boolean' || key === 'authenticode' || value
-    )
-    return scoop.passed && wingetPassed ? 0 : 1
+    return scoop.passed && wingetPassed(winget) ? 0 : 1
   }
   console.error(
     'Usage: windows-channel-qualification.ts plan|run <tag|daily> <out> [--previous <tag>] | fetch-receipts <tag> <dir>'
