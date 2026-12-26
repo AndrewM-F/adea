@@ -56,3 +56,25 @@ test('every plugin logo retains the pack SVG in both appearances', async () => {
   }
   expect(pluginColorIcon('missing-fixture', 'light')).toBeUndefined()
 })
+
+test('shared logo drawings ship once across the two lazy catalogs', async () => {
+  const plugins = (await import('../src/app-icons/plugin-icons-subset.json')).default
+  const shared = (await import('../src/app-icons/shared-icons.json')).default
+  const names = [generated.icons, plugins.icons, shared].flatMap((icons) => Object.keys(icons))
+  expect(new Set(names).size).toBe(names.length)
+  expect(JSON.stringify(shared).length).toBeGreaterThan(30_000)
+})
+
+test('the compact file catalog preserves every SVG and alias', async () => {
+  const original = (await import('@iconify-json/catppuccin/icons.json')).default
+  const packed = (await import('../src/app-icons/file-icons.json')).default
+  const { iconEngine } = await import('../src/file-icons/engine')
+  expect(packed.aliases).toEqual(original.aliases)
+  expect(Object.keys(packed.icons)).toEqual(Object.keys(original.icons))
+  for (const [name, { body }] of Object.entries(original.icons)) {
+    expect(decodeURIComponent(iconEngine.iconUrl(name))).toContain(
+      'viewBox="0 0 16 16">' + body + '</svg>'
+    )
+  }
+  expect(JSON.stringify(packed).length).toBeLessThan(JSON.stringify(original).length - 20000)
+})

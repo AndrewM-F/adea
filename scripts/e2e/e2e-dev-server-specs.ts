@@ -31,6 +31,7 @@ export const E2E_DEV_SERVER_SPECS: readonly string[] = [
   'apps/web/e2e/desktop-signed-in-start.spec.ts',
   'apps/web/e2e/desktop-sign-in-handoff.spec.ts',
   'apps/web/e2e/workspace-persistence-multitab.spec.ts',
+  'apps/web/e2e/toast-retention.spec.ts',
   // Imports the router module the dev server loaded, by its dev-server URL, to replay the race.
   'apps/web/e2e/workspace-navigation-race.spec.ts',
   // Swaps workspace-ui's machine-relay module for a simulated machine by its dev-server URL.

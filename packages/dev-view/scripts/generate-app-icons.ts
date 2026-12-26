@@ -10,6 +10,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
+import catppuccin from '@iconify-json/catppuccin/icons.json'
 import thesvg from '@iconify-json/thesvg-color/icons.json'
 import pluginIconCatalog from '../src/app-icons/plugin-icons.json'
 import { encodeSvgBody } from '../src/app-icons/svg-body-codec'
@@ -514,12 +515,6 @@ const orderedIcons = Object.fromEntries(
     .toSorted((a, b) => a.precision - b.precision)
     .map(({ slug, icon }) => [slug, icon])
 )
-const payload = { catalog: THESVG_CATALOG, icons: orderedIcons }
-writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`)
-console.log(
-  `Wrote ${Object.keys(THESVG_CATALOG).length} apps (${Object.keys(icons).length} slugs) to ${outPath}`
-)
-
 // Plugin marketplace products whose brand is in the pack (`src/app-icons/plugin-icons.json`, keyed
 // by the catalog's productGroupingKey). Their logos go to a subset of their own, loaded only by the
 // Plugins dialog, so the Dev view's icon chunk does not grow with the marketplace.
@@ -540,11 +535,26 @@ for (const [productKey, spec] of Object.entries(
     }
   }
 }
-const pluginOutPath = resolve(import.meta.dir, '../src/app-icons/plugin-icons-subset.json')
-writeFileSync(
-  pluginOutPath,
-  `${JSON.stringify({ catalog: pluginIconCatalog, icons: pluginIcons }, null, 2)}\n`
-)
-console.log(
-  `Wrote ${Object.keys(pluginIconCatalog).length} plugins (${Object.keys(pluginIcons).length} slugs) to ${pluginOutPath}`
-)
+// Keep each catalog lazy without shipping the common drawings twice.
+const shared: typeof pluginIcons = {}
+for (const slug of Object.keys(pluginIcons)) {
+  if (!Object.hasOwn(orderedIcons, slug)) continue
+  shared[slug] = pluginIcons[slug]!
+  delete orderedIcons[slug]
+  delete pluginIcons[slug]
+}
+
+function writeCatalog(name: string, data: unknown): void {
+  const path = resolve(dirname(outPath), name)
+  writeFileSync(path, JSON.stringify(data, null, 2) + '\n')
+  console.log('Wrote', path)
+}
+writeCatalog('thesvg-subset.json', { catalog: THESVG_CATALOG, icons: orderedIcons })
+writeCatalog('plugin-icons-subset.json', { catalog: pluginIconCatalog, icons: pluginIcons })
+writeCatalog('shared-icons.json', shared)
+writeCatalog('file-icons.json', {
+  icons: Object.fromEntries(
+    Object.entries(catppuccin.icons).map(([name, icon]) => [name, encodeSvgBody(icon.body)])
+  ),
+  aliases: catppuccin.aliases,
+})

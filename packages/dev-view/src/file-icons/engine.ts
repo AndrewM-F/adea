@@ -4,12 +4,13 @@
 //
 // Adapted from Terax's explorer icon engine (Apache-2.0); icons from the
 // Catppuccin VS Code icon theme via @iconify-json/catppuccin (MIT). See NOTICE.
-import catppuccin from '@iconify-json/catppuccin/icons.json'
+import catppuccin from '../app-icons/file-icons.json'
+import { decodeSvgBody } from '../app-icons/svg-body-codec'
 
 import { fileExtensions, fileNames, folderNames } from './maps'
 
 export type IconifySet = Readonly<{
-  icons: Readonly<Record<string, { body: string }>>
+  icons: Readonly<Record<string, { body: string } | string>>
   aliases?: Readonly<Record<string, { parent: string }>>
   width?: number
   height?: number
@@ -107,7 +108,8 @@ export function createIconEngine(set: IconifySet, maps: IconMaps): IconEngine {
     const cacheKey = palette ? `${palette.key}\0${icon}` : icon
     const cached = urls.get(cacheKey)
     if (cached !== undefined) return cached
-    const rawBody = set.icons[icon]?.body ?? set.icons[set.aliases?.[icon]?.parent ?? '']?.body
+    const entry = set.icons[icon] ?? set.icons[set.aliases?.[icon]?.parent ?? '']
+    const rawBody = typeof entry === 'string' ? decodeSvgBody(entry) : entry?.body
     const body = rawBody && palette ? recolorBody(rawBody, palette) : rawBody
     const made = body
       ? `data:image/svg+xml;utf8,${encodeURIComponent(
@@ -151,7 +153,7 @@ export function createIconEngine(set: IconifySet, maps: IconMaps): IconEngine {
   }
 }
 
-export const iconEngine: IconEngine = createIconEngine(catppuccin as IconifySet, {
+export const iconEngine: IconEngine = createIconEngine(catppuccin, {
   fileNames,
   fileExtensions,
   folderNames,

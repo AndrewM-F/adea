@@ -5,12 +5,14 @@
 import appGlyphs from './app-icons/app-glyphs.json'
 import glyphPaths from './app-icons/glyph-paths.json'
 import { decodeSvgBody } from './app-icons/svg-body-codec'
+import shared from './app-icons/shared-icons.json'
 import subset from './app-icons/thesvg-subset.json'
 import type { ColorSvgIcon, GlyphNode, GlyphTile, TileAppearance } from './harness-tile'
 
 type Spec = string | Readonly<{ light: string; dark: string }>
 type RawEntry = Readonly<{ b: string; w?: number; h?: number; l?: number; t?: number }>
 
+const common: Readonly<Record<string, RawEntry>> = shared
 const data = subset as Readonly<{
   catalog: Readonly<Record<string, Spec>>
   icons: Readonly<Record<string, RawEntry>>
@@ -24,7 +26,7 @@ export function thesvgColorIcon(
   const spec = Object.hasOwn(data.catalog, appId) ? data.catalog[appId] : undefined
   if (!spec) return undefined
   const slug = typeof spec === 'string' ? spec : spec[appearance]
-  const entry = data.icons[slug]
+  const entry = data.icons[slug] ?? common[slug]
   if (!entry) return undefined
   const left = entry.l ?? 0
   const top = entry.t ?? 0
