@@ -194,7 +194,15 @@ live('a Pi store crosses the Pi runtime upgrade on the real hosts', () => {
         "can't open your agent data"
       )
       const recovered = run(newShell, NEW!, 'profile', upgraded, ['verify', 'answer', 'verify'])
-      // The older app recorded the turn it cannot serve as failed, so its question closed with it.
+      // Host 10.23 records the turn it cannot serve as failed, so its question closed with
+      // it. An earlier host only refuses, and leaves the question for the newer app to answer.
+      const answered = recovered.outcomes.find((outcome) => outcome.action === 'answer')
+      if (answered?.ok) {
+        passed(recovered)
+        expect(recovered.state.turns).toHaveLength(upgraded.turns.length + 1)
+        expect(recovered.state.waiting).toBeUndefined()
+        return
+      }
       const closed = 'PI_QUESTION_NOT_PENDING: PI_QUESTION_NOT_PENDING'
       expect(recovered.outcomes).toEqual([
         { action: 'verify', ok: true },

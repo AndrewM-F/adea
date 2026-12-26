@@ -67,6 +67,11 @@ async function settle() {
   flush()
 }
 
+/** Waits for `done`, for as long as a busy machine needs to write the change down. */
+async function until(done: () => boolean) {
+  for (const end = Date.now() + 3000; !done() && Date.now() < end;) await settle()
+}
+
 /** Writes `ids` without a network in `page`, which is back online after. */
 async function writeOffline(page: ReturnType<typeof tab>, ...messages: ReturnType<typeof typed>[]) {
   reportOffline()
@@ -151,7 +156,7 @@ test('a message given back keeps its attachments', async () => {
   await writeOffline(page, typed('a', ['artifact-1']))
   workspaceStore.getState().changeDraftAttachments('ch-1', () => ['artifact-2'])
   page.unsent.backToDraft(page.unsent.waiting()[0]!)
-  await settle()
+  await until(() => draft() !== '')
   expect(draft()).toBe('Message a')
   expect(workspaceStore.getState().draftAttachments['ch-1']).toEqual(['artifact-1', 'artifact-2'])
 })
