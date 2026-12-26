@@ -3,6 +3,9 @@
 //
 // A signed-in workspace pays only while Adea's server gives this person a ticket for it. Any other
 // answer leaves its chats on the Pi host. The limit itself is kept by the server, for each request.
+//
+// Where a workspace does not pay, its groups may run on the account of this computer's owner. So
+// `pays` tells a workspace that does not from one that does and can't right now.
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -42,6 +45,8 @@ type Open = {
 export type RoamPaidChat = Readonly<{ session: string; conversation: string }>
 
 const RETRY_MS = 60_000
+/** Adea's server: the workspace pays for its chats, but has nothing left for this person now. */
+const NOTHING_LEFT = 'workspace_spending_not_approved'
 const END_MS = 5_000
 const RECEIPT_MS = 15_000
 
@@ -69,12 +74,17 @@ export function createRoamWorkspaceLaunch(
   let open: Open | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let ending: Promise<unknown> = Promise.resolve()
+  /** The workspace that is asked about again soon, and whether it is known to pay. */
+  let waiting: Readonly<{ key: string; pays: 'unknown' | 'not_now' }> | undefined
+  /** The last refusal was `NOTHING_LEFT`. */
+  let empty = false
 
   async function ask(scope: Scope): Promise<Grant> {
     const cloud = options.cloud()
     if (!cloud) throw new RoamWorkspaceRefused()
     const path = `/api/v1/workspaces/${encodeURIComponent(scope.workspaceId)}/roam-spending/ticket`
     const { status, body } = await cloud('POST', path)
+    empty = status === 403 && (body as { error?: unknown } | null)?.error === NOTHING_LEFT
     // 503 is the one answer that says to ask again. 404 is a server that offers no such thing.
     if (status >= 400 && status < 500 && status !== 429) throw new RoamWorkspaceRefused()
     if (status !== 200) throw new Error('ROAM_WORKSPACE_TICKET_UNAVAILABLE')
@@ -93,9 +103,16 @@ export function createRoamWorkspaceLaunch(
 
   function close(): void {
     clearTimeout(retry)
+    waiting = undefined
     const closing = open
     open = undefined
     if (closing) ending = Promise.all([ending, closing.ticket.stop()])
+  }
+
+  function askLater(scope: Scope, pays: 'unknown' | 'not_now'): void {
+    waiting = { key: keyOf(scope), pays }
+    retry = setTimeout(options.changed, options.retryMs ?? RETRY_MS)
+    retry.unref?.()
   }
 
   function begin(scope: Scope): Open {
@@ -123,6 +140,7 @@ export function createRoamWorkspaceLaunch(
           if (open !== next) return
           const started = next.provider !== undefined
           close()
+          if (empty) askLater(next.scope, 'not_now')
           if (started) options.changed()
         },
       }),
@@ -164,22 +182,32 @@ export function createRoamWorkspaceLaunch(
      */
     async sync(active: boolean): Promise<void> {
       const scope = active ? options.scope() : undefined
-      if (open && (!scope || open.key !== keyOf(scope))) close()
+      if (open ? !scope || open.key !== keyOf(scope) : waiting && !scope) close()
       const ended = ending
       if (scope && !open) {
+        // Until there is an answer, what was known of this workspace stays.
+        clearTimeout(retry)
+        if (waiting?.key !== keyOf(scope)) waiting = undefined
         const next = (open = begin(scope))
         const ready = await next.ticket.refresh()
-        if (open === next && ready) next.provider = next.offered
-        else if (open === next) {
+        if (open === next && ready) {
+          next.provider = next.offered
+          waiting = undefined
+        } else if (open === next) {
           close()
-          retry = setTimeout(options.changed, options.retryMs ?? RETRY_MS)
-          retry.unref?.()
+          askLater(scope, 'unknown')
         }
       }
       await ended
     },
     /** The workspace that pays now, or undefined. */
     scope: (): Scope | undefined => (open?.provider ? open.scope : undefined),
+    /** Why the open workspace has no `scope` though it may pay: its server gave no answer, or it has
+     * nothing left now. Undefined when it does not pay. */
+    pays(): 'unknown' | 'not_now' | undefined {
+      const scope = options.scope()
+      return scope && waiting?.key === keyOf(scope) ? waiting.pays : undefined
+    },
     /** Before Roam starts, and after it stopped: its file names the workspace only while it pays. */
     provide(instance: string, scope: Scope | undefined): void {
       const path = join(instance, 'models.json')

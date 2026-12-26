@@ -51,6 +51,8 @@ function setup() {
     lifetimeMs: 300_000,
     alias: 'standard',
     endpoint: `http://127.0.0.1:${endpoint.port}/v1/model-endpoint`,
+    /** Why the server refused, when it says so. */
+    error: undefined as string | undefined,
     before: async () => {},
   }
   const asked: string[] = []
@@ -69,6 +71,7 @@ function setup() {
               return {
                 status: world.status,
                 body: {
+                  ...(world.error ? { error: world.error } : {}),
                   ticket,
                   expiresAt: new Date(Date.now() + world.lifetimeMs).toISOString(),
                   alias: world.alias,
@@ -233,6 +236,45 @@ test('a refusal or another model while Roam runs ends what was paid', async () =
   }
 })
 
+test('a workspace that pays but has nothing left is told from one that does not pay', async () => {
+  const f = setup()
+  const answers = async (status: number, error?: string) => {
+    Object.assign(f.world, { status, error })
+    await f.launch.sync(true)
+    return f.launch.pays()
+  }
+  expect(await answers(404)).toBeUndefined()
+  expect(await answers(403)).toBeUndefined()
+  const left = f.changes()
+  expect(await answers(403, 'workspace_spending_not_approved')).toBe('not_now')
+  expect(f.launch.scope()).toBeUndefined()
+  // It is asked again, and is known to pay until the server says otherwise.
+  await f.until(() => f.changes() === left + 1)
+  expect(f.launch.pays()).toBe('not_now')
+  const answer = Promise.withResolvers<void>()
+  f.world.before = () => answer.promise
+  const next = answers(503)
+  expect(f.launch.pays()).toBe('not_now')
+  answer.resolve()
+  expect(await next).toBe('unknown')
+  f.world.workspace = 'v'
+  expect(f.launch.pays()).toBeUndefined()
+  f.world.workspace = 'w'
+  expect(await answers(200)).toBeUndefined()
+  expect(f.launch.scope()).toEqual(at('w'))
+  await f.launch.sync(false)
+
+  // Also when it runs out while Roam runs.
+  const g = setup()
+  g.world.lifetimeMs = 2_200
+  await g.launch.sync(true)
+  Object.assign(g.world, { status: 403, error: 'workspace_spending_not_approved' })
+  await g.until(() => g.changes() >= 1)
+  expect([g.launch.scope(), g.launch.pays()]).toEqual([undefined, 'not_now'])
+  await g.launch.sync(false)
+  expect(g.launch.pays()).toBeUndefined()
+})
+
 test('a start after a crash removes the ticket that was left behind', async () => {
   const f = setup()
   await f.launch.sync(true)
@@ -257,14 +299,26 @@ test('a new chat is on record before and after Roam makes it, and is made only o
   let made = 0
   let lost = false
   const asked: unknown[] = []
+  /** What Roam itself made for each request of an ADEA conversation. */
+  const turns = new Map<string, string>()
+  const gone = new Set<string>()
   let providers = [
     { id: 'p1', name: 'mine', models: [{ id: 'other' }] },
     { id: 'p2', name: 'adea-workspace', paidBy: 'workspace', models: [{ id: 'standard' }] },
   ]
   const call = createPaidChat(f.launch, async (op, input) => {
     if (op === 'sessions.models') return { ok: { complete: true, providers } }
-    if (op === 'turns.create') asked.push((input as { model?: unknown }).model)
-    if (op !== 'turns.create') return { ok: op }
+    const { model, requestId } = input as { model?: unknown; requestId: string }
+    if (op === 'turns.create') {
+      if (model !== undefined) return { error: { code: 'refused' } }
+      if (!turns.has(requestId)) turns.set(requestId, `t${turns.size + 1}`)
+      const session = turns.get(requestId)!
+      return gone.has(session)
+        ? { error: { code: 'not_found', reason: 'session_gone' } }
+        : { ok: { session, conversation: '1' } }
+    }
+    if (op !== 'sessions.create') return { ok: op }
+    asked.push(model)
     made += 1
     return lost
       ? { error: { code: 'unavailable' } }
@@ -273,17 +327,17 @@ test('a new chat is on record before and after Roam makes it, and is made only o
   const signal = new AbortController().signal
   expect(await call('sessions.list', {}, signal)).toEqual({ ok: 'sessions.list' })
   const first = { ok: { session: 's1', conversation: '1' } }
-  expect(await call('turns.create', { requestId: 'a/1' }, signal)).toEqual(first)
-  expect(await call('turns.create', { requestId: 'a/1' }, signal)).toEqual(first)
+  expect(await call('sessions.create', { requestId: 'a/1' }, signal)).toEqual(first)
+  expect(await call('sessions.create', { requestId: 'a/1' }, signal)).toEqual(first)
   expect(made).toBe(1)
   // Roam has no default model, so a chat that names none gets the workspace's.
   expect(asked).toEqual([{ provider: 'p2', model: 'standard', thinking: 'off' }])
   lost = true
-  expect(await call('turns.create', { requestId: 'b' }, signal)).toMatchObject({
+  expect(await call('sessions.create', { requestId: 'b' }, signal)).toMatchObject({
     error: { code: 'unavailable' },
   })
   lost = false
-  expect(await call('turns.create', { requestId: 'b' }, signal)).toMatchObject({
+  expect(await call('sessions.create', { requestId: 'b' }, signal)).toMatchObject({
     ok: { session: 's3' },
   })
   // The second of two that ran at once gets the chat of the first.
@@ -292,17 +346,32 @@ test('a new chat is on record before and after Roam makes it, and is made only o
     conversation: '1',
   })
   const chosen = { provider: 'p2', model: 'standard', thinking: 'low' }
-  await call('turns.create', { requestId: 'd', model: chosen }, signal)
+  await call('sessions.create', { requestId: 'd', model: chosen }, signal)
   expect(asked.at(-1)).toEqual(chosen)
+
+  // An ADEA conversation's chat is one for its request, and says so once somebody removed it.
+  const turn = { ok: { session: 't1', conversation: '1' } }
+  expect(await call('turns.create', { requestId: 'c/1' }, signal)).toEqual(turn)
+  expect(await call('turns.create', { requestId: 'c/1' }, signal)).toEqual(turn)
+  expect(await f.launch.openChat('c/1')).toEqual(turn.ok)
+  gone.add('t1')
+  expect(await call('turns.create', { requestId: 'c/1' }, signal)).toMatchObject({
+    error: { reason: 'session_gone' },
+  })
+  expect(await call('turns.create', { requestId: 'c/1:1' }, signal)).toMatchObject({
+    ok: { session: 't2' },
+  })
+
   providers = []
-  expect(await call('turns.create', { requestId: 'e' }, signal)).toMatchObject({
+  expect(await call('sessions.create', { requestId: 'e' }, signal)).toMatchObject({
     error: { code: 'unavailable' },
   })
   f.valid.clear()
-  expect(await call('turns.create', { requestId: 'c' }, signal)).toEqual({
-    error: { code: 'forbidden', reason: 'workspace_spend_unavailable' },
-  })
+  for (const op of ['sessions.create', 'turns.create'])
+    expect(await call(op, { requestId: 'f' }, signal)).toEqual({
+      error: { code: 'forbidden', reason: 'workspace_spend_unavailable' },
+    })
   await f.launch.sync(false)
   expect(await call('sessions.create', {}, signal)).toMatchObject({ error: { code: 'forbidden' } })
-  expect(made).toBe(4)
+  expect([made, turns.size]).toEqual([4, 2])
 })

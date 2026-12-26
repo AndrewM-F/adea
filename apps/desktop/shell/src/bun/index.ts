@@ -308,6 +308,7 @@ import { placeRoamBridge, shippedRoamBridge } from '../pi-device/roam-bridge-fil
 import { createDesktopRoamHost } from '../pi-device/roam-desktop-host'
 import { openDesktopRoamReadPilot } from '../pi-device/roam-desktop-read-pilot'
 import { createRoamChats } from '../pi-device/roam-chats'
+import type { RoamRelay } from '../pi-device/roam-relay'
 import { createRoamMemory } from '../pi-device/roam-memory'
 import { createRoamOwner, roamBegun, roamRight } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
@@ -1525,14 +1526,26 @@ function createDesktopRoamOwner() {
   })
 }
 const roamOwner = agentOwner === 'legacy' ? createDesktopRoamOwner() : undefined
+/** The open account workspace's chats and groups on Pi Roam (roam-relay.ts). */
+let signedInRoam: Readonly<{ workspaceId: string; relay: RoamRelay }> | undefined
 const roamMemory = createRoamMemory({
   cortana: (workspaceId) => cortanaAddOn.access(workspaceId),
-  // This is the memory of the computer's own workspace. An account's workspace never reads it or
-  // adds to it: there, long-term memory needs Cortana.
-  device: (workspaceId) =>
-    identity.identityKind() === 'guest' && identity.currentScope().workspaceId === workspaceId
-      ? localAgent?.roamMemory
-      : undefined,
+  // The computer's own workspace has its own memory, which an account's workspace never reads. There
+  // the window tells ADEA's agents what they know, and what they propose goes back with the turn.
+  device(workspaceId) {
+    if (identity.currentScope().workspaceId !== workspaceId) return undefined
+    if (identity.identityKind() === 'guest') return localAgent?.roamMemory
+    if (signedInRoam?.workspaceId !== workspaceId) return undefined
+    const { relay } = signedInRoam
+    return {
+      recall: () => Promise.reject(new Error('ROAM_MEMORY_TOLD_ALREADY')),
+      async propose({ chatId, text, key }) {
+        const conversation = roamChats?.conversationOf(chatId)
+        const kept = conversation && (await relay.propose(conversation, { key, text }))
+        return { status: kept ? 201 : 409 }
+      },
+    }
+  },
   log: (code) => shellLog(`desktop shell: Pi Roam memory (${code})`),
 })
 /** Every caller of Roam goes through here, so no chat starts without its memory. */
@@ -1609,7 +1622,7 @@ function createLegacyLocalAgent() {
           roamTurns: {
             ...createRoamTurns({
               dir: join(DATA_DIR, 'roam-turns'),
-              session: roamChats.turns,
+              session: roamChats.session,
               current: () => identity.currentScope().workspaceId,
               log: shellLog,
             }),
@@ -2731,18 +2744,23 @@ function createLegacyPiDevice() {
               if (!roamTurnsOn() || identity.currentScope().workspaceId !== workspaceId)
                 return false
               if (identity.personalWorkspace()) return true
-              // A workspace that pays keeps its groups on the Pi host, which knows its limits.
-              return roamOwner.session(workspaceId, { closed: true })?.paid === false
+              // Its own account pays, or the workspace does within its limits.
+              return roamOwner.session(workspaceId, { closed: true }) !== undefined
             },
             closed: () => !identity.personalWorkspace(),
+            paid: (workspaceId) => roamOwner.session(workspaceId)?.paid === true,
+            started: (workspaceId, relay) => {
+              signedInRoam = { workspaceId, relay }
+            },
             turns: (workspaceId) =>
               createRoamTurns({
                 dir: join(DATA_DIR, 'roam-relay', 'runs', workspaceId),
                 // Past the list of chats: a shared workspace must not be told the personal one's.
                 session: (id, given) =>
-                  roamChats.turns(id, given) ??
+                  roamChats.session(id, given) ??
                   (given?.memory === false ? roamOwner.session(id, { closed: true }) : undefined),
                 current: () => workspaceId,
+                members: true,
                 log: shellLog,
               }),
           },

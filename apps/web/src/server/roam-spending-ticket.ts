@@ -26,7 +26,17 @@ type Ticket = Readonly<{
   maximumInputTokens: number
   maximumOutputTokens: number
 }>
-class TicketRefused extends Data.TaggedError('TicketRefused')<{ readonly denied: boolean }> {}
+class TicketRefused extends Data.TaggedError('TicketRefused')<{
+  readonly status: 403 | 404 | 503
+}> {}
+
+/** Only 403 says that the workspace pays for its chats and has nothing left for this person now, so
+ * that a computer does not go on at somebody else's expense. */
+const ANSWERS = {
+  403: { status: 403, body: { error: 'workspace_spending_not_approved' } },
+  404: { status: 404, body: { error: 'workspace_spending_not_set_up' } },
+  503: { status: 503, body: { error: 'workspace_spending_unavailable' } },
+} as const
 
 /**
  * A short-lived ticket for the metered model endpoint, for the signed-in member. Roam holds one key
@@ -61,7 +71,7 @@ export function roamSpendingTicketProgram(
             environment
           )
           if (!trust.workspaceIds.includes(credential.workspaceId))
-            throw new TicketRefused({ denied: true })
+            throw new TicketRefused({ status: 404 })
           const now = (dependencies.now ?? Date.now)()
           const correlation = adminCorrelation(request, now)
           const response = await (dependencies.fetch ?? fetch)(
@@ -88,17 +98,16 @@ export function roamSpendingTicketProgram(
           )
           if (response.status !== 200) {
             await response.body?.cancel()
-            throw new TicketRefused({ denied: response.status === 403 })
+            throw new TicketRefused({ status: response.status === 403 ? 403 : 503 })
           }
           return parseTicket(await response.json())
         },
-        // The reason stays here: a person learns only whether asking again can help.
+        // The reason stays here: a person learns only whether the workspace pays at all, and whether
+        // asking again can help.
         catch: (cause) =>
           new WorkspaceRouteRefusal({
             resolution,
-            ...(cause instanceof TicketRefused && cause.denied
-              ? { status: 403, body: { error: 'workspace_spending_not_approved' } }
-              : { status: 503, body: { error: 'workspace_spending_unavailable' } }),
+            ...ANSWERS[cause instanceof TicketRefused ? cause.status : 503],
           }),
       })
       return workspaceJsonResponse(
@@ -130,6 +139,6 @@ function parseTicket(value: unknown): Ticket {
     !isLimit(maximumInputTokens) ||
     !isLimit(maximumOutputTokens)
   )
-    throw new TicketRefused({ denied: false })
+    throw new TicketRefused({ status: 503 })
   return { ticket, expiresAt, alias, maximumInputTokens, maximumOutputTokens }
 }

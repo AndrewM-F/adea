@@ -50,7 +50,7 @@ const closed = (settings: Row, provider: string): boolean =>
  */
 export async function closeRoamSession(
   roam: ClosedSessionPort,
-  session: string,
+  { session, conversation }: RoamModelPlace,
   model: RoamModel
 ): Promise<boolean> {
   const at = { place: session }
@@ -70,10 +70,20 @@ export async function closeRoamSession(
       if (source === 'above') await roam.call('places.switchSetting', { ...at, thing, on: false })
     if (!(await settings((value) => closed(value, model.provider)))) return false
   }
-  // Nobody sees this session to choose a model in it, so it follows the workspace's.
-  const chosen = await roam.read('sessions.agent', { session }, (value) => ({ model: value.model }))
-  const { provider, model: name, thinking } = (chosen?.model ?? {}) as Partial<RoamModel>
-  if (provider !== model.provider || name !== model.model || thinking !== model.thinking)
-    await roam.call('sessions.setModel', { session, model })
+  await keepRoamModel(roam, { session, conversation }, model)
   return true
+}
+
+type RoamModelPlace = Readonly<{ session: string; conversation: string }>
+
+/** Nobody sees this session to choose a model in it, so ADEA sets it before each message. A
+ * conversation that was answered keeps its model whatever the session's is, and Roam then tells the
+ * session's, so what it tells is not asked. Set on the main conversation, it is the session's too. */
+export async function keepRoamModel(
+  roam: Pick<ClosedSessionPort, 'call'>,
+  place: RoamModelPlace,
+  model: RoamModel
+): Promise<void> {
+  const { session, conversation } = place
+  await roam.call('sessions.setModel', { session, conversation, model })
 }

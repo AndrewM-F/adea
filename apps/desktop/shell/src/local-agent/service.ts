@@ -160,6 +160,7 @@ import {
 } from './store'
 import {
   composeAgentInstructions,
+  composeEarlierMessages,
   composeGroupContext,
   composeTurnPrompt,
   TURN_HISTORY_MAX_CHARS,
@@ -558,6 +559,17 @@ const memoryTextOf = (value: unknown) => {
 
 const roamOff = createRoamRoutes({ session: () => undefined })
 
+/** Who was asked to pay for a turn. Roam says whether that is the person or the workspace, and not
+ * whether the person's account is a key or a subscription, so either of theirs is met by it. */
+function requestedPayerOf(turn: Pick<StoredLeadTurn, 'host' | 'requested'>): {
+  requestedFundingSource?: string
+} {
+  const payer = turn.requested?.requestedFundingSource
+  if (typeof payer !== 'string') return {}
+  const own = isRoamHost(turn.host ?? null) && payer === 'external_subscription'
+  return { requestedFundingSource: own ? 'byo_api' : payer }
+}
+
 export function createLocalAgent(options: LocalAgentOptions) {
   const { store } = options
   const projectConversations = createProjectConversations(store)
@@ -936,32 +948,52 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   /**
-   * The host a new turn is bound to. An agent's conversation stays on the engine it began on, which
-   * holds what was said. A turn that names a model or a payer names them as the Pi host knows them,
-   * so a conversation that starts with one starts there. `ready` says whether a paired machine's
-   * Roam takes new chats (`roamReady`).
+   * The host a new turn is bound to. With agent turns in Roam on, a conversation that began on the Pi
+   * host goes on in Roam with its next message (`saidBefore` tells the agent what was said), unless
+   * that agent still answers there. One in Roam stays in Roam. `ready` says whether a paired machine's
+   * Roam takes chats (`roamReady`).
    */
   function turnHost(
     choice: DirectChoice,
     channelId: string,
-    requested: Readonly<Record<string, unknown>>,
     ready: boolean,
     agentId?: string
   ): string | null {
     const machine = choice.kind === 'direct' ? choice.id : null
     const roam = machine === null ? ROAM_TURN_HOST : `${ROAM_TURN_HOST}:${machine}`
-    const earlier = store.latestLeadTurn(channelId, agentId)
-    if (earlier) return isRoamHost(earlier.host) ? roam : machine
-    const named = requested.requestedModelSelections || requested.requestedFundingSource
-    return options.roamTurns?.on() && ready && !named ? roam : machine
+    if (isRoamHost(store.latestLeadTurn(channelId, agentId)?.host ?? null)) return roam
+    if (answering(channelId, agentId)) return machine
+    return options.roamTurns?.on() && ready ? roam : machine
   }
 
-  /** Asked before a turn is admitted, and only for the first one of a conversation: whether the Roam
+  /** Whether one of the agent's turns in a conversation went to its host and has not ended. */
+  const answering = (channelId: string, agentId?: string) =>
+    store
+      .channelLeadTurns(channelId, TURN_HISTORY_MESSAGES)
+      .some(
+        (turn) =>
+          (agentId === undefined || turn.agentId === agentId) &&
+          !turn.restored &&
+          isRunningTurn(turn.status)
+      )
+
+  /** Asked before a turn is admitted, unless the conversation is in Roam already: whether the Roam
    * where it would run takes it. This machine's own refuses by itself, with the reason. */
   async function roamReady(choice: DirectChoice, channelId: string, agentId?: string) {
     if (choice.kind !== 'direct') return true
-    if (!options.roamTurns?.on() || store.latestLeadTurn(channelId, agentId)) return false
+    if (!options.roamTurns?.on()) return false
+    if (isRoamHost(store.latestLeadTurn(channelId, agentId)?.host ?? null)) return true
     return (await options.roamTurns.paired?.ready(choice.id).catch(() => false)) ?? false
+  }
+
+  /** The engine whose models a machine's pickers show and its picks name: the one that takes its new
+   * turns. */
+  async function modelHost(direct: string | null): Promise<string | null> {
+    const { roamTurns } = options
+    if (!roamTurns?.on()) return direct
+    if (direct === null) return ROAM_TURN_HOST
+    const ready = await roamTurns.paired?.ready(direct).catch(() => false)
+    return ready ? `${ROAM_TURN_HOST}:${direct}` : direct
   }
 
   /** The host new work goes to, as the person chose it. */
@@ -1601,14 +1633,16 @@ export function createLocalAgent(options: LocalAgentOptions) {
       const shared = inRoam
         ? await roamGroupContext(turn, channel, message, agent.id, group)
         : undefined
+      const moved = group ? undefined : await saidBefore(turn, channel, message)
       const unread = shared
         ? [shared.text, "The person's new message:"]
-        : group || messagingChannel(channel)
+        : group || moved || messagingChannel(channel)
           ? []
           : await unreadBefore(turn, channel, message, text)
-      const given = unread.length
-        ? await content.seal(promptId, 'prompt', [...unread, text].join('\n\n'))
-        : asked
+      const told = moved?.length
+        ? composeEarlierMessages({ agent, history: moved, message: text })
+        : [...unread, text].join('\n\n')
+      const given = told === text ? asked : await content.seal(promptId, 'prompt', told)
       const instructions =
         [
           composeAgentInstructions({ agent, memory }),
@@ -1655,25 +1689,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     } else {
       // The conversation as it is now: everything before this message, and the answers that
       // arrived while it waited behind an earlier turn. A person's later messages are their own.
-      const recent = store
-        .listMessages(channel.id, { tail: true, limit: TURN_HISTORY_MESSAGES })
-        .messages.filter(
-          (item) =>
-            item.id !== message.id &&
-            (item.sequence < message.sequence || item.sender.kind !== 'user')
-        )
-        .toSorted((left, right) => left.sequence - right.sequence)
-      const history: TurnPromptMessage[] = []
-      for (const item of recent) {
-        if (item.deleted || !item.bodySealed) continue
-        const said = await openedText(item.bodySealed)
-        if (said === undefined) continue
-        history.push({
-          author: item.sender.kind === 'user' ? 'person' : 'agent',
-          ...(group ? { authorName: authorName(item) } : {}),
-          text: said,
-        })
-      }
+      const history = await earlierMessages(channel, message, group !== undefined)
       const prompt = composeTurnPrompt({
         agent,
         ...(group ? { group } : {}),
@@ -1698,6 +1714,52 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
     if (!kept?.promptSealed) return refuse(404, 'not_found')
     return { promptSealed: kept.promptSealed, delivery: kept.delivery ?? {} }
+  }
+
+  /** What was said in a conversation before a message, and what agents answered since, oldest first. */
+  async function earlierMessages(
+    channel: StoredChannel,
+    message: StoredMessage,
+    named: boolean
+  ): Promise<TurnPromptMessage[]> {
+    const recent = store
+      .listMessages(channel.id, { tail: true, limit: TURN_HISTORY_MESSAGES })
+      .messages.filter(
+        (item) =>
+          item.id !== message.id &&
+          (item.sequence < message.sequence || item.sender.kind !== 'user')
+      )
+      .toSorted((left, right) => left.sequence - right.sequence)
+    const history: TurnPromptMessage[] = []
+    for (const item of recent) {
+      if (item.deleted || !item.bodySealed) continue
+      const said = await openedText(item.bodySealed)
+      if (said === undefined) continue
+      history.push({
+        author: item.sender.kind === 'user' ? 'person' : 'agent',
+        ...(named ? { authorName: authorName(item) } : {}),
+        text: said,
+      })
+    }
+    return history
+  }
+
+  /**
+   * The conversation so far, for an agent that takes its first turn of it in this Roam after turns
+   * elsewhere: on the Pi host, or in another machine's Roam. Its new session holds none of it.
+   * Undefined when the session has the conversation, or nothing ran before.
+   */
+  async function saidBefore(
+    turn: StoredLeadTurn,
+    channel: StoredChannel,
+    message: StoredMessage
+  ): Promise<TurnPromptMessage[] | undefined> {
+    if (!turn.host || !isRoamHost(turn.host)) return undefined
+    const ran = store
+      .channelLeadTurns(channel.id, TURN_HISTORY_MESSAGES)
+      .filter(({ intentId, status }) => intentId !== turn.intentId && status.dispatchId)
+    if (!ran.length || ran.some(({ host }) => host === turn.host)) return undefined
+    return earlierMessages(channel, message, false)
   }
 
   /**
@@ -2098,14 +2160,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   /** Applies one step's answers to the turn, the way the hosted record does for a signed-in session. */
   async function recordStep(intentId: string, step: string, body: unknown) {
-    const turn = store.leadTurn(intentId)
-    if (!turn) return refuse(404, 'not_found')
-    if (turn.restored) return refuse(409, 'restored_history_read_only')
+    const known = store.leadTurn(intentId)
+    if (!known) return refuse(404, 'not_found')
+    if (known.restored) return refuse(409, 'restored_history_read_only')
     const answers = (
       isRecord(body) && Array.isArray(body.answers) ? body.answers : []
     ) as RelayLeadAnswer[]
     // A direct machine's answers are sealed under its own key: they open with its session only.
-    const source = await answersOf(turn)
+    const source = await answersOf(known)
+    // Another step may have been recorded meanwhile, such as the turn's end beside a read of its
+    // jobs: this one goes on from there and never puts the older state back.
+    const turn = store.leadTurn(intentId) ?? known
     // A finished answer is published once; the sealed text is stored before the state says so.
     let publishing: Promise<string> | undefined
     const next = recordLeadStep(
@@ -2115,9 +2180,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
       {
         now: iso,
         ...servedProfile(turn),
-        ...(typeof turn.requested?.requestedFundingSource === 'string'
-          ? { requestedFundingSource: turn.requested.requestedFundingSource }
-          : {}),
+        ...requestedPayerOf(turn),
         publish: (seal) => {
           const existing = store.messageByKey(turn.channelId, `answer:${intentId}`)
           if (existing) return existing.id
@@ -2472,7 +2535,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
   async function agentModelsAt(direct: string | null, workspaceId: string) {
     if (options.agentModels) return options.agentModels(direct, workspaceId)
-    const host = await sessionAt(direct)
+    const host = await sessionAt(await modelHost(direct))
     return createRelayModelConnections({
       call: host.call,
       workspaceId: host.workspaceId,
@@ -4012,7 +4075,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         intentId: sent.id,
         channelId: channel.id,
         messageId: sent.id,
-        host: turnHost(choice, channel.id, { ...admitted, ...input }, ready),
+        host: turnHost(choice, channel.id, ready),
         status,
         requested:
           isRecord(input.requestedModelSelections) ||
@@ -4112,7 +4175,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
           channelId: channel.id,
           messageId: appended.id,
           agentId,
-          host: turnHost(admission.choice, channel.id, admittedRequest, admission.ready, agentId),
+          host: turnHost(admission.choice, channel.id, admission.ready, agentId),
           status: {
             schemaVersion: 'adea-lead-turn/v1',
             intentId,
@@ -4156,7 +4219,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     Map<string, ReturnType<typeof createRelayModelConnections>>
   >()
   async function modelConnections(workspaceId: string) {
-    const host = await session()
+    const host = await sessionAt(await modelHost(destination()))
     let clients = models.get(host)
     if (!clients) {
       clients = new Map()
@@ -4751,11 +4814,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const channelKey = `messaging:${binding.id}`
     const channelId = uuidFrom(channelKey)
     const intentId = uuidFrom(`${channelKey}:${incoming.messageId}`)
-    // A conversation stays on the engine it began on, which holds what was said.
-    const began = store.latestLeadTurn(channelId)
-    const ready = began
-      ? messagingReadyAt(began.host === ROAM_TURN_HOST ? ROAM_TURN_HOST : null)
-      : messagingReady()
+    // A message stays where it was taken, and a conversation in Roam stays there. One on the Pi host
+    // goes on in Roam with its next message.
+    const taken = store.leadTurn(intentId)
+    const inRoam = (taken ?? store.latestLeadTurn(channelId))?.host === ROAM_TURN_HOST
+    const ready = inRoam
+      ? messagingReadyAt(ROAM_TURN_HOST)
+      : taken
+        ? messagingReadyAt(null)
+        : messagingReady()
     if (!(await ready)) return { state: 'offline' }
     signal.throwIfAborted()
     const listed = await readMessagingAgents()
@@ -4787,10 +4854,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (!messagingAgent(binding.agentId) || 'refused' in admission)
         return { state: 'policy_blocked' }
       const named = admission.requested.requestedModelSelections
-      // A model picked for the agent is one of the Pi host's, so its conversation starts there.
-      const roam = began
-        ? began.host === ROAM_TURN_HOST
-        : !named && options.roamTurns?.on() === true && (await messagingReadyAt(ROAM_TURN_HOST))
+      const roam =
+        inRoam || (options.roamTurns?.on() === true && (await messagingReadyAt(ROAM_TURN_HOST)))
       if (!roam && !(await messagingReadyAt(null))) return { state: 'offline' }
       // Roam answers with the model its new chats start with, and the person's own keys there.
       const defaulted = named || roam ? undefined : await defaultMessagingModel()

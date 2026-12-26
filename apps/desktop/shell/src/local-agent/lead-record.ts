@@ -459,6 +459,7 @@ function projectChild(value: unknown): Json | undefined {
     childAttemptId,
     runtimeSessionId,
     role,
+    title,
     state,
     awaitingInput,
     stopRequested,
@@ -511,6 +512,9 @@ function projectChild(value: unknown): Json | undefined {
     ...(childAttemptId ? { childAttemptId } : {}),
     ...(typeof runtimeSessionId === 'string' ? { runtimeSessionId } : {}),
     role,
+    ...(typeof title === 'string' && title.trim() && title.length <= 120
+      ? { title: title.trim() }
+      : {}),
     state,
     awaitingInput,
     stopRequested,

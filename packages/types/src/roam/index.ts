@@ -22,6 +22,7 @@ import type { RoamSearchOps } from './search'
 import type { RoamSessionOps } from './sessions'
 import type { RoamSpendOps } from './spend'
 import type { RoamTerminalOps } from './terminals'
+import type { RoamTurnOps } from './turns'
 import type { RoamViewOps } from './views'
 import type { RoamWidgetOps } from './widgets'
 
@@ -54,5 +55,6 @@ export type RoamOps = RoamAgentMessagesOps &
   RoamSessionOps &
   RoamSpendOps &
   RoamTerminalOps &
+  RoamTurnOps &
   RoamViewOps &
   RoamWidgetOps

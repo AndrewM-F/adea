@@ -20,6 +20,7 @@ export type AgentMemoryRelayClient = Pick<
   | 'listAddressedTurns'
   | 'listAgentMemory'
   | 'listAgents'
+  | 'listMessages'
   | 'proposeAgentMemory'
 >
 
@@ -61,6 +62,31 @@ async function identityOf(
   return ''
 }
 
+/** The message each chat this session looked at began with, or null when that was an earlier one. */
+const firstMessages = new Map<string, string | null>()
+const FIRST_MESSAGES_MAX = 500
+
+/** Whether a person's own chat with one Agent starts with this message. */
+async function startsChat(
+  client: Pick<AgentHqApiClient, 'listMessages'>,
+  workspaceId: string,
+  channel: Channel,
+  message: Awaited<ReturnType<AgentHqApiClient['getMessage']>>['message']
+): Promise<boolean> {
+  if (channel.kind !== 'direct_agent' || message.threadRootMessageId) return false
+  if (channel.participants.filter(({ kind }) => kind === 'user').length > 1) return false
+  if (!firstMessages.has(channel.id)) {
+    const before = await client
+      .listMessages(workspaceId, channel.id, { beforeSequence: message.sequence, limit: 1 })
+      .catch(() => undefined)
+    if (!before) return false
+    if (firstMessages.size >= FIRST_MESSAGES_MAX)
+      firstMessages.delete(firstMessages.keys().next().value!)
+    firstMessages.set(channel.id, before.messages.length === 0 ? message.id : null)
+  }
+  return firstMessages.get(channel.id) === message.id
+}
+
 /** The instructions that carry what the Agent keeps about this person, oldest first. */
 export function agentMemoryInstructions(facts: readonly string[]): string | undefined {
   const lines: string[] = []
@@ -90,7 +116,7 @@ export function agentMemoryInstructions(facts: readonly string[]): string | unde
 
 /**
  * The turn's `lead-context`: a group's (from `inner`), or for a person's own direct chat with an
- * Agent, what that Agent keeps about them. A group never gets one person's memory: everyone in it
+ * Agent, what that Agent keeps about them and whether the chat starts with this message. A group never gets one person's memory: everyone in it
  * reads the answer. A read that fails leaves the memory out; a turn never waits on it.
  */
 export function withAgentMemoryContext(input: {
@@ -107,7 +133,8 @@ export function withAgentMemoryContext(input: {
       const { channel } = await input.client.getChannel(input.workspaceId, message.channelId)
       if (channel.kind === 'group' || !channel.agentId) return undefined
       const { agentId } = channel
-      const [identity, kept] = await Promise.all([
+      const [starts, identity, kept] = await Promise.all([
+        startsChat(input.client, input.workspaceId, channel, message),
         identityOf(input.client, input.workspaceId, agentId),
         input.client
           .listAgentMemory(input.workspaceId, agentId)
@@ -119,9 +146,14 @@ export function withAgentMemoryContext(input: {
           .catch(() => undefined),
       ])
       const instructions = [identity, kept].filter(Boolean).join('\n\n')
-      return instructions
-        ? JSON.stringify({ schemaVersion: 'lead-context/v1', instructions })
-        : undefined
+      if (!instructions && !starts) return undefined
+      return JSON.stringify({
+        schemaVersion: 'lead-context/v1',
+        ...(instructions ? { instructions } : {}),
+        ...(starts
+          ? { context: (await import('@adea-ai/api-client/relay-lead')).RELAY_FIRST_DIRECT_MESSAGE }
+          : {}),
+      })
     } catch {
       return undefined
     }

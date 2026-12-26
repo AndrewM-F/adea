@@ -219,13 +219,16 @@ export function thinkingLevelsProjection(
   return levels as ApiModelThinkingLevel[]
 }
 
+/** The most models of one connection. A provider that resells others' offers hundreds. */
+export const MODEL_CONNECTION_MODELS_MAX = 1024
+
 export function connectionProjection(value: unknown, workspaceId: string): ApiModelConnection {
   const entry = record(value)
   const connection = record(entry.connection)
   if (
     connection.workspaceId !== workspaceId ||
     !Array.isArray(entry.models) ||
-    entry.models.length > 256
+    entry.models.length > MODEL_CONNECTION_MODELS_MAX
   )
     throw unavailable()
   const status = enumValue(connection.status, ['active', 'revoked'] as const)

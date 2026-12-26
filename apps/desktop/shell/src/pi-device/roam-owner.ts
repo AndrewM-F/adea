@@ -60,7 +60,7 @@ type Options = Readonly<{
   /** Workspaces that pay for their own chats. Left out, none do. One of the person's own is never
    * paid for this way, whatever this says. */
   paid?:
-    | Pick<RoamWorkspaceLaunch, 'sync' | 'scope' | 'provide' | 'openChat' | 'bindChat'>
+    | Pick<RoamWorkspaceLaunch, 'sync' | 'scope' | 'pays' | 'provide' | 'openChat' | 'bindChat'>
     | undefined
   /** A workspace shared with others, whose groups the person's own account answers. Roam then runs
    * the place of `home`, their personal workspace, for closed sessions only (roam-closed-session.ts):
@@ -505,8 +505,12 @@ export function createRoamOwner(options: Options) {
   let asking: Promise<unknown> | undefined
   /** The shared workspace, once the personal one was set up here: it has the keys and the model. */
   function closedNow() {
-    if (!active() || (asking && !run?.closed)) return undefined
-    const wanted = options.closed?.()
+    const wanted = active() ? options.closed?.() : undefined
+    // One that pays never has its groups answered on somebody else's account instead. While that is
+    // not known, what already runs on this one's account goes on.
+    const pays = options.paid?.pays()
+    const going = run?.closed && run.scope.workspaceId === wanted?.scope.workspaceId
+    if (pays === 'not_now' || ((asking || pays) && !going)) return undefined
     try {
       return wanted && places()[wanted.home] ? wanted : undefined
     } catch {

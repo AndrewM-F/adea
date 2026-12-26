@@ -90,7 +90,7 @@ import { deriveLocalPiDevicePairing } from './local-pairing'
 import { pairPiDevice, PiDevicePairingError, type PiDevicePairing } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
-import { createRoamRelay } from './roam-relay'
+import { createRoamRelay, type RoamRelay } from './roam-relay'
 import type { RoamTurns } from '../local-agent/roam-turns'
 import {
   answerRelaySessionApprovals,
@@ -439,12 +439,16 @@ export function createPiDeviceManager(
      * `PEER_DEV_HOST_OFFLINE`, and without the option they reach the host, which refuses them.
      */
     peerDevHost?: () => PeerDevHost | undefined
-    /** This computer's Pi Roam for the turns of signed-in groups (roam-relay.ts), by ADEA workspace. */
+    /** This computer's Pi Roam for the turns of signed-in chats and groups (roam-relay.ts), by ADEA
+     * workspace. */
     roamGroups?: Readonly<{
       on: (workspaceId: string) => boolean
       /** The open workspace is shared, so its groups' agents only answer. */
       closed: () => boolean
+      /** The workspace pays for its chats. */
+      paid: (workspaceId: string) => boolean
       turns: (workspaceId: string) => RoamTurns
+      started: (workspaceId: string, relay: RoamRelay) => void
     }>
     /**
      * The workspace's project folders, which the host's researcher children may read (read-only).
@@ -1051,6 +1055,7 @@ export function createPiDeviceManager(
           turns: roamGroups.turns(workspaceId),
           on: () => roamGroups.on(workspaceId),
           closed: roamGroups.closed,
+          paid: () => roamGroups.paid(workspaceId),
           workspaceId: pairing.controlPlaneWorkspaceId,
           deviceId: pairing.runtimeNodeRefId,
           principalId: pairing.relay.principalId,
@@ -1059,6 +1064,7 @@ export function createPiDeviceManager(
           contentKeys,
         })
       : undefined
+    if (roam) roamGroups?.started(workspaceId, roam)
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,

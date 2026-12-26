@@ -2,11 +2,12 @@
 // gateway and its connections are the real ones; the three services and Roam are stand-ins. This
 // Roam knows what a session takes from its workspace, as the real one does.
 import { afterEach, expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { RoamAskState } from '../../../packages/types/src/roam/sessions'
+import type { RoamTurnState } from '../../../packages/types/src/roam/turns'
 import type { RoamSession } from '../shell/src/local-agent/roam-routes'
 import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
 import { createLocalAgent } from '../shell/src/local-agent/service'
@@ -23,7 +24,7 @@ const until = async (what: string, check: () => unknown) => {
 
 type Chat = {
   id: string
-  name: string
+  requestId: string
   inherits: boolean
   private: boolean
   /** What was turned on for this session alone. */
@@ -36,7 +37,7 @@ type Message = {
   applying: string[]
   private: boolean
   provider: string
-  state: RoamAskState
+  state: RoamTurnState
   watchers: Set<() => void>
 }
 
@@ -58,7 +59,7 @@ function fakeRoam() {
     chats: [] as Chat[],
     messages: new Map<string, Message>(),
     withMemory: 0,
-    tell(message: Message, state: RoamAskState) {
+    tell(message: Message, state: RoamTurnState) {
       message.state = state
       for (const watcher of message.watchers) watcher()
     },
@@ -70,9 +71,21 @@ function fakeRoam() {
   const chatOf = (id: unknown) => roam.chats.find((chat) => chat.id === id)!
   const session: RoamSession = {
     async call(op, input: any) {
-      if (op === 'sessions.create') {
-        const chat = { id: `chat-${roam.chats.length + 1}`, name: input.name, model: roam.model }
-        roam.chats.push({ ...chat, inherits: true, private: false, shown: new Set() })
+      if (op === 'turns.create') {
+        const { requestId } = input
+        let chat = roam.chats.find((each) => each.requestId === requestId)
+        if (!chat) {
+          const id = `chat-${roam.chats.length + 1}`
+          chat = {
+            id,
+            requestId,
+            model: roam.model,
+            inherits: true,
+            private: false,
+            shown: new Set(),
+          }
+          roam.chats.push(chat)
+        }
         return { ok: { session: chat.id, conversation: 'main' } }
       }
       const chat = chatOf(input.place ?? input.session)
@@ -89,10 +102,8 @@ function fakeRoam() {
         queueMicrotask(() => event(value))
         return () => {}
       }
-      if (op === 'sessions.list') return say({ sessions: roam.chats })
       if (op === 'setup.status')
         return say({ ready: true, model: { ...roam.model, offered: true } })
-      if (op === 'sessions.agent') return say({ model: chatOf(input.session).model })
       if (op === 'places.settings') {
         const chat = chatOf(input.place)
         const on = applying(chat)
@@ -107,23 +118,23 @@ function fakeRoam() {
           ],
         })
       }
-      if (op !== 'sessions.ask') throw new Error(`unknown watch ${op}`)
-      const chat = chatOf(input.session.id)
+      if (op !== 'turns.run') throw new Error(`unknown watch ${op}`)
+      const chat = chatOf(input.session)
       const message: Message = roam.messages.get(input.requestId) ?? {
         session: chat.id,
         text: input.text,
         applying: applying(chat),
         private: chat.private,
         provider: chat.model.provider,
-        state: { state: 'working' },
+        state: { state: 'working', entry: 1 },
         watchers: new Set(),
       }
       expect(message.text).toBe(input.text)
       roam.messages.set(input.requestId, message)
-      const tell = () => event(message.state)
+      const tell = () => event({ type: 'state', ...message.state })
       message.watchers.add(tell)
       if (roam.answers && message.state.state === 'working')
-        message.state = { state: 'answered', text: `Roam: ${chat.id}`, entry: 3 }
+        message.state = { state: 'answered', text: `Roam: ${chat.id}`, entry: 1 }
       queueMicrotask(tell)
       return () => void message.watchers.delete(tell)
     },
@@ -216,7 +227,7 @@ function setup() {
     for (const message of roam.messages.values()) message.watchers.clear()
     agent = start()
   }
-  return { chat, roam, store, state, request, connections, connect, restart }
+  return { dir, chat, roam, store, state, request, connections, connect, restart }
 }
 
 test('each chat app gets one answer to each message, from a session of its own without tools', async () => {
@@ -250,7 +261,7 @@ test('a message is answered once when ADEA restarts in the middle of it', async 
   await until('Roam has it', () => roam.messages.size === 1)
   restart()
   await until('it is followed again', () => [...roam.messages.values()][0]!.watchers.size > 0)
-  roam.tell([...roam.messages.values()][0]!, { state: 'answered', text: 'Done.', entry: 3 })
+  roam.tell([...roam.messages.values()][0]!, { state: 'answered', text: 'Done.', entry: 1 })
   await until('the answer is there', () => chat.replies.telegram.length > 0)
   await Bun.sleep(300)
   expect(chat.replies.telegram.map(({ text }) => text)).toEqual(['Done.'])
@@ -264,7 +275,7 @@ test('a connection that was removed gets no answer', async () => {
   chat.send('telegram', 'Are you there?')
   await until('Roam has it', () => roam.messages.size === 1)
   expect((await request('DELETE', await connections(`/${id}`))).status).toBe(204)
-  roam.tell([...roam.messages.values()][0]!, { state: 'answered', text: 'Yes.', entry: 3 })
+  roam.tell([...roam.messages.values()][0]!, { state: 'answered', text: 'Yes.', entry: 1 })
   await Bun.sleep(500)
   expect(chat.replies.telegram).toEqual([])
 }, 60_000)
@@ -322,4 +333,23 @@ test('a chat app never spends the money of a workspace that pays for its chats',
   chat.send('telegram', 'Two')
   await Bun.sleep(500)
   expect(roam.messages.size).toBe(1)
+}, 60_000)
+
+test('a chat that began on the Pi host goes on in Roam, and its new session is told what was said', async () => {
+  const { chat, connect, dir, roam } = setup()
+  await connect('telegram')
+  chat.send('telegram', 'My cat is called Miso')
+  await until('the first answer', () => chat.replies.telegram.length === 1)
+  // As if the Pi host had answered it.
+  const kept = new Database(join(dir, 'store.sqlite'))
+  kept.run('UPDATE lead_turns SET host = NULL')
+  kept.close()
+  const texts = () => [...roam.messages.values()].map(({ text }) => text)
+  chat.send('telegram', 'What is my cat called?')
+  await until('the second answer', () => chat.replies.telegram.length === 2)
+  expect(texts()[1]).toContain('My cat is called Miso')
+  expect(texts()[1]).toEndWith('What is my cat called?')
+  chat.send('telegram', 'Thanks')
+  await until('the third answer', () => chat.replies.telegram.length === 3)
+  expect(texts()[2]).not.toContain('Miso')
 }, 60_000)

@@ -696,6 +696,7 @@ test('a workspace that pays goes through its endpoint, and its own right always 
     {
       sync: async (active) => void calls.push(`sync ${active}`),
       scope: () => pays,
+      pays: () => undefined,
       provide: (_folder, scope) => void calls.push(`provide ${scope?.workspaceId}`),
       openChat: async (requestId) => chats.get(requestId),
       bindChat: async (requestId, chat) => {
@@ -743,6 +744,7 @@ test('a shared workspace’s groups use the personal place, and nothing else rea
   let answered = Promise.withResolvers<void>()
   const shared = { accountId: 'a', workspaceId: 's', runtimeNodeId: 'n' }
   const open = { now: false }
+  let known: 'unknown' | 'not_now' | undefined
   const { owner, asked, last, reach, events } = setup(
     undefined,
     undefined,
@@ -750,6 +752,7 @@ test('a shared workspace’s groups use the personal place, and nothing else rea
     {
       sync: (active) => (active ? answered.promise : Promise.resolve()),
       scope: () => pays,
+      pays: () => known,
       provide: () => {},
       openChat: async () => undefined,
       bindChat: async (_requestId, chat) => chat,
@@ -795,6 +798,19 @@ test('a shared workspace’s groups use the personal place, and nothing else rea
   expect(owner.status()).toEqual({ on: false, state: 'off' })
   await owner.apply()
   expect(starts()).toBe(before + 1)
+  // A server that gives no answer now ends nothing. One that says the workspace pays does: from
+  // then on its groups are never answered on the person's own account.
+  known = 'unknown'
+  await owner.apply()
+  expect(await group()!.call('ping', {}, never)).toEqual({ ok: null })
+  known = 'not_now'
+  await owner.apply()
+  expect(group()).toBeUndefined()
+  known = 'unknown'
+  await owner.apply()
+  expect(group()).toBeUndefined()
+  expect(starts()).toBe(before + 1)
+  known = undefined
 
   pays = shared
   await owner.apply()

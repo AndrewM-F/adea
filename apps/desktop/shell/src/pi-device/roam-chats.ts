@@ -16,6 +16,7 @@ type Kept = Record<string, readonly RoamChat[]>
 const STARTS: Readonly<Record<string, string>> = {
   'conversation.send': 'session',
   'sessions.ask': 'session',
+  'turns.run': 'session',
   'reviews.send': 'session',
   'documents.comment': 'session',
   'canvas.send': 'workspace',
@@ -82,6 +83,9 @@ export function createRoamChats(
   const now = options.now ?? (() => new Date())
   /** Chats whose memory address is set, or being set, in this run of the app. */
   const attached = new Map<string, Promise<void>>()
+
+  /** ADEA's own conversations by the Roam session behind each, as far as this run of the app asked. */
+  const conversations = new Map<string, string>()
 
   /** Throws on a file that cannot be read, because a copy must never pass for whole without its
    * chats. A whole list from Roam replaces such a file, or what it held for that workspace. The
@@ -175,21 +179,12 @@ export function createRoamChats(
     clearTimeout(timer)
   }
 
-  /** The workspace's Roam as every window, phone and command of this computer uses it. */
-  function session(workspaceId: string): RoamSession | undefined {
-    return sessionFor(workspaceId, false)
-  }
-
-  /** The same with nothing hidden, for ADEA's own turns, which find their sessions in the list.
-   * Without `memory` a session gets none: people outside write to it. */
-  function turns(
+  /** The workspace's Roam as every window, phone and command of this computer uses it, and ADEA's own
+   * turns. Without `memory` a chat gets none: people outside write to it. */
+  function session(
     workspaceId: string,
     { memory }: Readonly<{ memory: boolean }> = { memory: true }
   ): RoamSession | undefined {
-    return sessionFor(workspaceId, true, memory)
-  }
-
-  function sessionFor(workspaceId: string, whole: boolean, memory = true): RoamSession | undefined {
     const roam = options.session(workspaceId)
     if (!roam) return undefined
     return {
@@ -201,6 +196,10 @@ export function createRoamChats(
           if (signal.aborted) return { error: { code: 'cancelled' } }
         }
         const answer = await roam.call(op, input, signal)
+        if (op === 'turns.create' && 'ok' in answer) {
+          const ref = /conv_[a-f0-9]{64}$/.exec(String(record(input).name))?.[0]
+          if (ref) conversations.set(String(record(answer.ok).session), ref)
+        }
         const removed = op === 'sessions.remove' && 'ok' in answer && record(input).session
         if (typeof removed === 'string') {
           options.memory.forget(removed)
@@ -234,9 +233,7 @@ export function createRoamChats(
             quietly(() => learn(workspaceId, rowsOf(value), false))
             const { sessions } = record(value)
             handlers.event(
-              whole || !Array.isArray(sessions)
-                ? value
-                : { ...record(value), sessions: rowsOf(value) }
+              Array.isArray(sessions) ? { ...record(value), sessions: rowsOf(value) } : value
             )
           },
           end: handlers.end,
@@ -251,5 +248,10 @@ export function createRoamChats(
     return workspaceId === undefined ? undefined : options.session(workspaceId)
   }, chats)
 
-  return { session, turns, history }
+  return {
+    session,
+    history,
+    /** The ADEA conversation that a Roam session answers for. */
+    conversationOf: (chatId: string) => conversations.get(chatId),
+  }
 }

@@ -1,10 +1,14 @@
 // A new chat that the workspace pays for has a receipt at Control Plane before Roam makes it, and the
 // receipt then names the chat. Asked again with the same request, after an answer that was lost, it
 // gives the same chat and never makes a second one.
+//
+// Roam's own `turns.create` also knows its request. So it is always asked, which tells when somebody
+// removed the chat, and it gets no model: the workspace's may be another by then, and Roam would take
+// that for another request. ADEA's turns set the model before each message (roam-turns.ts).
 import { randomUUID } from 'node:crypto'
 
 import type { RoamAnswer, RoamSession } from '../local-agent/roam-routes'
-import type { RoamModels } from '../../../../../packages/types/src/roam/sessions'
+import { workspaceModel } from '../local-agent/roam-workspace-model'
 import type { RoamPaidChat, RoamWorkspaceLaunch } from './roam-workspace-launch'
 import { RoamWorkspaceRefused } from './roam-workspace-provider'
 
@@ -23,15 +27,6 @@ const chatIn = (answer: RoamAnswer): RoamPaidChat | undefined => {
     : undefined
 }
 
-/** The workspace's model in Roam. A new Roam has no default model, and a chat without one never answers. */
-async function workspaceModel(call: RoamSession['call'], signal: AbortSignal) {
-  const answer = await call('sessions.models', {}, signal)
-  const { providers = [] } = ('ok' in answer ? answer.ok : {}) as Partial<RoamModels>
-  const paying = providers.find(({ paidBy }) => paidBy === 'workspace')
-  const model = paying?.models[0]
-  return paying && model && { provider: paying.id, model: model.id, thinking: 'off' as const }
-}
-
 /** `call` with the receipts around whatever makes a chat. */
 export function createPaidChat(
   paid: Pick<RoamWorkspaceLaunch, 'openChat' | 'bindChat'>,
@@ -41,18 +36,26 @@ export function createPaidChat(
     if (!MAKES.has(op)) return call(op, input, signal)
     const asked = (input as { requestId?: unknown } | null)?.requestId
     const requestId = typeof asked === 'string' && asked ? asked : randomUUID()
+    let before: RoamPaidChat | undefined
     try {
-      const before = await paid.openChat(requestId)
-      if (before) return { ok: before }
+      before = await paid.openChat(requestId)
     } catch (error) {
       return error instanceof RoamWorkspaceRefused ? refused : unavailable
     }
-    const chosen = (input as { model?: unknown } | null)?.model
-    const model = chosen ?? (await workspaceModel(call, signal))
-    if (!model) return unavailable
-    const answer = await call(op, { ...(input as object | null), model }, signal)
+    let answer: RoamAnswer
+    if (op === 'turns.create') answer = await call(op, input, signal)
+    else {
+      if (before) return { ok: before }
+      // A new Roam has no default model, and a chat without one never answers.
+      const chosen = (input as { model?: unknown } | null)?.model
+      const offered = chosen ? undefined : await call('sessions.models', {}, signal)
+      const model = chosen ?? (offered && 'ok' in offered && workspaceModel(offered.ok))
+      if (!model) return unavailable
+      answer = await call(op, { ...(input as object | null), model }, signal)
+    }
     const chat = chatIn(answer)
     if (!chat) return answer
+    if (before) return before.session === chat.session ? answer : { ok: before }
     for (let attempt = 0; attempt < TRIES; attempt += 1) {
       try {
         const first = await paid.bindChat(requestId, chat)

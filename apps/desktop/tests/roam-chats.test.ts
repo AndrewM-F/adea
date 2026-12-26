@@ -92,9 +92,9 @@ test('two messages at once wait for the same memory', async () => {
 test('a session that people outside write to gets no memory', async () => {
   const { chats, seen } = setup()
   const ask = { session: { id: 'chat-1' }, text: 'hello', requestId: 'one' }
-  await chats.turns(HOME, { memory: false })!.call('sessions.ask', ask, signal())
+  await chats.session(HOME, { memory: false })!.call('sessions.ask', ask, signal())
   expect(seen).toEqual(['sessions.ask'])
-  await chats.turns(HOME)!.call('sessions.ask', ask, signal())
+  await chats.session(HOME)!.call('sessions.ask', ask, signal())
   expect(seen).toEqual(['sessions.ask', 'mcp.watch', 'mcp.add', 'sessions.ask'])
 })
 
@@ -214,7 +214,7 @@ test('a disk that takes no write does not keep the chats out of a copy', async (
   expect(codes).toEqual(['ROAM_CHATS_NOT_KEPT'])
 })
 
-test("the sessions behind ADEA's own conversations are listed only for its turns", async () => {
+test("the sessions behind ADEA's own conversations are not among the chats", async () => {
   const { chats, state } = setup()
   const name = `ADEA conversation conv_${'a'.repeat(64)}`
   state.live.push(row('turns-1', name))
@@ -231,13 +231,12 @@ test("the sessions behind ADEA's own conversations are listed only for its turns
       )
     })
   expect(await read(chats.session(HOME)!)).toEqual(['chat-1', 'chat-2'])
-  expect(await read(chats.turns(HOME)!)).toEqual(['chat-1', 'chat-2', 'turns-1'])
 })
 
 test('a message that names its chat by id has its memory too', async () => {
   const { chats, seen } = setup()
   chats
-    .turns(HOME)!
+    .session(HOME)!
     .watch('sessions.ask', { session: { id: 'chat-1' }, text: 'hi' }, { event() {}, end() {} })
   while (!seen.includes('sessions.ask')) await Bun.sleep(1)
   expect(seen).toEqual(['mcp.watch', 'mcp.add', 'sessions.ask'])
