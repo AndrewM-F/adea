@@ -20,6 +20,7 @@ import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.ts'
 import {
   publicationIdentity,
   publicationReceipt,
+  readPublicationEvidenceEffect,
   writePublicationArtifacts,
 } from './production-publication-receipt.ts'
 
@@ -883,7 +884,7 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
       )
       // Evidence only: the publication and Daily advance above already succeeded, so a receipt
       // failure is reported but never fails the publisher. Missing artifacts keep the handoff closed.
-      yield* hostNative(async () => {
+      yield* hostNative(async (signal) => {
         try {
           const evidenceToken =
             process.env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN || process.env.CI_JOB_TOKEN
@@ -897,30 +898,8 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
               process.env.DESKTOP_GITHUB_UNSIGNED_PREVIEW === '1',
             'Missing protected publication receipt context'
           )
-          const read = async (
-            url: string,
-            headers: Record<string, string> = {}
-          ): Promise<unknown> => {
-            try {
-              const response = await fetch(url, {
-                headers,
-                redirect: 'error',
-                cache: 'no-store',
-                signal: AbortSignal.timeout(45_000),
-              })
-              check(
-                response.ok &&
-                  !response.headers.get('x-next-page') &&
-                  !/rel="next"/i.test(response.headers.get('link') ?? ''),
-                'Publication evidence request refused'
-              )
-              const bytes = await response.arrayBuffer()
-              check(bytes.byteLength <= 1_000_000, 'Publication evidence is oversized')
-              return JSON.parse(new TextDecoder().decode(bytes))
-            } catch {
-              throw new Error('Publication evidence readback failed')
-            }
-          }
+          const read = (url: string, headers: Record<string, string> = {}) =>
+            runHostEffect(readPublicationEvidenceEffect(url, headers), signal)
           const identity = await publicationIdentity({
             context,
             admission: admission as Record<string, unknown>,
@@ -941,6 +920,7 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
             daily: (path) =>
               read(`https://adea.dev/releases${path}`, { accept: 'application/json' }),
           })
+          signal.throwIfAborted()
           await writePublicationArtifacts(projectDir, context, completionReceipt)
         } catch (error) {
           console.error(
