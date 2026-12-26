@@ -54,7 +54,7 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
-    "@adea-ai/ui": "0.183.16",
+    "@adea-ai/ui": "0.183.18",
     "@lucide/solid": "1.92.0",
     "@solidjs/web": "2.0.5",
     "solid-js": "2.0.5"
