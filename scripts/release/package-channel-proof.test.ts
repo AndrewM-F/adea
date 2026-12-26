@@ -133,6 +133,10 @@ echo deb > "$4"
   'adea-release': `#!/bin/sh
 case "$1" in
   package-channels)
+    capture="$(dirname "$0")/capture"
+    if [ -d "$capture" ]; then
+      cp "$(dirname "$3")"/Adea-*-linux-x64.* "$3" "$capture/" || exit 1
+    fi
     mkdir -p "$4/apt" "$4/rpm"
     printf 'URIs: https://packages.adea.dev/apt\\nSigned-By: /usr/share/keyrings/adea.gpg\\n' > "$4/apt/adea-desktop.sources"
     echo 'Name: adea' > "$4/rpm/adea.spec"
@@ -196,15 +200,57 @@ test('a fixture proof plans, stages and runs every channel and writes proof.json
   })
 })
 
+test.skipIf(process.platform !== 'linux' || !Bun.which('dpkg-deb'))(
+  'synthetic archives and manifests reproduce across umasks',
+  async () => {
+    await withStubs(async ({ bin, base }) => {
+      await rm(join(bin, 'dpkg-deb'))
+      const capture = join(bin, 'capture')
+      await mkdir(capture)
+      const build = async (mask: number) => {
+        const previous = process.umask(mask)
+        try {
+          await prove({
+            channels: ['apt'],
+            out: join(base, String(mask)),
+            releaseCli: join(bin, 'adea-release'),
+          })
+          const hashes: Record<string, string> = {}
+          for (const name of await readdir(capture)) {
+            const data = await readFile(join(capture, name))
+            hashes[name] = createHash('sha256').update(data).digest('hex')
+            if (name.endsWith('.deb'))
+              expect(Number(data.toString('ascii', 24, 36))).toBe(946684800)
+            if (name.endsWith('.zst'))
+              expect(
+                Number.parseInt(
+                  Buffer.from(Bun.zstdDecompressSync(data)).toString('ascii', 136, 148),
+                  8
+                )
+              ).toBe(946684800)
+            await rm(join(capture, name))
+          }
+          expect(Object.keys(hashes)).toHaveLength(6)
+          return hashes
+        } finally {
+          process.umask(previous)
+        }
+      }
+      expect(await build(0o077)).toEqual(await build(0o022))
+    })
+  }
+)
+
 test('a feed proof checks each asset against its release manifest', async () => {
   await withStubs(async ({ bin, base }) => {
     const feed = join(base, 'feed')
+    await mkdir(join(bin, 'capture'))
     const tags = ['v1.0.0', 'v1.0.1']
     for (const tag of tags) {
       await mkdir(join(feed, tag), { recursive: true })
       const assets = []
       for (const name of [`Adea-${tag}-linux-x64.tar.zst`, `Adea-${tag}-linux-x64.deb`]) {
-        const bytes = Buffer.from(`asset ${name}`)
+        const bytes = Buffer.alloc(512 * 1024 + 17, name)
         await writeFile(join(feed, tag, name), bytes)
         assets.push({
           name,
@@ -230,6 +276,10 @@ test('a feed proof checks each asset against its release manifest', async () => 
     for (const [index, tag] of tags.entries()) {
       const manifest = JSON.parse(await readFile(join(feed, tag, 'release.json'), 'utf8'))
       expect(saved.inputs[index].assets).toEqual(manifest.assets)
+      for (const { name, sha256 } of manifest.assets) {
+        const staged = await readFile(join(bin, 'capture', name))
+        expect(createHash('sha256').update(staged).digest('hex')).toBe(sha256)
+      }
     }
     const path = join(feed, 'v1.0.1', 'release.json')
     const original = await readFile(path, 'utf8')
@@ -242,10 +292,21 @@ test('a feed proof checks each asset against its release manifest', async () => 
     await writeFile(path, original)
 
     // A tampered asset, a missing one and a manifest for another tag are each refused.
-    await writeFile(join(feed, 'v1.0.1', 'Adea-v1.0.1-linux-x64.deb'), 'tampered')
+    const deb = join(feed, 'v1.0.1', 'Adea-v1.0.1-linux-x64.deb')
+    const bytes = await readFile(deb)
+    bytes[bytes.length - 1] = 0
+    await writeFile(deb, bytes)
     await expect(
       prove({ channels: ['apt'], out: join(base, 'tampered'), feed, tags, releaseCli })
     ).rejects.toThrow('Adea-v1.0.1-linux-x64.deb differs from the release manifest')
+    await rm(deb)
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'absent'), feed, tags, releaseCli })
+    ).rejects.toThrow('ENOENT')
+    await mkdir(deb)
+    await expect(
+      prove({ channels: ['apt'], out: join(base, 'directory'), feed, tags, releaseCli })
+    ).rejects.toThrow('differs from the release manifest')
     await writeFile(
       join(feed, 'v1.0.1', 'release.json'),
       JSON.stringify({ tag: 'v1.0.1', channel: 'stable', assets: [] })
