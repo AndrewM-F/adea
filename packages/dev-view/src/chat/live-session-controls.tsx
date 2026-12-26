@@ -5,7 +5,7 @@
 import { modelDisplayName } from '@adea-ai/types/model-providers'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
+import { createNoticeToast, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import { defaultEffortLevel } from '@adea-ai/types'
 import { HarnessMark } from '../harness-mark'
@@ -18,6 +18,7 @@ import {
 import {
   liveEffortCommand,
   liveModelCommand,
+  liveModelSideEffect,
   liveSessionTakesChanges,
 } from './model/live-session-commands'
 
@@ -155,18 +156,33 @@ export function LiveSessionModelControls(
   // state the choice and wait. Not for its own typing, which `type` guards: swapping the pill just
   // picked from would take the keyboard's place with it.
   const changeable = () => liveSessionTakesChanges(props.offer.family) && !props.busy
-  const type = async (command: string | undefined, next: LiveChoice) => {
-    if (command === undefined || sending()) return
+  const type = async (command: string | undefined, next: LiveChoice): Promise<boolean> => {
+    if (command === undefined || sending()) return false
     setSending(true)
     setError(undefined)
     try {
       await props.send(command)
       remember(next)
+      return true
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The terminal did not take the change.')
+      return false
     } finally {
       setSending(false)
     }
+  }
+  const pickModel = async (id: string) => {
+    const label = props.offer.models.find((model) => model.id === id)?.label ?? liveModelLabel(id)
+    const changed = await type(liveModelCommand(props.offer.family, id), {
+      ...choice(),
+      modelId: id,
+    })
+    const also = changed ? liveModelSideEffect(props.offer.family, label) : undefined
+    if (also)
+      notifyInfo(also, {
+        key: 'live-session-model-default',
+        description: 'Its /model command saves the choice as your default.',
+      })
   }
   return (
     <div
@@ -187,7 +203,7 @@ export function LiveSessionModelControls(
           ? {
               onChange: (id: string) => {
                 if (id === modelId() || id === LIVE_DEFAULT_MODEL) return
-                void type(liveModelCommand(props.offer.family, id), { ...choice(), modelId: id })
+                void pickModel(id)
               },
             }
           : {})}

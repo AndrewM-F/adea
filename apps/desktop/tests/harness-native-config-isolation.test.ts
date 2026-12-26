@@ -675,7 +675,8 @@ describe('OpenCode 2.x isolation', () => {
     expect(result.args).toEqual([])
     expect(result.env['XDG_CONFIG_HOME']?.startsWith(`${root}/`)).toBe(true)
     expect(result.env['OPENCODE_CONFIG']).toBe('')
-    expect(result.env['OPENCODE_CONFIG_DIR']).toBe('')
+    // OpenCode 2.6 cannot start on an empty folder name.
+    expect(result.env['OPENCODE_CONFIG_DIR']).toBe(join(result.env['XDG_CONFIG_HOME']!, 'opencode'))
     expect(result.env['OPENCODE_CONFIG_CONTENT']).toBe('')
     expect(calls.map((call) => call.argv.slice(1))).toEqual([
       ['--pure', 'debug', 'config'],

@@ -44,3 +44,16 @@ export function liveEffortCommand(family: string | undefined, level: string): st
   if (!liveSessionTakesChanges(family) || !isHarnessEffort(family, level)) return undefined
   return LIVE_COMMANDS[family!]!.effort(level)
 }
+
+/**
+ * What else a pick changes: Claude Code's `/model <name>` also saves the model as the person's
+ * default for new sessions, and it has no form that takes a name for one session only.
+ */
+export function liveModelSideEffect(
+  family: string | undefined,
+  modelLabel: string
+): string | undefined {
+  return family === 'claude-code'
+    ? `Claude Code also starts new sessions on ${modelLabel} now`
+    : undefined
+}
