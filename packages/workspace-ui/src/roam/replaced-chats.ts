@@ -8,6 +8,7 @@ import type { RoamProviderOps } from '@adea-ai/types/roam/providers'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { type Accessor, createEffect, createMemo, createSignal } from 'solid-js'
 
+import type { NewConversationStart } from '../new-conversation'
 import { createUsableOnce } from './usable-once'
 
 export type ReplacedChats = Readonly<{
@@ -92,3 +93,12 @@ export function createReplacedChats(
     startsWith: (agentId) => on() && (agentId === undefined || agentId === input.lead()),
   }
 }
+
+/** A one-to-one chat that the person pays for: the first of these is what a Roam that is on by default
+ * is downloaded for. */
+export const needsRoam = (
+  start: Pick<NewConversationStart, 'groupAgentIds' | 'leadModel'>
+): boolean =>
+  !start.groupAgentIds &&
+  start.leadModel !== undefined &&
+  start.leadModel.fundingSource !== 'hq_managed'

@@ -85,7 +85,7 @@ import {
 import type { RoamAgentOps } from './roam/areas'
 import type { RoamChatHost, RoamChatOps } from './roam/chat-host'
 import { RoamPane } from './roam/pane-surface'
-import { createReplacedChats } from './roam/replaced-chats'
+import { createReplacedChats, needsRoam } from './roam/replaced-chats'
 import { RoamRouteProvider, type RoamRoute } from './roam/route'
 import { createRoamHost, type RoamOpened } from './roam/session-host'
 import {
@@ -841,6 +841,11 @@ export function ConventionalWorkspaceShell(props: {
         })
       return
     }
+    // On by default, Roam is downloaded once a chat needs it. This one does not wait for it.
+    if (replaced.own() && needsRoam(start))
+      void services()
+        ?.roamHost?.('begin')
+        .catch(() => {})
     if (await startOnRoam(start, left)) return
     const home = controller.workspaceId
     const channel = await (

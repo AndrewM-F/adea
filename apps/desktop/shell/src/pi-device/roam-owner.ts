@@ -5,7 +5,7 @@
 // Roam works on after its page is gone, so it must never outlive Adea with a run in it: the bridge
 // stops every run and then Roam when its stdin closes, whether Adea quit, was turned off or died.
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { writeFileDurably } from '../durable-file'
@@ -47,8 +47,12 @@ type Options = Readonly<{
   /** The bridge file, ready to run on this release's Node. */
   bridge: (release: StagedRoamRelease) => string
   host: (release: StagedRoamRelease) => SelectedHost | undefined
-  /** The person's saved choice, read by this shell itself. */
+  /** The person's saved choice, read by this shell itself, or a default that has begun. */
   wanted: () => boolean
+  /** On without a choice of the person's. */
+  byDefault?: () => boolean
+  /** The first need of a Roam that is on by default. */
+  begin?: () => void
   /** The workspace whose chats run here on the person's own account, or undefined when the active
    * one is paid for or governed by somebody else. */
   scope: () => Scope | undefined
@@ -173,16 +177,41 @@ export function roamScope(
   return own ? identity.currentScope() : undefined
 }
 
-/** The right to run here as the desktop's identity knows it, and how it is asked for again. */
+/** Whether a Roam that is on by default was needed yet. Its download is large, so it waits for the
+ * first chat it could run or for the person to look at it in Settings, and then goes on by itself. */
+export function roamBegun(dataDir: string, log?: (line: string) => void) {
+  const file = join(dataDir, 'roam-begun')
+  let begun = existsSync(file)
+  return {
+    begun: () => begun,
+    begin(): void {
+      begun = true
+      try {
+        writeFileDurably(file, '', { mode: 0o600, directoryMode: 0o700 })
+      } catch {
+        // It holds until Adea quits; the next need asks again.
+        log?.('desktop shell: Pi Roam begin not saved')
+      }
+    },
+  }
+}
+
+/** The right to run here as the desktop's identity knows it, and how it is asked for again. Without a
+ * choice (`undefined`) Roam is on in the computer's own workspace only. */
 export function roamRight(
   identity: Parameters<typeof roamScope>[0] &
     Readonly<{ renewMembership: (withinMs: number) => Promise<void> }>,
-  turnedOn: () => boolean
-): Pick<Options, 'wanted' | 'scope' | 'renew'> {
+  choice: () => boolean | undefined,
+  first: Pick<ReturnType<typeof roamBegun>, 'begun' | 'begin'>
+): Pick<Options, 'wanted' | 'scope' | 'renew' | 'byDefault' | 'begin'> {
+  const turnedOn = () => choice() === true
+  const byDefault = () => choice() === undefined && identity.identityKind() === 'guest'
   return {
-    wanted: turnedOn,
+    wanted: () => turnedOn() || (byDefault() && first.begun()),
     scope: () => roamScope(identity, turnedOn),
     renew: (withinMs) => identity.renewMembership(withinMs),
+    byDefault,
+    begin: first.begin,
   }
 }
 
@@ -633,6 +662,7 @@ export function createRoamOwner(options: Options) {
     const { phase, receivedBytes, totalBytes } = runtime.status()
     return {
       on: ['own', 'paid'].includes(right()?.kind ?? ''),
+      ...(!closed && options.byDefault?.() ? { byDefault: true as const } : {}),
       state,
       ...(code ? { code } : {}),
       ...(state === 'installing' && totalBytes !== undefined
@@ -653,6 +683,14 @@ export function createRoamOwner(options: Options) {
     retry,
     /** What Settings asks. Answers at once: a first start can take minutes. */
     control(action: RoamHostAction): RoamHostStatus {
+      if (action === 'begin') {
+        // One that began is left alone: a failed start is tried again only when the person asks.
+        if (!options.wanted() && options.byDefault?.()) {
+          options.begin?.()
+          void apply()
+        }
+        return status()
+      }
       // The right to run here can also come with no event: the account server's word is renewed
       // for the workspace that is already open.
       if (action === 'apply' || (action === 'status' && state === 'off' && options.wanted()))

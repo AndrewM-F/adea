@@ -44,7 +44,7 @@ async function show(first: RoamHostStatus | 'elsewhere', on = first !== 'elsewhe
           setEnabled(next)
         }}
         host={async (action: RoamHostAction) => {
-          if (action !== 'status') log.push(action)
+          if (action !== 'status' && action !== 'begin') log.push(action)
           if (status === 'elsewhere') throw Object.assign(new Error('off'), { code: 'off' })
           return status
         }}
@@ -101,6 +101,52 @@ test('turned off or reinstalled, Roam no longer counts as one that worked here',
   await page.settle()
   expect(page.log).toEqual(['save false', 'apply'])
   expect(localStorage.getItem(KEPT)).toBeNull()
+})
+
+const theSwitch = () => document.querySelector<HTMLInputElement>('[role="switch"]')!
+
+test('on by default, it says what is downloaded and how to say no, and off is saved', async () => {
+  const [enabled, setEnabled] = createSignal<boolean | undefined>(undefined)
+  const asked: string[] = []
+  let status: RoamHostStatus = {
+    on: true,
+    byDefault: true,
+    state: 'installing',
+    phase: 'downloading',
+    receivedBytes: 20_000_000,
+    totalBytes: 120_000_000,
+  }
+  dispose = render(
+    () => (
+      <RoamHostSection
+        enabled={enabled()}
+        onEnabledChange={async (next) => {
+          asked.push(`save ${next}`)
+          setEnabled(next)
+        }}
+        host={async (action) => {
+          asked.push(action)
+          return status
+        }}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  // To look at it is a first need of it.
+  expect(asked).toEqual(['begin'])
+  expect(theSwitch().checked).toBe(true)
+  const text = document.body.textContent ?? ''
+  expect(text).toContain('20 of 120 MB')
+  expect(text).toContain('about 120 MB, and about 520 MB on disk')
+  expect(text).toContain('Turn it off here')
+  status = { on: false, state: 'off' }
+  theSwitch().click()
+  await settle()
+  await settle()
+  expect(asked).toEqual(['begin', 'save false', 'apply'])
+  expect(theSwitch().checked).toBe(false)
+  expect(document.body.textContent).not.toContain('On by default')
 })
 
 test('unpacking and a slow first start say that they can take minutes, not that they failed', async () => {

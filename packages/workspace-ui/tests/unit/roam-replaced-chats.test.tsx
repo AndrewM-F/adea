@@ -6,7 +6,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createRoot, createSignal, flush } = await import('solid-js')
-const { createReplacedChats } = await import('../../src/roam/replaced-chats')
+const { createReplacedChats, needsRoam } = await import('../../src/roam/replaced-chats')
 const { forgetRoamUsable } = await import('../../src/roam/usable-once')
 const { EarlierConversationsList } = await import('../../src/roam/earlier-list')
 const { Button } = await import('@adea-ai/ui/components/ui/button')
@@ -260,6 +260,19 @@ test('an account’s workspace is not asked for a key by this rule', () => {
   serve(false)
   expect(replaced.own()).toBe(false)
   expect(fake.watched()).toBe(0)
+})
+
+const paidBy = (fundingSource: 'byo_api' | 'external_subscription' | 'hq_managed') => ({
+  leadModel: { provider: 'openai', providerModel: 'm', fundingSource },
+})
+
+test('Roam is needed first by a one-to-one chat that the person pays for', () => {
+  expect(needsRoam(paidBy('byo_api'))).toBe(true)
+  expect(needsRoam(paidBy('external_subscription'))).toBe(true)
+  expect(needsRoam(paidBy('hq_managed'))).toBe(false)
+  // Another agent's chat, one without a model yet, and a group.
+  expect(needsRoam({})).toBe(false)
+  expect(needsRoam({ ...paidBy('byo_api'), groupAgentIds: ['a', 'b'] })).toBe(false)
 })
 
 test('a conversation in the list above is not listed under Earlier conversations again', async () => {

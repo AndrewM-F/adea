@@ -271,7 +271,7 @@ export type WorkspacePreferences = Readonly<{
   executionMode: ExecutionMode | null
   /** Desktop launch preference, read once when the native shell starts. */
   desktopClientOnly?: boolean
-  /** This computer's own chats run on Pi Roam. Off unless turned on. */
+  /** This computer's own chats run on Pi Roam. Unset, only those of its own workspace do. */
   roamRuntime?: boolean
   /** New conversations with ADEA's agents run on Pi Roam too. Off, and not offered in Settings yet. */
   roamTurns?: boolean
@@ -753,8 +753,8 @@ export type WorkspacePlatformServices = Readonly<{
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
   /** Desktop-only workspace memory; omitted on the web. */
   memory?: WorkspaceMemoryService
-  /** This workspace's Pi Roam. Present only while its chats run there (`roamRuntime`, off by
-   * default); without it nothing of Roam is shown. The same object for as long as it is present. */
+  /** This workspace's Pi Roam. Present only while its chats run there (`roamRuntime`); without
+   * it nothing of Roam is shown. The same object for as long as it is present. */
   roam?: RoamConnection<RoamOps>
   /** Desktop-only: this computer's Pi Roam itself, for Settings. */
   roamHost?: (action: RoamHostAction) => Promise<RoamHostStatus>
