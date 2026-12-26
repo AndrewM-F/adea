@@ -737,7 +737,41 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         return undefined
       }
     },
+    recordDelivered: ({ messageId, ...delivered }) =>
+      recordLanePrompt({
+        ...delivered,
+        facts: { followUpMessageId: messageId },
+        sourceEventId: `host:follow-up:${delivered.run.id}:${messageId}`,
+      }),
   })
+  /** Records a later message handed to a run's structured lane as its `turn.user_input`. */
+  function recordLanePrompt(params: {
+    session: RuntimeSession
+    run: HarnessRun
+    text: string
+    bytes: number
+    acpConnectionId: string
+    acpConnectionGeneration: number
+    facts: Readonly<Record<string, string>>
+    sourceEventId: string
+  }): void {
+    appendEventFact({
+      session: params.session,
+      harnessRunId: params.run.id,
+      kind: 'turn.user_input',
+      classification: 'workspace_private',
+      payload: {
+        harnessRunId: params.run.id,
+        ...transcriptPromptText(params.text),
+        transport: 'acp',
+        acpConnectionId: params.acpConnectionId,
+        acpConnectionGeneration: params.acpConnectionGeneration,
+        bytes: params.bytes,
+        ...params.facts,
+      },
+      sourceEventId: params.sourceEventId,
+    })
+  }
   /**
    * adea#451: a correction for the running turn (`dev.session.steer`). Codex in its TUI takes it in
    * the turn through its own app-server; a structured lane takes it as the same run's next turn.
@@ -753,22 +787,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     codexFollower: (harnessRunId) => codexFollowers.get(harnessRunId),
     family: (installationId) =>
       inventory.read(input.scope).connections.find((entry) => entry.id === installationId)?.family,
-    recordDelivered: (delivered) =>
-      appendEventFact({
-        session: delivered.session,
-        harnessRunId: delivered.run.id,
-        kind: 'turn.user_input',
-        classification: 'workspace_private',
-        payload: {
-          harnessRunId: delivered.run.id,
-          ...transcriptPromptText(delivered.text),
-          transport: 'acp',
-          acpConnectionId: delivered.acpConnectionId,
-          acpConnectionGeneration: delivered.acpConnectionGeneration,
-          bytes: delivered.bytes,
-          steerCommandId: delivered.commandId,
-        },
-        sourceEventId: `host:steer:${delivered.commandId}`,
+    recordDelivered: ({ commandId, ...delivered }) =>
+      recordLanePrompt({
+        ...delivered,
+        facts: { steerCommandId: commandId },
+        sourceEventId: `host:steer:${commandId}`,
       }),
   })
   onRunObserved = (run) => steer.observeRun(run)

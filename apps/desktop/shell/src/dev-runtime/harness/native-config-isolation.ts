@@ -394,7 +394,7 @@ export function opencodeConfigPathInside(stdout: string, home: string): boolean 
 /**
  * OpenCode 2.x isolation: a per-launch config home whose global config denies every MCP server
  * and every non-built-in plugin. The person's own config layers (`OPENCODE_CONFIG`,
- * `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`) are cleared for the launch, since their rank
+ * `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`) are replaced for the launch, since their rank
  * against a global policy is not documented. Refused on Windows, when the person's global config is
  * not a JSONC object, or when OpenCode does not confirm it reads the isolated home.
  */
@@ -425,7 +425,9 @@ export async function opencodeV2Isolation(
   const env: Record<string, string> = {
     XDG_CONFIG_HOME: home,
     OPENCODE_CONFIG: '',
-    OPENCODE_CONFIG_DIR: '',
+    // OpenCode makes this folder when it starts and fails on an empty name, so it names the isolated
+    // folder instead of being cleared.
+    OPENCODE_CONFIG_DIR: join(home, 'opencode'),
     OPENCODE_CONFIG_CONTENT: '',
   }
   const confirmed = await input

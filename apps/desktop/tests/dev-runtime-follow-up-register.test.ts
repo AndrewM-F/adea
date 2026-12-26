@@ -614,6 +614,8 @@ describe('follow-up production registration and M10 gate', () => {
           text: 'src/a.ts:3 rename this\nsrc/b.ts:9 and this',
         },
       ])
+      // The harness's own session log reports a typed message, so the host does not add it again.
+      expect(s.host.events.events().some((event) => event.kind === 'turn.user_input')).toBe(false)
       // A terminal that is gone takes nothing: the queue says so instead of typing into it.
       alive = false
       expect(value(await s.execute(s.command({ ...s.target, action: 'read' }))).delivery).toBe(
@@ -677,15 +679,25 @@ describe('follow-up production registration and M10 gate', () => {
         )
       )
       expect(reset.items).toEqual([])
-      expect(JSON.stringify(s.host.events.events())).not.toContain('"text"')
+      const events = s.host.events.events()
       expect(
-        s.host.events
-          .events()
-          .some(
-            (event) =>
-              event.kind === 'queue.updated' &&
-              (event.payload as { change: string }).change === 'cancelled'
-          )
+        JSON.stringify(events.filter((event) => event.kind === 'queue.updated'))
+      ).not.toContain('"text"')
+      // Only the message that was sent is in the conversation, once, for this device's chat.
+      expect(events.filter((event) => event.kind === 'turn.user_input')).toMatchObject([
+        {
+          harnessRunId: 'run-1',
+          source: 'host',
+          classification: 'workspace_private',
+          payload: { text: 'first', transport: 'acp', followUpMessageId: 'a' },
+        },
+      ])
+      expect(
+        events.some(
+          (event) =>
+            event.kind === 'queue.updated' &&
+            (event.payload as { change: string }).change === 'cancelled'
+        )
       ).toBe(true)
     } finally {
       s.cleanup()

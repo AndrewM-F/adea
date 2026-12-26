@@ -54,6 +54,19 @@ export function registerFollowUpQueue(input: {
   /** Times each warm structured turn from its handoff (adea#449); see first-reply.ts. */
   firstReply?: FirstReplyRecorder
   familyOf?: (installationId: string) => string | undefined
+  /**
+   * Records a message handed to the structured lane as the run's `turn.user_input`. A message typed
+   * into a terminal is not recorded here: the harness's own session log reports it.
+   */
+  recordDelivered: (delivered: {
+    session: RuntimeSession
+    run: HarnessRun
+    messageId: string
+    text: string
+    bytes: number
+    acpConnectionId: string
+    acpConnectionGeneration: number
+  }) => void
 }) {
   /**
    * The terminal a run's agent TUI takes typed follow-ups in, as the delivery binding names it:
@@ -188,6 +201,7 @@ export function registerFollowUpQueue(input: {
       runtimeSessionId,
       generation,
       runId,
+      messageId,
       text,
       images,
       signal,
@@ -259,7 +273,18 @@ export function registerFollowUpQueue(input: {
         signal,
       })
       if (!result.ok) input.firstReply?.fail(runtimeSessionId, result.code, 'harness_ready')
-      return { ok: result.ok && result.bytes === new TextEncoder().encode(text).byteLength }
+      if (!result.ok || result.bytes !== new TextEncoder().encode(text).byteLength)
+        return { ok: false }
+      input.recordDelivered({
+        session,
+        run,
+        messageId,
+        text,
+        bytes: result.bytes,
+        acpConnectionId: lane.id,
+        acpConnectionGeneration: lane.generation,
+      })
+      return { ok: true }
     },
   })
   input.authority.registerCommandProvider('dev.session.followUps', (command, identity) => {

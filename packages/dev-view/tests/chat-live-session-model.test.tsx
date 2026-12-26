@@ -15,7 +15,7 @@ const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
 const { resetTuiTurns } = await import('../src/chat/tui-conversation')
 const { sessionTerminalRun } = await import('../src/chat/model/terminal-run')
 const { liveModelLabel } = await import('../src/chat/live-session-controls')
-const { liveEffortCommand, liveModelCommand, liveSessionTakesChanges } =
+const { liveEffortCommand, liveModelCommand, liveModelSideEffect, liveSessionTakesChanges } =
   await import('../src/chat/model/live-session-commands')
 const { pause } = await import('./until')
 
@@ -248,6 +248,11 @@ test("a running harness's model and level change with its own command, typed as 
   expect(liveEffortCommand('claude-code', 'max')).toBe('/effort max')
   expect(liveModelCommand('pi', 'anthropic/claude-sonnet')).toBe('/model anthropic/claude-sonnet')
   expect(liveEffortCommand('pi', 'xhigh')).toBe('/thinking xhigh')
+  // Claude Code's command also saves the model as the default for new sessions; Pi's does not.
+  expect(liveModelSideEffect('claude-code', 'Haiku')).toBe(
+    'Claude Code also starts new sessions on Haiku now'
+  )
+  expect(liveModelSideEffect('pi', 'Haiku')).toBeUndefined()
   // A level the harness does not take, or a model that is not one argument, types nothing.
   expect(liveEffortCommand('pi', 'max')).toBeUndefined()
   expect(liveModelCommand('claude-code', 'opus\r/exit')).toBeUndefined()
