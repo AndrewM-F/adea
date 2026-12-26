@@ -817,7 +817,7 @@ function windowsFeed() {
   // The planner needs every direct download of the release page next to the Scoop payload.
   const names = [
     'macos-arm64.dmg',
-    'windows-x64-Setup.zip',
+    'windows-x64-Setup.exe',
     'linux-x64.deb',
     'linux-x64.AppImage',
     'windows-x64.tar.zst',
