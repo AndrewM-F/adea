@@ -517,6 +517,30 @@ describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=server', 
     expect(readFileSync(join(foreignBin, 'adea'), 'utf8')).toBe('not ours\n')
   })
 
+  test('an incomplete Stable server asset does not fall back to Daily or a desktop digest', async () => {
+    const previous = releases
+    const stable = release(latest)
+    const serverAsset = stable.assets.find((asset) => asset.name === cliAsset(latest))!
+    releases = [
+      {
+        ...stable,
+        assets: [
+          { name: serverAsset.name, size: serverAsset.size },
+          ...stable.assets.filter((asset) => asset !== serverAsset),
+        ],
+      },
+      release(daily),
+    ]
+    try {
+      const { code, output } = await cli()
+      expect(code).toBe(1)
+      expect(output).toContain('has no linux-x64 Adea Server build with a published checksum')
+      expect(requests).toEqual(['/releases/channels/stable.json'])
+    } finally {
+      releases = previous
+    }
+  })
+
   test('refuses an unknown product and a release without an Adea Server build', async () => {
     const unknown = await install({ ADEA_INSTALL: 'vps' })
     expect(unknown.code).toBe(1)
