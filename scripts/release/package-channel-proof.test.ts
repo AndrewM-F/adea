@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -127,7 +128,7 @@ exit 0
   gpgconf: '#!/bin/sh\nexit 0\n',
   'dpkg-deb': `#!/bin/sh
 find "$3/DEBIAN" -type d -perm 0755 | grep -q . || exit 1
-find "$3/opt/Adea/bin" -name launcher -perm 0755 | grep -q . || exit 1
+find "$3/usr/lib/adea-desktop/bin" -name launcher -perm 0755 | grep -q . || exit 1
 echo deb > "$4"
 `,
   'adea-release': `#!/bin/sh
@@ -200,8 +201,37 @@ test('a fixture proof plans, stages and runs every channel and writes proof.json
   })
 })
 
+function archiveMember(stdin: Uint8Array, path: string) {
+  const result = Bun.spawnSync(['tar', '-xOf', '-', path], { stdin })
+  expect(result.exitCode).toBe(0)
+  return result.stdout.toString()
+}
+
+function checkFixtureBundles(capture: string, tag: string) {
+  const base = join(capture, `Adea-${tag}-linux-x64`)
+  const deb = Bun.spawnSync(['dpkg-deb', '--fsys-tarfile', base + '.deb'])
+  expect(deb.exitCode).toBe(0)
+  const portable = Bun.zstdDecompressSync(readFileSync(base + '.tar.zst'))
+  const root = './usr/lib/adea-desktop'
+  for (const path of ['bin/launcher', 'Resources/version.json']) {
+    expect(archiveMember(deb.stdout, `${root}/${path}`)).toBe(
+      archiveMember(portable, `Adea/${path}`)
+    )
+  }
+  expect(JSON.parse(archiveMember(portable, 'Adea/Resources/version.json')).version).toBe(
+    tag.slice(1)
+  )
+  expect(archiveMember(deb.stdout, root + '/Resources/app/.adea-linux-package')).toBe('deb\n')
+  expect(archiveMember(deb.stdout, './usr/bin/adea-desktop')).toContain(
+    '/usr/lib/adea-desktop/bin/launcher'
+  )
+  const listing = Bun.spawnSync(['tar', '-tf', '-'], { stdin: portable })
+  expect(listing.exitCode).toBe(0)
+  expect(listing.stdout.toString()).not.toContain('.adea-linux-package')
+}
+
 test.skipIf(process.platform !== 'linux' || !Bun.which('dpkg-deb'))(
-  'synthetic archives and manifests reproduce across umasks',
+  'synthetic archives match the installed layout and reproduce across umasks',
   async () => {
     await withStubs(async ({ bin, base }) => {
       await rm(join(bin, 'dpkg-deb'))
@@ -215,6 +245,7 @@ test.skipIf(process.platform !== 'linux' || !Bun.which('dpkg-deb'))(
             out: join(base, String(mask)),
             releaseCli: join(bin, 'adea-release'),
           })
+          for (const tag of ['v9.0.0', 'v9.0.1']) checkFixtureBundles(capture, tag)
           const hashes: Record<string, string> = {}
           for (const name of await readdir(capture)) {
             const data = await readFile(join(capture, name))
