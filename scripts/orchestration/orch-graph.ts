@@ -507,8 +507,9 @@ export function buildTasks(
             // ADEA_TEST_TIMEOUT_MS (CI sets 30s); it changes how long a test may run, not what a pass means.
             // A cached task sees only the environment it declares. ADEA_JUNIT_DIR must reach the suite or it
             // writes no report (the first qualification proof run got one JUnit file out of 24 tasks). It is
-            // untracked: where the report goes does not change what the suite proves.
-            rest: { untrackedEnv: ['ADEA_TEST_TIMEOUT_MS', 'ADEA_JUNIT_DIR'] },
+            // untracked: where the report goes does not change what the suite proves. BUN_OPTIONS carries the
+            // release run's one repeat of a failed test (test-suite, bin/t.ts).
+            rest: { untrackedEnv: ['ADEA_TEST_TIMEOUT_MS', 'ADEA_JUNIT_DIR', 'BUN_OPTIONS'] },
           })
       if (!rule.testedByCoverage) all.test.push(name)
     }

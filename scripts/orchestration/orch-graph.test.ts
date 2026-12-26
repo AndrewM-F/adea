@@ -441,6 +441,7 @@ test('cached test tasks receive the CI test timeout', () => {
   for (const [name, definition] of cachedTests) {
     if (definition.cache === false) continue
     expect(definition.cache.untrackedEnv ?? [], name).toContain('ADEA_TEST_TIMEOUT_MS')
+    expect(definition.cache.untrackedEnv ?? [], name).toContain('BUN_OPTIONS')
     expect(definition.cache.env ?? [], name).not.toContain('ADEA_TEST_TIMEOUT_MS')
   }
 })

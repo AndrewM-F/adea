@@ -152,7 +152,8 @@ export async function patchChangedReadState(
   const before = settledIdle(queryClient, workspaceId)
   if (!read || !before || channelIds.length === 0 || channelIds.length > READ_STATE_DELTA_LIMIT)
     return false
-  const readAt = before.state.dataUpdatedAt
+  // Counted, not timed: two updates within one millisecond carry the same time.
+  const updates = before.state.dataUpdateCount
   let answer: ReadStateResponse
   try {
     answer = await read(channelIds)
@@ -160,7 +161,7 @@ export async function patchChangedReadState(
     return false
   }
   const after = settledIdle(queryClient, workspaceId)
-  if (!after || after.state.dataUpdatedAt !== readAt || !Array.isArray(answer?.readState))
+  if (!after || after.state.dataUpdateCount !== updates || !Array.isArray(answer?.readState))
     return false
   queryClient.setQueryData<ReadStateResponse>(readStateQueryKeys.detail(workspaceId), (previous) =>
     previous
