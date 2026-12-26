@@ -32,6 +32,7 @@ import { dirname, join } from 'node:path'
 import { Effect } from 'effect'
 
 import { HostOperationFailure, hostSync, runHostSync } from '../tooling/host-effect.ts'
+import { liveIconSlots } from './live-icon.ts'
 
 /** POSIX shell single quoting. */
 export const shellQuote = (value: string): string => `'${String(value).replaceAll("'", `'\\''`)}'`
@@ -430,21 +431,10 @@ const installIconEffect = (
   Effect.gen(function* () {
     const iconset = join(work, 'AppIcon.iconset')
     yield* hostSync(() => mkdirSync(iconset))
-    for (const size of [16, 32, 128, 256, 512])
-      for (const [scale, suffix] of [
-        [1, ''],
-        [2, '@2x'],
-      ] as const) {
-        const pixels = String(Math.min(size * scale, 1024))
-        yield* runQuietly('sips', [
-          '-z',
-          pixels,
-          pixels,
-          icon,
-          '--out',
-          join(iconset, `icon_${size}x${size}${suffix}.png`),
-        ])
-      }
+    for (const { name, pixels } of liveIconSlots) {
+      const side = String(pixels)
+      yield* runQuietly('sips', ['-z', side, side, icon, '--out', join(iconset, name)])
+    }
     // osacompile's applet names its icon `applet` (CFBundleIconFile); replace that file.
     yield* runQuietly('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'applet.icns')])
     // A newer applet also carries its icon in an asset catalog, which macOS prefers.
