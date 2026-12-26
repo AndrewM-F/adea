@@ -114,12 +114,14 @@ export type HarnessFamilySpec = Readonly<{
    * For a harness with several ways to sign in, any one of which is enough (Gemini CLI: its Google
    * sign-in file, an API key in the environment, a `.env` beside its settings). Existence only:
    * files are looked for under `homeEnv` (else HOME) and never opened, and an environment variable
-   * counts when it is set, its value never read. None present classifies `auth: 'required'`; the
-   * Keychain items in `authKeychainServices` are checked after these.
+   * counts when it is set, its value never read. `dataFiles` are looked for the same way in the
+   * user's data folder (XDG_DATA_HOME, else ~/.local/share). None present classifies
+   * `auth: 'required'`; the Keychain items in `authKeychainServices` are checked after these.
    */
   authAnyOf?: Readonly<{
     homeEnv?: string
     files: readonly string[]
+    dataFiles?: readonly string[]
     env: readonly string[]
   }>
   /** Declared capabilities implied by protocol and driver support. */
@@ -233,7 +235,15 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     homeRelativePaths: ['.local/bin'],
     absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
     versionArgv: ['--version'],
-    authMarkers: ['.local/share/opencode/auth.json'],
+    authMarkers: [],
+    // OpenCode 1 keeps its sign-ins in `auth.json`. OpenCode 2 keeps them in its database and never
+    // writes that file. The database only shows that OpenCode has run, so one that has run and is
+    // not signed in is offered too, and asks for the sign-in itself.
+    authAnyOf: {
+      files: [],
+      dataFiles: ['opencode/auth.json', 'opencode/opencode.db'],
+      env: ['OPENCODE_API_KEY'],
+    },
     capabilities: ['native', 'models', 'slash_commands', 'resume'],
     // The ACP driver waits for OpenCode to exit when a run is stopped. Whether OpenCode sends ACP
     // usage updates is unverified here, so no `usage`.

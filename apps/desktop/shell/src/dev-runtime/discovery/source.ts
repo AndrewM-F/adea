@@ -360,9 +360,14 @@ function classifyAnyOf(
   const configured = signals.homeEnv ? env[signals.homeEnv]?.trim() : undefined
   const root = configured || env.HOME
   if (!root) return { state: 'unknown' }
-  for (const file of signals.files) {
+  const data = env.XDG_DATA_HOME?.trim() || `${env.HOME ?? root}/.local/share`
+  const files = [
+    ...signals.files.map((file) => `${root}/${file}`),
+    ...(signals.dataFiles ?? []).map((file) => `${data}/${file}`),
+  ]
+  for (const file of files) {
     try {
-      if (probe.isRegularFile(`${root}/${file}`)) return { state: 'ready' }
+      if (probe.isRegularFile(file)) return { state: 'ready' }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EACCES')
         return { state: 'unknown', permissionDenied: true }
