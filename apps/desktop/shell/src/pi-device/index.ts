@@ -40,7 +40,13 @@ import {
   PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
   PEER_DEV_RELAY_SCHEMA_VERSION,
 } from '../../../../../packages/types/src/peer-dev'
-import { createOctyGate, octyAccess, type OctyAccessPrompt, type OctyHost } from './octy-gate'
+import {
+  createOctyGate,
+  octyAccess,
+  octyTurnedOff,
+  type OctyAccessPrompt,
+  type OctyHost,
+} from './octy-gate'
 import { createOctyIdentityStore, octyIdentityPath } from './octy-identity'
 import {
   createOctyMachines,
@@ -1146,6 +1152,7 @@ export function createPiDeviceManager(
             return 'unknown'
           }
         },
+        octyOffHere: () => octyTurnedOff(controlGrants, workspaceId),
         resultSeal: async () => {
           if (!(await sealsNames())) return undefined
           // The newest version, read now: the kept ones only open, and may be from before someone left.

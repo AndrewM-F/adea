@@ -207,6 +207,11 @@ export function octyAccess(
   return { access: grant.access, grantId: grant.id }
 }
 
+/** Whether this machine's person turned Octy's access off, which no request of Octy's asks about. */
+export function octyTurnedOff(store: ControlGrantStore, workspaceId: string): boolean {
+  return store.find(octyPeerId(workspaceId), workspaceId)?.revokedAt !== undefined
+}
+
 /**
  * Sets Octy's access to this machine, as this machine's person chose it here: `off` revokes the
  * grant (and, with it, every grant on an SSH machine made from it: control-register.ts).

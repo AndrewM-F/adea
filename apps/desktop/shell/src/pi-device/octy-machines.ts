@@ -21,6 +21,10 @@ import {
   type RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import {
+  devOperationDecoders,
+  type DevOperation,
+} from '../../../../../packages/types/src/dev-runtime'
 import { devOperationDefinitions } from '../../../../../packages/types/src/dev-runtime-registry'
 import {
   PEER_DEV_COMMAND_LIFETIME_MS,
@@ -28,8 +32,10 @@ import {
   PEER_DEV_OCTY_ASKED,
   PEER_DEV_OCTY_RELAY_SCHEMA_VERSION,
   PEER_DEV_REQUEST_PATH,
+  PEER_FILE_MAX_WRITE_BYTES,
   PEER_TERMINAL_MAX_WRITE_BYTES,
   isPeerDevOperation,
+  isPeerSessionReview,
   parsePeerDevRequest,
   parsePeerResource,
   peerDevTier,
@@ -86,6 +92,12 @@ export type OctyRuntimeNode = Readonly<{
 export type OctyMachines = Readonly<{
   list(): Promise<OctyMachinesAnswer>
   run(input: unknown): Promise<OctyMachinesAnswer>
+  /**
+   * Whether a change could run, before its person is asked (with `body`) and while they are
+   * (without): a 4xx is a certain refusal with its reason (adea#527). It reads only, and never asks
+   * the machine's person.
+   */
+  check(input: unknown): Promise<OctyMachinesAnswer>
   /** Records one of Octy's finished deliverables for the Results shelf (adea#447). */
   publish(input: unknown): Promise<OctyMachinesAnswer>
 }>
@@ -126,11 +138,23 @@ const PEER_BODIES: Readonly<Record<string, string>> = {
   'peer.hello': '{}',
 }
 
+/** Bodies Octy writes in plain words, which this machine turns into what a machine reads. */
+const OCTY_BODIES: Readonly<Record<string, string>> = {
+  'dev.files.write':
+    '{ worktreeId: string; path: string (relative to the worktree\'s folder, "src/main.ts"); text: string (the whole file) }',
+  'dev.files.read':
+    '{ worktreeId: string; path: string (relative to the worktree\'s folder, "src/main.ts"); offset?: uint64-string; length?: integer }',
+  'dev.files.list':
+    '{ worktreeId: string; path: string (relative to the worktree\'s folder, "." for the folder itself); cursor?: string; limit?: integer(1..500); includeHidden?: boolean }',
+  'dev.files.stat':
+    '{ worktreeId: string; path: string (relative to the worktree\'s folder, "src/main.ts") }',
+}
+
 /** The body an operation takes, as the Dev Runtime registry writes it, so Octy can fix a call. */
 export function octyExpectedBody(operation: unknown): string | undefined {
   if (typeof operation !== 'string') return undefined
-  const peer = PEER_BODIES[operation]
-  if (peer) return peer
+  const own = PEER_BODIES[operation] ?? OCTY_BODIES[operation]
+  if (own) return own
   const definition = (devOperationDefinitions as Record<string, { body?: unknown } | undefined>)[
     operation
   ]
@@ -167,6 +191,22 @@ export function octyRunRequest(
     const { text: _text, ...rest } = body
     body = { ...rest, data: bytes.toString('base64') }
   }
+  if (operation === 'dev.files.write') {
+    if (typeof body.text === 'string') {
+      if (body.content !== undefined) return { message: 'body: give text or content, not both' }
+      const bytes = Buffer.from(body.text, 'utf8')
+      if (bytes.byteLength > PEER_FILE_MAX_WRITE_BYTES)
+        return { message: `body.text: at most ${PEER_FILE_MAX_WRITE_BYTES} bytes in one save` }
+      const { text: _text, ...rest } = body
+      body = { ...rest, content: bytes.toString('base64') }
+    }
+    body = { eolPolicy: 'preserve', ...body }
+  }
+  if (worktreeBinding(operation) && !plainPaths(body).every(isRelativePath))
+    return {
+      message:
+        'body.path: expected a path relative to the worktree\'s folder, with forward slashes, like "src/main.ts" ("." for the folder itself)',
+    }
   if (peerJsonBytes(body) > PEER_DEV_MAX_BODY_BYTES) return { message: 'body: too large' }
   let resource = call.resource
   if (resource !== undefined && !parsePeerResource(resource))
@@ -197,6 +237,103 @@ export function octyRunRequest(
   })
   if (!request) return { message: 'the call is not a Dev request this machine can send' }
   return { request, machineId: call.machineId }
+}
+
+/** The paths Octy wrote as plain text; a full `WorkspacePath` is left to the machine. */
+function plainPaths(body: Readonly<Record<string, unknown>>): readonly string[] {
+  if (typeof body.worktreeId !== 'string') return []
+  const all = [body.path, ...(Array.isArray(body.paths) ? body.paths : [])]
+  return all.filter((path): path is string => typeof path === 'string')
+}
+
+/** A path as a machine takes it inside a worktree (`WorkspacePath.relativePath`). */
+function isRelativePath(path: string): boolean {
+  return (
+    path === '.' ||
+    (!/[\0\\]/.test(path) &&
+      !/^[A-Za-z]:/.test(path) &&
+      path.split('/').every((part) => part !== '' && part !== '.' && part !== '..'))
+  )
+}
+
+/** The kind of resource an operation is bound to through its body's `worktreeId`, if it is. */
+function worktreeBinding(operation: string): string | undefined {
+  const { resource } = (
+    devOperationDefinitions as Record<
+      string,
+      { resource?: { kind: string; idField: string } | null } | undefined
+    >
+  )[operation] ?? { resource: null }
+  return resource?.idField === 'worktreeId' ? resource.kind : undefined
+}
+
+/** What a machine lists of a worktree that a request inside it must name. */
+type WorktreeAt = Readonly<{ rootIdentity: Record<string, unknown>; generation: number }>
+
+/** The request bound to its worktree as the machine lists it, with each plain path made whole. */
+function inWorktree(request: PeerDevRequest, kind: string, at: WorktreeAt): PeerDevRequest {
+  const worktreeId = request.body.worktreeId as string
+  const whole = (path: unknown) =>
+    typeof path === 'string'
+      ? { worktreeId, rootIdentity: at.rootIdentity, relativePath: path }
+      : path
+  const { path, paths } = request.body
+  return {
+    ...request,
+    resource: request.resource ?? { kind, id: worktreeId, generation: at.generation },
+    body: {
+      ...request.body,
+      ...(path === undefined ? {} : { path: whole(path) }),
+      ...(Array.isArray(paths) ? { paths: paths.map(whole) } : {}),
+    },
+  }
+}
+
+/** What a file that does not exist yet is saved over (dev-runtime/files/register.ts). */
+const ABSENT_FILE = { mtimeNs: '0', size: '0' }
+
+/** Requests a machine never runs for Octy, whatever its grant (peer-host.ts). */
+const NOT_FOR_OCTY = /^peer\.(placement|preview|roam|sync)\b/
+function neverForOcty(operation: string): boolean {
+  return (
+    NOT_FOR_OCTY.test(operation) ||
+    isPeerSessionReview(operation) ||
+    operation === 'dev.session.answerHarnessApproval' ||
+    operation === 'dev.session.answerHarnessQuestion'
+  )
+}
+
+/** Why a machine would refuse this request's shape, by the same decoders it reads it with. */
+function shapeProblem(request: PeerDevRequest): string | undefined {
+  const { operation, body, resource } = request
+  if (operation === 'peer.terminal.write') {
+    if (typeof body.terminalId !== 'string' || !Number.isSafeInteger(body.generation))
+      return 'body needs terminalId (string) and generation (integer) from dev.terminal.list'
+    return typeof body.data === 'string' && body.data
+      ? undefined
+      : 'body.text: expected text to type'
+  }
+  if (!Object.hasOwn(devOperationDefinitions, operation)) return undefined
+  const { content } = body
+  if (operation === 'dev.files.write' && typeof content === 'string') {
+    const bytes = Buffer.from(content, 'base64')
+    if (bytes.toString('base64') !== content) return 'body.content: expected base64 bytes'
+    if (bytes.byteLength > PEER_FILE_MAX_WRITE_BYTES)
+      return `body.content: at most ${PEER_FILE_MAX_WRITE_BYTES} bytes in one save`
+  }
+  try {
+    devOperationDecoders[operation as DevOperation].request(
+      operation === 'dev.files.write' && typeof content === 'string'
+        ? { expectedIdentity: ABSENT_FILE, ...body, content: Buffer.from(content, 'base64') }
+        : body
+    )
+  } catch (error) {
+    return error instanceof Error ? error.message : 'body: not what the operation takes'
+  }
+  const bound = devOperationDefinitions[operation as DevOperation].resource
+  return bound && !resource
+    ? `body needs ${bound.idField} and expectedGeneration of what it changes`
+    : undefined
 }
 
 const CONVERSATION_REF = /^conv_[0-9a-f]{64}$/
@@ -387,6 +524,8 @@ export function createOctyMachines(
     asksBeforeChanges: boolean
     /** Octy's grant on this machine. */
     octyHere: () => OctyMachineAccess
+    /** Whether this machine's person turned Octy off here, rather than never deciding. */
+    octyOffHere: () => boolean
     /** Records an artifact in the Adea workspace (`POST .../artifacts`), for Results. */
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
     /**
@@ -550,7 +689,143 @@ export function createOctyMachines(
     }
   }
 
+  type Target = Awaited<ReturnType<typeof machines>>[number]
+
+  /**
+   * One worktree as its machine lists it, a read; or the machine's refusal. Each page is small
+   * enough to be sealed as one answer.
+   */
+  const worktreeAt = async (
+    keyring: AuthorizedSenderKeyring,
+    target: Target,
+    worktreeId: string
+  ): Promise<WorktreeAt | OctyMachinesAnswer> => {
+    let cursor: string | undefined
+    for (let page = 0; page < WORKTREE_PAGES_MAX; page += 1) {
+      const answer = await send(keyring, target, {
+        v: 1,
+        operation: 'dev.worktree.list',
+        body: { limit: WORKTREE_PAGE, ...(cursor === undefined ? {} : { cursor }) },
+      }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+      const body = isRecord(answer.body) ? answer.body : {}
+      if (answer.status !== 200 || body.ok !== true || !isRecord(body.value)) return answer
+      const { items, nextCursor } = body.value
+      const found = (Array.isArray(items) ? items : []).find(
+        (item) => isRecord(item) && item.id === worktreeId
+      ) as Record<string, unknown> | undefined
+      if (found)
+        return isRecord(found.rootIdentity) && typeof found.generation === 'number'
+          ? { rootIdentity: found.rootIdentity, generation: found.generation }
+          : refused(502, 'RELAY_RESULT_INVALID')
+      if (typeof nextCursor !== 'string') break
+      cursor = nextCursor
+    }
+    return refused(404, 'WORKTREE_UNKNOWN', {
+      message: 'body.worktreeId: not a worktree dev.worktree.list gives on that machine',
+    })
+  }
+
+  /** What an approved save replaces: the file as it is now, or none. */
+  const fileIdentity = async (
+    keyring: AuthorizedSenderKeyring,
+    target: Target,
+    { body, resource }: PeerDevRequest
+  ): Promise<Readonly<{ identity: Record<string, unknown> }> | OctyMachinesAnswer> => {
+    const answer = await send(keyring, target, {
+      v: 1,
+      operation: 'dev.files.stat',
+      body: { worktreeId: body.worktreeId, path: body.path },
+      ...(resource ? { resource } : {}),
+    }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+    const reply = isRecord(answer.body) ? answer.body : {}
+    if (reply.ok === false && isRecord(reply.error) && reply.error.code === 'not_found')
+      return { identity: ABSENT_FILE }
+    return reply.ok === true && isRecord(reply.value) && isRecord(reply.value.identity)
+      ? { identity: reply.value.identity }
+      : answer
+  }
+
+  /** The request as its machine takes it: bound to its worktree when it names one. */
+  const bind = async (
+    keyring: AuthorizedSenderKeyring,
+    target: Target,
+    request: PeerDevRequest
+  ): Promise<PeerDevRequest | OctyMachinesAnswer> => {
+    const kind = worktreeBinding(request.operation)
+    const { worktreeId } = request.body
+    if (!kind || typeof worktreeId !== 'string') return request
+    if (request.resource && plainPaths(request.body).length === 0) return request
+    const at = await worktreeAt(keyring, target, worktreeId)
+    return 'status' in at ? at : inWorktree(request, kind, at)
+  }
+
   return {
+    async check(value) {
+      const call = isRecord(value) ? value : {}
+      const { operation } = call
+      const asking = call.body !== undefined
+      const invalid = (message: string) => {
+        const expected = octyExpectedBody(operation)
+        return refused(400, 'PEER_DEV_INVALID', { message, ...(expected ? { expected } : {}) })
+      }
+      const parsed = octyRunRequest(asking ? value : { ...call, body: {} })
+      if ('message' in parsed) return asking ? invalid(parsed.message) : MAY_RUN
+      const { request } = parsed
+      if (neverForOcty(request.operation))
+        return refused(403, 'OCTY_NOT_ALLOWED', {
+          message: 'Only a person can do this on a machine, never you.',
+        })
+      // What cannot be told now decides nothing: the machine decides once the change is sent.
+      const host = await input.octyHost().catch(() => undefined)
+      if (host === undefined) return MAY_RUN
+      if (host === 'off' || host.deviceId !== input.deviceId) return refused(403, 'OCTY_NOT_HOST')
+      const keyring = await input.keyring().catch(() => undefined)
+      if (!keyring) return MAY_RUN
+      const known = await machines(keyring)
+      const target = known.find((candidate) => candidate.entry.deviceId === parsed.machineId)
+      if (!target)
+        // Adea answered nothing about any machine, or this one is not among them.
+        return known.length === 0 ? MAY_RUN : refused(404, 'OCTY_MACHINE_UNKNOWN')
+
+      let access: OctyMachineAccess
+      let off: boolean
+      if (target.entry.deviceId === input.deviceId)
+        try {
+          access = input.octyHere()
+          off = input.octyOffHere()
+        } catch {
+          return MAY_RUN
+        }
+      else {
+        const answer = await send(keyring, target, {
+          v: 1,
+          operation: PROBE,
+          body: { workspaceId: input.workspaceId },
+        }).catch(() => refused(502, 'RELAY_UNAVAILABLE'))
+        access = octyAccessFromAnswer(answer)
+        off = isRecord(answer.body) && answer.body.code === 'CONTROL_GRANT_REVOKED'
+      }
+      if (off)
+        return refused(403, 'CONTROL_GRANT_REVOKED', {
+          message: 'Your access to this machine is off. Its person can turn it on in Settings.',
+        })
+      if (access === 'view' && peerDevTier(request.operation) !== 'read')
+        return refused(403, 'CONTROL_GRANT_VIEW_ONLY', {
+          message: 'You may only view this machine. Its person can give you full access.',
+        })
+      if (!asking) return MAY_RUN
+
+      let bound = request
+      // Without full access the machine's person is asked first, by the change itself.
+      if (access === 'full') {
+        const answer = await bind(keyring, target, request)
+        if ('status' in answer)
+          return answer.status >= 400 && answer.status < 500 ? answer : MAY_RUN
+        bound = answer
+      } else if (worktreeBinding(request.operation)) return MAY_RUN
+      const problem = shapeProblem(bound)
+      return problem ? invalid(problem) : MAY_RUN
+    },
     async list() {
       if (!(await isHost())) return refused(403, 'OCTY_NOT_HOST')
       const keyring = await input.keyring().catch(() => undefined)
@@ -596,10 +871,19 @@ export function createOctyMachines(
         (candidate) => candidate.entry.deviceId === parsed.machineId
       )
       if (!target) return refused(404, 'OCTY_MACHINE_UNKNOWN')
-      const answer = await send(keyring, target, parsed.request).catch(() =>
+      // Nothing was changed yet while the worktree and the file are looked up, so a failure there
+      // is a plain refusal, never an unknown outcome.
+      let bound = await bind(keyring, target, parsed.request)
+      if ('status' in bound) return withExpectedBody(bound, parsed.request.operation)
+      if (bound.operation === 'dev.files.write' && bound.body.expectedIdentity === undefined) {
+        const file = await fileIdentity(keyring, target, bound)
+        if ('status' in file) return withExpectedBody(file, bound.operation)
+        bound = { ...bound, body: { ...bound.body, expectedIdentity: file.identity } }
+      }
+      const answer = await send(keyring, target, bound).catch(() =>
         refused(502, 'RELAY_UNAVAILABLE')
       )
-      return withExpectedBody(answer, parsed.request.operation)
+      return withExpectedBody(withFileText(answer, bound.operation), bound.operation)
     },
     async publish(value) {
       const result = parseOctyResult(value)
@@ -646,6 +930,28 @@ export function createOctyMachines(
   }
 }
 
+/** A change nothing speaks against: the person is asked, and the machine still decides. */
+const MAY_RUN: OctyMachinesAnswer = { status: 200, body: { ok: true } }
+const WORKTREE_PAGE = 100
+const WORKTREE_PAGES_MAX = 20
+
+/** A read text file with its words in place of the base64 bytes the machine sends. */
+function withFileText(answer: OctyMachinesAnswer, operation: string): OctyMachinesAnswer {
+  const body = isRecord(answer.body) ? answer.body : {}
+  if (operation !== 'dev.files.read' || !isRecord(body.value)) return answer
+  const { bytes, ...value } = body.value
+  if (typeof bytes !== 'string' || value.encoding !== 'utf8') return answer
+  try {
+    // A window that cuts a character in two keeps its bytes: no text is made up.
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      Buffer.from(bytes, 'base64')
+    )
+    return { ...answer, body: { ...body, value: { ...value, text } } }
+  } catch {
+    return answer
+  }
+}
+
 const RUN_KEYS = new Set(['machineId', 'operation', 'body', 'resource'])
 
 /**
@@ -666,6 +972,8 @@ function withExpectedBody(answer: OctyMachinesAnswer, operation: string): OctyMa
 
 export const OCTY_MACHINES_LIST_PATH = '/v1/octy/machines/list'
 export const OCTY_MACHINES_RUN_PATH = '/v1/octy/machines/run'
+/** Whether a change could run, before and while its person is asked (adea#527). */
+export const OCTY_MACHINES_CHECK_PATH = '/v1/octy/machines/check'
 /** The same bridge records Octy's finished deliverables for Results (adea#447). */
 export const OCTY_RESULTS_PUBLISH_PATH = '/v1/octy/results/publish'
 /** A request body: one Dev request and a machine id, with room for the JSON around the body. */
@@ -704,6 +1012,7 @@ export function startOctyMachinesBridge(
       if (
         pathname !== OCTY_MACHINES_LIST_PATH &&
         pathname !== OCTY_MACHINES_RUN_PATH &&
+        pathname !== OCTY_MACHINES_CHECK_PATH &&
         pathname !== OCTY_RESULTS_PUBLISH_PATH
       )
         return reply(404, { code: 'NOT_FOUND' })
@@ -728,7 +1037,9 @@ export function startOctyMachinesBridge(
             ? await machines.list()
             : pathname === OCTY_RESULTS_PUBLISH_PATH
               ? await machines.publish(body)
-              : await machines.run(body)
+              : pathname === OCTY_MACHINES_CHECK_PATH
+                ? await machines.check(body)
+                : await machines.run(body)
         return reply(200, outcome)
       } catch {
         return reply(503, { code: 'OCTY_MACHINES_UNAVAILABLE' })

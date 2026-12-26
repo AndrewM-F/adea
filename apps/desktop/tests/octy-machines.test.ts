@@ -3,7 +3,7 @@
 // The requests here go through the real controlled-machine handler and gate (direct-dev.ts,
 // octy-gate.ts), with Adea's relay route reduced to handing the envelope over.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -27,11 +27,24 @@ import {
   createControlGrantStore,
   octyPeerId,
 } from '../shell/src/pi-device/control-grants'
-import { createDirectDevHandler, type PeerDevCaller } from '../shell/src/pi-device/direct-dev'
+import {
+  createDirectDevHandler,
+  type PeerDevCaller,
+  type PeerDevHost,
+} from '../shell/src/pi-device/direct-dev'
+import {
+  createChannelAuthority,
+  INTERNAL_DISPATCH_MARKER,
+} from '../shell/src/dev-runtime/channel/authority'
+import { registerFilesRuntime } from '../shell/src/dev-runtime/files/register'
+import { createPeerDevRuntimeHost } from '../shell/src/dev-runtime/peer/peer-host'
+import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { derivePiDeviceIdentity, deriveOctyIdentityKey } from '../shell/src/pi-device/identity'
 import {
   createOctyGate,
   octyAccess,
+  octyTurnedOff,
+  setOctyAccess,
   type OctyAccessPrompt,
   type OctyHost,
 } from '../shell/src/pi-device/octy-gate'
@@ -45,6 +58,7 @@ import {
 import { createOctyIdentityStore, octyIdentityPath } from '../shell/src/pi-device/octy-identity'
 import {
   createOctyMachines,
+  OCTY_MACHINES_CHECK_PATH,
   OCTY_MACHINES_LIST_PATH,
   OCTY_MACHINES_RUN_PATH,
   OCTY_RESULTS_PUBLISH_PATH,
@@ -97,6 +111,8 @@ async function setup(
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
     /** What a result is sealed with; nothing when omitted, as before sealed names. */
     resultSeal?: () => Promise<OctyResultSeal | undefined>
+    /** The target's Dev Runtime, for the requests it answers; the reduced one below otherwise. */
+    devRuntime?: PeerDevHost
     /** What Adea's relay makes of the target's answer; unchanged when omitted. */
     relay?: (answer: Response) => Promise<Response>
   } = {}
@@ -146,6 +162,7 @@ async function setup(
     host: async (request, caller) => {
       callers.push(caller)
       requests.push(request)
+      if (options.devRuntime) return options.devRuntime(request, caller)
       if (request.operation === 'dev.machine.octyGet')
         return { status: 200, body: { ok: true, value: octyAccess(grants, WORKSPACE) } }
       if (request.operation === 'dev.worktree.create')
@@ -197,6 +214,7 @@ async function setup(
     },
     asksBeforeChanges: options.asksBeforeChanges ?? true,
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
+    octyOffHere: () => octyTurnedOff(hereGrants, WORKSPACE),
     ...(options.createArtifact ? { createArtifact: options.createArtifact } : {}),
     resultSeal: options.resultSeal ?? (async () => undefined),
   })
@@ -448,6 +466,187 @@ describe('Octy’s machines tool', () => {
     })
   })
 
+  test('an approval given after Octy’s access was turned off runs nothing (adea#527)', async () => {
+    const { machines, grants, grantOcty, requests } = await setup()
+    grantOcty('full')
+    const write = {
+      machineId: 'rnr_target',
+      operation: 'peer.terminal.write',
+      body: { terminalId: 'ter_1', generation: 2, text: 'echo hi\n' },
+    }
+    const waiting = { machineId: 'rnr_target', operation: 'peer.terminal.write' }
+    expect(await machines.check(write)).toEqual({ status: 200, body: { ok: true } })
+    // The person is asked, and turns Octy off on that machine before anyone answers.
+    setOctyAccess(grants, WORKSPACE, 'off')
+    // The open request is told to close, and an approval that still arrives is refused there.
+    expect(await machines.check(waiting)).toMatchObject({
+      status: 403,
+      body: { code: 'CONTROL_GRANT_REVOKED' },
+    })
+    expect(await machines.run(write)).toEqual({
+      status: 403,
+      body: { code: 'CONTROL_GRANT_REVOKED' },
+    })
+    // View access allows no change either.
+    grantOcty('view')
+    expect((await machines.check(waiting)).body).toMatchObject({ code: 'CONTROL_GRANT_VIEW_ONLY' })
+    expect((await machines.run(write)).body).toEqual({ code: 'CONTROL_GRANT_VIEW_ONLY' })
+    // Only Octy's reads of its own access reached the machine's Dev Runtime.
+    const asked = requests.map((request) => (request as { operation: string }).operation)
+    expect(new Set(asked)).toEqual(new Set(['dev.machine.octyGet']))
+  })
+
+  test('the machine that runs Octy answers for itself, without Adea (adea#527)', async () => {
+    const { machines, hereGrants, posted } = await setup()
+    const here = { machineId: 'rnr_host', operation: 'dev.session.create' }
+    // Nobody decided yet: the change itself asks this machine's person, as before.
+    expect((await machines.check(here)).status).toBe(200)
+    setOctyAccess(hereGrants, WORKSPACE, 'full')
+    expect((await machines.check(here)).status).toBe(200)
+    setOctyAccess(hereGrants, WORKSPACE, 'off')
+    expect((await machines.check(here)).body).toMatchObject({ code: 'CONTROL_GRANT_REVOKED' })
+    expect(posted).toHaveLength(0)
+  })
+
+  test('a request that cannot run is refused before anyone is asked (adea#527)', async () => {
+    const { machines, grantOcty, requests } = await setup()
+    grantOcty('full')
+    const check = async (operation: string, body: unknown = {}) =>
+      await machines.check({ machineId: 'rnr_target', operation, body })
+    for (const [operation, body, message] of [
+      ['shell.exec', { command: 'ls' }, 'operation: not a Dev operation'],
+      ['dev.worktree.create', {}, 'body.projectId'],
+      ['dev.session.create', { projectId: 'p1', shell: 'zsh' }, 'body.shell'],
+      ['dev.session.rename', { runtimeSessionId: 'rs_1', displayName: 'a' }, 'expectedGeneration'],
+      ['peer.terminal.write', { text: 'echo hi' }, 'terminalId'],
+      ['dev.files.write', { worktreeId: 'wt', path: '/etc/hosts', text: '' }, 'relative'],
+      ['dev.files.write', { worktreeId: 'wt', path: 'a/../../b', text: '' }, 'relative'],
+      ['dev.files.write', { worktreeId: 'wt', path: 'C:\\a.txt', text: '' }, 'relative'],
+      ['dev.files.write', { worktreeId: 'wt', path: 'a', text: 'a'.repeat(40_000) }, 'at most'],
+    ] as const) {
+      const refused = await check(operation, body)
+      expect(refused, operation).toMatchObject({ status: 400, body: { code: 'PEER_DEV_INVALID' } })
+      expect((refused.body as { message: string }).message, operation).toContain(message)
+    }
+    expect((await check('dev.worktree.create')).body).toHaveProperty('expected')
+    // What a machine never runs for Octy, whatever its grant.
+    for (const operation of [
+      'dev.git.pushCommit',
+      'dev.session.answerHarnessApproval',
+      'peer.roam',
+    ])
+      expect((await check(operation)).body, operation).toMatchObject({ code: 'OCTY_NOT_ALLOWED' })
+    expect(
+      (await machines.check({ machineId: 'gone', operation: 'dev.files.write', body: {} })).status
+    ).toBe(404)
+    // The machine was only read, never asked for a change.
+    for (const request of requests)
+      expect(peerDevTier((request as { operation: string }).operation)).toBe('read')
+    expect(
+      await check('dev.worktree.create', {
+        projectId: 'p1',
+        repoId: 'r1',
+        baseRef: 'main',
+        branchName: 'fix/a',
+      })
+    ).toEqual({ status: 200, body: { ok: true } })
+  })
+
+  test('what cannot be told decides nothing, so the person is still asked (adea#527)', async () => {
+    const call = { machineId: 'rnr_target', operation: 'dev.session.create' }
+    const offline = await setup({
+      relay: async () => Response.json({ code: 'RELAY_DEVICE_OFFLINE' }, { status: 409 }),
+    })
+    offline.grantOcty('full')
+    expect((await offline.machines.check(call)).status).toBe(200)
+    expect((await (await setup({ host: () => undefined })).machines.check(call)).status).toBe(200)
+    expect((await (await setup({ host: () => 'off' })).machines.check(call)).status).toBe(403)
+    // No grant yet: the check never asks the machine's person; the change does.
+    const fresh = await setup()
+    expect((await fresh.machines.check(call)).status).toBe(200)
+    expect(fresh.prompts).toHaveLength(0)
+  })
+
+  test('Octy saves, reads and lists files by a plain path, each in one request (adea#527)', async () => {
+    const root = join(realpathSync(tempDir()), 'worktree')
+    mkdirSync(join(root, 'src'), { recursive: true })
+    writeFileSync(join(root, 'src/main.ts'), 'old\n')
+    const scope = {
+      accountId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
+      runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+    }
+    const { identity: rootIdentity } = directoryIdentity(root)
+    const authority = createChannelAuthority({
+      shellHost: '127.0.0.1',
+      shellOrigin: 'https://127.0.0.1:4789',
+    })
+    registerFilesRuntime({
+      authority,
+      scope,
+      resolveWorktree: (id) =>
+        id === 'wt_1'
+          ? {
+              canonicalRoot: root,
+              rootIdentity: { ...rootIdentity },
+              generation: 7,
+              lifecycle: 'ready',
+            }
+          : undefined,
+      rgPath: () => 'rg',
+    })
+    const devRuntime = createPeerDevRuntimeHost({
+      scope,
+      label: () => 'Build box',
+      dispatch: async (command) => {
+        const own = command.operation === 'dev.machine.octyGet'
+        if (!own && command.operation !== 'dev.worktree.list')
+          return authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command)
+        const last = command.body.cursor === 'next'
+        const worktrees = {
+          items: last ? [{ id: 'wt_1', rootIdentity, generation: 7 }] : [{ id: 'wt_0' }],
+          ...(last ? {} : { nextCursor: 'next' }),
+        }
+        return {
+          schemaVersion: 1,
+          operation: command.operation,
+          requestId: command.requestId,
+          ok: true,
+          value: own ? { access: 'full' } : worktrees,
+          observedAt: new Date().toISOString(),
+        } as never
+      },
+    })
+    const { machines, grantOcty } = await setup({ devRuntime })
+    grantOcty('full')
+    const call = (operation: string, body: Record<string, unknown>) => ({
+      machineId: 'rnr_target',
+      operation,
+      body: { worktreeId: 'wt_1', ...body },
+    })
+    for (const [path, text] of [
+      ['src/main.ts', 'new é\n'],
+      ['src/deep/new.ts', 'made\n'],
+    ] as const) {
+      const save = call('dev.files.write', { path, text })
+      expect(await machines.check(save)).toEqual({ status: 200, body: { ok: true } })
+      expect((await machines.run(save)).body, path).toMatchObject({ ok: true })
+      expect(readFileSync(join(root, path), 'utf8')).toBe(text)
+      expect(
+        (await machines.run(call('dev.files.read', { path }))).body as { value: unknown }
+      ).toMatchObject({ ok: true, value: { text, eof: true } })
+    }
+    const list = call('dev.files.list', { path: '.' })
+    expect((await machines.check(list)).status).toBe(200)
+    expect((await machines.run(list)).body).toMatchObject({
+      value: { items: [{ path: { relativePath: 'src' }, kind: 'directory' }] },
+    })
+    for (const operation of ['check', 'run'] as const)
+      expect(
+        await machines[operation](call('dev.files.write', { worktreeId: 'x', path: 'a', text: '' }))
+      ).toMatchObject({ status: 404, body: { code: 'WORKTREE_UNKNOWN' } })
+  })
+
   test('publishes a result as an artifact on the machine that holds it', async () => {
     const created: Record<string, unknown>[] = []
     const { machines } = await setup({
@@ -605,6 +804,7 @@ describe('the bridge the Pi host calls', () => {
         runs.push(input)
         return { status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } }
       },
+      check: async () => ({ status: 200, body: { ok: true } }),
       publish: async (input) => {
         runs.push(input)
         return { status: 201, body: { resultId: 'r1' } }
@@ -622,6 +822,9 @@ describe('the bridge the Pi host calls', () => {
     const run = { machineId: 'rnr_target', operation: 'dev.session.list', body: {} }
     const ran = await call(OCTY_MACHINES_RUN_PATH, auth, run)
     expect(await ran.json()).toEqual({ status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } })
+    const checked = await call(OCTY_MACHINES_CHECK_PATH, auth, run)
+    expect(await checked.json()).toEqual({ status: 200, body: { ok: true } })
+    // A check runs nothing.
     expect(runs).toEqual([run])
     const published = await call(OCTY_RESULTS_PUBLISH_PATH, auth, { title: 'x' })
     expect(await published.json()).toEqual({ status: 201, body: { resultId: 'r1' } })
