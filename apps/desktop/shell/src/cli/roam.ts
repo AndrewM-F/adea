@@ -26,7 +26,9 @@ import { createRoamOwner, roamScope } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
 import { createSelectedRoamHost } from '../pi-device/roam-selected-host'
 import { createPiHostSpendCaps, piHostSpendCapPath } from '../pi-device/spend-cap'
-import { readCliConfig } from './state'
+import { readCliConfig, roamModelsPath } from './state'
+
+export { roamModelsPath }
 
 /** How often serve looks at the operator's choice and keys. */
 const CHECK_MS = 5_000
@@ -128,10 +130,6 @@ export async function copyRoamKeys(
   }
   return whole
 }
-
-/** Where serve keeps the models that Roam offers here, for `adea roam model list`. */
-export const roamModelsPath = (serveDataDir: string): string =>
-  join(serveDataDir, 'cli', 'roam-models.json')
 
 /** Lists the models Roam offers here, as `<provider>/<model>`, and makes the operator's choice the
  * model of new chats. No other is ever put in its place. */
