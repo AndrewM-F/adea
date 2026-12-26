@@ -121,7 +121,8 @@ test("an installed app's icon that throws is drawn as the package glyph, not an 
     ],
     'installed'
   )
-  const [listed] = registeredApps()
+  // Another test file in this process may have registered apps before this one.
+  const listed = registeredApps().find(({ id }) => id === 'broken')
   const root = document.createElement('div')
   for (const icon of [listed!.icon, listed!.railIcon!, listed!.widgets![0]!.icon]) {
     const dispose = render(
