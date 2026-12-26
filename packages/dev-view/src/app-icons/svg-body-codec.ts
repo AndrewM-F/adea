@@ -74,7 +74,14 @@ export function encodeSvgBody(body: string): string {
 }
 
 export function decodeSvgBody(body: string): string {
-  return body.replaceAll(/~([~0-9a-zA-Z])/g, (match, code: string) =>
-    code === '~' ? '~' : (tokens[codes.indexOf(code)] ?? match)
-  )
+  let start = 0
+  let result = ''
+  for (let i = body.indexOf('~'); i !== -1; i = body.indexOf('~', start)) {
+    const code = body[i + 1]
+    if (!code) break
+    const token = code === '~' ? '~' : tokens[codes.indexOf(code)]
+    result += body.slice(start, i) + (token ?? body.slice(i, i + 2))
+    start = i + 2
+  }
+  return result + body.slice(start)
 }
