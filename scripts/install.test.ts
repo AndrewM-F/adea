@@ -542,7 +542,7 @@ describe('install.ps1', () => {
     expect(source).toContain('"$releaseUrl/index.json"')
     expect(source).toContain('the newest published build is $($newest.tag)')
     // Without a channel choice, the Daily fills in until the first Stable, as in install.sh.
-    expect(source).toContain('if (-not $release -and -not $env:ADEA_CHANNEL)')
+    expect(source).toContain('if ($missingChannel -and -not $env:ADEA_CHANNEL)')
     expect(source).toContain('"$releaseUrl/channels/daily.json"')
     expect(source).toContain('There is no Stable release yet, so this installs the newest Daily.')
     expect(source).toContain("'^[0-9a-f]{64}$'")

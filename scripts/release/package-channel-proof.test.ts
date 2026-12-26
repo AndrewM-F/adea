@@ -88,6 +88,14 @@ const STUBS: Record<string, string> = {
   docker: `#!/bin/sh
 here=$(dirname "$0")
 if [ "$1" = info ]; then [ -f "$here/docker-down" ] && exit 1; exit 0; fi
+for arg; do
+  case "$arg" in
+    *:/repo-from:ro|*:/repo-to:ro)
+      repo=$(echo "$arg" | sed 's|:/repo-.*:ro$||')
+      find "$repo/dists" -type d -perm 0755 | grep -q . || exit 1
+      find "$repo/dists" -name Packages -perm 0644 | grep -q . || exit 1 ;;
+  esac
+done
 cat >/dev/null
 if [ -f "$here/docker-fail" ]; then printf '::step install\\nE: broken\\n'; exit 1; fi
 printf '::step install\\n::step done\\n'
@@ -105,7 +113,11 @@ done
 exit 0
 `,
   gpgconf: '#!/bin/sh\nexit 0\n',
-  'dpkg-deb': '#!/bin/sh\nfor last; do :; done\necho deb > "$last"\n',
+  'dpkg-deb': `#!/bin/sh
+find "$3/DEBIAN" -type d -perm 0755 | grep -q . || exit 1
+find "$3/opt/Adea/bin" -name launcher -perm 0755 | grep -q . || exit 1
+echo deb > "$4"
+`,
   'adea-release': `#!/bin/sh
 case "$1" in
   package-channels)
@@ -113,7 +125,7 @@ case "$1" in
     printf 'URIs: https://packages.adea.dev/apt\\nSigned-By: /usr/share/keyrings/adea.gpg\\n' > "$4/apt/adea-desktop.sources"
     echo 'Name: adea' > "$4/rpm/adea.spec"
     printf 'baseurl=https://packages.adea.dev/rpm\\ngpgkey=https://packages.adea.dev/key.asc\\ngpgcheck=1\\nrepo_gpgcheck=1\\n' > "$4/rpm/adea.repo" ;;
-  stage-apt-repository) mkdir -p "$6" ;;
+  stage-apt-repository) mkdir -p "$6/dists" && echo index > "$6/dists/Packages" ;;
   *) exit 1 ;;
 esac
 `,
@@ -147,7 +159,12 @@ test('a fixture proof plans, stages and runs every channel and writes proof.json
   await withStubs(async ({ bin, base }) => {
     const out = join(base, 'out')
     const releaseCli = join(bin, 'adea-release')
-    expect(await main(['all', out], { releaseCli })).toBe(0)
+    const previous = process.umask(0o077)
+    try {
+      expect(await main(['all', out], { releaseCli })).toBe(0)
+    } finally {
+      process.umask(previous)
+    }
     const proof = JSON.parse(await readFile(join(out, 'proof.json'), 'utf8'))
     expect(proof).toMatchObject({ mode: 'fixture', from: 'v9.0.0', to: 'v9.0.1', ok: true })
     expect(proof.results.map((row: { image: string }) => row.image)).toEqual([

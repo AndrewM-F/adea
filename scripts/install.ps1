@@ -16,7 +16,7 @@
 #   ADEA_CLI_HOME           server only: where Adea Server releases are unpacked and the
 #                           adea.cmd shim lives (default: %LOCALAPPDATA%\Programs\adea-cli)
 #
-# Each release publishes one Windows x64 Adea Desktop build, the Setup ZIP, plus the
+# Each release publishes one Windows x64 Adea Desktop build, a standalone Setup EXE or legacy ZIP, plus the
 # qualified Adea Server archive (adea-cli-<tag>-windows-x64.tar.gz). Each release
 # folder <tag>/ holds its files and a release.json that lists their SHA-256
 # digests; channels/<channel>.json is a copy of the newest release.json on that
@@ -147,17 +147,20 @@ if ($version) {
   # The release scripts write the channel pointer last, after every file is uploaded.
   # A build becomes the channel's only once it passes that channel's gate, so a missing pointer
   # is never filled in from the ledger; the newest published build is named for ADEA_VERSION.
+  $missingChannel = $false
   $release = $null
   try {
     $release = Invoke-RestMethod -Uri "$releaseUrl/channels/$channel.json" -Headers $headers
   } catch {
     if (-not ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404)) { throw }
+    $missingChannel = $true
   }
-  if (-not $release -and -not $env:ADEA_CHANNEL) {
+  if ($missingChannel -and -not $env:ADEA_CHANNEL) {
     # Before the first Stable, a plain install takes the Daily, which passed its own channel's
     # gate. A channel asked for by name is never swapped for another.
     try {
       $release = Invoke-RestMethod -Uri "$releaseUrl/channels/daily.json" -Headers $headers
+      $missingChannel = $false
     } catch {
       if (-not ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 404)) { throw }
     }
@@ -166,7 +169,7 @@ if ($version) {
       [Console]::Error.WriteLine("  There is no Stable release yet, so this installs the newest Daily.")
     }
   }
-  if (-not $release) {
+  if ($missingChannel) {
     $newest = $null
     try {
       $ledger = Invoke-RestMethod -Uri "$releaseUrl/index.json" -Headers $headers
@@ -185,6 +188,8 @@ if ($product -eq "server") {
   $root = "adea-cli-$tag-windows-x64"
   $asset = "$root.tar.gz"
 } else {
+  # Keep the ZIP path for releases that list it. Hosted releases can ship just the standalone EXE.
+  if ($release.assets.name -notcontains "Adea-$tag-$build") { $build = "windows-x64-Setup.exe" }
   $asset = "Adea-$tag-$build"
 }
 $expected = ($release.assets | Where-Object { $_.name -eq $asset } | Select-Object -First 1).sha256
@@ -196,18 +201,18 @@ try {
   if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
   [Console]::Error.WriteLine("  ${muted}Installing$reset $label $bold$tag$reset`n")
   Step "Downloading..."
-  $zip = Join-Path $staging $asset
-  Fetch "$releaseUrl/$tag/$asset" $zip
+  $download = Join-Path $staging $asset
+  Fetch "$releaseUrl/$tag/$asset" $download
 
   Step "Verifying the download..."
-  $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+  $actual = (Get-FileHash -Algorithm SHA256 $download).Hash.ToLowerInvariant()
   if ($actual -ne $expected) { Fail "checksum mismatch for $asset" }
 
   if ($product -eq "server") {
     Step "Unpacking Adea Server..."
     $tar = Join-Path $env:SystemRoot "System32\tar.exe"
     if (-not (Test-Path $tar)) { Fail "tar.exe is required (Windows 10 1803 or later)" }
-    & $tar -xzf $zip -C $staging
+    & $tar -xzf $download -C $staging
     if ($LASTEXITCODE -ne 0) { Fail "could not unpack $asset" }
     $launcher = Join-Path $staging "$root\bin\adea.cmd"
     if (-not (Test-Path $launcher)) { Fail "$asset has no adea launcher" }
@@ -246,17 +251,21 @@ try {
     return
   }
 
-  Step "Extracting the installer..."
-  # The archive module reads the global preference, not the caller's local scope.
-  $savedProgress = $global:ProgressPreference
-  try {
-    $global:ProgressPreference = "SilentlyContinue"
-    Expand-Archive -Path $zip -DestinationPath $staging -Force
-  } finally { $global:ProgressPreference = $savedProgress }
-  $setup = Join-Path $staging "Adea-Setup.exe"
-  # The EXE reads its payload from the hidden .installer folder beside it.
-  if (-not (Test-Path $setup) -or -not (Test-Path (Join-Path $staging ".installer\Adea-Setup.tar.zst"))) {
-    Fail "$asset has no installer"
+  if ($build -eq "windows-x64-Setup.exe") {
+    $setup = $download
+  } else {
+    Step "Extracting the installer..."
+    # The archive module reads the global preference, not the caller's local scope.
+    $savedProgress = $global:ProgressPreference
+    try {
+      $global:ProgressPreference = "SilentlyContinue"
+      Expand-Archive -Path $download -DestinationPath $staging -Force
+    } finally { $global:ProgressPreference = $savedProgress }
+    $setup = Join-Path $staging "Adea-Setup.exe"
+    # The EXE reads its payload from the hidden .installer folder beside it.
+    if (-not (Test-Path $setup) -or -not (Test-Path (Join-Path $staging ".installer\Adea-Setup.tar.zst"))) {
+      Fail "$asset has no installer"
+    }
   }
 
   Step "Running the installer..."
