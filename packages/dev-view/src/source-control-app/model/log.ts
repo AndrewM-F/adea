@@ -29,11 +29,9 @@ export function logLines(text: string): readonly LogLine[] {
 }
 
 export function failureLines(lines: readonly LogLine[], context = 4): readonly LogLine[] {
-  const keep = new Set<number>()
-  lines.forEach((line, index) => {
-    if (!line.failure) return
-    for (let offset = 0; offset <= context && index + offset < lines.length; offset += 1)
-      keep.add(index + offset)
+  let lastFailure = -1
+  return lines.filter((line, index) => {
+    if (line.failure) lastFailure = index
+    return lastFailure >= 0 && index - lastFailure <= context
   })
-  return lines.filter((_, index) => keep.has(index))
 }

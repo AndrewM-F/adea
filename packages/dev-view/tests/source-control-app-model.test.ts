@@ -1056,11 +1056,23 @@ describe('check runs', () => {
     expect(runTiming([run(), run({ id: '2', status: 'in_progress' })], now)).toBe(
       'started 40 minutes ago · still running'
     )
+    expect(runTiming([run({ completedAt: 'invalid' }), run()], now)).toBe('started 40 minutes ago')
+    expect(runTiming([run(), run({ completedAt: 'invalid' })], now)).toBe(
+      'started 40 minutes ago · 6 min 12 s'
+    )
     expect(runTiming([{ id: '4', name: 'queued', status: 'queued' }], now)).toBe('')
   })
 })
 
 describe('check logs', () => {
+  test('overlapping failure context extends once from each new failure', () => {
+    const lines = logLines('ok\n✗ α\n✗ β\nok\nmore\noutside\nerror')
+    expect(failureLines([])).toEqual([])
+    expect(failureLines(lines, 0)).toEqual([lines[1], lines[2], lines[6]])
+    expect(failureLines(lines, 2)).toEqual([...lines.slice(1, 5), lines[6]])
+    expect(failureLines(lines, -1)).toEqual([])
+  })
+
   test('strip timestamps and keep failures with context', () => {
     const lines = logLines(
       '2026-10-03T12:00:00.1234567Z setup\n2026-10-03T12:00:01Z ✗ maps state\nExpected: a\nReceived: b\nok\nok\nok\nok\n409 pass, 3 fail\n'
