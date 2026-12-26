@@ -132,13 +132,14 @@ export async function setUpKeyModels(
 type Ready = Readonly<{ connection: ApiModelConnection; providerModel: string }>
 
 function readyModels(connections: readonly ApiModelConnection[]): Ready[] {
-  return connections
-    .filter((connection) => connection.status === 'active')
-    .flatMap((connection) =>
-      connection.models
-        .filter((model) => model.readiness.ready)
-        .map((model) => ({ connection, providerModel: model.providerModel }))
-    )
+  const ready: Ready[] = []
+  for (const connection of connections) {
+    if (connection.status !== 'active') continue
+    for (const model of connection.models) {
+      if (model.readiness.ready) ready.push({ connection, providerModel: model.providerModel })
+    }
+  }
+  return ready
 }
 
 /** `provider/model`, or a bare model when only one provider offers it. */
@@ -197,9 +198,9 @@ export async function runModelCommand(input: ModelCommandInput): Promise<number>
     input.err('this machine’s Pi agent could not list its models; check adea status')
     return 1
   }
-  const ready = readyModels(inventory.connections)
 
   if (action === 'list') {
+    const ready = readyModels(inventory.connections)
     if (ready.length === 0) {
       input.out(
         'No models are ready on this machine. Add a key with adea provider add, or finish one with adea provider setup <id>.'
