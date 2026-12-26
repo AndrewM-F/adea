@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.173.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.0...v0.173.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **chat:** a conversation read elsewhere no longer stays unread ([562a6e9](https://gitlab.com/adea-ai/ade/adea/commit/562a6e93395541f04d4a129459a59f59063d3bcb))
+* **e2e:** build the background work page with the app's stylesheet sources ([e692e65](https://gitlab.com/adea-ai/ade/adea/commit/e692e6526a5381b22af70b058faa7709db2670ad))
+
 ## [0.173.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.172.1...v0.173.0) (2026-12-26)
 
 
