@@ -241,7 +241,9 @@ export function createPreparedWorktreePool(options: {
 
   async function fill(repo: PoolRepo, baseDir: string, baseSha: string): Promise<void> {
     const root = preparedRoot(baseDir)
-    mkdirSync(root, { recursive: true, mode: 0o700 })
+    // Never with its parents: a project moved since the refill was queued must not get an empty
+    // folder back at its old place.
+    if (!realFolder(root)) mkdirSync(root, { mode: 0o700 })
     if (!realFolder(root)) throw new Error('the prepared folder is not a real folder')
     const path = join(root, randomBytes(6).toString('hex'))
     busy.add(path)

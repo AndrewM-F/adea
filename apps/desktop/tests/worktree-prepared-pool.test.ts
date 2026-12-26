@@ -372,6 +372,41 @@ describe('prepared worktree pool', () => {
     }
   })
 
+  test('a project moved while a refill waits does not get a folder back at its old place', async () => {
+    const w = world()
+    try {
+      const repo = await w.register()
+      const baseDir = join(w.repoPath, '.adea', 'worktrees')
+      mkdirSync(baseDir, { recursive: true })
+      const errors: unknown[] = []
+      const pool = createPreparedWorktreePool({
+        size: 1,
+        indexSettleMs: 0,
+        runGit: async (args, options) => {
+          const answer = await runGit(args, options)
+          if (args.includes('list')) renameSync(w.repoPath, `${w.repoPath}-moved`)
+          return answer
+        },
+        onError: (_stage, _repoId, error) => errors.push(error),
+      })
+      const baseSha = git(w.repoPath, ['rev-parse', 'HEAD']).stdout.trim()
+      pool.schedule({
+        repo: {
+          id: repo.id,
+          canonicalRoot: repo.canonicalRoot,
+          commonDir: join(repo.canonicalRoot, '.git'),
+        },
+        baseDir,
+        baseSha,
+      })
+      await pool.idle()
+      expect(existsSync(w.repoPath)).toBe(false)
+      expect(errors).toHaveLength(1)
+    } finally {
+      await w.done()
+    }
+  })
+
   test('a failing post-checkout hook never fails the create, prepared or not', async () => {
     const w = world()
     try {
