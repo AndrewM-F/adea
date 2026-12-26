@@ -321,9 +321,11 @@ function feedReleasesEffect(
     if (!feed.startsWith('https://')) return hostNative(() => readFile(join(feed, key)))
     return Effect.scoped(
       Effect.gen(function* () {
-        const { response } = yield* scopedHostResponse((signal) =>
-          fetch(new URL(key, feed), { signal })
-        )
+        const { response } = yield* scopedHostResponse((signal) => {
+          const base = new URL(feed)
+          if (!base.pathname.endsWith('/')) base.pathname += '/'
+          return fetch(new URL(key, base), { signal })
+        })
         if (!response.ok)
           return yield* Effect.fail(new Error(`feed ${key}: HTTP ${response.status}`))
         return Buffer.from(yield* hostNative(() => response.arrayBuffer()))
@@ -787,7 +789,6 @@ function proveEffect(
       return yield* Effect.fail(new Error('a running Docker daemon is required'))
     yield* hostNative(() => mkdir(out)) // refuses an existing directory
     const work = join(out, 'work')
-    yield* hostNative(() => mkdir(work))
     const plans = new Map<string, PlanEntry>()
     const planFor = (release: Release): Effect.Effect<PlanEntry, HostOperationFailure | Error> => {
       const cached = plans.get(release.tag)
@@ -798,6 +799,17 @@ function proveEffect(
     }
     const { results, releases } = yield* Effect.scoped(
       Effect.gen(function* () {
+        // Only clean up a work directory created by this run. Keep logs even on failure.
+        yield* Effect.acquireRelease(
+          hostNative(() => mkdir(work)),
+          () =>
+            hostNative(async () => {
+              for (const entry of await readdir(work, { withFileTypes: true })) {
+                if (entry.isFile() && entry.name.endsWith('.log')) continue
+                await rm(join(work, entry.name), { recursive: true, force: true })
+              }
+            }).pipe(Effect.orDie)
+        )
         // GnuPG's agent socket must fit a short path, so the throwaway key lives under the system tmpdir.
         const home = yield* Effect.acquireRelease(
           hostNative(() => mkdtemp(join(tmpdir(), 'adea-proof-gpg-'))),
@@ -838,10 +850,6 @@ function proveEffect(
     yield* hostNative(() =>
       writeFile(join(out, 'proof.json'), `${JSON.stringify(proof, null, 2)}\n`)
     )
-    // Keep the logs and drop the key material and build trees.
-    for (const entry of yield* hostNative(() => readdir(work)))
-      if (!entry.endsWith('.log'))
-        yield* hostNative(() => rm(join(work, entry), { recursive: true, force: true }))
     return proof
   })
 }
