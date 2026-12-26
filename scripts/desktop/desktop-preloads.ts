@@ -59,9 +59,8 @@ export function addDesktopPreloads(html: string, files: readonly string[]): stri
   return html.replace('</head>', () => `${links}</head>`)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const client = process.argv[2]
-  if (!client) throw new Error('Usage: bun scripts/desktop/desktop-preloads.ts <client directory>')
+/** Adds the preloads to a built client's document, and returns how many chunks the window preloads. */
+export function writeDesktopPreloads(client: string): number {
   // A standalone Vite build still has its map under the client directory.
   const viteMap = join(client, '.vite/manifest.json')
   const map = existsSync(viteMap) ? viteMap : join(client, '../.checks/vite-manifest.json')
@@ -69,5 +68,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const document = join(client, 'index.html')
   const files = desktopStartChunks(manifest)
   writeFileSync(document, addDesktopPreloads(readFileSync(document, 'utf8'), files))
-  console.log(`desktop client: the window preloads ${files.length} chunks`)
+  return files.length
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const client = process.argv[2]
+  if (!client) throw new Error('Usage: bun scripts/desktop/desktop-preloads.ts <client directory>')
+  console.log(`desktop client: the window preloads ${writeDesktopPreloads(client)} chunks`)
 }

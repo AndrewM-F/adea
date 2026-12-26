@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import {
   addDesktopPreloads,
   type ClientManifestEntry,
   DESKTOP_START_MODULES,
   desktopStartChunks,
+  writeDesktopPreloads,
 } from './desktop-preloads.ts'
 
 const starts = Object.fromEntries(
@@ -39,3 +43,27 @@ test('adds only the missing preloads, last in the head', () => {
     '<html><head><!--$--><link rel="modulepreload" href="/assets/a.js"><meta name="b"><link rel="modulepreload" href="/assets/c.js"></head><body></body></html>'
   )
 })
+
+test.each(['.vite/manifest.json', '../.checks/vite-manifest.json'])(
+  'writes the preloads into the client whose build map is %s',
+  (map) => {
+    const root = mkdtempSync(join(tmpdir(), 'desktop-preloads-'))
+    try {
+      const client = join(root, 'client')
+      mkdirSync(client)
+      mkdirSync(dirname(join(client, map)), { recursive: true })
+      const manifest = { ...starts, shared: { file: 'assets/shared.js' } }
+      writeFileSync(join(client, map), JSON.stringify(manifest))
+      writeFileSync(join(client, 'index.html'), '<html><head></head><body></body></html>')
+
+      expect(writeDesktopPreloads(client)).toBe(DESKTOP_START_MODULES.length + 1)
+      const html = readFileSync(join(client, 'index.html'), 'utf8')
+      expect(html).toStartWith(
+        '<html><head><link rel="modulepreload" href="/assets/shared.js"><link rel="modulepreload" href="/assets/start-0.js">'
+      )
+      expect(html.match(/modulepreload/g)).toHaveLength(DESKTOP_START_MODULES.length + 1)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+)
