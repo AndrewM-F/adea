@@ -89,6 +89,15 @@ describe('a sealed text', () => {
     expect(readTaskFollowUpCommand(followUpCommand('Look again'))).toBeDefined()
   })
 
+  test('keeps ordinary JSON intact and hides fields unknown to an older reader', () => {
+    const ordinary = '{ "title": "Launch" }'
+    expect(withSealedTextPlaceholders(ordinary)).toBe(ordinary)
+    const future = seal('task-title', TASK).replace('task-title', 'future-title')
+    expect(JSON.parse(withSealedTextPlaceholders(JSON.stringify({ title: future })))).toEqual({
+      title: 'Private',
+    })
+  })
+
   test('becomes its placeholder for a client that does not know it', () => {
     const json = JSON.stringify([
       { title: seal('channel-title', CHANNEL), note: 'adea-sealed' },
@@ -102,6 +111,26 @@ describe('a sealed text', () => {
 })
 
 describe('opening an answer', () => {
+  test('invalid artifact details stay private without hiding the next valid artifact', async () => {
+    const artifact = (details: string) => ({
+      id: ARTIFACT,
+      provenance: { kind: 'octy_result', details: seal('artifact-details', ARTIFACT, details) },
+    })
+    for (const invalid of ['null', '[]', '"text"', '{']) {
+      const answer = artifact(invalid)
+      expect(await openSealedTexts(answer, WORKSPACE, open)).toEqual({
+        id: ARTIFACT,
+        provenance: { kind: 'octy_result', details: '' },
+        unopened: true,
+      })
+    }
+    const retry = artifact(JSON.stringify({ url: 'https://example.com' }))
+    expect(await openSealedTexts(retry, WORKSPACE, open)).toEqual({
+      id: ARTIFACT,
+      provenance: { kind: 'octy_result', url: 'https://example.com' },
+    })
+  })
+
   test('opens each field where it belongs, for the workspace that holds it', async () => {
     const asked: string[] = []
     const answer = {
