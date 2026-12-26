@@ -230,7 +230,9 @@ describe('the diff of a file', () => {
 
 test('staging everything leaves a conflicted file as it is, and takes any other name', async () => {
   write('both.ts', 'base\n')
-  commit('both.ts')
+  write('edited.ts', 'one\n')
+  write('gone.ts', 'one\n')
+  commit('both.ts', 'edited.ts', 'gone.ts')
   git(repo, ['checkout', '-q', '-b', 'theirs'])
   write('both.ts', 'theirs\n')
   commit('both.ts')
@@ -238,6 +240,10 @@ test('staging everything leaves a conflicted file as it is, and takes any other 
   write('both.ts', 'ours\n')
   commit('both.ts')
   git(repo, ['merge', '-q', 'theirs'])
+  // With nothing else to stage, the conflict still stays.
+  expect((await host.stage('.')).entries.map((entry) => entry.staged)).toEqual(['U'])
+  write('edited.ts', 'two\n')
+  rmSync(join(repo, 'gone.ts'))
   write(':colon.ts', 'new\n')
   if (process.platform !== 'win32') write('back\\slash.ts', 'new\n')
   const status = await host.stage('.')
@@ -245,6 +251,8 @@ test('staging everything leaves a conflicted file as it is, and takes any other 
     status.entries.map((entry) => [entry.path.relativePath, `${entry.staged}${entry.unstaged}`])
   )
   expect(codes['both.ts']).toBe('UU')
+  expect(codes['edited.ts']).toBe('M.')
+  expect(codes['gone.ts']).toBe('D.')
   expect(codes[':colon.ts']).toBe('A.')
   if (process.platform !== 'win32') expect(codes['back\\slash.ts']).toBe('A.')
 })

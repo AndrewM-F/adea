@@ -1304,12 +1304,28 @@ export function registerGitRuntime(input: GitRegistrarInput): {
           { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET }
         )
         const conflicts = new Set(unmerged.stdout.split(NUL).filter((path) => path.length > 0))
-        if (conflicts.size > PATHSPEC_MAX)
-          throw devError('limit_exceeded', 'too many conflicted files to stage the others at once')
-        await runGitChecked(
-          ['add', '-A', '--', '.', ...[...conflicts].map((path) => `:(exclude,literal)${path}`)],
-          { cwd: canonicalRoot }
-        )
+        if (conflicts.size === 0) {
+          await runGitChecked(['add', '-A', '--', '.'], { cwd: canonicalRoot })
+        } else {
+          // Newer gits stage a conflicted file even when a pathspec excludes it, so the other changed
+          // files are named instead.
+          const listed = await Promise.all(
+            [
+              ['diff', '--name-only', RELATIVE, '--no-renames', '-z'],
+              ['ls-files', '--others', '--exclude-standard', '-z'],
+            ].map((args) =>
+              runGitChecked(args, { cwd: canonicalRoot, maxOutputBytes: REPO_LISTING_BUDGET })
+            )
+          )
+          const others = new Set(listed.flatMap(({ stdout }) => stdout.split(NUL)))
+          others.delete('')
+          for (const path of conflicts) others.delete(path)
+          if (others.size > 0)
+            await runGitChecked(
+              [LITERAL_PATHS, 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'],
+              { cwd: canonicalRoot, stdin: Buffer.from([...others].join(NUL)) }
+            )
+        }
       } else {
         await runGitChecked([LITERAL_PATHS, 'add', '-A', '--', ...specs], { cwd: canonicalRoot })
       }
