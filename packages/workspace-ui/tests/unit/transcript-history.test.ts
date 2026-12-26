@@ -149,6 +149,30 @@ test('reuses day labels across updates and evicts timestamps outside the loaded 
   expect(labels).toBe(2)
 })
 
+test('the first mounted message keeps its divider when the previous day is hidden', () => {
+  const keys: string[] = []
+  const project = createTranscriptDayProjection(
+    (timestamp) => {
+      keys.push(timestamp)
+      return timestamp.slice(0, 10)
+    },
+    (timestamp) => timestamp.slice(0, 10)
+  )
+  const previous = message(1439)
+  const first = message(1440)
+  const second = message(1441)
+  const mounted = project([first, second], previous.createdAt)
+  expect(keys).toEqual([previous.createdAt, first.createdAt, second.createdAt])
+  expect(mounted).toEqual([
+    { message: first, dayLabel: '2026-10-02', showDayDivider: true },
+    { message: second, dayLabel: '', showDayDivider: false },
+  ])
+  expect(project([previous, first, second]).slice(1)).toEqual(mounted)
+  expect(project([second], first.createdAt)).toEqual(mounted.slice(1))
+  expect(project([first])[0]!.showDayDivider).toBe(false)
+  expect(keys).toHaveLength(3)
+})
+
 test('day dividers use local calendar dates, including the year', () => {
   const describeUtc = createTranscriptDayKey(
     new Intl.DateTimeFormat('en-US', {

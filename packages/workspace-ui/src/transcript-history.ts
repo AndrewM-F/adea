@@ -64,14 +64,19 @@ export function createTranscriptDayProjection(
   formatDay: (timestamp: string) => string
 ) {
   let previousDays = new Map<string, { key: string; label?: string }>()
-  return <T extends { createdAt: string }>(messages: readonly T[]) => {
+  return <T extends { createdAt: string }>(messages: readonly T[], precedingTimestamp?: string) => {
     const nextDays = new Map<string, { key: string; label?: string }>()
-    let previousKey: string | undefined
-    const rows = messages.map((message) => {
-      const timestamp = message.createdAt
+    const dayFor = (timestamp: string) => {
       const day = nextDays.get(timestamp) ??
         previousDays.get(timestamp) ?? { key: dayKey(timestamp) }
       nextDays.set(timestamp, day)
+      return day
+    }
+    // The first mounted row can start a new day even when the previous row is hidden.
+    let previousKey = precedingTimestamp === undefined ? undefined : dayFor(precedingTimestamp).key
+    const rows = messages.map((message) => {
+      const timestamp = message.createdAt
+      const day = dayFor(timestamp)
       const showDayDivider = previousKey !== undefined && previousKey !== day.key
       previousKey = day.key
       const dayLabel = showDayDivider ? (day.label ??= formatDay(timestamp)) : ''

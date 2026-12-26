@@ -629,7 +629,7 @@ export function ConversationSurface(props: {
     let placeRows = 0
     for (let height = 0; placeRows < shownRows.length; placeRows += 1) {
       if (height > liveReadingPosition.top + TRANSCRIPT_PLACE_BELOW) break
-      height += sizes.get(shownRows[placeRows]!.message.id) ?? TRANSCRIPT_ROW_RESERVE
+      height += sizes.get(shownRows[placeRows]!.id) ?? TRANSCRIPT_ROW_RESERVE
     }
     rememberTranscript(
       loadedWorkspaceId,
@@ -637,10 +637,10 @@ export function ConversationSurface(props: {
       loadedViewer,
       loadedChannelId,
       withoutUnlisted(history, unlisted),
-      shownRows[0]?.message.sequence,
+      shownRows[0]?.sequence,
       liveReadingPosition,
       sizes,
-      untrack(() => messagesWithDividers().length - transcriptWindow.hidden()),
+      untrack(() => transcriptMessages().length - transcriptWindow.hidden()),
       placeRows
     )
   }
@@ -787,7 +787,7 @@ export function ConversationSurface(props: {
       // A busy thread's replies can fill whole pages, and none of them is a row here: the read goes
       // on to a page that has one, or the control would seem to do nothing.
       let cursor: number | undefined = before
-      const rows = messagesWithDividers().length
+      const rows = transcriptMessages().length
       for (let pages = 0; cursor !== undefined && pages < maxPages; pages += 1) {
         const asked: number = cursor
         const page = await fetchMessagePage({
@@ -809,7 +809,7 @@ export function ConversationSurface(props: {
         // The window reads the list it pins against, so the page must be applied
         // before it reveals: a reveal against the old list sees nothing hidden.
         flush()
-        if (messagesWithDividers().length > rows) break
+        if (transcriptMessages().length > rows) break
         cursor = next.olderBefore
       }
       // The page lands above the window, unmounted; one chunk of it is shown.
@@ -1621,22 +1621,14 @@ export function ConversationSurface(props: {
     )
   })
 
-  // Another one for another time zone, where the days end at other messages.
-  const projectMessageDays = createMemo(() => createTranscriptDays(dayFormatter()))
   // Suggested tasks wait in the Tasks list, not the transcript (adea#446).
-  const messagesWithDividers = createMemo(() =>
-    projectMessageDays()(rootMessages().filter(shownInTranscript))
-  )
+  const transcriptMessages = createMemo(() => rootMessages().filter(shownInTranscript))
   // Only the newest loaded rows are mounted; older loaded rows are revealed as
   // the reader scrolls up, before older history is fetched.
-  const transcriptWindow = createTranscriptWindow(
-    messagesWithDividers,
-    (entry) => entry.message.id,
-    {
-      initial: TRANSCRIPT_INITIAL_ROWS,
-      chunk: TRANSCRIPT_REVEAL_ROWS,
-    }
-  )
+  const transcriptWindow = createTranscriptWindow(transcriptMessages, (message) => message.id, {
+    initial: TRANSCRIPT_INITIAL_ROWS,
+    chunk: TRANSCRIPT_REVEAL_ROWS,
+  })
   // A reader following the newest message sees only the bottom rows, so the
   // window slides as messages arrive instead of mounting every one of them.
   // The trim waits for the scroller to report the reader still following,
@@ -1663,17 +1655,25 @@ export function ConversationSurface(props: {
     }
   })
   createEffect(
-    () => messagesWithDividers().at(-1)?.message.id,
+    () => transcriptMessages().at(-1)?.id,
     () => {
       followPending = true
       if (!active() && liveReadingPosition.following) followNewest()
     },
     { defer: true }
   )
+  // Format only the mounted window, with one earlier timestamp for the first divider.
+  const projectMessageDays = createMemo(() => createTranscriptDays(dayFormatter()))
+  const messagesWithDividers = createMemo(() =>
+    projectMessageDays()(
+      transcriptWindow.shown(),
+      transcriptMessages()[transcriptWindow.hidden() - 1]?.createdAt
+    )
+  )
   // Keyed by message id so a refetched page updates rows in place instead of
   // remounting the whole transcript on every new object identity.
   const transcriptRows = keyedRows(
-    transcriptWindow.shown,
+    messagesWithDividers,
     (entry) => entry.message.id,
     (previous, next) =>
       previous.showDayDivider === next.showDayDivider &&
@@ -1687,7 +1687,7 @@ export function ConversationSurface(props: {
   const landing = createMemo(() => {
     const channelId = shownChannelId()
     const loading = messageQuery.isPending || !pageBelongsToChannel()
-    const first = transcriptWindow.shown()[0]?.message.sequence
+    const first = transcriptWindow.shown()[0]?.sequence
     if (
       !landed ||
       landed.channelId !== channelId ||
@@ -2149,7 +2149,7 @@ export function ConversationSurface(props: {
                 !messageQuery.isPending &&
                 !messageQuery.isError &&
                 pageBelongsToChannel() &&
-                !messagesWithDividers().length &&
+                !transcriptMessages().length &&
                 olderBefore() === undefined &&
                 !shownOptimisticMessage()
               }
