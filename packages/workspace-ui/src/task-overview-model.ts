@@ -320,9 +320,6 @@ const PRIORITY_RANK: Readonly<Record<TaskPriority, number>> = {
   low: 3,
 }
 
-const newestFirst = (a: TaskOverviewItem, b: TaskOverviewItem) =>
-  Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id)
-
 /**
  * Priority: what needs the person first (status), then the task's own priority, then the newest.
  * Recent: the newest change first, whatever its status.
@@ -331,13 +328,18 @@ export function sortTaskOverview(
   items: readonly TaskOverviewItem[],
   sort: TaskOverviewSort
 ): readonly TaskOverviewItem[] {
-  if (sort === 'recent') return items.toSorted(newestFirst)
-  return items.toSorted(
-    (a, b) =>
-      STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
-      PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
-      newestFirst(a, b)
-  )
+  // Parse once per row. A comparison sort visits the same timestamp many times.
+  const dated = items.map((item) => ({ item, time: Date.parse(item.updatedAt) }))
+  dated.sort((a, b) => {
+    if (sort === 'priority') {
+      const rank =
+        STATUS_RANK[a.item.status] - STATUS_RANK[b.item.status] ||
+        PRIORITY_RANK[a.item.priority] - PRIORITY_RANK[b.item.priority]
+      if (rank) return rank
+    }
+    return b.time - a.time || a.item.id.localeCompare(b.item.id)
+  })
+  return dated.map(({ item }) => item)
 }
 
 export type TaskOverviewQuery = Readonly<{
@@ -372,16 +374,16 @@ export function groupTaskOverview(
   items: readonly TaskOverviewItem[],
   query: TaskOverviewQuery
 ): TaskOverviewGroups {
-  const shown = items.filter((item) => matches(item, query))
+  const important: TaskOverviewItem[] = []
+  const resolved: TaskOverviewItem[] = []
+  for (const item of items) {
+    if (!matches(item, query)) continue
+    if (item.status === 'resolved') resolved.push(item)
+    else important.push(item)
+  }
   return {
-    important: sortTaskOverview(
-      shown.filter((item) => item.status !== 'resolved'),
-      query.sort
-    ),
-    resolved: sortTaskOverview(
-      shown.filter((item) => item.status === 'resolved'),
-      'recent'
-    ),
+    important: sortTaskOverview(important, query.sort),
+    resolved: sortTaskOverview(resolved, 'recent'),
   }
 }
 

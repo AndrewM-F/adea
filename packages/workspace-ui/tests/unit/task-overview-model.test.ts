@@ -36,6 +36,8 @@ function task(overrides: Partial<TaskSummary> & Pick<TaskSummary, 'id'>): TaskSu
   } as TaskSummary
 }
 
+const datedRow = (id: string, updatedAt: string) => taskOverviewItem(task({ id, updatedAt }))
+
 describe('task overview status', () => {
   test('the record decides, and a lead turn only sharpens an In progress task', () => {
     expect(taskOverviewStatus('completed')).toBe('resolved')
@@ -107,6 +109,46 @@ describe('task overview groups', () => {
   test('recent sorts by the newest change', () => {
     const groups = groupTaskOverview(items, { ...DEFAULT_TASK_OVERVIEW_QUERY, sort: 'recent' })
     expect(groups.important[0]!.id).toBe('working')
+  })
+
+  test('orders instants across offsets, breaking ties by id and keeping the original rows', () => {
+    const later = datedRow('later', '2026-12-19T10:00:00.001Z')
+    const a = datedRow('a', '2026-12-19T05:00:00-05:00')
+    const b = datedRow('b', '2026-12-19T11:00:00+01:00')
+    const input = Object.freeze([b, later, a])
+    for (const sort of ['recent', 'priority'] as const) {
+      const { important } = groupTaskOverview(input, { ...DEFAULT_TASK_OVERVIEW_QUERY, sort })
+      expect(important).toHaveLength(3)
+      expect(important[0]).toBe(later)
+      expect(important[1]).toBe(a)
+      expect(important[2]).toBe(b)
+    }
+  })
+
+  test('large groups read each row timestamp at most once per sort', () => {
+    let reads = 0
+    const rows = Array.from({ length: 256 }, (_, index) => {
+      const updatedAt = new Date(NOW - ((index * 73) % 257) * 1000).toISOString()
+      return {
+        ...taskOverviewItem(
+          task({
+            id: String(index),
+            lifecycleState: index % 2 ? 'completed' : 'in_progress',
+          })
+        ),
+        get updatedAt() {
+          reads++
+          return updatedAt
+        },
+      }
+    })
+    for (const sort of ['recent', 'priority'] as const) {
+      reads = 0
+      const groups = groupTaskOverview(rows, { ...DEFAULT_TASK_OVERVIEW_QUERY, sort })
+      expect(groups.important).toHaveLength(128)
+      expect(groups.resolved).toHaveLength(128)
+      expect(reads).toBeLessThanOrEqual(rows.length)
+    }
   })
 
   test('filters by status, project and search', () => {
