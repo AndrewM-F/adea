@@ -55,6 +55,8 @@ function harness(
     /** What the previous instance's /health says, per probe; 'down' refuses the connection. */
     previousHealth?: () => string | 'down'
     previousGone?: () => boolean
+    /** When the process with the recorded id started, relative to the record being written. */
+    previousStartedAfterMs?: number
     /** Mock store holders and what each orphan port's /health says. */
     legacy?: ReadonlyArray<LegacyPiHostHolder>
     /** Optional explicit scanner result for active, unknown, or unavailable cases. */
@@ -154,6 +156,10 @@ function harness(
       pid === PREVIOUS.pid
         ? (options.previousGone?.() ?? false)
         : (options.legacyGone?.(pid) ?? false),
+    processStartedAt: (pid) =>
+      pid === PREVIOUS.pid && options.previousStartedAfterMs !== undefined
+        ? Date.now() + options.previousStartedAfterMs
+        : undefined,
     now: () => clock,
     // Probe timers are recorded; the previous-instance poll advances the clock and runs at once.
     setTimer: (callback, ms) => {
@@ -763,6 +769,27 @@ describe('Pi host store ownership', () => {
     // Asked again later rather than starting a second host on the store.
     expect(timers.map((timer) => timer.ms)).toEqual([1_000])
     host.stop()
+  })
+
+  test('a recorded id that now belongs to a later process does not hold the store', async () => {
+    const held: LegacyPiHostHolder = { pid: 77, relation: 'unknown', ports: [] }
+    for (const [previousStartedAfterMs, legacy, started] of [
+      [60_000, [], 1],
+      // The recorded host itself: it started before it was recorded.
+      [-1_000, [], 0],
+      // Another process still has the store open.
+      [60_000, [held], 0],
+    ] as const) {
+      const { host, launches, signals } = harness({
+        previous: PREVIOUS,
+        previousStartedAfterMs,
+        legacy: [...legacy],
+      })
+      await settle()
+      expect(launches).toHaveLength(started)
+      expect(signals).toEqual([])
+      host.stop()
+    }
   })
 
   test('recovers a recorded owner only when independently confirmed as an orphan', async () => {
