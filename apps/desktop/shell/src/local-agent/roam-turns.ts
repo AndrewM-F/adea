@@ -6,7 +6,7 @@
 //
 // What a turn needs to go on after a restart is kept in one small file per turn, and what it told in
 // another. The words in both are sealed, as they are in the conversation store.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -31,7 +31,10 @@ import {
 } from '@adea-ai/api-client/relay-lead'
 
 import type { RuntimeEvent } from '../../../../../packages/types/src/dev-runtime-envelope'
-import { validateRuntimeQuestionAnswers } from '../../../../../packages/types/src/dev-runtime-interactions'
+import {
+  validateRuntimeQuestionAnswers,
+  type RuntimeApprovalRequest,
+} from '../../../../../packages/types/src/dev-runtime-interactions'
 import type { RoamRequest, RoamRequestSettled } from '../../../../../packages/types/src/roam/inbox'
 import type { RoamTurnEvent, RoamTurnState } from '../../../../../packages/types/src/roam/turns'
 import type { RoamFailure } from '../../../../../packages/api-client/src/roam'
@@ -99,6 +102,30 @@ type Kept = {
   answer?: Seal
   failure?: string
 }
+
+/** A turn as the tools that ADEA gives its agent see it. */
+export type RoamTurnInSession = Readonly<{
+  id: string
+  /** The agent whose standing rules count. */
+  profileId: string
+  /** Whether it still runs and nobody stopped it. */
+  live(): boolean
+  /** Asks the person in the turn's own conversation; `gone` when the turn or `signal` ended first. */
+  approve(
+    asked: Readonly<{
+      prompt: string
+      /** What exactly is approved: the decision counts for nothing else. */
+      effect: unknown
+      standingRule?: RuntimeApprovalRequest['standingRule']
+    }>,
+    signal: AbortSignal
+  ): Promise<'approve' | 'deny' | 'gone'>
+}>
+type Approval = Readonly<{
+  intentId: string
+  effectDigest: string
+  end(decision: 'approve' | 'deny' | 'gone'): void
+}>
 
 export type RoamTurnsOptions = Readonly<{
   /** Where the turns are kept. */
@@ -319,6 +346,10 @@ export function createRoamTurns(options: RoamTurnsOptions) {
   /** The turns this process follows in Roam, with how to stop each. */
   const following = new Map<string, Follow>()
   const waiting = new Set<() => void>()
+  /** The approvals ADEA's own tools wait for, by their id. A restart ends them with their calls. */
+  const approvals = new Map<string, Approval>()
+  const approving = (intentId: string) =>
+    [...approvals.values()].filter((one) => one.intentId === intentId)
   /** What each turn told, once it was read. */
   const logs = new Map<string, Promise<RoamTurnLog>>()
 
@@ -534,6 +565,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
         await jobs
           .follow(owner, undefined, undefined, true)
           .catch(() => options.log?.('local agent: the subagents of a turn are read again later'))
+      for (const one of approving(intentId)) one.end('gone')
       log.end(state, answer)
       save(intentId, { ...need(intentId), ...more, state, endedAt: now().toISOString() })
     }
@@ -665,7 +697,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
       const state =
         told.state === 'queued'
           ? 'starting'
-          : told.state === 'waiting' && log.open().length > 0
+          : approving(intentId).length > 0 || (told.state === 'waiting' && log.open().length > 0)
             ? 'awaiting_input'
             : 'running'
       const latest = need(intentId)
@@ -710,6 +742,55 @@ export function createRoamTurns(options: RoamTurnsOptions) {
       stop()
       log.stop()
     }
+  }
+
+  /** The turn that runs in a session now. */
+  function turnIn(session: string): RoamTurnInSession | undefined {
+    const intentId = [...following.keys()].find(
+      (one) => load(one)?.asked?.session === session && isLive(one)
+    )
+    const opening = intentId === undefined ? undefined : logs.get(intentId)
+    if (intentId === undefined || !opening) return undefined
+    return {
+      id: intentId,
+      profileId: need(intentId).intent.profileId,
+      live: () => isLive(intentId),
+      async approve({ prompt, effect, standingRule }, signal) {
+        const log = await opening
+        if (signal.aborted || !isLive(intentId)) return 'gone'
+        const requestId = stableId('int', randomUUID())
+        const effectDigest = `sha256:${hash(JSON.stringify(effect))}`
+        const { promise, resolve } = Promise.withResolvers<'approve' | 'deny' | 'gone'>()
+        const waits = (state: 'awaiting_input' | 'running') => {
+          const kept = need(intentId)
+          if (isLive(intentId) && kept.state !== state) save(intentId, { ...kept, state })
+        }
+        const end: Approval['end'] = (decision) => {
+          if (!approvals.delete(requestId)) return
+          const told = { approve: 'approved', deny: 'denied', gone: undefined } as const
+          log.decided(requestId, told[decision])
+          if (approving(intentId).length === 0 && log.open().length === 0) waits('running')
+          resolve(decision)
+        }
+        approvals.set(requestId, { intentId, effectDigest, end })
+        log.approve({
+          schemaVersion: 1,
+          requestId,
+          prompt,
+          eligibility: { eligible: true, command: 'pi-durable.lead.approval-answer' },
+          effectDigest,
+          ...(standingRule ? { standingRule } : {}),
+        })
+        waits('awaiting_input')
+        const gone = () => end('gone')
+        signal.addEventListener('abort', gone, { once: true })
+        return promise.finally(() => signal.removeEventListener('abort', gone))
+      },
+    }
+  }
+  const isLive = (intentId: string) => {
+    const kept = load(intentId)
+    return kept !== undefined && !ended(kept.state) && !kept.cancelledAt
   }
 
   const settle = ({ intent }: Kept, op: string, input: unknown) =>
@@ -975,6 +1056,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
         if (!ended(kept.state) && !kept.cancelledAt) {
           save(intentId, { ...kept, cancelledAt: issuedAt })
           void halt(kept).catch(() => {})
+          for (const one of approving(intentId)) one.end('gone')
           following.get(intentId)?.wake?.()
         }
         return reply('pi-durable.lead.cancel', 200, statusOf(live(dispatchId)))
@@ -1085,6 +1167,21 @@ export function createRoamTurns(options: RoamTurnsOptions) {
       async answerApproval(request: LeadApprovalAnswerRequest) {
         const { dispatchId, approvalId, effectDigest, decision } = request
         const kept = live(dispatchId)
+        const own = approvals.get(approvalId)
+        const answered = (log: RoamTurnLog) => ({
+          ...settledOf(kept, log, approvalId),
+          approvalSchemaVersion: 'pi-lead-approval-answer/v1' as const,
+          approvalId,
+          decisionId: `pi-decision:${hash(`${approvalId}:${decision}`).slice(0, 32)}`,
+          decision,
+          outcome: 'decided' as const,
+        })
+        if (own?.intentId === kept.intent.intentId) {
+          if (own.effectDigest !== effectDigest)
+            throw new LeadApprovalAnswerError('PI_APPROVAL_EFFECT_MISMATCH', 409)
+          own.end(decision)
+          return answered(await logOf(kept, scope))
+        }
         const { log, request: asked } = await requestOf(kept, approvalId)
         if (!asked) throw new LeadApprovalAnswerError('PI_APPROVAL_NOT_PENDING', 409)
         const allowed = approvalReply(asked)
@@ -1097,14 +1194,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
         )
         log.close(settled.request)
         if (!settled.accepted) throw new LeadApprovalAnswerError('PI_APPROVAL_NOT_PENDING', 409)
-        return {
-          ...settledOf(kept, log, approvalId),
-          approvalSchemaVersion: 'pi-lead-approval-answer/v1' as const,
-          approvalId,
-          decisionId: `pi-decision:${hash(`${approvalId}:${decision}`).slice(0, 32)}`,
-          decision,
-          outcome: 'decided' as const,
-        }
+        return answered(log)
       },
       async children(
         dispatchId: string,
@@ -1265,7 +1355,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     }))
   }
 
-  return { open, models }
+  return { open, models, turnIn }
 }
 
 export type RoamTurns = ReturnType<typeof createRoamTurns>

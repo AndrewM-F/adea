@@ -1,13 +1,16 @@
-// What Adea adds around the workspace's Pi Roam session: a chat has its long-term memory before its
-// agent starts, and the list of chats is kept, so that Home backup and synced history know every
-// chat of this computer also while Roam is off.
+// What Adea adds around the workspace's Pi Roam session: a chat has its long-term memory, and one of
+// ADEA's own conversations also the workspace's computers, before its agent starts. And the list of
+// chats is kept, so that Home backup and synced history know every chat of this computer also while
+// Roam is off.
 import { readFileSync } from 'node:fs'
 
 import { writeFileDurably } from '../durable-file'
 import type { RoamSession } from '../local-agent/roam-routes'
 import { isRoamTurnSession } from '../local-agent/roam-turns'
 import { roamHistoryOf, type RoamChat, type RoamHistoryAccess } from './roam-history'
-import { attachRoamMemory, type RoamMemory } from './roam-memory'
+import { ROAM_MACHINES_SERVER, type RoamMachines } from './roam-machines'
+import { ROAM_MEMORY_SERVER, type RoamMemory } from './roam-memory'
+import { attachRoamTools } from './roam-tools'
 
 type Row = Readonly<Record<string, unknown>>
 type Kept = Record<string, readonly RoamChat[]>
@@ -25,7 +28,7 @@ const STARTS: Readonly<Record<string, string>> = {
 const LIST_MS = 15_000
 /** Beside the workspaces in a file that replaced a damaged one: what is not in it is not known. */
 const UNREAD = '*'
-/** Memory helps an answer, it never holds one up for longer than this. */
+/** These tools help an answer, they never hold one up for longer than this. */
 const ATTACH_WAIT_MS = 10_000
 
 const record = (value: unknown): Row =>
@@ -74,6 +77,9 @@ export function createRoamChats(
     /** The workspace that is open now, the only one Roam serves. */
     current: () => string | undefined
     memory: Pick<RoamMemory, 'address' | 'forget'>
+    /** The workspace's computers, for the agents of ADEA's own conversations: only there can the
+     * person be asked before one is changed. */
+    machines?: Pick<RoamMachines, 'offered' | 'address' | 'forget'>
     now?: () => Date
     attachWaitMs?: number
     /** Receives codes only. */
@@ -81,8 +87,8 @@ export function createRoamChats(
   }>
 ) {
   const now = options.now ?? (() => new Date())
-  /** Chats whose memory address is set, or being set, in this run of the app. */
-  const attached = new Map<string, Promise<void>>()
+  /** Chats whose tools are set, or being set, in this run of the app, and which. */
+  const attached = new Map<string, Readonly<{ names: string; done: Promise<void> }>>()
 
   /** ADEA's own conversations by the Roam session behind each, as far as this run of the app asked. */
   const conversations = new Map<string, string>()
@@ -158,20 +164,26 @@ export function createRoamChats(
       : learn(workspaceId, live, false)
   }
 
-  /** Settles once the chat has its memory, could not get it, or took too long. */
-  async function withMemory(roam: RoamSession, workspaceId: string, chatId: string) {
+  /** Settles once the chat has its tools, could not get them, or took too long. */
+  async function withTools(roam: RoamSession, workspaceId: string, chatId: string) {
+    const { machines, memory } = options
+    const wanted = [{ name: ROAM_MEMORY_SERVER, url: memory.address(workspaceId, chatId) }]
+    if (conversations.has(chatId) && machines?.offered(workspaceId))
+      wanted.push({ name: ROAM_MACHINES_SERVER, url: machines.address(workspaceId, chatId) })
+    const names = wanted.map(({ name }) => name).join()
     let attaching = attached.get(chatId)
-    if (!attaching) {
-      attaching = attachRoamMemory(roam, options.memory, workspaceId, chatId).catch(() => {
-        // The chat works without it; the next message tries again.
-        attached.delete(chatId)
-        options.log?.('ROAM_MEMORY_NOT_ATTACHED')
+    if (attaching?.names !== names) {
+      const done = attachRoamTools(roam, chatId, wanted).catch(() => {
+        // The chat works without them; the next message tries again.
+        if (attached.get(chatId) === attaching) attached.delete(chatId)
+        options.log?.('ROAM_TOOLS_NOT_ATTACHED')
       })
+      attaching = { names, done }
       attached.set(chatId, attaching)
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      attaching,
+      attaching.done,
       new Promise((resolve) => {
         timer = setTimeout(resolve, options.attachWaitMs ?? ATTACH_WAIT_MS)
       }),
@@ -180,7 +192,7 @@ export function createRoamChats(
   }
 
   /** The workspace's Roam as every window, phone and command of this computer uses it, and ADEA's own
-   * turns. Without `memory` a chat gets none: people outside write to it. */
+   * turns. Without `memory` a chat gets no tools of ADEA's at all: people outside write to it. */
   function session(
     workspaceId: string,
     { memory }: Readonly<{ memory: boolean }> = { memory: true }
@@ -192,7 +204,7 @@ export function createRoamChats(
       async call(op, input, signal) {
         const chatId = memory && startedChat(op, input)
         if (chatId) {
-          await withMemory(roam, workspaceId, chatId)
+          await withTools(roam, workspaceId, chatId)
           if (signal.aborted) return { error: { code: 'cancelled' } }
         }
         const answer = await roam.call(op, input, signal)
@@ -203,6 +215,7 @@ export function createRoamChats(
         const removed = op === 'sessions.remove' && 'ok' in answer && record(input).session
         if (typeof removed === 'string') {
           options.memory.forget(removed)
+          options.machines?.forget(removed)
           attached.delete(removed)
           quietly(() => {
             const { all, mine: before } = kept(workspaceId)
@@ -222,7 +235,7 @@ export function createRoamChats(
           let stop = () => {
             stopped = true
           }
-          void withMemory(roam, workspaceId, chatId).then(() => {
+          void withTools(roam, workspaceId, chatId).then(() => {
             if (!stopped) stop = roam.watch(op, input, handlers)
           })
           return () => stop()

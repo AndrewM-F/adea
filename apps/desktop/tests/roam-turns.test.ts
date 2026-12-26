@@ -16,7 +16,7 @@ import {
 import { decodeRuntimeEvent } from '../../../packages/types/src/dev-runtime-event'
 import { createPeerDevRuntimeHost } from '../shell/src/dev-runtime/peer/peer-host'
 import type { RoamSession } from '../shell/src/local-agent/roam-routes'
-import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
+import { createRoamTurns, type RoamTurns } from '../shell/src/local-agent/roam-turns'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { createPairedRoamTurns } from '../shell/src/pi-device/direct-roam'
@@ -240,6 +240,7 @@ function setup(options: { on?: boolean } = {}) {
     granted: () => true,
   })
   doors.push(() => door.detach())
+  let turns!: RoamTurns
   const start = () =>
     createLocalAgent({
       store,
@@ -251,13 +252,13 @@ function setup(options: { on?: boolean } = {}) {
         open: () => Promise.reject(new Error('its Pi host is not asked')),
       },
       roamTurns: {
-        ...createRoamTurns({
+        ...(turns = createRoamTurns({
           dir: turnsDir,
           session: (workspace) => (workspace === 'home' ? session : undefined),
           current: () => state.workspace,
           retryMs: 5,
           gatherMs: 5,
-        }),
+        })),
         on: () => state.on,
         paired: createPairedRoamTurns({
           dir: join(dir, 'roam-turns-paired'),
@@ -284,6 +285,7 @@ function setup(options: { on?: boolean } = {}) {
     state,
     store,
     turnsDir,
+    turns: () => turns,
     restart: () => {},
   }
   // What the process followed is gone with it; the files are not.
@@ -1000,6 +1002,147 @@ describe('what a turn shows while it runs', () => {
       kind: 'approval.resolved',
       payload: { decision: 'approved' },
     })
+  })
+
+  describe("an approval that ADEA's own tools ask for", () => {
+    const rule = {
+      tool: 'octy-machines',
+      action: 'dev.git.commit',
+      scope: 'machine:box',
+      label: 'Commit changes on this machine',
+      short: 'commit changes here',
+    }
+    async function approve(signal = new AbortController().signal) {
+      const { context } = await started()
+      await until(async () => (await read(context, 'one')).state === 'running')
+      const turn = context.turns().turnIn(context.roam.messages.get('one')!.session)!
+      const answer = turn.approve(
+        { prompt: 'Commit changes on a machine', effect: { a: 1 }, standingRule: rule },
+        signal
+      )
+      await until(async () => (await read(context, 'one')).state === 'awaiting_input')
+      const asked = (await events(context, 'one')).at(-1) as any
+      const { requestId: approvalId, effectDigest } = asked.payload
+      const { dispatchId } = turnOf(context, 'one')
+      const decide = (more: object = {}) =>
+        context.local.invoke('events', 'answerApproval', [
+          { dispatchId, approvalId, effectDigest, decision: 'approve', ...more },
+        ]) as Promise<any>
+      return { context, turn, answer, asked, decide, approvalId, dispatchId }
+    }
+
+    test('waits in the turn, and only the decision on what was shown counts', async () => {
+      const { context, turn, answer, asked, decide, approvalId, dispatchId } = await approve()
+      expect(turn).toMatchObject({ id: 'one', profileId: expect.stringMatching(/^prf_/) })
+      expect(asked).toMatchObject({
+        kind: 'approval.requested',
+        payload: { prompt: 'Commit changes on a machine', standingRule: rule },
+      })
+      expect(() => decodeRuntimeEvent(asked, { source: 'native' })).not.toThrow()
+      const other = `sha256:${'0'.repeat(64)}`
+      await expect(decide({ effectDigest: other })).rejects.toThrow('PI_APPROVAL_EFFECT_MISMATCH')
+      const { issuedAt, ...data } = await decide()
+      const sent = {
+        dispatchId,
+        approvalId,
+        decision: 'approve' as const,
+        decisionId: data.decisionId,
+      }
+      expect(() => decodeLeadApprovalAnswerResult(data, sent, issuedAt)).not.toThrow()
+      expect(await answer).toBe('approve')
+      expect((await events(context, 'one')).at(-1)).toMatchObject({
+        kind: 'approval.resolved',
+        payload: { requestId: approvalId, decision: 'approved' },
+      })
+      expect((await read(context, 'one')).state).toBe('running')
+      await expect(decide({ decision: 'deny' })).rejects.toThrow('PI_APPROVAL_NOT_PENDING')
+      // Roam hears nothing of it.
+      expect(context.roam.said).toEqual([])
+    })
+
+    test('ends with the turn, with a stop, and when it is taken back', async () => {
+      const gone = async ({ context, turn, answer }: Awaited<ReturnType<typeof approve>>) => {
+        expect(await answer).toBe('gone')
+        await until(async () =>
+          (await events(context, 'one')).some(({ kind }: any) => kind === 'approval.expired')
+        )
+        return turn.live()
+      }
+      const over = await approve()
+      over.context.roam.tell('one', { state: 'answered', text: 'ok', entry: 1, answer: 3 })
+      expect(await gone(over)).toBe(false)
+      const stopped = await approve()
+      await step(stopped.context, 'cancel', 'one', turnOf(stopped.context, 'one'))
+      expect(await gone(stopped)).toBe(false)
+      const back = new AbortController()
+      const taken = await approve(back.signal)
+      back.abort()
+      expect(await gone(taken)).toBe(true)
+      expect((await read(taken.context, 'one')).state).toBe('running')
+    })
+
+    test('is told as over after a restart, which its call does not outlive', async () => {
+      const { context, decide } = await approve()
+      // What it told is written a moment later.
+      await Bun.sleep(20)
+      context.restart()
+      context.roam.tell('one', { state: 'answered', text: 'ok', entry: 1, answer: 3 })
+      await until(async () => (await read(context, 'one')).state === 'completed')
+      expect((await events(context, 'one')).map(({ kind }: any) => kind)).toContain(
+        'approval.expired'
+      )
+      await expect(decide()).rejects.toThrow('PI_APPROVAL_NOT_PENDING')
+    })
+  })
+
+  test('a call that answers "waiting" and is made again is told as one call', async () => {
+    const { context } = await started()
+    const made = (id: string, durationMs: number) => ({
+      call: id,
+      parent: 'script',
+      name: 'mcp__Adea_computers__run_on_machine',
+      arguments: { machineId: 'box' },
+      status: 'done' as const,
+      output: '',
+      durationMs,
+    })
+    const show = (tools: unknown[]) =>
+      context.roam.show('one', { type: 'progress', live: { parts: [], tools } } as never)
+    show([made('a', 20_001)])
+    await Bun.sleep(20)
+    show([made('a', 20_001), made('b', 20_002)])
+    await Bun.sleep(20)
+    show([made('a', 20_001), made('b', 20_002), made('c', 300)])
+    const tools = async () =>
+      (await events(context, 'one')).filter(({ kind }: any) => kind.startsWith('tool.')) as any[]
+    await until(async () => (await tools()).length > 1)
+    expect((await tools()).map(({ kind }) => kind)).toEqual(['tool.started', 'tool.completed'])
+    expect(new Set((await tools()).map(({ payload }) => payload.callId)).size).toBe(1)
+  })
+
+  test('a call inside a script ends with it, when Roam told no end of its own', async () => {
+    const { context } = await started()
+    const part = { type: 'call', call: 'script', name: 'codemode', arguments: {} }
+    const inner = { call: 'a', parent: 'script', name: 'inner', arguments: {}, status: 'running' }
+    context.roam.show('one', {
+      type: 'progress',
+      entries: [{ id: 2, type: 'answer', parts: [part] }],
+      live: { parts: [], tools: [inner] },
+    } as never)
+    await Bun.sleep(20)
+    context.roam.show('one', {
+      type: 'progress',
+      entries: [{ id: 3, type: 'result', call: 'script', name: 'codemode', text: 'ok' }],
+    } as never)
+    const tools = async () =>
+      (await events(context, 'one')).filter(({ kind }: any) => kind.startsWith('tool.')) as any[]
+    await until(async () => (await tools()).length === 4)
+    expect((await tools()).map(({ kind, payload }) => [kind, payload.name])).toEqual([
+      ['tool.started', 'codemode'],
+      ['tool.started', 'inner'],
+      ['tool.completed', 'inner'],
+      ['tool.completed', 'codemode'],
+    ])
   })
 
   test('a request answered somewhere else is closed here with its answer', async () => {

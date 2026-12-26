@@ -31,13 +31,17 @@ function setup(attachWaitMs = 1_000) {
     mcp: 'works' as 'works' | 'refuses' | 'hangs',
     live: [row('chat-1', 'Tea'), row('chat-2', 'Coffee')],
     archived: [] as { id: string; name: string; archivedAt: number }[],
+    machines: false,
   }
   const seen: string[] = []
   const forgotten: string[] = []
   const codes: string[] = []
+  const given: unknown[] = []
   const roam: RoamSession = {
-    async call(op) {
+    async call(op, input) {
       seen.push(op)
+      if (op === 'mcp.add') given.push(input)
+      if (op === 'turns.create') return { ok: { session: 'chat-9', conversation: 'main' } }
       if (!state.ready) return { error: { code: 'unavailable' } }
       if (op === 'sessions.archived') return { ok: { sessions: state.archived } }
       if (op === 'context.transcript') return { ok: { excerpts: [], next: 0, more: false } }
@@ -63,10 +67,15 @@ function setup(attachWaitMs = 1_000) {
         address: (_workspaceId, chatId) => `http://127.0.0.1:1/chat/${chatId}`,
         forget: (chatId) => forgotten.push(chatId),
       },
+      machines: {
+        offered: () => state.machines,
+        address: (_workspaceId, chatId) => `http://127.0.0.1:2/chat/${chatId}`,
+        forget: (chatId) => forgotten.push(chatId),
+      },
       attachWaitMs,
       log: (code) => codes.push(code),
     })
-  return { state, seen, forgotten, codes, file, make, chats: make() }
+  return { state, seen, given, forgotten, codes, file, make, chats: make() }
 }
 const signal = () => AbortSignal.timeout(5_000)
 const send = (session: string) => ({ session, conversation: 'main', text: 'hello' })
@@ -110,7 +119,7 @@ test('a chat goes on without memory when it cannot be set, and the next message 
   state.mcp = 'refuses'
   const roam = chats.session(HOME)!
   expect(await roam.call('conversation.send', send('chat-1'), signal())).toEqual({ ok: {} })
-  expect(codes).toEqual(['ROAM_MEMORY_NOT_ATTACHED'])
+  expect(codes).toEqual(['ROAM_TOOLS_NOT_ATTACHED'])
   state.mcp = 'works'
   await roam.call('conversation.send', send('chat-1'), signal())
   expect(seen.slice(-2)).toEqual(['mcp.add', 'conversation.send'])
@@ -159,7 +168,8 @@ test('chats the window shows are known without a backup, and a deleted one is fo
   roam.watch('sessions.list', {}, { event: shown.resolve, end: () => {} })
   expect(await shown.promise).toEqual({ sessions: state.live })
   await roam.call('sessions.remove', { session: 'chat-2' }, signal())
-  expect(forgotten).toEqual(['chat-2'])
+  // Its memory's address and its computers'.
+  expect(forgotten).toEqual(['chat-2', 'chat-2'])
   state.on = false
   expect(await chats.history.chats(HOME)).toEqual([chat('chat-1', 'Tea')])
 })
@@ -240,4 +250,29 @@ test('a message that names its chat by id has its memory too', async () => {
     .watch('sessions.ask', { session: { id: 'chat-1' }, text: 'hi' }, { event() {}, end() {} })
   while (!seen.includes('sessions.ask')) await Bun.sleep(1)
   expect(seen).toEqual(['mcp.watch', 'mcp.add', 'sessions.ask'])
+})
+
+test("only ADEA's own conversations get the workspace's computers, and never one people outside write to", async () => {
+  const { chats, given, state } = setup()
+  const name = `ADEA conversation conv_${'a'.repeat(64)}`
+  const run = { session: 'chat-9', text: 'hello', requestId: 'one' }
+  const names = () => given.splice(0).map((input) => (input as { name: string }).name)
+  const roam = chats.session(HOME)!
+  state.machines = true
+  await roam.call('conversation.send', send('chat-1'), signal())
+  expect(names()).toEqual(['Adea memory'])
+  const outside = chats.session(HOME, { memory: false })!
+  await outside.call('turns.create', { requestId: 'one', name }, signal())
+  await outside.call('turns.run', run, signal())
+  expect(names()).toEqual([])
+  // A workspace this computer is not paired with yet offers none, and the next message sees it.
+  state.machines = false
+  await roam.call('turns.create', { requestId: 'one', name }, signal())
+  await roam.call('turns.run', run, signal())
+  expect(names()).toEqual(['Adea memory'])
+  state.machines = true
+  await roam.call('turns.run', run, signal())
+  expect(names()).toContain('Adea computers')
+  await roam.call('turns.run', run, signal())
+  expect(names()).toEqual([])
 })

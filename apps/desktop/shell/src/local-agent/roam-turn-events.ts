@@ -130,6 +130,11 @@ const keyOf = ({ kind, payload }: Told) => {
 /** The calls that give a subagent work, which both name it. */
 const GIVES_WORK = /^pi__subagents__tools__(?:spawn|send)$/
 
+/** How long ADEA holds a call of its own tools before it answers "waiting", and the call is made
+ * again (../pi-device/roam-machines). Roam gives a call up after 30 seconds. */
+export const ROAM_CALL_HOLD_MS = 20_000
+const HELD = /^mcp__Adea_computers__/
+
 function tool(
   kind: RuntimeCallEventKind,
   callId: string,
@@ -208,6 +213,8 @@ export function createRoamTurnLog(
   const open = new Map<string, RoamRequest>()
   /** Some providers number their calls from the start in each answer, so its place names a call. */
   const calls = new Map<string, string>()
+  /** Calls that answered "waiting": made again, they are the same call to the person. */
+  const waited = new Map<string, string>()
 
   function wrote({ messageId, text }: { messageId: string; text: string }): void {
     const before = written.get(messageId) ?? { text: '', pieces: 0 }
@@ -267,7 +274,7 @@ export function createRoamTurnLog(
     if (row.type === 'result') {
       const kind = row.failed ? 'tool.failed' : 'tool.completed'
       const callId = calls.get(row.call) ?? `call-${row.id}`
-      return [tool(kind, callId, { name: row.name, output: row.text })]
+      return [...within(callId, kind), tool(kind, callId, { name: row.name, output: row.text })]
     }
     if (row.type === 'input' && options.people && row.author.kind === 'person')
       return [['turn.user_input', { text: short(row.text, PIECE), requestId: `entry-${row.id}` }]]
@@ -283,16 +290,33 @@ export function createRoamTurnLog(
     return [...message(place, said(row.parts)), ...started]
   }
 
+  /** The calls below one that ended: Roam does not always tell the end of the last of them. */
+  const within = (parent: string, kind: 'tool.completed' | 'tool.failed') =>
+    events.flatMap(({ kind: told, payload }) => {
+      const { callId, parentCallId, name = '' } = payload as RuntimeCallPayload
+      const ends = ['tool.completed', 'tool.failed'].some((end) => once.has(`${end}:${callId}`))
+      return told === 'tool.started' && parentCallId === parent && !ends
+        ? [tool(kind, callId, { name, parent })]
+        : []
+    })
+
   /** Calls that a tool makes itself have no entry of their own. */
   const nested = ({ tools }: RoamLive) =>
     tools.flatMap((one) => {
       if (one.parent === undefined) return []
       const { name, arguments: input, output, durationMs } = one
       const parent = calls.get(one.parent) ?? `call-${answers}`
-      const callId = `${parent}.${hash(one.call).slice(0, 16)}`
+      const same = `${parent}:${name}:${JSON.stringify(input)}`
+      const callId =
+        calls.get(one.call) ?? waited.get(same) ?? `${parent}.${hash(one.call).slice(0, 16)}`
       calls.set(one.call, callId)
+      // Roam does not tell what such a call answered, only how long it took.
+      const waits = HELD.test(name) && (durationMs ?? 0) >= ROAM_CALL_HOLD_MS
+      if (waits) waited.set(same, callId)
+      else if (one.status === 'done') waited.delete(same)
       const started = tool('tool.started', callId, { name, parent, input })
       if (one.status !== 'done') return one.status === 'pending' ? [] : [started]
+      if (waits) return [started]
       const kind = one.failed ? 'tool.failed' : 'tool.completed'
       const over = { name, parent, output: one.error ?? output }
       return [
@@ -378,6 +402,21 @@ export function createRoamTurnLog(
     for (const request of gone) close((await options.outcome(request.request)) ?? request)
   }
 
+  /** Says that an approval ADEA itself asked for was decided, or is not open any more. */
+  function decided(requestId: string, decision?: 'approved' | 'denied'): void {
+    const asks = events.find(
+      ({ kind, payload }) =>
+        kind === 'approval.requested' && (payload as { requestId?: string }).requestId === requestId
+    )
+    if (!asks || closed(requestId)) return
+    const base = { schemaVersion: 1, requestId, requestEventId: asks.eventId }
+    tell([
+      decision
+        ? ['approval.resolved', { ...base, decision }]
+        : ['approval.expired', { ...base, decision: 'expired' }],
+    ])
+  }
+
   return {
     /** Every event so far, in order. */
     all: (): readonly RuntimeEvent[] => events,
@@ -385,6 +424,12 @@ export function createRoamTurnLog(
     open: (): readonly RoamRequest[] => [...open.values()],
     close,
     closed,
+    /** Asks the person for an approval of ADEA's own, below the call that needs it. */
+    approve(request: RuntimeApprovalRequest): void {
+      flush()
+      tell([['approval.requested', request]])
+    },
+    decided,
     /** What the person said into the run while it worked. */
     follow(requestId: string, text: string): void {
       tell([['turn.user_input', { text: short(text, PIECE), requestId }]])
@@ -441,6 +486,9 @@ export function createRoamTurnLog(
       gathering = undefined
       live = undefined
       for (const request of open.values()) close(request)
+      // One that a restart cut off has nobody left who waits for it.
+      for (const { kind, payload } of events)
+        if (kind === 'approval.requested') decided((payload as { requestId: string }).requestId)
       const whole = answer?.toWellFormed()
       const shown = events.some(
         ({ kind, payload }) =>

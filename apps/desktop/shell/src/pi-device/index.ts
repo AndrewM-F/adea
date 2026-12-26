@@ -499,6 +499,8 @@ export function createPiDeviceManager(
   relayAdmission(): PiDeviceRelayAdmission
   /** The Pi host running for the current workspace, for the keys entered on this machine. */
   localHost(): PiDeviceLocalHost | undefined
+  /** The signed-in workspace's machines, for its agents, while this machine is paired with it. */
+  octyMachines(workspaceId: string): OctyMachines | undefined
   /** This machine's public signing key, also while no host runs; undefined when it cannot be read. */
   signingPublicKey(): string | undefined
   /** The loopback port this machine's Pi host runs on, or will start on. */
@@ -621,6 +623,8 @@ export function createPiDeviceManager(
         /** Reads the keyring again now, ending a pending enrollment once it lists this machine. */
         checkEnrollment?: () => Promise<boolean>
         sync: { kinds: PiSyncKinds; handle: PiDeviceSyncHandle } | undefined
+        /** Absent for a device-local host, which has no relay to reach a machine through. */
+        octyMachines?: () => OctyMachines | undefined
         stop(): Promise<boolean>
       }
     | undefined
@@ -1382,6 +1386,7 @@ export function createPiDeviceManager(
       retryEnrollment: () => enrollTick(true),
       checkEnrollment: () => enrollTick(),
       sync: undefined,
+      octyMachines: () => octyMachines,
       stop() {
         if (shutdown) return shutdown
         if (!stopped) {
@@ -1595,6 +1600,8 @@ export function createPiDeviceManager(
       return running?.keyringInput && running.state !== 'store_held' ? 'paired' : 'local'
     },
     localHost: () => running?.local,
+    octyMachines: (workspaceId) =>
+      running?.local.workspaceId === workspaceId ? running.octyMachines?.() : undefined,
     hostPid: () => running?.host.pid?.(),
     signingPublicKey() {
       try {
