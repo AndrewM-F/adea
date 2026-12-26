@@ -10,7 +10,9 @@ import {
   runtimeNodeOwner,
   resolveDesktopSessionWithMembershipAndScope,
   retainLeadPublicationRefusal,
+  listReadableNames,
   listRuntimeNodesForUser,
+  resealNames,
   type WorkspaceAuthorizationRecord,
   readLeadTurnRuntime,
   readLeadTurnStatusRecord,
@@ -34,6 +36,7 @@ import {
   PI_DEVICE_RELAY_INTENT_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
 } from '@adea-ai/types/pi-device-relay'
+import { READABLE_NAMES_PAGE, type ResealedNames } from '@adea-ai/types'
 import { keyringManagers } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { Cause, Data, Effect, Exit } from 'effect'
 import { readBoundedRequestBytesEffect, readBoundedTextEffect } from './bounded-request-body'
@@ -962,6 +965,95 @@ function workspaceApproversEffect(
       }
     })
   )
+}
+const READABLE_NAMES_CURSOR =
+  /^(?:channel|task|artifact):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** Ten records of a sealed title, objective and twenty checks each. */
+const RESEALED_NAMES_MAX_BYTES = 2 * 1024 * 1024
+
+/** A write's records by shape; whether each text is sealed for its record is the store's check. */
+function resealedNames(body: Uint8Array | null): readonly ResealedNames[] | null {
+  const records = body ? routingFields(new TextDecoder().decode(body))?.records : null
+  if (!Array.isArray(records) || records.length === 0 || records.length > READABLE_NAMES_PAGE)
+    return null
+  return records.every(
+    (record: Partial<ResealedNames> | null) =>
+      typeof record === 'object' &&
+      record !== null &&
+      (record.kind === 'channel' || record.kind === 'task' || record.kind === 'artifact') &&
+      typeof record.id === 'string' &&
+      UUID.test(record.id) &&
+      Number.isSafeInteger(record.version) &&
+      (record.followUps === undefined ||
+        (Array.isArray(record.followUps) &&
+          record.followUps.every((entry) => typeof entry === 'object' && entry !== null)))
+  )
+    ? (records as readonly ResealedNames[])
+    : null
+}
+/**
+ * The names stored before the workspace sealed them. GET lists the readable ones this member may
+ * change, a page at a time; POST puts them back sealed. Both are refused until every machine opens
+ * sealed names: from then on the words are gone here, and only the workspace's key opens them.
+ */
+export const handlePiDeviceRelayReadableNamesProgram = (
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Effect.Effect<Response, RelayFailure, RequestDatabase | RuntimeConfig> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const access = yield* relayAccessRoute(
+        request,
+        params.workspaceId,
+        dependencies,
+        'workspace.read'
+      )
+      const stored = yield* relayObjectResponseEffect(
+        access.namespace,
+        access.workspaceId,
+        '/keyring'
+      )
+      if (stored.status !== 200 && stored.status !== 404)
+        return yield* Effect.fail(new RelayServiceUnavailable())
+      const fields =
+        stored.status === 404 ? null : routingFields(yield* settledStep(() => stored.text()))
+      const { sealedNames } = yield* workspaceApproversEffect(access, params.workspaceId, fields)
+      if (sealedNames !== true) return yield* Effect.fail(new WorkspaceRouteUnavailable())
+      const principal = access.resolution.principal
+      if (request.method !== 'POST') {
+        const after = new URL(request.url).searchParams.get('after')
+        if (after !== null && !READABLE_NAMES_CURSOR.test(after))
+          return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+        const page = yield* settledStep(() =>
+          listReadableNames(access.database, params.workspaceId, principal, after)
+        )
+        return workspaceJsonResponse(page, access.resolution, request, {
+          headers: { 'cache-control': 'private, no-store' },
+        })
+      }
+      const records = resealedNames(
+        yield* readBoundedRequestBytesEffect(request, RESEALED_NAMES_MAX_BYTES)
+      )
+      if (!records) return yield* Effect.fail(new WorkspaceRouteInvalidRequest())
+      const sealed = yield* settledStep(() =>
+        resealNames(access.database, params.workspaceId, principal, records)
+      )
+      return workspaceJsonResponse({ sealed }, access.resolution, request)
+    })
+  )
+export function handlePiDeviceRelayReadableNames(
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const program = provideRequestDatabase(
+    handlePiDeviceRelayReadableNamesProgram(request, params, dependencies)
+  )
+  const mapping = (error: RelayFailure) => relayFailureResponse(error, request)
+  return request.method === 'POST'
+    ? runWriteRequest(program, { request, mapping })
+    : runRequest(program, { request, mapping })
 }
 /** The relay's presence list, or undefined when it cannot say (the approvers then carry none). */
 function relayPresenceEffect(access: RelayAccess) {

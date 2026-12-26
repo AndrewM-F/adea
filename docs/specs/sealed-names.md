@@ -17,8 +17,8 @@ so Adea stores them and cannot read them. Message bodies are sealed the same way
 
 Still readable by Adea: project, workspace and Agent names, an Agent's role and model, the references
 a Task links, file types and sizes, states, times and who did what. So are the main conversation of a
-project (its title is the project's name), names written before the workspace began to seal them, and
-the titles of jobs a lead starts on a machine that does not seal them yet (below).
+project (its title is the project's name), what is left of the names written before the workspace
+began to seal them ([below](#names-from-before)), and the titles of jobs a lead starts on a machine that does not seal them yet (below).
 
 ## Format
 
@@ -51,6 +51,37 @@ as too old. A workspace without a keyring has no key, so its names stay readable
   approved first, as for sending a message.
 
 Adea answers that question, so a dishonest server could delay the start. It cannot open what is sealed.
+
+## Names from before
+
+Names written before the workspace sealed them are sealed later, by the members' own computers. A
+desktop app does it two minutes after it starts and every six hours while it is open
+(`createStoredNameSealing`); a browser or phone does not. It does nothing until the workspace seals.
+
+`GET relay/readable-names` lists the records that still hold a readable text and that this member may
+change: for an admin the ones they can see, for a member the Tasks of the projects they edit and the
+artifacts they own. Adea cannot check that the sealed words are the same, so it takes the right to change
+a name. The app seals each text, opens it again to be
+sure, and sends it back with `POST`. Both answer 404 until `sealedNames` is `true`. The server writes a
+record only when all its readable texts come back sealed for it and its `version` is the one that was
+read, so a rename in between wins and a second computer finds nothing to do. A Task changed at the same moment
+can put its readable checks back; the next round seals them.
+
+The words do not change, so the version, the time of the last change and the workspace's events do not
+either. A record younger than a day waits for a later round, because its creation may still be retried.
+In the same transaction the words also leave:
+
+- the receipts of the Task's changes (`task_mutations.result_snapshot`), which take the sealed title and
+  objective and lose their checks;
+- the file's path in an old Octy result, which nothing reads;
+- the hashes of the requests that held them, against which Adea could test a guess. A repeat of such a
+  request, by then over a day old, is refused as a conflict. Renaming a conversation from a readable title
+  to a sealed one clears its hash too.
+
+What stays readable: the main conversation of a project, an Agent's conversation still called "Direct
+conversation", a text over today's length limit, and a record that no current member with a desktop
+may change, such as the private chat of someone who left or a group without an admin. The digests that an old Octy result keeps
+(`sourceArtifactRef` and the checksum) stay too. A database backup holds the words until it expires.
 
 ## Reading
 
@@ -91,6 +122,8 @@ sealed text of this field" (`hashSealedPayload`). The key says that it is the sa
 - `packages/types/tests/sealed-text.test.ts`
 - `packages/api-client/tests/unit/sealed-names.test.ts`
 - `packages/db/tests/unit/sealed-text.test.ts`, `packages/db/tests/integration/sealed-names.test.ts`
+- `packages/db/tests/integration/readable-names.test.ts`, `apps/web/test/relay-routes-effect.test.ts` and
+  `packages/workspace-ui/tests/unit/stored-names.test.ts` (names from before)
 - `packages/db/tests/integration/lead-job-tasks.test.ts` and
   `packages/api-client/tests/unit/relay-lead-turn-polls.test.ts` (jobs a lead starts)
 - `apps/web/test/pi-device-relay-primary.test.ts` (when a workspace seals)

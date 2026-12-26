@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
 import { importContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
-import { isSealedText, parseSealedText } from '@adea-ai/types'
+import {
+  isSealedText,
+  parseSealedText,
+  type ReadableNamesPage,
+  type ResealedNames,
+} from '@adea-ai/types'
 
 import { AgentHqApiClient, ApiClientError, MachineNotConnectedError } from '../../src/index'
 import { createRelayContent } from '../../src/relay-content'
@@ -33,7 +38,12 @@ async function world(
     } as never,
     workspaceId: options.workspaceId ?? 'wsp_control_plane',
   })
-  const sent: { path: string; method: string; body: Record<string, unknown> }[] = []
+  const sent: {
+    path: string
+    search: string
+    method: string
+    body: Record<string, unknown>
+  }[] = []
   let asked = 0
   let accept: string | null = null
   let answer: (body: Record<string, unknown>) => unknown = stored
@@ -47,7 +57,8 @@ async function world(
         return typeof ready === 'function' ? ready() : sealedNamesAnswer(input, ready)!
       }
       const body = init?.body ? JSON.parse(String(init.body)) : {}
-      sent.push({ path: new URL(String(input)).pathname, method: init?.method ?? 'GET', body })
+      const { pathname, search } = new URL(String(input))
+      sent.push({ path: pathname, search, method: init?.method ?? 'GET', body })
       return Response.json(answer(body))
     },
   })
@@ -270,4 +281,82 @@ test('an export keeps every name sealed', async () => {
   const document = { content: { channels: [{ channelId: CHANNEL, title: sent[0]!.body.title }] } }
   answerWith(() => document)
   expect(JSON.parse((await client.exportWorkspace(WORKSPACE)).text)).toEqual(document)
+})
+
+describe('names Adea stored before the workspace sealed them', () => {
+  const pages: Record<string, ReadableNamesPage> = {
+    '': {
+      records: [{ kind: 'channel', id: CHANNEL, version: 3, title: ' Canary chat ' }],
+      next: `channel:${CHANNEL}`,
+    },
+    [`channel:${CHANNEL}`]: { records: [], next: `task:${TASK}` },
+    [`task:${TASK}`]: {
+      records: [
+        {
+          kind: 'task',
+          id: TASK,
+          version: 2,
+          title: 'Canary title',
+          objective: 'Canary objective',
+          followUps: [{ id: CHANNEL, title: 'Canary check' }],
+        },
+        // Written before today's limit: it stays, and stops nothing after it.
+        { kind: 'task', id: CHANNEL, version: 1, title: 'Canary'.repeat(100) },
+        { kind: 'task', id: WORKSPACE, version: 4 },
+        {
+          kind: 'artifact',
+          id: TASK,
+          version: 1,
+          filename: 'Canary.md',
+          details: { summary: 'Canary summary' },
+        },
+      ],
+      next: null,
+    },
+  }
+
+  test('are read page by page and written back sealed, each for its own record', async () => {
+    const { client, content, sent, answerWith } = await world()
+    answerWith((body) =>
+      body.records
+        ? { sealed: (body.records as unknown[]).length }
+        : pages[new URL(`https://adea.test${sent.at(-1)!.search}`).searchParams.get('after') ?? '']
+    )
+    expect(await client.sealStoredNames(WORKSPACE)).toBe(4)
+    const written = sent.filter(({ method }) => method === 'POST').map(({ body }) => body)
+    expect(JSON.stringify(written)).not.toContain('Canary')
+    const records = written.flatMap((page) => page.records as ResealedNames[])
+    expect(records.map(({ kind, id, version }) => [kind, id, version])).toEqual([
+      ['channel', CHANNEL, 3],
+      ['task', TASK, 2],
+      ['task', WORKSPACE, 4],
+      ['artifact', TASK, 1],
+    ])
+    const open = (text: string | undefined) => {
+      const seal = parseSealedText(text!)!
+      return content.openRecord(seal.recordId, seal.field, seal)
+    }
+    const [channel, task, , artifact] = records
+    expect(await open(channel!.title)).toBe('Canary chat')
+    expect(await open(task!.title)).toBe('Canary title')
+    expect(await open(task!.objective)).toBe('Canary objective')
+    expect(task!.followUps![0]!.id).toBe(CHANNEL)
+    expect(await open(task!.followUps![0]!.title)).toBe('Canary check')
+    expect(await open(artifact!.filename)).toBe('Canary.md')
+    expect(JSON.parse((await open(artifact!.details))!)).toEqual({ summary: 'Canary summary' })
+  })
+
+  test('are not even asked for while the workspace writes names readable', async () => {
+    const { client, sent } = await world({ ready: false })
+    expect(await client.sealStoredNames(WORKSPACE)).toBe(0)
+    expect(sent).toEqual([])
+  })
+
+  test('stay readable when what was sealed does not open again here', async () => {
+    const { client, content, sent, answerWith } = await world()
+    answerWith(() => pages[''])
+    content.openRecord = async () => undefined
+    await expect(client.sealStoredNames(WORKSPACE)).rejects.toThrow('SEALED_NAME_UNREADABLE')
+    expect(sent.map(({ method }) => method)).toEqual(['GET'])
+  })
 })

@@ -1,7 +1,11 @@
 import {
   formatSealedText,
   openSealedTexts,
+  parseSealedText,
   SEALED_TEXT_PREFIX,
+  type ReadableNames,
+  type ReadableNamesPage,
+  type ResealedNames,
   type SealedTextField,
 } from '@adea-ai/types'
 
@@ -57,6 +61,44 @@ function keptWorkspaces() {
 
 type SealText = (recordId: string, field: SealedTextField, text: string) => Promise<string>
 
+/** One record's readable texts, each sealed for it. */
+async function resealed(record: ReadableNames, seal: SealText): Promise<ResealedNames> {
+  const { kind, id, version } = record
+  if (kind === 'channel')
+    return { kind, id, version, title: await seal(id, 'channel-title', record.title) }
+  if (kind === 'artifact')
+    return {
+      kind,
+      id,
+      version,
+      ...(record.filename === undefined
+        ? {}
+        : { filename: await seal(id, 'artifact-name', record.filename) }),
+      ...(record.details === undefined
+        ? {}
+        : { details: await seal(id, 'artifact-details', JSON.stringify(record.details)) }),
+    }
+  return {
+    kind,
+    id,
+    version,
+    ...(record.title === undefined ? {} : { title: await seal(id, 'task-title', record.title) }),
+    ...(record.objective === undefined
+      ? {}
+      : { objective: await seal(id, 'task-objective', record.objective) }),
+    ...(record.followUps === undefined
+      ? {}
+      : {
+          followUps: await Promise.all(
+            record.followUps.map(async (entry) => ({
+              id: entry.id,
+              title: await seal(id, 'task-follow-up', entry.title),
+            }))
+          ),
+        }),
+  }
+}
+
 /**
  * This client's end of sealed names: conversation titles, task text and artifact names. A
  * workspace seals them once every machine in it runs a release that opens them, which Adea says
@@ -102,6 +144,45 @@ export function createSealedNames(options: {
           throw new ApiClientError('Invalid request', 400, 'invalid_request')
         const { ckv, nonce, ciphertext } = await content.sealRecord(recordId, field, text)
         return formatSealedText({ field, recordId, ckv, nonce, ciphertext })
+      }
+    },
+
+    /**
+     * Seals the names Adea stored before the workspace began to: reads each page of them, seals
+     * every text and puts it back. Nothing is written back that did not open again here first. It
+     * does nothing while the workspace writes names readable, and answers how many records it did.
+     */
+    async sealStored(
+      workspaceId: string,
+      stored: Readonly<{
+        read(after: string | null): Promise<ReadableNamesPage>
+        write(records: readonly ResealedNames[]): Promise<number>
+      }>
+    ): Promise<number> {
+      const seal = await this.sealer(workspaceId)
+      if (!seal) return 0
+      const sealed = async (recordId: string, field: SealedTextField, text: string) => {
+        const value = await seal(recordId, field, text)
+        const opened = await options
+          .content(workspaceId)
+          ?.openRecord(recordId, field, parseSealedText(value)!)
+        if (opened !== text.trim()) throw new Error('SEALED_NAME_UNREADABLE')
+        return value
+      }
+      let done = 0
+      for (let after: string | null = null; ;) {
+        const page = await stored.read(after)
+        const records: ResealedNames[] = []
+        for (const record of page.records)
+          try {
+            records.push(await resealed(record, sealed))
+          } catch (error) {
+            // A text over today's limit stays as it is, and holds nothing else up.
+            if (!(error instanceof ApiClientError)) throw error
+          }
+        if (records.length > 0) done += await stored.write(records)
+        if (page.next === null) return done
+        after = page.next
       }
     },
 

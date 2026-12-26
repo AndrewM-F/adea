@@ -69,10 +69,12 @@ mock.module('../../src/server/database', () => ({
 const ROUTES = new URL('../../src/start/routes/', import.meta.url).pathname
 const V1 = 'api/v1/workspaces/$workspaceId/'
 
-/** Answered by the relay object; `pi-device-relay.test.ts` covers who may write each. */
+/** Asks the relay object first; `pi-device-relay.test.ts` covers who may write each. */
 const HELD_BY_THE_RELAY = new Set([
   'PUT relay/background',
   'PUT relay/octy-host',
+  // `readable-names.test.ts` in packages/db covers whose names a member may seal.
+  'POST relay/readable-names',
   'POST relay/session-approvals/index',
   'PUT relay/session-approvals/$requestId',
   'DELETE relay/session-approvals/$requestId',

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS } from '@adea-ai/types/portable-export'
+import { isSealedText } from '@adea-ai/types'
 import type {
   ChannelSummary,
   ConversationParticipantRef,
@@ -30,7 +31,13 @@ import {
   requireProjectWrite,
   visibleProjectCondition,
 } from '../project-access'
-import { hashSealedPayload, sameTitle, storableChannelTitle, unseals } from '../sealed-text'
+import {
+  CLEARED_HASH,
+  hashSealedPayload,
+  sameTitle,
+  storableChannelTitle,
+  unseals,
+} from '../sealed-text'
 import { compareByStableKey, stableKey } from '../stable-hash'
 import { appendWorkspaceEvent, inReadSnapshot } from '../transactions'
 import {
@@ -1256,6 +1263,12 @@ export async function updateChannel(
       .set({
         ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
         ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        // The request that made the conversation held its first, readable title.
+        ...(channel.createPayloadHash !== null &&
+        isSealedText(input.title) &&
+        !isSealedText(channel.title)
+          ? { createPayloadHash: CLEARED_HASH }
+          : {}),
         ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
         updatedAt: new Date(),
         version: channel.version + 1,

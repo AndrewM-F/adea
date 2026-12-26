@@ -34,6 +34,7 @@ import { focusDropped } from './keep-focus'
 import { ConversationSurface } from './conversation-surface'
 import { channelReadsUnread } from './conversation-read-state'
 import { createMachineConnection } from './machine-connection'
+import { createStoredNameSealing } from './stored-names'
 import { settingsSectionHash } from './settings-section'
 import { highlightSetting } from './settings-highlight'
 import type { SettingsSearchEntry } from './settings-search'
@@ -524,6 +525,10 @@ export function ConventionalWorkspaceShell(props: {
     ...(props.services?.selfRelaySession
       ? { selfRelaySession: props.services.selfRelaySession }
       : {}),
+  })
+  createStoredNameSealing({
+    client: controller.client,
+    workspaceId: () => (props.services?.selfRelaySession ? controller.workspaceId : undefined),
   })
   // Which of the workspace's machines this computer is, so the machine pill can offer "Use this
   // computer" when the workspace's choice cannot run Octy. A browser has no such machine.

@@ -49,3 +49,9 @@ export const unseals = (stored: string | null, asked: string | undefined) =>
 export function readableTextMatches(column: AnyPgColumn, like: string): SQL | undefined {
   return and(ilike(column, like), sql`not starts_with(${column}, ${SEALED_TEXT_PREFIX})`)
 }
+
+/**
+ * Takes the place of the hash of a request that held readable words once those are sealed: with it
+ * Adea could test a guess at them. A repeat of that request is then refused as a conflict.
+ */
+export const CLEARED_HASH = 'cleared:sealed-names'

@@ -26,6 +26,7 @@ export * from './native-session-inventory'
 export * from './octy-proactive'
 export type * from './portable-export'
 export * from './retained-child-observation'
+export * from './readable-names'
 export * from './sealed-text'
 
 export type WorkspaceSceneId = 'home' | 'work'
