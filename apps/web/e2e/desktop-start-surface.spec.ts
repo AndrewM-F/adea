@@ -90,7 +90,7 @@ test('Settings stays in reach when no workspace could open', async ({ page }) =>
 
   // Each section shows the panel the full dialog shows.
   await nav.getByRole('tab', { name: 'Sync', exact: true }).click()
-  await expect(dialog.getByText('~/ADEA Sync')).toBeVisible()
+  await expect(dialog.getByText('Every file in ~/Adea/Artifacts.')).toBeVisible()
   await nav.getByRole('tab', { name: 'Permissions' }).click()
   await expect(dialog.getByText(/Cannot check/).first()).toBeVisible()
 
