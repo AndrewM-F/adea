@@ -126,6 +126,8 @@ function fixturePayloadEffect(
     yield* hostNative(() =>
       writeFile(join(tree, 'Adea/Resources/app/version'), `${version(tag)}\n`)
     )
+    // Installed fixture files must be readable by desktop users even under umask 077.
+    yield* mustEffect('chmod', ['-R', 'u=rwX,go=rX', join(tree, 'Adea')])
     const tarball = join(work, `Adea-${tag}-linux-x64.tar.zst`)
     // Bun compresses, so the host needs no zstd binary.
     yield* mustEffect('tar', [
@@ -167,6 +169,7 @@ function fixturePayloadEffect(
         ].join('\n')
       )
     )
+    yield* mustEffect('chmod', ['-R', 'u=rwX,go=rX', deb])
     const debFile = join(work, `Adea-${tag}-linux-x64.deb`)
     yield* mustEffect('dpkg-deb', ['--root-owner-group', '--build', deb, debFile])
     return { tarball, deb: debFile }
@@ -399,7 +402,8 @@ function proveAptEffect(
         key.home,
         key.fpr,
       ])
-      yield* hostNative(() => chmod(repo, 0o755))
+      // APT reads the mounted indexes as _apt. Only the public repository needs these modes.
+      yield* mustEffect('chmod', ['-R', 'u=rwX,go=rX', repo])
       repos.push(repo)
     }
     const keyring = join(work, 'apt-keyring.gpg')
@@ -429,7 +433,7 @@ function proveAptEffect(
 export DEBIAN_FRONTEND=noninteractive
 step() { echo "::step $1"; }
 mkdir -p "$(dirname '${signedBy}')"
-cp /work/apt-keyring.gpg '${signedBy}'
+install -m 0644 /work/apt-keyring.gpg '${signedBy}'
 cp /work/adea-desktop.sources /etc/apt/sources.list.d/adea-desktop.sources
 step refuse-unsigned
 cp -a /repo-from /repo-unsigned && rm /repo-unsigned/dists/*/InRelease /repo-unsigned/dists/*/Release.gpg
