@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
@@ -447,7 +447,9 @@ function assertPinnedPortableVoiceHelpersEffect(
       return yield* fail('The app archive is missing the Voice helpers (voice-helpers)')
     const scratch = yield* hostSync(() => mkdtempSync(join(tmpdir(), 'adea-voice-helpers-')))
     return yield* Effect.gen(function* () {
-      yield* tarTextEffect(['-xf', archive, '-C', scratch, ...members])
+      // GNU tar reads backslash escapes in the -C path: `Temp\adea-…` would name a BEL character.
+      const target = scratch.replaceAll(sep, '/')
+      yield* tarTextEffect(['-xf', archive, '-C', target, ...members])
       yield* hostSync(() =>
         verifyAppVoiceHelpers({ appRoot, dir: join(scratch, prefix), target: platform })
       )
