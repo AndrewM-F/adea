@@ -190,7 +190,9 @@ export function parseArguments(argv: readonly string[]): Parsed {
     if (argument === '-v') flags.set('version', true)
     else if (argument === '-h') flags.set('help', true)
     else if (argument.startsWith('--')) {
-      const [name, inline] = argument.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
+      const separator = argument.indexOf('=', 2)
+      const name = separator < 0 ? argument.slice(2) : argument.slice(2, separator)
+      const inline = separator < 0 ? undefined : argument.slice(separator + 1)
       if (name === '') throw new UsageError('-- is not an option')
       if (OPTIONAL_VALUE_FLAGS.has(name)) flags.set(name, inline ?? true)
       else if (VALUE_FLAGS.has(name)) {
