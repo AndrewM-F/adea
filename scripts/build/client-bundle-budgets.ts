@@ -1362,6 +1362,11 @@ export interface ClientChunk {
   renderedModules?: readonly string[]
 }
 
+// Shared chunks appear in many route closures. Resolve their static imports once per inspection.
+interface GraphChunk extends ClientChunk {
+  staticTargets: readonly (string | undefined)[] | undefined
+}
+
 /** A chunk the graph is entered from. */
 interface ChunkRoot {
   file: string
@@ -1461,7 +1466,7 @@ function dynamicChunkTargets(
 
 function staticClosure(
   roots: readonly ChunkRoot[],
-  chunksByFile: ReadonlyMap<string, ClientChunk>
+  chunksByFile: ReadonlyMap<string, GraphChunk>
 ): Set<string> {
   const pending = roots.map(({ file }) => file)
   const visited = new Set<string>()
@@ -1473,8 +1478,10 @@ function staticClosure(
     if (!chunk) throw new Error(`Missing JavaScript chunk ${file}`)
     visited.add(file)
 
-    for (const specifier of staticImports(chunk.source)) {
-      const resolved = resolveRelativeChunk(file, specifier)
+    chunk.staticTargets ??= staticImports(chunk.source).map((specifier) =>
+      resolveRelativeChunk(file, specifier)
+    )
+    for (const resolved of chunk.staticTargets) {
       if (!resolved) continue
       if (chunksByFile.has(resolved)) {
         pending.push(resolved)
@@ -1490,7 +1497,7 @@ function staticClosure(
 /** Follow a requested route and all of its nested lazy imports exactly once. */
 function asyncClosure(
   roots: readonly ChunkRoot[],
-  chunksByFile: ReadonlyMap<string, ClientChunk>,
+  chunksByFile: ReadonlyMap<string, GraphChunk>,
   preloadedFiles: ReadonlySet<string> = new Set()
 ): Set<string> {
   const pending = roots.map(({ file }) => file)
@@ -1538,7 +1545,7 @@ function assertDynamicRouteClosure(
   roots: readonly ChunkRoot[],
   expectedTargetsByFile: ReadonlyMap<string, readonly string[]>,
   ignoredFiles: ReadonlySet<string>,
-  chunksByFile: ReadonlyMap<string, ClientChunk>,
+  chunksByFile: ReadonlyMap<string, GraphChunk>,
   label: string
 ): void {
   for (const file of staticClosure(roots, chunksByFile)) {
@@ -1587,7 +1594,7 @@ function routeDelta(
   label: string,
   roots: readonly ChunkRoot[],
   startupFiles: ReadonlySet<string>,
-  chunksByFile: ReadonlyMap<string, ClientChunk>,
+  chunksByFile: ReadonlyMap<string, GraphChunk>,
   additionallyExcluded: ReadonlySet<string> = new Set()
 ): BundleMeasurement {
   for (const root of roots) {
@@ -1608,7 +1615,7 @@ function asyncRouteDelta(
   label: string,
   roots: readonly ChunkRoot[],
   startupFiles: ReadonlySet<string>,
-  chunksByFile: ReadonlyMap<string, ClientChunk>,
+  chunksByFile: ReadonlyMap<string, GraphChunk>,
   additionallyExcluded: ReadonlySet<string> = new Set()
 ): BundleMeasurement {
   for (const root of roots) {
@@ -1630,7 +1637,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
   if (!Array.isArray(input) || input.length === 0)
     throw new Error('Missing built client JavaScript chunks')
 
-  const chunks: ClientChunk[] = input.map((chunk) => {
+  const chunks: GraphChunk[] = input.map((chunk) => {
     if (
       !chunk ||
       typeof chunk.file !== 'string' ||
@@ -1643,7 +1650,7 @@ export function inspectClientBundle(input: unknown): ClientBundleReport {
     const gzipBytes = chunk.gzipBytes ?? gzipSync(chunk.source).byteLength
     if (!Number.isSafeInteger(gzipBytes) || gzipBytes < 0)
       throw new Error(`Invalid gzip size for client chunk ${chunk.file}`)
-    return { ...chunk, gzipBytes }
+    return { ...chunk, gzipBytes, staticTargets: undefined }
   })
   const chunksByFile = new Map(chunks.map((chunk) => [chunk.file, chunk]))
   if (chunksByFile.size !== chunks.length) throw new Error('Duplicate client JavaScript chunk path')
