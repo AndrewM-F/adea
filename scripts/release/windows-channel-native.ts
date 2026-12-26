@@ -22,8 +22,13 @@ function ps(script: string, timeoutMs = 15 * 60_000) {
 const quote = (path: string) => `'${path.replaceAll("'", "''")}'`
 const appRoot = `$env:LOCALAPPDATA\\${APP_ID}\\stable`
 const scoopPath = `$env:PATH = "$env:USERPROFILE\\scoop\\shims;$env:PATH";`
-const wingetFlags =
-  '--silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
+const wingetFlags = '--silent --accept-source-agreements --disable-interactivity'
+
+export function wingetCommand(action: 'uninstall' | { manifestDir: string }): string {
+  return action === 'uninstall'
+    ? `winget uninstall --name Adea --exact ${wingetFlags}`
+    : `winget install --manifest ${quote(action.manifestDir)} ${wingetFlags} --accept-package-agreements`
+}
 
 function installedVersion(): string {
   return ps(
@@ -38,11 +43,11 @@ const ownsUpdates = () =>
   ).ok
 
 function wingetInstall(manifestDir: string): boolean {
-  return ps(`winget install --manifest ${quote(manifestDir)} ${wingetFlags}`).ok
+  return ps(wingetCommand({ manifestDir })).ok
 }
 
 function wingetUninstall(): boolean {
-  const removed = ps(`winget uninstall --name Adea --exact ${wingetFlags}`).ok
+  const removed = ps(wingetCommand('uninstall')).ok
   return (
     removed && installedVersion() === '' && !ps(`Test-Path "${appRoot}\\app"`).out.includes('True')
   )

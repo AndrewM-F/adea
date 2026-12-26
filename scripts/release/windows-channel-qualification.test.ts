@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hasPlanner, stage } from './package-channels.ts'
+import { wingetCommand } from './windows-channel-native.ts'
 import {
   acceptReceipt,
   ARTIFACT_PREFIX,
@@ -135,6 +136,20 @@ test('a downloaded receipt is kept only for its own channel and tag', () => {
   expect(acceptReceipt('winget.json', scoopReceipt(plan, allGood), tag)).toBeFalse()
   expect(acceptReceipt('scoop.json', scoopReceipt(plan, allGood), 'v0.166.0')).toBeFalse()
   expect(acceptReceipt('other.json', { tag }, tag)).toBeFalse()
+})
+
+test('only WinGet install accepts package agreements and both commands run unattended', () => {
+  const install = wingetCommand({ manifestDir: "C:\\Runner's Files\\Adea" })
+  const remove = wingetCommand('uninstall')
+  expect(install).toContain("winget install --manifest 'C:\\Runner''s Files\\Adea'")
+  expect(install).toContain('--accept-package-agreements')
+  expect(remove).toStartWith('winget uninstall --name Adea --exact ')
+  expect(remove).not.toContain('--accept-package-agreements')
+  for (const command of [install, remove]) {
+    expect(command).toContain('--silent')
+    expect(command).toContain('--accept-source-agreements')
+    expect(command).toContain('--disable-interactivity')
+  }
 })
 
 test('the qualification workflow runs on the free hosted Windows runner and needs no signing input', () => {
