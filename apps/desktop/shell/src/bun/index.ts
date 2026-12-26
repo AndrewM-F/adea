@@ -1199,6 +1199,7 @@ function installedChangelog(entryDirectory: string): string {
 
 // A choice of the retired dev channel moves to Daily before the updater reads it.
 if (agentOwner !== 'roam') migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-state'))
+const releasesUrl = 'https://github.com/AndrewM-F/adea/releases'
 // An updater that cannot start must not stop the shell: it reports updates as
 // unavailable for this run instead. An update whose Pi host cannot reopen this machine's agent
 // data (the runtime its hosts recorded, pi-device/pi-store-runtime.ts) is held before it downloads.
@@ -1207,6 +1208,7 @@ async function createShippingUpdater() {
     await createDesktopUpdater({
       release: releaseConfig,
       repository: ADEA_REPOSITORY,
+      releasesUrl,
       renderer: desktopRendererFor(process.platform),
       entryDirectory: import.meta.dir,
       dataDirectory: DATA_DIR,
@@ -1226,6 +1228,7 @@ async function createShippingUpdater() {
       return createUpdater({
         appName: releaseConfig.appName,
         repository: ADEA_REPOSITORY,
+        releasesUrl,
         currentVersion: APP_VERSION,
         manager: null,
         restart: async () => {},
@@ -1245,6 +1248,7 @@ const updates =
     ? createUpdater({
         appName: releaseConfig.appName,
         repository: ADEA_REPOSITORY,
+        releasesUrl,
         currentVersion: APP_VERSION,
         manager: null,
         restart: async () => {},
