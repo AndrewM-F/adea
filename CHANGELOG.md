@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.172.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.172.0...v0.172.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update adea-ai design system ([7907319](https://gitlab.com/adea-ai/ade/adea/commit/7907319f3f993684b0a0bd1b44a50e7b8c25fbd5))
+* **deps:** update dependency @adea-ai/ui to v0.183.18 ([d2c9e02](https://gitlab.com/adea-ai/ade/adea/commit/d2c9e020c4e4dd22d2cebecb31c154b2aaa76a28))
+* **desktop:** link to installer releases and align runtime documentation ([7e0f71c](https://gitlab.com/adea-ai/ade/adea/commit/7e0f71cddba8e4d9879edec55421277289f65ec5))
+* **release:** bound publication evidence readback ([7b6c896](https://gitlab.com/adea-ai/ade/adea/commit/7b6c8969b6e86dea0e2c988d823de3261246395a))
+* **release:** include Intel Mac and ARM64 Linux in the installer plan ([d091a4f](https://gitlab.com/adea-ai/ade/adea/commit/d091a4f2c1c2662cae0a59667c30fd229c1b4f2a))
+* **release:** keep package agreement flags off WinGet uninstall ([0d1f1d2](https://gitlab.com/adea-ai/ade/adea/commit/0d1f1d29408e27311d7748b67f97ccc3897246e7))
+* **release:** qualify Windows channels from the public Setup EXE ([8cc1c0f](https://gitlab.com/adea-ai/ade/adea/commit/8cc1c0f09dffcf6e8ef68ac0654fc721bbfd28ea))
+
+
+### Performance
+
+* **desktop:** release dismissed toasts and shrink lazy icon catalogs ([bff3f21](https://gitlab.com/adea-ai/ade/adea/commit/bff3f21681781a9c4cfb49dfa1daa59a4588d509))
+
+
+### Documentation
+
+* **agents:** sync environment version control guidance ([e90f0f2](https://gitlab.com/adea-ai/ade/adea/commit/e90f0f20c24aeb0e969cbee0870dc03d7c387b64))
+
+
+### Maintenance
+
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.21.4 ([075f07b](https://gitlab.com/adea-ai/ade/adea/commit/075f07bd387fff269ee65651c415a9198922032f))
+
 ## [0.172.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.171.0...v0.172.0) (2026-12-26)
 
 
