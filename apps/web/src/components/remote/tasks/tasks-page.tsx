@@ -81,9 +81,11 @@ export function TasksPage() {
   let listPane: HTMLElement | undefined
   let searchInput: HTMLInputElement | undefined
   let searchButton: HTMLElement | undefined
-  const scoped = createMemo(() =>
-    (data()?.items ?? []).filter((item) => inRemoteTaskScope(item, filter().scope))
-  )
+  const taskScope = createMemo(() => filter().scope)
+  const scoped = createMemo(() => {
+    const currentScope = taskScope()
+    return (data()?.items ?? []).filter((item) => inRemoteTaskScope(item, currentScope))
+  })
   const groups = createMemo(() => groupTaskOverview(scoped(), filter().query))
   const narrowed = () => {
     const { query, scope } = filter()
