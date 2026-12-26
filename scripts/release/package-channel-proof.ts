@@ -153,7 +153,10 @@ function fixturePayloadEffect(
     )
     yield* hostNative(() => chmod(join(tree, 'Adea/bin/launcher'), 0o755))
     yield* hostNative(() =>
-      writeFile(join(tree, 'Adea/Resources/app/version'), `${version(tag)}\n`)
+      writeFile(
+        join(tree, 'Adea/Resources/version.json'),
+        JSON.stringify({ version: version(tag) }) + '\n'
+      )
     )
     // Installed fixture files must be readable by desktop users even under umask 077.
     yield* mustEffect('chmod', ['-R', 'u=rwX,go=rX', join(tree, 'Adea')])
@@ -179,13 +182,16 @@ function fixturePayloadEffect(
     // The fixture .deb starts the same payload from /usr/bin/adea-desktop, as the release one does.
     const deb = join(work, `deb-${tag}`)
     yield* hostNative(() => mkdir(join(deb, 'DEBIAN'), { recursive: true }))
-    yield* hostNative(() => mkdir(join(deb, 'opt'), { recursive: true }))
+    yield* hostNative(() => mkdir(join(deb, 'usr/lib'), { recursive: true }))
     yield* hostNative(() => mkdir(join(deb, 'usr/bin'), { recursive: true }))
-    yield* hostNative(() => cp(join(tree, 'Adea'), join(deb, 'opt/Adea'), { recursive: true }))
+    const bundle = join(deb, 'usr/lib/adea-desktop')
+    yield* hostNative(() => cp(join(tree, 'Adea'), bundle, { recursive: true }))
+    // Only the manager-owned copy carries the format marker.
+    yield* hostNative(() => writeFile(join(bundle, 'Resources/app/.adea-linux-package'), 'deb\n'))
     yield* hostNative(() =>
       writeFile(
         join(deb, 'usr/bin/adea-desktop'),
-        '#!/bin/sh\nexport ADEA_LINUX_PACKAGE_FORMAT=deb\nexec /opt/Adea/bin/launcher "$@"\n'
+        '#!/bin/sh\nexport ADEA_LINUX_PACKAGE_FORMAT=deb\nexec /usr/lib/adea-desktop/bin/launcher "$@"\n'
       )
     )
     yield* hostNative(() => chmod(join(deb, 'usr/bin/adea-desktop'), 0o755))
