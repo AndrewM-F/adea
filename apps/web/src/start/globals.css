@@ -205,7 +205,7 @@ html {
    so it never replaces a letter of the chosen typeface. See NOTICE. */
 @font-face {
   font-family: 'ADEA Symbols';
-  src: url('/fonts/symbols-nerd-font-mono.ttf') format('truetype');
+  src: url('/fonts/symbols-nerd-font-mono.woff2') format('woff2');
   font-display: swap;
   unicode-range: U+E000-F8FF, U+F0000-FFFFD;
 }

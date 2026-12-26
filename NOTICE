@@ -228,9 +228,9 @@ ships a NOTICE file, its attribution is reproduced in Appendix B.
     https://github.com/ryanoasis/nerd-fonts
     Copyright (c) 2014 Ryan L McIntyre
     Portions:
-      apps/web/public/fonts/symbols-nerd-font-mono.ttf
-      Symbols Nerd Font Mono v3.4.0, unmodified. The glyphs it collects keep
-      their own licences, listed at
+      apps/web/public/fonts/symbols-nerd-font-mono.woff2
+      Symbols Nerd Font Mono v3.4.0, compressed as WOFF2 without subsetting.
+      The glyphs it collects keep their own licences, listed at
       https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE.
 
 13. opencode         MIT
