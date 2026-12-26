@@ -17,7 +17,18 @@
 import { spawn, type SpawnOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { Effect } from 'effect'
@@ -51,7 +62,13 @@ export type ProofChannel = keyof typeof PROOF_IMAGES
 
 type Asset = { name: string; size: number; sha256: string }
 type Manifest = { tag: string; channel: string; publishedAt?: string; assets: Asset[] }
-type Release = { tag: string; manifest: string; files: Record<string, string>; inputs: Asset[] }
+type Release = {
+  tag: string
+  channel: string
+  manifest: string
+  files: Record<string, string>
+  inputs: Asset[]
+}
 type Step = { name: string; ok: boolean; detail?: string }
 export type ProofResult = { channel: ProofChannel; image: string; ok: boolean; steps: Step[] }
 
@@ -116,11 +133,14 @@ function mustEffect(
   )
 }
 
+// Use one fixed UTC timestamp for both synthetic archive formats (2000-01-01).
+const FIXTURE_EPOCH = '946684800'
+
 /** The tiny portable payload (Adea/bin/launcher) the fixture releases repackage. */
 function fixturePayloadEffect(
   work: string,
   tag: string
-): Effect.Effect<{ tarball: string; deb: string }, HostOperationFailure | Error> {
+): Effect.Effect<{ files: Record<string, string>; inputs: Asset[] }, HostOperationFailure | Error> {
   return Effect.gen(function* () {
     const tree = join(work, `payload-${tag}`)
     yield* hostNative(() => mkdir(join(tree, 'Adea/bin'), { recursive: true }))
@@ -137,9 +157,13 @@ function fixturePayloadEffect(
     )
     // Installed fixture files must be readable by desktop users even under umask 077.
     yield* mustEffect('chmod', ['-R', 'u=rwX,go=rX', join(tree, 'Adea')])
-    const tarball = join(work, `Adea-${tag}-linux-x64.tar.zst`)
+    const archiveName = `Adea-${tag}-linux-x64.tar.zst`
+    const tarball = join(work, archiveName)
     // Bun compresses, so the host needs no zstd binary.
     yield* mustEffect('tar', [
+      '--sort=name',
+      `--mtime=@${FIXTURE_EPOCH}`,
+      '--numeric-owner',
       '--owner=0',
       '--group=0',
       '-cf',
@@ -179,9 +203,24 @@ function fixturePayloadEffect(
       )
     )
     yield* mustEffect('chmod', ['-R', 'u=rwX,go=rX', deb])
-    const debFile = join(work, `Adea-${tag}-linux-x64.deb`)
-    yield* mustEffect('dpkg-deb', ['--root-owner-group', '--build', deb, debFile])
-    return { tarball, deb: debFile }
+    const debName = `Adea-${tag}-linux-x64.deb`
+    const debFile = join(work, debName)
+    yield* mustEffect('env', [
+      `SOURCE_DATE_EPOCH=${FIXTURE_EPOCH}`,
+      'dpkg-deb',
+      '--root-owner-group',
+      '--build',
+      deb,
+      debFile,
+    ])
+    const debBytes = yield* hostNative(() => readFile(debFile))
+    return {
+      files: { [archiveName]: tarball, [debName]: debFile },
+      inputs: [
+        { name: archiveName, size: compressed.length, sha256: sha256(compressed) },
+        { name: debName, size: debBytes.length, sha256: sha256(debBytes) },
+      ],
+    }
   })
 }
 
@@ -209,16 +248,8 @@ function fixtureReleasesEffect(
     const policy = yield* hostSync(() => JSON.parse(policyText) as ArtifactPolicy)
     const releases: Release[] = []
     for (const tag of ['v9.0.0', 'v9.0.1']) {
-      const { tarball, deb } = yield* fixturePayloadEffect(work, tag)
-      const files: Record<string, string> = {
-        [`Adea-${tag}-linux-x64.tar.zst`]: tarball,
-        [`Adea-${tag}-linux-x64.deb`]: deb,
-      }
-      const assets: Asset[] = []
-      for (const [name, path] of Object.entries(files)) {
-        const bytes = yield* hostNative(() => readFile(path))
-        assets.push({ name, size: bytes.length, sha256: sha256(bytes) })
-      }
+      const { files, inputs } = yield* fixturePayloadEffect(work, tag)
+      const assets = [...inputs]
       // Every other artifact the policy names: listed so the plan is complete, never fetched.
       for (const name of artifactNames(policy, tag)) {
         if (name in files) continue
@@ -228,9 +259,49 @@ function fixtureReleasesEffect(
       yield* hostNative(() =>
         writeFile(manifest, JSON.stringify({ tag, channel: 'daily', assets }))
       )
-      releases.push({ tag, manifest, files, inputs: assets.filter(({ name }) => name in files) })
+      releases.push({ tag, channel: 'daily', manifest, files, inputs })
     }
     return releases
+  })
+}
+
+// Verify exactly the bytes staged for the native proof, without buffering a whole installer.
+// The work directory belongs to this run. Only a complete verified copy gets its final name.
+function stageLocalAssetEffect(source: string, target: string, asset: Asset) {
+  const mismatch = () => new Error(`${asset.name} differs from the release manifest`)
+  return hostNative(async (signal) => {
+    const input = await open(source, 'r')
+    const partial = target + '.partial'
+    let cleanup = false
+    try {
+      const stat = await input.stat()
+      if (!stat.isFile() || stat.size !== asset.size) throw mismatch()
+      const output = await open(partial, 'wx', 0o600)
+      cleanup = true
+      try {
+        const hash = createHash('sha256')
+        const buffer = Buffer.alloc(256 * 1024)
+        let size = 0
+        while (true) {
+          signal.throwIfAborted()
+          const { bytesRead } = await input.read(buffer, 0, buffer.length, null)
+          if (!bytesRead) break
+          size += bytesRead
+          if (size > asset.size) throw mismatch()
+          const chunk = buffer.subarray(0, bytesRead)
+          hash.update(chunk)
+          await output.writeFile(chunk)
+        }
+        if (size !== asset.size || hash.digest('hex') !== asset.sha256) throw mismatch()
+      } finally {
+        await output.close()
+      }
+      await rename(partial, target)
+      cleanup = false
+    } finally {
+      await input.close()
+      if (cleanup) await rm(partial, { force: true })
+    }
   })
 }
 
@@ -268,14 +339,20 @@ function feedReleasesEffect(
         if (duplicate)
           return yield* Effect.fail(new Error(`${name} is duplicated in the ${tag} release`))
         if (!asset) return yield* Effect.fail(new Error(`${name} is not in the ${tag} release`))
-        const bytes = yield* read(`${tag}/${name}`)
-        if (bytes.length !== asset.size || sha256(bytes) !== asset.sha256)
-          return yield* Effect.fail(new Error(`${name} differs from the release manifest`))
-        files[name] = join(work, name)
-        yield* hostNative(() => writeFile(files[name]!, bytes))
+        const target = join(work, name)
+        if (feed.startsWith('https://')) {
+          const bytes = yield* read(`${tag}/${name}`)
+          if (bytes.length !== asset.size || sha256(bytes) !== asset.sha256)
+            return yield* Effect.fail(new Error(`${name} differs from the release manifest`))
+          yield* hostNative(() => writeFile(target, bytes))
+        } else {
+          yield* stageLocalAssetEffect(join(feed, tag, name), target, asset)
+        }
+        files[name] = target
       }
       releases.push({
         tag,
+        channel: manifest.channel,
         manifest: path,
         files,
         inputs: manifest.assets
@@ -295,13 +372,11 @@ function planOnceEffect(
   releaseCli: string
 ): Effect.Effect<PlanEntry, HostOperationFailure | Error> {
   return Effect.gen(function* () {
-    const manifestText = yield* hostNative(() => readFile(release.manifest, 'utf8'))
-    const manifest = yield* hostSync(() => JSON.parse(manifestText) as Manifest)
     const policyText = yield* hostNative(() =>
       readFile(join(policyDir, 'package-channels.json'), 'utf8')
     )
     const policy = yield* hostSync(() => JSON.parse(policyText))
-    const track = manifest.channel === 'stable' ? 'stable' : 'daily'
+    const track = release.channel === 'stable' ? 'stable' : 'daily'
     policy.channels.apt = { ...policy.channels.apt, suite: track }
     // Only the two repository channels are proved, so a release without another platform's files
     // still plans.
