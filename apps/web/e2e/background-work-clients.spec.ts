@@ -12,9 +12,10 @@ import {
 let harness: BundledHarnessServer | undefined
 let url = ''
 test.beforeAll(async () => {
-  harness = await startBundledHarnessServer({
-    '/__background-work': 'e2e/helpers/background-work-harness-app.tsx',
-  })
+  harness = await startBundledHarnessServer(
+    { '/__background-work': 'e2e/helpers/background-work-harness-app.tsx' },
+    { app: true }
+  )
   url = `${harness.origin}/__background-work`
 })
 test.afterAll(async () => {
