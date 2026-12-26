@@ -403,7 +403,8 @@ the keyring can unwrap every version (fetching one's own wraps needs only
 `workspace.read`). A group turn's context is composed and sealed on the
 addresser's own session from the history that session already opened, and only
 from the sequence every person now in the group reads, because the answer is
-posted to all of them; Adea never sees it. A linked external agent's group
+posted to all of them, and from when the asked agent joined, since an agent added
+later is a new member like any other; Adea never sees it. A linked external agent's group
 history starts at the same sequence. When that sequence cannot be read, no
 history is sent.
 

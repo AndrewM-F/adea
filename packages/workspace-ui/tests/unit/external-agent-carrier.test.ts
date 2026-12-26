@@ -309,7 +309,10 @@ describe('messages a signed-in desktop hands to its external agent', () => {
     ])
   })
 
-  test('in a group, what was said before someone joined is not handed over', async () => {
+  test.each([
+    ['someone', { kind: 'user', userId: 'new' }],
+    ['the agent itself', agent],
+  ])('in a group, what was said before %s joined is not handed over', async (_who, participant) => {
     const delivered: { history: unknown }[] = []
     const done = Promise.withResolvers<void>()
     const stop = startExternalAgentCarrier({
@@ -321,9 +324,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
         getGroupStanding: async () => ({
           standing: {
             channelId: 'grp',
-            members: [
-              { inForce: true, joinedSequence: 3, participant: { kind: 'user', userId: 'new' } },
-            ],
+            members: [{ inForce: true, joinedSequence: 3, participant }],
           },
         }),
         heldExternalAgentReplies: async () => {

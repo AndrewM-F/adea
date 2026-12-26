@@ -70,6 +70,7 @@ function fake(
     channel?: ChannelSummary
     failNames?: boolean
     benJoined?: number
+    scoutJoined?: number
     failStanding?: boolean
   } = {}
 ) {
@@ -93,8 +94,9 @@ function fake(
           members: [
             joined(ana, 0),
             joined(ben, options.benJoined ?? 0),
-            // Neither an Agent nor someone who left limits what the people here read.
-            joined(scout, 5),
+            joined(scout, options.scoutJoined ?? 0),
+            joined(writer, 0),
+            // Someone who left does not limit what the people here read.
             joined({ kind: 'user', userId: 'usr_gone' }, 5, false),
           ],
         },
@@ -164,6 +166,18 @@ test('what was said before someone in the group joined is not told to the agent'
     messageId: 'm5',
   })
   expect(JSON.parse(json!).context).toBe('Ben: Ana owns the notes.')
+})
+
+test('an agent added later is not told what was said before it joined, and the others still are', async () => {
+  const { client } = fake({ scoutJoined: 4 })
+  const told = async (intentId: string) =>
+    JSON.parse(
+      (await groupLeadContextSource({ client, workspaceId })({ intentId, messageId: 'm5' }))!
+    ).context
+  expect(await told('intent-scout')).toBe('Ben: Ana owns the notes.')
+  expect(await told('intent-writer')).toBe(
+    'Ben: We ship on Friday.\nScout: Noted.\nBen: Ana owns the notes.'
+  )
 })
 
 test('without knowing who reads what, no history is told to the agent', async () => {
