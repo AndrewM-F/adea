@@ -78,6 +78,10 @@ export type CliConfig = Readonly<{
   roamModel?: string
 }>
 
+/** Where serve keeps the models that Roam offers here, for `adea roam model list`. */
+export const roamModelsPath = (serveDataDir: string): string =>
+  join(serveDataDir, 'cli', 'roam-models.json')
+
 function cliConfigPath(dataDir: string): string {
   return join(dataDir, 'cli', 'config.json')
 }

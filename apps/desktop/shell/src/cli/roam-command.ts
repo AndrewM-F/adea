@@ -5,12 +5,12 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { cliRoamKeys, roamModelsPath } from './roam'
 import {
   isRoamModelName,
   processAlive,
   readCliConfig,
   readServeStatus,
+  roamModelsPath,
   writeCliConfig,
 } from './state'
 
@@ -100,6 +100,7 @@ export async function runRoamCommand(input: Input): Promise<number> {
     return 0
   }
   if (action !== 'key') return usage()
+  const { cliRoamKeys } = await import('./roam')
   const keys = cliRoamKeys(input.dataDir, input.store())
   if (verb === 'list' && provider === undefined) {
     const saved = keys.list()
