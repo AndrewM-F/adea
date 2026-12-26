@@ -140,6 +140,8 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
   // `vp run orch:auth:test` and the like.
   'packages/auth': { testedByCoverage: true },
   'packages/db': { testedByCoverage: true },
+  // The relay poll test checks the task ID convention shared with leadJobTaskId.
+  'packages/api-client': { test: ['packages/db/src/tasks.ts'] },
   'packages/app-sdk': { build: ['scripts/build/solid-library-vite-config.mts'] },
   'packages/apps': { build: ['scripts/build/solid-library-vite-config.mts'] },
   'packages/audio': { build: ['scripts/build/solid-library-vite-config.mts'] },
@@ -198,6 +200,10 @@ export const PACKAGE_RULES: Record<string, PackageRule> = {
     buildUnsetEnv: ['VP_RUN_NODE_CLIENT_PATH'],
     test: [
       'scripts/orchestration/setup-source-contract-tests.ts',
+      // boot-route-chunk reads the installed UI sources and the theme modules beside them.
+      'node_modules/@adea-ai/ui',
+      'node_modules/@adea-ai/ui/src/lib/**',
+      'node_modules/.bun/@adea-ai+themes@*/node_modules/@adea-ai/themes/dist/**/*.js',
       // `desktop-local-content.test.ts` reads the desktop shell source;
       // `cloudflare-config.test.ts` reads the production workflow.
       'apps/desktop/shell/src/**',
