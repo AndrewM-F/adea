@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -272,6 +272,59 @@ test.skipIf(process.platform !== 'linux' || !Bun.which('dpkg-deb'))(
   }
 )
 
+test('versioned manifest and asset links keep the full feed directory with or without a slash', async () => {
+  await withStubs(async ({ bin, base }) => {
+    const root = 'https://example.invalid/downloads/adea'
+    const tag = 'v1.0.0'
+    const name = `Adea-${tag}-linux-x64.tar.zst`
+    const requests = spyOn(globalThis, 'fetch')
+    try {
+      for (const [index, feed] of [root, root + '/'].entries()) {
+        requests.mockClear()
+        requests
+          .mockResolvedValueOnce(Response.json({ tag, channel: 'daily', assets: [{ name }] }))
+          .mockResolvedValue(new Response(null, { status: 404 }))
+        await expect(
+          prove({
+            channels: ['rpm'],
+            out: join(base, String(index)),
+            feed,
+            tags: [tag, 'v1.0.1'],
+            releaseCli: join(bin, 'adea-release'),
+          })
+        ).rejects.toThrow('HTTP 404')
+        expect(requests.mock.calls.map(([url]) => String(url))).toEqual([
+          `${root}/${tag}/release.json`,
+          `${root}/${tag}/${name}`,
+        ])
+      }
+    } finally {
+      requests.mockRestore()
+    }
+  })
+})
+
+test('a planner error leaves only the diagnostic log in the proof work directory', async () => {
+  await withStubs(async ({ bin, base }) => {
+    const out = join(base, 'failed-plan')
+    const releaseCli = join(bin, 'adea-release')
+    await writeFile(
+      releaseCli,
+      `#!/bin/sh
+echo diagnostic > "$(dirname "$3")/planner.log"
+mkdir -p "$4/partial"
+echo rejected >&2
+exit 1
+`
+    )
+    await expect(prove({ channels: ['apt'], out, releaseCli })).rejects.toThrow(
+      'package-channels failed: rejected'
+    )
+    expect(await readdir(join(out, 'work'))).toEqual(['planner.log'])
+    expect(await readdir(out)).toEqual(['work'])
+  })
+})
+
 test('a feed proof checks each asset against its release manifest', async () => {
   await withStubs(async ({ bin, base }) => {
     const feed = join(base, 'feed')
@@ -330,6 +383,8 @@ test('a feed proof checks each asset against its release manifest', async () => 
     await expect(
       prove({ channels: ['apt'], out: join(base, 'tampered'), feed, tags, releaseCli })
     ).rejects.toThrow('Adea-v1.0.1-linux-x64.deb differs from the release manifest')
+    expect(await readdir(join(base, 'tampered/work'))).toEqual([])
+    expect(await readFile(deb)).toEqual(bytes)
     await rm(deb)
     await expect(
       prove({ channels: ['apt'], out: join(base, 'absent'), feed, tags, releaseCli })
