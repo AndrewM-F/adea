@@ -51,12 +51,21 @@ export type ProofChannel = keyof typeof PROOF_IMAGES
 
 type Asset = { name: string; size: number; sha256: string }
 type Manifest = { tag: string; channel: string; publishedAt?: string; assets: Asset[] }
-type Release = { tag: string; manifest: string; files: Record<string, string> }
+type Release = { tag: string; manifest: string; files: Record<string, string>; inputs: Asset[] }
 type Step = { name: string; ok: boolean; detail?: string }
 export type ProofResult = { channel: ProofChannel; image: string; ok: boolean; steps: Step[] }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const version = (tag: string) => tag.slice(1)
+
+// Both tags have passed TAG. Compare decimal components without losing precision.
+function isUpgrade(from: string, to: string): boolean {
+  const target = version(to).split('.')
+  for (const [index, part] of version(from).split('.').entries()) {
+    if (part !== target[index]) return BigInt(part) < BigInt(target[index]!)
+  }
+  return false
+}
 
 const spawnWithInput = (input: string): typeof spawn =>
   ((command: string, commandArgs: readonly string[], spawnOptions: SpawnOptions) => {
@@ -219,7 +228,7 @@ function fixtureReleasesEffect(
       yield* hostNative(() =>
         writeFile(manifest, JSON.stringify({ tag, channel: 'daily', assets }))
       )
-      releases.push({ tag, manifest, files })
+      releases.push({ tag, manifest, files, inputs: assets.filter(({ name }) => name in files) })
     }
     return releases
   })
@@ -255,7 +264,9 @@ function feedReleasesEffect(
       yield* hostNative(() => writeFile(path, raw))
       const files: Record<string, string> = {}
       for (const name of [`Adea-${tag}-linux-x64.tar.zst`, `Adea-${tag}-linux-x64.deb`]) {
-        const asset = manifest.assets.find((row) => row.name === name)
+        const [asset, duplicate] = manifest.assets.filter((row) => row.name === name)
+        if (duplicate)
+          return yield* Effect.fail(new Error(`${name} is duplicated in the ${tag} release`))
         if (!asset) return yield* Effect.fail(new Error(`${name} is not in the ${tag} release`))
         const bytes = yield* read(`${tag}/${name}`)
         if (bytes.length !== asset.size || sha256(bytes) !== asset.sha256)
@@ -263,7 +274,14 @@ function feedReleasesEffect(
         files[name] = join(work, name)
         yield* hostNative(() => writeFile(files[name]!, bytes))
       }
-      releases.push({ tag, manifest: path, files })
+      releases.push({
+        tag,
+        manifest: path,
+        files,
+        inputs: manifest.assets
+          .filter(({ name }) => Object.hasOwn(files, name))
+          .map(({ name, size, sha256: digest }) => ({ name, size, sha256: digest })),
+      })
     }
     return releases
   })
@@ -360,11 +378,18 @@ function inContainerEffect(
 }
 
 // A fixture launcher prints its version and package format. A real release is a desktop app that
-// cannot start in a container, so there the proof checks the installed launcher instead.
+// needs a display. Verify its launcher and the on-disk ownership marker without claiming a GUI launch.
 const assertRun = (step: string, command: string, expected: string, fixture: boolean) =>
   fixture
     ? `out=$(${command}) && echo "$out" && case "$out" in *'${expected}'*) ;; *) echo "${step}: unexpected output" >&2; exit 1;; esac`
-    : `test -x "$(command -v ${command})"`
+    : `test -x "$(command -v ${command})"
+bundle=${command === 'adea-desktop' ? '/usr/lib/adea-desktop' : '/usr/lib64/adea'}
+test -x "$bundle/bin/launcher"
+marker=$(cat "$bundle/Resources/app/.adea-linux-package")
+test "$marker" = '${command === 'adea-desktop' ? 'deb' : 'rpm'}'
+echo "manager marker: $marker"
+cat "$bundle/Resources/version.json"
+echo`
 
 function proveAptEffect(
   work: string,
@@ -451,8 +476,9 @@ step upgrade; apt-get update -o APT::Update::Error-Mode=any && apt-get upgrade -
 test "$(dpkg-query -W -f='\${Version}' adea-desktop)" = '${to}'
 step launch-to; ${assertRun('launch-to', 'adea-desktop', to!, fixture)}
 step remove; apt-get remove -y adea-desktop
-! dpkg-query -W -f='\${Status}' adea-desktop 2>/dev/null | grep -q 'install ok installed'
-! command -v adea-desktop
+if dpkg-query -W -f='\${Status}' adea-desktop 2>/dev/null | grep -q 'install ok installed'; then exit 1; fi
+if command -v adea-desktop; then exit 1; fi
+test ! -e /usr/lib/adea-desktop/Resources/app/.adea-linux-package
 step done
 `,
         ca
@@ -612,8 +638,8 @@ step upgrade; dnf -y --refresh upgrade adea
 test "$(rpm -q --qf '%{VERSION}' adea)" = '${to}'
 step launch-to; ${assertRun('launch-to', 'adea', `${to} rpm`, fixture)}
 step remove; dnf -y remove adea
-! rpm -q adea
-! command -v adea
+if rpm -q adea || command -v adea; then exit 1; fi
+test ! -e /usr/lib64/adea/Resources/app/.adea-linux-package
 step done
 `,
         ca
@@ -672,6 +698,8 @@ function proveEffect(
       return yield* Effect.fail(new Error('Expected an absolute output directory'))
     if (feed && (tags?.length !== 2 || !tags.every((tag) => TAG.test(tag))))
       return yield* Effect.fail(new Error('--feed needs --from <tag> and --to <tag>'))
+    if (feed && tags && !isUpgrade(tags[0]!, tags[1]!))
+      return yield* Effect.fail(new Error('--from must be older than --to'))
     if (!(yield* hostSync(() => existsSync(releaseCli))))
       return yield* Effect.fail(new Error(`release-tools planner not installed at ${releaseCli}`))
     if (!(yield* shEffect('docker', ['info'])).ok)
@@ -719,6 +747,7 @@ function proveEffect(
       ...(feed ? { feed } : {}),
       from: releases[0]!.tag,
       to: releases[1]!.tag,
+      inputs: releases.map(({ tag, inputs }) => ({ tag, assets: inputs })),
       releaseTools: yield* releaseToolsVersionEffect(),
       // A throwaway key signed these repositories; a release signs with the pinned packaging key.
       signingKey: 'throwaway',
