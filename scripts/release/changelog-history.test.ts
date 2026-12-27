@@ -14,9 +14,14 @@ function section(version: string): string {
 }
 
 test('each version has one section, newest first', () => {
-  const versions = [...changelog.matchAll(/^## \[(\d+)\.(\d+)\.(\d+)\]/gm)].map((match) =>
-    match.slice(1, 4).map(Number)
-  )
+  // Jump over release prose, then require the same line-start and full version at each candidate.
+  const heading = /^## \[(\d+)\.(\d+)\.(\d+)\]/my
+  const versions: number[][] = []
+  for (let at = changelog.indexOf('## ['); at >= 0; at = changelog.indexOf('## [', at + 4)) {
+    heading.lastIndex = at
+    const match = heading.exec(changelog)
+    if (match) versions.push([Number(match[1]), Number(match[2]), Number(match[3])])
+  }
   const keys = versions.map((parts) => parts.join('.'))
   expect(new Set(keys).size).toBe(keys.length)
   for (let index = 1; index < versions.length; index++) {
