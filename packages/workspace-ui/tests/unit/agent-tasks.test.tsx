@@ -1260,28 +1260,38 @@ test('over a narrow conversation Tasks takes focus and Escape closes it; docked 
   }
 })
 
-test('a hidden view does not poll for waiting tasks, and reads at once when shown', async () => {
+test.each(['batched', 'legacy'])('%s waiting task poll lifecycle', async (mode) => {
   const { ViewActiveProvider } = await import('../../src/view-active')
-  const polls = new Map<unknown, number>()
+  const polls = new Map<unknown, () => void>()
   const realSetInterval = globalThis.setInterval
   const realClearInterval = globalThis.clearInterval
   globalThis.setInterval = ((handler: () => void, ms?: number) => {
     const id = realSetInterval(handler, 1_000_000)
-    polls.set(id, ms ?? 0)
+    if (ms === 15_000) polls.set(id, handler)
     return id
   }) as typeof setInterval
   globalThis.clearInterval = ((id: ReturnType<typeof setInterval>) => {
     polls.delete(id)
     realClearInterval(id)
   }) as typeof clearInterval
-  const awaitingPolls = () => [...polls.values()].filter((ms) => ms === 15_000)
-  let reads = 0
+  const tick = async () => {
+    for (const poll of polls.values()) poll()
+    await promisesSettled()
+  }
+  const reads: string[] = []
   const client = {
     ...quietClient,
     getAwaitingLeadTurns: async () => {
-      reads += 1
+      reads.push('legacy')
       return { leadTurns: [] }
     },
+    getFollowedLeadTurns:
+      mode === 'batched'
+        ? async () => {
+            reads.push('batched')
+            return { leadTurns: [], latest: [] }
+          }
+        : undefined,
   }
   const [active, setActive] = createSignal(true)
   const { tasks } = source([])
@@ -1302,12 +1312,25 @@ test('a hidden view does not poll for waiting tasks, and reads at once when show
       ),
       root
     )
-    await until(() => reads === 1 && awaitingPolls().length === 1, 'the first read and its poll')
+    await until(() => reads.length === 1 && polls.size === 1, 'the first read and its poll')
+    await tick()
+    expect(reads).toEqual([mode, mode])
+
     setActive(false)
-    await until(() => awaitingPolls().length === 0, 'the poll stopped')
-    expect(reads).toBe(1)
+    await until(() => polls.size === 0, 'the poll stopped')
+    await tick()
+    expect(reads).toEqual([mode, mode])
+
     setActive(true)
-    await until(() => reads === 2 && awaitingPolls().length === 1, 'the read on showing')
+    await until(() => reads.length === 3 && polls.size === 1, 'the read on showing')
+    await tick()
+    expect(reads).toEqual([mode, mode, mode, mode])
+
+    dispose()
+    dispose = undefined
+    await tick()
+    expect(polls.size).toBe(0)
+    expect(reads).toEqual([mode, mode, mode, mode])
   } finally {
     globalThis.setInterval = realSetInterval
     globalThis.clearInterval = realClearInterval
