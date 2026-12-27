@@ -14,6 +14,7 @@ import {
 } from './github-unsigned-preview-publish.ts'
 import { runHostEffect } from '../tooling/host-effect.ts'
 import {
+  gitlabEvidenceHeaders,
   publicationReceipt,
   readPublicationEvidenceEffect,
 } from './production-publication-receipt.ts'
@@ -386,5 +387,31 @@ test('receipt readback reports only a fixed stage and category on refusal', asyn
       message: `Publication evidence readback failed (admission-artifact, ${category})`,
     })
   }
-  assert.deepEqual(await read(async () => new Response('{"ok":true}')), { ok: true })
+  assert.deepEqual(await read(async () => new Response('{"ok":true}')), {
+    ok: true,
+  })
+})
+
+test('coordinator evidence uses its own read-only token and Adea evidence never does', () => {
+  const admissionOnly = {
+    DESKTOP_GITLAB_ADMISSION_READ_TOKEN: 'admission',
+    CI_JOB_TOKEN: 'job',
+  }
+  const both = { ...admissionOnly, GITLAB_EVIDENCE_TOKEN: 'coordinator' }
+  const adea = '/projects/88672280/pipelines/1003'
+  for (const path of ['/projects/88944716', '/projects/88944716/pipelines/3030/jobs?per_page=100'])
+    assert.deepEqual(gitlabEvidenceHeaders(path, both), {
+      'PRIVATE-TOKEN': 'coordinator',
+    })
+  for (const path of [adea, '/projects/889447160'])
+    assert.deepEqual(gitlabEvidenceHeaders(path, both), {
+      'PRIVATE-TOKEN': 'admission',
+    })
+  assert.deepEqual(gitlabEvidenceHeaders('/projects/88944716', admissionOnly), {
+    'PRIVATE-TOKEN': 'admission',
+  })
+  assert.deepEqual(gitlabEvidenceHeaders(adea, { CI_JOB_TOKEN: 'job' }), {
+    'JOB-TOKEN': 'job',
+  })
+  assert.throws(() => gitlabEvidenceHeaders(adea, {}), /Missing GitLab evidence credentials/)
 })

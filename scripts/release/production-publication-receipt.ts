@@ -34,6 +34,26 @@ function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
 
+const adeaProject = 88672280
+const coordinatorProject = 88944716
+
+/**
+ * Credentials for one GitLab evidence read. The admission token belongs to Adea's own project; the
+ * fleet coordinator is read with its separate read-only token, as the release job does.
+ */
+export function gitlabEvidenceHeaders(
+  path: string,
+  env: Record<string, string | undefined>
+): Record<string, string> {
+  const root = `/projects/${coordinatorProject}`
+  const coordinator = path === root || path.startsWith(`${root}/`)
+  const token =
+    (coordinator && env.GITLAB_EVIDENCE_TOKEN) || env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN
+  if (token) return { 'PRIVATE-TOKEN': token }
+  requireValue(env.CI_JOB_TOKEN, 'Missing GitLab evidence credentials')
+  return { 'JOB-TOKEN': env.CI_JOB_TOKEN }
+}
+
 const maximumEvidenceBytes = 1_000_000
 
 /** Read bounded evidence and release its response even if the headers or body are refused. */
@@ -290,8 +310,8 @@ export async function publicationIdentity({
     id(admissionJob) && id(coordinator) && id(publisherJob),
     'Invalid protected publication identity'
   )
-  const project = 88672280
-  const suite = 88944716
+  const project = adeaProject
+  const suite = coordinatorProject
   const pipeline = Number(context.pipeline)
   const root = `/projects/${project}`
   const coordinatorRoot = `/projects/${suite}`

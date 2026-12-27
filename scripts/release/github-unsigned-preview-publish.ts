@@ -25,6 +25,7 @@ import {
   reviewedPiPin,
 } from './github-daily-feed.ts'
 import {
+  gitlabEvidenceHeaders,
   type EvidenceStage,
   publicationIdentity,
   publicationReceipt,
@@ -914,13 +915,10 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
       // failure is reported but never fails the publisher. Missing artifacts keep the handoff closed.
       yield* hostNative(async (signal) => {
         try {
-          const evidenceToken =
-            process.env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN || process.env.CI_JOB_TOKEN
           const job = Number(process.env.CI_JOB_ID)
           const projectDir = process.env.CI_PROJECT_DIR
           check(
-            evidenceToken &&
-              id(job) &&
+            id(job) &&
               projectDir &&
               resolve(projectDir) === projectDir &&
               process.env.DESKTOP_GITHUB_UNSIGNED_PREVIEW === '1',
@@ -933,10 +931,11 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
             admission: admission as Record<string, unknown>,
             publisherJob: job,
             get: (path, stage) =>
-              read(stage, `https://gitlab.com/api/v4${path}`, {
-                [process.env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN ? 'PRIVATE-TOKEN' : 'JOB-TOKEN']:
-                  evidenceToken,
-              }),
+              read(
+                stage,
+                `https://gitlab.com/api/v4${path}`,
+                gitlabEvidenceHeaders(path, process.env)
+              ),
           })
           const completionReceipt = await publicationReceipt({
             context,
