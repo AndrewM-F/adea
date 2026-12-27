@@ -36,16 +36,24 @@ const MAX_SPAN = 2_000
 function codeSpan(text: string, start: number, size: number): string | undefined {
   let from = text.indexOf('`', start)
   while (from !== -1 && from < start + MAX_SPAN) {
-    let end = from + 1
-    while (text[end] === '`') end += 1
-    if (end - from === size) return text.slice(start, from)
-    from = text.indexOf('`', end)
+    const ticks = tickCount(text, from)
+    if (ticks === size) return text.slice(start, from)
+    from = text.indexOf('`', from + ticks)
   }
   return undefined
 }
 
+function tickCount(text: string, index: number): number {
+  let end = index + 1
+  while (text[end] === '`') end += 1
+  return end - index
+}
+
 export function parseInline(text: string, depth = 0): readonly Inline[] {
   const out: Inline[] = []
+  // Local cursor so nested calls cannot disturb the outer scan.
+  const literal = /[^`![*_~]+/y
+  const scan = typeof text === 'string' && typeof depth === 'number'
   let buffer = ''
   const flush = () => {
     if (buffer) out.push({ kind: 'text', text: buffer })
@@ -53,10 +61,18 @@ export function parseInline(text: string, depth = 0): readonly Inline[] {
   }
   let index = 0
   while (index < text.length) {
+    // Skip literal runs, keeping them in the same node as unmatched marks.
+    if (scan) {
+      literal.lastIndex = index
+      if (literal.test(text)) {
+        buffer += text.slice(index, literal.lastIndex)
+        index = literal.lastIndex
+        if (index === text.length) break
+      }
+    }
     const rest = text.slice(index, index + MAX_SPAN)
-    let ticks = 0
-    while (text[index + ticks] === '`') ticks += 1
-    if (ticks) {
+    if (text[index] === '`') {
+      const ticks = tickCount(text, index)
       const body = codeSpan(text, index + ticks, ticks)
       if (body === undefined) buffer += '`'.repeat(ticks)
       else {
@@ -68,7 +84,11 @@ export function parseInline(text: string, depth = 0): readonly Inline[] {
       continue
     }
     if (depth < MAX_DEPTH) {
-      const link = rest.match(/^!?\[([^\]\n]*)\]\(([^)\s]*)(?:\s+"[^"]*")?\)/)
+      const mark = text[index]
+      const emphasis = mark === '*' || mark === '_'
+      const link =
+        (!scan || mark === '[' || (mark === '!' && text[index + 1] === '[')) &&
+        rest.match(/^!?\[([^\]\n]*)\]\(([^)\s]*)(?:\s+"[^"]*")?\)/)
       if (link) {
         flush()
         if (link[0].startsWith('!'))
@@ -77,21 +97,21 @@ export function parseInline(text: string, depth = 0): readonly Inline[] {
         index += link[0].length
         continue
       }
-      const strong = rest.match(/^(\*\*|__)(?=\S)([\s\S]*?\S)\1/)
+      const strong = emphasis && rest.match(/^(\*\*|__)(?=\S)([\s\S]*?\S)\1/)
       if (strong) {
         flush()
         out.push({ kind: 'strong', children: parseInline(strong[2]!, depth + 1) })
         index += strong[0].length
         continue
       }
-      const strike = rest.match(/^~~(?=\S)([\s\S]*?\S)~~/)
+      const strike = mark === '~' && rest.match(/^~~(?=\S)([\s\S]*?\S)~~/)
       if (strike) {
         flush()
         out.push({ kind: 'strike', children: parseInline(strike[1]!, depth + 1) })
         index += strike[0].length
         continue
       }
-      const em = rest.match(/^([*_])(?=\S)([^*_\n]*?\S)\1(?![*_\w])/)
+      const em = emphasis && rest.match(/^([*_])(?=\S)([^*_\n]*?\S)\1(?![*_\w])/)
       if (em && (em[1] === '*' || !/\w/.test(text.charAt(index - 1)))) {
         flush()
         out.push({ kind: 'em', children: parseInline(em[2]!, depth + 1) })
