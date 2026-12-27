@@ -31,11 +31,10 @@ from hosted_desktop_release import (
 from hosted_release_intake import (
     ADEA_PREFLIGHT_STEPS,
     ADEA_RUNNERS,
-    CIPHERTEXT_STEP,
-    REQUIRED_STEPS,
     WORKFLOW_PATH,
     hosted_run_attempt,
     intake,
+    required_job_steps,
     verified_inventory,
 )
 from hosted_release_wait_cli import WAIT_SECONDS, wait_for_release_build
@@ -609,19 +608,18 @@ class AdeaPreflightTest(unittest.TestCase):
     """Adea adds a preflight job that every build needs."""
 
     def hosted(self):
-        hosted = Hosted(LOST)
+        hosted = Hosted(UNACQUIRED)
         hosted.candidate = Candidate(
             "adea", hosted.candidate.tag, hosted.candidate.source, PIPELINE
         )
         for run in (hosted.first, hosted.run):
             for key in ("repository", "head_repository"):
                 run[key]["full_name"] = hosted.candidate.repository
-        steps = REQUIRED_STEPS["adea"]
-        assert steps[-1] == CIPHERTEXT_STEP
         for job in hosted.jobs["jobs"]:
             platform = job["name"].removeprefix("Build Cortana ")
             job.update(name=f"Build Adea {platform}", labels=[ADEA_RUNNERS[platform]])
             if job is not hosted.lost:
+                steps = required_job_steps("adea", platform)
                 job["steps"] = [{**PASSED, "name": x, "number": n} for n, x in enumerate(steps, 1)]
         preflight = {
             **deepcopy(hosted.job("linux-x64")),
