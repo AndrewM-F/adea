@@ -98,4 +98,53 @@ describe('file icon engine', () => {
     expect(latteSvg).toContain('stroke="latte-bright-yellow"')
     expect(latteSvg).not.toContain('#cad3f5')
   })
+
+  test('app icons override compound extensions only when the icon exists', () => {
+    const custom = { fileExtensions: { 'test.ts': 'json' } }
+    const missing = { fileExtensions: { 'test.ts': 'missing' } }
+    expect(pathOf(engine.fileIconUrl('api.TEST.ts', undefined, custom))).toBe('json')
+    expect(pathOf(engine.fileIconUrl('api.TEST.ts', undefined, missing))).toBe('ts-test')
+  })
+
+  test('expanded folders prefer the app open icon, then the app closed icon, then the built-in icon', () => {
+    const folders = createIconEngine(
+      { ...set, icons: { ...set.icons, 'folder-archive': { body: '<path d="archive"/>' } } },
+      { fileNames: {}, fileExtensions: {}, folderNames: {} }
+    )
+    for (const [src, expected] of [
+      ['folder-database', 'db-open'],
+      ['folder-archive', 'archive'],
+      ['missing', 'src'],
+    ] as const) {
+      expect(pathOf(folders.folderIconUrl('src', true, undefined, { folderNames: { src } }))).toBe(
+        expected
+      )
+    }
+  })
+
+  test('recoloring a fill uses the current palette after a theme switch', () => {
+    const colored = createIconEngine(
+      { width: 16, height: 16, icons: { badge: { body: '<path fill="#C6A0F6" d="e"/>' } } },
+      { fileNames: {}, fileExtensions: {}, folderNames: {} }
+    )
+    const palette: IconPalette = {
+      key: 'catppuccin-latte',
+      foreground: 'latte-fg',
+      muted: 'latte-muted',
+      red: 'latte-red',
+      brightRed: 'latte-bright-red',
+      yellow: 'latte-yellow',
+      brightYellow: 'latte-bright-yellow',
+      green: 'latte-green',
+      cyan: 'latte-cyan',
+      brightCyan: 'latte-bright-cyan',
+      blue: 'latte-blue',
+      brightBlue: 'latte-bright-blue',
+      magenta: 'latte-magenta',
+      brightMagenta: 'latte-bright-magenta',
+    }
+    const dark = { ...palette, key: 'dark', magenta: 'dark-magenta' }
+    expect(decodeURIComponent(colored.iconUrl('badge', palette))).toContain('fill="latte-magenta"')
+    expect(decodeURIComponent(colored.iconUrl('badge', dark))).toContain('fill="dark-magenta"')
+  })
 })

@@ -34,6 +34,18 @@ test('version takes precedence over help and prints only the version', async () 
   }
 })
 
+test('help advertises the version switch and identifies the same build it reports', async () => {
+  const help = await invoke('--help')
+  const version = await invoke('--version')
+  expect(help).toEqual({ code: 0, stdout: [expect.any(String)], stderr: [] })
+  expect(version).toEqual({ code: 0, stdout: [expect.any(String)], stderr: [] })
+
+  const lines = help.stdout[0]!.split('\n')
+  expect(lines.map((line) => line.trim())).toContain('adea --version')
+  expect(version.stdout[0]).toMatch(/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/)
+  expect(lines[0]).toStartWith(`adea ${version.stdout[0]}:`)
+})
+
 test('invalid arguments report the diagnostic before usage on stderr', async () => {
   expect(await invoke('--version', '--port', '--help')).toEqual({
     code: 2,
