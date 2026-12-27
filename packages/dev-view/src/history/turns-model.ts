@@ -50,6 +50,29 @@ function sequence(event: RuntimeEvent): bigint {
   }
 }
 
+// Canonical decimal sequences compare by digit count, then lexically, even
+// beyond Number.MAX_SAFE_INTEGER. Only sort the private filtered array.
+function orderedEvents(visible: RuntimeEvent[]): RuntimeEvent[] {
+  let previous = ''
+  let ordered = true
+  for (const { seq } of visible) {
+    if (typeof seq !== 'string' || !/^(?:0|[1-9]\d*)$/.test(seq)) {
+      // Preserve bigint parsing and the malformed-sequence fallback for replay.
+      return visible
+        .map((event) => [sequence(event), event] as const)
+        .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([, event]) => event)
+    }
+    if (compareSequence(seq, previous) < 0) ordered = false
+    previous = seq
+  }
+  return ordered ? visible : visible.toSorted((a, b) => compareSequence(a.seq, b.seq))
+}
+
+function compareSequence(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)
+}
+
 // Each event kind reads one fixed set of keys at one limit, so an event's text
 // is redacted once: the list is rebuilt from the whole window on every frame.
 const redacted = new WeakMap<RuntimeEvent, string | null>()
@@ -134,11 +157,7 @@ export function buildHistoryTurns(
   events: readonly RuntimeEvent[],
   options: BuildHistoryTurnsOptions = {}
 ): readonly HistoryTurn[] {
-  const ordered = events
-    .filter((event) => event.classification !== 'credential')
-    .map((event) => [sequence(event), event] as const)
-    .toSorted(([left], [right]) => (left < right ? -1 : 1))
-    .map(([, event]) => event)
+  const ordered = orderedEvents(events.filter((event) => event.classification !== 'credential'))
   type Draft = {
     event: RuntimeEvent
     prompt: string
