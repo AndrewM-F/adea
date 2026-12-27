@@ -67,6 +67,34 @@ describe('buildHistoryTurns', () => {
     expect(turns.map((turn) => turn.prompt)).toEqual(['second', 'first'])
   })
 
+  test('late events across digit widths and beyond safe integers stay attached to the right turn', () => {
+    const first = prompt(9, 'first')
+    const later = { ...prompt(11, 'second'), seq: '9007199254740992' }
+    const end = {
+      ...result(12, { status: 'failed', summary: 'failed reply' }),
+      seq: '9007199254740993',
+    }
+    const window = Object.freeze([end, later, reply(10, 'early reply'), first])
+    const turns = buildHistoryTurns(window, { order: 'oldest-first', runActive: true })
+    expect(turns.map((turn) => [turn.prompt, turn.reply, turn.state])).toEqual([
+      ['first', 'early reply', 'done'],
+      ['second', 'failed reply', 'failed'],
+    ])
+    expect(window[0]).toBe(end)
+  })
+
+  test('noncanonical replay keeps numeric order and stable ties without changing the earlier frame', () => {
+    const prior = Object.freeze([prompt(2, 'first'), reply(10, 'partial')])
+    const live = buildHistoryTurns(prior, { runActive: true })
+    const replay = buildHistoryTurns([
+      ...prior,
+      { ...reply(11, 'last'), seq: '010' },
+      { ...tool(12), seq: 'invalid' },
+    ])
+    expect(live[0]).toMatchObject({ reply: 'partial', state: 'working', toolCalls: 0 })
+    expect(replay[0]).toMatchObject({ reply: 'last', state: 'done', toolCalls: 0 })
+  })
+
   test('only the newest unanswered prompt is working, and only while a run is active', () => {
     const events = [prompt(1, 'old'), prompt(2, 'new')]
     expect(buildHistoryTurns(events, { runActive: true }).map((turn) => turn.state)).toEqual([
