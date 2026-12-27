@@ -132,6 +132,11 @@ describe('Usage model', () => {
     expect(series[1]!.data).toEqual([1, 0])
   })
 
+  test('the token chart includes cache reads and plots millions of tokens', () => {
+    const { series } = chartSeries(report, 'tokens')
+    expect(series.find((entry) => entry.label === 'Claude Code')?.data).toEqual([0.0001, 0.00005])
+  })
+
   // Hosts leave out periods with no use, so 9 and 13 November stood side by side as if in a row.
   test('a day, week or month with no use keeps its empty place on the chart', () => {
     const [first, second] = report.rows

@@ -204,6 +204,16 @@ describe('frame pixels against the CSS area they name', () => {
     expect(framePixelsMatch({ width: 781, height: 401 }, { width: 390, height: 200 })).toBe(true)
   })
 
+  test('a short frame can round by a pixel even when that exceeds two percent', () => {
+    expect(framePixelsMatch({ width: 320, height: 41 }, { width: 640, height: 80 })).toBe(true)
+  })
+
+  test('the resize tolerance is relative to the expected height', () => {
+    const page = { width: 800, height: 500 }
+    expect(framePixelsMatch({ width: 800, height: 490 }, page)).toBe(true)
+    expect(framePixelsMatch({ width: 800, height: 489 }, page)).toBe(false)
+  })
+
   test('pixels from a surface mid-resize do not match their metadata', () => {
     // Measured from headless Chrome right after a resize to 640x400.
     expect(framePixelsMatch({ width: 1280, height: 626 }, { width: 640, height: 400 })).toBe(false)
@@ -234,6 +244,15 @@ describe('a page in a larger surface', () => {
     expect(crop).toEqual({ left: 0, top: 0, width: 608, height: 1317 })
     // What is drawn is the page's shape, so pointer mapping stays exact.
     expect(framePixelsMatch(crop!, { width: 390, height: 844 })).toBe(true)
+  })
+
+  test('a minimum window height leaves a bottom strip out of a scaled landscape preview', () => {
+    const crop = pageCrop(
+      { width: 1266, height: 900 },
+      { width: 844, height: 390 },
+      { width: 844, height: 600 }
+    )
+    expect(crop).toEqual({ left: 0, top: 0, width: 1266, height: 585 })
   })
 
   test('a frame that is the page, or names no surface, is drawn whole', () => {
