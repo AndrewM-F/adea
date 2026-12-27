@@ -58,6 +58,7 @@ COHORT_LIMIT = 12 * 1024 ** 3
 CHUNK = 1024 ** 2
 WAIT_HEARTBEAT_SECONDS = 5 * 60
 ARTIFACT_READ_SECONDS = 600
+ARTIFACT_READ_ATTEMPTS = 5
 TRANSIENT_READ_HTTP = frozenset((408, 502, 503, 504))
 # The only two GitHub annotations that prove a job lost its hosted runner. Compared exactly.
 LOST_RUNNER_MESSAGES = frozenset((
@@ -499,9 +500,9 @@ def artifact_download(repository, token, artifact_id, *, opener=None):
 
 
 def receive_zip(active, download, artifact_id, archive, size, digest):
-    """Retry one explicitly interrupted read; never retry validation or change the artifact."""
+    """Retry an explicitly interrupted read; never retry validation or change the artifact."""
     deadline = monotonic() + ARTIFACT_READ_SECONDS
-    for attempt in range(2):
+    for attempt in range(1, ARTIFACT_READ_ATTEMPTS + 1):
         active()
         require(monotonic() < deadline, 'hosted artifact read exceeded its time limit')
         try:
@@ -509,9 +510,10 @@ def receive_zip(active, download, artifact_id, archive, size, digest):
                 save_zip(stream, archive, size, digest, deadline=deadline)
             return
         except ArtifactReadInterrupted:
-            if attempt or monotonic() >= deadline:
+            if attempt == ARTIFACT_READ_ATTEMPTS or monotonic() >= deadline:
                 raise
             archive.unlink(missing_ok=True)
+            sleep(min(5 * attempt, max(0, deadline - monotonic())))
 
 
 def intake(candidate, tag, pipeline, job, proof, *, run_id, attempt, github, download,
