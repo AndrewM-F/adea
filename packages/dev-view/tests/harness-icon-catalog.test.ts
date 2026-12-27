@@ -78,3 +78,27 @@ test('the compact file catalog preserves every SVG and alias', async () => {
   }
   expect(JSON.stringify(packed).length).toBeLessThan(JSON.stringify(original).length - 20000)
 })
+
+test('the decoder preserves unknown and incomplete escapes alongside adjacent tokens', () => {
+  expect(decodeSvgBody('~!~0~~~3~')).toBe('~! fill="~ d="~')
+  expect(decodeSvgBody('~~0~🙂~')).toBe('~0~🙂~')
+  expect(decodeSvgBody('')).toBe('')
+})
+
+test('repeated catalog reads return independent values and ignore inherited keys', async () => {
+  const { pluginColorIcon } = await import('../src/plugin-icons-more')
+  const plugins = (await import('../src/app-icons/plugin-icons-subset.json')).default
+  for (const [lookup, catalog] of [
+    [thesvgColorIcon, generated.catalog],
+    [pluginColorIcon, plugins.catalog],
+  ] as const) {
+    const key = Object.keys(catalog)[0]!
+    const first = lookup(key, 'light')
+    expect(first).toBeDefined()
+    const next = lookup(key, 'light')
+    expect(next).toEqual(first)
+    expect(next).not.toBe(first)
+    expect(lookup('constructor', 'dark')).toBeUndefined()
+    expect(lookup('__proto__', 'light')).toBeUndefined()
+  }
+})
