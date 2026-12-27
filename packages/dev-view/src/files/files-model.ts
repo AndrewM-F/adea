@@ -230,21 +230,23 @@ export function visibleRows(
   depth = 0
 ): readonly VisibleRow[] {
   const rows: VisibleRow[] = []
+  appendVisibleRows(nodes, expanded, depth, rows)
+  return rows
+}
+
+// Append directly to the final list so a row is never copied through its ancestors.
+function appendVisibleRows(
+  nodes: readonly FileTreeNode[],
+  expanded: ReadonlySet<string>,
+  depth: number,
+  rows: VisibleRow[]
+): void {
   for (const node of nodes) {
     const row = rowFor(node, depth)
-    const hasChildren = row.hasChildren
     rows.push(row)
-    if (hasChildren && expanded.has(node.relativePath)) {
-      // Append in place rather than spreading: a directory's whole flattened
-      // subtree is passed as one call argument, and a large enough directory
-      // overflows the engine's argument limit. Measured on this runtime the
-      // spread form survives ~500k arguments and throws a RangeError by ~1M, so
-      // this removes a distant but real ceiling rather than a routine one.
-      const children = visibleRows(node.children, expanded, depth + 1)
-      for (const child of children) rows.push(child)
-    }
+    if (row.hasChildren && expanded.has(node.relativePath))
+      appendVisibleRows(node.children, expanded, depth + 1, rows)
   }
-  return rows
 }
 
 /** Characters that start a "word" inside a path: a match right after one of
@@ -336,18 +338,20 @@ function scoreFrom(
   filenameStart: number
 ): number | undefined {
   let score = 0
-  let needleIndex = 0
   let previousMatch = -2
-  for (let index = start; index < candidate.length && needleIndex < needle.length; index += 1) {
-    if (candidate[index] !== needle[needleIndex]) continue
+  // Search one UTF-16 code unit at a time, preserving the leftmost match and its bonuses.
+  let from = start
+  for (let needleIndex = 0; needleIndex < needle.length; needleIndex += 1) {
+    const unit = needle[needleIndex]!
+    const index = candidate[from] === unit ? from : candidate.indexOf(unit, from + 1)
+    if (index === -1) return undefined
     if (index === previousMatch + 1) score += 8
     if (index === 0 || BOUNDARY_CHARS.has(candidate[index - 1] as string)) score += 10
     if (index >= filenameStart) score += 6
     score += 1
     previousMatch = index
-    needleIndex += 1
+    from = index + 1
   }
-  if (needleIndex < needle.length) return undefined
   return score
 }
 
