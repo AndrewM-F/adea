@@ -146,17 +146,20 @@ export function agentOrder(report: UsageReport, measure: 'cost' | 'tokens'): str
   return [...totals].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id)
 }
 
+function appendRow<T>(groups: Map<string, T[]>, key: string, row: T): void {
+  const rows = groups.get(key)
+  if (rows) rows.push(row)
+  else groups.set(key, [row])
+}
+
 /** Per-agent totals across the report, with each agent's models merged. */
 export function agentTotals(report: UsageReport): UsageAgentRow[] {
   const byAgent = new Map<string, UsageAgentRow[]>()
   for (const row of report.rows)
-    for (const agent of row.agents)
-      byAgent.set(agent.agent, [...(byAgent.get(agent.agent) ?? []), agent])
+    for (const agent of row.agents) appendRow(byAgent, agent.agent, agent)
   return [...byAgent].map(([agent, rows]) => {
     const models = new Map<string, UsageTokenCounts[]>()
-    for (const row of rows)
-      for (const model of row.models)
-        models.set(model.model, [...(models.get(model.model) ?? []), model])
+    for (const row of rows) for (const model of row.models) appendRow(models, model.model, model)
     return {
       agent,
       ...sumCounts(rows),
@@ -187,18 +190,26 @@ function sumCounts(rows: readonly UsageTokenCounts[]): UsageTokenCounts {
   ) as UsageTokenCounts
 }
 
-/** The x-axis label for a row: a short day, a week start, or a month. */
-function periodLabel(
-  row: Pick<UsageReportRow, 'period'>,
+function periodLabels(
+  rows: readonly Pick<UsageReportRow, 'period'>[],
   granularity: UsageReportGranularity
-): string {
-  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(row.period)
-  if (!match) return row.period
-  const [, year, month, day] = match
-  const date = new Date(Number(year), Number(month) - 1, Number(day ?? 1))
-  if (granularity === 'monthly')
-    return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+): string[] {
+  // Keep the locale and time zone local to this chart, and skip the
+  // formatter entirely for reports with only non-calendar labels.
+  let formatter: Intl.DateTimeFormat | undefined
+  return rows.map((row) => {
+    const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(row.period)
+    if (!match) return row.period
+    const [, year, month, day] = match
+    const date = new Date(Number(year), Number(month) - 1, Number(day ?? 1))
+    formatter ??= new Intl.DateTimeFormat(
+      undefined,
+      granularity === 'monthly'
+        ? { month: 'short', year: 'numeric' }
+        : { month: 'short', day: 'numeric' }
+    )
+    return formatter.format(date)
+  })
 }
 
 /** The period after `period` (`YYYY-MM-DD` or `YYYY-MM`), in UTC so clock changes cannot skip one. */
@@ -237,7 +248,7 @@ export function chartSeries(
 ): { labels: string[]; series: { label: string; data: number[]; color: string }[] } {
   const order = agentOrder(report, measure)
   const rows = chartRows(report)
-  const labels = rows.map((row) => periodLabel(row, report.granularity))
+  const labels = periodLabels(rows, report.granularity)
   const series = order
     .filter((agent) => !hidden.has(agent))
     .map((agent) => ({
