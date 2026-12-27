@@ -7,6 +7,7 @@ import {
   publicFeed,
   r2Store,
   releaseDocument,
+  reviewedPiPin,
   type PublicRead,
   type ReadPublic,
   type ReleaseStore,
@@ -17,7 +18,9 @@ const descriptor = '{"signed":"daily"}'
 const tag = 'v0.160.0'
 const source = 'a'.repeat(40)
 const archive = { name: `Adea-${tag}-linux-x64.tar.zst`, size: 1234, sha256: 'b'.repeat(64) }
+const pin = reviewedPiPin()
 const assets = [
+  { name: 'pi-host-pin.json', size: pin.length, sha256: sha(pin.toString()) },
   archive,
   { name: 'daily-linux-x64.json', size: descriptor.length, sha256: sha(descriptor) },
   { name: `Adea-${tag}-linux-x64.AppImage`, size: 99, sha256: 'c'.repeat(64) },
@@ -60,6 +63,8 @@ function publicFrom(store: MemoryStore, { stale = false } = {}): ReadPublic & { 
         : { status: 404, headers: new Headers(), bytes: new Uint8Array() }
     }
     if (stale) return { status: 404, headers: new Headers(), bytes: new Uint8Array() }
+    if (path.endsWith('/pi-host-pin.json'))
+      return { status: 200, headers: new Headers(), bytes: pin }
     if (path.endsWith('daily-linux-x64.json'))
       return { status: 200, headers: new Headers(), bytes: new TextEncoder().encode(descriptor) }
     if (path.endsWith('.tar.zst') && headers.range === 'bytes=0-0')
@@ -116,6 +121,7 @@ test('writes release.json and the ledger, verifies them publicly, and moves Dail
     `adea/${tag}/release.json`,
     `adea/${tag}/daily-linux-x64.json`,
     `adea/${tag}/${archive.name}`,
+    `adea/${tag}/pi-host-pin.json`,
   ])
   // A rerun changes nothing.
   store.writes.length = 0
