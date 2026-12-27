@@ -70,13 +70,13 @@ function workspacePackageDirectories(root: string): Effect.Effect<string[], Host
 function declarationFiles(directory: string): Effect.Effect<string[], HostOperationFailure> {
   return Effect.gen(function* () {
     const entries = yield* hostNative(() => readdir(directory, { withFileTypes: true }))
+    const relevant = entries.filter((entry) =>
+      entry.isDirectory() ? !SKIP_DIRECTORIES.has(entry.name) : entry.name.endsWith('.d.ts')
+    )
     const files = yield* Effect.all(
-      entries.map((entry) => {
+      relevant.map((entry) => {
         const path = join(directory, entry.name)
-        if (entry.isDirectory()) {
-          return SKIP_DIRECTORIES.has(entry.name) ? Effect.succeed([]) : declarationFiles(path)
-        }
-        return Effect.succeed(entry.name.endsWith('.d.ts') ? [path] : [])
+        return entry.isDirectory() ? declarationFiles(path) : Effect.succeed([path])
       }),
       { concurrency: 'unbounded' }
     )
@@ -101,62 +101,71 @@ function entryPaths(manifest: Record<string, unknown>): string[] {
   return paths
 }
 
-/** Resolves a relative specifier to a source file, mapping `./x.js` onto `./x.ts` as TypeScript does. */
-function resolveRelative(from: string, specifier: string): string | undefined {
-  const base = resolve(dirname(from), specifier.replace(/\.[cm]?jsx?$/, ''))
-  return TYPE_EXTENSIONS.map((suffix) => base + suffix).find(
-    (candidate) => existsSync(candidate) && statSync(candidate).isFile()
-  )
+/** Probe the normalized path in the same extension order as the declaration walk. */
+function resolveRelative(base: string): string | undefined {
+  for (const suffix of TYPE_EXTENSIONS) {
+    const candidate = base + suffix
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+  }
+  return undefined
 }
 
-/** Scans one file for Effect module specifiers and reports each with its line. */
-function effectReferences(
-  file: string,
-  root: string
-): Effect.Effect<EffectReference[], HostOperationFailure> {
-  return Effect.gen(function* () {
-    const text = yield* hostNative(() => readFile(file, 'utf8'))
-    const references: EffectReference[] = []
-    for (const match of text.matchAll(MODULE_SPECIFIER)) {
-      const specifier = match[2]!
-      if (!EFFECT_SPECIFIER.test(specifier)) continue
-      const line = text.slice(0, match.index).split('\n').length
-      references.push({ file: relative(root, file), line, specifier })
+/** Retain just the diagnostics until the package can be reported in path order. */
+function effectReferences(text: string, file: string, root: string): EffectReference[] {
+  const references: EffectReference[] = []
+  let line = 1
+  let offset = 0
+  for (const match of text.matchAll(MODULE_SPECIFIER)) {
+    const specifier = match[2]!
+    if (!EFFECT_SPECIFIER.test(specifier)) continue
+    while (offset < match.index) {
+      if (text[offset] === '\n') line++
+      offset++
     }
-    return references
-  })
+    references.push({ file: relative(root, file), line, specifier })
+  }
+  return references
 }
 
 /**
- * The files a package's declarations are built from: every declaration file in the package, plus the
- * source reached from its public entries through relative imports. Bare imports of other packages are
- * not followed; each package is scanned on its own, so an Effect reference there is found in its own closure.
+ * Check all declarations plus the sources reachable from public entries via relative imports.
+ * Each package has its own traversal, so bare imports do not expand this package's surface.
  */
-function packageSurfaceFiles(
-  packageDirectory: string
-): Effect.Effect<string[], HostOperationFailure> {
+function packageReferences(
+  packageDirectory: string,
+  root: string
+): Effect.Effect<EffectReference[], HostOperationFailure> {
   return Effect.gen(function* () {
     const manifest = JSON.parse(
       yield* hostNative(() => readFile(join(packageDirectory, 'package.json'), 'utf8'))
     ) as Record<string, unknown>
     const seen = new Set<string>()
-    const candidates = [
+    const violations = new Map<string, EffectReference[]>()
+    const resolvedBases = new Set<string>()
+    const candidates = new Set([
       ...entryPaths(manifest).map((path) => resolve(packageDirectory, path)),
       ...(yield* declarationFiles(packageDirectory)),
-    ]
-    const queue = yield* hostSync(() => candidates.filter((path) => existsSync(path)))
+    ])
+    const queue = yield* hostSync(() => [...candidates].filter((path) => existsSync(path)))
     while (queue.length > 0) {
       const file = queue.pop()!
       if (seen.has(file) || !SOURCE_EXTENSIONS.test(file)) continue
       seen.add(file)
       const text = yield* hostNative(() => readFile(file, 'utf8'))
+      const references = effectReferences(text, file, root)
+      if (references.length) violations.set(file, references)
+      const directory = dirname(file)
       for (const match of text.matchAll(RELATIVE_SPECIFIER)) {
-        const target = yield* hostSync(() => resolveRelative(file, match[2]!))
+        // Map ./x.js and ./x to the same base and probe it once per package, including misses.
+        const base = resolve(directory, match[2]!.replace(/\.[cm]?jsx?$/, ''))
+        if (resolvedBases.has(base)) continue
+        resolvedBases.add(base)
+        const target = yield* hostSync(() => resolveRelative(base))
         if (target && !target.includes('/node_modules/')) queue.push(target)
       }
     }
     // oxlint-disable-next-line unicorn/no-array-sort -- ES2022 library target
-    return [...seen].sort()
+    return [...violations.keys()].sort().flatMap((file) => violations.get(file)!)
   })
 }
 
@@ -165,9 +174,7 @@ export const findEffectClosureViolationsEffect = (root: string) =>
   Effect.gen(function* () {
     const violations: EffectReference[] = []
     for (const directory of yield* workspacePackageDirectories(root)) {
-      for (const file of yield* packageSurfaceFiles(directory)) {
-        violations.push(...(yield* effectReferences(file, root)))
-      }
+      for (const reference of yield* packageReferences(directory, root)) violations.push(reference)
     }
     return violations
   })
