@@ -1916,6 +1916,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   sessionRefresher,
   appVersion: APP_VERSION,
   localAgent,
+  keyringProblem: bootCredentialStore.problem,
   ...(agentOwner === 'roam'
     ? {
         exclusiveLocalAgentRequest: (request) =>

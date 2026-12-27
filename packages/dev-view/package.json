@@ -225,6 +225,13 @@
       "import": "./dist/chat/chat-preferences.js",
       "default": "./dist/chat/chat-preferences.js"
     },
+    "./keyring-copy": {
+      "types": "./dist/keyring-copy.d.ts",
+      "solid": "./src/keyring-copy.ts",
+      "development": "./src/keyring-copy.ts",
+      "import": "./dist/keyring-copy.js",
+      "default": "./dist/keyring-copy.js"
+    },
     "./harness-mark": {
       "types": "./dist/harness-mark.d.ts",
       "solid": "./src/harness-mark.tsx",

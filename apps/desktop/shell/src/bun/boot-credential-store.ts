@@ -85,6 +85,22 @@ export function isUnavailableCredentialStoreError(error: unknown): boolean {
 }
 
 /**
+ * The answer to a request this machine could not serve because its keyring did not open, so the
+ * window can say what is missing. Undefined for every other failure. `problem` is what the boot
+ * found; a keyring that refused only later names its own.
+ */
+export function credentialStoreRefusal(error: unknown, problem?: KeyringProblem | null) {
+  if (!isUnavailableCredentialStoreError(error)) return undefined
+  const { cause } = error as DevAuthorityError
+  const reason = cause instanceof KeyringUnavailableError ? cause.problem : problem
+  return {
+    handled: true as const,
+    status: 503,
+    body: { code: 'credential_store_unavailable', ...(reason ? { reason } : {}) },
+  }
+}
+
+/**
  * Runs one key store operation, and reports the OS credential store's own
  * refusal with the boot's fixed reason.
  *

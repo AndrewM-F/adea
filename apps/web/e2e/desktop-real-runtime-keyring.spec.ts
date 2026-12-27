@@ -90,6 +90,17 @@ for (const variant of VARIANTS) {
         await expectInsideWindow(page, notice, 8)
         await expect(page.getByRole('button', { name: /sign in/i })).toHaveCount(0)
       })
+
+      test('Agents names the missing piece instead of a general failure', async ({ page }) => {
+        await page.goto(`${shell.origin}/?view=agent`)
+        const failure = page.getByRole('alert').filter({ hasText: 'system keyring' })
+        await expect(failure).toBeVisible({ timeout: 60_000 })
+        await expect(failure).toContainText(variant.missing)
+        await expect(failure).toContainText(variant.fix)
+        await expect(failure.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+        await expect(page.getByText('Something interrupted the workspace')).toHaveCount(0)
+        await expectInsideWindow(page, failure.getByText(variant.fix), 8)
+      })
     })
   }
 }

@@ -78,6 +78,8 @@ import {
   type CortanaAddOnHost,
   type CortanaWorkspaceLane,
 } from './cortana-add-on/host'
+import { credentialStoreRefusal } from './bun/boot-credential-store'
+import type { KeyringProblem } from './dev-runtime/vault'
 import type { LocalAgent, LocalAgentRequest, LocalAgentResponse } from './local-agent/service'
 import type { KeptStore } from './store-good-copy'
 import { roamPilotUnavailable } from './local-agent/roam-pilot'
@@ -653,6 +655,8 @@ export function createCommandSurface(
      * `local_agent_*` command reports the local agent as unavailable.
      */
     localAgent?: LocalAgent
+    /** Which piece of this computer's keyring the boot found missing (Linux). */
+    keyringProblem?: KeyringProblem | null
     /** Exclusive nonshipping local read owner. Requests outside its read contract refuse. */
     exclusiveLocalAgentRequest?: (
       request: LocalAgentRequest
@@ -1790,7 +1794,14 @@ export function createCommandSurface(
           return roamPilotUnavailable()
         }
       }
-      return agent ? agent.request(request) : { handled: false }
+      if (!agent) return { handled: false }
+      try {
+        return await agent.request(request)
+      } catch (error) {
+        const refusal = credentialStoreRefusal(error, options?.keyringProblem)
+        if (refusal) return refusal
+        throw error
+      }
     },
     local_home_backup: async (args) => {
       const agent = localAgent
