@@ -310,3 +310,47 @@ test('seal matches the exact stage and runner, and rejects an unexpected file or
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('immediate Stable is exclusively a protected manual action with an exact job input', async () => {
+  const ci = Bun.YAML.parse(
+    await readFile(new URL('../../.gitlab-ci.yml', import.meta.url), 'utf8')
+  ) as Record<
+    string,
+    {
+      extends?: string
+      rules: { if?: string; when: string }[]
+      script: unknown[]
+      inputs?: { release_tag: { default: string; regex: string } }
+      resource_group?: string
+    }
+  >
+  const regular = ci['desktop-github-stable']!
+  const manual = ci['desktop-github-stable-manual']!
+  expect(manual.extends).toBe('desktop-github-stable')
+  expect(regular.resource_group).toBe('adea-desktop-release')
+  expect(manual.rules).toEqual([regular.rules[0], regular.rules[2], regular.rules[3]])
+  expect(manual.rules.map((rule) => rule.when)).toEqual(['never', 'manual', 'never'])
+  expect(manual.inputs?.release_tag.default).toBe('')
+  const pattern = new RegExp(manual.inputs!.release_tag.regex)
+  expect(pattern.test('v0.173.3')).toBe(true)
+  for (const invalid of ['latest', 'v0.173.3-rc', 'v1.2.3; false', "v1.2.3'"])
+    expect(pattern.test(invalid)).toBe(false)
+  expect(JSON.stringify(regular.script)).not.toContain('--manual-tag')
+  expect(manual.script.join('\n')).toContain("tag='${{ job.inputs.release_tag }}'")
+  expect(manual.script.join('\n')).toContain('--manual-tag "$tag"')
+  expect(manual.script[0]).toEqual(regular.script[0])
+  expect(manual.script.at(-1)).toEqual(regular.script.at(-1))
+})
+
+test('manual promotion pins the complete generated hosted policy at the job commit', async () => {
+  const { githubReleaseConfig } =
+    await import('../../apps/desktop/scripts/github-release-config.ts')
+  const legacy = await Bun.file(
+    new URL('../../apps/desktop/release-config.json', import.meta.url)
+  ).json()
+  const receipt = await Bun.file(new URL('./manual-stable-config.json', import.meta.url)).json()
+  const hosted = githubReleaseConfig(legacy)
+  expect(receipt.sha256).toBe(
+    new Bun.CryptoHasher('sha256').update(JSON.stringify(hosted)).digest('hex')
+  )
+})
