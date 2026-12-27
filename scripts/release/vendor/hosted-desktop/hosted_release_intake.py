@@ -48,6 +48,11 @@ ADEA_PREFLIGHT_STEPS = ('Require an exact tag ref before checkout',)
 ADEA_INTEL_STEPS = ('Verify the production Intel Voice helper asset',
                     'Build and verify staged desktop files',
                     'Encrypt complete staging output to the admitted GitLab recipient', CIPHERTEXT_STEP)
+ADEA_WINDOWS_SIGN = 'Sign the staged Windows release'
+ADEA_WINDOWS_STEPS = ('Build and stage desktop files', ADEA_WINDOWS_SIGN,
+                      'Smoke and seal the staged desktop files',
+                      'Encrypt complete staging output to the admitted GitLab recipient', CIPHERTEXT_STEP)
+ADEA_STEP_NAMES = ADEA_PREFLIGHT_STEPS + ADEA_INTEL_STEPS + ADEA_WINDOWS_STEPS
 ARCHIVE_LIMIT = 4 * 1024 ** 3
 COHORT_LIMIT = 12 * 1024 ** 3
 CHUNK = 1024 ** 2
@@ -88,6 +93,8 @@ def required_job_steps(app, platform):
         return ADEA_PREFLIGHT_STEPS
     if app == 'adea' and platform == 'macos-x64':
         return ADEA_INTEL_STEPS
+    if app == 'adea' and platform == 'windows-x64':
+        return ADEA_WINDOWS_STEPS
     return REQUIRED_STEPS[app]
 
 
@@ -323,6 +330,17 @@ def verified_inventory(candidate, run_id, attempt, github, *, now=None):
         steps = job.get('steps')
         require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
                 'missing hosted build job steps')
+        if candidate.app == 'adea':
+            # Only the shared matrix emits a skipped Windows signing step on non-Windows jobs.
+            observed = [step for step in steps if step.get('name') in ADEA_STEP_NAMES]
+            if platform in ('linux-x64', 'linux-arm64', 'macos-arm64'):
+                signing = [step for step in observed if step['name'] == ADEA_WINDOWS_SIGN]
+                require(len(signing) <= 1 and all(step.get('status') == 'completed'
+                                                 and step.get('conclusion') == 'skipped' for step in signing),
+                        'unexpected Windows signing evidence')
+                observed = [step for step in observed if step['name'] != ADEA_WINDOWS_SIGN]
+            require(tuple(step['name'] for step in observed) == required_steps,
+                    'unexpected Adea hosted step sequence')
         numbers = []
         for required in required_steps:
             matches = [step for step in steps if step.get('name') == required]
