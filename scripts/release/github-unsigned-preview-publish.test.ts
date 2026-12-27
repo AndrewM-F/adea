@@ -12,7 +12,11 @@ import {
   type PreviewAsset,
   type PublishPorts,
 } from './github-unsigned-preview-publish.ts'
-import { publicationReceipt } from './production-publication-receipt.ts'
+import { runHostEffect } from '../tooling/host-effect.ts'
+import {
+  publicationReceipt,
+  readPublicationEvidenceEffect,
+} from './production-publication-receipt.ts'
 
 const tag = 'v0.152.0'
 const source = 'a'.repeat(40)
@@ -322,4 +326,50 @@ test('the publication receipt names the exact attempt that the public run report
     assert.equal((await receipt(attempt, attempt)).githubRunAttempt, attempt)
   await assert.rejects(receipt(1, 2), /Hosted build readback refused/)
   await assert.rejects(receipt(2, 3), /Hosted build readback refused/)
+})
+
+test('receipt readback reports only a fixed stage and category on refusal', async () => {
+  const privateText = 'never-print-this'
+  const read = (dispatch: () => Promise<Response>) =>
+    runHostEffect(
+      readPublicationEvidenceEffect(
+        'https://example.invalid/' + privateText,
+        { example: privateText },
+        dispatch,
+        'admission-artifact'
+      )
+    )
+  const failures: [string, () => Promise<Response>][] = [
+    [
+      'transport',
+      async () => {
+        throw new Error(privateText)
+      },
+    ],
+    ['http-4xx', async () => new Response(privateText, { status: 403 })],
+    ['http-5xx', async () => new Response(privateText, { status: 503 })],
+    ['http-other', async () => new Response(null, { status: 302 })],
+    ['missing-body', async () => new Response(null)],
+    ['pagination', async () => new Response('{}', { headers: { 'x-next-page': privateText } })],
+    ['pagination', async () => new Response('{}', { headers: { link: '<hidden>; rel="next"' } })],
+    ['oversized', async () => new Response(' '.repeat(1_000_000) + '0')],
+    ['invalid-json', async () => new Response(privateText)],
+    [
+      'body-read',
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error(privateText))
+            },
+          })
+        ),
+    ],
+  ]
+  for (const [category, dispatch] of failures) {
+    await assert.rejects(read(dispatch), {
+      message: `Publication evidence readback failed (admission-artifact, ${category})`,
+    })
+  }
+  assert.deepEqual(await read(async () => new Response('{"ok":true}')), { ok: true })
 })
