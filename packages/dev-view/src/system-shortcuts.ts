@@ -126,6 +126,7 @@ const LINUX: readonly Owned[] = [
   // fcitx5 (common on Arch and Omarchy) also claims Ctrl+Shift+U for Unicode input.
   { keys: 'ctrl+alt+shift+u', owner: 'fcitx5', does: 'type a Unicode character' },
   // Hyprland as Omarchy sets it up: everything else is on Super.
+  { keys: 'ctrl+space', owner: 'Omarchy', does: 'switch input method for the terminal prefix' },
   { keys: 'ctrl+alt+shift+tab', owner: 'Omarchy', does: 'focus another monitor' },
   { keys: 'f9', owner: 'Omarchy', does: 'dictate (push to talk)' },
   { keys: 'ctrl+alt+space', owner: 'Omarchy', does: 'start dictation' },
