@@ -357,10 +357,17 @@ then the build under test opens it). Every release of `Adea.app` has the bundle 
 breaks the app (see [the updater spec](../specs/updater.md#install-the-bundle-as-shipped)). Install it into its own folder and run it on a profile
 instead (adea#345).
 
+Set `PREVIOUS_TAG` to the exact earlier Daily selected for Q02. Verify that its
+[release](https://github.com/AndrewM-F/adea/releases) still offers the Apple silicon DMG
+and record the tag and digest. A historical ledger entry alone does not establish availability.
+If no eligible predecessor is available, leave Q02 pending. Installing the build under test
+twice cannot demonstrate an upgrade.
+
 Working directory: **any**.
 
 ```sh
-curl -fsSL https://adea.dev/install.sh | ADEA_VERSION=v0.144.1 ADEA_PROFILE=q02 sh
+: "${PREVIOUS_TAG:?Set PREVIOUS_TAG to the verified earlier Daily}"
+curl -fsSL https://adea.dev/install.sh | ADEA_VERSION="$PREVIOUS_TAG" ADEA_PROFILE=q02 sh
 ```
 
 With `ADEA_PROFILE` the installer copies `Adea.app` into `~/Applications/Adea-<profile>` (or
