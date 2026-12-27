@@ -72,14 +72,24 @@ function scopeKey(scope: Scope): string {
   return `${scope.accountId}:${scope.workspaceId}:${scope.runtimeNodeId}`
 }
 
-function read(storage: KeyValueStorage | undefined, key: string): unknown {
-  if (!storage) return undefined
+function readText(storage: KeyValueStorage | undefined, key: string): string | null {
   try {
-    const raw = storage.getItem(key)
+    return storage?.getItem(key) ?? null
+  } catch {
+    return null
+  }
+}
+
+function parse(raw: string | null): unknown {
+  try {
     return raw === null ? undefined : (JSON.parse(raw) as unknown)
   } catch {
     return undefined
   }
+}
+
+function read(storage: KeyValueStorage | undefined, key: string): unknown {
+  return parse(readText(storage, key))
 }
 
 /** Whether the write landed. A full or unavailable store keeps the in-memory value. */
@@ -162,6 +172,7 @@ export function decodeDraft(value: unknown): ReviewDraft | undefined {
         continue
       const startLine =
         Number.isSafeInteger(entry.startLine) &&
+        (entry.startLine as number) >= 1 &&
         (entry.startLine as number) < (entry.line as number)
           ? (entry.startLine as number)
           : undefined
@@ -181,19 +192,6 @@ export function createAppStorage(storage: KeyValueStorage | undefined, scope: Sc
   const base = `${PREFIX}:${scopeKey(scope)}`
   // Drafts the store refused: kept here, so leaving the pull request does not lose them.
   const unsaved = new Map<string, ReviewDraft | undefined>()
-  /** Keeps the stored text of a draft that does not read whole: the next save replaces it. */
-  const keepDamaged = (key: string, draft: ReviewDraft | undefined) => {
-    try {
-      const raw = storage?.getItem(key)
-      if (!raw) return
-      const stored = read(storage, key)
-      const comments = isRecord(stored) ? stored.comments : undefined
-      if (!draft || (Array.isArray(comments) && comments.length > draft.comments.length))
-        storage?.setItem(`${key}:quarantine:v1`, raw)
-    } catch {
-      // A store that refuses the copy still has the draft itself until the next save.
-    }
-  }
   const commentKey = (pullRequestId: string, threadId?: string) =>
     `${base}:comment:${pullRequestId}${threadId === undefined ? '' : `:${threadId}`}`
   return {
@@ -202,8 +200,19 @@ export function createAppStorage(storage: KeyValueStorage | undefined, scope: Sc
     loadDraft: (pullRequestId: string): ReviewDraft | undefined => {
       if (unsaved.has(pullRequestId)) return unsaved.get(pullRequestId)
       const key = `${base}:draft:${pullRequestId}`
-      const draft = decodeDraft(read(storage, key))
-      keepDamaged(key, draft)
+      // Decode and back up the same snapshot, even if another window edits the draft.
+      const raw = readText(storage, key)
+      if (!raw) return undefined
+      const stored = parse(raw)
+      const draft = decodeDraft(stored)
+      const comments = isRecord(stored) ? stored.comments : undefined
+      if (!draft || (Array.isArray(comments) && comments.length > draft.comments.length)) {
+        try {
+          storage?.setItem(`${key}:quarantine:v1`, raw)
+        } catch {
+          // A refused backup must not hide the recoverable comments.
+        }
+      }
       return draft
     },
     saveDraft: (pullRequestId: string, draft: ReviewDraft | undefined) => {
