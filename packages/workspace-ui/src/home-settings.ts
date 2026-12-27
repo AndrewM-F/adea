@@ -651,8 +651,12 @@ export type HomeUsageSections<T> = Readonly<{
 export function homeUsageSections<T extends UsageAlignable>(
   items: readonly T[]
 ): HomeUsageSections<T> {
-  const subs = items.filter((item) => item.kind !== 'api_credits')
-  const apis = items.filter((item) => item.kind === 'api_credits')
+  const subs: T[] = []
+  const apis: T[] = []
+  items.forEach((item) => {
+    if (item.kind === 'api_credits') apis.push(item)
+    else subs.push(item)
+  })
   if (subs.length === 0) {
     return {
       subscriptions: [],
@@ -667,17 +671,21 @@ export function homeUsageSections<T extends UsageAlignable>(
       columns: homeGaugeColumns(subs.length),
     }
   }
-  const subCols: (T | undefined)[] = [...subs]
-  const apiCols: (T | undefined)[] = Array.from({ length: subs.length })
+  const subCols: (T | undefined)[] = subs
+  const apiCols: (T | undefined)[] = subs.map(() => undefined)
+  // Stack the slots in reverse so each credit takes its family's first free column.
+  const slots = new Map<string, number[]>()
+  for (let index = subs.length - 1; index >= 0; index--) {
+    const family = subs[index]!.family
+    if (family === undefined) continue
+    const indices = slots.get(family)
+    if (indices) indices.push(index)
+    else slots.set(family, [index])
+  }
   const unmatched: T[] = []
   for (const api of apis) {
-    const matchIndex =
-      api.family !== undefined
-        ? subCols.findIndex(
-            (sub, index) => sub?.family === api.family && apiCols[index] === undefined
-          )
-        : -1
-    if (matchIndex >= 0) apiCols[matchIndex] = api
+    const matchIndex = api.family === undefined ? undefined : slots.get(api.family)?.pop()
+    if (matchIndex !== undefined) apiCols[matchIndex] = api
     else unmatched.push(api)
   }
   let slot = 0
