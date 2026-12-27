@@ -716,7 +716,7 @@ companion files and stage record. The CLI manifest covers the entire directory.
 
 `bun run build:release` builds the CLI after the desktop bundle into `apps/desktop/dist-cli/release`.
 The framework's command artifact support (`commandArtifacts.cli` in `release-config.json`) packs it
-as `adea-cli-<tag>-<platform>.tar.gz` for macOS arm64, Windows x64 and Linux x64, qualifies the
+as `adea-cli-<tag>-<platform>.tar.gz` for macOS and Linux on arm64 and x64 and Windows x64, qualifies the
 exact staged archive (`--version`, `status`, a short `serve` stopped by SIGTERM, from a clean home
 with the file store), and signs `cli-<channel>-<platform>.json` descriptors under the
 `dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=server` (or `cli`, its old
@@ -762,7 +762,9 @@ removed at the start of the next one. An update needs free space for twice the a
 downloads. A channel whose pointer the feed does not have (404) is reported as having no release
 yet, with exit code 1 like every other failure.
 
-Without a choice, a build follows `stable`, except that an old `-dev.N` build follows `daily`.
+Without a choice, a build follows `stable`, except that an old `-dev.N` build follows `daily`. While
+the feed has no Stable release yet, it follows `daily` instead, as the install scripts do, and
+remembers nothing. A channel asked for by name is never swapped.
 `--channel stable|daily` picks another channel, and the choice is remembered. There is no dev channel:
 a stored `dev` choice reads as `daily`. `--check` only reports whether a newer release
 exists. A checkout run can check but cannot replace itself.

@@ -67,7 +67,7 @@
     "test:browser:desktop-client": "bunx playwright install --with-deps chromium && bun apps/desktop/scripts/client.ts && node scripts/checks/check-desktop-client-browser.ts"
   },
   "devDependencies": {
-    "@adea-ai/app-framework": "0.84.0",
+    "@adea-ai/app-framework": "0.84.29",
     "@adea-ai/app-framework-release-tools": "0.21.7",
     "@adea-ai/ui": "0.183.33",
     "@babel/core": "^8.1.0",
@@ -116,7 +116,6 @@
   "packageManager": "bun@1.5.0",
   "patchedDependencies": {
     "@ui-sdk/core@0.1.0-beta.25": "patches/@ui-sdk%2Fcore@0.1.0-beta.25.patch",
-    "@adea-ai/voice@0.8.55": "patches/@adea-ai%2Fvoice@0.8.55.patch",
     "postgres@4.1.0": "patches/postgres@4.1.0.patch",
     "@tanstack/start-server-core@1.169.45": "patches/@tanstack%2Fstart-server-core@1.169.45.patch",
     "@anthropic-ai/sandbox-runtime@0.0.83": "patches/@anthropic-ai%2Fsandbox-runtime@0.0.83.patch"

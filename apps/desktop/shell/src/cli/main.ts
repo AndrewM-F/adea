@@ -977,7 +977,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       case 'update': {
         if (rest.length > 0) throw new UsageError('adea update [--check] [--channel <channel>]')
         const [
-          { cliPlatform, defaultUpdateChannel, locateCliInstall, parseCliUpdateChannel, updateCli },
+          {
+            cliPlatform,
+            defaultUpdateChannel,
+            locateCliInstall,
+            parseCliUpdateChannel,
+            UnpublishedChannelError,
+            updateCli,
+          },
           { servicePlan },
         ] = await Promise.all([import('./update'), import('./service')])
         const flagChannel = flags.get('channel')
@@ -989,8 +996,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         } catch (error) {
           throw new UsageError((error as Error).message)
         }
-        const channel =
-          chosenChannel ?? readCliConfig(dataDir).updateChannel ?? defaultUpdateChannel(CLI_VERSION)
+        const pickedChannel = chosenChannel ?? readCliConfig(dataDir).updateChannel
+        let channel = pickedChannel ?? defaultUpdateChannel(CLI_VERSION)
         const platform = cliPlatform(io.platform ?? process.platform, io.arch ?? process.arch)
         if (!platform) {
           io.err('no ADEA Server release is published for this platform')
@@ -1002,19 +1009,31 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           home: io.home,
         })
         const check = flags.has('check')
-        io.out(`Checking the ${channel} channel...`)
-        const result = await updateCli({
-          currentVersion: CLI_VERSION,
-          channel,
-          platform,
-          install,
-          check,
-          environment: io.environment,
-          dataDir,
-          ...(io.home ? { home: io.home } : {}),
-          ...(io.updateKeys ? { keys: io.updateKeys } : {}),
-          ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
-          ...(io.updateRun ? { run: io.updateRun } : {}),
+        const update = () => {
+          io.out(`Checking the ${channel} channel...`)
+          return updateCli({
+            currentVersion: CLI_VERSION,
+            channel,
+            platform,
+            install,
+            check,
+            environment: io.environment,
+            dataDir,
+            ...(io.home ? { home: io.home } : {}),
+            ...(io.updateKeys ? { keys: io.updateKeys } : {}),
+            ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+            ...(io.updateRun ? { run: io.updateRun } : {}),
+          })
+        }
+        const result = await update().catch((error: unknown) => {
+          // Before the first Stable, an install nobody chose a channel for came from Daily (the
+          // install scripts do the same), so it keeps following Daily until a Stable exists. A
+          // channel asked for by name is never swapped for another, and nothing is remembered.
+          if (pickedChannel || channel !== 'stable' || !(error instanceof UnpublishedChannelError))
+            throw error
+          io.out('There is no Stable release yet, so this follows the newest Daily.')
+          channel = 'daily'
+          return update()
         })
         // The chosen channel is remembered once a signed release on it was found.
         if (chosenChannel && chosenChannel !== readCliConfig(dataDir).updateChannel)

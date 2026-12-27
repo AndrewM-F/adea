@@ -20,8 +20,9 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-Apache%202.0-7c3aed" alt="License: Apache 2.0" />
-  <img src="https://img.shields.io/badge/macOS-Apple%20silicon-7c3aed" alt="Platform: macOS on Apple silicon" />
-  <img src="https://img.shields.io/badge/Linux-x64-7c3aed" alt="Platform: Linux on x64" />
+  <img src="https://img.shields.io/badge/macOS-Apple%20silicon%20%7C%20Intel-7c3aed" alt="Platform: macOS on Apple silicon and Intel" />
+  <img src="https://img.shields.io/badge/Linux-x64%20%7C%20ARM64-7c3aed" alt="Platform: Linux on x64 and ARM64" />
+  <img src="https://img.shields.io/badge/Windows-x64-7c3aed" alt="Platform: Windows on x64" />
   <img src="https://img.shields.io/badge/account-not%20required-7c3aed" alt="No account required" />
 </p>
 
@@ -167,21 +168,28 @@ window opacity and editable shortcuts.
 
 Adea is in early alpha: expect rough edges.
 
-[Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon (`.dmg`) or Linux on x64
-(`.deb` or AppImage). The download page lists what each Linux build needs. There is no Windows or Intel
-Mac download yet.
+[Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon or Intel (`.dmg`),
+Linux on x64 or ARM64 (`.deb` or AppImage) or Windows on x64. The download page lists what each Linux
+build needs.
 
-Or install from a terminal. No Stable or Daily release is out yet, so name the current preview:
+Or install from a terminal on macOS or Linux. This takes the newest Stable release, or the newest
+Daily while there is no Stable yet:
 
 ```sh
-curl -fsSL https://adea.dev/install.sh | ADEA_VERSION=v0.144.1 sh
+curl -fsSL https://adea.dev/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://adea.dev/install.ps1 | iex
 ```
 
 To run Adea on a server or another machine without a desktop, install Adea Server, the `adea`
 command, instead:
 
 ```sh
-curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=server ADEA_VERSION=v0.144.1 sh
+curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=server sh
 ```
 
 Then install at least one agent (Claude Code, Codex, Antigravity, Pi or OpenCode) and open a
@@ -194,8 +202,7 @@ Adea finds these agents on your machine and launches them for you:
 Claude Code · Codex · Antigravity · Pi · OpenCode · Cursor · Gemini CLI · Copilot CLI · Qwen Code ·
 Kiro · Goose · Kilo · Auggie · Devin · Hermes
 
-Antigravity support is not in the v0.144.1 preview; it comes with the next release. Any other
-command-line agent runs in a plain terminal pane.
+Any other command-line agent runs in a plain terminal pane.
 
 ## Build from source
 
