@@ -631,6 +631,52 @@ class AdeaPreflightTest(unittest.TestCase):
         hosted.jobs["total_count"] = 6
         return hosted
 
+    def test_platform_evidence_in_carried_and_retried_jobs(self):
+        stage = "Build and stage desktop files"
+        sign = "Sign the staged Windows release"
+        seal = "Smoke and seal the staged desktop files"
+        voice = "Verify the production Intel Voice helper asset"
+        combined = "Build and verify staged desktop files"
+        for platform in PLATFORMS:
+            hosted = self.hosted()
+            hosted.second_attempt()
+            jobs = hosted.second_jobs if platform == hosted.platform else hosted.jobs
+            job = hosted.job(platform, jobs)
+            names = [stage, seal]
+            if platform == "windows-x64":
+                names = [stage, sign, seal]
+            elif platform == "macos-x64":
+                names = [voice, combined]
+            names.extend(["Encrypt complete staging output to the admitted GitLab recipient", "Hand off only ciphertext for protected qualification"])
+            steps = [{**PASSED, "name": name, "number": i} for i, name in enumerate(names, 1)]
+            job["steps"] = steps
+            self.assertEqual(hosted.inventory()[platform][4], 2 if platform == hosted.platform else 1)
+            if platform in ("linux-x64", "linux-arm64", "macos-arm64"):
+                # GitHub reports the Windows-only matrix step as skipped on other runners.
+                job["steps"] = [steps[0], {**PASSED, "name": sign, "number": 2, "conclusion": "skipped"},
+                                *[dict(step, number=step["number"] + 1) for step in steps[1:]]]
+                hosted.inventory()
+            cases = {"reversed": steps[::-1], "reversed numbers": [dict(x, number=20-i)
+                                                                   for i, x in enumerate(steps)]}
+            for i in range(len(steps) - 1):
+                swapped = names.copy()
+                swapped[i], swapped[i+1] = swapped[i+1], swapped[i]
+                cases[f"swapped {i}"] = [dict(step, name=name) for step, name in zip(steps, swapped)]
+            for wrong in (stage, sign, seal, voice, combined):
+                if wrong not in names:
+                    cases[wrong] = steps + [{**PASSED, "name": wrong, "number": 20}]
+            for i, step in enumerate(steps):
+                before, after = steps[:i], steps[i+1:]
+                cases[f"missing {i}"] = before + after
+                cases[f"duplicate {i}"] = before + [step, step] + after
+                for result in ("skipped", "failure"):
+                    cases[f"{result} {i}"] = before + [dict(step, conclusion=result)] + after
+            for problem, evidence in cases.items():
+                with self.subTest(platform=platform, problem=problem):
+                    job["steps"] = evidence
+                    with self.assertRaises(Refused):
+                        hosted.inventory()
+
     def test_a_passed_preflight_is_carried_and_a_lost_one_is_refused(self):
         hosted = self.hosted()
         hosted.second_attempt()
