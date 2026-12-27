@@ -224,6 +224,24 @@ describe('the styles written back for the shared terminal', () => {
     ).toBe(true)
   })
 
+  test('foreground and background RGB keep leading zeroes and high bytes in channel order', () => {
+    const style = { fg: '#0080ff', bg: '#ff0100' }
+    expect(terminalSgrText('x', [{ start: 0, end: 1, style }])).toBe(
+      `${ESC}[0;38;2;0;128;255;48;2;255;1;0mx`
+    )
+  })
+
+  test('repeated colours survive gaps, adjacent styles and a long palette', () => {
+    const colours = Array.from({ length: 64 }, (_, index) => index + 16)
+    const palette = [...colours, ...colours.toReversed()]
+    const runs = palette.map((colour) => `${ESC}[38;5;${colour}m✓${ESC}[m `).join('')
+    const { text, spans } = parseTerminalOutput(runs + `${ESC}[32m🙂${ESC}[31mx${ESC}[32m🙂`)
+    const expected = palette.map((colour) => `${ESC}[0;38;5;${colour}m✓${ESC}[0m `).join('')
+    const written = terminalSgrText(text, spans)
+    expect(written).toBe(expected + `${ESC}[0;32m🙂${ESC}[0;31mx${ESC}[0;32m🙂`)
+    expect(parseAnsi(written).map(ansiLineText).join('\n')).toBe(text)
+  })
+
   test('a style that is not one the parser writes is left out', () => {
     expect(terminalSgrText('ab', [{ start: 0, end: 2, style: { fg: 300, bg: 'red;5' } }])).toBe(
       `${ESC}[0mab`
