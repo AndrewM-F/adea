@@ -195,30 +195,26 @@ export function followRedaction(
   return moved
 }
 
-function sgrParameters(style: ChatTerminalStyle): string {
-  const codes = ['0']
-  if (style.bold) codes.push('1')
-  if (style.dim) codes.push('2')
-  if (style.italic) codes.push('3')
-  if (style.underline) codes.push('4')
-  for (const [color, base] of [
-    [style.fg, 30],
-    [style.bg, 40],
-  ] as const) {
-    if (typeof color === 'number' && Number.isInteger(color) && color >= 0 && color <= 255)
-      codes.push(
-        color < 8
-          ? `${base + color}`
-          : color < 16
-            ? `${base + 60 + color - 8}`
-            : `${base + 8};5;${color}`
-      )
-    else if (typeof color === 'string' && /^#[0-9a-f]{6}$/.test(color))
-      codes.push(
-        `${base + 8};2;${[1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)).join(';')}`
-      )
+function sgrColor(color: ChatTerminalColor | undefined, base: 30 | 40): string {
+  if (typeof color === 'number' && Number.isInteger(color) && color >= 0 && color <= 255) {
+    if (color < 8) return `;${base + color}`
+    if (color < 16) return `;${base + 60 + color - 8}`
+    return `;${base + 8};5;${color}`
   }
-  return codes.join(';')
+  if (typeof color === 'string' && /^#[0-9a-f]{6}$/.test(color)) {
+    const rgb = Number.parseInt(color.slice(1), 16)
+    return `;${base + 8};2;${rgb >> 16};${(rgb >> 8) & 255};${rgb & 255}`
+  }
+  return ''
+}
+
+function sgrParameters(style: ChatTerminalStyle): string {
+  let codes = '0'
+  if (style.bold) codes += ';1'
+  if (style.dim) codes += ';2'
+  if (style.italic) codes += ';3'
+  if (style.underline) codes += ';4'
+  return codes + sgrColor(style.fg, 30) + sgrColor(style.bg, 40)
 }
 
 /**
