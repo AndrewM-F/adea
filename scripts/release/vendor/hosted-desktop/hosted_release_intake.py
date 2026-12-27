@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+from http.client import IncompleteRead
 import os
 from pathlib import Path
 import re
@@ -35,7 +36,7 @@ RUNNERS = {
 ADEA_RUNNERS = {**RUNNERS, 'macos-arm64': 'macos-15', 'macos-x64': 'macos-15-intel'}
 CIPHERTEXT_STEP = 'Hand off only ciphertext for protected qualification'
 REQUIRED_STEPS = {
-    'adea': ('Build and verify staged desktop files',
+    'adea': ('Build and stage desktop files', 'Smoke and seal the staged desktop files',
              'Encrypt complete staging output to the admitted GitLab recipient', CIPHERTEXT_STEP),
     'cortana': ('Require the successful protected GitLab job before building',
                 'Build and measure staged desktop files',
@@ -43,16 +44,30 @@ REQUIRED_STEPS = {
                 'Encrypt with the exact admitted public recipient', CIPHERTEXT_STEP),
 }
 ADEA_PREFLIGHT_STEPS = ('Require an exact tag ref before checkout',)
+# The Intel Mac job builds in one step, after checking the production Voice helper.
+ADEA_INTEL_STEPS = ('Verify the production Intel Voice helper asset',
+                    'Build and verify staged desktop files',
+                    'Encrypt complete staging output to the admitted GitLab recipient', CIPHERTEXT_STEP)
 ARCHIVE_LIMIT = 4 * 1024 ** 3
 COHORT_LIMIT = 12 * 1024 ** 3
 CHUNK = 1024 ** 2
 WAIT_HEARTBEAT_SECONDS = 5 * 60
+ARTIFACT_READ_SECONDS = 600
+TRANSIENT_READ_HTTP = frozenset((408, 502, 503, 504))
 # The only two GitHub annotations that prove a job lost its hosted runner. Compared exactly.
 LOST_RUNNER_MESSAGES = frozenset((
     'The hosted runner lost communication with the server. Anything in your workflow that terminates '
     'the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.',
     'The job was not acquired by Runner of type hosted even after multiple attempts',
 ))
+
+
+class ArtifactReadInterrupted(Refused):
+    """A transient transport interruption, never an artifact validation failure."""
+
+
+def transient_http(error):
+    return error.code in TRANSIENT_READ_HTTP and not (error.headers or {}).get('Retry-After')
 
 
 def timestamp(value):
@@ -65,6 +80,15 @@ def same_repo(meta, candidate, repository):
     return (isinstance(meta, dict) and meta.get('id') == repository
             and isinstance(meta.get('full_name'), str)
             and meta['full_name'].lower() == candidate.repository.lower())
+
+
+def required_job_steps(app, platform):
+    """The step names of the product's workflow file. A renamed step there refuses the release."""
+    if app == 'adea' and platform == 'preflight':
+        return ADEA_PREFLIGHT_STEPS
+    if app == 'adea' and platform == 'macos-x64':
+        return ADEA_INTEL_STEPS
+    return REQUIRED_STEPS[app]
 
 
 def successful(value):
@@ -295,7 +319,7 @@ def verified_inventory(candidate, run_id, attempt, github, *, now=None):
         begin, finish = timestamp(job.get('started_at')), timestamp(job.get('completed_at'))
         require(opened <= begin <= finish <= closed, 'hosted build job time does not match the run')
         job_ids.add(job['id'])
-        required_steps = ADEA_PREFLIGHT_STEPS if platform == 'preflight' else REQUIRED_STEPS[candidate.app]
+        required_steps = required_job_steps(candidate.app, platform)
         steps = job.get('steps')
         require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
                 'missing hosted build job steps')
@@ -347,10 +371,10 @@ def verified_inventory(candidate, run_id, attempt, github, *, now=None):
     return verified
 
 
-def save_zip(stream, destination, size, digest):
+def save_zip(stream, destination, size, digest, *, deadline=None):
     h = hashlib.sha256()
     n = 0
-    deadline = monotonic() + 600
+    deadline = monotonic() + ARTIFACT_READ_SECONDS if deadline is None else deadline
     with destination.open('xb') as output:
         while chunk := stream.read(CHUNK):
             n += len(chunk)
@@ -424,6 +448,8 @@ def artifact_download(repository, token, artifact_id, *, opener=None):
             response = opener.open(request, timeout=30)
         except HTTPError as redirect:
             try:
+                if transient_http(redirect):
+                    raise ArtifactReadInterrupted('temporary GitHub artifact API failure') from None
                 require(redirect.code == 302, 'hosted artifact download refused by GitHub')
                 signed = checked_blob(redirect.headers.get('Location'))
             finally:
@@ -435,14 +461,44 @@ def artifact_download(repository, token, artifact_id, *, opener=None):
             require(blob.status == 200 and blob.headers.get('Content-Encoding') in (None, 'identity'),
                     'hosted artifact storage did not serve its original bytes')
             yield blob
-    except (OSError, ValueError, URLError) as e:
-        if isinstance(e, Refused):
+    except HTTPError as error:
+        try:
+            if transient_http(error):
+                raise ArtifactReadInterrupted('temporary hosted artifact storage failure') from None
+            raise Refused('hosted artifact storage rejected the request') from None
+        finally:
+            error.close()
+    except (ConnectionError, TimeoutError, IncompleteRead):
+        raise ArtifactReadInterrupted('interrupted hosted artifact read') from None
+    except URLError as error:
+        if isinstance(error.reason, (ConnectionError, TimeoutError)):
+            raise ArtifactReadInterrupted('interrupted hosted artifact request') from None
+        raise Refused('could not finish the exact hosted artifact download') from None
+    except (OSError, ValueError) as error:
+        if isinstance(error, Refused):
             raise
         raise Refused('could not finish the exact hosted artifact download') from None
 
 
+def receive_zip(active, download, artifact_id, archive, size, digest):
+    """Retry one explicitly interrupted read; never retry validation or change the artifact."""
+    deadline = monotonic() + ARTIFACT_READ_SECONDS
+    for attempt in range(2):
+        active()
+        require(monotonic() < deadline, 'hosted artifact read exceeded its time limit')
+        try:
+            with download(artifact_id) as stream:
+                save_zip(stream, archive, size, digest, deadline=deadline)
+            return
+        except ArtifactReadInterrupted:
+            if attempt or monotonic() >= deadline:
+                raise
+            archive.unlink(missing_ok=True)
+
+
 def intake(candidate, tag, pipeline, job, proof, *, run_id, attempt, github, download,
-           age, identity, recipient_of_identity, destination, now=None, refresh_admission=None):
+           age, identity, recipient_of_identity, destination, now=None, refresh_admission=None,
+           on_stage=lambda stage: None):
     """Stage verified plaintext in fresh private scratch for the protected signer.
 
     `recipient_of_identity` is the locally trusted age-keygen recovery of the public recipient
@@ -460,9 +516,12 @@ def intake(candidate, tag, pipeline, job, proof, *, run_id, attempt, github, dow
             require_preview_policy(current[3], now=now)
             require(current[3] == proof, 'the exact protected GitLab admission receipt changed')
 
+    on_stage('admission')
     active()
+    on_stage('recipient')
     require(recipient_of_identity(identity) == proof['artifactRecipient'],
             'the protected decryption key is not the admitted public recipient')
+    on_stage('inventory')
     records = verified_inventory(candidate, run_id, attempt, github, now=now)
     target = Path(destination)
     parent = target.parent
@@ -476,20 +535,22 @@ def intake(candidate, tag, pipeline, job, proof, *, run_id, attempt, github, dow
         aggregate.mkdir(mode=0o700)
         manifests = []
         for platform in PLATFORMS:
-            active()
             artifact_id, _, size, digest, _ = records[platform]
             archive, encrypted, result = scratch / 'artifact.zip', scratch / 'encrypted', scratch / platform
-            with download(artifact_id) as stream:
-                save_zip(stream, archive, size, digest)
+            on_stage(f'download-{platform}')
+            receive_zip(active, download, artifact_id, archive, size, digest)
+            on_stage(f'ciphertext-{platform}')
             try:
                 unpack_ciphertext(candidate, platform, archive, encrypted)
             except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
                 raise Refused('invalid hosted ciphertext archive') from None
+            on_stage(f'decrypt-{platform}')
             doc = unseal(age, identity, encrypted, result)
             require(doc.get('platform') == platform, 'encrypted receipt is bound to the wrong hosted job')
             manifests.append(doc)
             archive.unlink()
             shutil.rmtree(encrypted)
+        on_stage('cohort-validation')
         carried = {platform for platform, record in records.items() if record[4] != attempt}
         assets = build_cohort(candidate, run_id, attempt, manifests, carried=carried)
         for doc in manifests:
@@ -503,6 +564,7 @@ def intake(candidate, tag, pipeline, job, proof, *, run_id, attempt, github, dow
                 origin = scratch / doc['platform']
                 verify_asset(origin, asset)
                 (origin / asset['name']).rename(aggregate / asset['name'])
+        on_stage('final-readback')
         active()
         require(verified_inventory(candidate, run_id, attempt, github, now=now) == records,
                 'the hosted run, attempt, or artifact inventory changed during intake')
