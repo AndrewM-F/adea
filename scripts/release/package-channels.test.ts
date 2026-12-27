@@ -61,6 +61,21 @@ test('only Scoop and WinGet are live; every other channel still waits on its inp
     else expect(channel.waitingOn.length).toBeGreaterThan(0)
 })
 
+test('closing a Windows channel removes its commands even when its recipe is complete', async () => {
+  const { rollout } = await loadPolicies()
+  const winget = rollout.channels.find((row) => row.id === 'winget')!
+  const scoop = rollout.channels.find((row) => row.id === 'scoop')!
+  expect(liveCommands(rollout).find((row) => row.id === 'winget')?.upgrade).toBe(
+    'winget upgrade --exact --id Adea.Adea'
+  )
+  winget.state = 'staged'
+  winget.waitingOn = ['catalog review']
+  expect(liveCommands(rollout).map((row) => row.upgrade)).toEqual(['scoop update adea'])
+  scoop.state = 'staged'
+  scoop.waitingOn = ['bucket publication']
+  expect(liveCommands(rollout)).toEqual([])
+})
+
 test('a live channel must pin the key its commands verify, and then shows it', async () => {
   const policies = await loadPolicies()
   const apt = policies.rollout.channels.find((channel) => channel.id === 'apt')!
@@ -625,6 +640,14 @@ test.skipIf(!hasPlanner())(
     expect(Object.keys(stable.channels).toSorted()).toEqual(
       ['apt', 'flatpak', 'homebrew', 'pacman', 'rpm', 'scoop', 'winget'].toSorted()
     )
+    const { rollout } = await loadPolicies()
+    for (const row of liveCommands(rollout)) {
+      expect(stable.channels[row.id].install).toBe([...row.setup, row.install].join('; '))
+    }
+    const bucket = JSON.parse(readFileSync(join(out, 'stable/scoop/bucket/adea.json'), 'utf8'))
+    const scoop = rollout.channels.find((row) => row.id === 'scoop')!
+    expect(bucket.notes).toContain(scoop.upgrade)
+    expect(bucket.post_install.join('\n')).toContain("'.package-manager') -Value 'scoop'")
     expect(stable.channels.scoop.install).toBe(
       'scoop bucket add adea https://gitlab.com/adea-ai/misc/scoop-bucket.git; scoop install adea/adea'
     )
