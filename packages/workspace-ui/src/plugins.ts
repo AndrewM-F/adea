@@ -580,10 +580,12 @@ export function filterWorkspacePlugins(
   )
 }
 
+const categoryRanks = new Map<string, number>(
+  workspacePluginCategoryOrder.map((category, index) => [category, index])
+)
+const popularKeys = new Set<string>(popularWorkspaceProductKeys)
+
 export function groupWorkspacePlugins(plugins: readonly WorkspacePlugin[]) {
-  const preferred = new Map<string, number>(
-    workspacePluginCategoryOrder.map((category, index) => [category, index])
-  )
   // One pass into buckets, rather than a `filter` per category: the previous
   // shape was O(categories x plugins) and this runs for the App Library rail's
   // counts on every catalog change.
@@ -596,8 +598,8 @@ export function groupWorkspacePlugins(plugins: readonly WorkspacePlugin[]) {
   return [...buckets.keys()]
     .toSorted(
       (left, right) =>
-        (preferred.get(left) ?? Number.MAX_SAFE_INTEGER) -
-          (preferred.get(right) ?? Number.MAX_SAFE_INTEGER) || left.localeCompare(right)
+        (categoryRanks.get(left) ?? Number.MAX_SAFE_INTEGER) -
+          (categoryRanks.get(right) ?? Number.MAX_SAFE_INTEGER) || left.localeCompare(right)
     )
     .map((category) => ({ category, plugins: buckets.get(category)! }))
 }
@@ -606,19 +608,17 @@ export function getPopularWorkspacePlugins(plugins: readonly WorkspacePlugin[]) 
   // Publishers rename and re-source products (openai-official entries now ship
   // as claude-official and cursor-official), so popular picks by the catalog's
   // source-independent product key and never by a source-qualified id.
-  const popular = new Set<string>(popularWorkspaceProductKeys)
-  const byKey = new Map(
-    plugins
-      .filter(
-        (plugin): plugin is WorkspacePlugin & { productGroupingKey: string } =>
-          plugin.productGroupingKey !== undefined && popular.has(plugin.productGroupingKey)
-      )
-      .map((plugin) => [plugin.productGroupingKey, plugin])
-  )
-  return popularWorkspaceProductKeys.flatMap((key) => {
+  const byKey = new Map<string, WorkspacePlugin>()
+  for (const plugin of plugins) {
+    const key = plugin.productGroupingKey
+    if (key !== undefined && popularKeys.has(key)) byKey.set(key, plugin)
+  }
+  const picks: WorkspacePlugin[] = []
+  for (const key of popularWorkspaceProductKeys) {
     const plugin = byKey.get(key)
-    return plugin ? [plugin] : []
-  })
+    if (plugin) picks.push(plugin)
+  }
+  return picks
 }
 
 export { categoryLabel }

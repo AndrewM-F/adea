@@ -13,6 +13,8 @@ export function formatSyncBytes(bytes: number): string {
   return `${shown} ${units[unit]}`
 }
 
+let relativeTime: Intl.RelativeTimeFormat | undefined
+
 /** "Last synced 2 minutes ago." or nothing when this device has not finished a round yet. */
 export function lastSyncedPhrase(iso: string | undefined, now = Date.now()): string {
   if (!iso) return ''
@@ -20,7 +22,7 @@ export function lastSyncedPhrase(iso: string | undefined, now = Date.now()): str
   if (!Number.isFinite(at)) return ''
   const seconds = Math.max(0, Math.round((now - at) / 1000))
   if (seconds < 60) return 'Last synced just now.'
-  const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+  const format = (relativeTime ??= new Intl.RelativeTimeFormat('en', { numeric: 'auto' }))
   const minutes = Math.round(seconds / 60)
   if (minutes < 60) return `Last synced ${format.format(-minutes, 'minute')}.`
   const hours = Math.round(minutes / 60)

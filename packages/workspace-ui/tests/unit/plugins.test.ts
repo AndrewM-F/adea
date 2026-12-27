@@ -902,6 +902,9 @@ describe('compiled brand marks', () => {
   })
 })
 
+const icon = (digit: string) =>
+  `https://gitlab.com/adea-ai/ade/plugins/-/raw/main/catalog-assets/icon-${digit.repeat(32)}.png`
+
 // Serves the marketplace's public file API from a map of `ref:path` to body, recording each read.
 const publicFetch = (files: Record<string, string>, fetched: string[]) =>
   (async (url: string) => {
@@ -1008,6 +1011,35 @@ describe('browsing from the published index', () => {
     ).toBeUndefined()
   })
 
+  test('preserves Unicode category labels, repeated names and first-seen surface order', () => {
+    const product = {
+      categories: ['école-東京-🙂'],
+      release: {
+        releaseId: 'v1',
+        capabilities: ['command', 'connector', 'mcp-server', 'command', 'hook'].map((type) => ({
+          type,
+          name: type,
+        })),
+      },
+    }
+    const catalog = catalogFromIndex(
+      JSON.stringify({
+        catalogId: 'unicode',
+        products: { a: product, b: product, c: { release: { releaseId: 'v1' } } },
+      })
+    )!
+    const mapped = mapRegistryCatalog(catalog, [])
+    for (const plugin of mapped.slice(0, 2)) {
+      expect(plugin.category).toBe('École 東京 🙂')
+      expect(plugin.capabilities).toEqual(['command', 'connector', 'mcp-server', 'command', 'hook'])
+      expect(plugin.surfaces).toEqual(['command', 'mcp', 'hook'])
+      expect(plugin.kind).toBe('connector')
+    }
+    expect(mapped[2]?.category).toBe('Other')
+    expect(mapped[2]?.capabilities).toEqual(['Plugin metadata'])
+    expect(mapped[2]?.surfaces).toEqual([])
+  })
+
   describe('with no account', () => {
     const catalogId = `catalog:${'d'.repeat(64)}`
     const publicIndex = indexText.replace('catalog:abc', catalogId)
@@ -1016,6 +1048,42 @@ describe('browsing from the published index', () => {
         catalogId,
         files: { 'catalog-index.v1.json': await canonicalDigest(publicIndex) },
       })
+
+    test('keeps mark order apart from sorted products and overlays verified navigation marks', async () => {
+      const index = JSON.stringify({
+        catalogId,
+        products: {
+          z: { icon: { assetUrl: icon('1') } },
+          b: { release, icon: { assetUrl: icon('2') } },
+          a: { release, icon: { assetUrl: 'https://example.com/icon.png' } },
+        },
+      })
+      const navigationMarks = JSON.stringify({ brandMarks: { b: icon('3') } })
+      const published = await loadPublicBrowsingCatalog(
+        publicFetch(
+          {
+            'main:generated/integrity.json': JSON.stringify({
+              catalogId,
+              files: {
+                'catalog-index.v1.json': await canonicalDigest(index),
+                'categories.v1.json': await canonicalDigest(navigationMarks),
+              },
+            }),
+            'main:generated/categories.v1.json': navigationMarks,
+            [`catalog-assets:catalogs/${'d'.repeat(64)}/catalog-index.v1.json`]: index,
+          },
+          []
+        )
+      )
+      expect(published?.catalog.plugins.map((plugin) => plugin.productGroupingKey)).toEqual([
+        'a',
+        'b',
+      ])
+      expect([...(published?.brandMarks ?? [])]).toEqual([
+        ['z', icon('1')],
+        ['b', icon('3')],
+      ])
+    })
 
     test('reads the index from the asset branch by catalog id', async () => {
       const fetched: string[] = []
@@ -1080,6 +1148,15 @@ describe('plugin grouping and search cost', () => {
     publisher: 'Someone',
     surfaces: ['app'] as const,
     version: '1',
+  })
+
+  test('popular picks keep the last match for each key in popularity order', () => {
+    const plugins = ['github', 'gmail', 'github', 'unlisted'].map((productGroupingKey, i) => ({
+      ...plugin(i),
+      productGroupingKey,
+    }))
+    expect(getPopularWorkspacePlugins([...plugins, plugin(4)])).toEqual([plugins[1], plugins[2]])
+    expect(getPopularWorkspacePlugins([])).toEqual([])
   })
 
   test('groups in the canonical order, including a category it does not know', () => {
