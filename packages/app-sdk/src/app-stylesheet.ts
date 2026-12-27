@@ -37,6 +37,8 @@ function skipOpaque(css: string, start: number): number {
 /** Splits a rule list into statements (`@layer a, b;`) and rules with their blocks. */
 function splitRules(css: string): Item[] {
   const items: Item[] = []
+  // Skip declaration text in bulk. Only braces and the starts of opaque spans affect depth.
+  const syntax = /[{}\\/"']/g
   let index = 0
   let start = 0
   while (index < css.length) {
@@ -56,6 +58,12 @@ function splitRules(css: string): Item[] {
       let depth = 1
       let cursor = index + 1
       while (cursor < css.length && depth > 0) {
+        syntax.lastIndex = cursor
+        if (!syntax.test(css)) {
+          cursor = css.length
+          break
+        }
+        cursor = syntax.lastIndex - 1
         const past = skipOpaque(css, cursor)
         if (past !== cursor) {
           cursor = past
@@ -77,7 +85,8 @@ function splitRules(css: string): Item[] {
   return items
 }
 
-const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').trim()
+const stripComments = (text: string) =>
+  !text.includes('/*') ? text : text.replace(/\/\*[\s\S]*?\*\//g, '').trim()
 
 function scopeRules(css: string, scope: string): string {
   const out: string[] = []
