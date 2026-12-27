@@ -1590,6 +1590,41 @@ desktop-github-stable:
     expire_in: 30 days
     paths: [package-channels/]
 
+# A distinct job identity lets the release tool reject tokens from automatic runs.
+desktop-github-stable-manual:
+  extends: desktop-github-stable
+  inputs:
+    release_tag:
+      default: ''
+      regex: '^$|^v[0-9]+[.][0-9]+[.][0-9]+$'
+      description: 'Exact published Daily tag to promote immediately, for example v0.173.3'
+  rules:
+    - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1" || $STABLE_PROMOTION_HELD == "true"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null
+      when: manual
+      allow_failure: true
+    - when: never
+  script:
+    - !reference [.adea-qualification-guard, script]
+    - !reference [.desktop-release-linux-prepare, script]
+    # The promotion runs the pinned release tool, which bunx may not download.
+    - bun install --frozen-lockfile --ignore-scripts
+    - |
+      set -euo pipefail
+      tag='${{ job.inputs.release_tag }}'
+      test -n "$tag" || { echo 'An exact Daily tag is required'; exit 1; }
+      bun apps/desktop/scripts/github-release-config.ts > "$TMPDIR/release-config.json"
+      # The key exists only for the promotion, not for the channel steps after it.
+      (
+        ADEA_RELEASE_SIGNING_KEY="$(printf %s "$DESKTOP_UPDATE_SIGNING_KEY_B64" | base64 -d)"
+        export ADEA_RELEASE_SIGNING_KEY
+        cd apps/desktop
+        bunx --no-install --bun adea-release promote-hosted "$TMPDIR/release-config.json" \
+          --bucket adea-releases --github AndrewM-F/adea --manual-tag "$tag"
+      )
+    - !reference [.desktop-stable-channels, script]
+
 # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed; otherwise
 # it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true holds it. The package-manager
 # channels follow (see .desktop-stable-channels).
