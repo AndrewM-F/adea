@@ -480,6 +480,44 @@ describe.if(unix)('adea update', () => {
     expect(lines[0]).toContain('no signed stable release was found')
   })
 
+  test('follows Daily while there is no Stable, unless a channel was chosen', async () => {
+    const lines: string[] = []
+    const requests: string[] = []
+    const base = temporary()
+    const dataDir = join(base, 'data')
+    const io: CliIo = {
+      out: (line) => lines.push(line),
+      err: (line) => lines.push(line),
+      readLine: async () => null,
+      readSecret: async () => null,
+      environment: { ADEA_DATA_DIR: dataDir },
+      entryDir: base,
+      home: base,
+      platform: 'linux',
+      arch: 'x64',
+      fetchImpl: (async (input: string | URL | Request) => {
+        requests.push(String(input instanceof Request ? input.url : input))
+        return new Response('Not found', { status: 404 })
+      }) as unknown as typeof fetch,
+    }
+    expect(await runCli(['update'], io)).toBe(1)
+    expect(lines).toEqual([
+      'Checking the stable channel...',
+      'There is no Stable release yet, so this follows the newest Daily.',
+      'Checking the daily channel...',
+      'There is no daily release of ADEA Server yet. Nothing was changed.',
+    ])
+    expect(requests).toEqual([`${FEED}channels/stable.json`, `${FEED}channels/daily.json`])
+    // Nothing was chosen, so nothing is remembered: the first Stable is followed once it exists.
+    expect(readCliConfig(dataDir).updateChannel).toBeUndefined()
+    lines.length = 0
+    expect(await runCli(['update', '--channel', 'stable'], io)).toBe(1)
+    expect(lines).toEqual([
+      'Checking the stable channel...',
+      'There is no stable release of ADEA Server yet. Nothing was changed.',
+    ])
+  })
+
   test('repoints a PATH link that reaches the releases through a linked home directory', async () => {
     const { keys, privateKey } = keyPair()
     const server = releaseServer({
@@ -894,8 +932,10 @@ describe('adea update policy', () => {
     expect(cliPlatform('linux', 'x64')).toBe('linux-x64')
     expect(cliPlatform('darwin', 'arm64')).toBe('macos-arm64')
     expect(cliPlatform('win32', 'x64')).toBe('windows-x64')
-    expect(cliPlatform('linux', 'arm64')).toBeNull()
-    expect(cliPlatform('darwin', 'x64')).toBeNull()
+    expect(cliPlatform('linux', 'arm64')).toBe('linux-arm64')
+    expect(cliPlatform('darwin', 'x64')).toBe('macos-x64')
+    expect(cliPlatform('win32', 'arm64')).toBeNull()
+    expect(cliPlatform('freebsd', 'x64')).toBeNull()
   })
 
   test('finds only an install-script layout', () => {
@@ -911,6 +951,13 @@ describe('adea update policy', () => {
       current: 'adea-cli-v0.112.0-linux-x64',
       link: { kind: 'symlink', path: '/opt/bin/adea' },
     })
+    for (const platform of ['macos-x64', 'linux-arm64'] as const)
+      expect(
+        locateCliInstall(`/data/releases/adea-cli-v0.112.0-${platform}/lib`, {
+          platform,
+          environment,
+        })?.current
+      ).toBe(`adea-cli-v0.112.0-${platform}`)
     expect(
       locateCliInstall('/repo/apps/desktop/shell/src/cli', { platform: 'linux-x64', environment })
     ).toBeNull()

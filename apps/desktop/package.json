@@ -28,13 +28,13 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
-    "@adea-ai/app-framework": "0.84.0",
+    "@adea-ai/app-framework": "0.84.29",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/runtime-gateway-protocol": "1.22.0",
     "@adea-ai/runtime-sdk": "3.4.3",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/voice": "0.8.55",
+    "@adea-ai/voice": "0.8.61",
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "skills": "1.9.0"
   },

@@ -25,8 +25,8 @@
 #   ADEA_BIN_DIR            server only: the PATH directory that gets the adea link
 #                           (default: ~/.local/bin)
 #
-# Each release publishes one Adea Desktop build per platform: macOS Apple silicon
-# (the DMG's Adea.app) and Linux x64 (the Setup tar.gz installer), plus the
+# Each release publishes one Adea Desktop build per platform: macOS on Apple silicon and
+# Intel (the DMG's Adea.app) and Linux on x64 and ARM64 (the Setup tar.gz installer), plus the
 # qualified Adea Server archive (adea-cli-<tag>-<platform>.tar.gz). Each release
 # folder <tag>/ holds its files and a release.json that lists their SHA-256
 # digests; channels/<channel>.json is a copy of the newest release.json on that
@@ -139,20 +139,28 @@ download() {
   rm -f "$2.headers" "$2.errors"
 }
 
-# The release matrix ships macOS ARM64 and Linux x64; Windows uses install.ps1.
+# The release matrix ships macOS and Linux on ARM64 and x64; Windows uses install.ps1.
 os="$(uname -s)"
 machine="$(uname -m)"
 case "$os" in
   Darwin)
     case "$machine" in
       arm64 | aarch64) platform="macos-arm64"; build="macos-arm64.dmg" ;;
-      *) fail "Adea for macOS needs an Apple silicon Mac; there is no Intel build" ;;
+      x86_64)
+        platform="macos-x64"; build="macos-x64.dmg"
+        # A shell running under Rosetta reports x86_64 on an Apple silicon Mac, which gets its own build.
+        if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+          platform="macos-arm64"; build="macos-arm64.dmg"
+        fi
+        ;;
+      *) fail "Adea for macOS is built for Apple silicon and Intel; there is no ${machine} build" ;;
     esac
     ;;
   Linux)
     case "$machine" in
       x86_64 | amd64) platform="linux-x64"; build="linux-x64-Setup.tar.gz" ;;
-      *) fail "Adea for Linux is built for x64 only; there is no ${machine} build" ;;
+      aarch64 | arm64) platform="linux-arm64"; build="linux-arm64-Setup.tar.gz" ;;
+      *) fail "Adea for Linux is built for x64 and ARM64; there is no ${machine} build" ;;
     esac
     ;;
   *) fail "unsupported operating system ${os}; on Windows run: irm https://adea.dev/install.ps1 | iex" ;;

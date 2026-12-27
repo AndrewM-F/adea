@@ -160,6 +160,15 @@ function install(env: Record<string, string>, machine = 'x86_64', path = '', sys
   })
 }
 
+// Whether this Mac's processor is Apple silicon, as sysctl reports it under Rosetta too.
+function sysctl(apple: boolean) {
+  const bin = join(root, `sysctl-${apple}`)
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'sysctl'), apple ? '#!/bin/sh\necho 1\n' : '#!/bin/sh\nexit 1\n')
+  chmodSync(join(bin, 'sysctl'), 0o755)
+  return `${bin}:`
+}
+
 describe.skipIf(process.platform === 'win32')('install.sh', () => {
   test('installs the Latest release after checking its digest', async () => {
     releases = [release('v0.112.0'), release('v0.111.0')]
@@ -433,10 +442,32 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     expect(output).toContain(`has no ${build} build with a published checksum`)
   })
 
+  test('asks for the build of the machine it runs on', async () => {
+    releases = [release('v0.111.0')]
+    latest = 'v0.111.0'
+    const machines = [
+      ['Linux', 'aarch64', '', 'linux-arm64', 'linux-arm64-Setup.tar.gz'],
+      ['Linux', 'arm64', '', 'linux-arm64', 'linux-arm64-Setup.tar.gz'],
+      ['Darwin', 'x86_64', sysctl(false), 'macos-x64', 'macos-x64.dmg'],
+      ['Darwin', 'x86_64', sysctl(true), 'macos-arm64', 'macos-arm64.dmg'],
+    ] as const
+    for (const [system, machine, path, platform, desktop] of machines) {
+      const cliRun = await install({ ADEA_INSTALL: 'server' }, machine, path, system)
+      expect(cliRun.output).toContain(`release v0.111.0 has no ${platform} Adea Server build`)
+      // The fixture release lists the Apple silicon image only, so another build is named as missing.
+      if (platform === 'macos-arm64') continue
+      const app = await install({}, machine, path, system)
+      expect(app.output).toContain(`release v0.111.0 has no ${desktop} build`)
+    }
+  })
+
   test('names the platforms without a build', async () => {
-    const arm = await install({}, 'aarch64')
-    expect(arm.code).toBe(1)
-    expect(arm.output).toContain('Adea for Linux is built for x64 only')
+    const linux = await install({}, 'riscv64')
+    expect(linux.code).toBe(1)
+    expect(linux.output).toContain('Adea for Linux is built for x64 and ARM64; there is no riscv64')
+    const mac = await install({}, 'ppc', '', 'Darwin')
+    expect(mac.code).toBe(1)
+    expect(mac.output).toContain('Adea for macOS is built for Apple silicon and Intel')
     const channel = await install({ ADEA_CHANNEL: 'nightly' })
     expect(channel.code).toBe(1)
     expect(channel.output).toContain('ADEA_CHANNEL must be stable or daily')

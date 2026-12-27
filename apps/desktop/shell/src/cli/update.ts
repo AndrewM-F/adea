@@ -59,14 +59,22 @@ const CLI_UPDATE_REPOSITORY = 'adea-ai/adea'
 // Adea publishes only daily and stable; development uses the Adea (Dev) developer app.
 const CLI_UPDATE_CHANNELS = ['stable', 'daily'] as const
 export type CliUpdateChannel = (typeof CLI_UPDATE_CHANNELS)[number]
-export type CliPlatform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
+const CLI_PLATFORMS = [
+  'macos-arm64',
+  'macos-x64',
+  'linux-x64',
+  'linux-arm64',
+  'windows-x64',
+] as const
+export type CliPlatform = (typeof CLI_PLATFORMS)[number]
 
 /** The largest archive an update downloads; a release is far smaller. */
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
-const RELEASE_ROOT = /^adea-cli-v(.+)-(macos-arm64|linux-x64|windows-x64)$/
+const RELEASE_ROOT = new RegExp(`^adea-cli-v(.+)-(${CLI_PLATFORMS.join('|')})$`)
 /** What an update stages in the releases directory, and an interrupted one may leave there. */
-const UPDATE_LEFTOVER =
-  /^(\.adea-update-.+|\.adea-cli-v.+-(macos-arm64|linux-x64|windows-x64)\.new)$/
+const UPDATE_LEFTOVER = new RegExp(
+  `^(\\.adea-update-.+|\\.adea-cli-v.+-(${CLI_PLATFORMS.join('|')})\\.new)$`
+)
 /** Leftovers younger than this may belong to an update still running, and are left alone. */
 const UPDATE_LEFTOVER_AGE_MS = 60 * 60_000
 /** Held in the releases directory by the one update that may change it. */
@@ -95,15 +103,15 @@ export function defaultUpdateChannel(version: string): CliUpdateChannel {
   return /-dev\.\d+$/.test(version) ? 'daily' : 'stable'
 }
 
-const CLI_PLATFORMS: readonly string[] = ['macos-arm64', 'linux-x64', 'windows-x64']
-
 /** The CLI release platform of this host, or null where no CLI is published. */
 export function cliPlatform(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch
 ): CliPlatform | null {
   const target = updatePlatform(platform, arch)
-  return target !== null && CLI_PLATFORMS.includes(target) ? (target as CliPlatform) : null
+  return target !== null && (CLI_PLATFORMS as readonly string[]).includes(target)
+    ? (target as CliPlatform)
+    : null
 }
 
 /** What a CLI descriptor must match to be trusted: the release key policy for `dev.adea.cli`. */
@@ -250,7 +258,7 @@ function releasesNamedByServiceUnits(
   const platform =
     install.platform === 'windows-x64'
       ? 'win32'
-      : install.platform === 'linux-x64'
+      : install.platform.startsWith('linux-')
         ? 'linux'
         : 'darwin'
   const path = serviceUnitPath(platform, {
@@ -371,6 +379,14 @@ export type CliUpdateResult =
       link: string
     }>
 
+/** The channel has no release yet: the feed answers 404 for its pointer. */
+export class UnpublishedChannelError extends Error {
+  constructor(channel: CliUpdateChannel, cause: unknown) {
+    super(`There is no ${channel} release of ADEA Server yet. Nothing was changed.`, { cause })
+    this.name = 'UnpublishedChannelError'
+  }
+}
+
 /**
  * Check for, and unless `check` is set install, the newest signed release on `channel`. Throws
  * with a reason the operator can act on; nothing is switched unless every check passed.
@@ -421,10 +437,7 @@ export async function updateCli(
       }) as typeof fetch,
     })
   } catch (error) {
-    if (unpublished)
-      throw new Error(`There is no ${channel} release of ADEA Server yet. Nothing was changed.`, {
-        cause: error,
-      })
+    if (unpublished) throw new UnpublishedChannelError(channel, error)
     throw new Error(`no signed ${channel} release was found: ${(error as Error).message}`, {
       cause: error,
     })
