@@ -3,7 +3,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/compon
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ArrowLeft, ArrowRight, Check, Download, GripVertical, Plus, Search } from '@lucide/solid'
-import { createEffect, createSignal, For, Loading, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Loading, Show } from 'solid-js'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { Dynamic } from '@solidjs/web'
 import type { AppPackage, AppPackagesLibraryService, AppPackagesState } from './app-packages'
@@ -253,16 +253,20 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
   const updateCount = () =>
     (packages()?.apps ?? []).filter((candidate) => candidate.installed && candidate.updateAvailable)
       .length
-  const enabledIds = () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
+  // Each tile reads membership and the filtered length several times as the grid updates.
+  const enabledIds = createMemo(
+    () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
+  )
   const matchesText = (text: string) => matchesSearch(text, search())
   const matches = (app: WorkspaceApp) => matchesText(`${app.name} ${app.description}`)
   // The grid follows the complete stored order, including hidden entries.
   // Filtering changes only what is rendered; it never replaces the order with
   // a partial list that could discard apps the user cannot currently see.
-  const tiles = () =>
+  const tiles = createMemo(() =>
     orderedWorkspaceApps(props.preferences).filter(
       (app) => (!enabledOnly() || enabledIds().has(app.id)) && matches(app)
     )
+  )
   /** Whether the search finds something below the grid: an app to install, or the add-on. */
   const foundBelow = () =>
     !enabledOnly() &&
