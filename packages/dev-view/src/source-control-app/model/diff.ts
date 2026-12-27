@@ -75,24 +75,24 @@ export type SplitRow =
  *  context sits on both sides. */
 export function splitRows(rows: readonly DiffRow[]): readonly SplitRow[] {
   const out: SplitRow[] = []
-  let deletes: DiffRow[] = []
-  let adds: DiffRow[] = []
+  // Keep unpaired deletions as a range in the input. Each addition
+  // consumes one deletion until a new run or separator closes the range.
+  let start = 0
+  let end = 0
   const flush = () => {
-    const count = Math.max(deletes.length, adds.length)
-    for (let index = 0; index < count; index += 1) {
-      const left = deletes[index]
-      const right = adds[index]
-      out.push({ kind: 'pair', ...(left ? { left } : {}), ...(right ? { right } : {}) })
-    }
-    deletes = []
-    adds = []
+    while (start < end) out.push({ kind: 'pair', left: rows[start++]! })
   }
-  for (const row of rows) {
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!
     if (row.kind === 'delete') {
-      if (adds.length > 0) flush()
-      deletes.push(row)
+      if (end !== index) {
+        flush()
+        start = index
+      }
+      end = index + 1
     } else if (row.kind === 'add') {
-      adds.push(row)
+      if (start < end) out.push({ kind: 'pair', left: rows[start++]!, right: row })
+      else out.push({ kind: 'pair', right: row })
     } else {
       flush()
       if (row.kind === 'context') out.push({ kind: 'pair', left: row, right: row })
