@@ -18,6 +18,7 @@ import {
 import { scopedHostResponse } from '../tooling/host-http.ts'
 import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.ts'
 import {
+  type EvidenceStage,
   publicationIdentity,
   publicationReceipt,
   readPublicationEvidenceEffect,
@@ -898,14 +899,14 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
               process.env.DESKTOP_GITHUB_UNSIGNED_PREVIEW === '1',
             'Missing protected publication receipt context'
           )
-          const read = (url: string, headers: Record<string, string> = {}) =>
-            runHostEffect(readPublicationEvidenceEffect(url, headers), signal)
+          const read = (stage: EvidenceStage, url: string, headers: Record<string, string> = {}) =>
+            runHostEffect(readPublicationEvidenceEffect(url, headers, fetch, stage), signal)
           const identity = await publicationIdentity({
             context,
             admission: admission as Record<string, unknown>,
             publisherJob: job,
-            get: (path) =>
-              read(`https://gitlab.com/api/v4${path}`, {
+            get: (path, stage) =>
+              read(stage, `https://gitlab.com/api/v4${path}`, {
                 [process.env.DESKTOP_GITLAB_ADMISSION_READ_TOKEN ? 'PRIVATE-TOKEN' : 'JOB-TOKEN']:
                   evidenceToken,
               }),
@@ -915,10 +916,12 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
             ...identity,
             publisherJob: job,
             publishedAssets: prepared.assets,
-            github: (path) =>
-              read(`https://api.github.com${path}`, { accept: 'application/vnd.github+json' }),
-            daily: (path) =>
-              read(`https://adea.dev/releases${path}`, { accept: 'application/json' }),
+            github: (path, stage) =>
+              read(stage, `https://api.github.com${path}`, {
+                accept: 'application/vnd.github+json',
+              }),
+            daily: (path, stage) =>
+              read(stage, `https://adea.dev/releases${path}`, { accept: 'application/json' }),
           })
           signal.throwIfAborted()
           await writePublicationArtifacts(projectDir, context, completionReceipt)

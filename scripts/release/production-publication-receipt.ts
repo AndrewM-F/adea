@@ -3,12 +3,30 @@ import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
-import { HostOperationFailure, hostSync } from '../tooling/host-effect.ts'
+import { hostSync } from '../tooling/host-effect.ts'
 import { scopedHostReader, scopedHostResponse } from '../tooling/host-http.ts'
 import type { PreviewContext, PreviewAsset } from './github-unsigned-preview-publish.ts'
 
 type Json = Record<string, unknown>
-type Read = (path: string) => Promise<unknown>
+const stages = [
+  'github-run',
+  'github-tag',
+  'github-release',
+  'daily-channel',
+  'daily-version',
+  'gitlab-tag',
+  'release-pipeline',
+  'admission-artifact',
+  'release-jobs',
+  'release-job',
+  'suite-project',
+  'suite-branch',
+  'coordinator-pipeline',
+  'coordinator-jobs',
+  'unspecified',
+] as const
+export type EvidenceStage = (typeof stages)[number]
+type Read = (path: string, stage: EvidenceStage) => Promise<unknown>
 const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
 const object = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -22,8 +40,10 @@ const maximumEvidenceBytes = 1_000_000
 export function readPublicationEvidenceEffect(
   url: string,
   headers: Record<string, string>,
-  dispatch: (url: string, options: RequestInit) => Promise<Response> = fetch
+  dispatch: (url: string, options: RequestInit) => Promise<Response> = fetch,
+  stage: EvidenceStage = 'unspecified'
 ) {
+  const label = stages.includes(stage) ? stage : 'unspecified'
   return Effect.scoped(
     Effect.gen(function* () {
       const { response, abort } = yield* scopedHostResponse((signal) =>
@@ -33,34 +53,42 @@ export function readPublicationEvidenceEffect(
           cache: 'no-store',
           signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
         })
-      )
+      ).pipe(Effect.mapError(() => 'transport' as const))
+      if (!response.ok)
+        return yield* Effect.fail(
+          response.status >= 500 ? 'http-5xx' : response.status >= 400 ? 'http-4xx' : 'http-other'
+        )
+      if (!response.body) return yield* Effect.fail('missing-body')
       if (
-        !response.ok ||
-        !response.body ||
         response.headers.get('x-next-page') ||
         /rel="next"/i.test(response.headers.get('link') ?? '')
       ) {
-        return yield* Effect.fail(new Error('Publication evidence request refused'))
+        return yield* Effect.fail('pagination')
       }
-      const reader = yield* scopedHostReader(response.body, abort)
+      const reader = yield* scopedHostReader(response.body, abort).pipe(
+        Effect.mapError(() => 'body-reader' as const)
+      )
       const chunks: Uint8Array[] = []
       let size = 0
       for (;;) {
         const part = yield* Effect.tryPromise({
           try: () => reader.read(),
-          catch: (error) => new HostOperationFailure(error),
+          catch: () => 'body-read' as const,
         })
         if (part.done) break
         size += part.value.byteLength
-        if (size > maximumEvidenceBytes)
-          return yield* Effect.fail(new Error('Publication evidence is oversized'))
+        if (size > maximumEvidenceBytes) return yield* Effect.fail('oversized')
         chunks.push(part.value)
       }
       return yield* hostSync(
         () => JSON.parse(new TextDecoder().decode(Buffer.concat(chunks, size))) as unknown
-      )
+      ).pipe(Effect.mapError(() => 'invalid-json' as const))
     })
-  ).pipe(Effect.mapError(() => new Error('Publication evidence readback failed')))
+  ).pipe(
+    Effect.mapError(
+      (category) => new Error(`Publication evidence readback failed (${label}, ${category})`)
+    )
+  )
 }
 
 /** Build the exact cross-project receipt from independently read public evidence. */
@@ -110,7 +138,7 @@ export async function publicationReceipt({
     )
   }
   const root = '/repos/AndrewM-F/adea'
-  const run = await github(`${root}/actions/runs/${intake.githubRunId}`)
+  const run = await github(`${root}/actions/runs/${intake.githubRunId}`, 'github-run')
   requireValue(
     object(run) &&
       run.id === intake.githubRunId &&
@@ -123,9 +151,9 @@ export async function publicationReceipt({
       run.path === '.github/workflows/desktop-release.yml',
     'Hosted build readback refused'
   )
-  const commit = await github(`${root}/commits/${tag}`)
+  const commit = await github(`${root}/commits/${tag}`, 'github-tag')
   requireValue(object(commit) && commit.sha === source, 'Public tag readback refused')
-  const release = await github(`${root}/releases/tags/${tag}`)
+  const release = await github(`${root}/releases/tags/${tag}`, 'github-release')
   requireValue(
     object(release) &&
       id(release.id) &&
@@ -217,8 +245,8 @@ export async function publicationReceipt({
       publishedAt: document.publishedAt,
     }
   }
-  const current = canonical(await daily('/adea/channels/daily.json'))
-  const versioned = canonical(await daily(`/adea/${tag}/release.json`))
+  const current = canonical(await daily('/adea/channels/daily.json', 'daily-channel'))
+  const versioned = canonical(await daily(`/adea/${tag}/release.json`, 'daily-version'))
   requireValue(
     current.bytes === versioned.bytes &&
       Date.parse(current.publishedAt) === Date.parse(release.published_at),
@@ -267,7 +295,7 @@ export async function publicationIdentity({
   const pipeline = Number(context.pipeline)
   const root = `/projects/${project}`
   const coordinatorRoot = `/projects/${suite}`
-  const tag = await get(`${root}/repository/tags/${context.tag}`)
+  const tag = await get(`${root}/repository/tags/${context.tag}`, 'gitlab-tag')
   requireValue(
     object(tag) &&
       tag.name === context.tag &&
@@ -276,7 +304,7 @@ export async function publicationIdentity({
       tag.commit.id === context.source,
     'Protected tag refused'
   )
-  const releasePipeline = await get(`${root}/pipelines/${pipeline}`)
+  const releasePipeline = await get(`${root}/pipelines/${pipeline}`, 'release-pipeline')
   requireValue(
     object(releasePipeline) &&
       releasePipeline.id === pipeline &&
@@ -287,7 +315,8 @@ export async function publicationIdentity({
     'Protected release pipeline refused'
   )
   const original = await get(
-    `${root}/jobs/${admissionJob}/artifacts/desktop-release-admission.json`
+    `${root}/jobs/${admissionJob}/artifacts/desktop-release-admission.json`,
+    'admission-artifact'
   )
   const stable = (value: unknown): string => {
     if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
@@ -302,7 +331,7 @@ export async function publicationIdentity({
     object(original) && stable(original) === stable(admission),
     'Protected admission input changed'
   )
-  const jobs = await get(`${root}/pipelines/${pipeline}/jobs?per_page=100`)
+  const jobs = await get(`${root}/pipelines/${pipeline}/jobs?per_page=100`, 'release-jobs')
   requireValue(Array.isArray(jobs) && jobs.length < 100, 'Release job inventory refused')
   for (const [name, expected, state] of [
     ['desktop-github-release-admission', admissionJob, 'success'],
@@ -324,7 +353,7 @@ export async function publicationIdentity({
         row.commit.id === context.source,
       'Protected release job identity refused'
     )
-    const detail = await get(`${root}/jobs/${expected}`)
+    const detail = await get(`${root}/jobs/${expected}`, 'release-job')
     requireValue(
       object(detail) &&
         detail.id === expected &&
@@ -340,8 +369,8 @@ export async function publicationIdentity({
       'Protected release job detail refused'
     )
   }
-  const suiteProject = await get(coordinatorRoot)
-  const branch = await get(`${coordinatorRoot}/repository/branches/main`)
+  const suiteProject = await get(coordinatorRoot, 'suite-project')
+  const branch = await get(`${coordinatorRoot}/repository/branches/main`, 'suite-branch')
   requireValue(
     object(suiteProject) &&
       suiteProject.id === suite &&
@@ -351,7 +380,10 @@ export async function publicationIdentity({
       branch.protected === true,
     'Coordinator branch refused'
   )
-  const coordinatorPipeline = await get(`${coordinatorRoot}/pipelines/${coordinator}`)
+  const coordinatorPipeline = await get(
+    `${coordinatorRoot}/pipelines/${coordinator}`,
+    'coordinator-pipeline'
+  )
   requireValue(
     object(coordinatorPipeline) &&
       coordinatorPipeline.id === coordinator &&
@@ -364,7 +396,10 @@ export async function publicationIdentity({
       /^[a-f0-9]{40}$/.test(coordinatorPipeline.sha),
     'Coordinator pipeline refused'
   )
-  const coordinatorJobs = await get(`${coordinatorRoot}/pipelines/${coordinator}/jobs?per_page=100`)
+  const coordinatorJobs = await get(
+    `${coordinatorRoot}/pipelines/${coordinator}/jobs?per_page=100`,
+    'coordinator-jobs'
+  )
   requireValue(
     Array.isArray(coordinatorJobs) && coordinatorJobs.length < 100,
     'Coordinator jobs refused'
