@@ -87,6 +87,7 @@ test('rejects missing exact protected admission, incomplete matrix, other jobs a
     { ...fixture, releaseAuthorized: true },
     { ...fixture, assets: fixture.assets.slice(1) },
     { ...fixture, assets: [...fixture.assets, { ...fixture.assets[0], name: 'not-a-build' }] },
+    { ...fixture, assets: [...fixture.assets, { ...fixture.assets[0], name: 'pi-host-pin.json' }] },
   ])
     assert.throws(() => authorizePreview(env, admission, partial))
   assert.throws(() =>
@@ -140,7 +141,21 @@ test('rehashes bytes, signs the desktop and CLI Framework descriptors, and never
     await writeFile(unwanted, assetBody(fixture.assets[0].name))
     await assert.rejects(stagePreview(context, stage, out, signer, config, wrong), /not trusted/)
     const prepared = await stagePreview(context, stage, out, signer, config, privateKey)
-    assert.equal(prepared.assets.length, 28)
+    assert.equal(prepared.assets.length, 29)
+    const pin = await readFile(
+      new URL('../../apps/desktop/shell/src/pi-device/pi-host-pin.json', import.meta.url)
+    )
+    assert.deepEqual(await readFile(join(out, 'pi-host-pin.json')), pin)
+    assert.deepEqual(
+      prepared.assets.filter(({ name }) => name === 'pi-host-pin.json'),
+      [
+        {
+          name: 'pi-host-pin.json',
+          size: pin.length,
+          sha256: createHash('sha256').update(pin).digest('hex'),
+        },
+      ]
+    )
     const receiptName = `Adea-${tag}-installer-receipt.json`
     const receiptBytes = await readFile(join(out, receiptName))
     const receipt = JSON.parse(receiptBytes.toString('utf8'))
@@ -247,7 +262,7 @@ test('rehashes bytes, signs the desktop and CLI Framework descriptors, and never
     )
     assert.equal(release?.name, tag)
     assert.equal(result.publishedAt, publishedAt)
-    assert.equal(result.assets.length, 28)
+    assert.equal(result.assets.length, 29)
     assert(release?.body?.split('\n').includes(`<!-- adea-gitlab-installer-mirror:${source} -->`))
     assert.deepEqual(
       writes.map(([method, _path, payload]) => [

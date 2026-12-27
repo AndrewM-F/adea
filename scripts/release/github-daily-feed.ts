@@ -13,6 +13,8 @@
 //      replaced by an older tag.
 // Any failure leaves the previous pointer in place. A rerun is idempotent.
 import { createHash } from 'node:crypto'
+import pin from '../../apps/desktop/shell/src/pi-device/pi-host-pin.json' with { type: 'json' }
+import { parsePiRuntime } from '../../apps/desktop/shell/src/pi-device/pi-runtime.ts'
 
 export const FEED = 'https://adea.dev/releases/'
 export const BUCKET = 'adea-releases'
@@ -82,6 +84,20 @@ function require(test: unknown, message: string): asserts test {
 }
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 const version = (tag: string): number[] | null => TAG.exec(tag)?.slice(1).map(Number) ?? null
+export const PI_PIN = 'pi-host-pin.json'
+
+/** The shell's reviewed pin, in the same canonical format written by update-pin.ts. */
+export function reviewedPiPin(): Buffer {
+  const bytes = Buffer.from(JSON.stringify(pin, null, 2) + '\n')
+  require(bytes.length <= 4096 &&
+    parsePiRuntime(pin.piRuntime) &&
+    /^workspace-v\d+\.\d+\.\d+$/.test(pin.release) &&
+    DIGEST.test(pin.sha256) &&
+    pin.storeOwnershipProtocol === 1 &&
+    pin.octyMachines === 1, 'Invalid reviewed Pi host pin')
+  return bytes
+}
+
 // Only called with tags that already matched TAG.
 const newer = (a: string, b: string): number => {
   const [x, y] = [version(a) ?? [], version(b) ?? []]
@@ -250,6 +266,12 @@ async function verifyPublic({
       }),
   ]
   require(checks.length > 1, `${tag} has no Daily updater descriptors to verify`)
+  if (app === 'adea') {
+    checks.push(async () => {
+      const { status, bytes } = await readPublic(`${app}/${tag}/${PI_PIN}`)
+      return status === 200 && reviewedPiPin().equals(bytes)
+    })
+  }
   for (const check of checks) {
     let passed = false
     for (let attempt = 0; attempt < attempts && !passed; attempt++) {
@@ -292,6 +314,13 @@ export async function advanceGithubDaily({
   require(SHA.test(sourceSha ?? ''), 'Invalid source commit')
   const document = releaseDocument({ tag, publishedAt, assets })
   const rows: AssetRow[] = JSON.parse(document).assets
+  if (desktop === 'adea') {
+    // releaseDocument already rejects duplicate names. Refuse substitutions before any write.
+    const row = rows.find(({ name }) => name === PI_PIN)
+    const expected = reviewedPiPin()
+    require(row?.size === expected.length &&
+      row.sha256 === sha256(expected), 'Missing or mismatched Pi host pin')
+  }
   const releaseKey = `${app}/${tag}/release.json`
   const existing = await store.read(releaseKey)
   if (existing === null) await store.write(releaseKey, document)
@@ -302,7 +331,8 @@ export async function advanceGithubDaily({
       existing, `${releaseKey} already exists with other assets`)
   }
   const published = await store.read(releaseKey)
-  require(published !== null, `${releaseKey} did not read back`)
+  require(published !== null &&
+    (desktop !== 'adea' || published === (existing ?? document)), `${releaseKey} did not read back`)
   const ledgerKey = `${app}/index.json`
   const ledger = ledgerDocument(await store.read(ledgerKey), {
     app,

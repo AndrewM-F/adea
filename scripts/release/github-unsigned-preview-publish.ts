@@ -1,6 +1,7 @@
 // The unsigned GitHub preview route. It never touches stable discovery. It carries no time window:
 // the daily release is authorized by fleet qualification of its exact commit. After the GitHub
 // publication it moves the adea.dev Daily feed (github-daily-feed.ts).
+import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -16,7 +17,13 @@ import {
   runHostMain,
 } from '../tooling/host-effect.ts'
 import { scopedHostResponse } from '../tooling/host-http.ts'
-import { advanceGithubDaily, publicFeed, r2Store } from './github-daily-feed.ts'
+import {
+  advanceGithubDaily,
+  PI_PIN,
+  publicFeed,
+  r2Store,
+  reviewedPiPin,
+} from './github-daily-feed.ts'
 import {
   type EvidenceStage,
   publicationIdentity,
@@ -403,9 +410,11 @@ function stagePreviewEffect(
     for (const asset of intake.assets)
       paths.set(asset.name, yield* inspectFileEffect(directory, asset))
     const assets = [...intake.assets]
-    const stageJson = (name: string, data: unknown): Effect.Effect<void, HostOperationFailure> =>
+    const stageBytes = (
+      name: string,
+      contents: Buffer
+    ): Effect.Effect<void, HostOperationFailure> =>
       Effect.gen(function* () {
-        const contents = Buffer.from(JSON.stringify(data) + '\n')
         const path = join(scratch, name)
         yield* hostNative(() => writeFile(path, contents, { flag: 'wx', mode: 0o600 }))
         assets.push({
@@ -415,6 +424,8 @@ function stagePreviewEffect(
         })
         paths.set(name, path)
       })
+    const stageJson = (name: string, data: unknown) =>
+      stageBytes(name, Buffer.from(JSON.stringify(data) + '\n'))
     for (const asset of intake.assets) {
       // `adea update` follows cli-daily-<platform>.json under its own app identity.
       const command = commands.get(asset.name)
@@ -456,6 +467,8 @@ function stagePreviewEffect(
       )
       yield* stageJson(`${command ? 'cli-' : ''}daily-${target.platform}.json`, envelope)
     }
+    // Generated here only. The hosted workers cannot supply the runtime pin.
+    yield* stageBytes(PI_PIN, yield* hostSync(reviewedPiPin))
     // The website expects a receipt on this exact GitHub tag. Use the protected pipeline time to
     // keep retries byte-identical; Stable soak must use GitHub's actual public publication time.
     const filteredInstallers = intake.assets.filter((asset) => installers.has(asset.name))
@@ -747,6 +760,20 @@ function mainEffect(): Effect.Effect<void, HostOperationFailure | Error> {
       )) as PreviewIntake | null
       const active = () => hostSync(() => authorizePreview(process.env, admission, intake))
       const context = yield* active()
+      // Bind the imported checkout bytes to the exact admitted source before any upload.
+      yield* hostSync(() => {
+        const committed = execFileSync(
+          'git',
+          [
+            '--no-replace-objects',
+            'cat-file',
+            'blob',
+            `${context.source}:apps/desktop/shell/src/pi-device/${PI_PIN}`,
+          ],
+          { cwd: resolve(import.meta.dirname, '../..'), maxBuffer: 4096, timeout: 10000 }
+        )
+        check(reviewedPiPin().equals(committed), 'Pi host pin differs from admitted source')
+      })
       const token = process.env.ADEA_GITHUB_RELEASE_TOKEN
       const signing = process.env.DESKTOP_UPDATE_SIGNING_KEY_B64
       yield* hostSync(() =>
