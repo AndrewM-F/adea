@@ -12,6 +12,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 
 import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
+import { createUnavailableVaultKeyStore } from '../shell/src/bun/boot-credential-store'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createCommandSurface } from '../shell/src/commands'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
@@ -1269,6 +1270,37 @@ describe('the desktop bridge commands', () => {
     expect(await invoke('local_agent_content', { op: 'seal', args: [] })).toMatchObject({
       ok: false,
     })
+  })
+
+  test('name the missing keyring when this machine cannot open its conversations', async () => {
+    const list = { method: 'GET', path: `${base}/agents` }
+    const refusing = (error: Error) =>
+      ({
+        request: async () => {
+          throw error
+        },
+      }) as unknown as LocalAgent
+    const store = createUnavailableVaultKeyStore()
+    let closed: Error | undefined
+    try {
+      store.get('service', 'account')
+    } catch (error) {
+      closed = error as Error
+    }
+    const invoke = createCommandSurface(tempDir(), {
+      localAgent: refusing(closed!),
+      keyringProblem: 'no_secret_service',
+    })
+    expect(await invoke('local_agent_request', list)).toEqual({
+      ok: true,
+      value: {
+        handled: true,
+        status: 503,
+        body: { code: 'credential_store_unavailable', reason: 'no_secret_service' },
+      },
+    })
+    const broken = createCommandSurface(tempDir(), { localAgent: refusing(new Error('other')) })
+    expect(await broken('local_agent_request', list)).toMatchObject({ ok: false })
   })
 
   test('serve a conversation through the bridge and refuse malformed calls', async () => {

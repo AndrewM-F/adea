@@ -75,6 +75,11 @@ function execArg(value: string): string {
   return `"${value.replace(/[\\"`$]/g, (c) => `\\${c}`)}"`
 }
 
+/** Escapes a plain string value per the Desktop Entry spec. */
+function stringValue(value: string): string {
+  return value.replace(/\\/g, '\\\\')
+}
+
 export function urlHandlerDesktopEntry(input: {
   name: string
   scheme: string
@@ -89,6 +94,9 @@ export function urlHandlerDesktopEntry(input: {
     `Name=${input.name}`,
     'NoDisplay=true',
     'Terminal=false',
+    // Uninstalling leaves this file behind (a package can't reach into a home folder), and a desktop
+    // ignores an entry whose program is gone.
+    `TryExec=${stringValue(input.bunPath)}`,
     `Exec=${execArg(input.bunPath)} ${flags} ${execArg(input.handlerPath)} %u`,
     `MimeType=x-scheme-handler/${input.scheme};`,
     '',

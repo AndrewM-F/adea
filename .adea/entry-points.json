@@ -169,6 +169,7 @@
         "./resources/sheet": "client",
         "./editor-preferences": "client",
         "./chat-preferences": "client",
+        "./keyring-copy": "client",
         "./harness-mark": "client",
         "./plugin-mark": "client",
         "./harness-install": "client",

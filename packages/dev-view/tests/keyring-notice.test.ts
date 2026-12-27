@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { keyringNoticeCopy, keyringNoticeTitle, localDataNoticeCopy } from '../src/keyring-notice'
+import { keyringNoticeCopy, keyringNoticeTitle, keyringProblemText } from '../src/keyring-copy'
+import { localDataNoticeCopy } from '../src/keyring-notice'
 
 test('each way the keyring can be unusable names what is missing and how to fix it', () => {
   expect(Object.keys(keyringNoticeCopy).toSorted()).toEqual([
@@ -16,6 +17,11 @@ test('each way the keyring can be unusable names what is missing and how to fix 
     expect(`${copy.missing} ${copy.fix}`).not.toMatch(/org\.freedesktop|DBUS_|libsecret/i)
   }
   expect(keyringNoticeTitle).toMatch(/keyring/)
+  expect(keyringProblemText('no_secret_service')).toMatch(
+    /^No keyring program is running\. Install/
+  )
+  for (const other of [undefined, null, 'toString', 'elsewhere'])
+    expect(keyringProblemText(other)).toBeUndefined()
 })
 
 test('data the runtime cannot read says it was kept and what to do', () => {

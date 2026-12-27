@@ -47,6 +47,8 @@ describe('the desktop entry', () => {
     })
     expect(entry).toContain('NoDisplay=true\n')
     expect(entry).toContain('MimeType=x-scheme-handler/adea;\n')
+    // Unquoted, unlike Exec: once the app is removed, desktops ignore the entry it leaves behind.
+    expect(entry).toContain('\nTryExec=/home/a b/app/bin/bun\n')
     expect(entry).toContain(
       'Exec="/home/a b/app/bin/bun" --no-env-file --config=/dev/null "/home/a b/data/open-url-handler.mjs" %u\n'
     )

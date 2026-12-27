@@ -2,6 +2,7 @@ import { AlertTriangle, Inbox } from '@lucide/solid'
 import { children as resolveChildren, createUniqueId, For, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { ApiClientError } from '@adea-ai/api-client'
+import { keyringProblemText } from '@adea-ai/dev-view/keyring-copy'
 import {
   Empty,
   EmptyDescription,
@@ -60,16 +61,34 @@ function errorCopy(error: unknown) {
   return 'Couldn’t load this. Nothing changed.'
 }
 
+/**
+ * What to say when this computer's keyring cannot be opened: the shell keeps the workspace sealed
+ * and names the missing piece where it knows it (Linux). It reads the keyring as it starts, so a
+ * named problem is fixed by a restart and Retry could not help.
+ */
+function keyringError(error: unknown) {
+  if (!(error instanceof ApiClientError) || error.code !== 'credential_store_unavailable')
+    return undefined
+  const problem = keyringProblemText(error.reason)
+  return {
+    detail: problem ?? 'It can’t be opened. Unlock it, then restart ADEA.',
+    retry: problem === undefined,
+  }
+}
+
 /** A view whose data could not load: it takes the view's room and offers Retry. */
 export function WorkspaceError(props: { error: unknown; retry?: () => void }) {
+  const keyring = () => keyringError(props.error)
   return (
     <EmptyState
-      title="Something interrupted the workspace"
-      detail={errorCopy(props.error)}
+      title={keyring() ? 'ADEA needs your system keyring' : 'Something interrupted the workspace'}
+      detail={keyring()?.detail ?? errorCopy(props.error)}
       headingLevel={2}
       announceAs="alert"
       icon={<AlertTriangle aria-hidden="true" />}
-      {...(props.retry ? { action: props.retry, actionLabel: 'Retry' } : {})}
+      {...(props.retry && keyring()?.retry !== false
+        ? { action: props.retry, actionLabel: 'Retry' }
+        : {})}
     />
   )
 }
