@@ -153,3 +153,36 @@ test('each view composes its frame, and full-width pages have no sidebar to togg
     })
   ).toEqual(none)
 })
+
+test('duplicate and unknown placements preserve first position and registry identity', () => {
+  const preferences = Object.freeze({
+    version: 1 as const,
+    order: Object.freeze(['missing', 'kanban', 'virtual', 'kanban', 'agent', 'missing']),
+    hidden: Object.freeze(['virtual', 'missing']),
+  })
+  const before = allWorkspaceApps()
+  const ordered = orderedWorkspaceApps(preferences)
+  expect(ordered.map((app) => app.id)).toEqual([
+    'kanban',
+    'virtual',
+    'agent',
+    'dev',
+    'source-control',
+    'usage',
+  ])
+  for (const app of ordered) expect(app).toBe(before.find((entry) => entry.id === app.id))
+  const enabled = enabledWorkspaceApps(preferences)
+  expect(enabled.map((app) => app.id)).toEqual(['kanban', 'agent', 'dev'])
+  expect(enabled[0]).toBe(ordered[0])
+  expect(enabled[2]).toBe(ordered[3])
+  expect(orderedWorkspaceApps(preferences)).toEqual(ordered)
+})
+
+test('a missing default stays hidden when omitted optional apps are listed', () => {
+  const preferences = { version: 1 as const, order: ['usage'], hidden: ['agent'] }
+  expect(enabledWorkspaceApps(preferences).map((app) => app.id)).toEqual(['usage', 'dev'])
+  expect(orderedWorkspaceApps(preferences)).toEqual([
+    ...allWorkspaceApps().filter((app) => app.id === 'usage'),
+    ...allWorkspaceApps().filter((app) => app.id !== 'usage'),
+  ])
+})

@@ -100,12 +100,29 @@ export function findWorkspaceApp(id: string): WorkspaceApp | undefined {
  * the preference record but are not promoted into this compiled app list.
  */
 export function orderedWorkspaceApps(preferences: RailPreferencesV1): readonly WorkspaceApp[] {
-  const byId = new Map(allWorkspaceApps().map((app) => [app.id, app]))
-  const order = [...new Set([...preferences.order, ...allWorkspaceApps().map((app) => app.id)])]
-  return order.flatMap((id) => {
-    const app = byId.get(id as WorkspaceAppId)
-    return app ? [app] : []
-  })
+  return listWorkspaceApps(preferences)
+}
+
+function listWorkspaceApps(
+  preferences: RailPreferencesV1,
+  hidden?: ReadonlySet<string>
+): readonly WorkspaceApp[] {
+  // Consume each stored ID once. The rest keep the registry's insertion order.
+  const remaining = new Map<string, WorkspaceApp>()
+  for (const app of allWorkspaceApps()) remaining.set(app.id, app)
+  const result: WorkspaceApp[] = []
+  for (const id of preferences.order) {
+    const app = remaining.get(id)
+    if (!app) continue
+    remaining.delete(id)
+    if (!hidden?.has(id)) result.push(app)
+  }
+  // In the enabled list, only default apps may appear without a stored opt-in.
+  for (const app of remaining.values()) {
+    if (!hidden || (!hidden.has(app.id) && defaultRailPreferences.order.includes(app.id)))
+      result.push(app)
+  }
+  return result
 }
 
 /**
@@ -148,12 +165,7 @@ export function reorderWorkspaceAppsRelativeTo(
 }
 
 export function enabledWorkspaceApps(preferences: RailPreferencesV1): readonly WorkspaceApp[] {
-  const hidden = new Set(preferences.hidden)
-  return orderedWorkspaceApps(preferences).filter(
-    (app) =>
-      !hidden.has(app.id) &&
-      (defaultRailPreferences.order.includes(app.id) || preferences.order.includes(app.id))
-  )
+  return listWorkspaceApps(preferences, new Set(preferences.hidden))
 }
 
 /**
