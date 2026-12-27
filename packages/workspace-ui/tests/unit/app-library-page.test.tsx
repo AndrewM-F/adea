@@ -303,3 +303,81 @@ test('disabling an app under Show enabled only says so and moves focus to the ne
   await settle()
   expect(said()).toBe('Default apps and order restored.')
 })
+
+test('the filtered grid follows registry and preference changes without replacing surviving tiles', async () => {
+  const { createSignal, flush } = await import('solid-js')
+  const { registerApps, unregisterApp } = await import('@adea-ai/app-sdk/registry')
+  const { defineApp, fullWidth, view } = await import('@adea-ai/app-sdk/define')
+  const { Package } = await import('@lucide/solid')
+  const id = 'example.notes'
+  const [preferences, setPreferences] = createSignal({
+    ...defaultRailPreferences,
+    order: ['dev', id, 'agent'],
+    hidden: [] as string[],
+  })
+  const [search, setSearch] = createSignal('')
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AppLibraryPage
+        focusSearchRequest={0}
+        focusSearchRequestHandled={0}
+        onFocusSearchRequestHandled={() => {}}
+        preferences={preferences()}
+        search={search()}
+        enabledOnly
+        onReorder={() => ''}
+        onSetEnabled={() => {}}
+        onOpen={() => {}}
+        onReset={() => {}}
+      />
+    ),
+    root
+  )
+  const tiles = () => [...root.querySelectorAll<HTMLElement>('[data-app-id]')]
+  const ids = () => tiles().map((tile) => tile.dataset.appId)
+  flush()
+  expect(ids()).toEqual(['dev', 'agent'])
+  const dev = tiles()[0]
+  registerApps(
+    [
+      defineApp({
+        id,
+        name: 'Sample notes',
+        description: 'Example',
+        icon: Package,
+        surface: 'dev',
+        layout: fullWidth,
+        main: view(async () => ({ MainView: () => null }), 'MainView'),
+      }),
+    ],
+    'installed'
+  )
+  try {
+    flush()
+    expect(ids()).toEqual(['dev', id, 'agent'])
+    expect(tiles()[0]).toBe(dev)
+    const notes = tiles()[1]!
+    setSearch('Sample notes')
+    flush()
+    expect(ids()).toEqual([id])
+    expect(tiles()[0]).toBe(notes)
+    expect(notes.getAttribute('draggable')).toBe('false')
+    setSearch('')
+    setPreferences({ version: 1, order: ['agent', id, 'dev'], hidden: ['dev'] })
+    flush()
+    expect(ids()).toEqual(['agent', id])
+    expect(tiles()[1]).toBe(notes)
+    expect(notes.getAttribute('draggable')).toBe('true')
+    expect(
+      notes
+        .querySelector<HTMLButtonElement>('[aria-label="Move Sample notes right"]')!
+        .getAttribute('aria-disabled')
+    ).toBe('true')
+  } finally {
+    unregisterApp(id)
+    flush()
+  }
+  expect(ids()).toEqual(['agent'])
+})
