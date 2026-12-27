@@ -148,6 +148,10 @@ export function ChecksView(props: {
     // shown until the read lands.
     { identity: (source) => source.pr }
   )
+  const timingCaption = () => {
+    const timing = runTiming(checks() ?? [], props.now)
+    return timing ? ` · ${timing}` : ''
+  }
   const summary = createMemo(() => {
     const list = checks() ?? []
     const counts = { failing: 0, passing: 0, running: 0, skipped: 0 }
@@ -261,9 +265,7 @@ export function ChecksView(props: {
             <span class="dev-scm-caption dev-scm-truncate" title={commit()?.headline}>
               On <span class="dev-scm-mono">{shortSha(sha())}</span>
               {commit() ? ` · ${commit()!.headline}` : ''}
-              {runTiming(checks() ?? [], props.now)
-                ? ` · ${runTiming(checks() ?? [], props.now)}`
-                : ''}
+              {timingCaption()}
             </span>
           </div>
           <ActionButton

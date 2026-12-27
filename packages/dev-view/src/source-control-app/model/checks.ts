@@ -51,19 +51,32 @@ export function rerunTargets(
  *  still running": from the earliest start across the commit's runs to the
  *  latest finish. Empty when no run reports a start. */
 export function runTiming(checks: readonly GitHubCheck[], now: number): string {
-  const starts = checks.flatMap((check) => (check.startedAt ? [check.startedAt] : []))
-  if (starts.length === 0) return ''
-  const first = starts.reduce((left, right) =>
-    Date.parse(right) < Date.parse(left) ? right : left
-  )
+  let first: string | undefined
+  let firstTime = 0
+  let running = false
+  for (const check of checks) {
+    if (check.status !== 'completed') running = true
+    if (!check.startedAt) continue
+    const time = Date.parse(check.startedAt)
+    if (first === undefined || time < firstTime) {
+      first = check.startedAt
+      firstTime = time
+    }
+  }
+  if (first === undefined) return ''
   const started = relativeTime(first, now)
-  if (checks.some((check) => check.status !== 'completed'))
-    return `started ${started} · still running`
-  const ends = checks.flatMap((check) => (check.completedAt ? [check.completedAt] : []))
-  const last = ends.reduce<string | undefined>(
-    (left, right) => (left === undefined || Date.parse(right) > Date.parse(left) ? right : left),
-    undefined
-  )
+  if (running) return `started ${started} · still running`
+
+  let last: string | undefined
+  let lastTime = 0
+  for (const check of checks) {
+    if (!check.completedAt) continue
+    const time = Date.parse(check.completedAt)
+    if (last === undefined || time > lastTime) {
+      last = check.completedAt
+      lastTime = time
+    }
+  }
   const span = duration(first, last)
   return span ? `started ${started} · ${span}` : `started ${started}`
 }

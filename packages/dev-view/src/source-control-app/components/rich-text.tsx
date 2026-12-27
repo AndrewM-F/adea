@@ -1,116 +1,68 @@
 /* Renders the small Markdown tree from model/markdown.ts with Solid text
  * nodes only. Links show their text and keep the address in a tooltip;
  * provider content never becomes HTML or a navigation. */
-import { For, Match, Switch } from 'solid-js'
+import { For } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { parseMarkdown, type Block, type Inline } from '../model/markdown'
 
-function Inlines(props: { inlines: readonly Inline[] }): JSX.Element {
-  return (
-    <For each={props.inlines}>
-      {(inline) => (
-        <Switch>
-          <Match when={inline.kind === 'text' && inline}>{(item) => <>{item().text}</>}</Match>
-          <Match when={inline.kind === 'code' && inline}>
-            {(item) => <code class="dev-scm-md__code">{item().text}</code>}
-          </Match>
-          <Match when={inline.kind === 'strong' && inline}>
-            {(item) => (
-              <strong>
-                <Inlines inlines={item().children} />
-              </strong>
-            )}
-          </Match>
-          <Match when={inline.kind === 'em' && inline}>
-            {(item) => (
-              <em>
-                <Inlines inlines={item().children} />
-              </em>
-            )}
-          </Match>
-          <Match when={inline.kind === 'strike' && inline}>
-            {(item) => (
-              <s>
-                <Inlines inlines={item().children} />
-              </s>
-            )}
-          </Match>
-          <Match when={inline.kind === 'link' && inline}>
-            {(item) => (
-              <span class="dev-scm-md__link" title={item().href}>
-                <Inlines inlines={item().children} />
-              </span>
-            )}
-          </Match>
-        </Switch>
-      )}
-    </For>
-  )
+// A text change produces a fresh tree. Each node's kind is fixed for the lifetime of its row.
+function renderInline(inline: Inline): JSX.Element {
+  switch (inline.kind) {
+    case 'text':
+      return inline.text
+    case 'code':
+      return <code class="dev-scm-md__code">{inline.text}</code>
+    case 'strong':
+      return <strong>{inline.children.map(renderInline)}</strong>
+    case 'em':
+      return <em>{inline.children.map(renderInline)}</em>
+    case 'strike':
+      return <s>{inline.children.map(renderInline)}</s>
+    case 'link':
+      return (
+        <span class="dev-scm-md__link" title={inline.href}>
+          {inline.children.map(renderInline)}
+        </span>
+      )
+  }
 }
 
-function Blocks(props: { blocks: readonly Block[] }): JSX.Element {
-  return (
-    <For each={props.blocks}>
-      {(block) => (
-        <Switch>
-          <Match when={block.kind === 'heading' && block}>
-            {(item) => (
-              <p
-                class="dev-scm-md__heading"
-                role="heading"
-                aria-level={Math.min(6, item().level + 2)}
-              >
-                <Inlines inlines={item().inlines} />
-              </p>
-            )}
-          </Match>
-          <Match when={block.kind === 'paragraph' && block}>
-            {(item) => (
-              <p class="dev-scm-md__paragraph">
-                <Inlines inlines={item().inlines} />
-              </p>
-            )}
-          </Match>
-          <Match when={block.kind === 'list' && block}>
-            {(item) => {
-              const items = () => (
-                <For each={item().items}>
-                  {(entry) => (
-                    <li>
-                      {entry.checked === undefined ? '' : entry.checked ? '☑ ' : '☐ '}
-                      <Inlines inlines={entry.inlines} />
-                    </li>
-                  )}
-                </For>
-              )
-              return item().ordered ? (
-                <ol class="dev-scm-md__list dev-scm-md__list--ordered">{items()}</ol>
-              ) : (
-                <ul class="dev-scm-md__list">{items()}</ul>
-              )
-            }}
-          </Match>
-          <Match when={(block.kind === 'code' || block.kind === 'table') && block}>
-            {(item) => <pre class="dev-scm-md__pre">{(item() as { text: string }).text}</pre>}
-          </Match>
-          <Match when={block.kind === 'quote' && block}>
-            {(item) => (
-              <blockquote class="dev-scm-md__quote">
-                <Blocks blocks={item().blocks} />
-              </blockquote>
-            )}
-          </Match>
-        </Switch>
-      )}
-    </For>
-  )
+function renderBlock(block: Block): JSX.Element {
+  switch (block.kind) {
+    case 'heading':
+      return (
+        <p class="dev-scm-md__heading" role="heading" aria-level={Math.min(6, block.level + 2)}>
+          {block.inlines.map(renderInline)}
+        </p>
+      )
+    case 'paragraph':
+      return <p class="dev-scm-md__paragraph">{block.inlines.map(renderInline)}</p>
+    case 'list': {
+      const items = block.items.map((entry) => (
+        <li>
+          {entry.checked === undefined ? '' : entry.checked ? '☑ ' : '☐ '}
+          {entry.inlines.map(renderInline)}
+        </li>
+      ))
+      return block.ordered ? (
+        <ol class="dev-scm-md__list dev-scm-md__list--ordered">{items}</ol>
+      ) : (
+        <ul class="dev-scm-md__list">{items}</ul>
+      )
+    }
+    case 'code':
+    case 'table':
+      return <pre class="dev-scm-md__pre">{block.text}</pre>
+    case 'quote':
+      return <blockquote class="dev-scm-md__quote">{block.blocks.map(renderBlock)}</blockquote>
+  }
 }
 
 export function RichText(props: { text: string }): JSX.Element {
   return (
     <div class="dev-scm-md">
-      <Blocks blocks={parseMarkdown(props.text)} />
+      <For each={parseMarkdown(props.text)}>{renderBlock}</For>
     </div>
   )
 }
