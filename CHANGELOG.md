@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.173.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.2...v0.173.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **release:** check the installer steps the workflow really has ([98a8d17](https://gitlab.com/adea-ai/ade/adea/commit/98a8d1749fbee0c513afe822466b6a2bf9d85209))
+* **release:** require platform-specific hosted build evidence ([4d67905](https://gitlab.com/adea-ai/ade/adea/commit/4d6790557967e3aad963f578362c1a614bad535f))
+
+
+### Tests
+
+* **install:** cover incomplete server metadata and unavailable Windows channels ([8fe2f77](https://gitlab.com/adea-ai/ade/adea/commit/8fe2f771e7df5e183b6c5480a0fa6e34a6be8c13))
+* **tasks:** count waiting reads across the sidebar lifecycle ([b67ac7c](https://gitlab.com/adea-ai/ade/adea/commit/b67ac7cd0afee3a440bc9668daa8650fa60d4c4c))
+* **web:** wait for an unsent message to be handed over ([f9d4062](https://gitlab.com/adea-ai/ade/adea/commit/f9d40622b85d5afd9d0fd34227c0cb3d9b365656))
+
 ## [0.173.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.1...v0.173.2) (2026-12-26)
 
 
