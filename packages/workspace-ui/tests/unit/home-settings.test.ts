@@ -350,6 +350,9 @@ describe('home layout', () => {
   })
 })
 
+const sub = (id: string, family?: string) => ({ id, family })
+const api = (id: string, family?: string) => ({ id, family, kind: 'api_credits' as const })
+
 describe('usage gauges', () => {
   test('lay out two, three or four to a row and wrap past four', () => {
     expect([1, 2, 3, 4, 7].map(homeGaugeColumns)).toEqual([2, 2, 3, 4, 4])
@@ -380,6 +383,32 @@ describe('usage gauges', () => {
     const apiOnly = homeUsageSections([deepseekApi])
     expect(apiOnly.subscriptions).toEqual([])
     expect(apiOnly.apiCredits).toEqual([[deepseekApi]])
+  })
+
+  test('credits claim repeated families in order before unmatched cards fill gaps and overflow', () => {
+    const first = sub('first', 'same')
+    const blank = sub('blank', '')
+    const gap = sub('gap')
+    const second = sub('second', 'same')
+    const last = sub('last', 'other')
+    const early = api('early', 'unknown')
+    const a = api('a', 'same')
+    const b = api('b', 'same')
+    const c = api('c', 'same')
+    const empty = api('empty', '')
+    const missing = api('missing')
+    const items = Object.freeze([early, first, a, blank, gap, b, second, c, last, empty, missing])
+    const sections = homeUsageSections(items)
+    expect(sections.columns).toBe(4)
+    expect(sections.subscriptions).toEqual([
+      [first, blank, gap, second],
+      [last, undefined],
+    ])
+    expect(sections.apiCredits).toEqual([
+      [a, empty, early, b],
+      [c, missing],
+    ])
+    expect(sections.apiCredits[0]![3]).toBe(b)
   })
 
   test('gauges show a short label: plan or provider plus window, about nine characters', () => {
