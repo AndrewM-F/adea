@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.173.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.3...v0.173.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update adea-ai design system ([b63347d](https://gitlab.com/adea-ai/ade/adea/commit/b63347d42b72fdbf68f3f1a749e18cb026902b67))
+* **deps:** update adea-ai design system ([450dce1](https://gitlab.com/adea-ai/ade/adea/commit/450dce1232878040e01f305a0fbfdcd40591e333))
+* **deps:** update adea-ai design system ([b6d6078](https://gitlab.com/adea-ai/ade/adea/commit/b6d6078abf4cbe766d32091abcfe81fb4fe41803))
+* **deps:** update dependency @adea-ai/ui to v0.183.41 ([b4c09c1](https://gitlab.com/adea-ai/ade/adea/commit/b4c09c1fd06552596907e507675d0ad30062e4cc))
+* **desktop:** bundle the Pi host that works with paired devices on Windows ([6f411cb](https://gitlab.com/adea-ai/ade/adea/commit/6f411cb629f885ff816d2fb618dde215fd102d4c))
+* **dev-view:** yield app-wide shortcuts from terminals and list Omarchy Ctrl+Space ([a1c3267](https://gitlab.com/adea-ai/ade/adea/commit/a1c3267d49456c2bbea456420e24233ac279cedd))
+* **dev:** preserve damaged drafts and validate review ranges ([403df11](https://gitlab.com/adea-ai/ade/adea/commit/403df11237b2aa6601812e9b60d490c19359a147))
+* **release:** allow verified manual exact-tag Stable promotion ([61dde0b](https://gitlab.com/adea-ai/ade/adea/commit/61dde0b05245bd64236a04d92aa95561c57525a6))
+* **release:** bind hosted Adea updates to the reviewed Pi host pin ([bf6f845](https://gitlab.com/adea-ai/ade/adea/commit/bf6f84586c412186dc7b00690750f9a1ae93cb8c))
+* **release:** install and update Adea on Intel Macs and ARM64 Linux ([4f270d7](https://gitlab.com/adea-ai/ade/adea/commit/4f270d7d7c6331cb1642764d78e76421b0cf3e28))
+* **release:** read coordinator evidence with its own read-only token ([50ddcff](https://gitlab.com/adea-ai/ade/adea/commit/50ddcff938a8eca4c119087ebb7f73347f00a817))
+* **release:** retain publisher receipts and identify failed evidence reads ([87d7d11](https://gitlab.com/adea-ai/ade/adea/commit/87d7d11c643c5567211f15d220b18c453c2da503))
+
+
+### Performance
+
+* **app-sdk:** skip ordinary declaration text when scoping stylesheets ([08f02c4](https://gitlab.com/adea-ai/ade/adea/commit/08f02c4c92398f1fa3f6f09cc74f55871e3ffba6))
+* **checks:** scan declaration sources once per package ([c525474](https://gitlab.com/adea-ai/ade/adea/commit/c525474b931879522bc51bfbfd8fdbb689ffc551))
+* **dev-view:** encode terminal styles directly without a cache ([5cf9764](https://gitlab.com/adea-ai/ade/adea/commit/5cf9764fe850024dde7cca0f42456f8191d57329))
+* **dev-view:** pair split diff rows without temporary change lists ([bd5c69f](https://gitlab.com/adea-ai/ade/adea/commit/bd5c69ffdd94e69eadaca77c1f2ac49fe6ef6a04))
+* **dev-view:** reduce source control text rendering and check summary work ([cc56262](https://gitlab.com/adea-ai/ade/adea/commit/cc562620c0630875c033a22e522d6d2a509fff5f))
+* **dev-view:** reuse decoded static icons ([fb9215d](https://gitlab.com/adea-ai/ade/adea/commit/fb9215d2779cf756ebd22b807586a0e52be2a5d1))
+* **dev-view:** reuse usage chart date formats and append grouped report rows ([a9e2c07](https://gitlab.com/adea-ai/ade/adea/commit/a9e2c070a30b9fefbbb3f64091c38593eb389dad))
+* **dev-view:** scan literal Markdown runs before matching inline syntax ([373dacd](https://gitlab.com/adea-ai/ade/adea/commit/373dacd6e96e8ca3faaebb8a19e6af1960156f51))
+* **dev:** avoid sorting ordered history windows ([a4143f5](https://gitlab.com/adea-ai/ade/adea/commit/a4143f503fdeac05835dbefbb1a1bf28b40fc1ec))
+* **files:** flatten visible rows directly and skip gaps in local path scoring ([d407215](https://gitlab.com/adea-ai/ade/adea/commit/d4072156f7d6befc29543fcc71e1922eb73cefc6))
+* **home:** align usage credits without repeatedly scanning subscriptions ([6a49811](https://gitlab.com/adea-ai/ade/adea/commit/6a49811a879d7e5106e5f66cacef7e825c9a50c0))
+* **library:** assemble ordered and enabled apps in one pass over preferences ([e49bd2b](https://gitlab.com/adea-ai/ade/adea/commit/e49bd2baf7278dc22deeaa388e4004357359d4c8))
+* **test:** scan release headings without matching every prose line ([d98a8d4](https://gitlab.com/adea-ai/ade/adea/commit/d98a8d44efd6b2282f49928014dd734ebc582cc7))
+* **workspace:** reuse static display data and catalog projections ([61cf995](https://gitlab.com/adea-ai/ade/adea/commit/61cf9955cd2cbdfbee0de565fa7f50d137f7b282))
+* **workspace:** share App Library filter results across tiles ([fb759d3](https://gitlab.com/adea-ai/ade/adea/commit/fb759d3b233b6899ce2ce57846bd04dfa99f7ae1))
+
+
+### Documentation
+
+* **desktop:** require an available predecessor for profile qualification ([cf739f0](https://gitlab.com/adea-ai/ade/adea/commit/cf739f013b101e34935a1f6f50aa1146ca9bcbcf))
+
+
+### Tests
+
+* **chat:** refresh verified Linux rail captures ([f01c4e7](https://gitlab.com/adea-ai/ade/adea/commit/f01c4e71664055ab25b29bdfeddabfb2dba697b0))
+* cover display edge cases and local CLI help consistency ([5334fd8](https://gitlab.com/adea-ai/ade/adea/commit/5334fd8c59b211cfbdc4a5ecb978b4a64e37e985))
+* **web:** retake the workspace pictures without the search keycap row ([0bfd143](https://gitlab.com/adea-ai/ade/adea/commit/0bfd14355612e95788d5a7a51d13e6a9a03f8f7f))
+
+
+### Maintenance
+
+* **deps:** adopt release tools 0.21.9 for desktop upgrade discovery ([1cc2a1a](https://gitlab.com/adea-ai/ade/adea/commit/1cc2a1acc46ca1b9277175973dbc638000c7e4b1))
+* **deps:** update dependency @adea-ai/app-framework-release-tools to v0.21.8 ([d81a610](https://gitlab.com/adea-ai/ade/adea/commit/d81a610090a95a6ec6533583601f7ce1423eaabb))
+* **deps:** update dependency adea-ai/ade/control-plane to v10.32.30 ([f465e36](https://gitlab.com/adea-ai/ade/adea/commit/f465e365d70f7d79376c84f1f46df3dad6e0dd95))
+
 ## [0.173.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.2...v0.173.3) (2026-12-27)
 
 
