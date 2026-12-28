@@ -55,7 +55,9 @@ function MemoryPane(props: { service?: WorkspaceMemoryService; workspaceId: stri
       fallback={
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>Memory is unavailable here</EmptyTitle>
+            <EmptyTitle role="heading" aria-level={3}>
+              Memory is unavailable here
+            </EmptyTitle>
             <EmptyDescription role="status">{MEMORY_UNAVAILABLE_COPY}</EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -199,7 +201,9 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
       fallback={
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>Memory is unavailable</EmptyTitle>
+            <EmptyTitle role="heading" aria-level={3}>
+              Memory is unavailable
+            </EmptyTitle>
             <EmptyDescription role="status">
               {memoryErrorMessage(
                 (state() as { code: MemoryErrorCode }).code ?? 'memory_unavailable'
@@ -315,7 +319,9 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                 fallback={
                   <Empty>
                     <EmptyHeader>
-                      <EmptyTitle>No memory yet</EmptyTitle>
+                      <EmptyTitle role="heading" aria-level={3}>
+                        No memory yet
+                      </EmptyTitle>
                       <EmptyDescription>Notes here are given to agents.</EmptyDescription>
                     </EmptyHeader>
                   </Empty>

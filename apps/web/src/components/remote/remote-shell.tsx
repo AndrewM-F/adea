@@ -247,8 +247,12 @@ export function RemoteShell(props: { children: JSX.Element }) {
             </SheetBody>
           </SheetContent>
         </Sheet>
-        {/* Page feedback floats here, below the top bar so it never blocks the way back. */}
-        <Toaster position="top-right" class="top-16" />
+        {/* Page feedback floats here, below the top bar so it never blocks the way back, and clear
+            of the bottom bar and the rail, which large text would have it reach. */}
+        <Toaster
+          position="top-right"
+          class="top-16 max-md:bottom-28 md:left-16 md:ms-auto md:w-auto lg:left-64"
+        />
       </div>
     </RemoteShellContext>
   )

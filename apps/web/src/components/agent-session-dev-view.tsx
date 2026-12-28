@@ -113,7 +113,9 @@ export function AgentSessionDevView(
       <Show when={failed() && !read()}>
         <Empty class="shrink-0 grow basis-auto">
           <EmptyHeader>
-            <EmptyTitle>This session could not be read right now.</EmptyTitle>
+            <EmptyTitle role="heading" aria-level={2}>
+              This session could not be read right now.
+            </EmptyTitle>
           </EmptyHeader>
           <EmptyContent>
             <Button variant="outline" size="sm" disabled={busy()} onClick={() => void load()}>

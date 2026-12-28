@@ -29,9 +29,16 @@ const NO_AGENT = 'Unassigned'
 // the page again, which drops it.
 const [title, setTitle] = createSignal('')
 const [details, setDetails] = createSignal('')
-const [workspaceChoice, setWorkspaceChoice] = createSignal<string>()
-const [projectChoice, setProjectChoice] = createSignal<string>()
-const [agentChoice, setAgentChoice] = createSignal<string>()
+// The form clears its choices while it is taken away, inside its own scope.
+const [workspaceChoice, setWorkspaceChoice] = createSignal<string | undefined>(undefined, {
+  ownedWrite: true,
+})
+const [projectChoice, setProjectChoice] = createSignal<string | undefined>(undefined, {
+  ownedWrite: true,
+})
+const [agentChoice, setAgentChoice] = createSignal<string | undefined>(undefined, {
+  ownedWrite: true,
+})
 const [adding, setAdding] = createSignal(false)
 
 /**

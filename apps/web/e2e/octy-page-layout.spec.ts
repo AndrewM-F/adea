@@ -43,6 +43,22 @@ const conversation = {
   workspaceId: workspace.id,
 }
 
+const tasks = (lifecycleState: string, count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    artifactRefs: [],
+    conversation: { channelId: conversation.id },
+    createdAt: timestamp,
+    dependencyIds: [],
+    id: `${lifecycleState}-${index}`,
+    kind: 'task',
+    lifecycleState,
+    priority: 'normal',
+    title: `Check page ${index + 1} on a phone and write down what does not fit`,
+    updatedAt: timestamp,
+    version: 1,
+    workspaceId: workspace.id,
+  }))
+
 const PAGES = [
   { path: '/home', title: 'Home' },
   { path: '/home/usage', title: 'Usage' },
@@ -261,6 +277,119 @@ test.describe('Octy pages on a phone with double-size text', () => {
       expect(width).toBeGreaterThan(120)
     })
 })
+
+/** The controls and texts of `selector` a person can't see whole: cut off, or covered by something else. */
+const hidden = (page: Page, selector: string) =>
+  page.evaluate(
+    (query) =>
+      [...document.querySelectorAll<HTMLElement>(query)]
+        .filter((element) => element.checkVisibility({ visibilityProperty: true }))
+        .flatMap((element) => {
+          const name = element.getAttribute('aria-label') ?? element.innerText.trim()
+          const box = element.getBoundingClientRect()
+          const on = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+          const cut = [element, ...element.querySelectorAll<HTMLElement>('*')].some(
+            (part) =>
+              part.scrollWidth > part.clientWidth + 1 &&
+              getComputedStyle(part).overflowX !== 'visible'
+          )
+          const outside = box.left < -1 || box.right > window.innerWidth + 1
+          const covered = !on || !(element.contains(on) || on.contains(element))
+          return cut || outside || covered ? [{ name, cut, outside, covered }] : []
+        }),
+    selector
+  )
+
+for (const textSize of ['100%', '150%', '200%'])
+  test.describe(`Octy with ${textSize} text`, () => {
+    test.use({ hasTouch: true })
+
+    test('Accessibility names its way to text size whole', async ({ page, consoleGuard }) => {
+      consoleGuard.expect(ABORTED_EVENTS)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await mockWorkspace(page)
+      await open(page, '/settings/accessibility', 'Accessibility', textSize)
+      expect(await hidden(page, '[aria-label="Accessibility"] a')).toEqual([])
+    })
+
+    for (const [width, height] of [
+      [390, 844],
+      [844, 390],
+      [820, 1180],
+    ] as const) {
+      test(`Home’s widgets keep their names at ${width}×${height}`, async ({
+        page,
+        consoleGuard,
+      }) => {
+        consoleGuard.expect(ABORTED_EVENTS)
+        await page.setViewportSize({ width, height })
+        await mockWorkspace(page)
+        await open(page, '/home', 'Home', textSize)
+        const titles = page.locator('[aria-label="Home"] h3 a')
+        await expect(titles.first()).toBeVisible()
+        const cut = await titles.evaluateAll((links) =>
+          links
+            .filter((link) => link.scrollWidth > link.clientWidth + 1)
+            .map((link) => `${link.textContent}: ${link.clientWidth} of ${link.scrollWidth}`)
+        )
+        expect(cut).toEqual([])
+        expect((await measure(page)).sideways).toBeLessThanOrEqual(0)
+      })
+
+      test(`the offline notice leaves the navigation free at ${width}×${height}`, async ({
+        page,
+        consoleGuard,
+      }) => {
+        consoleGuard.expect(ABORTED_EVENTS)
+        await page.setViewportSize({ width, height })
+        await mockWorkspace(page)
+        await open(page, '/home/usage', 'Usage', textSize)
+        await page.route('**/api/workspaces', (route) => route.abort())
+        await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+        await expect(page.getByText("You're offline")).toBeVisible()
+        expect(await hidden(page, 'nav[aria-label="Octy"] a')).toEqual([])
+        await page.evaluate(() => window.remoteOpen?.('/home'))
+        await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeAttached()
+        expect(await hidden(page, 'nav[aria-label="Octy"] a')).toEqual([])
+      })
+    }
+
+    test('turning the phone keeps the task in hand in view', async ({ page, consoleGuard }) => {
+      consoleGuard.expect(ABORTED_EVENTS)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await mockWorkspace(page)
+      await page.route(`**/api/v1/workspaces/${workspace.id}/tasks`, (route) =>
+        route.fulfill(json([...tasks('in_progress', 3), ...tasks('completed', 6)]))
+      )
+      await page.route(`**/api/v1/workspaces/${workspace.id}/lead-turns**`, (route) =>
+        route.fulfill(json({ leadTurns: [] }))
+      )
+      await open(page, '/tasks', 'Tasks', textSize)
+      const group = page.getByRole('button', { name: /^Resolved/ })
+      await group.press('Enter')
+      const row = page.locator('[data-task-row="completed-1"]')
+      await row.focus()
+      const seen = () =>
+        row.evaluate((element) => {
+          const box = element.getBoundingClientRect()
+          const at = [0.1, 0.3, 0.5, 0.7, 0.9].filter((part) => {
+            const on = document.elementFromPoint(box.x + box.width / 2, box.y + box.height * part)
+            return on !== null && element.contains(on)
+          })
+          return at.length / 5
+        })
+      for (const [width, height] of [
+        [844, 390],
+        [390, 844],
+        [844, 390],
+      ] as const) {
+        await page.setViewportSize({ width, height })
+        await expect(row).toBeFocused()
+        await expect(group).toHaveAttribute('aria-expanded', 'true')
+        await expect.poll(seen).toBe(1)
+      }
+    })
+  })
 
 test('the choice to use less data stays on this device', async ({ page, consoleGuard }) => {
   consoleGuard.expect(ABORTED_EVENTS)

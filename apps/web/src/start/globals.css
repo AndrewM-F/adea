@@ -389,6 +389,23 @@ html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
   }
 }
 
+/* Tasks: with large text in a short window the toolbar and the field for a new task leave no row
+   its room, so the page scrolls as one instead of the rows between them. */
+[data-octy-task-list] {
+  container: octy-task-list / size;
+}
+
+@container octy-task-list (height < 16rem) {
+  [data-octy-task-pane] {
+    overflow-y: auto;
+  }
+
+  [data-octy-task-rows] {
+    flex: none;
+    overflow-y: visible;
+  }
+}
+
 /* Octy's top bar is taller by the notch, so its toasts start lower by as much. */
 html[data-octy-page] [data-slot='toast-list'] {
   margin-top: env(safe-area-inset-top, 0px);

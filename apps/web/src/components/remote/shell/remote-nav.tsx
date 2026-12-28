@@ -88,11 +88,12 @@ export function RemoteBottomNav(props: NavProps) {
 export function RemoteRail(props: NavProps) {
   return (
     <div class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-4 overflow-y-auto border-e px-2 py-3 md:flex lg:w-64 lg:px-3">
-      <nav aria-label="Octy" class="flex shrink-0 flex-col gap-1">
+      {/* A short window with large text has the links closer together, so none falls off its end. */}
+      <nav aria-label="Octy" class="flex min-h-0 flex-col gap-1 lg:shrink-0">
         <Link
           to="/home"
           aria-label="Octy"
-          class="mb-3 flex h-8 items-center gap-2 px-2 font-semibold"
+          class="mb-3 flex h-8 shrink-0 items-center gap-2 px-2 font-semibold"
         >
           <img src="/brand/octy-face.webp" alt="" width="28" height="28" class="size-7" />
           <span class="max-lg:hidden">Octy</span>
@@ -102,7 +103,7 @@ export function RemoteRail(props: NavProps) {
           current={props.current}
           lastConversation={props.lastConversation}
           badges={props.badges}
-          class="text-sidebar-muted-foreground hover:bg-surface-hover flex min-h-11 items-center gap-3 rounded-md px-3 text-sm font-medium max-lg:justify-center"
+          class="text-sidebar-muted-foreground hover:bg-surface-hover flex h-11 min-h-6 items-center gap-3 rounded-md px-3 text-sm font-medium max-lg:justify-center"
           activeClass="bg-primary-subtle text-foreground [&_svg]:text-primary"
         />
       </nav>
