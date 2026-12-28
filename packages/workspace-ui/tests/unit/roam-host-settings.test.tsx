@@ -73,9 +73,9 @@ test('before it is needed it says what is downloaded, and downloads it when aske
 })
 
 test('unpacking and a slow first start say that they can take minutes, not that they failed', async () => {
-  const bytes = { receivedBytes: 110_000_000, totalBytes: 110_000_000 }
+  const bytes = { receivedBytes: 44_000_000, totalBytes: 110_000_000 }
   const unpacking = await show({ on: true, state: 'installing', phase: 'unpacking', ...bytes })
-  expect(unpacking.text()).toContain('Unpacking can take a few minutes')
+  expect(unpacking.text()).toContain('Unpacking: 40%. This can take a few minutes')
   dispose()
   const starting = await show({ on: true, state: 'starting' })
   expect(starting.text()).toContain('The first start can take a few minutes')

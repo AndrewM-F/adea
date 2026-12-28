@@ -9,6 +9,7 @@ export type RoamHostStatus = Readonly<{
   code?: string
   /** What an install is doing, with the size of its download. */
   phase?: 'checking' | 'downloading' | 'unpacking' | 'verifying'
+  /** Downloaded so far; while unpacking, how much of the download is unpacked. */
   receivedBytes?: number
   totalBytes?: number
 }>

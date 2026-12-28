@@ -80,6 +80,7 @@ export type RoamRuntimeStatus =
       state: 'installing'
       build: string
       phase: 'checking' | 'downloading' | 'unpacking' | 'verifying'
+      /** While unpacking: how much of the downloaded archives was handed to `tar`. */
       receivedBytes: number
       totalBytes: number
     }>
@@ -108,6 +109,18 @@ const UNPACKED_BYTES = 512 * 1024 * 1024
 /** Less than this left after a failed unpack: the disk ran out. */
 const FULL_BYTES = 8 * 1024 * 1024
 const PACKAGE_JSON = 'node_modules/@earendil-works/pi-roam/package.json'
+/** Windows writes the main archive's 35,000 small files slowly, one tar at a time. Each group goes to
+ * a tar of its own, and one more takes everything that no group names. More names make tar slower. */
+const WINDOWS_GROUPS = [
+  ['node_modules/@earendil-works/elanor-icons-react'],
+  ['node_modules/@earendil-works/pi-roam', 'node_modules/@base-ui'],
+  [
+    'node_modules/openai',
+    'node_modules/@anthropic-ai',
+    'node_modules/@smithy',
+    'node_modules/@aws-sdk',
+  ],
+]
 
 function releasePlatform(platform: NodeJS.Platform): Platform | undefined {
   return platform === 'darwin' || platform === 'linux' || platform === 'win32'
@@ -182,6 +195,23 @@ async function moveFolder(from: string, to: string, attempts: number): Promise<v
 const freeBytes = async (folder: string) => {
   const space = await statfs(folder)
   return space.bavail * space.bsize
+}
+
+/** Runs all of them at once. After a failure the rest are stopped, and have ended on return. */
+async function together(
+  signal: AbortSignal,
+  jobs: readonly ((signal: AbortSignal) => Promise<void>)[]
+): Promise<void> {
+  const stop = new AbortController()
+  const either = AbortSignal.any([signal, stop.signal])
+  const running = jobs.map((job) => job(either))
+  try {
+    await Promise.all(running)
+  } catch (error) {
+    stop.abort()
+    await Promise.allSettled(running)
+    throw error
+  }
 }
 
 type Run = Parameters<typeof probeRoamRelease>[1]
@@ -339,26 +369,45 @@ export function createRoamRuntime(
     }
   }
 
+  /** Bytes that each running tar has read. Parts of one archive share its size. */
+  const unpacked = new Map<symbol, number>()
+
+  /** The archive for tar's stdin, counted as tar takes it. */
+  function counted(file: string, share: number): ReadableStream<Uint8Array> {
+    const key = Symbol(file)
+    let read = 0
+    return Bun.file(join(downloads, `${file}.part`))
+      .stream()
+      .pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            read += chunk.byteLength
+            unpacked.set(key, read * share)
+            const total = [...unpacked.values()].reduce((sum, bytes) => sum + bytes, 0)
+            // A second try after a failed one counts its archive again.
+            phase('unpacking', Math.min(Math.round(total), totalBytes))
+            controller.enqueue(chunk)
+          },
+        })
+      )
+  }
+
   async function unpack(
     file: string,
     into: string,
     signal: AbortSignal,
-    exclude: readonly string[] = []
+    exclude: readonly string[] = [],
+    only: readonly string[] = [],
+    share = 1
   ): Promise<void> {
     await mkdir(into, { recursive: true, mode: 0o700 })
     const tar = process.platform === 'win32' ? windowsSystemTool('tar') : 'tar'
     const result = await captureOutput(
-      [
-        tar,
-        '-xzf',
-        join(downloads, `${file}.part`),
-        '-C',
-        into,
-        ...exclude.map((path) => `--exclude=${path}`),
-      ],
+      [tar, '-xzf', '-', '-C', into, ...exclude.map((path) => `--exclude=${path}`), ...only],
       {
         timeoutMs: 10 * 60_000,
         maxBytes: 64 * 1024,
+        input: counted(file, share),
         signal,
         windowsHide: true,
       }
@@ -370,30 +419,51 @@ export function createRoamRuntime(
     throw new Error('a Roam archive did not unpack')
   }
 
+  async function unpackMainOnWindows(
+    file: string,
+    folder: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    // As the vendor's install.ps1 does: Windows gets real files where the archive has links.
+    const links = [
+      'bin/pi-roam',
+      'node_modules/@esbuild',
+      'node_modules/@earendil-works/pi-env/bin',
+    ]
+    const share = 1 / (WINDOWS_GROUPS.length + 1)
+    try {
+      await together(signal, [
+        (either) => unpack(file, folder, either, [...links, ...WINDOWS_GROUPS.flat()], [], share),
+        ...WINDOWS_GROUPS.map(
+          (group) => (either: AbortSignal) => unpack(file, folder, either, links, group, share)
+        ),
+      ])
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof RoamRuntimeError) throw error
+      // For example a release without one of the named folders. One tar takes them all.
+      await unpack(file, folder, signal, links)
+    }
+  }
+
   async function assemble(target: Platform, folder: string, signal: AbortSignal): Promise<void> {
     const windows = target === 'win32'
-    for (const piece of pieces) {
-      signal.throwIfAborted()
-      if (piece.kind === 'pi-roam')
-        // As the vendor's install.ps1 does: Windows gets real files where the archive has links.
-        await unpack(
-          piece.file,
-          folder,
-          signal,
-          windows
-            ? ['bin/pi-roam', 'node_modules/@esbuild', 'node_modules/@earendil-works/pi-env/bin']
-            : []
-        )
-      else if (piece.kind === 'node') await unpack(piece.file, join(folder, 'node'), signal)
-      else
+    const jobs = pieces.map((piece) => async (stop: AbortSignal) => {
+      stop.throwIfAborted()
+      if (piece.kind === 'node') await unpack(piece.file, join(folder, 'node'), stop)
+      else if (piece.kind === 'pi-env')
         await unpack(
           piece.file,
           windows
             ? join(folder, 'node_modules', '@earendil-works', 'pi-env', 'bin')
             : join(folder, 'pi-env'),
-          signal
+          stop
         )
-    }
+      else if (windows) await unpackMainOnWindows(piece.file, folder, stop)
+      else await unpack(piece.file, folder, stop)
+    })
+    if (windows) await together(signal, jobs)
+    else for (const job of jobs) await job(signal)
     if (windows) {
       const arch = system!.slice('windows-'.length)
       const esbuild = join(folder, 'node_modules', '@esbuild', `win32-${arch}`)
@@ -474,7 +544,8 @@ export function createRoamRuntime(
       throw new RoamRuntimeError('disk_full', 'not enough disk space for Roam')
     await downloadAll(signal)
 
-    phase('unpacking', totalBytes)
+    unpacked.clear()
+    phase('unpacking', 0)
     const staging = join(root, `.new-${randomBytes(4).toString('hex')}`)
     try {
       await assemble(target, staging, signal)
