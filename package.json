@@ -23,6 +23,7 @@
     "fmt": "bun fmt",
     "format:check": "bun fmt --no-script --check",
     "format:write": "bun fmt --no-script",
+    "prelint": "bun -e \"if (!Bun.semver.satisfies(Bun.version, '>=1.5.0')) { console.error('lint needs Bun 1.5.0 or newer; this is ' + Bun.version + '. An older Bun has no built-in linter and would run this script again without end.'); process.exit(1) }\"",
     "lint": "node scripts/evidence/readiness-evidence.ts check-receipt && bun run check:acceptance-worker && bun apps/web/start/prepare-lint-tailwind-sources.ts && vp run orch:lint && bun lint --no-script && knip && bun run check:effect-closure && bun run check:privacy",
     "check:acceptance-worker": "node scripts/ci/check-acceptance-worker.ts",
     "check:effect-closure": "bun scripts/checks/check-effect-closure.ts",
