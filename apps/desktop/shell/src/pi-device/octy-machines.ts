@@ -4,12 +4,10 @@
 // Octy's grant there (octy-gate.ts), never this machine's. Only the machine the workspace names as
 // Octy's now sends anything; any other refuses with OCTY_NOT_HOST before a key is touched.
 //
-// The Pi host reaches this through a loopback bridge (`startOctyMachinesBridge`): 127.0.0.1 only,
-// on a port the OS picks, with a fresh 32-byte token per launch that reaches the host over its
-// stdin secrets (host.ts `piHostSecrets`). A request without that token, or one a web page sent
-// (it carries an Origin), is refused. The bridge only forwards: what Octy may do on a machine is
-// that machine's grant, and the operation list is PEER_DEV_OPERATIONS, checked here and there.
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+// Only Pi Roam's tools for ADEA's agents call this (roam-machines.ts), and they ask the person first,
+// or match a standing rule, before a change. What Octy may do on a machine is that machine's grant,
+// and the operation list is PEER_DEV_OPERATIONS, checked here and there.
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 
 import { sealContent, type ContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
@@ -520,8 +518,6 @@ export function createOctyMachines(
     nodes: () => Promise<readonly OctyRuntimeNode[]>
     /** Posts one sealed envelope to Adea's relay route for a runtime node. */
     post: (runtimeNodeId: string, envelope: string) => Promise<Response>
-    /** The running agent host asks the person, or matches a standing rule, before a change. */
-    asksBeforeChanges: boolean
     /** Octy's grant on this machine. */
     octyHere: () => OctyMachineAccess
     /** Whether this machine's person turned Octy off here, rather than never deciding. */
@@ -627,7 +623,7 @@ export function createOctyMachines(
           path: PEER_DEV_REQUEST_PATH,
           body,
           octy: assertion,
-          ...(input.asksBeforeChanges && peerDevTier(request.operation) === 'operate'
+          ...(peerDevTier(request.operation) === 'operate'
             ? { octyAsked: PEER_DEV_OCTY_ASKED }
             : {}),
         })
@@ -859,11 +855,6 @@ export function createOctyMachines(
           ...(expected ? { expected } : {}),
         })
       }
-      // Only a read goes out from a host that cannot ask the person first (adea#448).
-      if (!input.asksBeforeChanges && peerDevTier(parsed.request.operation) !== 'read')
-        return refused(403, 'OCTY_APPROVAL_REQUIRED', {
-          message: 'The agent host on this machine cannot ask for approval. Update ADEA there.',
-        })
       if (!(await isHost())) return refused(403, 'OCTY_NOT_HOST')
       const keyring = await input.keyring().catch(() => undefined)
       if (!keyring) return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
@@ -968,90 +959,4 @@ function withExpectedBody(answer: OctyMachinesAnswer, operation: string): OctyMa
       (body.error.code === 'invalid_state' || body.error.code === 'invalid_request'))
   const expected = shapeRefused ? octyExpectedBody(operation) : undefined
   return expected ? { status: answer.status, body: { ...body, expected } } : answer
-}
-
-export const OCTY_MACHINES_LIST_PATH = '/v1/octy/machines/list'
-export const OCTY_MACHINES_RUN_PATH = '/v1/octy/machines/run'
-/** Whether a change could run, before and while its person is asked (adea#527). */
-export const OCTY_MACHINES_CHECK_PATH = '/v1/octy/machines/check'
-/** The same bridge records Octy's finished deliverables for Results (adea#447). */
-export const OCTY_RESULTS_PUBLISH_PATH = '/v1/octy/results/publish'
-/** A request body: one Dev request and a machine id, with room for the JSON around the body. */
-const BRIDGE_MAX_BODY_BYTES = PEER_DEV_MAX_BODY_BYTES + 4_096
-
-export type OctyMachinesBridge = Readonly<{ url: string; token: string; stop(): void }>
-
-const reply = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
-  })
-
-function sameToken(given: string | null, token: string): boolean {
-  const expected = Buffer.from(`Bearer ${token}`)
-  const actual = Buffer.from(given ?? '')
-  return actual.length === expected.length && timingSafeEqual(actual, expected)
-}
-
-/**
- * The loopback endpoint the Pi host's machines tool calls. `machines` is read on each request;
- * while it is undefined every call answers 503. Each answer is 200 with the outcome
- * (`{ status, body }`); anything else is the bridge's own refusal.
- */
-export function startOctyMachinesBridge(
-  input: Readonly<{ machines: () => OctyMachines | undefined }>
-): OctyMachinesBridge {
-  const token = randomBytes(32).toString('base64url')
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    maxRequestBodySize: BRIDGE_MAX_BODY_BYTES,
-    idleTimeout: 60,
-    fetch: async (request) => {
-      const { pathname } = new URL(request.url)
-      if (
-        pathname !== OCTY_MACHINES_LIST_PATH &&
-        pathname !== OCTY_MACHINES_RUN_PATH &&
-        pathname !== OCTY_MACHINES_CHECK_PATH &&
-        pathname !== OCTY_RESULTS_PUBLISH_PATH
-      )
-        return reply(404, { code: 'NOT_FOUND' })
-      if (request.method !== 'POST') return reply(405, { code: 'METHOD_NOT_ALLOWED' })
-      // The Pi host never sends an Origin; a web page always does.
-      if (request.headers.has('origin')) return reply(403, { code: 'ORIGIN_REFUSED' })
-      if (!sameToken(request.headers.get('authorization'), token))
-        return reply(401, { code: 'UNAUTHORIZED' })
-      const machines = input.machines()
-      if (!machines) return reply(503, { code: 'OCTY_MACHINES_UNAVAILABLE' })
-      let body: unknown
-      try {
-        const text = await request.text()
-        if (text.length > BRIDGE_MAX_BODY_BYTES) return reply(413, { code: 'PEER_DEV_TOO_LARGE' })
-        body = JSON.parse(text)
-      } catch {
-        return reply(400, { code: 'PEER_DEV_INVALID' })
-      }
-      try {
-        const outcome =
-          pathname === OCTY_MACHINES_LIST_PATH
-            ? await machines.list()
-            : pathname === OCTY_RESULTS_PUBLISH_PATH
-              ? await machines.publish(body)
-              : pathname === OCTY_MACHINES_CHECK_PATH
-                ? await machines.check(body)
-                : await machines.run(body)
-        return reply(200, outcome)
-      } catch {
-        return reply(503, { code: 'OCTY_MACHINES_UNAVAILABLE' })
-      }
-    },
-    error: () => reply(500, { code: 'INTERNAL' }),
-  })
-  return {
-    url: `http://127.0.0.1:${server.port}`,
-    token,
-    stop() {
-      void server.stop(true)
-    },
-  }
 }

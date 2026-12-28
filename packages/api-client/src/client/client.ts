@@ -32,9 +32,6 @@ import type {
   ApiModelSelectionResponse,
   ApiModelFundingBinding,
   ApiModelFundingResponse,
-  ApiModelConnectionCreateInput,
-  ApiModelConnectionRevokeInput,
-  ApiModelConnectionResponse,
 } from '../model-connections.js'
 
 import type { RoamConnection, RoamHostAction, RoamHostStatus, RoamOps } from '@adea-ai/types/roam'
@@ -132,12 +129,6 @@ import type {
   ApiProjectResponse,
   ApiProjectRestoreInput,
   ApiProjectUpdateInput,
-  ApiProviderKeyCreateInput,
-  ApiProviderKeyResponse,
-  ApiProviderKeyRotateInput,
-  ApiProviderKeysResponse,
-  ApiProviderKeyScope,
-  ApiMachineKeysSyncResponse,
   ApiReadStateResponse,
   ApiTaskCommand,
   ApiTaskCreateInput,
@@ -257,11 +248,6 @@ const URGENT = { priority: 'high' } as const
 
 const roamPilotUnavailable = () =>
   localAgentResponse({ handled: true, status: 503, body: { code: 'workspace_unavailable' } })
-const legacyArchiveUnavailable = () =>
-  localAgentResponse({ handled: true, status: 503, body: { code: 'archive_unavailable' } })
-const invalidLegacyArchiveRequest = () =>
-  localAgentResponse({ handled: true, status: 400, body: { code: 'invalid_request' } })
-
 const ROAM_OFF = { error: { code: 'off' } }
 
 export class AgentHqApiClient {
@@ -819,58 +805,6 @@ export class AgentHqApiClient {
     }
   }
 
-  /** @public Explicit historical conversation read through this machine, never the live or hosted API. */
-  async readLegacyArchive(workspaceId: string, originalPath: string): Promise<Response> {
-    let path: string
-    try {
-      const base = `/v1/workspaces/${encodeURIComponent(workspaceId)}`
-      const pathname = originalPath.split('?')[0]!
-      const route = pathname.slice(base.length)
-      // Keep the original IDs and query bytes. The archive reader is still the authority for
-      // record scope, supported query parameters and snapshot integrity.
-      if (
-        !pathname.startsWith(base + '/') ||
-        !/^\/(?:channels(?:\/[^/]+(?:\/messages)?)?|messages\/[^/]+|read-state)$/.test(route) ||
-        /[\\#\t\r\n]/.test(originalPath) ||
-        new URL(originalPath, 'https://archive.invalid').pathname !== pathname
-      ) {
-        return invalidLegacyArchiveRequest()
-      }
-      path = `${base}/legacy-archive${originalPath.slice(base.length)}`
-      if (path.length > 4096) return invalidLegacyArchiveRequest()
-    } catch {
-      return invalidLegacyArchiveRequest()
-    }
-
-    const port = this.localAgentPort(workspaceId)
-    if (!port) return legacyArchiveUnavailable()
-    let changed = false
-    const unsubscribe = this.onLocalAgentChange((id) => {
-      if (id === workspaceId) changed = true
-    })
-    try {
-      const answer = await port.request({ method: 'GET', path })
-      if (changed || this.localAgentPort(workspaceId) !== port || !answer.handled)
-        return legacyArchiveUnavailable()
-      if (
-        answer.status < 400 &&
-        (answer.status !== 200 ||
-          typeof answer.body !== 'object' ||
-          answer.body === null ||
-          !('source' in answer.body) ||
-          answer.body.source !== 'legacy_archive' ||
-          !('value' in answer.body))
-      ) {
-        return legacyArchiveUnavailable()
-      }
-      return localAgentResponse(answer)
-    } catch {
-      return legacyArchiveUnavailable()
-    } finally {
-      unsubscribe()
-    }
-  }
-
   /** This machine's chat connections: its own workspace's, or the signed-in one's. */
   private messagingPort(workspaceId: string) {
     return this.localAgentPort(workspaceId) ?? this.signedInMessaging
@@ -1161,27 +1095,12 @@ export class AgentHqApiClient {
     }
   }
 
-  /** Model connections live on the workspace's machine, beside its provider keys. */
+  /** Model connections live on the workspace's machine, where its provider keys are. */
   private models(workspaceId: string): AgentHqModelConnectionsClient {
     const models =
       this.machineModels.get(workspaceId) ?? this.thisMachineModels.get(workspaceId)?.models
     if (!models) throw new MachineNotConnectedError()
     return models
-  }
-
-  /** Model metadata remains separate from connector credentials and execution admission. */
-  async createModelConnection(
-    workspaceId: string,
-    input: ApiModelConnectionCreateInput
-  ): Promise<ApiModelConnectionResponse> {
-    return this.models(workspaceId).createModelConnection(workspaceId, input)
-  }
-
-  async revokeModelConnection(
-    workspaceId: string,
-    input: ApiModelConnectionRevokeInput
-  ): Promise<ApiModelConnectionResponse> {
-    return this.models(workspaceId).revokeModelConnection(workspaceId, input)
   }
 
   async listModelConnections(workspaceId: string): Promise<ApiModelConnectionsResponse> {
@@ -1214,25 +1133,6 @@ export class AgentHqApiClient {
   }
 
   /**
-   * Provider key metadata from the workspace's machine; never secret material. The `machine` scope
-   * is that machine's own keys, which every workspace on it inherits.
-   */
-  async listProviderKeys(
-    workspaceId: string,
-    scope: ApiProviderKeyScope = 'workspace'
-  ): Promise<ApiProviderKeysResponse> {
-    return this.request(controlPlanePath(workspaceId, providerKeysPath(scope)))
-  }
-
-  /**
-   * Starts the machine's Pi host, which holds the provider keys. A host that still cannot serve
-   * fails `pi_device_unavailable` with its `reason`.
-   */
-  async startPiHost(workspaceId: string): Promise<Readonly<{ status: string }>> {
-    return this.postJson(controlPlanePath(workspaceId, 'provider-keys/host/start'), {})
-  }
-
-  /**
    * The workspace machine's Pi host as Settings › Machines › Octy shows it: its status
    * (`PiDeviceStatus`) and whether the person lets it run there.
    */
@@ -1259,54 +1159,6 @@ export class AgentHqApiClient {
     enabled: boolean
   ): Promise<Readonly<{ status: string; enabled: boolean }>> {
     return this.postJson(controlPlanePath(workspaceId, 'provider-keys/host'), { enabled })
-  }
-
-  /** The secret travels in the body only, once; the response never carries it. */
-  async createProviderKey(
-    workspaceId: string,
-    input: ApiProviderKeyCreateInput,
-    scope: ApiProviderKeyScope = 'workspace'
-  ): Promise<ApiProviderKeyResponse> {
-    return this.postJson(controlPlanePath(workspaceId, providerKeysPath(scope)), input)
-  }
-
-  /** The new secret travels in the body only, once; the response never carries it. */
-  async rotateProviderKey(
-    workspaceId: string,
-    credentialId: string,
-    input: ApiProviderKeyRotateInput,
-    scope: ApiProviderKeyScope = 'workspace'
-  ): Promise<ApiProviderKeyResponse> {
-    return this.postJson(
-      controlPlanePath(
-        workspaceId,
-        `${providerKeysPath(scope)}/${encodeURIComponent(credentialId)}/rotate`
-      ),
-      input
-    )
-  }
-
-  async revokeProviderKey(
-    workspaceId: string,
-    credentialId: string,
-    input: Readonly<{ idempotencyKey: string }>,
-    scope: ApiProviderKeyScope = 'workspace'
-  ): Promise<ApiProviderKeyResponse> {
-    return this.postJson(
-      controlPlanePath(
-        workspaceId,
-        `${providerKeysPath(scope)}/${encodeURIComponent(credentialId)}/revoke`
-      ),
-      input
-    )
-  }
-
-  /**
-   * Copies this machine's keys into the workspace's vault, where the workspace has none of its own
-   * for the provider. Needs the workspace's Pi host running.
-   */
-  async syncMachineProviderKeys(workspaceId: string): Promise<ApiMachineKeysSyncResponse> {
-    return this.postJson(controlPlanePath(workspaceId, 'provider-keys/machine/sync'), {})
   }
 
   /**
@@ -3378,10 +3230,6 @@ type RelayMachinesRead = Readonly<{
 function throwIfAborted(signal: AbortSignal | null | undefined): void {
   if (signal?.aborted)
     throw signal.reason ?? new DOMException('The operation was aborted', 'AbortError')
-}
-
-function providerKeysPath(scope: ApiProviderKeyScope) {
-  return scope === 'machine' ? 'provider-keys/machine' : 'provider-keys'
 }
 
 function controlPlanePath(workspaceId: string, path: string) {

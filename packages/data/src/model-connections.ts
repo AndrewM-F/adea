@@ -3,8 +3,6 @@ import type {
   ApiModelDefaultsSetInput,
   ApiModelFundingBinding,
   ApiModelFundingView,
-  ApiModelConnectionCreateInput,
-  ApiModelConnectionRevokeInput,
 } from '@adea-ai/api-client/model-connections'
 import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
 import { useMutation, useQuery } from './use-query'
@@ -42,12 +40,26 @@ export const modelConnectionsQueryKeys = {
 // workspace-only entry would expose the previous client's model data to the
 // replacement client. Defaults and funding are also authority-scoped, even when
 // the workspace and execution match.
+/** How often a machine that can't tell its models yet is asked again: its first start takes minutes. */
+export const MODELS_STARTING_POLL_MS = 5_000
+
+/** The machine answered, but its agents are not up (or on their way up) there. */
+export const modelsNotServed = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === 'READINESS_UNAVAILABLE'
+
+/** With no data TanStack clears the error while it asks again, and then the timer is already set. */
+const untilServed = (query: Readonly<{ state: Readonly<{ error: unknown }> }>) =>
+  modelsNotServed(query.state.error) ? MODELS_STARTING_POLL_MS : false
+
 export const modelConnectionsQueryOptions = {
   list: (client: AgentHqModelConnectionsClient, workspaceId?: string, enabled = true) => ({
     queryKey: modelConnectionsQueryKeys.listForClient(workspaceId ?? '', clientIdentity(client)),
     queryFn: () => client.listModelConnections(workspaceId!),
     enabled: Boolean(workspaceId) && enabled,
     retry: false,
+    refetchInterval: untilServed,
   }),
   defaults: (client: AgentHqModelConnectionsClient, workspaceId?: string, enabled = true) => ({
     queryKey: modelConnectionsQueryKeys.defaultsForClient(
@@ -57,6 +69,7 @@ export const modelConnectionsQueryOptions = {
     queryFn: () => client.getWorkspaceModelDefaults(workspaceId!),
     enabled: Boolean(workspaceId) && enabled,
     retry: false,
+    refetchInterval: untilServed,
   }),
   funding: (
     client: AgentHqModelConnectionsClient,
@@ -78,28 +91,6 @@ export const modelConnectionsQueryOptions = {
 }
 
 export const modelConnectionsMutationOptions = {
-  create: (
-    client: AgentHqModelConnectionsClient,
-    queryClient: QueryClient,
-    workspaceId: string
-  ) => ({
-    mutationFn: (input: ApiModelConnectionCreateInput) =>
-      client.createModelConnection(workspaceId, input),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(workspaceId) })
-    },
-  }),
-  revoke: (
-    client: AgentHqModelConnectionsClient,
-    queryClient: QueryClient,
-    workspaceId: string
-  ) => ({
-    mutationFn: (input: ApiModelConnectionRevokeInput) =>
-      client.revokeModelConnection(workspaceId, input),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all(workspaceId) })
-    },
-  }),
   setDefaults: (
     client: AgentHqModelConnectionsClient,
     queryClient: QueryClient,
@@ -114,26 +105,6 @@ export const modelConnectionsMutationOptions = {
 }
 
 type Accessor<T> = () => T
-
-export function useCreateModelConnectionMutation(
-  client: AgentHqModelConnectionsClient,
-  workspaceId: Accessor<string>
-) {
-  const queryClient = useQueryClient()
-  return useMutation(() =>
-    modelConnectionsMutationOptions.create(client, queryClient, workspaceId())
-  )
-}
-
-export function useRevokeModelConnectionMutation(
-  client: AgentHqModelConnectionsClient,
-  workspaceId: Accessor<string>
-) {
-  const queryClient = useQueryClient()
-  return useMutation(() =>
-    modelConnectionsMutationOptions.revoke(client, queryClient, workspaceId())
-  )
-}
 
 export function useModelConnectionsQuery(
   client: AgentHqModelConnectionsClient,

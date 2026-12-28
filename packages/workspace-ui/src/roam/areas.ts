@@ -1,7 +1,6 @@
 // Where each area of Roam adds its views. An area adds one entry to the list it needs and nothing
 // else: the button, the frame, the title and the close control are drawn for it. Load components
 // lazily, so that a closed view costs nothing, and keep each list in the order of the titles.
-import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RoamCommandOps } from '@adea-ai/types/roam/commands'
 import type { RoamConversationOps } from '@adea-ai/types/roam/conversation'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
@@ -157,43 +156,4 @@ export const ROAM_COMPOSER_ITEMS: readonly RoamComposerItem[] = [
     title: 'Machine',
     component: lazy(async () => ({ default: (await import('./location-pill')).RoamLocationPill })),
   }),
-]
-
-/** What a section opened: the id is its own, `message` a place in it. */
-export type RoamListItem = Readonly<{ id: string; message?: string }>
-type InWorkspace = Readonly<{
-  client: AgentHqApiClient
-  workspaceId: string
-  /** Whether Agent view's own list has this conversation. */
-  listed?: (id: string) => boolean
-}>
-
-/** A list below the Roam sessions in the sidebar, and what shows in place of a session. */
-export type RoamListSection = Readonly<{
-  id: string
-  title: string
-  /** Left out, the section is always there. */
-  shown?: (at: InWorkspace) => boolean
-  list: Component<
-    InWorkspace & Readonly<{ selected: string | undefined; onOpen: (item: RoamListItem) => void }>
-  >
-  page: Component<InWorkspace & Readonly<{ item: RoamListItem; onBack: () => void }>>
-}>
-
-export const ROAM_LIST_SECTIONS: readonly RoamListSection[] = [
-  {
-    id: 'earlier',
-    title: 'Earlier conversations',
-    // They belong to this computer's own workspace. An account keeps its own in the list above, and
-    // never sees these.
-    shown: ({ client, workspaceId }) => client.localAgentPort(workspaceId) !== undefined,
-    list: lazy(() =>
-      import('./earlier-list').then((module) => ({ default: module.EarlierConversationsList }))
-    ),
-    page: lazy(() =>
-      import('./earlier-conversations').then((module) => ({
-        default: module.EarlierConversationPage,
-      }))
-    ),
-  },
 ]

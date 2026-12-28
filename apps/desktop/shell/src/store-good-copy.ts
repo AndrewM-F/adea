@@ -37,7 +37,7 @@ function writeCopy(Sqlite: typeof Database, store: string, path: string, salvage
 }
 
 /** Copies in another thread: a long history takes seconds, and the app must not stand still. */
-export async function copyStore(store: string, path: string, salvage: boolean): Promise<void> {
+async function copyStore(store: string, path: string, salvage: boolean): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<'done' | 'failed' | 'no_thread'>()
   try {
     const worker = new Worker(

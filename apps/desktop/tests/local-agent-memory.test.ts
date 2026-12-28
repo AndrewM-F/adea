@@ -9,12 +9,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  generateContentKey,
-  importContentKey,
-  sealContent,
-} from '@adea-ai/runtime-gateway-protocol/content-key'
-
-import {
   agentMemoryPromptSource,
   agentMemorySource,
   decideAgentMemoryReview,
@@ -24,8 +18,7 @@ import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { recordLocalLeadJobTasks } from '../shell/src/local-agent/tasks'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
-
-type LocalAgentHost = ReturnType<Parameters<typeof createLocalAgent>[0]['host']>
+import { standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -37,12 +30,13 @@ const base = `/v1/workspaces/${WORKSPACE}`
 const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
 const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 9), identity)
 
-function open(file: string, host?: LocalAgentHost) {
+function open(file: string) {
   const store = openLocalAgentStore(file)
   const local = createLocalAgent({
     store,
     scope: () => ({ identity, pairing }),
-    host: () => host,
+    host: () => undefined,
+    roamTurns: standInEngine(),
   })
   const call = async (
     method: string,
@@ -62,11 +56,11 @@ function open(file: string, host?: LocalAgentHost) {
   return { store, local, call }
 }
 
-function setup(host?: LocalAgentHost) {
+function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'local-agent-memory-'))
   dirs.push(dir)
   const path = join(dir, 'memory.sqlite')
-  return { path, ...open(path, host) }
+  return { path, ...open(path) }
 }
 
 type Context = ReturnType<typeof setup>
@@ -398,21 +392,12 @@ describe("the lead's proposals from its host", () => {
   })
 
   test('reads of one finished turn at once publish its answer and file its proposals once', async () => {
-    // Signed in: the host's seals open with the account's key and are sealed again for this machine.
-    const account = 'wrk_account'
-    const key = await importContentKey(1, (await generateContentKey(1)).raw)
-    const context = setup({
-      hostOrigin: 'http://127.0.0.1:9',
-      ready: () => false,
-      pairing: { ...pairing, controlPlaneWorkspaceId: account },
-      identity,
-      signedIn: { sessionId: 'session-1', contentKeys: async () => [key] },
-    })
+    const context = setup()
     const octy = (await context.call('GET', '/agents/lead')).body.lead
     const { channel, intentId } = await chatTurn(context, octy.id)
     const { messageId } = context.store.leadTurn(intentId)!
     const seal = (field: string, text: string) =>
-      sealContent(key, { workspaceId: account, messageId, field }, text)
+      context.local.content.sealField(messageId as string, field, text)
     const proposals = [{ key: 'pi-memory-1', text: 'Ships on Thursdays', callId: 'call-1' }]
     const data = {
       state: 'completed',

@@ -455,10 +455,7 @@ test('without an approved machine the lead stays blocked before a key', async ({
     timeout: 30_000,
   })
   await expect(
-    details.getByText(
-      'Couldn’t load model settings: this workspace’s machine isn’t connected yet.',
-      { exact: true }
-    )
+    details.getByText('This workspace’s machine isn’t connected.', { exact: true })
   ).toBeVisible()
   await expect(details.getByRole('combobox', { name: /^Lead\b/ })).toBeDisabled()
   // The client refuses before sending: Adea is never asked for model connections.

@@ -1146,8 +1146,8 @@ function DesktopWorkspace(props: {
       })
     )
   })
-  // Whether the workspace's chats run in this computer's Pi Roam. The shell decides, from the saved
-  // choice and the identity it holds; every answer to Settings says it again.
+  // Whether the workspace's chats run in this computer's Pi Roam. The shell decides, from the
+  // identity it holds; every answer says it again.
   const [roamOn, setRoamOn] = createSignal<string>()
   const roamHost = async (action: RoamHostAction): Promise<RoamHostStatus> => {
     const workspaceId = props.activeWorkspace.id

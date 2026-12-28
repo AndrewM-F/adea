@@ -48,25 +48,12 @@ import {
   type OctyAccessPrompt,
   type OctyHost,
 } from '../shell/src/pi-device/octy-gate'
-import { piHostEnvironment, piHostSecrets } from '../shell/src/pi-device/host'
-import {
-  PI_HOST_BUNDLE_PIN,
-  readPiHostBundlePin,
-  releaseAsksForOcty,
-  resolvePiHostBundle,
-} from '../shell/src/pi-device/index'
 import { createOctyIdentityStore, octyIdentityPath } from '../shell/src/pi-device/octy-identity'
 import {
   createOctyMachines,
-  OCTY_MACHINES_CHECK_PATH,
-  OCTY_MACHINES_LIST_PATH,
-  OCTY_MACHINES_RUN_PATH,
-  OCTY_RESULTS_PUBLISH_PATH,
   octyAccessFromAnswer,
   octyResultArtifact,
   octyRunRequest,
-  startOctyMachinesBridge,
-  type OctyMachines,
   type OctyResultSeal,
 } from '../shell/src/pi-device/octy-machines'
 
@@ -107,7 +94,6 @@ async function setup(
   options: {
     host?: () => OctyHost
     /** Whether the running host asks before a change; the pinned one does. */
-    asksBeforeChanges?: boolean
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
     /** What a result is sealed with; nothing when omitted, as before sealed names. */
     resultSeal?: () => Promise<OctyResultSeal | undefined>
@@ -212,7 +198,6 @@ async function setup(
       const response = Response.json(answer.body, { status: answer.status })
       return options.relay ? options.relay(response) : response
     },
-    asksBeforeChanges: options.asksBeforeChanges ?? true,
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
     octyOffHere: () => octyTurnedOff(hereGrants, WORKSPACE),
     ...(options.createArtifact ? { createArtifact: options.createArtifact } : {}),
@@ -314,37 +299,6 @@ describe('Octy’s machines tool', () => {
         await machines.run({ machineId: 'rnr_target', operation: 'dev.session.create', body: {} })
       ).toEqual({ status, body: { code } })
     }
-  })
-
-  test('a host that cannot ask sends none of Octy’s changes, only its reads (adea#448)', async () => {
-    const old = await setup({ asksBeforeChanges: false })
-    old.grantOcty('full')
-    const asks = await setup()
-    asks.grantOcty('full')
-    for (const [operation, tier] of Object.entries(PEER_DEV_OPERATIONS)) {
-      // Refused for its shape or not at all: what matters is that no change leaves this machine.
-      const call = { machineId: 'rnr_target', operation, body: {} }
-      const shaped = !('message' in octyRunRequest(call))
-      const sent = old.posted.length
-      const answer = await old.machines.run(call)
-      if (tier === 'operate') {
-        if (shaped)
-          expect(answer).toMatchObject({ status: 403, body: { code: 'OCTY_APPROVAL_REQUIRED' } })
-        expect(old.posted).toHaveLength(sent)
-      } else if (shaped) expect(old.posted.length).toBe(sent + 1)
-    }
-    const write = {
-      machineId: 'rnr_target',
-      operation: 'peer.terminal.write',
-      body: { terminalId: 'ter_1', generation: 2, text: 'echo hi' },
-    }
-    const posted = old.posted.length
-    expect(await old.machines.run(write)).toMatchObject({
-      status: 403,
-      body: { code: 'OCTY_APPROVAL_REQUIRED', message: expect.stringContaining('Update ADEA') },
-    })
-    expect(old.posted).toHaveLength(posted)
-    expect((await asks.machines.run(write)).status).toBe(200)
   })
 
   test('what the agent host runs without asking is a read here too (adea#448)', () => {
@@ -780,138 +734,5 @@ describe('Octy’s machines tool', () => {
     expect(octyAccessFromAnswer({ status: 200, body: { ok: true, value: { access: 'x' } } })).toBe(
       'unknown'
     )
-  })
-})
-
-describe('the bridge the Pi host calls', () => {
-  test('answers only the launch token, never a web page, and forwards to the sender', async () => {
-    let machines: OctyMachines | undefined
-    const runs: unknown[] = []
-    const bridge = startOctyMachinesBridge({ machines: () => machines })
-    cleanups.push(() => bridge.stop())
-    expect(bridge.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
-    const call = (path: string, headers: Record<string, string>, body: unknown = {}) =>
-      fetch(`${bridge.url}${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify(body),
-      })
-    const auth = { authorization: `Bearer ${bridge.token}` }
-    expect((await call(OCTY_MACHINES_LIST_PATH, auth)).status).toBe(503)
-    machines = {
-      list: async () => ({ status: 200, body: { machines: [] } }),
-      run: async (input) => {
-        runs.push(input)
-        return { status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } }
-      },
-      check: async () => ({ status: 200, body: { ok: true } }),
-      publish: async (input) => {
-        runs.push(input)
-        return { status: 201, body: { resultId: 'r1' } }
-      },
-    }
-    expect((await call(OCTY_MACHINES_LIST_PATH, {})).status).toBe(401)
-    expect((await call(OCTY_MACHINES_LIST_PATH, { authorization: 'Bearer nope' })).status).toBe(401)
-    expect(
-      (await call(OCTY_MACHINES_LIST_PATH, { ...auth, origin: 'https://example.com' })).status
-    ).toBe(403)
-    expect((await call('/v1/other', auth)).status).toBe(404)
-    const listed = await call(OCTY_MACHINES_LIST_PATH, auth)
-    expect(listed.status).toBe(200)
-    expect(await listed.json()).toEqual({ status: 200, body: { machines: [] } })
-    const run = { machineId: 'rnr_target', operation: 'dev.session.list', body: {} }
-    const ran = await call(OCTY_MACHINES_RUN_PATH, auth, run)
-    expect(await ran.json()).toEqual({ status: 403, body: { code: 'CONTROL_GRANT_REQUIRED' } })
-    const checked = await call(OCTY_MACHINES_CHECK_PATH, auth, run)
-    expect(await checked.json()).toEqual({ status: 200, body: { ok: true } })
-    // A check runs nothing.
-    expect(runs).toEqual([run])
-    const published = await call(OCTY_RESULTS_PUBLISH_PATH, auth, { title: 'x' })
-    expect(await published.json()).toEqual({ status: 201, body: { resultId: 'r1' } })
-    expect(runs.at(-1)).toEqual({ title: 'x' })
-    const bad = await fetch(`${bridge.url}${OCTY_MACHINES_RUN_PATH}`, {
-      method: 'POST',
-      headers: auth,
-      body: '{',
-    })
-    expect(bad.status).toBe(400)
-  })
-})
-
-describe('the Pi host launch', () => {
-  const pairing = {
-    controlPlaneWorkspaceId: 'ws-1',
-    assertionIssuer: 'https://relay.example/rnr_test',
-    runtimeNodeRefId: 'node',
-    relay: { principalId: 'p', primaryDeviceId: 'd', primarySigningPublicKey: 'k' },
-  } as never
-  const identity = {
-    hostSecret: 'host-secret',
-    relaySecrets: { signingSeed: 'seed', encryptionPrivateKey: 'enc' },
-    contentKeySeed: 'content',
-  } as never
-  const bridge = { url: 'http://127.0.0.1:47200', token: 'launch-token' }
-  const sha256 = 'a'.repeat(64)
-
-  test('names the bridge to a bundle that takes it, with its token on stdin only', () => {
-    const env = (octyMachines?: 1) =>
-      piHostEnvironment({
-        dataDir: '/data/pi',
-        port: 47100,
-        pairing,
-        localServicePublicKey: 'pub',
-        bundle: { path: '/b.js', sha256, ...(octyMachines ? { octyMachines } : {}) },
-        octyMachines: bridge,
-        inherited: {},
-      })
-    expect(env(1).PI_HOST_OCTY_MACHINES_URL).toBe(bridge.url)
-    expect(Object.values(env(1))).not.toContain(bridge.token)
-    expect(env()).not.toHaveProperty('PI_HOST_OCTY_MACHINES_URL')
-    expect(JSON.parse(piHostSecrets(identity, pairing, undefined, bridge))).toMatchObject({
-      PI_HOST_OCTY_MACHINES_TOKEN: 'launch-token',
-    })
-    expect(JSON.parse(piHostSecrets(identity, pairing))).not.toHaveProperty(
-      'PI_HOST_OCTY_MACHINES_TOKEN'
-    )
-  })
-
-  test('a pin says whether its bundle takes the bridge', () => {
-    const release = 'workspace-v10.5.0'
-    expect(readPiHostBundlePin({ release, sha256, octyMachines: 1 })).toEqual({
-      release,
-      sha256,
-      octyMachines: 1,
-    })
-    expect(readPiHostBundlePin({ release, sha256 })).toEqual({ release, sha256 })
-    expect(readPiHostBundlePin({ release, sha256, octyMachines: 2 })).toBeNull()
-    expect(
-      resolvePiHostBundle(
-        {
-          ADEA_PI_HOST_BUNDLE: '/dev/pi-host.js',
-          ADEA_PI_HOST_BUNDLE_SHA256: sha256,
-          ADEA_PI_HOST_BUNDLE_OCTY_MACHINES: '1',
-        },
-        undefined,
-        false
-      )
-    ).toEqual({ path: '/dev/pi-host.js', sha256, octyMachines: 1 })
-  })
-
-  test('only a host known to ask is trusted to have asked (adea#448)', () => {
-    for (const release of ['workspace-v10.19.0', 'workspace-v10.20.1', 'workspace-v11.0.0'])
-      expect(releaseAsksForOcty(release)).toBe(true)
-    for (const release of ['workspace-v10.18.4', 'workspace-v9.99.0', '10.19.0', '', undefined])
-      expect(releaseAsksForOcty(release)).toBe(false)
-    // The bundle this app ships is one that asks.
-    expect(resolvePiHostBundle({}, '/app/pi-host.js', true)?.octyApprovals).toBe(1)
-    const named = (extra: Record<string, string>) =>
-      resolvePiHostBundle(
-        { ADEA_PI_HOST_BUNDLE: '/dev/pi-host.js', ADEA_PI_HOST_BUNDLE_SHA256: sha256, ...extra },
-        undefined,
-        false
-      )?.octyApprovals
-    expect(named({ ADEA_PI_HOST_BUNDLE_OCTY_MACHINES: '1' })).toBeUndefined()
-    expect(named({ ADEA_PI_HOST_BUNDLE_OCTY_APPROVALS: '1' })).toBe(1)
-    expect(named({ ADEA_PI_HOST_BUNDLE_SHA256: PI_HOST_BUNDLE_PIN!.sha256 })).toBe(1)
   })
 })

@@ -3,7 +3,7 @@ import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamSessionList } from '@adea-ai/types/roam/sessions'
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from 'solid-js'
 
-import type { RoamAgentOps, RoamListItem } from './areas'
+import type { RoamAgentOps } from './areas'
 import { followRoamOp, type RoamFollowed } from './session-follow'
 import { createRoamRequests } from './waiting'
 
@@ -19,9 +19,7 @@ export type RoamSessionTarget = Readonly<{
 }>
 export type RoamOpened =
   /** `text` goes into the message field, after what is there. */
-  | Readonly<{ kind: 'new'; text?: string }>
-  | (Readonly<{ kind: 'session' }> & RoamSessionTarget)
-  | Readonly<{ kind: 'section'; section: string; item: RoamListItem }>
+  Readonly<{ kind: 'new'; text?: string }> | (Readonly<{ kind: 'session' }> & RoamSessionTarget)
 
 const [asked, setAsked] = createSignal<
   Readonly<{ workspaceId: string; opened: RoamOpened }> | undefined
@@ -31,11 +29,6 @@ const [asked, setAsked] = createSignal<
  * has this workspace and Roam is on. */
 export function openRoamSession(workspaceId: string, target: RoamSessionTarget): void {
   setAsked({ workspaceId, opened: { kind: 'session', ...target } })
-}
-
-/** The same for an item of a section in `areas.ts`, such as an earlier conversation. */
-export function openRoamItem(workspaceId: string, section: string, item: RoamListItem): void {
-  setAsked({ workspaceId, opened: { kind: 'section', section, item } })
 }
 
 // The session this window has open, so that a reload opens it again. The window's own storage: it ends

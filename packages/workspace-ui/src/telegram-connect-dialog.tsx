@@ -99,7 +99,7 @@ function problem(provider: MessagingProvider, cause: unknown) {
     case 'credential_store_unavailable':
       return KEYRING_REFUSED
     case 'messaging_host_unsupported':
-      return `Octy’s Pi host on this computer does not support ${name} yet.`
+      return `${name} needs Pi Roam running on this computer. Open Settings › Machines to see how it is doing.`
     default:
       return 'The messaging connection could not be updated.'
   }
@@ -357,8 +357,8 @@ export function MessagingConnectDialog(
                   when={available(latest())}
                   fallback={
                     <p role="status" class="text-sm text-muted-foreground">
-                      {name()} needs Octy’s Pi host running on this computer. Turn it on in Machines
-                      › Octy, then come back here.
+                      {name()} needs Pi Roam running on this computer. Open Settings › Machines to
+                      see how it is doing, then come back here.
                     </p>
                   }
                 >

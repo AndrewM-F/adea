@@ -140,7 +140,7 @@ const hostWith = (roam: RoamConnection<RoamAgentOps>, first?: RoamOpened) => {
 test('another session never shows the views of the one before', async () => {
   const { roam } = connect()
   const { host } = hostWith(roam, { kind: 'session', session: 's1' })
-  const root = show(() => <RoamPane host={host} client={{} as never} workspaceId="w1" />)
+  const root = show(() => <RoamPane host={host} workspaceId="w1" />)
   await until(() => button(root, 'Boards, widgets and previews') !== undefined, 'the buttons')
   button(root, 'Boards, widgets and previews')!.click()
   await until(() => root.textContent?.includes('Board of s1') === true, 'the first boards')
@@ -152,7 +152,7 @@ test('another session never shows the views of the one before', async () => {
 test('an answer being written stays when the same session is told again', async () => {
   const { roam, watches } = connect()
   const { host, setSessions } = hostWith(roam, { kind: 'session', session: 's1' })
-  const root = show(() => <RoamPane host={host} client={{} as never} workspaceId="w1" />)
+  const root = show(() => <RoamPane host={host} workspaceId="w1" />)
   await until(
     () => root.querySelector('textarea[aria-label="Your answer"]') !== null,
     'the request'
@@ -174,7 +174,7 @@ test('an answer being written stays when the same session is told again', async 
 test('the open session is read up to its newest answer, also the first time', async () => {
   const { roam, made } = connect()
   const { host, setSessions } = hostWith(roam, { kind: 'session', session: 's1' })
-  show(() => <RoamPane host={host} client={{} as never} workspaceId="w1" />)
+  show(() => <RoamPane host={host} workspaceId="w1" />)
   await settle()
   setSessions([row('s1'), row('s2', 4)])
   flush()

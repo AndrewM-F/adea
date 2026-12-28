@@ -18,7 +18,7 @@ import {
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
-import { openLocalHostSession, signLocalKeyring } from '../shell/src/local-agent/host-session'
+import { signLocalKeyring } from '../shell/src/local-agent/host-session'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import {
   assertCloudKeyringBody,
@@ -207,18 +207,6 @@ describe('the loopback keyring', () => {
       keyring.entries.map((entry) => entry.senderKeyId)
     )
     expect(legacy.entries.map((entry) => entry.senderKeyId)).toContain(approver.signing.keyId)
-
-    // Such a host refuses the lower revision (400) and keeps its own; the session still opens.
-    const held: { keyring: AuthorizedSenderKeyring } = { keyring: legacy }
-    const fetchImpl = (async (_url: URL, init: RequestInit) => {
-      const offered = JSON.parse(String(init.body)) as AuthorizedSenderKeyring
-      if (offered.revision < held.keyring.revision) return new Response(null, { status: 400 })
-      held.keyring = offered
-      return new Response(null, { status: 204 })
-    }) as unknown as typeof fetch
-    const session = await openLocalHostSession(target, { fetchImpl })
-    expect(held.keyring).toBe(legacy)
-    expect(session.keyring.revision).toBe(LOCAL_KEYRING_REVISION)
   })
 })
 

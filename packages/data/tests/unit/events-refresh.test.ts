@@ -19,7 +19,7 @@ import {
   readStateQueryKeys,
   taskQueryKeys,
 } from '../../src/index'
-import { controlPlaneQueryKeys } from '../../src/control-plane'
+import { modelConnectionsQueryKeys } from '../../src/model-connections'
 
 const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
 const url = `/api/v1/workspaces/${workspaceId}/events`
@@ -101,7 +101,7 @@ function openConversationCache() {
     taskQueryKeys.list(workspaceId),
     agentQueryKeys.list(workspaceId),
     artifactQueryKeys.list(workspaceId),
-    controlPlaneQueryKeys.providerKeys(workspaceId),
+    modelConnectionsQueryKeys.list(workspaceId),
   ]
   const fetched: string[] = []
   const unsubscribes: Array<() => void> = []
@@ -477,12 +477,10 @@ test('a cursorless connect refreshes lists read before it, once, and keeps the p
   })
   await settle()
   // Every observed, event-covered list predates the connect; the Control
-  // Plane provider keys have no event coverage and keep their own staleness.
+  // Plane model connections have no event coverage and keep their own staleness.
   expect(cache.fetched).toContain(JSON.stringify(channelQueryKeys.list(workspaceId)))
   expect(cache.fetched).toContain(JSON.stringify(taskQueryKeys.list(workspaceId)))
-  expect(cache.fetched).not.toContain(
-    JSON.stringify(controlPlaneQueryKeys.providerKeys(workspaceId))
-  )
+  expect(cache.fetched).not.toContain(JSON.stringify(modelConnectionsQueryKeys.list(workspaceId)))
   expect(subscription.appliedSequence()).toBe(9)
   const before = cache.fetched.length
 
@@ -596,11 +594,9 @@ test('a gap leaves subtrees no event describes to their own staleness', async ()
   expect(cache.invalidated()).toContain(
     JSON.stringify(messageQueryKeys.page(workspaceId, otherChannel, { tail: true }))
   )
-  expect(cache.fetched).not.toContain(
-    JSON.stringify(controlPlaneQueryKeys.providerKeys(workspaceId))
-  )
+  expect(cache.fetched).not.toContain(JSON.stringify(modelConnectionsQueryKeys.list(workspaceId)))
   expect(cache.invalidated()).not.toContain(
-    JSON.stringify(controlPlaneQueryKeys.providerKeys(workspaceId))
+    JSON.stringify(modelConnectionsQueryKeys.list(workspaceId))
   )
   cache.stop()
 })

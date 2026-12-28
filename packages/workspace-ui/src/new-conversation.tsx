@@ -188,7 +188,7 @@ export function NewConversationSurface(props: {
   const models = createMemo(() =>
     rankSelectableModels(projectSelectableModels(keptData(inventory)), readCostLatencyPreference())
   )
-  // Why the lead has no model (the Pi host is down, no provider key yet), with its one-click fix.
+  // Why the lead has no model (Pi Roam isn't running, no provider yet), with its one-click fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
   const setupFooter = () => {
     const action = isLead() ? setup.block()?.action : undefined

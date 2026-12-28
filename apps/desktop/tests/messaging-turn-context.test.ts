@@ -1,16 +1,12 @@
-// What an outside chat's turn hands the Pi host (docs/specs/local-content.md, "External messaging
-// conversations"). Telegram and the host session are stand-ins; the local agent is the real one.
-import { afterAll, expect, mock, test } from 'bun:test'
+// What an outside chat's turn hands Pi Roam (docs/specs/local-content.md, "External messaging
+// conversations"). Telegram and Pi Roam are stand-ins; the local agent is the real one.
+import { expect, test } from 'bun:test'
 
-import * as hostSession from '../shell/src/local-agent/host-session'
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
-
-const HOST_SESSION = '../shell/src/local-agent/host-session'
-const original = { ...hostSession }
-afterAll(() => void mock.module(HOST_SESSION, () => original))
+import { scriptedEngine } from './support/engine-stand-in'
 
 const SKILL = {
   id: 'skill-one',
@@ -26,23 +22,13 @@ test('a chat app turn follows the instructions and skills set for its agent', as
   const pairing = deriveLocalPiDevicePairing(seed, identity)
   const home = pairing.controlPlaneWorkspaceId
   const delivered: { messageRef: string; sealedContext: never }[] = []
-  mock.module(HOST_SESSION, () => ({
-    ...original,
-    openLocalHostSession: async () => ({
-      workspaceId: home,
-      principalId: pairing.relay.principalId,
-      lead: {
-        device: async () => ({
-          features: { leadIntentConversationSession: true, leadIntentExternalMessaging: true },
-        }),
-        collectPrepare: async () => null,
-        deliverIntent: async (intent: never) => void delivered.push(intent),
-        prepare: async () => {
-          throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
-        },
-      },
-    }),
-  }))
+  const lead = {
+    collectPrepare: async () => null,
+    deliverIntent: async (intent: never) => void delivered.push(intent),
+    prepare: async () => {
+      throw Object.assign(new Error('not in this test'), { code: 'RELAY_UNAVAILABLE' })
+    },
+  }
   let updates: unknown[] = [
     {
       update_id: 1,
@@ -71,13 +57,8 @@ test('a chat app turn follows the instructions and skills set for its agent', as
   const local = createLocalAgent({
     store,
     scope: () => ({ identity, pairing }),
-    host: () => ({
-      workspaceId: home,
-      hostOrigin: 'http://127.0.0.1:1',
-      identity,
-      pairing,
-      ready: () => true,
-    }),
+    host: () => undefined,
+    roamTurns: scriptedEngine(() => ({ lead })),
     authorizeMessaging: () => true,
     messagingSecrets: {
       get: () => ['1', 'x'.repeat(35)].join(':'),

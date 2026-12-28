@@ -476,14 +476,8 @@ export function buildTasks(
           ? buildsOf([...closure(byName, web)]).map((dep) => taskName(dep, 'build'))
           : []
         const desktopBuilds = [...new Set([...selfBuild, ...webBuilds])]
-        // Real Pi host suites stay in adea:desktop-tools, where the exact current bundle
-        // and the pinned historic checkout are staged and missing or skipped cases fail.
         tasks[name] = {
-          command:
-            `${runTests(workspace)} --path-ignore-patterns="**/git-status-watcher.test.ts"` +
-            ' --path-ignore-patterns="**/local-agent-live.test.ts"' +
-            ' --path-ignore-patterns="**/local-agent-pi-agents-live.test.ts"' +
-            ' --path-ignore-patterns="**/pi-store-transition-live.test.ts"',
+          command: `${runTests(workspace)} --path-ignore-patterns="**/git-status-watcher.test.ts"`,
           dependsOn: ['orch:toolchain', ...desktopBuilds, 'orch:desktop-watcher'],
           cache: false,
         }

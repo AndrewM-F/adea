@@ -75,8 +75,6 @@ export type CliConfig = Readonly<{
   updateChannel?: CliUpdateChannel
   /** What `adea sync on` turned on for encrypted cloud sync. Absent means nothing. */
   sync?: readonly CliSyncKind[]
-  /** `adea roam on`: a serve with the headless Dev Runtime also runs Pi Roam. Absent means off. */
-  roamTurns?: true
   /** `adea roam model use`: the model new Pi Roam chats start with, as `<provider>/<model>`. */
   roamModel?: string
 }>
@@ -128,7 +126,6 @@ function parseCliConfig(value: Record<string, unknown>): CliConfig {
     workspaceId?: string
     updateChannel?: CliUpdateChannel
     sync?: readonly CliSyncKind[]
-    roamTurns?: true
     roamModel?: string
   } = {}
   if (value.secretStore === 'keychain' || value.secretStore === 'file')
@@ -144,7 +141,6 @@ function parseCliConfig(value: Record<string, unknown>): CliConfig {
     const sync = CLI_SYNC_KINDS.filter((kind) => (value.sync as unknown[]).includes(kind))
     if (sync.length > 0) config.sync = sync
   }
-  if (value.roamTurns === true) config.roamTurns = true
   if (typeof value.roamModel === 'string' && isRoamModelName(value.roamModel))
     config.roamModel = value.roamModel
   return config
@@ -168,11 +164,6 @@ export type CliServeStatus = Readonly<{
   relayAdmission?: PiDeviceRelayAdmission
   workspaceId: string | null
   hostPort: number
-  /**
-   * The Control Plane workspace of the Pi host serve runs on `hostPort` (its pairing's
-   * `controlPlaneWorkspaceId`), which names its store; null before a host started.
-   */
-  hostWorkspaceId?: string | null
   /** For `host_not_ready`: the code the Pi host named for not starting, when it named one. */
   reason?: string
   /** The `host:port` routes `adea serve --listen` accepts direct pairing on; absent without it. */
@@ -182,11 +173,6 @@ export type CliServeStatus = Readonly<{
   roam?: string
   /** Identifies this Windows serve when a local service command requests a clean stop. */
   stopRequestId?: string
-  /**
-   * The machine name serve pairs under (`--name`, else the host name). Other commands that pair
-   * again, such as `adea provider`, reuse it so they never rename the machine.
-   */
-  displayName?: string
   /** The release this serve runs, which `adea update` keeps; absent from older releases' serves. */
   version?: string
   startedAt: string
@@ -219,7 +205,6 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
       : {}),
     workspaceId: typeof value.workspaceId === 'string' ? value.workspaceId : null,
     hostPort: value.hostPort,
-    hostWorkspaceId: typeof value.hostWorkspaceId === 'string' ? value.hostWorkspaceId : null,
     ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
     ...(Array.isArray(value.listening) &&
     value.listening.every((route: unknown) => typeof route === 'string')
@@ -229,9 +214,6 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     ...(typeof value.roam === 'string' ? { roam: value.roam } : {}),
     ...(typeof value.stopRequestId === 'string' && UUID.test(value.stopRequestId)
       ? { stopRequestId: value.stopRequestId }
-      : {}),
-    ...(typeof value.displayName === 'string' && value.displayName.trim() !== ''
-      ? { displayName: value.displayName }
       : {}),
     ...(typeof value.version === 'string' ? { version: value.version } : {}),
     startedAt: value.startedAt,
@@ -629,6 +611,62 @@ export function readDirectPairRequest(
     now() - value.requestedAt <= freshMs
     ? value.requestId
     : undefined
+}
+
+const runRequestPath = (dataDir: string) => join(dataDir, 'cli', 'run-request.json')
+const runAnswerPath = (dataDir: string) => join(dataDir, 'cli', 'run-answer.json')
+
+/** What a turn of `adea run` came to: the agent's words, or the code it stopped with. */
+export type RunAnswer = Readonly<{ reply: string } | { code: string }>
+
+/** `adea run` asks the running serve for one turn. Each file is owner-only and gone once taken. */
+export function requestRun(dataDir: string, prompt: string, now: () => number = Date.now): string {
+  const requestId = randomBytes(12).toString('base64url')
+  rmSync(runAnswerPath(dataDir), { force: true })
+  writeJson(runRequestPath(dataDir), { requestId, prompt, requestedAt: now() })
+  return requestId
+}
+
+/** The waiting request, once. One older than `freshMs` was given up on, so it runs nothing. */
+export function takeRunRequest(
+  dataDir: string,
+  freshMs: number,
+  now: () => number = Date.now
+): Readonly<{ requestId: string; prompt: string }> | undefined {
+  const value = readJson(runRequestPath(dataDir)) as Record<string, unknown> | undefined
+  if (!value) return undefined
+  rmSync(runRequestPath(dataDir), { force: true })
+  const { requestId, prompt, requestedAt } = value
+  return typeof requestId === 'string' &&
+    typeof prompt === 'string' &&
+    typeof requestedAt === 'number' &&
+    now() - requestedAt <= freshMs
+    ? { requestId, prompt }
+    : undefined
+}
+
+export function writeRunAnswer(dataDir: string, requestId: string, answer: RunAnswer): void {
+  writeJson(runAnswerPath(dataDir), { requestId, answer })
+}
+
+/** Whether serve has taken the request, and its answer once there is one. */
+export function readRun(
+  dataDir: string,
+  requestId: string
+): Readonly<{ taken: boolean; answer?: RunAnswer }> {
+  const asked = readJson(runRequestPath(dataDir)) as { requestId?: unknown } | undefined
+  const told = readJson(runAnswerPath(dataDir)) as
+    | { requestId?: unknown; answer?: RunAnswer }
+    | undefined
+  if (told?.requestId !== requestId || !told.answer)
+    return { taken: asked?.requestId !== requestId }
+  rmSync(runAnswerPath(dataDir), { force: true })
+  return { taken: true, answer: told.answer }
+}
+
+/** `adea run` gave up before serve took its request. */
+export function withdrawRun(dataDir: string): void {
+  rmSync(runRequestPath(dataDir), { force: true })
 }
 
 /** A code serve issued, for `adea pair` to show once. Owner-only, and removed once shown. */

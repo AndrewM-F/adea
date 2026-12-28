@@ -826,6 +826,40 @@ describe('a new session', () => {
     await until(() => document.activeElement === field(view.root), 'the field to have focus')
   })
 
+  test('while Pi Roam is not there yet it says so, and nothing can be sent until it is', async () => {
+    const view = start()
+    view.leave()
+    let status: object = {
+      on: true,
+      state: 'installing',
+      phase: 'downloading',
+      receivedBytes: 20_000_000,
+      totalBytes: 110_000_000,
+    }
+    const root = show(() => (
+      <RoamNewSession
+        roam={view.roam}
+        workspaceId="home"
+        computer={async () => status as never}
+        onMade={() => {}}
+      />
+    ))
+    type(root, 'half a thought')
+    await until(
+      () => root.textContent?.includes('Pi Roam is being installed. 20 of 110 MB') === true,
+      'the download'
+    )
+    button(root, 'Send message')?.click()
+    await settle()
+    expect(view.made.filter(({ op }) => op === 'sessions.create')).toEqual([])
+    status = { on: true, state: 'failed', code: 'offline' }
+    await until(() => root.textContent?.includes('Connect to the internet') === true, 'why', 5_000)
+    expect(root.querySelector('a[href="#settings/machines"]')).not.toBeNull()
+    status = { on: true, state: 'ready' }
+    await until(() => !root.textContent?.includes('Pi Roam isn’t running'), 'ready', 5_000)
+    expect(field(root).value).toBe('half a thought')
+  })
+
   test('what was typed is there again after a look at another conversation, until it is sent', async () => {
     const view = start()
     await settle()

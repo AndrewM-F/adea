@@ -1,6 +1,7 @@
 // A signed-in group's turn on this computer's Pi Roam, end to end: the window's own relay client
 // seals each step, roam-relay.ts answers it as the machine over a stand-in Roam, and Adea's own
-// checks take the signed answers. What is not a group's turn must reach the Pi host untouched.
+// checks take the signed answers. What is not about a turn or a model must reach the Pi host
+// untouched.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,13 +27,14 @@ import {
 import type { RoamTurnState } from '../../../packages/types/src/roam/turns'
 import { leadTurnDependencies } from '../../web/src/server/lead-turn-composition'
 import { attestedLeadAnswers, relayedLeadCall } from '../../web/src/server/lead-turn-relay'
-import { openLocalHostSession, signLocalKeyring } from '../shell/src/local-agent/host-session'
+import { signLocalKeyring } from '../shell/src/local-agent/host-session'
 import type { RoamSession } from '../shell/src/local-agent/roam-routes'
 import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 import { startPiDeviceRelay, type RelaySocket } from '../shell/src/pi-device/relay-client'
 import { createRoamRelay, readGroupContext } from '../shell/src/pi-device/roam-relay'
+import { openLocalHostSession } from './support/host-session'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -223,8 +225,7 @@ async function setup() {
   }
   const roam = fakeRoam()
   const state = {
-    on: true,
-    shared: false,
+    shared: false as boolean | undefined,
     paid: false,
     keyring: keyring as AuthorizedSenderKeyring,
   }
@@ -242,8 +243,8 @@ async function setup() {
         members: true,
         retryMs: 5,
       }),
-      on: () => state.on,
-      closed: () => state.shared,
+      begin: () => (context.begun += 1),
+      shared: () => state.shared,
       paid: () => state.paid,
       workspaceId,
       deviceId: pairing.runtimeNodeRefId,
@@ -259,6 +260,8 @@ async function setup() {
       for (const message of roam.messages.values()) message.tell.clear()
       context.relay = start()
     },
+    /** How often Roam was asked to start. */
+    begun: 0,
     /** The envelopes the Pi host was handed. */
     toHost: [] as string[],
     roam,
@@ -491,6 +494,7 @@ describe('a signed-in chat or group on Pi Roam', () => {
       replayed: true,
     })
     expect(roam.messages.size).toBe(1)
+    expect(context.begun).toBe(1)
     const { text } = roam.messages.get(id(1))!
     expect(text).toContain('You are Octy, in a group conversation')
     expect(text).toContain('Dana: We leave on Friday')
@@ -583,28 +587,44 @@ describe('a signed-in chat or group on Pi Roam', () => {
     })
   })
 
-  test('leaves everything else to the Pi host, still sealed', async () => {
+  test('leaves what is not about a turn to the Pi host, still sealed', async () => {
     const context = await setup()
-    const direct = JSON.stringify({
-      schemaVersion: 'lead-context/v1',
-      instructions: 'You are Octy, an agent the person created in ADEA.',
+    const { pairing, primary, relay } = context
+    const send = async (path: string) =>
+      relay.answer(
+        await sealedBy(context, pairing.relay.principalId, primary, { path, body: { payload: {} } })
+      )
+    for (const path of ['/v1/user-workflows/list', '/v1/provider-credentials/list'])
+      expect(await send(path)).toBeUndefined()
+    // A turn that this computer does not know is refused here, in a sealed answer.
+    for (const path of [
+      '/v3/pi-durable/lead-dispatches/status',
+      '/v1/pi-durable/child-publication/current',
+    ])
+      expect(await send(path)).toMatchObject({ status: 200 })
+    await expect(context.lead.status(`dispatch_${'0'.repeat(32)}`)).rejects.toMatchObject({
+      code: 'PI_LEAD_DISPATCH_NOT_FOUND',
     })
-    const others: [string, Partial<RelayLeadIntent>?][] = [
-      [direct],
-      // The Pi host answered here before, so it has the conversation.
-      [groupText({ answered: true })],
-      [groupText(), { conversationRef: undefined, sealedContext: undefined }],
+    expect(context.toHost).toEqual([])
+  })
+
+  test('a turn that can’t be read exactly is refused, and nothing is sent', async () => {
+    const context = await setup()
+    const { lead, roam, content } = context
+    const lookalike = JSON.parse(groupText()) as { instructions: string }
+    lookalike.instructions = lookalike.instructions.replace('People in the group', 'People')
+    const elsewhere = await content.sealField('message-other', 'lead-context', groupText())
+    const cases: [string, Partial<RelayLeadIntent>, string?][] = [
+      ['RELAY_INTENT_INVALID', {}, JSON.stringify(lookalike)],
+      ['RELAY_INTENT_INVALID', { conversationRef: undefined, sealedContext: undefined }],
+      ['RELAY_INTENT_INVALID', { workspaceId: 'another' }],
+      ['RELAY_CONTENT_UNAVAILABLE', { sealedContext: elsewhere }],
     ]
-    for (const [index, [beside, more]] of others.entries()) {
-      const intent = await intentOf(context, id(index + 1), 'Hello', beside, more)
-      expect(context.lead.deliverIntent(intent)).rejects.toMatchObject({ code: 'FROM_HOST' })
-      await until(() => context.toHost.length === index + 1)
+    for (const [code, more, beside = groupText()] of cases) {
+      const intent = await intentOf(context, id(1), 'Hello', beside, more)
+      await expect(lead.deliverIntent(intent)).rejects.toMatchObject({ code })
     }
-    expect(context.lead.status(`dispatch_${'0'.repeat(32)}`)).rejects.toMatchObject({
-      code: 'FROM_HOST',
-    })
-    await until(() => context.toHost.length === others.length + 1)
-    expect(context.roam.messages.size).toBe(0)
+    expect([roam.messages.size, context.begun, context.toHost.length]).toEqual([0, 0, 0])
   })
 
   test('a model picked in a signed-in window is one of Roam’s, and of the workspace where it pays', async () => {
@@ -650,16 +670,16 @@ describe('a signed-in chat or group on Pi Roam', () => {
       'PROVIDER_POLICY_DENIED'
     )
 
-    // In a shared workspace that does not pay, the Pi host still has a person's own chats.
+    // In a shared workspace that does not pay, the owner's own models answer.
     state.paid = false
-    expect(models.listModelConnections(workspaceId)).rejects.toThrow()
-    await until(() => context.toHost.length > 0)
+    await refOf('m')
+    expect(context.toHost).toEqual([])
   })
 
   test('a chat of one’s own runs in Roam from its first message on', async () => {
     const context = await setup()
-    const { roam, lead } = context
-    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '\n' })
+    const { roam } = context
+    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
     const told = JSON.stringify({
       schemaVersion: 'lead-context/v1',
       instructions: 'Dana likes tea.',
@@ -677,38 +697,52 @@ describe('a signed-in chat or group on Pi Roam', () => {
     // It has its tools: nobody else is there.
     expect([...roam.above.get(first!.session)!]).toContain('files')
     expect(roam.closed.size).toBe(0)
-    // Switched off, it is not handed to the Pi host, which knows none of it. Others are.
-    context.state.on = false
-    await begin(context, await intentOf(context, id(4), 'Still there?', ''))
+    // So does one that the old engine had: it goes on in a new session.
     const other = { conversationRef: `conv_${'b'.repeat(64)}` }
-    const fresh = await intentOf(context, id(5), 'Hello', start, other)
-    expect(lead.deliverIntent(fresh)).rejects.toMatchObject({ code: 'FROM_HOST' })
-    await until(() => context.toHost.length === 1)
+    await begin(context, await intentOf(context, id(4), 'Still there?', '', other))
+    expect(roam.messages.get(id(4))!.session).not.toBe(first!.session)
+    expect(context.toHost).toEqual([])
   })
 
-  test('a chat of one’s own stays with the Pi host in a shared workspace, or for another', async () => {
+  test('a chat of one’s own only answers in a shared workspace, and for another member', async () => {
     const context = await setup()
+    const { roam } = context
     const { sam, signing, listed } = await samIn(context)
-    context.state.keyring = await listed({}, (context.keyring as any).revision + 1)
-    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '\n' })
-    const more = { canonicalActorPrincipalId: sam.principalId }
-    const intent = await intentOf(context, id(1), 'Hello', start, more)
-    const asked = await sealedBy(context, sam.principalId, signing, {
-      path: INTENTS,
-      body: { intent },
+    context.state.keyring = await listed({}, 5)
+    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
+    const intent = await intentOf(context, id(1), 'Hello', start, {
+      canonicalActorPrincipalId: sam.principalId,
     })
-    expect(await context.relay.answer(asked)).toBeUndefined()
+    const LEAD = '/v3/pi-durable/lead-dispatches'
+    let sent = 0
+    const send = async (path: string, body: unknown) =>
+      context.relay.answer(
+        await sealedBy(context, sam.principalId, signing, { path, body }, (sent += 1))
+      )
+    await send(INTENTS, { intent })
+    await send(`${LEAD}/prepare`, { payload: { intentId: id(1) } })
+    const [name] = readdirSync(join(context.dir, 'relay', 'turns'))
+    const kept = JSON.parse(readFileSync(join(context.dir, 'relay', 'turns', name!), 'utf8'))
+    const { preparationRef } = kept.selection
+    await send(`${LEAD}/dispatch`, { payload: { intentId: id(1), preparationRef } })
+    await until(() => roam.messages.get(id(1)))
     context.state.shared = true
-    const own = await intentOf(context, id(2), 'Hello', start)
-    expect(context.lead.deliverIntent(own)).rejects.toMatchObject({ code: 'FROM_HOST' })
-    await until(() => context.toHost.length === 1)
-    expect(context.roam.messages.size).toBe(0)
+    await begin(context, await intentOf(context, id(2), 'Hello', start))
+    const sessions = [id(1), id(2)].map((each) => roam.messages.get(each)!.session)
+    expect(new Set(sessions).size).toBe(2)
+    expect([...roam.closed].toSorted()).toEqual(sessions.toSorted())
+    expect(sessions.map((each) => [...roam.above.get(each)!])).toEqual([['key'], ['key']])
+    // Alone again, the owner has their open session.
+    context.state.shared = false
+    await begin(context, await intentOf(context, id(3), 'And now?', ''))
+    expect([...roam.above.get(roam.messages.get(id(3))!.session)!]).toContain('files')
+    expect(context.toHost).toEqual([])
   })
 
   test('takes a follow-up, an answer and a decision while it works', async () => {
     const context = await setup()
     const { roam, lead } = context
-    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '\n' })
+    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
     const { dispatchId } = await begin(context, await intentOf(context, id(1), 'Hello', start))
     const messageId = `message-${id(1)}`
     await until(async () => (await lead.status(dispatchId)).data.state === 'running')
@@ -763,7 +797,7 @@ describe('a signed-in chat or group on Pi Roam', () => {
     const { lead, roam } = context
     const authority = authorityOf(context, id(1))
     // A chat of one's own: only its agent has tools.
-    const own = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '\n' })
+    const own = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
     const { prepared, dispatchId } = await begin(
       context,
       await intentOf(context, id(1), 'Pack a list', own)
@@ -837,7 +871,7 @@ describe('a signed-in chat or group on Pi Roam', () => {
   test('hands over what an agent wants to remember once, with the end of its turn', async () => {
     const context = await setup()
     const { roam, lead } = context
-    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '\n' })
+    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
     const { dispatchId } = await begin(context, await intentOf(context, id(1), 'Hello', start))
     const tea = { key: 'k1', text: 'Tea: no milk' }
     expect(await context.relay.propose(REF, tea)).toBe(true)
@@ -893,6 +927,19 @@ describe('a signed-in chat or group on Pi Roam', () => {
     await until(failed, 2_000)
     expect([...roam.messages.keys()]).toEqual([id(1)])
   }, 20_000)
+
+  test('where nobody says so, a workspace is shared once another person is on its keyring', async () => {
+    const context = await setup()
+    const { roam } = context
+    context.state.shared = undefined
+    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
+    await begin(context, await intentOf(context, id(1), 'Hello', start))
+    expect(roam.closed.size).toBe(0)
+    const { listed } = await samIn(context)
+    context.state.keyring = await listed({}, 5)
+    await begin(context, await intentOf(context, id(2), 'Hello', start))
+    expect([...roam.closed]).toEqual([roam.messages.get(id(2))!.session])
+  })
 
   test('a workspace that pays is shown as the payer, and pays for every group there', async () => {
     const context = await setup()
@@ -986,7 +1033,7 @@ describe('a signed-in chat or group on Pi Roam', () => {
     const context = await setup()
     const { roam, lead } = context
     Object.assign(context.state, { shared: true, paid: true })
-    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '\n' })
+    const start = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
     await begin(context, await intentOf(context, id(1), 'Hello', start))
     roam.tell(id(1), { state: 'answered', text: 'Hi.', entry: 2 })
     // The workspace pays for another model now, and nobody sees this session to pick it.
@@ -996,14 +1043,14 @@ describe('a signed-in chat or group on Pi Roam', () => {
     expect([first!.model, second!.model]).toEqual(['work/standard', 'work/better'])
     expect(second!.session).toBe(first!.session)
     expect([...roam.above.get(first!.session)!]).toContain('files')
-    // It is not handed on while the workspace can't pay, also after a restart, and nothing is sent.
-    Object.assign(context.state, { paid: false, on: false })
+    // It waits while the workspace can't pay, also after a restart, and nothing is sent.
+    context.state.paid = false
     context.restart()
     await lead.deliverIntent(await intentOf(context, id(3), 'Still?', ''))
     await expect(lead.prepare(id(3))).rejects.toMatchObject({ code: 'PI_LEAD_UNAVAILABLE' })
     expect(roam.messages.size).toBe(2)
     expect(context.toHost).toEqual([])
-    Object.assign(context.state, { paid: true, on: true })
+    context.state.paid = true
     await begin(context, await intentOf(context, id(4), 'Now?', ''))
     expect(roam.messages.get(id(4))!.session).toBe(first!.session)
   })
@@ -1043,38 +1090,6 @@ describe('a signed-in chat or group on Pi Roam', () => {
     expect(context.toHost).toEqual([])
   })
 
-  test('a conversation the Pi host was given stays there', async () => {
-    const context = await setup()
-    const one = await begin(context, await intentOf(context, id(1)))
-    context.state.on = false
-    const more = await intentOf(context, id(2), 'And you?', groupText({ answered: true }))
-    await context.lead.deliverIntent(more).catch(() => undefined)
-    context.state.on = true
-    const back = await intentOf(context, id(3), 'Again', groupText({ answered: true }))
-    await context.lead.deliverIntent(back).catch(() => undefined)
-    expect(context.toHost).toHaveLength(2)
-    // Handed over again while Roam would take it, a turn the host was given stays with the host.
-    const third = await intentOf(context, id(4), 'Third', groupText(), {
-      conversationRef: `conv_${'b'.repeat(64)}`,
-    })
-    context.state.on = false
-    await context.lead.deliverIntent(third).catch(() => undefined)
-    context.state.on = true
-    await context.lead.deliverIntent(third).catch(() => undefined)
-    expect(context.toHost).toHaveLength(4)
-    // The turn that already runs here is still answered here.
-    expect((await context.lead.status(one.dispatchId)).data.state).toBeString()
-  })
-
-  test('switched off, new turns are the Pi host’s and nothing is opened', async () => {
-    const context = await setup()
-    context.state.on = false
-    context.state.keyring = undefined as never
-    await context.lead.deliverIntent(await intentOf(context, id(1))).catch(() => undefined)
-    expect(context.toHost).toHaveLength(1)
-    expect(readdirSync(join(context.dir, 'relay', 'turns'))).toEqual([])
-  })
-
   test('another member, an unknown key and a removed key get nothing from Roam', async () => {
     const context = await setup()
     const { sam, signing, listed } = await samIn(context)
@@ -1090,7 +1105,8 @@ describe('a signed-in chat or group on Pi Roam', () => {
     const posing = { path: INTENTS, body: { intent: asAnother } }
     expect(
       await context.relay.answer(await sealedBy(context, sam.principalId, signing, posing))
-    ).toBeUndefined()
+    ).toMatchObject({ status: 200 })
+    expect(readdirSync(join(context.dir, 'relay', 'turns'))).toEqual([])
     // Someone who joined later can't stop the owner's turn, or read it.
     const { dispatchId } = await begin(context, await intentOf(context, id(2)))
     const stop = await sealedBy(context, sam.principalId, signing, {
@@ -1128,12 +1144,13 @@ describe('a signed-in chat or group on Pi Roam', () => {
 })
 
 test('reads only the text the window writes for a group', () => {
-  expect(readGroupContext(groupText())).toMatchObject({ alone: true, answeredBefore: false })
-  expect(readGroupContext(groupText({ answered: true }))).toMatchObject({ answeredBefore: true })
+  expect(readGroupContext(groupText())).toMatchObject({ alone: true })
   expect(readGroupContext(groupText({ people: ['Dana', 'Sam'] }))).toMatchObject({ alone: false })
   expect(readGroupContext(groupText({ people: [] }))).toMatchObject({ alone: false })
-  for (const text of ['', '{}', '{"schemaVersion":"lead-context/v1","instructions":"Hi"}'])
-    expect(readGroupContext(text)).toBeUndefined()
+  for (const more of ['', ',"instructions":"Hi"'])
+    expect(readGroupContext(`{"schemaVersion":"lead-context/v1"${more}}`)).toBeUndefined()
+  for (const text of ['', '{}', groupText().replace('Agents in the group', 'Agents')])
+    expect(readGroupContext(text)).toBe('unreadable')
 })
 
 test('the relay asks Roam first, and tells it a keyring only once the host took it', async () => {

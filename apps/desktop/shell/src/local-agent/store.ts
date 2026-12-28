@@ -4,19 +4,8 @@
 // sealed (under this machine's content key), exactly as the hosted store keeps them, so a signed-in
 // machine can later copy them to Adea without ever holding plaintext there.
 import { Database } from 'bun:sqlite'
-import { createHash } from 'node:crypto'
-import {
-  closeSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  realpathSync,
-  statSync,
-} from 'node:fs'
-import { open } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { goodCopyPath, placeGoodCopy, removeStore, setAsideStore } from '../store-good-copy'
 import type {
   ChannelBinding,
@@ -557,25 +546,6 @@ const messageOf = (row: Row): StoredMessage => {
   }
 }
 
-const readableJson = (value: unknown, otherwise: string | null) => {
-  try {
-    if (typeof value === 'string' && JSON.parse(value) !== null) return value
-  } catch {
-    // Damaged.
-  }
-  return otherwise
-}
-
-/** A message of the archive: a part of it that is damaged is left out, and hides nothing else. */
-const archivedMessageOf = (row: Row): StoredMessage =>
-  messageOf({
-    ...row,
-    sender: readableJson(row.sender, '{}'),
-    body_sealed: readableJson(row.body_sealed, null),
-    body_status: readableJson(row.body_status, null),
-    mentions: readableJson(row.mentions, '[]'),
-  })
-
 const agentOf = (row: Row): StoredAgent => ({
   id: row.id as string,
   name: row.name as string,
@@ -973,11 +943,6 @@ function channelDeliveryFromRow(row: Row): ChannelDelivery {
   }
 }
 
-// Only the archive reader below can pass an already-open read-only database. Ordinary callers
-// still use the live initialization path and receive the same inferred store API.
-const ARCHIVE_OPEN = Symbol('legacy-archive-open')
-type ArchiveOpen = Readonly<{ key: typeof ARCHIVE_OPEN; db: Database }>
-
 /** Where the personal workspace's conversations live on this machine. */
 export const localAgentStorePath = (dataDir: string) =>
   join(dataDir, 'local-agent', 'conversations.sqlite')
@@ -1031,25 +996,25 @@ function prepareStore(db: Database): void {
       `CREATE INDEX IF NOT EXISTS lead_turns_dispatched ON lead_turns (json_extract(${STATUS}, '$.dispatchId'))`
     )
     db.exec('CREATE INDEX IF NOT EXISTS lead_turns_by_sequence ON lead_turns (created_seq)')
+    // A turn left open by a version whose turns ran outside Pi Roam has nothing left to end it.
+    db.exec(`UPDATE lead_turns SET status = json_set(status, '$.state', 'cancelled')
+      WHERE restored = 0 AND ${unfinished()} AND ${turnField('$.state')} <> 'timed_out'
+        AND (host IS NULL OR host NOT GLOB 'pi-roam*')`)
   }).immediate()
 }
 
 /** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
-export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
-  const archiveDb = archive?.key === ARCHIVE_OPEN ? archive.db : undefined
-  if (!archiveDb && path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const db = archiveDb ?? new Database(path)
-  if (!archiveDb) {
-    try {
-      prepareStore(db)
-    } catch (error) {
-      // Each request tries to open the store again: a damaged one must not use up the open files.
-      db.close()
-      throw error
-    }
+export function openLocalAgentStore(path: string) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const db = new Database(path)
+  try {
+    prepareStore(db)
+  } catch (error) {
+    // Each request tries to open the store again: a damaged one must not use up the open files.
+    db.close()
+    throw error
   }
 
-  const readMessage = archiveDb ? archivedMessageOf : messageOf
   const one = (sql: string, ...params: (string | number | null)[]) =>
     db.query(sql).get(...params) as Row | null
   const all = (sql: string, ...params: (string | number | null)[]) =>
@@ -1501,11 +1466,11 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         channelId,
         key
       )
-      return row ? readMessage(row) : undefined
+      return row ? messageOf(row) : undefined
     },
     message(id: string): StoredMessage | undefined {
       const row = one('SELECT * FROM messages WHERE id = ?', id)
-      return row ? readMessage(row) : undefined
+      return row ? messageOf(row) : undefined
     },
     latestSequence(channelId: string): number {
       return (
@@ -1607,7 +1572,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
           take
         )
         const more = rows.length > page.limit
-        return { messages: rows.slice(0, page.limit).toReversed().map(readMessage), more }
+        return { messages: rows.slice(0, page.limit).toReversed().map(messageOf), more }
       }
       rows = all(
         `SELECT * FROM messages WHERE channel_id = ? ${threadSql} AND sequence > ?
@@ -1618,7 +1583,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         take
       )
       return {
-        messages: rows.slice(0, page.limit).map(readMessage),
+        messages: rows.slice(0, page.limit).map(messageOf),
         more: rows.length > page.limit,
       }
     },
@@ -1632,7 +1597,7 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
         replyToMessageId,
         agentId
       )
-      return row ? readMessage(row) : undefined
+      return row ? messageOf(row) : undefined
     },
     editMessage(
       id: string,
@@ -1814,33 +1779,6 @@ export function openLocalAgentStore(path: string, archive?: ArchiveOpen) {
            AND (c.idempotency_key IS NULL OR c.idempotency_key NOT GLOB 'messaging:*')
            AND ${turnField('$.state', 't.status')} = 'awaiting_input'`
       ).map((row) => String(row.intent_id))
-    },
-    /** The turns a host (null: this machine's own) was given since then that may still hold budget. */
-    undecidedLeadTurns(host: string | null, since: string): StoredLeadTurn[] {
-      return all(
-        `SELECT * FROM lead_turns
-         WHERE restored = 0 AND host IS ? AND admitted_at > ?
-           AND json_extract(${STATUS}, '$.dispatchId') IS NOT NULL
-           AND json_extract(${STATUS}, '$.state') IN ('starting', 'running', 'unknown')
-         ORDER BY created_seq`,
-        host,
-        since
-      ).map(turnOf)
-    },
-    /** Whether a turn admitted since then is under way, or waits on the person, on this host. */
-    leadTurnUnderWay(runtimeNodeRefId: string, since: string): boolean {
-      return Boolean(
-        one(
-          `SELECT 1 AS found FROM lead_turns
-           WHERE restored = 0 AND ${unfinished()} AND host IS NULL AND admitted_at > ?
-             AND ${turnField('$.runtimeNodeRefId')} = ?
-             AND ${turnField('$.state')}
-               IN ('dispatch_pending', 'starting', 'running', 'awaiting_input', 'cancelling')
-           LIMIT 1`,
-          since,
-          runtimeNodeRefId
-        )
-      )
     },
     saveLeadTurnStatus(intentId: string, status: Record<string, unknown>): void {
       db.query('UPDATE lead_turns SET status = ? WHERE intent_id = ?').run(
@@ -2155,149 +2093,3 @@ export function openDeviceAgentStore(
     return openLocalAgentStore(path)
   }
 }
-
-// An archive is a closed, owner-provided copy with a verified digest, not a
-// second local writer or a live database path. None of the create/migrate/WAL
-// setup above runs here.
-const ARCHIVE_CHUNK = 4 * 1024 * 1024
-/** A copy up to this size is hashed at once, in a few hundredths of a second. */
-const ARCHIVE_WARM_BYTES = 16 * 1024 * 1024
-/** A file changed this recently could change again without its times showing it. */
-const ARCHIVE_SETTLED_MS = 2_000
-// Every read checks the copy before and after. A file whose identity, size and times are unchanged
-// has unchanged bytes, so a long history is hashed once, not twice for each page.
-const digests = new Map<string, Readonly<{ stat: string; sha256: string }>>()
-
-function archiveFile(path: string) {
-  const stat = lstatSync(path, { bigint: true })
-  if (!stat.isFile() || stat.nlink !== 1n || realpathSync(path) !== path)
-    throw new Error('legacy_archive_unavailable')
-  for (const suffix of ['-wal', '-shm', '-journal']) {
-    if (lstatSync(path + suffix, { throwIfNoEntry: false }))
-      throw new Error('legacy_archive_unavailable')
-  }
-  const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
-  const settlesIn = Number(stat.ctimeMs) + ARCHIVE_SETTLED_MS + 1 - Date.now()
-  return { identity, settlesIn, size: Number(stat.size) }
-}
-
-/** A rollback-journal snapshot doesn't create or recover WAL sidecars on read. */
-function assertArchiveHead(chunk: Buffer, size: number): void {
-  if (
-    chunk.subarray(0, 16).toString('ascii') !== 'SQLite format 3\0' ||
-    size < 100 ||
-    chunk[18] !== 1 ||
-    chunk[19] !== 1
-  )
-    throw new Error('legacy_archive_unavailable')
-}
-
-/** Hashes a large copy in pieces, so that the synchronous checks of a read find it known and the
- * app never stands still for it. */
-export async function warmArchiveDigest(path: string): Promise<void> {
-  let { identity, settlesIn, size } = archiveFile(path)
-  if (size <= ARCHIVE_WARM_BYTES || digests.get(path)?.stat === identity) return
-  if (settlesIn > 0) {
-    await new Promise((settled) => setTimeout(settled, settlesIn))
-    ;({ identity, settlesIn } = archiveFile(path))
-  }
-  const hash = createHash('sha256')
-  const chunk = Buffer.allocUnsafe(ARCHIVE_CHUNK)
-  const file = await open(path, 'r')
-  try {
-    for (let first = true; ; first = false) {
-      const { bytesRead } = await file.read(chunk, 0, ARCHIVE_CHUNK, null)
-      if (first) assertArchiveHead(chunk, bytesRead)
-      if (bytesRead === 0) break
-      hash.update(chunk.subarray(0, bytesRead))
-    }
-  } finally {
-    await file.close()
-  }
-  if (settlesIn <= 0 && archiveFile(path).identity === identity)
-    digests.set(path, { stat: identity, sha256: hash.digest('hex') })
-}
-
-export function archiveDigest(path: string): string {
-  const { identity, settlesIn } = archiveFile(path)
-  const known = digests.get(path)
-  if (known?.stat === identity) return known.sha256
-  digests.delete(path)
-  const hash = createHash('sha256')
-  const chunk = Buffer.allocUnsafe(ARCHIVE_CHUNK)
-  const file = openSync(path, 'r')
-  try {
-    for (let first = true; ; first = false) {
-      const size = readSync(file, chunk, 0, ARCHIVE_CHUNK, null)
-      if (first) assertArchiveHead(chunk, size)
-      if (size === 0) break
-      hash.update(chunk.subarray(0, size))
-    }
-  } finally {
-    closeSync(file)
-  }
-  const sha256 = hash.digest('hex')
-  if (settlesIn <= 0) digests.set(path, { stat: identity, sha256 })
-  return sha256
-}
-
-export function openLocalAgentArchiveSnapshot(file: string, expectedSha256: string) {
-  const path = resolve(file)
-  const assertUnchanged = () => {
-    if (!/^[a-f0-9]{64}$/.test(expectedSha256) || archiveDigest(path) !== expectedSha256)
-      throw new Error('legacy_archive_unavailable')
-  }
-  assertUnchanged()
-  const db = new Database(path, { readonly: true })
-  try {
-    db.exec('PRAGMA query_only = ON; PRAGMA trusted_schema = OFF')
-    // Reuse the live store's decoders and read queries, exposing none of its
-    // writer, receipt, admission, or external credential APIs.
-    const store = openLocalAgentStore(path, { key: ARCHIVE_OPEN, db })
-    return {
-      close: () => db.close(),
-      assertUnchanged,
-      channel: store.channel,
-      message: store.message,
-      listMessages: store.listMessages,
-      readState: store.readState,
-      latestSequence: store.latestSequence,
-      channelAgents: store.channelAgents,
-      messageAddress: store.messageAddress,
-      agentName: (id: string) => store.agent(id)?.name,
-      threadReplies: (channelId: string, rootId: string): number =>
-        (
-          db
-            .query(
-              'SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND thread_root_message_id = ?'
-            )
-            .get(channelId, rootId) as { n: number }
-        ).n,
-      project: store.project,
-      projectChannelBinding: store.projectChannelBinding,
-      projectChannelOwner: store.projectChannelOwner,
-      archiveChannels(limit: number): StoredChannel[] {
-        return (
-          db
-            .query('SELECT * FROM channels ORDER BY sort_order, created_at, id LIMIT ?')
-            .all(limit) as Row[]
-        ).map(channelOf)
-      },
-      // Export includes thread replies and tombstones, not just top-level rows.
-      archiveMessages(channelId: string, afterSequence: number, limit: number): StoredMessage[] {
-        return (
-          db
-            .query(
-              'SELECT * FROM messages WHERE channel_id = ? AND sequence > ? ORDER BY sequence LIMIT ?'
-            )
-            .all(channelId, afterSequence, limit) as Row[]
-        ).map(archivedMessageOf)
-      },
-    }
-  } catch (error) {
-    db.close()
-    throw error
-  }
-}
-
-export type LocalAgentArchiveSnapshot = ReturnType<typeof openLocalAgentArchiveSnapshot>

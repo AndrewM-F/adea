@@ -13,7 +13,7 @@ same commit as the update to this page (see [CONTRIBUTING.md](../../CONTRIBUTING
 
 This page describes **identity**: registering a node, proving it is alive,
 rotating its keys, revoking it, and accepting its signed retention receipts.
-It is the substrate every machine's durable Pi agent builds on, Adea Desktop or
+It is the substrate every machine's agents build on, Adea Desktop or
 Adea Server (`adea serve`) on the user's own server (#188, `docs/specs/adea-cli.md`). Execution acceptance belongs to the host: this subsystem does not
 decrypt content or make a machine run anything.
 

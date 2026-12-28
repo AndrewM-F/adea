@@ -247,7 +247,8 @@ The native SDK partition acknowledgement and signal drain do not qualify the und
 browser store, native menu quit, OS credential custody, or production identity/workspace cutover.
 Ordinary production full-mode and Dev View routing are unchanged.
 
-The machine's durable Pi agent follows the same rule. With no signed-in session, no hosted
+The machine's Pi host, which runs automations and standing rules and serves the relay but answers no
+chat, follows the same rule. With no signed-in session, no hosted
 workspace or no network, the shell starts the pinned Pi host on a device-local pairing
 (`pi-device/local-pairing.ts`): a workspace, runtime node and primary device derived from the
 device seed, so they are stable across restarts, with no pairing call, no hosted relay, no keyring
@@ -286,28 +287,19 @@ this machine as the workspace's conversation server (`client.useLocalAgent`, fed
 `local_agent_request`, `local_agent_content` and `local_agent_invoke` commands): channels,
 messages and read state live in a sealed SQLite store under
 `<dataDir>/local-agent/` (`local-agent/store.ts`), every body is sealed under a key derived from
-the device seed and never stored as plaintext, and a Direct Octy turn runs on the device's own Pi
-host. The shell signs those commands with the device key it already holds and posts them to the
-host's `/v1/relay/envelopes` in-process (`local-agent/host-session.ts`), so the host verifies
-them against the keyring the primary key signed exactly as it does a phone's. Nothing in this path
+the device seed and never stored as plaintext, and an agent's turn runs in this computer's own Pi
+Roam (`local-agent/roam-turns.ts`). Nothing in this path
 needs an Adea account or the network. A signed-in session keeps using the hosted workspace and the
 relay for phone and browser access. The store runs in WAL mode with `synchronous = NORMAL` (a
 power loss can drop the last commits but never corrupts the file) and waits up to two seconds for
-another connection's write (`busy_timeout`). Lead approvals are decided by a second key the machine derives
-from its device secret: a `session` key of the same person, listed in the keyring the primary key
-signs, because the host takes an approval only from the owner's session key and never from a device
-key. Child agents (list, target, cancel, timeline publication) are read from the host's answers
-with the same field allowlists Adea applies, workspace search matches conversation and agent names
+another connection's write (`busy_timeout`). Workspace search matches conversation and agent names
 as Adea's does while message text is searched on the device over opened history, and the Synced
 section is the desktop's own device-sync reader, unchanged by sign-in. Only the import of
 conversations that already live on Adea needs the account.
 
 Model provider keys follow the same rule. A key the owner adds in Settings goes over the shell's
-authenticated bridge (`/workspaces/<id>/provider-keys…`, answered by `local-agent/service.ts`) to
-the device Pi host's own credential handler with `localOwner`: the bridge caller is already the
-machine's owner, so no session and no cloud answer is asked for. A request from the loopback proxy
-never carries `localOwner` and still needs the Desktop session. The key is sealed on the device and
-is never sent to Adea.
+authenticated bridge to Pi Roam's own store on this computer (`local-agent/roam-routes.ts`) and is
+never sent to Adea.
 
 Desktop startup always bootstraps the device's guest workspace first and never
 opens account sign-in or displays a sign-in action as a recovery gate. If the
@@ -773,20 +765,7 @@ be removed before sending.
 - `apps/desktop/tests/local-agent.test.ts`: the local store and routes (sealed-only bodies,
   idempotent creates and posts, restart keeps conversations), the lead recorder, and the
   `local_agent_*` bridge commands.
-- `apps/desktop/tests/local-agent-live.test.ts` (gated on `ADEA_PI_HOST_BUNDLE`, a pi-host bundle
-  of workspace-v9.0.0 or later): with no account, a provider key, a connection and default models
-  are stored, a durable turn completes with its answer sealed, and a question the lead asks is
-  answered and the turn resumes. Telegram, Slack and Discord bots answer through a local server
-  that speaks their bot APIs (`tests/support/chat-provider-servers.ts`), in this machine's own
-  workspace and in a signed-in one. A delegated child needs the host's managed child runtime, which
-  is not in CI, so it is a Mac check.
-- `apps/web/e2e/agent-view-local.spec.ts` (`bun run test:e2e:agent-view-local`, with
-  `ADEA_PI_HOST_BUNDLE` set; skipped without it): the production Agent view host at 1280x720 on the
-  machine's own local agent and a real Pi host, with no account. It adds a provider key, registers
-  it and picks the models in Settings, starts a conversation and reads the lead's answer, answers
-  a question the lead asks from Tasks, and searches by name and by message text. Each control it
-  uses must be on screen and not covered. Only the model provider is scripted
-  (`apps/desktop/tests/support/fake-model-provider.ts`).
+- `apps/desktop/tests/roam-turns.test.ts`: what a turn asks of Pi Roam, and what is recorded of it.
 - `packages/api-client/tests/unit/local-agent.test.ts` and
   `packages/workspace-ui/tests/unit/machine-connection.test.ts`: the client asks the machine first,
   leaves what it does not own to Adea, and registers the local drivers with no account or relay.

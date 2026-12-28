@@ -1,5 +1,6 @@
 // ADEA's own turns on this computer's Pi Roam: the real store, service and turn driver over a
 // stand-in Roam that takes each message once, as the bridge does.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -52,7 +53,6 @@ function fakeRoam() {
     up: true,
     usable: true,
     /** An app of before turns ran there. */
-    old: false,
     loseNextCreate: false,
     sessions: [] as { id: string; name: string; requestId: string }[],
     removed: new Set<string>(),
@@ -121,7 +121,6 @@ function fakeRoam() {
         }
         return { ok: { session: id, conversation: 'main' } }
       }
-      if (roam.old) return { error: { code: 'unknown_op' } }
       if (op === 'turns.stopSubagent') {
         roam.cancelled.push(input.conversation)
         return { ok: null }
@@ -219,7 +218,7 @@ function fakeRoam() {
   return { roam, session }
 }
 
-function setup(options: { on?: boolean } = {}) {
+function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'roam-turns-'))
   dirs.push(dir)
   const seed = Buffer.alloc(32, 7)
@@ -227,7 +226,7 @@ function setup(options: { on?: boolean } = {}) {
   const pairing = deriveLocalPiDevicePairing(seed, identity)
   const store = openLocalAgentStore(join(dir, 'store.sqlite'))
   const { roam, session } = fakeRoam()
-  const state = { on: options.on ?? true, workspace: 'home' as string | undefined }
+  const state = { workspace: 'home' as string | undefined }
   const turnsDir = join(dir, 'roam-turns')
   // A machine paired directly: its own Roam, behind the same door a real one has.
   const there = fakeRoam()
@@ -249,7 +248,6 @@ function setup(options: { on?: boolean } = {}) {
       direct: {
         chosen: () => (machine.chosen ? { kind: 'direct', id: MACHINE } : { kind: 'local' }),
         machines: () => [{ id: MACHINE, name: 'Server', usable: machine.usable }],
-        open: () => Promise.reject(new Error('its Pi host is not asked')),
       },
       roamTurns: {
         ...(turns = createRoamTurns({
@@ -259,7 +257,7 @@ function setup(options: { on?: boolean } = {}) {
           retryMs: 5,
           gatherMs: 5,
         })),
-        on: () => state.on,
+        available: () => true,
         paired: createPairedRoamTurns({
           dir: join(dir, 'roam-turns-paired'),
           machines: {
@@ -287,6 +285,17 @@ function setup(options: { on?: boolean } = {}) {
     turnsDir,
     turns: () => turns,
     restart: () => {},
+    /** The turn was answered before this computer had Roam. */
+    before(id: string, was: string) {
+      const kept = new Database(join(dir, 'store.sqlite'))
+      kept.run('UPDATE lead_turns SET host = NULL WHERE intent_id = ?', [id])
+      kept.close()
+      store.saveLeadTurnStatus(id, {
+        ...store.leadTurn(id)!.status,
+        dispatchId: 'old-1',
+        state: was,
+      })
+    },
   }
   // What the process followed is gone with it; the files are not.
   context.restart = () => {
@@ -543,35 +552,34 @@ describe("an agent's turn on Pi Roam", () => {
     await until(async () => (await read(context, 'one')).state === 'failed')
     expect(turnOf(context, 'one').reasonCode).toBe('SPEND_CAP_REACHED')
   })
-})
 
-describe('which engine a conversation uses', () => {
-  test('the old one while the setting is off', async () => {
-    const off = setup({ on: false })
-    await send(off, (await direct(off)).id, 'one', 'Hello')
-    expect(off.store.leadTurn('one')!.host).toBeNull()
-  })
-
-  test('Roam for good once it is there', async () => {
+  test('a model that only thought up to its length limit says so instead of an empty answer', async () => {
     const context = setup()
     const channel = await direct(context)
-    await send(context, channel.id, 'one', 'Hello')
-    context.state.on = false
-    await send(context, channel.id, 'two', 'Again')
-    expect(context.store.leadTurn('two')!.host).toBe('pi-roam')
+    for (const [id, text] of [
+      ['one', ''],
+      ['two', 'As far as it'],
+    ] as const) {
+      await send(context, channel.id, id, 'Hello')
+      await run(context, id)
+      context.roam.show(id, {
+        type: 'progress',
+        entries: [{ id: 2, type: 'answer', parts: [], stop: 'length', model: 'm' }],
+      })
+      context.roam.tell(id, { state: 'answered', text, entry: 1, answer: 2 })
+      await until(async () => ['failed', 'completed'].includes((await read(context, id)).state))
+    }
+    expect(turnOf(context, 'one')).toMatchObject({ state: 'failed', reasonCode: 'ANSWER_TOO_LONG' })
+    expect(turnOf(context, 'two').state).toBe('completed')
   })
+})
 
-  test('a chat of the old one goes on in Roam, and is told once what was said', async () => {
-    const context = setup({ on: false })
+describe('where a conversation goes on', () => {
+  test('a chat from before Roam goes on there, and is told once what was said', async () => {
+    const context = setup()
     const channel = await direct(context)
     await send(context, channel.id, 'one', 'My cat is called Miso')
-    // It ran on the Pi host and ended there.
-    const ran = { ...turnOf(context, 'one'), dispatchId: 'old-1' }
-    context.store.saveLeadTurnStatus('one', { ...ran, state: 'running' })
-    context.state.on = true
-    await send(context, channel.id, 'two', 'Still there?')
-    expect(context.store.leadTurn('two')!.host).toBeNull()
-    context.store.saveLeadTurnStatus('one', { ...ran, state: 'completed' })
+    context.before('one', 'completed')
     for (const [id, text] of [
       ['three', 'What is my cat called?'],
       ['four', 'Thanks'],
@@ -588,16 +596,11 @@ describe('which engine a conversation uses', () => {
     expect(told('four')).toBe('Thanks')
   })
 
-  test('a group of the old one goes on in Roam, and each agent is told what was said', async () => {
-    const context = setup({ on: false })
+  test('a group from before Roam goes on there, and each agent is told what was said', async () => {
+    const context = setup()
     const channel = await askGroup(context)
     const before = context.store.channelLeadTurns(channel.id, 10)
-    for (const { intentId, host, status } of before) {
-      expect(host).toBeNull()
-      const ran = { ...status, dispatchId: `old-${intentId}`, state: 'completed' }
-      context.store.saveLeadTurnStatus(intentId, ran)
-    }
-    context.state.on = true
+    for (const { intentId } of before) context.before(intentId, 'completed')
     await send(context, channel.id, 'again', 'And then?', {
       leadTurn: undefined,
       groupAddressRequest: {
@@ -724,6 +727,18 @@ describe('a model picked in the conversation', () => {
     expect(context.roam.models.get(`${session}/main`)).toMatchObject({ provider: 'p', model: 'm' })
   })
 
+  test('is never told to think when it cannot', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    await send(context, channel.id, 'one', 'Hello', await pick(context, 'm', 'high'))
+    await run(context, 'one')
+    const session = context.roam.messages.get('one')!.session
+    expect(context.roam.models.get(`${session}/main`)).toMatchObject({
+      model: 'm',
+      thinking: 'off',
+    })
+  })
+
   test('is refused once Roam does not offer it, and no other model answers', async () => {
     const context = setup()
     const channel = await direct(context)
@@ -738,8 +753,8 @@ describe('a model picked in the conversation', () => {
 
 describe('a turn on a paired machine', () => {
   const HOST = `pi-roam:${MACHINE}`
-  function onMachine(options: { on?: boolean } = {}) {
-    const context = setup(options)
+  function onMachine() {
+    const context = setup()
     context.machine.chosen = true
     return context
   }
@@ -772,37 +787,30 @@ describe('a turn on a paired machine', () => {
     expect(context.there.messages.size).toBe(1)
   }, 20_000)
 
-  test('goes to its Pi host while the setting is off, or its Roam is off, old or has no model', async () => {
+  test('is refused there while its Roam is off or has no model', async () => {
     const cases: ((context: Context) => void)[] = [
-      ({ state }) => void (state.on = false),
       ({ machine }) => void (machine.on = false),
       ({ there }) => void (there.usable = false),
-      ({ there }) => void (there.old = true),
     ]
     for (const change of cases) {
       const context = onMachine()
       change(context)
       await send(context, (await direct(context)).id, 'one', 'Hello')
-      expect(context.store.leadTurn('one')!.host).toBe(MACHINE)
-      expect(context.there.messages.size).toBe(0)
+      expect(context.store.leadTurn('one')!.host).toBe(HOST)
+      const { leadTurn } = await step(context, 'prepare', 'one')
+      expect(leadTurn.state).toBe('blocked')
+      expect(context.there.messages.size + context.roam.messages.size).toBe(0)
     }
   })
 
-  test('a conversation in Roam stays in Roam when its machine changes, and one on a Pi host moves', async () => {
+  test('the next message goes to the machine chosen by then', async () => {
     const context = setup()
     const channel = await direct(context)
     await send(context, channel.id, 'one', 'Hello')
     context.machine.chosen = true
-    context.state.on = false
     await send(context, channel.id, 'two', 'Again')
+    expect(context.store.leadTurn('one')!.host).toBe('pi-roam')
     expect(context.store.leadTurn('two')!.host).toBe(HOST)
-
-    const old = onMachine({ on: false })
-    const other = await direct(old)
-    await send(old, other.id, 'one', 'Hello')
-    old.state.on = true
-    await send(old, other.id, 'two', 'Again')
-    expect(old.store.leadTurn('two')!.host).toBe(HOST)
   })
 
   test('is refused, never moved, once that machine is unpaired', async () => {

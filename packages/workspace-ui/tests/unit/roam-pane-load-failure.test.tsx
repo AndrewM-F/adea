@@ -39,7 +39,7 @@ test('a conversation whose view does not load says so and loads on another try',
     () => (
       <RoamPane
         host={{} as never}
-        client={{} as never}
+
         workspaceId="w1"
         onBack={() => (left += 1)}
       />

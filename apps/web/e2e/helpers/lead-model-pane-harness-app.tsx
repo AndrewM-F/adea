@@ -1,15 +1,14 @@
 import './harness.css'
-import type { AgentHqApiClient, ApiProviderKey } from '@adea-ai/api-client'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type {
   ApiModelConnectionsResponse,
   ApiModelDefaultsResponse,
   ApiModelDefaultsSetInput,
 } from '@adea-ai/api-client/model-connections'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { createSignal, For } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
 
 import LeadModelPane from '../../../../packages/workspace-ui/src/lead-model-pane'
@@ -26,8 +25,6 @@ type Scenario = {
   inventory: ApiModelConnectionsResponse
   defaults: ApiModelDefaultsResponse
   lead: unknown
-  /** Provider keys saved on the machine, as the Providers pane lists them. */
-  providerKeys?: ApiProviderKey[]
 }
 
 type Call = { op: string; input: unknown }
@@ -36,7 +33,6 @@ type PaneState = {
   inventory: ApiModelConnectionsResponse
   defaults: ApiModelDefaultsResponse
   lead: unknown
-  providerKeys: ApiProviderKey[]
   calls: Call[]
   failNext: string[]
   listFailing: boolean
@@ -71,7 +67,6 @@ function createState(scenario: Scenario): PaneState {
     inventory: clone(scenario.inventory),
     defaults: clone(scenario.defaults),
     lead: clone(scenario.lead),
-    providerKeys: clone(scenario.providerKeys ?? []),
     calls: [],
     failNext: [],
     listFailing: false,
@@ -122,11 +117,6 @@ function createFakeClient(state: PaneState): AgentHqApiClient {
       state.defaults = { ...state.defaults, defaults: next }
       return clone(state.defaults)
     },
-    async listProviderKeys(workspaceId: string) {
-      record('listProviderKeys', { workspaceId })
-      await readGate()
-      return { canManage: true, connections: clone(state.providerKeys) }
-    },
     async getWorkspaceLead(workspaceId: string) {
       record('getWorkspaceLead', { workspaceId })
       return { lead: clone(state.lead) }
@@ -173,12 +163,6 @@ render(
   () => (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        {/* Stands in for each key's Set up models in the Providers pane, which Review leads to. */}
-        <For each={state.providerKeys}>
-          {(key) => (
-            <Button data-provider-setup={key.credentialId}>Set up {key.provider} models</Button>
-          )}
-        </For>
         <LeadModelPane client={activeClient()} workspaceId={WORKSPACE_ID} />
         <Toaster />
       </QueryClientProvider>

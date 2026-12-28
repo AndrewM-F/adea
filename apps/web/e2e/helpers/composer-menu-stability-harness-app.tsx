@@ -67,8 +67,6 @@ client.useMachineModelConnections(WORKSPACE, {
     }
   },
   resolveWorkspaceModelSelection: unscripted,
-  createModelConnection: unscripted,
-  revokeModelConnection: unscripted,
   getWorkspaceModelDefaults: async () => {
     if (reads > 1) await wait()
     return {

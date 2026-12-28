@@ -93,7 +93,7 @@ describe('Messaging in Settings › Connections', () => {
     expect(root.textContent).toContain('Slack')
     expect(root.textContent).toContain('Discord')
     // An older host reports no Slack or Discord availability: those rows stay disabled.
-    expect(root.textContent?.match(/Needs Octy’s Pi host/gu)?.length).toBe(2)
+    expect(root.textContent?.match(/Needs Pi Roam/gu)?.length).toBe(2)
     // Only the workspace's own Agents can take a chat app.
     expect(listed).toEqual(['agent-octy'])
     button(root, 'Connect')!.click()
@@ -141,7 +141,7 @@ describe('Messaging in Settings › Connections', () => {
   test('says what Telegram needs when the Pi host here cannot take it', async () => {
     const { client } = fakeClient({ bindings: [], unsupported: [], telegramAvailable: false })
     const root = mount(client)
-    await until(() => root.textContent?.includes('Needs Octy’s Pi host') ?? false)
+    await until(() => root.textContent?.includes('Needs Pi Roam') ?? false)
     expect(button(root, 'Connect')?.disabled).toBe(true)
   })
 
@@ -155,7 +155,7 @@ describe('Messaging in Settings › Connections', () => {
     const root = mount(client)
     await until(() => root.textContent?.includes('Not supported on this computer yet') ?? false)
     expect(root.textContent?.match(/Not supported on this computer yet/gu)?.length).toBe(3)
-    expect(root.textContent).not.toContain('Needs Octy’s Pi host')
+    expect(root.textContent).not.toContain('Needs Pi Roam')
   })
 
   test('a browser without Adea Desktop shows the rows but nothing to connect', async () => {
@@ -356,7 +356,7 @@ describe('Messaging in Settings › Connections', () => {
     const cold = mount(failingClient)
     await until(() => !cold.textContent?.includes('Checking'))
     expect(cold.textContent).toContain('Couldn’t load.')
-    expect(cold.textContent).not.toContain('Needs Octy’s Pi host')
+    expect(cold.textContent).not.toContain('Needs Pi Roam')
   })
 
   test('Manage opens on the Agent whose bot the row names', async () => {

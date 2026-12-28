@@ -455,9 +455,6 @@ test.describe('agents', () => {
       }
       return route.fulfill(json({ host: storedHost, updatedAt: storedHost ? timestamp : null }))
     })
-    await page.route(`**/api/workspaces/${workspace.id}/provider-keys`, (route) =>
-      route.fulfill(json({ canManage: false, connections: [] }))
-    )
     await page.route('**/api/auth/get-session', (route) =>
       route.fulfill(json(signedInSession(userId)))
     )

@@ -36,7 +36,4 @@ export const E2E_DEV_SERVER_SPECS: readonly string[] = [
   'apps/web/e2e/workspace-navigation-race.spec.ts',
   // Swaps workspace-ui's machine-relay module for a simulated machine by its dev-server URL.
   'apps/web/e2e/machines-and-sessions.spec.ts',
-  // Mounts the Agent view harness from the dev server (`/@fs/...`) beside a Bun sidecar that runs
-  // the shell's local agent on the pinned Pi host.
-  'apps/web/e2e/agent-view-local.spec.ts',
 ]

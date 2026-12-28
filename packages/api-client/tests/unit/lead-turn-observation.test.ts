@@ -11,6 +11,7 @@ test('a failed status says why, from the fixed codes only', () => {
       'PI_PROVIDER_REQUEST_FAILED',
       'PI_PROVIDER_THROTTLED',
       'PI_LEAD_SPEND_CAP_REACHED',
+      'PI_ANSWER_TOO_LONG',
       'PI_RUN_FAILED',
       'provider detail',
     ].map((code) => reason('failed', code))
@@ -19,6 +20,7 @@ test('a failed status says why, from the fixed codes only', () => {
     'PROVIDER_UNREACHABLE',
     'PROVIDER_BUSY',
     'SPEND_CAP_REACHED',
+    'ANSWER_TOO_LONG',
     undefined,
     undefined,
   ])

@@ -78,10 +78,11 @@ export async function pickedRoamModel(
   if (typeof selectionRef !== 'string') return null
   for (const { provider } of await offeredBy(roam)) {
     if (!provider.available) continue
-    for (const { id: model } of provider.models)
+    for (const { id: model, reasoning } of provider.models)
       for (const thinking of API_MODEL_THINKING_LEVELS) {
         const each: RoamModel = { provider: provider.id, model, thinking }
-        if (pickOf(each) === selectionRef) return each
+        // A model that cannot think is never told to, whatever Roam's own setting for it says.
+        if (pickOf(each) === selectionRef) return reasoning ? each : { ...each, thinking: 'off' }
       }
   }
   return null

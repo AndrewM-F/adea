@@ -45,6 +45,10 @@ const REVOKE_POLL_MS = 500
 /** How long `adea pair` waits for serve to issue a code. */
 const PAIR_WAIT_MS = 10_000
 const PAIR_POLL_MS = 250
+/** How long `adea run` waits for serve to take its request, and then for the turn to end. */
+const RUN_TAKEN_MS = 10_000
+const RUN_WAIT_MS = 11 * 60_000
+const RUN_POLL_MS = 500
 /** How often a running serve marks its lock as held (well inside SERVE_LOCK_STALE_MS). */
 const SERVE_LOCK_TOUCH_MS = 30_000
 
@@ -70,11 +74,8 @@ Usage:
                               (--view: that machine only reads history here)
                               (needs adea serve --listen running)
   adea status [--json]        show sign-in, workspace, cloud sync and serve state
-  adea run "<prompt>" [--model msel_<id>:<revision>]
-                              check: run one turn on this machine's Pi agent and print the
-                              reply. Sealed under the workspace content key when this Pi agent
-                              opens it; otherwise a local check sealed with this machine's own
-                              key. The turn is not recorded in the workspace
+  adea run "<prompt>"         check: run one turn on this machine and print the reply (needs
+                              adea serve running); no workspace gets it
   adea sync on <chats|artifacts>... [--yes]
                               store an encrypted copy of these on ADEA's servers, for the
                               workspace's other machines; says what that means, and does
@@ -85,15 +86,11 @@ Usage:
   adea sessions               list sessions waiting for approval, and those approved
   adea sessions approve <code> | deny <code>
   adea sessions revoke <code> take back an approved session or machine at once
-  adea provider list          show the provider keys on this machine
-  adea provider add [provider]  put a provider key on this machine's Pi agent (read without echo)
-  adea provider rotate <id> | setup <id> | revoke <id>
-  adea model list             show the models this machine's Pi agent can run Octy on
-  adea model use <model>      run Octy on <model> (provider/model when two providers share it)
-  adea roam [on | off]        run Pi Roam chats here for paired machines (off by default; needs
-                              adea serve --listen --dev-runtime)
+  adea roam                   show how Pi Roam, which runs this machine's agents, stands
   adea roam key list | add <provider> | remove <provider>
+                              its provider keys (add reads one without echo)
   adea roam model list | use <provider>/<model>
+                              the model its new chats start with
   adea service install [--port <n>] [--name <label>] [--listen[=lan|all]] [--dev-runtime]
                               keep adea serve running in the background
   adea service start | stop | restart
@@ -144,7 +141,7 @@ export type CliIo = Readonly<{
 
 type Parsed = { positionals: string[]; flags: Map<string, string | true> }
 
-const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'model', 'lines'])
+const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'lines'])
 /** Flags that take a value only inline (`--listen=lan`); alone they are on. */
 const OPTIONAL_VALUE_FLAGS = new Set(['listen'])
 
@@ -164,10 +161,8 @@ const COMMAND_SHAPES: Readonly<
   pair: { flags: ['view'], words: 0 },
   status: { flags: ['json'], words: 0 },
   sessions: { words: 2 },
-  provider: { words: 2 },
-  model: { words: 2 },
   roam: { words: 3 },
-  run: { flags: ['model'], words: Number.POSITIVE_INFINITY },
+  run: { words: Number.POSITIVE_INFINITY },
   service: { flags: ['port', 'name', 'listen', 'lines', 'dev-runtime'], words: 1 },
   update: { flags: ['check', 'channel'], words: 0 },
 }
@@ -593,6 +588,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         )
         let handle: ServeHandle
         try {
+          const { startHeadlessRoam } = await import('./roam')
           const devRuntime = headlessDev ? await import('./dev-runtime') : undefined
           io.leaveStartFolder?.()
           handle = (io.serve ?? startServe)({
@@ -610,15 +606,24 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             fetchImpl: io.fetchImpl,
             ...(listen ? { listen } : {}),
             ...(advertise ? { advertise } : {}),
+            startRoam: (log) =>
+              startHeadlessRoam({
+                serveDataDir: dataDir,
+                cloudOrigin,
+                credentialStore: store,
+                entryDir: io.entryDir,
+                log,
+              }),
             ...(devRuntime
               ? {
-                  startDevRuntime: (log) =>
+                  startDevRuntime: (log, roam) =>
                     devRuntime.startHeadlessDevRuntime({
                       cloudOrigin,
                       credentialStore: store,
                       entryDir: io.entryDir,
                       env: io.environment,
                       log,
+                      roam,
                       serveDataDir: dataDir,
                     }),
                 }
@@ -688,58 +693,32 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
       case 'run': {
         const prompt = rest.join(' ').trim()
-        if (!prompt) throw new UsageError('adea run "<prompt>" [--model msel_<id>:<revision>]')
-        const { openRunDeviceSession, parseRunModel, runLeadTurnOnce, RunError } =
-          await import('./run')
-        const modelFlag = flags.get('model')
-        let model: ReturnType<typeof parseRunModel> | undefined
-        try {
-          model = typeof modelFlag === 'string' ? parseRunModel(modelFlag) : undefined
-        } catch {
-          throw new UsageError('--model takes a model selection: msel_<32 hex>:<revision>')
-        }
-        const { processAlive, readServeStatus } = await import('./state')
+        if (!prompt) throw new UsageError('adea run "<prompt>"')
+        const { processAlive, readRun, readServeStatus, requestRun, withdrawRun } =
+          await import('./state')
         const serve = readServeStatus(dataDir)
         if (!serve || serve.status === 'stopped' || !processAlive(serve.pid)) {
           io.err('adea serve is not running: start it, then run the check again')
           return 1
         }
-        if (!serve.hostWorkspaceId) {
-          io.err(
-            'adea serve has not started a Pi host yet (or predates adea run): restart it, then run the check again'
-          )
-          return 1
-        }
-        try {
-          const session = await openRunDeviceSession({
-            dataDir,
-            store: openStore(),
-            hostOrigin: `http://127.0.0.1:${serve.hostPort}`,
-            hostWorkspaceId: serve.hostWorkspaceId,
-            ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
-          })
-          io.err(
-            session.contentMode === 'workspace'
-              ? 'adea run: the prompt is sealed under the workspace content key; the turn is not recorded in the workspace.'
-              : 'adea run is a local check: the prompt is sealed with this machine’s own key and the turn is not recorded in the workspace.'
-          )
-          const outcome = await runLeadTurnOnce({
-            session,
-            prompt,
-            ...(model ? { model } : {}),
-            ...(io.sleep ? { sleep: io.sleep } : {}),
-          })
-          if (outcome.state === 'completed') {
-            io.out(outcome.reply)
+        const requestId = requestRun(dataDir, prompt)
+        const sleep = io.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+        for (let waited = 0; waited <= RUN_WAIT_MS; waited += RUN_POLL_MS) {
+          const { taken, answer } = readRun(dataDir, requestId)
+          if (answer && 'reply' in answer) {
+            io.out(answer.reply)
             return 0
           }
-          io.err(`the turn stopped: ${outcome.code}`)
-          return 1
-        } catch (error) {
-          if (!(error instanceof RunError)) throw error
-          io.err(`adea run could not start: ${error.code}`)
-          return 1
+          if (answer) {
+            io.err(`the turn stopped: ${answer.code} (adea roam says how Pi Roam stands here)`)
+            return 1
+          }
+          if (!taken && waited >= RUN_TAKEN_MS) break
+          await sleep(RUN_POLL_MS)
         }
+        withdrawRun(dataDir)
+        io.err('adea serve gave no answer. Check its log.')
+        return 1
       }
       case 'pair': {
         const [
@@ -854,22 +833,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(action === 'approve' ? 'Approved.' : 'Denied.')
         return 0
       }
-      case 'provider': {
-        const { runProviderCommand } = await import('./provider')
-        const store = openStore()
-        const { cloudOrigin } = origin()
-        return await runProviderCommand({
-          args: rest,
-          dataDir,
-          cloudOrigin,
-          store,
-          softwareVersion: CLI_VERSION,
-          out: io.out,
-          err: io.err,
-          readSecret: io.readSecret,
-          fetchImpl: io.fetchImpl,
-        })
-      }
       case 'roam': {
         const { runRoamCommand } = await import('./roam-command')
         return await runRoamCommand({
@@ -879,20 +842,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           out: io.out,
           err: io.err,
           readSecret: io.readSecret,
-        })
-      }
-      case 'model': {
-        const { openHostModelConnections, runModelCommand } = await import('./model')
-        return await runModelCommand({
-          args: rest,
-          out: io.out,
-          err: io.err,
-          client: () =>
-            openHostModelConnections({
-              dataDir,
-              store: openStore(),
-              ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
-            }),
         })
       }
       case 'service': {

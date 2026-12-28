@@ -6,12 +6,10 @@
  * and Cursor and OpenCode take a pasted key when no sign-in is found. No credential reaches this
  * pane.
  *
- * Providers above it may know a provider is connected when this host has nothing to read: a Claude
- * Code or Codex sign-in an isolated profile may not read, or an OpenCode Go key kept in the Pi host's
- * vault, which this pane never reads. Such a row says Connected, with no limits, never
+ * The sign-ins above it may know a tool is signed in when this host has nothing to read, such as a
+ * sign-in an isolated profile may not read. Such a row says Connected, with no limits, never
  * "Not signed in".
  */
-import type { ApiProviderKey } from '@adea-ai/api-client'
 import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -51,6 +49,15 @@ const MARKS: Record<UsageLimitProvider, string> = {
   kilo: 'kilo',
 }
 
+/** The tool whose sign-in a provider's usage is read with. */
+const HARNESSES: Partial<Record<UsageLimitProvider, string>> = {
+  claude: 'claude-code',
+  codex: 'codex',
+  antigravity: 'antigravity',
+  kilo: 'kilo',
+  opencode: 'opencode',
+}
+
 const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
   cursor: 'cursor.com session cookie',
   opencode: 'OpenCode API key',
@@ -61,30 +68,18 @@ const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
   kilo: 'Kilo API key',
 }
 
-/**
- * The usage providers the Providers list shows as connected: a signed-in Claude Code, Codex or
- * OpenCode, and an OpenCode key. An API key for Anthropic or OpenAI is not a subscription, so it
- * has no plan usage and does not count.
- */
+/** The usage providers whose tool is signed in on this computer. */
 export function usageConnectedElsewhere(
-  harnesses: readonly ConnectableHarness[] | undefined,
-  keys: readonly ApiProviderKey[]
+  harnesses: readonly ConnectableHarness[] | undefined
 ): ReadonlySet<UsageLimitProvider> {
-  const found = new Set<UsageLimitProvider>()
-  const signedIn = (harnessId: string) =>
-    harnesses?.some((harness) => harness.harnessId === harnessId && harness.auth === 'ready')
-  if (signedIn('claude-code')) found.add('claude')
-  if (signedIn('codex')) found.add('codex')
-  if (signedIn('antigravity')) found.add('antigravity')
-  if (signedIn('kilo')) found.add('kilo')
-  const hasActiveKey = (ids: readonly string[]) =>
-    keys.some((key) => ids.includes(key.provider) && key.status === 'active')
-  if (signedIn('opencode') || hasActiveKey(['opencode-go', 'opencode'])) found.add('opencode')
-  if (hasActiveKey(['minimax', 'minimax-cn'])) found.add('minimax')
-  if (hasActiveKey(['deepseek'])) found.add('deepseek')
-  if (hasActiveKey(['openrouter'])) found.add('openrouter')
-  if (hasActiveKey(['moonshotai', 'moonshotai-cn', 'kimi-coding'])) found.add('moonshot')
-  return found
+  const signedIn = new Set(
+    harnesses?.filter(({ auth }) => auth === 'ready').map(({ harnessId }) => harnessId)
+  )
+  return new Set(
+    (Object.keys(HARNESSES) as UsageLimitProvider[]).filter((provider) =>
+      signedIn.has(HARNESSES[provider]!)
+    )
+  )
 }
 
 /** A row Providers shows as connected while this host found nothing it may read. */
@@ -338,7 +333,7 @@ function MachineUsageRows(props: { machine: MergedMachineUsage }) {
 
 export function UsageLimitsPane(props: {
   service: UsageLimitsService
-  /** Providers the Providers list shows as connected (see `usageConnectedElsewhere`). */
+  /** Providers whose tool is signed in (see `usageConnectedElsewhere`). */
   connectedElsewhere?: ReadonlySet<UsageLimitProvider>
 }) {
   const [accounts, setAccounts] = createSignal<readonly UsageLimitAccount[]>()

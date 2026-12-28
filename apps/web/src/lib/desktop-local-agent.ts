@@ -60,7 +60,7 @@ function createDesktopSignedInExternalAgents(): SignedInExternalAgentPort {
 }
 
 /**
- * This computer's own model connections, read from its Pi host over the same bridge, for any
+ * This computer's own model connections, read from its Pi Roam over the same bridge, for any
  * workspace (signed in or not). Every call names its workspace first, as the client's own do.
  */
 export function createDesktopThisMachineModels(): AgentHqModelConnectionsClient {

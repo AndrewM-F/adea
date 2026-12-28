@@ -1,10 +1,9 @@
-// Settings › Machines › Providers while chats run on Roam: the person's own keys and sign-ins in
-// Roam's store on this computer. A key is typed here once and never read back. One that ADEA keeps
-// already is copied only when the person asks, one at a time, and stays where it was too.
+// Settings › Machines › Providers: the person's own keys and sign-ins in Roam's store on this
+// computer. A key is typed here once and never read back.
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import { RoamError, type RoamConnection } from '@adea-ai/types/roam/core'
 import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
-import type { RoamProvider, RoamProviderOps, RoamSavedKey } from '@adea-ai/types/roam/providers'
+import type { RoamProvider, RoamProviderOps } from '@adea-ai/types/roam/providers'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -27,14 +26,12 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { providerName } from '@adea-ai/types/model-providers'
 import { Ellipsis, KeyRound, Trash2 } from '@lucide/solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
-import { keyName } from '../providers-model'
+import { addProviderRequested, takeAddProviderRequest } from '../provider-setup-intent'
 import { keepFocus } from './keep-place'
 import { RoamProviderDialog, type RoamProviderTarget } from './provider-dialog'
 import { roamProviderErrorText, VAULT_PROBLEM, vaultProblemText } from './provider-words'
@@ -42,7 +39,6 @@ import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { SPEND_CAP, spendBlocked } from './session-words'
 import { isRoamOff } from './setup-state'
-import { hasUsableRoamKey } from './usable-key'
 
 function stateOf(provider: RoamProvider): { tone: StatusTone; label: string } {
   if (provider.unreadable) return { tone: 'warning', label: 'Can’t be read' }
@@ -57,11 +53,9 @@ function aboutOf(provider: RoamProvider): string {
   return provider.method === 'oauth' ? 'Your subscription' : 'Your API key'
 }
 
-function savedText({ type, connectorRef }: RoamSavedKey): string {
-  const name = keyName({ provider: type, connectorRef })
-  const which = name === 'Main' ? 'Saved in ADEA' : `Saved in ADEA as ${name}`
-  return `${which}. Copy it to use it in your Pi Roam chats too.`
-}
+/** Whether agents can answer with one of these now. */
+const hasUsableKey = (providers: readonly RoamProvider[]) =>
+  providers.some((each) => each.set && !each.signInAgain && !each.unreadable)
 
 /** Another device has no say over the keys on this computer, and Roam may be off. */
 const notHere = (ended: RoamError | true | undefined) =>
@@ -71,6 +65,8 @@ export function RoamProviderSettings(props: {
   connection: RoamConnection<RoamProviderOps & RoamSpendOps>
   /** This computer's Pi Roam, to say so when it didn't start. */
   host?: (action: RoamHostAction) => Promise<RoamHostStatus>
+  /** The providers here are others than before, and so are the models to pick from. */
+  onChanged?: () => void
 }) {
   const spend = followRoamOp<RoamSpendOps, 'spend.watch'>(
     () => props.connection,
@@ -84,37 +80,31 @@ export function RoamProviderSettings(props: {
     'providers.watch',
     () => ({})
   )
-  const [saved, setSaved] = createSignal<readonly RoamSavedKey[]>([])
-  /** What Roam calls each provider: the list and the picker show those names too. */
-  const [names, setNames] = createSignal<ReadonlyMap<string, string>>(new Map())
-  const nameOf = (type: string) => names().get(type) ?? providerName(type)
   const [target, setTarget] = createSignal<RoamProviderTarget>()
   const [removing, setRemoving] = createSignal<RoamProvider>()
   const [busy, setBusy] = createSignal<string>()
 
-  // Without them the section still works: they are an offer beside it.
   createEffect(
-    () => props.connection,
-    (connection) => {
-      const asked = new AbortController()
-      Promise.all([
-        connection.call('providers.saved', {}, { signal: asked.signal }),
-        connection.call('providers.choices', {}, { signal: asked.signal }).catch(() => []),
-      ])
-        .then(([keys, choices]) => {
-          if (asked.signal.aborted) return
-          setNames(new Map(choices.map(({ type, name }) => [type, name])))
-          setSaved(keys)
-        })
-        .catch(() => {})
-      return () => asked.abort()
+    () => {
+      const current = list.value()
+      return current && JSON.stringify(current.providers)
+    },
+    (now, before) => {
+      if (before !== undefined && now !== undefined && now !== before) props.onChanged?.()
     }
   )
-  /** Saved keys of providers that Roam has no key for yet. */
-  const offered = () => {
-    const present = new Set(list.value()?.providers.map(({ type }) => type))
-    return list.value() && !capped() ? saved().filter(({ type }) => !present.has(type)) : []
-  }
+  // "Connect provider" elsewhere lands here on the dialog. At the cap there is nothing to add.
+  createEffect(
+    () => {
+      const current = list.value()
+      if (!current || (!spend.value() && !spend.ended()) || !addProviderRequested())
+        return undefined
+      return { possible: !capped() && !current.vault }
+    },
+    (asked) => {
+      if (asked && takeAddProviderRequest() && asked.possible) setTarget({})
+    }
+  )
 
   // Not the signal: a second press can come before it has settled.
   let running = false
@@ -132,12 +122,6 @@ export function RoamProviderSettings(props: {
       setBusy(undefined)
     }
   }
-  const copy = (key: RoamSavedKey) => {
-    const name = nameOf(key.type)
-    return run(key.credentialId, `The ${name} key was not copied`, `${name} connected.`, () =>
-      props.connection.call('providers.copyKey', { credentialId: key.credentialId })
-    )
-  }
   const remove = ({ provider, name }: RoamProvider) =>
     run(provider, `${name} was not removed`, `${name} removed.`, () =>
       props.connection.call('providers.remove', { provider })
@@ -147,8 +131,8 @@ export function RoamProviderSettings(props: {
     <Show when={!notHere(list.ended())}>
       <SettingsSection
         ref={keepFocus}
-        title="Providers for Pi Roam"
-        help="Your chats use these. Keys and sign-ins stay on this computer, and your other devices can’t see or change them."
+        title="Providers"
+        help="Your agents use these. Keys and sign-ins stay on this computer, and your other devices can’t see or change them."
         action={
           <Show when={list.value()}>
             <Button type="button" onClick={() => setTarget({})}>
@@ -241,29 +225,6 @@ export function RoamProviderSettings(props: {
                     </SettingsRow>
                   )}
                 </For>
-                <For each={offered()} keyed={({ credentialId }) => credentialId}>
-                  {(key) => (
-                    <SettingsRow
-                      label={nameOf(key().type)}
-                      description={savedText(key())}
-                      data-roam-saved-key={key().type}
-                    >
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Copy the ${nameOf(key().type)} key`}
-                        disabled={busy() !== undefined}
-                        onClick={() => void copy(key())}
-                      >
-                        <Show when={busy() === key().credentialId}>
-                          <Spinner size="inline" label={false} />
-                        </Show>
-                        Copy key
-                      </Button>
-                    </SettingsRow>
-                  )}
-                </For>
                 <Show when={capped()}>
                   <SettingsRow
                     label={SPEND_CAP.reached}
@@ -275,12 +236,9 @@ export function RoamProviderSettings(props: {
                     </Button>
                   </SettingsRow>
                 </Show>
-                <Show
-                  when={!capped() && !current().vault && !hasUsableRoamKey(current().providers)}
-                >
+                <Show when={!capped() && !current().vault && !hasUsableKey(current().providers)}>
                   <EmptyDescription class="m-4">
-                    Your chats keep running without Pi Roam until you connect a provider here.
-                    {saved().length > 0 ? ' If a key has no Copy button, enter it again.' : ''}
+                    Your agents can’t answer until you connect a provider here.
                   </EmptyDescription>
                 </Show>
               </>
@@ -312,8 +270,7 @@ export function RoamProviderSettings(props: {
                   </span>
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  Your Pi Roam chats can’t use its models any more. Keys saved elsewhere in ADEA
-                  stay.
+                  Your agents can’t use its models any more.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

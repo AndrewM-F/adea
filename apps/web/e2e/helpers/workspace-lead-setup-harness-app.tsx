@@ -209,8 +209,6 @@ for (const [workspaceId, ws] of Object.entries(workspaces))
   client.useMachineModelConnections(workspaceId, {
     listModelConnections: async () => ws.inventory as never,
     getWorkspaceModelDefaults: async () => ws.defaults as never,
-    createModelConnection: unused,
-    revokeModelConnection: unused,
     setWorkspaceModelDefaults: unused,
     resolveWorkspaceModelSelection: unused,
     getModelSelectionFunding: unused,

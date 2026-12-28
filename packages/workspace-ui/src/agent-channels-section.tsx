@@ -61,9 +61,7 @@ export function channelLine(
 ) {
   if (!row) {
     if (available) return 'Not connected'
-    return unsupported
-      ? 'Not supported on this computer yet'
-      : 'Needs Octy’s Pi host on this computer'
+    return unsupported ? 'Not supported on this computer yet' : 'Needs Pi Roam on this computer'
   }
   if (row.activity === 'damaged') return messagingActivityLabel(provider, row.activity)
   const who = row.team ? `@${row.username} · ${row.team}` : `@${row.username}`

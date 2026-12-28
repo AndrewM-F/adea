@@ -6,7 +6,7 @@ import type {
 } from '@adea-ai/api-client/model-connections'
 import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { readDirectLaunchModel } from '../../src/direct-session-model'
-import { signInRows, signInStatusText } from '../../src/providers-model'
+import { signInRows, signInStatusText } from '../../src/harness-sign-ins-model'
 import { projectWorkspaceLeadSetup } from '../../src/workspace-lead-setup'
 
 const connectionRef = `mconn_${'a'.repeat(32)}`

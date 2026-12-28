@@ -34,6 +34,7 @@ import {
 } from '../shell/src/local-agent/external-agents'
 import { createSignedInExternalAgents } from '../shell/src/local-agent/signed-in-external-agents'
 import { localAgentStorePath, openLocalAgentStore } from '../shell/src/local-agent/store'
+import { standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 const stops: (() => void)[] = []
@@ -229,6 +230,7 @@ function setup() {
     credentialStore,
     externalAgentSecrets,
     host: () => undefined,
+    roamTurns: standInEngine(),
     externalAgentCloud: () => {
       if (relay.keyringLocked) throw new Error('keyring unavailable')
       return relay.signedIn ? cloud : undefined
@@ -788,6 +790,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       credentialStore: context.credentialStore,
       externalAgentSecrets: context.externalAgentSecrets,
       host: () => undefined,
+      roamTurns: standInEngine(),
       externalAgentCloud: () => async (method, path, body) => {
         calls.push({ method, path, body })
         if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
@@ -1198,6 +1201,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
       credentialStore: context.credentialStore,
       externalAgentSecrets: context.externalAgentSecrets,
       host: () => undefined,
+      roamTurns: standInEngine(),
       externalAgentCloud: () => async (method, path, body) =>
         path.startsWith('/api/v1/workspaces/')
           ? { status: 403, body: { code: 'forbidden' } }
@@ -1298,6 +1302,7 @@ describe('where a link keeps its keys', () => {
       credentialStore: context.credentialStore,
       externalAgentSecrets,
       host: () => undefined,
+      roamTurns: standInEngine(),
       log: (line) => lines.push(line),
       externalAgentCloud: () => async (method, path, body) =>
         path.startsWith('/api/v1/workspaces/')
@@ -1442,6 +1447,7 @@ test('a damaged conversation store never stops the app from starting', async () 
     credentialStore: createInMemoryVaultKeyStore(),
     externalAgentSecrets: createMemoryKeychainPort(),
     host: () => undefined,
+    roamTurns: standInEngine(),
     externalAgentCloud: () => undefined,
   })
   stops.push(() => local.externalAgents?.stop())

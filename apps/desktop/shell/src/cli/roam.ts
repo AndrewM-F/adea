@@ -1,10 +1,12 @@
-// Pi Roam under `adea serve --dev-runtime`: the desktop's own owner (pi-device/roam-owner.ts)
-// without a window. It is off until `adea roam on`, and only a machine paired with full control, or
-// the account's own devices the operator approved, reach its chats (`peer.roam`).
+// Pi Roam under `adea serve`: the desktop's own owner (pi-device/roam-owner.ts) without a window. It
+// runs every agent turn of this machine: the signed-in workspace's, over the relay
+// (pi-device/roam-relay.ts), and with `--dev-runtime` those of a machine paired with full control,
+// or of the account's own devices the operator approved (`peer.roam`).
 //
 // A provider key is entered on this machine only (`adea roam key add`). It waits in a file sealed
 // under the device seed, and the running serve copies it into Roam's own store. The model of new
 // chats is chosen the same way (`adea roam model use`): Roam starts none without one.
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -12,7 +14,7 @@ import { spendCapAmount } from '../../../../../packages/types/src/octy-spend-cap
 import type { RoamHostStatus } from '../../../../../packages/types/src/roam/host'
 import type { RoamProvider } from '../../../../../packages/types/src/roam/providers'
 import type { RoamProviderModels } from '../../../../../packages/types/src/roam/setup'
-import type { DesktopIdentityAuthority } from '../dev-runtime/channel/identity'
+import type { RoamTurnEvent } from '../../../../../packages/types/src/roam/turns'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { writeFileDurably } from '../durable-file'
 import type { RoamSession } from '../local-agent/roam-routes'
@@ -26,7 +28,8 @@ import { createRoamOwner, roamScope } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
 import { createSelectedRoamHost } from '../pi-device/roam-selected-host'
 import { createPiHostSpendCaps, piHostSpendCapPath } from '../pi-device/spend-cap'
-import { readCliConfig, roamModelsPath } from './state'
+import { headlessPlace } from './headless-place'
+import { readCliConfig, roamModelsPath, type RunAnswer } from './state'
 
 export { roamModelsPath }
 
@@ -36,6 +39,8 @@ const CHECK_MS = 5_000
 const RETRY_MS = 60_000
 const RETRY_LIMIT_MS = 30 * 60_000
 const KEY_MS = 60_000
+/** How long the turn of `adea run` may take. */
+const RUN_MS = 10 * 60_000
 
 /** Which provider in Roam each saved key became, by the key's id. Holds no part of a key. */
 type Copied = Readonly<Record<string, Readonly<{ provider: string; revision: number }>>>
@@ -173,9 +178,48 @@ export async function useRoamModel(
   return false
 }
 
+/** One message in a chat of its own, for `adea run`: does this machine answer at all? */
+export async function runInRoam(
+  roam: RoamSession,
+  text: string,
+  limitMs = RUN_MS
+): Promise<RunAnswer> {
+  const requestId = randomUUID()
+  const made = await roam.call(
+    'turns.create',
+    { requestId, name: 'adea run' },
+    AbortSignal.timeout(KEY_MS)
+  )
+  if ('error' in made) return { code: made.error.reason ?? made.error.code }
+  const { session } = made.ok as { session: string }
+  const { promise, resolve } = Promise.withResolvers<RunAnswer>()
+  const timer = setTimeout(() => resolve({ code: 'timed_out' }), limitMs)
+  const stop = roam.watch(
+    'turns.run',
+    { session, text, requestId, onCancel: 'stop' },
+    {
+      event(value) {
+        const event = value as RoamTurnEvent
+        if (event.type !== 'state') return
+        if (event.state === 'answered') resolve({ reply: event.text ?? '' })
+        else if (event.state === 'failed') resolve({ code: event.reason })
+        else if (event.state === 'stopped' || event.state === 'waiting')
+          resolve({ code: event.state })
+      },
+      end: (error) => resolve({ code: error?.reason ?? error?.code ?? 'unavailable' }),
+    }
+  )
+  try {
+    return await promise
+  } finally {
+    clearTimeout(timer)
+    stop()
+  }
+}
+
 type Owner = Pick<ReturnType<typeof createRoamOwner>, 'apply' | 'close' | 'session' | 'status'>
 
-/** Follows the operator's choice and keys while serve runs. */
+/** Follows the operator's keys and model while serve runs. */
 export function followRoam(
   input: Readonly<{
     owner: Owner
@@ -254,7 +298,7 @@ export function followRoam(
 
   return {
     check,
-    /** The session paired machines use: undefined while Roam is off. */
+    /** Undefined while Roam is off. */
     session: (): RoamSession | undefined => owner.session(input.workspaceId),
     status: (): RoamHostStatus => owner.status(),
     /** Ends every run and Roam. */
@@ -270,29 +314,28 @@ export type HeadlessRoam = ReturnType<typeof followRoam>
 
 export function startHeadlessRoam(
   input: Readonly<{
-    /** The headless Dev Runtime's own private directory, by its real path. */
-    dataDir: string
     serveDataDir: string
     entryDir: string
-    identity: DesktopIdentityAuthority
+    cloudOrigin: string
     credentialStore: VaultKeyStore
     log: (line: string) => void
   }>
 ): HeadlessRoam {
-  const { dataDir, serveDataDir, identity } = input
+  const { serveDataDir } = input
+  const { dataDir, identity } = headlessPlace(input)
   const caps = createPiHostSpendCaps(piHostSpendCapPath(serveDataDir))
-  let on = false
+  let needed = false
   let model: string | undefined
-  // A choices file that stops being readable never ends the runs: the last choice stands.
+  // Roam runs once a provider key is saved: without one it could answer nothing. A file that stops
+  // being readable never ends the runs: what it said last stands.
   const wanted = () => {
     try {
-      const config = readCliConfig(serveDataDir)
-      on = config.roamTurns === true
-      model = config.roamModel
+      model = readCliConfig(serveDataDir).roamModel
+      needed = cliRoamKeys(serveDataDir, input.credentialStore).list().length > 0
     } catch {
       /* serve itself says that the file cannot be read */
     }
-    return on
+    return needed
   }
   const packaged = join(input.entryDir, 'roam-bridge', 'bridge.mjs')
   const owner = createRoamOwner({
@@ -307,7 +350,7 @@ export function startHeadlessRoam(
       }),
     host: (release) => createSelectedRoamHost({ ...release, profile: null, dataDir, identity }),
     wanted,
-    scope: () => roamScope(identity, wanted),
+    scope: () => roamScope(identity),
     capUsd: (workspaceId) => spendCapAmount(caps.capUsd(workspaceId)),
     log: (line) => input.log(line.replace(/^desktop shell: /, '')),
   })

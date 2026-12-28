@@ -741,65 +741,6 @@ export type ApiDesktopSessionCredential = Readonly<{
   sessionId: string
 }>
 
-/**
- * Provider keys: model provider API keys held in the vault of the Pi host on the workspace's
- * machine. Only the desktop app on that machine answers these calls; no cloud route serves them.
- * Metadata only: the secret is write-only, sent once on create or rotate and never returned.
- */
-export type ApiProviderKeyStatus = 'active' | 'expired' | 'revoked' | 'secret_required'
-
-export type ApiProviderKey = Readonly<{
-  credentialId: string
-  provider: string
-  connectorRef: string
-  status: ApiProviderKeyStatus
-  revision: number
-  createdAt: string
-  rotatedAt?: string
-  expiresAt?: string
-  revokedAt?: string
-  /** A copy of this machine's own key (Settings › Machines › Providers) the workspace inherits. */
-  source?: 'machine'
-}>
-
-export type ApiProviderKeysResponse = Readonly<{
-  canManage: boolean
-  connections: readonly ApiProviderKey[]
-}>
-
-/** Which keys a call reads or changes: the workspace's own, or this machine's, which all inherit. */
-export type ApiProviderKeyScope = 'workspace' | 'machine'
-
-/** What copying this machine's keys into the workspace's vault left there. */
-export type ApiMachineKeysSyncResponse = Readonly<{
-  /** The machine keys the workspace holds now, unchanged copies. */
-  inherited: readonly ApiProviderKey[]
-  /** The copies this call added or replaced: their models still need setting up. */
-  changed: readonly ApiProviderKey[]
-}>
-
-export type ApiProviderKeyResponse = Readonly<{ connection: ApiProviderKey }>
-
-export type ApiProviderKeyCreateInput = Readonly<{
-  idempotencyKey: string
-  provider: string
-  /**
-   * Tells a second key of the same provider apart (`work`): a slug, kept in its connector
-   * reference. The first key of a provider has none.
-   */
-  name?: string
-  /** Write-only. Sent once to the machine's vault; never stored in Adea or echoed. */
-  secret: string
-  expiresAt?: string
-}>
-
-export type ApiProviderKeyRotateInput = Readonly<{
-  idempotencyKey: string
-  expectedRevision: number
-  /** Write-only. Sent once to the machine's vault; never stored in Adea or echoed. */
-  secret: string
-}>
-
 export type ApiClientOptions = {
   baseUrl?: string
   client?: 'browser' | 'desktop'

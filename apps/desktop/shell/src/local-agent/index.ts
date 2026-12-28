@@ -8,7 +8,6 @@ import type { DesktopAuthKeychainPort } from '../desktop-auth-store'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
-import type { MachineProviderKeys } from '../pi-device/machine-provider-keys'
 import type { PiDeviceLocalHost, PiHostControl } from '../pi-device/local-credentials'
 import type { DirectMachines } from '../pi-device/direct-machines'
 import type { DeviceHomeHistory } from './home-backup'
@@ -106,21 +105,17 @@ export function createDeviceLocalAgent(
     credentialStore: VaultKeyStore
     messagingSecrets?: DesktopAuthKeychainPort
     trustedTaskWorkspaceId?: () => string | undefined
-    /** Reads this machine's old conversations (archive-host.ts); without it they are unavailable. */
-    legacyArchive?: LocalAgentOptions['legacyArchive']
     /** Backend-only disposable Roam pilot; normal startup does not install one. */
     roamPilot?: LocalAgentOptions['roamPilot']
     /** This computer's Pi Roam, for the window's own chats. */
     roam?: LocalAgentOptions['roam']
-    /** Runs ADEA's own turns in this computer's Pi Roam while its setting is on. */
-    roamTurns?: LocalAgentOptions['roamTurns']
+    /** Runs ADEA's own turns in this computer's Pi Roam. */
+    roamTurns: LocalAgentOptions['roamTurns']
     authorizeMessaging?: (workspaceId: string) => boolean
     signedInMessaging?: LocalAgentOptions['signedInMessaging']
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
-    /** The host's manager: why it is not serving, and Settings › Providers' Start. */
+    /** The host's manager: why it is not serving, and its switch. */
     hostControl?: PiHostControl
-    /** This machine's own provider keys, which every workspace inherits. */
-    machineKeys?: MachineProviderKeys
     /** Machines paired directly; one the person chose runs the turns instead of this host. */
     direct?: DirectMachines
     boundProjects?: () => readonly Project[]
@@ -167,8 +162,7 @@ export function createDeviceLocalAgent(
     trustedTaskWorkspaceId: options.trustedTaskWorkspaceId,
     roamPilot: options.roamPilot,
     ...(options.roam ? { roam: options.roam } : {}),
-    ...(options.roamTurns ? { roamTurns: options.roamTurns } : {}),
-    legacyArchive: options.legacyArchive,
+    roamTurns: options.roamTurns,
     authorizeMessaging: options.authorizeMessaging,
     ...(options.signedInMessaging ? { signedInMessaging: options.signedInMessaging } : {}),
     scope: () => {
@@ -184,7 +178,6 @@ export function createDeviceLocalAgent(
     agentSkills: deviceAgentSkills(),
     ...(options.direct ? { direct: directLeadHost(options.direct) } : {}),
     ...(options.hostControl ? { keyHostControl: options.hostControl } : {}),
-    ...(options.machineKeys ? { machineKeys: options.machineKeys } : {}),
     boundProjects: options.boundProjects,
     deviceHomeHistory: options.deviceHomeHistory,
     roamHistory: options.roamHistory,

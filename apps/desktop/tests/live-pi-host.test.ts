@@ -180,7 +180,6 @@ describe('a Pi host override handed to the live runner', () => {
         PATH: '/bin',
         ADEA_PI_HOST_BUNDLE: '/b.js',
         ADEA_PI_HOST_BUNDLE_SHA256: 'x',
-        ADEA_PI_HOST_BUNDLE_OCTY_MACHINES: '1',
       })
     ).toEqual({ PATH: '/bin' })
     const environment = { ADEA_LIVE_PI_HOST_BUNDLE: '/staged/pi-host.js' }

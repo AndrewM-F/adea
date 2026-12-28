@@ -2,7 +2,6 @@
   "release": "workspace-v10.32.30",
   "sha256": "51b455aaf00964ea3435ab8c4c41dc2ba16e4d193bab00149e063c29f955fb69",
   "storeOwnershipProtocol": 1,
-  "octyMachines": 1,
   "piRuntime": "1.10.0",
   "leadProfile": "pfv_01K8Z0CTYEAD0000000000000F"
 }

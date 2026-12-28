@@ -135,6 +135,8 @@ export type RoamTurnsOptions = Readonly<{
   session: (workspaceId: string, given?: Readonly<{ memory: boolean }>) => RoamSession | undefined
   /** The workspace that is open now: a new conversation stays in it. */
   current: () => string | undefined
+  /** An agent is about to be used while no Roam runs. */
+  needed?: () => void
   /** Every closed conversation here is a group's, whose people belong to the workspace. So one that
    * pays for its chats pays for these too. A chat app's writers never spend its money. */
   members?: boolean
@@ -429,7 +431,11 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     return kept
   }
 
-  const servedOnOwnKeys = () => {
+  /**
+   * Whether chat apps can be answered here now: the open workspace's chats run in Roam, and not on
+   * the workspace's money. Their sessions are closed first (./roam-closed-session).
+   */
+  const answersChatApps = () => {
     const workspace = options.current()
     const roam = workspace === undefined ? undefined : options.session(workspace)
     return roam !== undefined && !roam.paid
@@ -595,6 +601,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
       }
       if (told.state === 'answered') {
         const { text = '' } = told
+        if (!text.trim() && log.cut()) return end('failed', { failure: 'PI_ANSWER_TOO_LONG' })
         const answer = await scope.content.sealField(messageIdOf(kept.intent), 'answer', text)
         return end('completed', { answer }, text)
       }
@@ -951,18 +958,6 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     }
 
     const lead = {
-      device: async () => ({
-        deviceId: scope.deviceId,
-        workspaceId: scope.workspaceId,
-        keyringRevision: 0,
-        features: {
-          leadIntentConversationProject: false,
-          leadIntentConversationSession: true,
-          // Their sessions are closed first (./roam-closed-session). False while the open
-          // workspace's chats do not run in Roam, or run there on the workspace's money.
-          leadIntentExternalMessaging: servedOnOwnKeys(),
-        },
-      }),
       preparing: async () => false,
       collectPrepare: async () => null,
       queuePrepare: async () => {
@@ -1347,15 +1342,22 @@ export function createRoamTurns(options: RoamTurnsOptions) {
   /** One of ADEA's model calls (`ROAM_MODEL_PATHS`), for the workspace that is open now. */
   async function models(workspaceId: string, path: string, input: Record<string, unknown>) {
     const workspace = options.current()
-    const roam = workspace === undefined ? undefined : options.session(workspace)
-    if (!roam) return { status: 503, body: { code: 'READINESS_UNAVAILABLE' } }
+    const roam =
+      workspace === undefined
+        ? undefined
+        : (options.session(workspace) ?? options.session(workspace, { memory: false }))
+    if (!roam) {
+      // An agent is about to be used here, and Roam may still have to be downloaded for it.
+      options.needed?.()
+      return { status: 503, body: { code: 'READINESS_UNAVAILABLE' } }
+    }
     return answerRoamModels(modelsOf(roam, workspace!), workspaceId, path, input).catch(() => ({
       status: 503,
       body: { code: 'READINESS_UNAVAILABLE' },
     }))
   }
 
-  return { open, models, turnIn }
+  return { open, models, turnIn, answersChatApps }
 }
 
 export type RoamTurns = ReturnType<typeof createRoamTurns>

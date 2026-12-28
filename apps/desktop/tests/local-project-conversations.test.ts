@@ -10,6 +10,7 @@ import { createCommandSurface } from '../shell/src/commands'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { createLocalProjectAuthorization } from '../shell/src/local-agent/projects'
 import { createProjectConversationAuthorization } from '../shell/src/local-agent/project-conversations'
+import { standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -39,6 +40,7 @@ function fixture() {
       dataDir,
       credentialStore: vault,
       host: () => undefined,
+      roamTurns: standInEngine(),
       authorizeProjects: createLocalProjectAuthorization(identity, () => paused),
       authorizeProjectConversations: createProjectConversationAuthorization(identity, () => paused),
     })
@@ -227,6 +229,7 @@ test('another native owner with the same workspace id cannot adopt existing proj
     storePath: join(s.dataDir, 'local-agent', 'conversations.sqlite'),
     credentialStore: s.vault,
     host: () => undefined,
+    roamTurns: standInEngine(),
     authorizeProjectConversations: createProjectConversationAuthorization(other, () => false),
   })
   s.client.useLocalAgent(A, stranger)
@@ -277,6 +280,7 @@ test('scope change during admission cannot seed or write project conversations u
     dataDir: s.dataDir,
     credentialStore: s.vault,
     host: () => undefined,
+    roamTurns: standInEngine(),
     authorizeProjectConversations: async (workspace) => {
       const access = await authorize(workspace)
       admitted()
@@ -357,6 +361,7 @@ for (const change of ['scope', 'archive', 'cleanup', 'expiry'] as const) {
       dataDir: s.dataDir,
       credentialStore: s.vault,
       host: () => undefined,
+      roamTurns: standInEngine(),
       authorizeProjectConversations: async (workspace) => {
         const access = await authorize(workspace)
         return {

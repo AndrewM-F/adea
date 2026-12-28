@@ -79,7 +79,6 @@ function mount(
       defaults = { revision: expectedRevision + 1, ...choices }
       return { defaults }
     },
-    listProviderKeys: async () => ({ canManage: true, connections: [] }),
     localAgentPort: () => undefined,
     getWorkspaceLead: async () => {
       throw new Error('not under test')
@@ -153,58 +152,36 @@ test('a model that did not save is not left showing as the choice, and picking i
   expect(document.querySelector('[data-tone]')?.textContent ?? '').not.toContain('save')
 })
 
-const savedKey = (source?: 'machine') => ({
-  listModelConnections: async () => ({
-    availability: 'available',
-    canManage: true,
-    target: null,
-    connections: [],
-  }),
-  listProviderKeys: async () => ({
-    canManage: true,
-    connections: [
-      {
-        credentialId: 'crd_1',
-        provider: 'anthropic',
-        connectorRef: 'connector:anthropic',
-        status: 'active',
-        revision: 1,
-        createdAt: '2026-12-01T00:00:00.000Z',
-        ...(source ? { source } : {}),
-      },
-    ],
-  }),
-})
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((item) => item.textContent === label)
+// The lead itself has not answered; its own notice would come first.
+const unanswered = () => new Promise(() => undefined)
 
-test('Review on a found key opens the page that sets it up', async () => {
-  mount({ revision: 1 }, 'active', 'w-review', savedKey('machine'))
-  await until(() => Boolean(button('Review')), 'Review')
-  button('Review')!.click()
+test('with no provider the notice leads to where one is connected', async () => {
+  mount({ revision: 1 }, 'active', 'w-empty', {
+    listModelConnections: async () => ({
+      availability: 'available',
+      canManage: true,
+      target: null,
+      connections: [],
+    }),
+    getWorkspaceLead: unanswered,
+  })
+  await until(() => Boolean(button('Connect provider')), 'Connect provider')
+  expect(document.body.textContent).toContain('Octy needs a provider.')
+  button('Connect provider')!.click()
   expect(location.hash).toBe('#settings/machine-providers')
-  dispose!()
-  // A key only this workspace uses is listed under its Overrides.
-  mount({ revision: 1 }, 'active', 'w-review-own', savedKey())
-  await until(() => Boolean(button('Review')), 'Review')
-  button('Review')!.click()
-  expect(location.hash).toBe('#settings/workspace-overrides')
 })
 
-const off = () =>
-  Promise.reject(
-    Object.assign(new Error('off'), { code: 'pi_device_unavailable', reason: 'disabled' })
-  )
-
-test('with Octy off here, its switch above is the fix: no button leads to another page', async () => {
+const starting = () =>
+  Promise.reject(Object.assign(new Error('off'), { code: 'READINESS_UNAVAILABLE' }))
+test('while Pi Roam starts the pane says so, with nothing to press', async () => {
   mount({ revision: 1 }, 'active', 'w-off', {
-    listModelConnections: off,
-    getWorkspaceModelDefaults: off,
-    listProviderKeys: off,
-    // The lead itself has not answered; its own notice would come first.
-    getWorkspaceLead: () => new Promise(() => undefined),
+    listModelConnections: starting,
+    getWorkspaceModelDefaults: starting,
+    getWorkspaceLead: unanswered,
   })
-  await until(() => document.body.textContent!.includes('Octy is off on this computer.'), 'why')
+  await until(() => document.body.textContent!.includes('Pi Roam isn’t running yet.'), 'why')
   expect(button('Open Providers')).toBeUndefined()
-  expect(button('Open Octy')).toBeUndefined()
+  expect(button('Retry')).toBeUndefined()
 })

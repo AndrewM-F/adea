@@ -16,6 +16,7 @@ import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { scriptedEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -58,7 +59,6 @@ function open(state: ReturnType<typeof world>) {
   const store = openLocalAgentStore(state.path)
   const delivered: any[] = []
   const lead = {
-    device: async () => ({ features: { leadIntentConversationSession: true } }),
     collectPrepare: async () => null,
     deliverIntent: async (intent: unknown) => {
       delivered.push(intent)
@@ -71,17 +71,8 @@ function open(state: ReturnType<typeof world>) {
     store,
     scope: () => ({ identity, pairing }),
     host: () => undefined,
-    direct: {
-      chosen: () => ({ kind: 'direct', id: 'this-mac' }),
-      machines: () => state.machines,
-      open: async () =>
-        ({
-          workspaceId: pairing.controlPlaneWorkspaceId,
-          principalId: pairing.relay.principalId,
-          deviceId: 'this-mac',
-          lead,
-        }) as never,
-    },
+    roamTurns: scriptedEngine(() => ({ lead })),
+    direct: { chosen: () => ({ kind: 'direct', id: 'this-mac' }), machines: () => state.machines },
     agentSkills: {
       inventory: async () => state.skills,
       read: async (id) => state.bodies.get(id),

@@ -27,7 +27,7 @@ export function createProjectConversationAuthorization(
   }
 }
 
-export const sameScope = (a: Scope, b: Scope) =>
+const sameScope = (a: Scope, b: Scope) =>
   a.accountId === b.accountId &&
   a.workspaceId === b.workspaceId &&
   a.runtimeNodeId === b.runtimeNodeId
@@ -57,7 +57,7 @@ function activeProject(
     : undefined
 }
 
-export function projectConversationVisible(
+function projectConversationVisible(
   store: ProjectConversationReadStore,
   channel: StoredChannel,
   access?: ProjectConversationAccess

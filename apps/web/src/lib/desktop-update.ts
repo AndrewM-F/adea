@@ -52,26 +52,10 @@ function invokeWithDownloadProgress(): DesktopServiceInvoke {
  */
 export function createDesktopUpdateAdapter(): UpdateAdapter {
   const invokeUpdate = invokeWithDownloadProgress()
-  // The shell marks a version it will not install (update-pi-runtime-guard.ts). The framework's
-  // status check keeps only the fields it knows, so the mark is read here and put back.
-  let held = false
-  const { cancel: _unserved, ...adapter } = desktopUpdateAdapter(
-    async (command, args) => {
-      const answer = await invokeUpdate(command, args)
-      if (command !== 'desktop_update_changelog')
-        held = (answer as { held?: unknown } | null)?.held === true
-      return answer
-    },
-    { isDesktopRuntime, pollIntervalMs: 400, releaseNotes: false }
-  )
-  const marked = async (answer: ReturnType<UpdateAdapter['check']>) => {
-    const state = await answer
-    return held && state.phase === 'failed' ? { ...state, held } : state
-  }
-  return {
-    ...adapter,
-    check: () => marked(adapter.check()),
-    getStatus: () => marked(adapter.getStatus()),
-    install: (version) => marked(adapter.install(version)),
-  }
+  const { cancel: _unserved, ...adapter } = desktopUpdateAdapter(invokeUpdate, {
+    isDesktopRuntime,
+    pollIntervalMs: 400,
+    releaseNotes: false,
+  })
+  return adapter
 }

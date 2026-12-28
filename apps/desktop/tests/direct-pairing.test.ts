@@ -1,28 +1,18 @@
-// Direct pairing end to end on loopback: the CLI's listener and pairing state in front of a stand-in
-// Pi host that verifies every envelope against the keyring it was handed, exactly as the packaged
-// host does, and Adea's client pairing with the code and then sending sealed commands.
+// Direct pairing end to end on loopback: the CLI's listener and pairing state, and Adea's client
+// pairing with the code and then sending sealed Dev requests.
 import { afterEach, describe, expect, jest, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  AuthenticatedRelayError,
-  DeviceRelayRequestSchema,
   generateRelaySigningKeyPair,
-  InMemoryRelayReplayStore,
-  openAuthenticatedRelayCommand,
-  relayEncryptionKeyPairFromPrivateKey,
-  relaySigningKeyPairFromSeed,
-  sealAuthenticatedRelayResult,
-  verifyAuthorizedSenderKeyring,
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import {
   DIRECT_PAIR_CODE_ATTEMPTS,
   DIRECT_PAIR_CODE_TTL_MS,
-  DIRECT_CONTENT_KEYS_PATH,
   DIRECT_KEYRING_PATH,
   DIRECT_PAIR_HELLO_PATH,
   canonicalDirectPairCode,
@@ -32,17 +22,14 @@ import {
   parseDirectPairInvite,
 } from '../../../packages/types/src/direct-pair'
 import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
-import { deriveContentKey, openContent } from '@adea-ai/runtime-gateway-protocol/content-key'
-import {
-  directContentKeyStatePath,
-  directContentKeyWraps,
-} from '../shell/src/pi-device/direct-content-keys'
+import { PEER_DEV_PATH, type PeerDevRequest } from '../../../packages/types/src/peer-dev'
 import {
   DirectPairError,
   DirectPairSessionRevokedError,
   openDirectMachineSession,
   pairDirectMachine,
 } from '../shell/src/pi-device/direct-client'
+import { createDirectDevHandler, type PeerDevHost } from '../shell/src/pi-device/direct-dev'
 import {
   approveDirectSession,
   directKeyringSessions,
@@ -69,7 +56,7 @@ import {
   takeDirectPairCode,
 } from '../shell/src/cli/state'
 import { registerDirectMachinesRuntime } from '../shell/src/dev-runtime/machines/direct-register'
-import { directLeadHost, openDirectHostSession } from '../shell/src/local-agent/direct-host'
+import { directLeadHost } from '../shell/src/local-agent/direct-host'
 import { createDirectMachines, directPairLabel } from '../shell/src/pi-device/direct-machines'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { decodeDirectMachine, type DevCommand } from '../../../packages/types/src/dev-runtime'
@@ -95,88 +82,21 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** The Pi host's relay routes, as the packaged host answers them. */
-async function startStandInHost(
-  seed: Buffer,
-  identity: ReturnType<typeof derivePiDeviceIdentity>,
-  pairing: ReturnType<typeof deriveLocalPiDevicePairing>
-) {
-  const signing = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
-  const encryption = await relayEncryptionKeyPairFromPrivateKey(
-    identity.relaySecrets.encryptionPrivateKey
-  )
-  const pinned = {
-    primaryDeviceId: pairing.relay.primaryDeviceId,
-    keyId: signing.keyId,
-    publicKey: signing.publicKey,
-  }
-  const replay = new InMemoryRelayReplayStore()
-  let keyring: AuthorizedSenderKeyring | undefined
+const ask = (operation: PeerDevRequest['operation']): PeerDevRequest => ({
+  v: 1,
+  operation,
+  body: {},
+})
+const HELLO = ask('peer.hello')
+
+/** This machine's Dev Runtime, naming what it ran. */
+function devRuntime() {
   const runs: string[] = []
-  const answer = (status: number, body: unknown) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    async fetch(request) {
-      const { pathname } = new URL(request.url)
-      const text = await request.text()
-      if (pathname === '/v1/relay/keyring' && request.method === 'PUT') {
-        try {
-          keyring = await verifyAuthorizedSenderKeyring({
-            keyring: JSON.parse(text),
-            pinned,
-            workspaceId: pairing.controlPlaneWorkspaceId,
-            minimumRevision: keyring?.revision ?? 1,
-          })
-          return answer(200, { revision: keyring.revision })
-        } catch (error) {
-          if (error instanceof AuthenticatedRelayError) return answer(400, { code: error.code })
-          throw error
-        }
-      }
-      if (pathname === '/v1/relay/envelopes' && request.method === 'POST') {
-        if (!keyring) return answer(400, { code: 'RELAY_KEYRING_INVALID' })
-        let opened
-        try {
-          opened = await openAuthenticatedRelayCommand({
-            envelope: JSON.parse(text),
-            recipient: encryption,
-            deviceId: pairing.runtimeNodeRefId,
-            workspaceId: pairing.controlPlaneWorkspaceId,
-            keyring,
-            replay,
-          })
-        } catch (error) {
-          if (!(error instanceof AuthenticatedRelayError)) throw error
-          return answer(401, { code: error.code })
-        }
-        const command = DeviceRelayRequestSchema.parse(
-          JSON.parse(new TextDecoder().decode(opened.plaintext))
-        )
-        runs.push(`${command.method} ${command.path}`)
-        const result = await sealAuthenticatedRelayResult({
-          command: opened.header,
-          payloadType: 'device_response',
-          payloadSchemaVersion: 1,
-          plaintext: new TextEncoder().encode(
-            JSON.stringify({ status: 200, body: { ran: command.path } })
-          ),
-          device: {
-            keyId: signing.keyId,
-            principalId: pairing.relay.principalId,
-            privateKey: signing.privateKey,
-          },
-          issuedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
-        })
-        return answer(200, result)
-      }
-      return answer(404, { code: 'NOT_FOUND' })
-    },
-  })
-  cleanups.push(() => void server.stop(true))
-  return { origin: `http://127.0.0.1:${server.port}`, runs, keyring: () => keyring, seed }
+  const peerDev: PeerDevHost = async (request, caller) => {
+    runs.push(`${request.operation} for ${caller.peerLabel}`)
+    return { status: 200, body: { ran: request.operation } }
+  }
+  return { runs, peerDev }
 }
 
 async function machine(options: { now?: () => number } = {}) {
@@ -186,8 +106,9 @@ async function machine(options: { now?: () => number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'adea-direct-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   const keyringInput = { pairing, identity, statePath: join(dir, 'direct-keyring.json') }
-  const host = await startStandInHost(seed, identity, pairing)
-  // Keyring changes run one at a time, and forwards wait for them.
+  const grants = createControlGrantStore({ path: controlGrantsPath(dir) })
+  const { runs, peerDev } = devRuntime()
+  // Keyring changes run one at a time, and requests wait for them.
   let chain: Promise<unknown> = Promise.resolve()
   const queue = <T>(step: () => Promise<T>): Promise<T> => {
     const next = chain.then(step)
@@ -201,24 +122,37 @@ async function machine(options: { now?: () => number } = {}) {
       primaryDeviceId: pairing.relay.primaryDeviceId,
       primarySigningPublicKey: pairing.relay.primarySigningPublicKey,
     }),
-    approve: (hello) => queue(() => approveDirectSession(keyringInput, hello)),
+    approve: (hello) =>
+      queue(async () => {
+        const keyring = await approveDirectSession(keyringInput, hello)
+        const entry = keyring.entries.find((one) => one.signingPublicKey === hello.signingPublicKey)
+        grants.grant({
+          peerId: `key:${entry!.senderKeyId}`,
+          peerLabel: hello.label,
+          workspaceId: pairing.controlPlaneWorkspaceId,
+          access: 'full',
+          direction: 'it-controls-this',
+          via: 'direct',
+        })
+        return keyring
+      }),
     log: (line) => log.push(line),
     ...(options.now ? { now: options.now } : {}),
   })
   const handler = createDirectListenerHandler({
     pairing: state,
-    host: () => ({ hostOrigin: host.origin, ready: () => true, recheck: () => undefined }),
+    available: () => true,
     keyring: () => readDirectKeyring(keyringInput),
-    contentKeyWraps: (recipientKeyId) =>
-      queue(async () =>
-        directContentKeyWraps({
-          identity,
-          keyring: await readDirectKeyring(keyringInput),
-          statePath: directContentKeyStatePath(keyringInput.statePath),
-          recipientKeyId,
-        })
-      ),
     barrier: () => chain,
+    dev: createDirectDevHandler({
+      keyring: () => readDirectKeyring(keyringInput),
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      deviceId: pairing.relay.primaryDeviceId,
+      principalId: pairing.relay.principalId,
+      relaySecrets: identity.relaySecrets,
+      grants,
+      host: peerDev,
+    }),
   })
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -229,11 +163,10 @@ async function machine(options: { now?: () => number } = {}) {
   return {
     pairing,
     keyringInput,
-    host,
+    runs,
     state,
     log,
     queue,
-    identity,
     address: `127.0.0.1:${server.port}`,
   }
 }
@@ -322,7 +255,7 @@ describe('listen scope', () => {
 })
 
 describe('direct pairing on loopback', () => {
-  test('pairs with the code, then runs sealed commands through the listener', async () => {
+  test('pairs with the code, then runs sealed Dev requests through the listener', async () => {
     const m = await machine()
     const { code } = m.state.issueCode()
     const paired = await pairDirectMachine({
@@ -342,10 +275,10 @@ describe('direct pairing on loopback', () => {
     expect(sessions.map((session) => session.fingerprint)).toEqual([paired.sessionFingerprint])
 
     const session = await openDirectMachineSession(paired.record)
-    const answer = await session.call({ method: 'GET', path: '/v1/health' })
+    const answer = await session.dev(HELLO)
     expect(answer.status).toBe(200)
-    expect(answer.body).toEqual({ ran: '/v1/health' })
-    expect(m.host.runs).toEqual(['GET /v1/health'])
+    expect(answer.body).toEqual({ ran: 'peer.hello' })
+    expect(m.runs).toEqual(['peer.hello for Test Mac'])
     expect(m.log.join('\n')).not.toContain(code)
   })
 
@@ -466,7 +399,7 @@ describe('direct pairing on loopback', () => {
       label: 'Laptop',
     })
     const session = await openDirectMachineSession(paired.record)
-    expect((await session.call({ method: 'GET', path: '/v1/a' })).status).toBe(200)
+    expect((await session.dev(HELLO)).status).toBe(200)
 
     const { revoked } = await m.queue(() =>
       revokeDirectSessions(m.keyringInput, new Set([paired.sessionFingerprint]))
@@ -474,14 +407,14 @@ describe('direct pairing on loopback', () => {
     expect(revoked).toEqual([paired.sessionFingerprint])
     // A fresh client (its keyring cache empty) learns from the signed keyring that it is revoked.
     const fresh = await openDirectMachineSession(paired.record)
-    await expect(fresh.call({ method: 'GET', path: '/v1/b' })).rejects.toMatchObject({
+    await expect(fresh.dev(HELLO)).rejects.toMatchObject({
       code: 'DIRECT_PAIR_KEYRING_INVALID',
     })
-    // The old one, still holding its cached keyring, is refused by the host.
-    await expect(session.call({ method: 'GET', path: '/v1/c' })).rejects.toMatchObject({
-      status: 401,
+    // The old one, still holding its cached keyring, is refused by the machine.
+    await expect(session.dev(HELLO)).rejects.toMatchObject({
+      code: 'RELAY_SENDER_REVOKED',
     })
-    expect(m.host.runs).toEqual(['GET /v1/a'])
+    expect(m.runs).toEqual(['peer.hello for Laptop'])
     // A revoked key is never listed again.
     await expect(approveDirectSession(m.keyringInput, paired.record as never)).rejects.toThrow()
   })
@@ -525,54 +458,12 @@ describe('direct pairing on loopback', () => {
     expect(existsSync(m.keyringInput.statePath)).toBe(false)
   })
 
-  test('a paired session seals under the machine content key, and a revocation starts a new version', async () => {
-    const m = await machine()
-    const pair = async (label: string) =>
-      pairDirectMachine({
-        dialable: loopback,
-        addresses: [m.address],
-        code: m.state.issueCode().code,
-        label,
-      })
-    const first = await pair('Laptop')
-    const session = await openDirectMachineSession(first.record)
-    // The machine opens what the session sealed with the key it derives from its own root.
-    const sealed = await session.content.sealField('message-1', 'prompt', 'hello machine')
-    const workspaceId = m.pairing.controlPlaneWorkspaceId
-    const machineKey = await deriveContentKey(
-      Buffer.from(m.identity.contentKeySeed, 'base64url'),
-      workspaceId,
-      sealed.ckv
-    )
-    expect(
-      await openContent(
-        machineKey,
-        { workspaceId, messageId: 'message-1', field: 'prompt' },
-        sealed
-      )
-    ).toBe('hello machine')
-    expect(sealed.ckv).toBe(1)
-
-    const second = await pair('Phone')
-    await m.queue(() => revokeDirectSessions(m.keyringInput, new Set([first.sessionFingerprint])))
-    // A revoked or unknown key reads no wraps; a well-formed id is needed to ask at all.
-    const at = (keyId: string) => fetch(`http://${m.address}${DIRECT_CONTENT_KEYS_PATH}${keyId}`)
-    const revoked = await openDirectMachineSession(first.record)
-    await expect(revoked.content.sealField('message-3', 'prompt', 'late')).rejects.toThrow(
-      'RELAY_CONTENT_KEY_UNAVAILABLE'
-    )
-    expect((await at('spk_' + '0'.repeat(32))).status).toBe(200)
-    expect(await (await at('spk_' + '0'.repeat(32))).json()).toEqual({ wraps: [] })
-    expect((await at('dpk_nope')).status).toBe(404)
-    // The session still approved gets the version the revoked one never received.
-    const kept = await openDirectMachineSession(second.record)
-    expect((await kept.content.sealField('message-2', 'prompt', 'after')).ckv).toBe(2)
-  })
-
   test('only the six routes answer, bodies are capped, and pairing is closed without a code', async () => {
     const m = await machine()
     const at = (path: string, init?: RequestInit) => fetch(`http://${m.address}${path}`, init)
     expect((await at('/v1/dev/ops', { method: 'POST', body: '{}' })).status).toBe(404)
+    for (const gone of ['/v1/relay/envelopes', `/v1/relay/content-keys/spk_${'0'.repeat(32)}`])
+      expect((await at(gone, { method: 'POST', body: '{}' })).status).toBe(404)
     expect((await at('/v1/relay/keyring', { method: 'PUT', body: '{}' })).status).toBe(405)
     expect((await at(DIRECT_PAIR_HELLO_PATH, { method: 'POST', body: '{}' })).status).toBe(404)
     m.state.issueCode()
@@ -592,7 +483,7 @@ describe('adea serve --listen', () => {
     const pairing = local
       ? derived
       : { ...derived, assertionIssuer: 'https://runtime-nodes.adea.invalid/rnr_X' }
-    const standIn = await startStandInHost(seed, identity, derived)
+    const { runs, peerDev } = devRuntime()
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-direct-serve-'))
     cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
     const log: string[] = []
@@ -601,12 +492,13 @@ describe('adea serve --listen', () => {
       scope: 'tailscale',
       host: () => ({
         workspaceId: pairing.controlPlaneWorkspaceId,
-        hostOrigin: standIn.origin,
+        hostOrigin: 'http://127.0.0.1:9',
         pairing,
         identity,
         ready: () => true,
         recheck: () => undefined,
       }),
+      peerDev,
       log: (line) => log.push(line),
       // Loopback in place of the Tailscale address.
       start: (options) => {
@@ -628,11 +520,11 @@ describe('adea serve --listen', () => {
       clearTimer: () => undefined,
     })
     cleanups.push(() => started.stop())
-    return { dataDir, log, started, standIn }
+    return { dataDir, log, started, runs }
   }
 
   test('issues a code for adea pair, pairs, lists the session and revokes it', async () => {
-    const { dataDir, log, started, standIn } = await service()
+    const { dataDir, log, started, runs } = await service()
     expect(log[0]).toContain('listening for direct pairing on 127.0.0.1:')
     const requestId = requestDirectPairCode(dataDir)
     await started.poll()
@@ -651,15 +543,15 @@ describe('adea serve --listen', () => {
       { fingerprint: paired.sessionFingerprint, kind: 'session', access: 'commands' },
     ])
     const session = await openDirectMachineSession(paired.record)
-    expect((await session.call({ method: 'GET', path: '/v1/x' })).status).toBe(200)
+    expect((await session.dev(HELLO)).status).toBe(200)
 
     expect(requestRelayRevocation(dataDir, paired.sessionFingerprint)).toBe(true)
     await started.poll()
     expect(readApprovedRelaySessions(dataDir)[0]?.revokedAt).toBeString()
-    await expect(session.call({ method: 'GET', path: '/v1/y' })).rejects.toMatchObject({
-      status: 401,
+    await expect(session.dev(HELLO)).rejects.toMatchObject({
+      code: 'RELAY_SENDER_REVOKED',
     })
-    expect(standIn.runs).toEqual(['GET /v1/x'])
+    expect(runs).toEqual(['peer.hello for Laptop'])
   })
 
   test('a signed-in machine without headless Dev issues no direct pairing code', async () => {
@@ -668,7 +560,7 @@ describe('adea serve --listen', () => {
     await started.poll()
     expect(takeDirectPairCode(dataDir, requestId)).toBeUndefined()
     expect(log.at(-1)).toContain('an enabled headless Dev Runtime')
-    const at = await fetch(`http://${started.routes[0]}/v1/relay/envelopes`, {
+    const at = await fetch(`http://${started.routes[0]}${PEER_DEV_PATH}`, {
       method: 'POST',
       body: '{}',
     })
@@ -750,7 +642,7 @@ describe('hardening', () => {
     m.state.issueCode()
     const handler = createDirectListenerHandler({
       pairing: m.state,
-      host: () => ({ hostOrigin: m.host.origin, ready: () => true, recheck: () => undefined }),
+      available: () => true,
       keyring: () => readDirectKeyring(m.keyringInput),
       barrier: async () => undefined,
     })
@@ -772,22 +664,23 @@ describe('hardening', () => {
     m.state.issueCode()
     const handler = createDirectListenerHandler({
       pairing: m.state,
-      host: () => ({ hostOrigin: m.host.origin, ready: () => true, recheck: () => undefined }),
+      available: () => true,
       keyring: () => readDirectKeyring(m.keyringInput),
       barrier: async () => undefined,
+      dev: async () => ({ status: 400, body: {} }),
     })
     // The seconds an upload may stay quiet pass on a fake clock.
     jest.useFakeTimers()
     cleanups.push(() => jest.useRealTimers())
-    // Each stalling request sends 1 MiB and then nothing.
+    // Each stalling request sends most of an envelope and then nothing.
     const stalled: Array<ReadableStreamDefaultController<Uint8Array>> = []
     const stall = (address: string) =>
       handler(
-        new Request('http://x/v1/relay/envelopes', {
+        new Request(`http://x${PEER_DEV_PATH}`, {
           method: 'POST',
           body: new ReadableStream<Uint8Array>({
             start(controller) {
-              controller.enqueue(new Uint8Array(1024 * 1024))
+              controller.enqueue(new Uint8Array(200 * 1024))
               stalled.push(controller)
             },
           }),
@@ -800,7 +693,7 @@ describe('hardening', () => {
     await jest.advanceTimersByTimeAsync(50)
     // A small envelope and a hello from a third address are still read at once.
     const envelope = await handler(
-      new Request('http://x/v1/relay/envelopes', { method: 'POST', body: '{}' }),
+      new Request(`http://x${PEER_DEV_PATH}`, { method: 'POST', body: '{}' }),
       'c'
     )
     expect(envelope.status).not.toBe(413)
@@ -846,36 +739,6 @@ describe('hardening', () => {
     // A second hello from one address replaces its waiting run.
     m.state.hello(await hello(), 'b')
     expect(m.state.share({ runId: ids[1], share: 'A'.repeat(43) }, 'b').status).toBe(404)
-  })
-
-  test('nothing is forwarded while the host holds a newer keyring than the file', async () => {
-    const m = await machine()
-    const refusedAt: number[] = []
-    let forwarded = 0
-    const handler = createDirectListenerHandler({
-      pairing: m.state,
-      host: () => ({
-        hostOrigin: 'http://127.0.0.1:9',
-        ready: () => true,
-        recheck: () => undefined,
-      }),
-      keyring: () => readDirectKeyring(m.keyringInput),
-      barrier: async () => undefined,
-      onKeyringRefused: (revision) => refusedAt.push(revision),
-      fetchImpl: (async (input: RequestInfo | URL) => {
-        if (String(input).endsWith('/v1/relay/keyring'))
-          return new Response('{"code":"RELAY_KEYRING_STALE"}', { status: 400 })
-        forwarded += 1
-        return new Response('{}', { status: 200 })
-      }) as typeof fetch,
-    })
-    const answer = await handler(
-      new Request('http://x/v1/relay/envelopes', { method: 'POST', body: '{}' }),
-      'peer'
-    )
-    expect(answer.status).toBe(503)
-    expect(forwarded).toBe(0)
-    expect(refusedAt).toEqual([3])
   })
 
   test('a damaged keyring file loses no paired session and brings back no revoked one', async () => {
@@ -1099,7 +962,7 @@ describe('machines this app paired directly', () => {
     })
   })
 
-  test('runs turns on the machine the person chose, sealed under its content key, until it revokes', async () => {
+  test('runs turns on the machine the person chose, until it revokes', async () => {
     const m = await machine()
     const a = await app(m)
     const paired = await a.call('dev.machine.directPair', {
@@ -1112,42 +975,19 @@ describe('machines this app paired directly', () => {
     expect(used).toMatchObject({ ok: true, value: { items: [{ id, runsAgents: true }] } })
     expect(a.direct.chosen()).toEqual({ kind: 'direct', id })
 
-    const host = await openDirectHostSession(a.direct, id)
-    expect(host.workspaceId).toBe(m.pairing.controlPlaneWorkspaceId)
-    expect(host.principalId).toBe(m.pairing.relay.principalId)
-    expect(host.deviceId).toBe(m.pairing.relay.primaryDeviceId)
-    expect((await host.call({ method: 'GET', path: '/v1/turn' })).status).toBe(200)
-    expect(m.host.runs).toContain('GET /v1/turn')
-    const sealed = await host.content!.sealField('message-1', 'prompt', 'run this there')
-    const machineKey = await deriveContentKey(
-      Buffer.from(m.identity.contentKeySeed, 'base64url'),
-      host.workspaceId,
-      sealed.ckv
-    )
-    expect(
-      await openContent(
-        machineKey,
-        { workspaceId: host.workspaceId, messageId: 'message-1', field: 'prompt' },
-        sealed
-      )
-    ).toBe('run this there')
+    expect(directLeadHost(a.direct).machines()).toEqual([{ id, name: 'studio', usable: true }])
 
-    // Back on this machine's own host, then the machine revokes the session: turns stop there and
-    // never fall back to this machine's own host until the person picks it.
+    // Back on this machine, then the other one revokes the session: turns stop there and
+    // never fall back to this machine until the person picks it.
     expect(await a.call('dev.machine.directUse', {})).toMatchObject({ ok: true })
     expect(a.direct.chosen()).toEqual({ kind: 'local' })
     await a.call('dev.machine.directUse', { id })
     const summary = decodeDirectMachine(paired.ok ? paired.value : undefined)
     await m.queue(() => revokeDirectSessions(m.keyringInput, new Set([summary.sessionCode])))
-    await expect(openDirectHostSession(a.direct, id)).rejects.toMatchObject({
-      code: 'DIRECT_PAIR_KEYRING_INVALID',
-    })
     await a.call('dev.machine.directCheck', { id })
     expect(a.direct.chosen()).toEqual({ kind: 'unavailable' })
     expect(a.direct.usable(id)).toBe(false)
-    await expect(directLeadHost(a.direct).open(id)).rejects.toMatchObject({
-      code: 'DIRECT_HOST_UNAVAILABLE',
-    })
+    expect(directLeadHost(a.direct).machines()).toMatchObject([{ id, usable: false }])
     expect(await a.call('dev.machine.directUse', { id })).toMatchObject({
       ok: false,
       error: { code: 'permission_denied' },
@@ -1191,10 +1031,9 @@ test('only a verified revocation makes direct machine status permanent', async (
           return result
         },
         routes: () => [...record.addresses],
-        call: (() => {
+        dev: (() => {
           throw new Error('No fixture command must be called')
-        }) as Awaited<ReturnType<typeof openDirectMachineSession>>['call'],
-        lead: {} as Awaited<ReturnType<typeof openDirectMachineSession>>['lead'],
+        }) as Awaited<ReturnType<typeof openDirectMachineSession>>['dev'],
       }),
     })
     const paired = await direct.pair({
@@ -1231,7 +1070,7 @@ describe('control links (adea#313)', () => {
     const seed = Buffer.alloc(32, fill)
     const identity = derivePiDeviceIdentity(seed)
     const pairing = deriveLocalPiDevicePairing(seed, identity)
-    const standIn = await startStandInHost(seed, identity, pairing)
+    const { runs, peerDev } = devRuntime()
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-links-'))
     cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
     const log: string[] = []
@@ -1243,12 +1082,13 @@ describe('control links (adea#313)', () => {
       dialable: loopback,
       host: () => ({
         workspaceId: pairing.controlPlaneWorkspaceId,
-        hostOrigin: standIn.origin,
+        hostOrigin: 'http://127.0.0.1:9',
         pairing,
         identity,
         ready: () => true,
         recheck: () => undefined,
       }),
+      peerDev,
       log: (line) => log.push(line),
       start: (options) => {
         const handler = createDirectListenerHandler(options)
@@ -1278,7 +1118,7 @@ describe('control links (adea#313)', () => {
       const issued = takeDirectPairCode(dataDir, requestId)!
       return { code: issued.code, addresses: issued.routes, expiresAt: issued.expiresAt }
     }
-    return { dataDir, log, started, standIn, grants, pairing, identity, code }
+    return { dataDir, log, started, runs, grants, pairing, identity, code }
   }
 
   test('a view code pairs a session that reads but cannot run work', async () => {
@@ -1298,10 +1138,10 @@ describe('control links (adea#313)', () => {
       { peerLabel: 'Laptop', access: 'view', via: 'direct', peerCode: paired.sessionFingerprint },
     ])
     const session = await openDirectMachineSession(paired.record)
-    await expect(session.call({ method: 'GET', path: '/v1/x' })).rejects.toMatchObject({
+    await expect(session.dev(ask('dev.session.create'))).rejects.toMatchObject({
       status: 403,
     })
-    expect(b.standIn.runs).toEqual([])
+    expect(b.runs).toEqual([])
     expect(b.log.join('\n')).toContain('can read history on this machine but not run work')
   })
 
@@ -1326,16 +1166,16 @@ describe('control links (adea#313)', () => {
       peerCode: paired.sessionFingerprint,
     })
     const session = await openDirectMachineSession(paired.record)
-    expect((await session.call({ method: 'GET', path: '/v1/a' })).status).toBe(200)
+    expect((await session.dev(HELLO)).status).toBe(200)
 
     // Revoked in the grant store (Settings): refused at once, and the key goes on the next round.
     b.grants.revoke(carried!.id)
-    await expect(session.call({ method: 'GET', path: '/v1/b' })).rejects.toMatchObject({
+    await expect(session.dev(HELLO)).rejects.toMatchObject({
       status: 403,
     })
     await b.started.poll()
     expect(readApprovedRelaySessions(b.dataDir)[0]?.revokedAt).toBeString()
-    expect(b.standIn.runs).toEqual(['GET /v1/a'])
+    expect(b.runs).toEqual([`peer.hello for ${carried!.peerLabel}`])
   })
 
   test('both ways: each direction is approved on the machine it controls', async () => {
@@ -1392,9 +1232,11 @@ describe('control links (adea#313)', () => {
       { peerLabel: 'Studio A', direction: 'both', access: 'full', via: 'direct' },
     ])
     // B now runs work on A through its own link.
-    const back = await bLinks.session(bLinks.list()[0]!.id)
-    expect((await back.call({ method: 'GET', path: '/v1/from-b' })).status).toBe(200)
-    expect(a.standIn.runs).toEqual(['GET /v1/from-b'])
+    expect(await bLinks.peerDev(bLinks.list()[0]!.id, HELLO)).toMatchObject({
+      kind: 'answered',
+      status: 200,
+    })
+    expect(a.runs).toEqual(['peer.hello for Server B'])
     // Nothing in the offer or the logs carries a code.
     expect(b.log.join('\n')).not.toContain(issued.code)
   })

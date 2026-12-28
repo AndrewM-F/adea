@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 import {
   DEVICE_LEAD_PROFILE_PIN,
   LEAD_PROFILE_NOT_ON_DEVICE,
-  LEAD_TURN_MACHINE_AUTHORITY_INVALID,
   LEAD_TURN_MESSAGE_CONFLICT,
 } from '@adea-ai/types'
 import type { ApiLeadTurnStatus } from '../../src/lead-turns'
@@ -335,76 +334,6 @@ test('an Agent re-pinned during an active attempt is never re-handed to the mach
   await turn.status(intentId, { ...prepared, dispatchId: 'dsp', state: 'running' })
   expect(asked).toEqual(['prepare', 'status'])
   expect(delivered).toHaveLength(1)
-})
-
-test("the Pi host's profile refusals are recorded, then read as the lead-profile state", async () => {
-  for (const code of ['PI_HOST_PROFILE_NOT_PUBLISHED', 'PI_PRODUCTION_PROFILE_UNAVAILABLE']) {
-    const server = adea()
-    const refuse = (operation: string) => async () => {
-      throw new RelayLeadError(code, 409, answer(operation))
-    }
-    const turn = createRelayLeadTurn({
-      request: server.request,
-      workspaceId,
-      lead: {
-        collectPrepare: async () => null,
-        deliverIntent: async () => {},
-        prepare: refuse('pi-durable.lead.prepare'),
-        funding: async () => ({ data: {}, answer: answer('model-selection.funding.get') }),
-        dispatch: refuse('pi-durable.lead.dispatch'),
-      } as never,
-    })
-    await expect(turn.prepare(intentId)).rejects.toThrow(LEAD_PROFILE_NOT_ON_DEVICE)
-    await expect(turn.start(intentId, prepared)).rejects.toThrow(LEAD_PROFILE_NOT_ON_DEVICE)
-    // Adea still records the machine's own signed refusal.
-    expect(server.recorded.map(({ path, answers }) => [path.split('/').pop(), answers])).toEqual([
-      ['prepare', [answer('pi-durable.lead.prepare')]],
-      ['dispatch', [answer('model-selection.funding.get'), answer('pi-durable.lead.dispatch')]],
-    ])
-  }
-})
-
-test("the Pi host's refused machine authority is recorded, then read as its own final state", async () => {
-  // The 2026-11-27 Mac cert, run 6: a profile restored from a file-level copy does not inherit the
-  // device's canonical authority (by design), so its prepare is refused with
-  // PI_CANONICAL_AUTHORITY_REJECTED. It used to read as a generic failure and sit at Preparing.
-  const server = adea()
-  const refuse = (operation: string) => async () => {
-    throw new RelayLeadError('PI_CANONICAL_AUTHORITY_REJECTED', 403, answer(operation))
-  }
-  const turn = createRelayLeadTurn({
-    request: server.request,
-    workspaceId,
-    lead: {
-      collectPrepare: async () => null,
-      deliverIntent: async () => {},
-      prepare: refuse('pi-durable.lead.prepare'),
-      funding: async () => ({ data: {}, answer: answer('model-selection.funding.get') }),
-      dispatch: refuse('pi-durable.lead.dispatch'),
-    } as never,
-  })
-  await expect(turn.prepare(intentId)).rejects.toThrow(LEAD_TURN_MACHINE_AUTHORITY_INVALID)
-  await expect(turn.start(intentId, prepared)).rejects.toThrow(LEAD_TURN_MACHINE_AUTHORITY_INVALID)
-  expect(server.recorded.map(({ path, answers }) => [path.split('/').pop(), answers])).toEqual([
-    ['prepare', [answer('pi-durable.lead.prepare')]],
-    ['dispatch', [answer('model-selection.funding.get'), answer('pi-durable.lead.dispatch')]],
-  ])
-  // Refused when the intent is handed over, the same state.
-  const handover = createRelayLeadTurn({
-    request: adea().request,
-    workspaceId,
-    lead: {
-      collectPrepare: async () => null,
-      deliverIntent: async () => {
-        throw new RelayLeadError(
-          'PI_CANONICAL_AUTHORITY_REJECTED',
-          403,
-          answer('relay.lead-intent')
-        )
-      },
-    } as never,
-  })
-  await expect(handover.prepare(intentId)).rejects.toThrow(LEAD_TURN_MACHINE_AUTHORITY_INVALID)
 })
 
 test('any other machine refusal keeps its own code', async () => {
@@ -1349,6 +1278,6 @@ test('a turn Adea records as failed says why, as its machine told this session',
   })
   expect((await read('PI_RUN_FAILED', failed)).leadTurn).toEqual(failed)
   // A reason Adea recorded itself stands.
-  const changed = { ...failed, reasonCode: 'RUNTIME_CHANGED' as const }
+  const changed = { ...failed, reasonCode: 'SPEND_CAP_REACHED' as const }
   expect((await read('PI_RUN_INTERRUPTED', changed)).leadTurn).toEqual(changed)
 })

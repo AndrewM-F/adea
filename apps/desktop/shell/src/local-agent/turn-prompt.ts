@@ -1,9 +1,7 @@
-// What one turn hands its Pi host beside the newest message. A host that keeps a durable session per
-// conversation (`leadIntentConversationSession`) already holds the conversation, so it is given only
-// the agent's instructions: who the agent is and what it keeps across all of its conversations
-// (`composeAgentInstructions`). An older host starts a new session for every turn, so the prompt
-// itself carries that and the conversation so far, from Adea's own timeline (`composeTurnPrompt`).
-// Another conversation's messages never appear in either, and another agent's memory never does.
+// What one turn carries beside the newest message. The conversation's Roam session already holds what
+// was said in it, so a turn is given the agent's instructions (who the agent is and what it keeps
+// across all of its conversations, `composeAgentInstructions`) and only what that session has not
+// seen. Another conversation's messages never appear in either, and another agent's memory never does.
 
 /** How much of the conversation so far a turn carries, newest first, in characters. */
 export const TURN_HISTORY_MAX_CHARS = 24_000
@@ -14,8 +12,8 @@ const TURN_MEMORY_MAX_CHARS = 8_000
 /** How much of the skills turned on for an agent a turn carries, in characters. */
 const TURN_SKILLS_MAX_CHARS = 3_000
 /**
- * How long the agent's own sections may be together: under the 12,000 characters a Pi host takes as
- * a conversation's instructions, with room for a group's context. Memory gives way first.
+ * How long the agent's own sections may be together: memory gives way
+ * first.
  */
 const TURN_AGENT_SECTIONS_MAX_CHARS = 10_500
 
@@ -50,43 +48,10 @@ export type TurnPromptGroup = Readonly<{
   addressed: readonly string[]
 }>
 
-export type TurnPromptInput = Readonly<{
-  agent: TurnPromptAgent
-  /** Set when the turn is one agent's in a group. */
-  group?: TurnPromptGroup
-  conversationTitle: string
-  /** What the agent keeps across its conversations, oldest first. */
-  memory: readonly string[]
-  /** This conversation's earlier top-level messages, oldest first, without the new one. */
-  history: readonly TurnPromptMessage[]
-  message: string
-}>
-
 const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
-
-/**
- * The turn's prompt: the new message alone when there is nothing to add (the lead's first message),
- * otherwise a context block first. The block is plain text the model reads as background; the
- * person's new message stays last and verbatim.
- */
-export function composeTurnPrompt(input: TurnPromptInput): string {
-  const sections = agentSections(input.agent, input.memory)
-  if (input.group) sections.push(groupSection(input.agent, input.group))
-  const transcript = historySection(
-    input.agent,
-    input.history,
-    `This ${input.group ? 'group conversation' : 'conversation'} ("${
-      oneLine(input.conversationTitle) || 'Conversation'
-    }") so far, oldest first`
-  )
-  if (transcript) sections.push(transcript)
-
-  if (!sections.length) return input.message
-  return withContext(sections, input.message)
-}
 
 /**
  * The messages of a conversation whose agent goes on in a new session, told once before the person's
@@ -165,7 +130,7 @@ function groupSection(agent: TurnPromptAgent, group: TurnPromptGroup): string {
 }
 
 /**
- * A group turn's context for a host that keeps each conversation's session: where the agent is, and
+ * A group turn's context: where the agent is, and
  * what was said in the group since its last turn there (its session already holds what came before,
  * and its own answers). Composed for every turn, since the group moves on between them.
  */
@@ -257,8 +222,7 @@ function skillsSection(name: string, skills: readonly TurnPromptSkill[]): string
 }
 
 /**
- * The agent's standing instructions for a host that keeps each conversation's session: the same
- * for every conversation of the agent and every turn until its memory or role changes, so the
+ * The agent's standing instructions: the same for every conversation of the agent and every turn until its memory or role changes, so the
  * session's prompt prefix stays the same. Undefined when there is nothing to add (the lead with no
  * memory).
  */

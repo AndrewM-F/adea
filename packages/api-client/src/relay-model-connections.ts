@@ -1,7 +1,5 @@
 import type {
   AgentHqModelConnectionsClient,
-  ApiModelConnectionCreateInput,
-  ApiModelConnectionRevokeInput,
   ApiModelDefaultsSetInput,
 } from './model-connections.js'
 import {
@@ -39,7 +37,7 @@ export function createRelayModelConnections(
   options: RelayControlOptions & {
     /** The Adea workspace the projections are for. */
     adeaWorkspaceId: string
-    /** Whether this member may change the workspace's connections and defaults. */
+    /** Whether this member may change the workspace's defaults. */
     canManage: boolean
   }
 ): AgentHqModelConnectionsClient {
@@ -51,36 +49,7 @@ export function createRelayModelConnections(
     if (workspaceId !== options.adeaWorkspaceId) throw new ModelMetadataUnavailable()
   }
 
-  function change(
-    path: string,
-    operation: string,
-    { idempotencyKey, ...payload }: { idempotencyKey: string } & Record<string, unknown>
-  ) {
-    return answer(() => command(`${MODELS}/${path}`, operation, payload, idempotencyKey))
-  }
-
   return {
-    async createModelConnection(workspaceId, input: ApiModelConnectionCreateInput) {
-      forWorkspace(workspaceId)
-      const data = await change('create', 'model-connections.create', { ...input })
-      const connection = connectionProjection(
-        { connection: data.connection, models: [] },
-        options.workspaceId
-      )
-      if (connection.status !== 'active') throw new ModelMetadataUnavailable()
-      return { connection }
-    },
-    async revokeModelConnection(workspaceId, input: ApiModelConnectionRevokeInput) {
-      forWorkspace(workspaceId)
-      const data = await change('revoke', 'model-connections.revoke', { ...input })
-      const connection = connectionProjection(
-        { connection: data.connection, models: [] },
-        options.workspaceId
-      )
-      if (connection.connectionRef !== input.connectionRef || connection.status !== 'revoked')
-        throw new ModelMetadataUnavailable()
-      return { connection }
-    },
     async listModelConnections(workspaceId) {
       forWorkspace(workspaceId)
       const data = await answer(() => read(`${MODELS}/list`, 'model-connections.list', { target }))
@@ -106,7 +75,10 @@ export function createRelayModelConnections(
     },
     async setWorkspaceModelDefaults(workspaceId, input: ApiModelDefaultsSetInput) {
       forWorkspace(workspaceId)
-      const data = await change('defaults/set', 'model-defaults.set', { ...input })
+      const { idempotencyKey, ...payload } = input
+      const data = await answer(() =>
+        command(`${MODELS}/defaults/set`, 'model-defaults.set', payload, idempotencyKey)
+      )
       if (data.defaults === null) throw new ModelMetadataUnavailable()
       return {
         availability: 'available',

@@ -113,17 +113,9 @@ a native Retry/Cancel dialog; Retry repeats the bounded waits and Cancel exits
 before any WebView2 window is created. The shell never starts a new renderer
 against a profile it still detects as locked.
 
-Before anything downloads, an install is held when the target's Pi host could not
-reopen this machine's agent data (`update-pi-runtime-guard.ts`). Each host launch
-records the newest Pi runtime its pin embeds (`piRuntime` in `pi-host-pin.json`) in
-`<dataDir>/components/pi-host/runtime.json`; the target's runtime is read from the
-`pi-host-pin.json` asset its `release.json` lists, checked against the listed size and
-sha256. A release that lists none counts as Pi 1.6.0, the runtime of every release
-published before. An older target is not installed: the dialog reports `failed` with
-the reason while that version is on offer, and the running version and its data stay
-as they are. When the feed cannot be read and the answer matters, that one install fails with a
-message to check the connection, and the next attempt asks again. While the check runs, status
-reports `downloading`, so the dialog keeps polling into the real download.
+Each release still publishes `pi-host-pin.json` with its `piRuntime`: a version of ADEA from before
+Pi Roam reads it from the feed and does not install an update whose runtime is older than the one
+that wrote its agent data, counting a release that names none as Pi 1.6.0.
 
 On Linux, another launch of the same application and channel first asks the
 running window to activate when its profile answers on the local socket. A
@@ -254,8 +246,7 @@ same commit as the update to this page (see `../../CONTRIBUTING.md`).
   descriptor and the trust key. Platform mapping, install tree, the single
   status-started check, phase mapping, install approval, restart hand-off and
   the unavailable build are pinned by the framework's `desktop-updater` tests.
-- `apps/desktop/tests/update-pi-runtime-guard.test.ts`: the Pi runtime hold, the
-  store record and the feed pin read.
+- `apps/desktop/tests/pi-host-pin-source.test.ts`: the runtime the committed pin names.
 - `apps/desktop/tests/shell-commands.test.ts`: the `desktop_update_*` commands
   served from the injected updater.
 - `apps/desktop/tests/desktop-update-changelog.test.ts`: the dialog gets the

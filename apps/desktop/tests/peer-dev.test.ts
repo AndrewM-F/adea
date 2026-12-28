@@ -313,8 +313,6 @@ describe('Dev work on a directly paired machine', () => {
       scope: SCOPE_B,
       access: 'full',
     })
-    await expect(session.content.sealField('message', 'prompt', 'test')).rejects.toThrow()
-    await expect(session.call({ method: 'GET', path: '/v1/status' })).rejects.toThrow()
     expect(server.piRequests()).toBe(0)
 
     const accountFingerprint = 'CLOUD-ONLY-CODE'
@@ -986,11 +984,7 @@ describe('the direct listener’s Dev route', () => {
   const handlerWith = (dev: (text: string) => Promise<{ status: number; body: unknown }>) =>
     createDirectListenerHandler({
       pairing: { open: () => false } as never,
-      host: () => ({
-        hostOrigin: 'http://127.0.0.1:9',
-        ready: () => true,
-        recheck: () => undefined,
-      }),
+      available: () => true,
       keyring: async () => ({}) as never,
       barrier: async () => undefined,
       dev,

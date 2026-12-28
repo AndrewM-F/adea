@@ -1,25 +1,23 @@
-// What a turn hands the Pi host: a session-keeping host gets the agent's identity and memory as
-// instructions; an older host gets them in the prompt with as much recent history as fits.
+// What a turn is given beside the person's message: the agent's instructions, and as much of what
+// its session has not seen as fits.
 import { describe, expect, test } from 'bun:test'
 
 import {
   composeAgentInstructions,
-  composeTurnPrompt,
+  composeEarlierMessages,
   TURN_HISTORY_MAX_CHARS,
   TURN_HISTORY_MESSAGE_MAX_CHARS,
 } from '../shell/src/local-agent/turn-prompt'
 
-describe('composing a turn prompt', () => {
+describe('telling a new session what was said', () => {
   test('keeps the newest history within its budget and says what it left out', () => {
     const long = 'x'.repeat(TURN_HISTORY_MESSAGE_MAX_CHARS + 50)
     const history = Array.from({ length: 40 }, (_, index) => ({
       author: index % 2 ? ('agent' as const) : ('person' as const),
       text: index === 39 ? `newest ${long}` : `message ${index} ${'y'.repeat(1_000)}`,
     }))
-    const prompt = composeTurnPrompt({
+    const prompt = composeEarlierMessages({
       agent: { name: 'Octy', roleSummary: null, isLead: true },
-      conversationTitle: 'Long',
-      memory: [],
       history,
       message: 'next',
     })
@@ -49,7 +47,7 @@ describe('composing agent instructions', () => {
     ).toBeUndefined()
   })
 
-  test("an agent's instructions and skills fit beside its memory, under the host's limit", () => {
+  test("an agent's instructions and skills fit beside its memory", () => {
     const instructions = composeAgentInstructions({
       agent: {
         name: 'Researcher',
@@ -68,7 +66,6 @@ describe('composing agent instructions', () => {
     expect(instructions).toContain('## GitLab review (Reviews MRs)')
     expect(instructions).toContain('Group changes by area.')
     expect(instructions).toContain('more not shown')
-    // A Pi host takes at most 12,000 characters of a conversation's instructions.
     expect(instructions.length).toBeLessThan(12_000)
   })
 })

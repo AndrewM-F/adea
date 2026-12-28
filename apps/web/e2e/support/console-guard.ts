@@ -6,7 +6,7 @@
 //
 // Expected failures are declared per test, as narrowly as possible:
 //
-//   consoleGuard.expect({ status: 406, url: /\/provider-keys$/, why: 'no machine relay in e2e' })
+//   consoleGuard.expect({ status: 503, url: /\/marketplace\/catalog$/, why: 'no plugin catalog in e2e' })
 import type { Page, Response } from '@playwright/test'
 
 export type ExpectedProblem = Readonly<{
@@ -105,11 +105,6 @@ const ENVIRONMENT: readonly ExpectedProblem[] = [
   {
     why: 'Chromium logs every non-2xx resource load; the response itself is checked separately',
     message: /^Failed to load resource: the server responded with a status of \d{3}/,
-  },
-  {
-    why: 'the e2e build has no machine relay, so provider keys answer 406 (not acceptable here)',
-    status: 406,
-    url: /\/api\/workspaces\/[^/]+\/provider-keys$/,
   },
   {
     why: 'the e2e build has no plugin catalog service; Plugins shows "Plugin catalog unavailable"',

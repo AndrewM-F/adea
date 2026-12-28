@@ -1,7 +1,7 @@
 // adea#439: an Octy turn's change of state reaches background-update delivery once, with a stable
 // id, the turn's agent and a link to its conversation, and nothing from the conversation itself.
-// The same state read again (a reconnect, a poll) is not a change. The Pi host is a fake session on
-// a paired machine, as in local-agent-unservable-turn.test.ts.
+// The same state read again (a reconnect, a poll) is not a change. Pi Roam is a session each test
+// scripts.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,7 @@ import { createLocalAgent, localActivityScopeKey } from '../shell/src/local-agen
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { scriptedEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -64,7 +65,6 @@ function setup(now?: () => Date) {
   }
   const delivered: string[] = []
   const lead = {
-    device: async () => ({ features: { leadIntentConversationSession: true } }),
     collectPrepare: async () => null,
     deliverIntent: async (intent: { intentId: string }) => {
       delivered.push(intent.intentId)
@@ -91,16 +91,7 @@ function setup(now?: () => Date) {
     conversationChanged: (channelId) => changed.push(channelId),
     scope: () => ({ identity, pairing }),
     host: () => undefined,
-    direct: {
-      chosen: () => ({ kind: 'direct', id: 'this-mac' }),
-      open: async () =>
-        ({
-          workspaceId: pairing.controlPlaneWorkspaceId,
-          principalId: pairing.relay.principalId,
-          deviceId: 'this-mac',
-          lead,
-        }) as never,
-    },
+    roamTurns: scriptedEngine(() => ({ lead })),
   })
   const call = async (
     method: string,
@@ -181,7 +172,8 @@ describe('Octy turn updates', () => {
     })
     context.events.length = 0
     context.host.status = async () => {
-      throw refusal('pi-durable.lead.status', 'PI_PRODUCTION_PRODUCT_CHANGED')
+      const status = { state: 'failed' }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
     }
     const read = () =>
       context.local
@@ -293,11 +285,13 @@ describe('Octy turn updates', () => {
     expect(pages).toBe(1)
   })
 
-  test('a turn left running at the last quit fails when its host can no longer serve it', async () => {
+  test('a turn left running at the last quit fails when its session has', async () => {
     const context = setup()
     const { channel, turn } = await runningTurn(context)
-    context.host.events = async () => {
-      throw refusal('pi-durable.lead.events', 'PI_PRODUCTION_PRODUCT_CHANGED')
+    context.host.events = async () => ({ events: [], nextSeq: 0, complete: true })
+    context.host.status = async () => {
+      const status = { state: 'failed' }
+      return { data: status, answer: answerOf('pi-durable.lead.status', 200, { data: { status } }) }
     }
     await context.call('GET', '/channels')
     const state = () => context.store.leadTurn(turn.intentId)!.status.state

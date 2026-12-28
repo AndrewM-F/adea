@@ -128,7 +128,7 @@ async function setup(names: readonly string[]) {
           now,
           retryMs: 5,
         }),
-        on: () => true,
+        available: () => true,
       },
     })
   const context = { local: start(), roam, store, clock, start, agents: [] as string[], group: '' }

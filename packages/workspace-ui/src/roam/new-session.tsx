@@ -9,6 +9,7 @@ import type {
   RoamLocation,
   RoamModelChoice,
 } from '@adea-ai/types/roam/sessions'
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
 import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
@@ -42,6 +43,7 @@ import {
   RoamModelControl,
   workspacePays,
 } from './session-controls'
+import { followRoamHost, roamHostBlocked } from './host-status'
 import { followRoamOp } from './session-follow'
 import { roamFailure, spendBlocked } from './session-words'
 import {
@@ -135,6 +137,8 @@ function folderOf(roam: RoamConnection<RoamAgentOps>, session: string): Promise<
 export function RoamNewSession(props: {
   roam: RoamConnection<RoamAgentOps>
   workspaceId: string
+  /** This computer's Pi Roam, which may still have to be downloaded or started. */
+  computer?: (action: RoamHostAction) => Promise<RoamHostStatus>
   /** Why it was opened: its text is added to the message once. */
   start?: Readonly<{ text?: string }>
   /** The first message was taken. */
@@ -149,6 +153,7 @@ export function RoamNewSession(props: {
     'spend.watch',
     () => ({})
   )
+  const computer = followRoamHost(() => props.computer)
   const roam = untrack(() => props.roam)
   // As in a session, what was typed and not sent stays, also over a restart.
   const key = untrack(() => newSessionDraftKey(props.workspaceId))
@@ -197,6 +202,8 @@ export function RoamNewSession(props: {
       ?.id
   const noModel = () => choices.models()?.complete === true && setupKnown() && !model()
   const blocked = () => {
+    const notYet = roamHostBlocked(computer())
+    if (notYet) return notYet
     const ended = spend.ended()
     if (ended && ended !== true && ended.reason) return roamFailure(ended, 'start here')
     return (
@@ -393,9 +400,18 @@ export function RoamNewSession(props: {
         title="What should the agent do?"
         description="It works in a new empty folder unless you choose one below."
         suggestions={
-          <Show when={toConnect()}>
-            <Button as="a" href={settingsSectionHash('machine-providers')} size="sm">
-              Connect a provider
+          <Show
+            when={computer()?.state === 'failed'}
+            fallback={
+              <Show when={toConnect()}>
+                <Button as="a" href={settingsSectionHash('machine-providers')} size="sm">
+                  Connect a provider
+                </Button>
+              </Show>
+            }
+          >
+            <Button as="a" href={settingsSectionHash('machines')} size="sm">
+              Open Machines
             </Button>
           </Show>
         }

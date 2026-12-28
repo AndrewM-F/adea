@@ -41,6 +41,7 @@ const FAILURE_REASONS: ReadonlyMap<unknown, LeadTurnReasonCode> = new Map([
   ['PI_RUN_INTERRUPTED', 'RUN_INTERRUPTED'],
   ['PI_PROVIDER_REQUEST_FAILED', 'PROVIDER_UNREACHABLE'],
   ['PI_PROVIDER_THROTTLED', 'PROVIDER_BUSY'],
+  ['PI_ANSWER_TOO_LONG', 'ANSWER_TOO_LONG'],
   ['PI_LEAD_SPEND_CAP_REACHED', 'SPEND_CAP_REACHED'],
 ])
 const EVENT_TYPES: ReadonlySet<unknown> = new Set<ApiLeadTurnProgress['type']>([

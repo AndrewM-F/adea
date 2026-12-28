@@ -117,8 +117,7 @@
         ".": "client",
         "./provider": "client",
         "./events": "client",
-        "./runtime-nodes": "client",
-        "./control-plane": "client"
+        "./runtime-nodes": "client"
       }
     },
     "packages/db": {

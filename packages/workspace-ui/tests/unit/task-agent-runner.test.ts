@@ -90,7 +90,7 @@ describe('which task the lead takes next', () => {
       'Waiting for your machine to connect.'
     )
     expect(taskRunBlockedCopy(new ApiClientError('x', 503, 'local_agent_unavailable'))).toBe(
-      'Waiting for the Pi host to start.'
+      'Waiting for Pi Roam to start.'
     )
     expect(taskRunBlockedCopy(new ApiClientError('x', 401))).toBe(
       'Sign in again so Octy can start.'

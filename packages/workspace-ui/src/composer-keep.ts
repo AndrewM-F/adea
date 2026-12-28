@@ -138,23 +138,6 @@ export const keptTopic = {
   clear: () => keep('topic', NEW_CONVERSATION_DRAFT, undefined),
 }
 
-/** Where the first message of a new conversation went, by its retry key; no session is the Pi host. */
-export type KeptHost = Readonly<{
-  key: string
-  started?: Readonly<{ session: string; conversation: string }> | undefined
-}>
-export const keptHost = {
-  get(): KeptHost | undefined {
-    const value = kept('host', NEW_CONVERSATION_DRAFT)
-    if (typeof value?.key !== 'string') return undefined
-    const { session, conversation } = (value.started ?? {}) as Record<string, unknown>
-    return typeof session === 'string' && typeof conversation === 'string'
-      ? { key: value.key, started: { session, conversation } }
-      : { key: value.key }
-  },
-  set: (value: KeptHost | undefined) => keep('host', NEW_CONVERSATION_DRAFT, value),
-}
-
 /** The opening messages this workspace's record holds, and where a new one is written. */
 export const keptOpenings = {
   read(): readonly PendingOpening[] {

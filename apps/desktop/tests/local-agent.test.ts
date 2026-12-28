@@ -4,13 +4,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import {
-  deriveContentKey,
-  openContent,
-  sealContent,
-  type ContentSeal,
-} from '@adea-ai/runtime-gateway-protocol/content-key'
-
 import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import { createUnavailableVaultKeyStore } from '../shell/src/bun/boot-credential-store'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
@@ -34,6 +27,7 @@ import {
 } from '../shell/src/local-agent/lead-record'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { scriptedEngine, standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -46,7 +40,12 @@ const tempDir = () => {
 }
 
 function agent(dataDir = tempDir(), credentialStore = createInMemoryVaultKeyStore()) {
-  return createDeviceLocalAgent({ dataDir, credentialStore, host: () => undefined })
+  return createDeviceLocalAgent({
+    dataDir,
+    credentialStore,
+    host: () => undefined,
+    roamTurns: standInEngine(),
+  })
 }
 
 const WORKSPACE = 'wrk_personal'
@@ -152,6 +151,7 @@ describe('the local conversation store', () => {
       store,
       scope: () => ({ identity, pairing: deriveLocalPiDevicePairing(seed, identity) }),
       host: () => undefined,
+      roamTurns: standInEngine(),
     })
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
     const { channel } = (
@@ -195,6 +195,7 @@ describe('one damaged record in the store', () => {
       dataDir,
       credentialStore: createInMemoryVaultKeyStore(),
       host: () => undefined,
+      roamTurns: standInEngine(),
       authorizeProjects: async () => () => {},
       authorizeProjectConversations: async () => ({ scope, assertCurrent() {} }),
     })
@@ -387,6 +388,7 @@ describe('the reserved Roam pilot route', () => {
       dataDir: tempDir(),
       credentialStore: createInMemoryVaultKeyStore(),
       host: () => undefined,
+      roamTurns: standInEngine(),
       roamPilot: pilot,
     })
     expect(await call(local, 'GET', '/roam-pilot/sessions')).toMatchObject({
@@ -731,6 +733,7 @@ describe('the local agent routes', () => {
       store,
       scope: () => ({ identity, pairing }),
       host: () => undefined,
+      roamTurns: standInEngine(),
       trustedTaskWorkspaceId: () => ownedWorkspace,
     })
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
@@ -916,10 +919,8 @@ describe('the local agent routes', () => {
     ] as const)
       // Refused as a bad request before any host is asked (no host runs here: that would be 503).
       await expect(local.invoke(area, method, [...args])).rejects.toMatchObject({ status: 400 })
-    // A real method still reaches the (absent) host.
-    await expect(local.invoke('turns', 'status', ['turn-1', {}])).rejects.toMatchObject({
-      status: 503,
-    })
+    // A real method still reaches Pi Roam, which does not run here.
+    await expect(local.invoke('turns', 'status', ['turn-1', {}])).rejects.toThrow('LOCAL_HOST_DOWN')
   })
 
   test('answers a repeated post with the same message', async () => {
@@ -1341,7 +1342,7 @@ describe('the desktop bridge commands', () => {
     expect(
       await invoke('local_agent_invoke', {
         area: 'models',
-        method: 'createModelConnection',
+        method: 'listModelConnections',
         args: ['wrk_personal'],
       })
     ).toEqual({ ok: false, error: 'PROVIDER_POLICY_DENIED' })
@@ -1493,33 +1494,20 @@ describe('turns on a directly paired machine', () => {
   test('run there once chosen, and its sealed answers are kept under this machine key', async () => {
     const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
     const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-    // The other machine's content key: this machine cannot derive it, only open its wraps.
-    const remoteWorkspace = 'remote-workspace'
-    const remoteKey = await deriveContentKey(new Uint8Array(32).fill(9), remoteWorkspace, 1)
-    const remoteContent = {
-      sealField: (messageId: string, field: string, plaintext: string) =>
-        sealContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, plaintext),
-      openField: (messageId: string, field: string, seal: ContentSeal) =>
-        openContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, seal),
-    }
     let chosen: DirectChoice = { kind: 'local' }
     const opened: string[] = []
     const local = createLocalAgent({
       store: openLocalAgentStore(join(tempDir(), 'd.sqlite')),
       scope: () => ({ identity, pairing }),
       host: () => undefined,
-      direct: {
-        chosen: () => chosen,
-        open: async (id) => {
-          opened.push(id)
-          return {
-            workspaceId: remoteWorkspace,
-            principalId: pairing.relay.principalId,
-            deviceId: 'remote-device',
-            content: remoteContent,
-          } as never
+      roamTurns: scriptedEngine(
+        (id) => {
+          opened.push(String(id))
+          return { lead: { leadTurnEvents: async () => ({ events: [] }) } }
         },
-      },
+        () => false
+      ),
+      direct: { chosen: () => chosen },
     })
     expect(local.available()).toBe(false)
     chosen = { kind: 'direct', id: 'studio' }
@@ -1534,7 +1522,10 @@ describe('turns on a directly paired machine', () => {
       bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
       leadTurn: true,
     })
-    const conclusion = await remoteContent.sealField('turn-1', `conclusion:${DLG}`, 'done there')
+    await local.invoke('events', 'leadTurnEvents', [
+      { dispatchId: 'dispatch-1', messageId: 'turn-1', afterSeq: 0, waitMs: 0 },
+    ])
+    const conclusion = await local.content.sealField('turn-1', `conclusion:${DLG}`, 'done there')
     const answers = [
       answerOf('pi-durable.child.publication.current', 200, {
         data: {
@@ -1554,7 +1545,7 @@ describe('turns on a directly paired machine', () => {
     expect(opened).toEqual(['studio'])
     const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
     const kept = listed.body.messages.find((message: any) => message.sender.kind === 'agent')
-    // Stored under this machine's own key, so it opens here with no session to the other machine.
+    // Kept under this machine's own key, so it opens here whether or not the other one is on.
     expect(kept.bodySealed.workspaceId).toBe(pairing.controlPlaneWorkspaceId)
     expect(await local.content.open(kept.bodySealed)).toBe('done there')
   })
@@ -1562,29 +1553,12 @@ describe('turns on a directly paired machine', () => {
   test('two reads of the same finished turn both keep its answer', async () => {
     const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
     const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-    const remoteWorkspace = 'remote-workspace'
-    const remoteKey = await deriveContentKey(new Uint8Array(32).fill(9), remoteWorkspace, 1)
-    const remoteContent = {
-      sealField: (messageId: string, field: string, plaintext: string) =>
-        sealContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, plaintext),
-      openField: (messageId: string, field: string, seal: ContentSeal) =>
-        openContent(remoteKey, { workspaceId: remoteWorkspace, messageId, field }, seal),
-    }
     const store = openLocalAgentStore(join(tempDir(), 'd.sqlite'))
     const local = createLocalAgent({
       store,
       scope: () => ({ identity, pairing }),
       host: () => undefined,
-      direct: {
-        chosen: () => ({ kind: 'direct', id: 'studio' }),
-        open: async () =>
-          ({
-            workspaceId: remoteWorkspace,
-            principalId: pairing.relay.principalId,
-            deviceId: 'remote-device',
-            content: remoteContent,
-          }) as never,
-      },
+      roamTurns: scriptedEngine(() => ({})),
     })
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
     const channel = (
@@ -1600,7 +1574,7 @@ describe('turns on a directly paired machine', () => {
       state: 'running',
       dispatchId: 'dsp-1',
     })
-    const sealed = await remoteContent.sealField('turn-1', 'answer', 'done there')
+    const sealed = await local.content.sealField('turn-1', 'answer', 'done there')
     const answers = [
       answerOf('pi-durable.lead.status', 200, {
         data: { status: { state: 'completed', result: { output: { sealed } } } },
@@ -1655,22 +1629,16 @@ describe('turns on a directly paired machine', () => {
     const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
     const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
     // A revoked choice and an unreadable pairing store read the same: unavailable, not local.
-    let hostAsked = 0
     let opened = 0
     const local = createLocalAgent({
       store: openLocalAgentStore(join(tempDir(), 'u.sqlite')),
       scope: () => ({ identity, pairing }),
-      host: () => {
-        hostAsked++
-        return { hostOrigin: 'http://127.0.0.1:1', pairing, identity, ready: () => true }
-      },
-      direct: {
-        chosen: () => ({ kind: 'unavailable' }),
-        open: async () => {
-          opened++
-          throw new Error('not reached')
-        },
-      },
+      host: () => undefined,
+      roamTurns: scriptedEngine(() => {
+        opened++
+        throw new Error('not reached')
+      }),
+      direct: { chosen: () => ({ kind: 'unavailable' }) },
     })
     expect(local.available()).toBe(false)
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
@@ -1689,29 +1657,12 @@ describe('turns on a directly paired machine', () => {
     await expect(local.invoke('models', 'listModelConnections', [WORKSPACE])).rejects.toMatchObject(
       { status: 503 }
     )
-    expect(hostAsked).toBe(0)
     expect(opened).toBe(0)
   })
 
-  test('each turn stays on the host it was admitted to, across a change and a restart', async () => {
+  test('each turn stays on the machine it was admitted to, across a change and a restart', async () => {
     const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
     const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-    const machines = await Promise.all(
-      ['a', 'b'].map(async (id, index) => {
-        const workspaceId = `workspace-${id}`
-        const key = await deriveContentKey(new Uint8Array(32).fill(20 + index), workspaceId, 1)
-        return {
-          id,
-          workspaceId,
-          content: {
-            sealField: (messageId: string, field: string, plaintext: string) =>
-              sealContent(key, { workspaceId, messageId, field }, plaintext),
-            openField: (messageId: string, field: string, seal: ContentSeal) =>
-              openContent(key, { workspaceId, messageId, field }, seal),
-          },
-        }
-      })
-    )
     const storePath = join(tempDir(), 'two.sqlite')
     let chosen: DirectChoice = { kind: 'direct', id: 'a' }
     const gone = new Set<string>()
@@ -1721,22 +1672,15 @@ describe('turns on a directly paired machine', () => {
         store: openLocalAgentStore(storePath),
         scope: () => ({ identity, pairing }),
         host: () => undefined,
-        direct: {
-          chosen: () => chosen,
-          open: async (id) => {
-            opened.push(id)
-            if (gone.has(id)) throw new Error('DIRECT_HOST_UNAVAILABLE')
-            const machine = machines.find((entry) => entry.id === id)!
-            return {
-              workspaceId: machine.workspaceId,
-              principalId: pairing.relay.principalId,
-              deviceId: `device-${id}`,
-              content: machine.content,
-              lead: { leadTurnEvents: async () => ({ ranOn: id }) },
-              approvals: { answerApproval: async () => ({ ranOn: id }) },
-            } as never
-          },
-        },
+        roamTurns: scriptedEngine((id) => {
+          opened.push(String(id))
+          const ran = async () => {
+            if (gone.has(String(id))) throw new Error('unavailable')
+            return { ranOn: id }
+          }
+          return { lead: { leadTurnEvents: ran }, approvals: { answerApproval: ran } }
+        }),
+        direct: { chosen: () => chosen },
       })
     let local = open()
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead
@@ -1749,50 +1693,18 @@ describe('turns on a directly paired machine', () => {
         bodySealed: await local.content.seal(messageId, 'prompt', `go ${messageId}`),
         leadTurn: true,
       })
-    const intentWorkspace = async (intentId: string) => {
-      const answer = await call(local, 'GET', `/lead-turns/${intentId}/relay-intent`)
-      return answer.status === 200 ? answer.body.intent.workspaceId : answer.body.code
-    }
+    const ranOn = (messageId: string) =>
+      local.invoke('events', 'leadTurnEvents', [
+        { dispatchId: `dispatch-${messageId}`, messageId, afterSeq: 0, waitMs: 0 },
+      ])
     expect((await admit('turn-1')).status).toBe(201)
     // The person switches machines: only the next turn moves.
     chosen = { kind: 'direct', id: 'b' }
     expect((await admit('turn-2')).status).toBe(201)
-    expect(await intentWorkspace('turn-1')).toBe('workspace-a')
-    expect(await intentWorkspace('turn-2')).toBe('workspace-b')
+    expect(await ranOn('turn-1')).toEqual({ ranOn: 'a' })
+    expect(await ranOn('turn-2')).toEqual({ ranOn: 'b' })
 
-    // A child's answer from turn 1 opens under machine a's key, even with b chosen.
-    const conclusion = await machines[0]!.content.sealField(
-      'turn-1',
-      `conclusion:${DLG}`,
-      'done on a'
-    )
-    const publication = (sealedConclusion: unknown, delegationId = DLG) => [
-      answerOf('pi-durable.child.publication.current', 200, {
-        data: {
-          publication: {
-            schemaVersion: 'pi-child-publication/v1',
-            delegationId,
-            role: 'researcher',
-            state: 'completed',
-            sealedConclusion,
-          },
-        },
-      }),
-    ]
-    expect(
-      (
-        await call(local, 'POST', '/lead-turns/turn-1/relay/child-publication', {
-          answers: publication(conclusion),
-        })
-      ).body
-    ).toEqual({ published: 1 })
-
-    // Event reads and approvals go to the turn's host too, found by its prompt or its dispatch.
-    expect(
-      await local.invoke('events', 'leadTurnEvents', [
-        { dispatchId: 'dispatch-1', messageId: 'turn-1', afterSeq: 0, waitMs: 0 },
-      ])
-    ).toEqual({ ranOn: 'a' })
+    // Approvals go to the turn's machine too, found by its dispatch.
     const records = openLocalAgentStore(storePath)
     records.saveLeadTurnStatus('turn-1', {
       ...records.leadTurn('turn-1')!.status,
@@ -1807,54 +1719,17 @@ describe('turns on a directly paired machine', () => {
 
     // After a restart the turns still know their hosts.
     local = open()
-    expect(await intentWorkspace('turn-1')).toBe('workspace-a')
-    expect(await intentWorkspace('turn-2')).toBe('workspace-b')
+    expect(await ranOn('turn-1')).toEqual({ ranOn: 'a' })
+    expect(await ranOn('turn-2')).toEqual({ ranOn: 'b' })
 
     // Machine a goes away: turn 1 fails there and is never sent to b.
     gone.add('a')
     local = open()
     opened.length = 0
-    expect(await intentWorkspace('turn-1')).toBe('local_agent_unavailable')
-    const second = `dlg_${'2'.repeat(26)}`
-    const later = await machines[0]!.content.sealField('turn-1', `conclusion:${second}`, 'late')
-    const step = await call(local, 'POST', '/lead-turns/turn-1/relay/child-publication', {
-      answers: publication(later, second),
-    })
-    expect(step).toMatchObject({ status: 503, body: { code: 'local_agent_unavailable' } })
+    await expect(ranOn('turn-1')).rejects.toThrow('unavailable')
     expect(opened.length).toBeGreaterThan(0)
     expect(opened.every((id) => id === 'a')).toBe(true)
-    const kept = (await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)).body
-      .messages
-    expect(kept.filter((message: any) => message.sender.kind === 'agent')).toHaveLength(1)
-    expect(await intentWorkspace('turn-2')).toBe('workspace-b')
-  })
-})
-
-describe('model connections on this machine', () => {
-  test('follow the host to its new port after it restarts', async () => {
-    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
-    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-    let hostOrigin = 'http://127.0.0.1:3210'
-    const envelopes: string[] = []
-    const local = createLocalAgent({
-      store: openLocalAgentStore(join(tempDir(), 'c.sqlite')),
-      scope: () => ({ identity, pairing }),
-      host: () => ({ hostOrigin, pairing, identity, ready: () => true }),
-      fetchImpl: (async (input: string | URL | Request) => {
-        const url = new URL(input instanceof Request ? input.url : String(input))
-        if (url.pathname.endsWith('/envelopes')) {
-          envelopes.push(url.origin)
-          return new Response(null, { status: 503 })
-        }
-        return new Response(null, { status: 200 })
-      }) as unknown as typeof fetch,
-    })
-    await local.invoke('models', 'listModelConnections', [WORKSPACE]).catch(() => undefined)
-    // The host restarted on another port (3210 was busy): a new session, a new call.
-    hostOrigin = 'http://127.0.0.1:3211'
-    await local.invoke('models', 'listModelConnections', [WORKSPACE]).catch(() => undefined)
-    expect(envelopes.length).toBeGreaterThan(1)
-    expect(envelopes.at(-1)).toBe('http://127.0.0.1:3211')
+    expect(await ranOn('turn-2')).toEqual({ ranOn: 'b' })
   })
 })
 
@@ -1944,41 +1819,20 @@ test('real local store and API client reopen guest conversations without any net
   expect(networkCalls).toBe(0)
 })
 
-describe('provider keys on this machine', () => {
-  test('are managed by the machine itself, and unavailable while no host runs', async () => {
-    const local = agent()
-    const listed = await local.request({ method: 'GET', path: '/workspaces/wrk/provider-keys' })
-    expect(listed).toEqual({ handled: true, status: 503, body: { code: 'pi_device_unavailable' } })
+test('the switch of this machine’s Pi host is answered by the machine itself, with no host running', async () => {
+  const local = createDeviceLocalAgent({
+    dataDir: tempDir(),
+    credentialStore: createInMemoryVaultKeyStore(),
+    host: () => undefined,
+    roamTurns: standInEngine(),
+    hostControl: { status: () => 'host_not_ready' },
   })
-
-  test('name why no host runs, and Start reaches the manager with no host running', async () => {
-    const starts: string[] = []
-    const local = createDeviceLocalAgent({
-      dataDir: tempDir(),
-      credentialStore: createInMemoryVaultKeyStore(),
-      host: () => undefined,
-      hostControl: {
-        status: () => 'host_not_ready',
-        start: async () => {
-          starts.push('start')
-          return 'running'
-        },
-      },
-    })
-    const id = '00000000-0000-4000-8000-0000000000aa'
-    const listed = await local.request({ method: 'GET', path: `/workspaces/${id}/provider-keys` })
-    expect(listed).toEqual({
-      handled: true,
-      status: 503,
-      body: { code: 'pi_device_unavailable', reason: 'host_not_ready' },
-    })
-    const started = await local.request({
-      method: 'POST',
-      path: `/workspaces/${id}/provider-keys/host/start`,
-      body: {},
-    })
-    expect(started).toEqual({ handled: true, status: 200, body: { status: 'running' } })
-    expect(starts).toEqual(['start'])
+  const id = '00000000-0000-4000-8000-0000000000aa'
+  const path = `/workspaces/${id}/provider-keys/host`
+  expect(await local.request({ method: 'GET', path })).toEqual({
+    handled: true,
+    status: 200,
+    body: { status: 'host_not_ready', enabled: true },
   })
 })
 
@@ -1994,93 +1848,21 @@ describe('launch decisions on this machine', () => {
   })
 })
 
-describe("this computer's agent host", () => {
-  test("reads unavailable to the picker while it doesn't answer, and a turn it didn't answer rechecks it", async () => {
-    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
-    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-    let ready = true
-    let rechecks = 0
-    const local = createLocalAgent({
-      store: openLocalAgentStore(join(tempDir(), 'h.sqlite')),
-      scope: () => ({ identity, pairing }),
-      host: () => ({
-        hostOrigin: 'http://127.0.0.1:3210',
-        pairing,
-        identity,
-        ready: () => ready,
-        recheck: () => {
-          rechecks += 1
-          ready = false
-        },
-      }),
-      fetchImpl: (async (input: string | URL | Request) => {
-        const url = new URL(input instanceof Request ? input.url : String(input))
-        // The host took the keyring, then stopped answering (the cert's kill -STOP).
-        if (url.pathname.endsWith('/envelopes')) throw new Error('The operation timed out.')
-        return new Response(null, { status: 200 })
-      }) as unknown as typeof fetch,
+describe("this computer's Pi Roam", () => {
+  test('reads unavailable to the picker while it does not run', async () => {
+    let running = true
+    const local = createDeviceLocalAgent({
+      dataDir: tempDir(),
+      credentialStore: createInMemoryVaultKeyStore(),
+      host: () => undefined,
+      roamTurns: scriptedEngine(
+        () => ({}),
+        () => running
+      ),
     })
     expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: true })
-
-    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
-    const channel = (
-      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
-    ).body.channel
-    await call(local, 'POST', `/channels/${channel.id}/messages`, {
-      messageId: 'turn-1',
-      bodySealed: await local.content.seal('turn-1', 'prompt', 'go'),
-      leadTurn: true,
-    })
-    const refused = await local.invoke('turns', 'prepare', ['turn-1']).then(
-      () => undefined,
-      (error: unknown) => error
-    )
-    expect((refused as { code?: string }).code).toBe('RELAY_UNAVAILABLE')
-    expect(rechecks).toBe(1)
+    running = false
     expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: false })
-    // Until it answers again the next turn is refused at once, here, and goes nowhere else.
-    expect(
-      await local.invoke('turns', 'prepare', ['turn-1']).catch((error: Error) => error.message)
-    ).toBe('local_agent_unavailable')
-    ready = true
-    expect((await call(local, 'GET', '/local-machine')).body).toEqual({ available: true })
-  })
-
-  test('a ready host that refuses the session keyring logs why the session did not open', async () => {
-    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
-    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 9), identity)
-    const local = createLocalAgent({
-      store: openLocalAgentStore(join(tempDir(), 'k.sqlite')),
-      scope: () => ({ identity, pairing }),
-      host: () => ({
-        hostOrigin: 'http://127.0.0.1:3210',
-        pairing,
-        identity,
-        ready: () => true,
-        recheck: () => undefined,
-      }),
-      // A host started without PI_HOST_RELAY_KEYRING_HEAD_FILE refuses every keyring PUT.
-      fetchImpl: (async () =>
-        Response.json(
-          { error: { code: 'PI_HOST_CONFIGURATION_REQUIRED:PI_HOST_RELAY_KEYRING_HEAD_FILE' } },
-          { status: 409 }
-        )) as unknown as typeof fetch,
-    })
-    const logged: string[] = []
-    const original = console.error
-    console.error = (...args: unknown[]) => logged.push(args.map(String).join(' '))
-    try {
-      expect(
-        await local
-          .invoke('models', 'listModelConnections', ['wrk'])
-          .catch((error: Error) => error.message)
-      ).toBe('local_agent_unavailable')
-    } finally {
-      console.error = original
-    }
-    expect(logged).toEqual([
-      'local agent: the host session did not open (LOCAL_HOST_KEYRING_REFUSED)',
-    ])
   })
 
   test('a refused model call goes to the shell log with its call and code, not its message', async () => {
@@ -2090,23 +1872,22 @@ describe("this computer's agent host", () => {
     const local = createLocalAgent({
       store: openLocalAgentStore(join(tempDir(), 'm.sqlite')),
       scope: () => ({ identity, pairing }),
-      // The Pi host is not serving (on Linux: it stopped on relay_primary_changed).
-      host: () => ({ hostOrigin: 'http://127.0.0.1:1', pairing, identity, ready: () => false }),
+      host: () => undefined,
+      roamTurns: scriptedEngine(() => ({
+        call: async () => {
+          throw Object.assign(new Error('sk-secret'), { code: 'roam_unavailable' })
+        },
+      })),
       log: (line) => shellLog.push(line),
     })
-    expect(
-      await local
-        .invoke('models', 'listModelConnections', ['wrk'])
-        .catch((error: Error) => error.message)
-    ).toBe('local_agent_unavailable')
-    expect(
-      await local
-        .invoke('models', 'createModelConnection', ['wrk', { credentialRef: 'crd_x' }])
-        .catch((error: Error) => error.message)
-    ).toBe('local_agent_unavailable')
+    for (const [method, input] of [
+      ['listModelConnections', []],
+      ['getWorkspaceModelDefaults', []],
+    ] as const)
+      await expect(local.invoke('models', method, ['wrk', ...input])).rejects.toThrow()
     expect(shellLog).toEqual([
-      'local agent: model call listModelConnections refused (local_agent_unavailable)',
-      'local agent: model call createModelConnection refused (local_agent_unavailable)',
+      'local agent: model call listModelConnections refused (READINESS_UNAVAILABLE)',
+      'local agent: model call getWorkspaceModelDefaults refused (READINESS_UNAVAILABLE)',
     ])
   })
 })
