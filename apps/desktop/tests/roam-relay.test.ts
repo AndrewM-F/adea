@@ -33,6 +33,7 @@ import { createRoamTurns } from '../shell/src/local-agent/roam-turns'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 import { startPiDeviceRelay, type RelaySocket } from '../shell/src/pi-device/relay-client'
+import type { RoamToolQuestions } from '../shell/src/pi-device/roam-tool-questions'
 import { createRoamRelay, readGroupContext } from '../shell/src/pi-device/roam-relay'
 import { openLocalHostSession } from './support/host-session'
 
@@ -242,6 +243,9 @@ async function setup() {
         current: () => 'home',
         members: true,
         retryMs: 5,
+        toolQuestions: async ({ session }, turn, over) => {
+          context.asking.push({ session, turn, over })
+        },
       }),
       begin: () => (context.begun += 1),
       shared: () => state.shared,
@@ -262,6 +266,12 @@ async function setup() {
     },
     /** How often Roam was asked to start. */
     begun: 0,
+    /** Who may put questions about tools to the person, and in which session. */
+    asking: [] as {
+      session: string
+      turn: Parameters<RoamToolQuestions>[1]
+      over: AbortSignal
+    }[],
     /** The envelopes the Pi host was handed. */
     toHost: [] as string[],
     roam,
@@ -1053,6 +1063,30 @@ describe('a signed-in chat or group on Pi Roam', () => {
     context.state.paid = true
     await begin(context, await intentOf(context, id(4), 'Now?', ''))
     expect(roam.messages.get(id(4))!.session).toBe(first!.session)
+  })
+
+  test('a paid chat asks before a tool runs while its turn goes on; an answer-only one never does', async () => {
+    const context = await setup()
+    const { roam, lead, asking } = context
+    const chat = JSON.stringify({ schemaVersion: 'lead-context/v1', context: '' })
+    // Of a person's own chat nobody else decides, and a group's agents have no tools.
+    await begin(context, await intentOf(context, id(1), 'Hello', chat))
+    Object.assign(context.state, { shared: true, paid: true })
+    const group = { conversationRef: `conv_${'c'.repeat(64)}` }
+    await begin(context, await intentOf(context, id(2), 'Hello', groupText(), group))
+    expect(asking).toEqual([])
+
+    const own = { conversationRef: `conv_${'d'.repeat(64)}` }
+    const { dispatchId } = await begin(context, await intentOf(context, id(3), 'List', chat, own))
+    expect(asking).toMatchObject([{ session: roam.messages.get(id(3))!.session }])
+    const { turn, over } = asking[0]!
+    const asked = turn.approve({ prompt: 'Use a tool', effect: {} }, over)
+    const state = async () => (await lead.status(dispatchId)).data.state
+    await until(async () => (await state()) === 'awaiting_input')
+    roam.tell(id(3), { state: 'answered', text: 'Done.', entry: 2 })
+    expect(await asked).toBe('gone')
+    expect(over.aborted).toBe(true)
+    await until(async () => (await state()) === 'completed')
   })
 
   test('another admin asks on this computer’s keys, apart from the owner', async () => {

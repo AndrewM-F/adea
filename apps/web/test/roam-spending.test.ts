@@ -32,6 +32,8 @@ mock.module('../src/server/database', () => ({
 const { requestAuthorityLayer } = await import('../src/server/effect/request-authority')
 const { handleRoamSpendingPersonEffect } = await import('../src/server/roam-spending-person')
 const { roamSpendingTicketProgram } = await import('../src/server/roam-spending-ticket')
+const { decideRoamToolApprovalProgram, roamToolApprovalsProgram } =
+  await import('../src/server/roam-spending-tool-approvals')
 const { ROAM_SPENDING_PERSON_PATH, roamSpendingTrust } =
   await import('../src/server/roam-spending-trust')
 
@@ -138,6 +140,7 @@ async function ticket(
     body?: unknown
     now?: number
     reply?: () => Response
+    program?: typeof roamSpendingTicketProgram
   } = {}
 ) {
   const sent: Sent[] = []
@@ -154,7 +157,7 @@ async function ticket(
     }),
   } as never)
   const exit = await Effect.runPromiseExit(
-    roamSpendingTicketProgram(
+    (options.program ?? roamSpendingTicketProgram)(
       new Request('https://adea.example/api/v1/workspaces/w/roam-spending/ticket', {
         method: 'POST',
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -235,4 +238,65 @@ test('says whether spending was refused or could not be asked for', async () => 
     () => Response.json({ ...issued, maximumInputTokens: undefined }),
   ])
     expect((await ticket({ reply })).failure).toContain('workspace_spending_unavailable')
+})
+
+const decision = { approvalId: 'mta_1', decision: 'approve' }
+const decide = (body: unknown, reply?: () => Response) =>
+  ticket({ program: decideRoamToolApprovalProgram, body, ...(reply ? { reply } : {}) })
+
+test('a member sees and answers only what their own agents ask', async () => {
+  const approvals = [{ approvalId: 'mta_1', calls: [] }]
+  const listed = await ticket({
+    program: roamToolApprovalsProgram,
+    reply: () => Response.json({ approvals, more: 'not passed on' }),
+  })
+  expect(await listed.response?.json()).toEqual({ approvals })
+  expect(listed.sent).toMatchObject([
+    {
+      url: 'https://spend.example/v1/model-endpoint/tool-approvals/list',
+      body: {
+        operation: 'model-endpoint.list-tool-approvals',
+        workspaceId: WORKSPACE,
+        parameters: { actorUserId: 'one' },
+      },
+    },
+  ])
+  const decided = await decide(decision)
+  expect(await decided.response?.json()).toEqual({ decided: true })
+  expect(decided.sent[0]).toMatchObject({
+    url: 'https://spend.example/v1/model-endpoint/tool-approvals/decide',
+    body: {
+      operation: 'model-endpoint.decide-tool-approval',
+      parameters: { ...decision, actorUserId: 'one' },
+    },
+  })
+  for (const { sent } of [listed, decided]) {
+    const claims = JSON.parse(Buffer.from(sent[0]!.token.split('.')[1]!, 'base64url').toString())
+    expect(claims.scopes).toEqual(['model-endpoint:approve-tool'])
+  }
+})
+
+test('an answer that says anything else is not sent on', async () => {
+  for (const body of [
+    undefined,
+    {},
+    { ...decision, decision: 'always' },
+    { ...decision, approvalId: '../list' },
+    { ...decision, actorUserId: 'two' },
+  ]) {
+    const { failure, sent } = await decide(body)
+    expect(failure).toContain('invalid_request')
+    expect(sent).toHaveLength(0)
+  }
+})
+
+test('says whether a question is closed or could not be reached', async () => {
+  const closed = await decide(decision, () => new Response('', { status: 409 }))
+  expect(closed.failure).toContain('tool_approval_closed')
+  for (const status of [403, 404, 500])
+    expect((await decide(decision, () => new Response('', { status }))).failure).toContain(
+      'workspace_spending_unavailable'
+    )
+  const odd = await ticket({ program: roamToolApprovalsProgram, reply: () => Response.json({}) })
+  expect(odd.failure).toContain('workspace_spending_unavailable')
 })

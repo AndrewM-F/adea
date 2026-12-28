@@ -56,6 +56,11 @@ export interface RoamTurnOps {
   'turns.status': RoamCallOp & { input: RoamTurnTarget; output: RoamTurnState }
   /** Takes a waiting message back, or stops the run and its subagents. */
   'turns.stop': RoamCallOp & { input: RoamTurnTarget; output: RoamTurnState }
+  /** What a model provider is told each of a session's conversations is called. */
+  'turns.providerIds': RoamCallOp & {
+    input: { session: string }
+    output: { conversation: string; id: string }[]
+  }
   /** Stops one subagent. It reports that to the main agent, which goes on. */
   'turns.stopSubagent': RoamCallOp & {
     input: { session: string; conversation: string }

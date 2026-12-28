@@ -309,6 +309,7 @@ import { createRoamMachines } from '../pi-device/roam-machines'
 import { createRoamMemory } from '../pi-device/roam-memory'
 import { createRoamOwner, roamBegun, roamRight } from '../pi-device/roam-owner'
 import { createRoamRuntime } from '../pi-device/roam-runtime-install'
+import { createRoamToolQuestions } from '../pi-device/roam-tool-questions'
 import { createRoamWorkspaceLaunch } from '../pi-device/roam-workspace-launch'
 import { createRoamShellLifecycle } from '../pi-device/roam-shell-lifecycle'
 import {
@@ -1516,6 +1517,10 @@ const roamMemory = createRoamMemory({
   },
   log: (code) => shellLog(`desktop shell: Pi Roam memory (${code})`),
 })
+const roamToolQuestions = createRoamToolQuestions({
+  cloud: signedInCloud,
+  workspace: () => (identity.sharedWorkspace() ? identity.currentScope().workspaceId : undefined),
+})
 /** The turns that this computer runs in Roam, in any workspace: a chat's own is where its agent's
  * tools ask the person. */
 let deviceTurns: RoamTurns | undefined
@@ -1591,6 +1596,7 @@ function createLegacyLocalAgent() {
         dir: join(DATA_DIR, 'roam-turns'),
         session: (id, given) => roamChats?.session(id, given),
         current: () => identity.currentScope().workspaceId,
+        toolQuestions: roamToolQuestions,
         log: shellLog,
       })),
       available: () => {
@@ -2721,6 +2727,7 @@ function createLegacyPiDevice() {
                   (given?.memory === false ? roamOwner.session(id, { closed: true }) : undefined),
                 current: () => workspaceId,
                 members: true,
+                toolQuestions: roamToolQuestions,
                 log: shellLog,
               })
               signedInTurns = { workspaceId, turns }

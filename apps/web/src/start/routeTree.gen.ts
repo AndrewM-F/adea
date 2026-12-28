@@ -132,6 +132,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdRelayPresenceRouteImport } from './r
 import { Route as ApiV1WorkspacesWorkspaceIdRelayReadableNamesRouteImport } from './routes/api/v1/workspaces/$workspaceId/relay/readable-names'
 import { Route as ApiV1WorkspacesWorkspaceIdRetentionStatusRouteImport } from './routes/api/v1/workspaces/$workspaceId/retention/status'
 import { Route as ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRouteImport } from './routes/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+import { Route as ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRouteImport } from './routes/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/index'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
 import { Route as ApiV1WorkspacesWorkspaceIdSyncActionRouteImport } from './routes/api/v1/workspaces/$workspaceId/sync/$action'
@@ -886,6 +887,12 @@ const ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute =
     path: '/api/v1/workspaces/$workspaceId/roam-spending/ticket',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute =
+  ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals',
+    path: '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute =
   ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/runtime-nodes/',
@@ -1431,6 +1438,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/relay/readable-names': typeof ApiV1WorkspacesWorkspaceIdRelayReadableNamesRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/roam-spending/ticket': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
+  '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
@@ -1621,6 +1629,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/relay/readable-names': typeof ApiV1WorkspacesWorkspaceIdRelayReadableNamesRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/roam-spending/ticket': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
+  '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
@@ -1814,6 +1823,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/relay/readable-names': typeof ApiV1WorkspacesWorkspaceIdRelayReadableNamesRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/roam-spending/ticket': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
+  '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals': typeof ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
@@ -2007,6 +2017,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/readable-names'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+    | '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
@@ -2197,6 +2208,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/readable-names'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+    | '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
@@ -2389,6 +2401,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/readable-names'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
+    | '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
@@ -2527,6 +2540,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdRelayReadableNamesRoute: typeof ApiV1WorkspacesWorkspaceIdRelayReadableNamesRoute
   ApiV1WorkspacesWorkspaceIdRetentionStatusRoute: typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute: typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute
+  ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute: typeof ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   ApiV1WorkspacesWorkspaceIdSyncActionRoute: typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
@@ -3407,6 +3421,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
       fullPath: '/api/v1/workspaces/$workspaceId/roam-spending/ticket'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals': {
+      id: '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
+      path: '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
+      fullPath: '/api/v1/workspaces/$workspaceId/roam-spending/tool-approvals'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/workspaces/$workspaceId/runtime-nodes/': {
@@ -4659,6 +4680,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdRetentionStatusRoute,
   ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute:
     ApiV1WorkspacesWorkspaceIdRoamSpendingTicketRoute,
+  ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute:
+    ApiV1WorkspacesWorkspaceIdRoamSpendingToolApprovalsRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute:
     ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute,
   ApiV1WorkspacesWorkspaceIdSyncActionRoute:
