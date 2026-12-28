@@ -53,6 +53,7 @@ let principalMode: string | null = null
 let channelKind: 'direct' | 'group' = 'direct'
 let addressCreated = true
 
+const { OLD_HOME_SWEEP_READS } = await import('../src/server/old-home-sweep')
 const actualDb = await import('@adea-ai/db')
 mock.module('@adea-ai/db', () => ({
   ...actualDb,
@@ -396,7 +397,41 @@ describe('lead-turn GET', () => {
   })
 })
 
+const readLeadTurns = (limit: number, credential: string, desktop = true) =>
+  leadTurnsRoute.GET!({
+    request: send(`${leadTurnsPath}?limit=${limit}`, {
+      method: 'GET',
+      ...(desktop
+        ? {
+            desktop: true,
+            origin: 'http://127.0.0.1:4789',
+            headers: {
+              authorization: `Desktop ${credential}`,
+              'x-adea-desktop-session': 'session-1',
+            },
+          }
+        : {}),
+    }),
+    params,
+  })
+
 describe('lead-turns GET', () => {
+  test('slows an older desktop Home that sweeps every conversation, before any database read', async () => {
+    for (let count = 0; count < OLD_HOME_SWEEP_READS; count += 1)
+      expect((await readLeadTurns(1, 'one')).status).toBe(200)
+    calls.length = 0
+    const slowed = await readLeadTurns(1, 'one')
+    expect(slowed.status).toBe(429)
+    expect(Number(slowed.headers.get('retry-after'))).toBeGreaterThan(0)
+    expect(slowed.headers.get('access-control-allow-origin')).toBe('http://127.0.0.1:4789')
+    expect(calls).toEqual([])
+    // An open conversation's own reads, another credential and the web are not held to it.
+    expect((await readLeadTurns(5, 'one')).status).toBe(200)
+    expect((await readLeadTurns(1, 'two')).status).toBe(200)
+    for (let count = 0; count <= OLD_HOME_SWEEP_READS; count += 1)
+      expect((await readLeadTurns(1, '', false)).status).toBe(200)
+  })
+
   test('lists the most recent lead turns with the default limit', async () => {
     const response = await leadTurnsRoute.GET!({
       request: send(leadTurnsPath, { method: 'GET' }),
