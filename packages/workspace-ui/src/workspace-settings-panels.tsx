@@ -10,7 +10,9 @@ import type { RoamPromptOps } from '@adea-ai/types/roam/prompts'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Loading, Show } from 'solid-js'
+import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
+import { useQueryClient } from '@tanstack/solid-query'
+import { createEffect, Loading, Show } from 'solid-js'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import type { WorkspacePlatformServices } from './platform'
@@ -52,12 +54,7 @@ const AutomationsPane = lazy(() =>
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
-// The Providers and Paired machines panes load from two entries: the catalog entry (Provider keys)
-// and the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's code, which
-// has its own entry in `lead-chat.ts`.
-const ProvidersPane = lazy(() =>
-  import('./control-plane-catalog').then((module) => ({ default: module.ProvidersPane }))
-)
+const HarnessSignInsPane = lazy(() => import('./harness-sign-ins-pane'))
 const RoamAgentMessagesSetting = lazy(() =>
   import('./roam/agent-messages-setting').then((module) => ({
     default: module.RoamAgentMessagesSetting,
@@ -258,9 +255,6 @@ export function WorkspaceSettingsSectionBody(props: {
             </>
           )}
         </Show>
-        <Loading fallback={<LoadingBar label="Loading provider keys" />}>
-          <ProvidersPane client={deviceClient()} workspaceId={props.workspace.id} overrides />
-        </Loading>
         <Loading fallback={<LoadingSkeleton label="Loading connections" />}>
           {/* The service answers for the workspace that is open, so another one reads it again. */}
           <Show when={props.workspace.id} keyed>
@@ -271,7 +265,7 @@ export function WorkspaceSettingsSectionBody(props: {
           {(open) => (
             <SettingsSection
               title="From your machines"
-              help="Harnesses, provider keys and command-line tools are set up per machine."
+              help="Harnesses, providers and command-line tools are set up per machine."
             >
               <SettingsRow label="Harnesses" description="Installed agents and their order.">
                 <Button
@@ -283,7 +277,7 @@ export function WorkspaceSettingsSectionBody(props: {
                   Open Harnesses
                 </Button>
               </SettingsRow>
-              <SettingsRow label="Providers" description="Sign-ins, API keys and agent models.">
+              <SettingsRow label="Providers" description="Sign-ins and API keys.">
                 <Button
                   type="button"
                   variant="outline"
@@ -311,38 +305,55 @@ export function WorkspaceSettingsSectionBody(props: {
   )
 }
 
+/** Pi Roam's providers. The models to pick from are read again once they change. */
+function RoamProviders(
+  props: Parameters<typeof RoamProviderSettings>[0] & Readonly<{ workspaceId: string }>
+) {
+  const queryClient = useQueryClient()
+  return (
+    <RoamProviderSettings
+      connection={props.connection}
+      host={props.host}
+      onChanged={() =>
+        void queryClient.invalidateQueries({
+          queryKey: modelConnectionsQueryKeys.all(props.workspaceId),
+        })
+      }
+    />
+  )
+}
+
 /**
- * Settings › Machines › Providers on This computer: the harness sign-ins and this computer's own
- * API keys (every workspace inherits them; a workspace's Overrides can hold its own instead). Keys
- * never leave the computer. The models Octy uses are under Octy.
+ * Settings › Machines › Providers on This computer: the providers its agents use, in Pi Roam's own
+ * store, the harness sign-ins with their plans, and separate accounts. Keys never leave the computer.
  */
 export function MachineProvidersBody(props: {
-  client?: AgentHqApiClient
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
   /** Continue a chat stopped by a usage limit once it resets (adea#403); desktop only. */
   resumeAfterLimitReset?: boolean
   onResumeAfterLimitResetChange?: (on: boolean) => void
 }) {
-  const client = () => props.client ?? props.services?.client
+  // A provider is connected in Pi Roam, so to look at them here is a first need of it.
+  createEffect(
+    () => (props.services?.roam ? undefined : props.services?.roamHost),
+    (host) => void host?.('begin').catch(() => {})
+  )
   return (
     <>
       <Show when={props.services?.roam}>
         {(roam) => (
           <Loading fallback={<LoadingSkeleton label="Loading providers" count={2} />}>
-            <RoamProviderSettings
+            <RoamProviders
               connection={roam() as unknown as RoamConnection<RoamProviderOps & RoamSpendOps>}
               host={props.services?.roamHost}
+              workspaceId={props.workspace.id}
             />
           </Loading>
         )}
       </Show>
       <Loading fallback={<LoadingBar label="Loading providers" />}>
-        <ProvidersPane
-          client={client()}
-          workspaceId={props.workspace.id}
-          scope="machine"
-          besideRoam={props.services?.roam !== undefined}
+        <HarnessSignInsPane
           {...(props.services?.connections ? { connections: props.services.connections } : {})}
           {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
         />

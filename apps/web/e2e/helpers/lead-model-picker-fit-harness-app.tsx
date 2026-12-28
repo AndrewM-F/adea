@@ -48,8 +48,6 @@ client.useMachineModelConnections('fixture', {
     })),
   }),
   resolveWorkspaceModelSelection: unscripted,
-  createModelConnection: unscripted,
-  revokeModelConnection: unscripted,
   // The workspace default is the first model, which has reasoning levels: Reasoning shows a level.
   getWorkspaceModelDefaults: async () => ({
     availability: 'available',

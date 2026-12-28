@@ -784,13 +784,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <Show when={props.services?.roamHost}>
           {(host) => (
             <Loading fallback={<LoadingBar label="Loading Pi Roam" />}>
-              <RoamHostSection
-                enabled={preferences().roamRuntime}
-                onEnabledChange={(roamRuntime) =>
-                  preferenceSaver.saveOrRevert((current) => ({ ...current, roamRuntime }))
-                }
-                host={host()}
-              />
+              <RoamHostSection host={host()} />
             </Loading>
           )}
         </Show>
@@ -847,7 +841,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                 : {})}
               localProviders={() => (
                 <MachineProvidersBody
-                  client={props.client}
                   services={props.services}
                   workspace={props.workspace}
                   resumeAfterLimitReset={preferences().resumeAfterLimitReset}

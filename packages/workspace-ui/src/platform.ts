@@ -271,10 +271,6 @@ export type WorkspacePreferences = Readonly<{
   executionMode: ExecutionMode | null
   /** Desktop launch preference, read once when the native shell starts. */
   desktopClientOnly?: boolean
-  /** This computer's own chats run on Pi Roam. Unset, only those of its own workspace do. */
-  roamRuntime?: boolean
-  /** New conversations with ADEA's agents run on Pi Roam too. Off, and not offered in Settings yet. */
-  roamTurns?: boolean
   /**
    * Settings › Machines › Providers › After a usage limit (adea#403): a chat stopped by a usage
    * limit sends one "continue" message when the provider's reported reset passes, under the account
@@ -753,7 +749,7 @@ export type WorkspacePlatformServices = Readonly<{
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
   /** Desktop-only workspace memory; omitted on the web. */
   memory?: WorkspaceMemoryService
-  /** This workspace's Pi Roam. Present only while its chats run there (`roamRuntime`); without
+  /** This workspace's Pi Roam. Present only while its chats run there; without
    * it nothing of Roam is shown. The same object for as long as it is present. */
   roam?: RoamConnection<RoamOps>
   /** Desktop-only: this computer's Pi Roam itself, for Settings. */
@@ -764,7 +760,7 @@ export type WorkspacePlatformServices = Readonly<{
   /** Desktop-only: lets the signed-in app drive the workspace's other machines over the relay. */
   selfRelaySession?: SelfRelaySessionService
   /**
-   * Desktop-only: this computer's own model connections, read from its Pi host. Settings ›
+   * Desktop-only: this computer's own model connections, read from its Pi Roam. Settings ›
    * Machines › Octy reads them while no machine is connected for the workspace.
    */
   thisMachineModels?: AgentHqModelConnectionsClient

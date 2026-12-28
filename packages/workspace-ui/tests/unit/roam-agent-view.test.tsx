@@ -4,10 +4,8 @@ import type { RoamAgentOps } from '../../src/roam/areas'
 import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
 import { Files } from '@lucide/solid'
 
-import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 
-import type { RoamListSection } from '../../src/roam/areas'
 import type { RoamHost, RoamOpened } from '../../src/roam/session-host'
 
 GlobalRegistrator.register()
@@ -294,68 +292,12 @@ const hostOf = (
   }
   return host
 }
-const earlier: RoamListSection = {
-  id: 'earlier',
-  title: 'Earlier conversations',
-  list: (props) => (
-    <Button type="button" onClick={() => props.onOpen({ id: 'c1', message: 'm1' })}>
-      {props.selected ?? 'none'}
-    </Button>
-  ),
-  page: (props) => (
-    <Button type="button" onClick={() => props.onBack()}>
-      {`page ${props.item.id} ${props.item.message} ${props.workspaceId}`}
-    </Button>
-  ),
-}
-
-/** A client whose workspaces this machine serves, or stops serving. */
-function servedClient(served: boolean) {
-  let port: object | undefined = served ? {} : undefined
-  const listeners = new Set<(workspace: string) => void>()
-  return {
-    client: {
-      localAgentPort: () => port,
-      onLocalAgentChange: (listener: (workspace: string) => void) => {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
-      },
-      readLegacyArchive: async () => Response.json({ source: 'legacy_archive', value: [] }),
-    } as never,
-    serve(next: boolean) {
-      port = next ? {} : undefined
-      for (const listener of listeners) listener('w1')
-      flush()
-    },
-  }
-}
-
-test('this computer’s earlier conversations are listed only in its own workspace', async () => {
-  const { client, serve } = servedClient(false)
-  const root = show(() => (
-    <RoamSessionList host={hostOf([])} client={client} workspaceId="w1" onOpen={() => {}} />
-  ))
-  await settle()
-  expect(root.textContent).not.toContain('Earlier conversations')
-  serve(true)
-  await until(() => root.textContent?.includes('None on this computer') === true)
-  expect(root.textContent).toContain('Earlier conversations')
-  serve(false)
-  expect(root.textContent).not.toContain('Earlier conversations')
-})
-
-test('the sidebar lists the sessions by activity, then the sections, and opens one', async () => {
+test('the sidebar lists the sessions by activity, and opens one', async () => {
   const host = hostOf([session('Old', 1), session('New', 5, { status: 'working' })])
   const root = show(() => (
     <>
-      <RoamSessionList
-        host={host}
-        client={servedClient(true).client}
-        workspaceId="w1"
-        onOpen={host.open}
-        sections={[earlier]}
-      />
-      <RoamPane host={host} client={{} as never} workspaceId="w1" sections={[earlier]} />
+      <RoamSessionList host={host} onOpen={host.open} />
+      <RoamPane host={host} workspaceId="w1" />
     </>
   ))
   const rows = [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')]
@@ -364,12 +306,6 @@ test('the sidebar lists the sessions by activity, then the sections, and opens o
   flush()
   expect(host.opened()).toEqual({ kind: 'session', session: 'Old' })
   await until(() => root.textContent?.includes('Hello agent') === true)
-  button(root, 'none')!.click()
-  await until(() => button(root, 'page c1 m1 w1') !== undefined)
-  expect(root.textContent).not.toContain('Hello agent')
-  expect(button(root, 'c1')).toBeDefined()
-  button(root, 'page c1 m1 w1')!.click()
-  await until(() => button(root, 'page c1 m1 w1') === undefined)
 })
 
 test('a session that leaves the sidebar leaves the keyboard on the next one', async () => {
@@ -378,10 +314,7 @@ test('a session that leaves the sidebar leaves the keyboard on the next one', as
     ...hostOf([]),
     sessions: { ...flat(), value: () => ({ sessions: sessions() }) },
   }
-  const { client } = servedClient(false)
-  const root = show(() => (
-    <RoamSessionList host={host} client={client} workspaceId="w1" onOpen={host.open} />
-  ))
+  const root = show(() => <RoamSessionList host={host} onOpen={host.open} />)
   await settle()
   const row = (name: string) =>
     [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')].find(
@@ -398,13 +331,8 @@ test('a session whose agent waits for the person says so in its row and its head
   const host = hostOf(sessions, { kind: 'session', session: 'Asks' }, undefined, ['Asks'])
   const root = show(() => (
     <>
-      <RoamSessionList
-        host={host}
-        client={servedClient(false).client}
-        workspaceId="w1"
-        onOpen={host.open}
-      />
-      <RoamPane host={host} client={{} as never} workspaceId="w1" />
+      <RoamSessionList host={host} onOpen={host.open} />
+      <RoamPane host={host} workspaceId="w1" />
     </>
   ))
   const rows = [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')]
@@ -418,7 +346,7 @@ test('a session whose agent waits for the person says so in its row and its head
 test('a session that is not in the workspace is not opened', async () => {
   const { roam, watches } = open()
   const host = hostOf([session('Here', 1)], { kind: 'session', session: 'gone' }, roam)
-  const root = show(() => <RoamPane host={host} client={{} as never} workspaceId="w1" />)
+  const root = show(() => <RoamPane host={host} workspaceId="w1" />)
   await until(() => root.textContent?.includes('This conversation is not here') === true)
   expect(watches).toEqual([])
 })

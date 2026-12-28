@@ -48,17 +48,14 @@ export type LeadTurnReasonCode =
   | 'SPEND_CAP_REACHED'
   /** A follow-up waits on its machine for its conversation's earlier turn to finish. Nothing ran. */
   | 'CONVERSATION_BUSY'
-  /**
-   * The machine can never serve this turn again: its Pi host's lead profile or runtime changed
-   * since the turn started (an upgrade). The turn is `failed`, and nothing in it can be answered.
-   */
-  | 'RUNTIME_CHANGED'
   /** The machine's host ended during the run (the app closed or crashed). The turn is `failed`. */
   | 'RUN_INTERRUPTED'
   /** The model provider refused, dropped or never answered the run's request. The turn is `failed`. */
   | 'PROVIDER_UNREACHABLE'
   /** The model provider kept refusing the run's request for now (too many). The turn is `failed`. */
   | 'PROVIDER_BUSY'
+  /** The run used the length of an answer up before it wrote one. The turn is `failed`. */
+  | 'ANSWER_TOO_LONG'
 /** What the accepted lead plan holds back for child executions. Absent means not disclosed. */
 export type ApiLeadChildAllowance =
   | Readonly<{

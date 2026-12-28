@@ -6,8 +6,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 
 import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore, type LocalAgentStore } from '../shell/src/local-agent/store'
-import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
-import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { standInEngine } from './support/engine-stand-in'
 
 const WORKSPACE = 'wrk_personal'
 const STAMP = '2026-11-03T00:00:00.000Z'
@@ -75,6 +74,7 @@ function localAgent(store: LocalAgentStore) {
         pairing: { controlPlaneWorkspaceId: WORKSPACE, relay: { principalId: 'user:u' } },
       }) as never,
     host: () => undefined,
+    roamTurns: standInEngine(),
     now: () => new Date(STAMP),
   })
 }
@@ -402,34 +402,5 @@ describe('the turns that wait on the person', () => {
     turn(store, 'done', { state: 'succeeded', dispatchId: `dispatch_${'b'.repeat(32)}` })
     turn(store, 'held', { state: 'blocked', reasonCode: 'CONVERSATION_BUSY' })
     expect(await turns(store, 'active')).toEqual([])
-  })
-})
-
-describe('model connections on this machine', () => {
-  test('a reopened host session gets a client that calls the new host, not the old one', async () => {
-    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
-    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
-    const store = seededStore()
-    let origin = 'http://127.0.0.1:1'
-    const posted: string[] = []
-    const local = createLocalAgent({
-      store,
-      scope: () => ({ identity, pairing }),
-      host: () => ({ hostOrigin: origin, pairing, identity, ready: () => true }),
-      fetchImpl: (async (url: URL | string, init?: RequestInit) => {
-        if (init?.method === 'POST') {
-          posted.push(new URL(String(url)).origin)
-          return new Response('{}', { status: 503 })
-        }
-        return new Response('{}', { status: 200 })
-      }) as typeof fetch,
-    })
-    const list = () =>
-      local.invoke('models', 'listModelConnections', [WORKSPACE]).catch(() => undefined)
-    await list()
-    expect(posted).toEqual(['http://127.0.0.1:1'])
-    origin = 'http://127.0.0.1:2'
-    await list()
-    expect(posted).toEqual(['http://127.0.0.1:1', 'http://127.0.0.1:2'])
   })
 })

@@ -34,7 +34,6 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { DESKTOP_DATA_DIR_ENV, isolatedDesktopDataDir } from '../desktop-profile'
 import { linuxProcessStartedAt, processAlive } from '../process-alive'
 import { buildComponentEnv } from '../supervision/process-adapter'
@@ -46,7 +45,6 @@ import {
   type LegacyPiHost,
   type LegacyStoreInspection,
 } from './legacy-host'
-import { recordPiStoreRuntime } from './pi-store-runtime'
 import { piHostSpendAlertUsd } from './spend-cap'
 import {
   OCTY_DEFAULT_SPEND_CAP_USD,
@@ -93,27 +91,7 @@ export type PiHostBundle = Readonly<{
   release?: string
   /** The pinned bundle publishes ownership only after acquiring its store lock. */
   storeOwnershipProtocol?: 1
-  /**
-   * The pinned bundle takes Octy's machines bridge (octy-machines.ts): its URL in the environment
-   * and its token on stdin. A bundle without it refuses an unknown stdin secret, so it is sent none.
-   */
-  octyMachines?: 1
-  /**
-   * The bundle asks the person before Octy changes anything on a machine (or matches a standing
-   * rule). Without it this machine sends none of Octy's changes, only its reads.
-   */
-  octyApprovals?: 1
-  /**
-   * The bundle can serve automations, standing rules and keys with its Pi engine off. One without
-   * it would ignore the setting and start the engine, so it is never told.
-   */
-  engineSwitch?: 1
-  /** The Pi durable runtime the bundle embeds (pi-runtime.ts), recorded before it opens a store. */
-  piRuntime?: string
 }>
-
-/** Where Octy's machines tool reaches this app, and the token it presents (octy-machines.ts). */
-export type PiHostOctyMachines = Readonly<{ url: string; token: string }>
 
 /**
  * Preloaded into the host: once the shell that started it is gone (the host is reparented), it
@@ -419,8 +397,6 @@ export function piHostEnvironment(
      * requires it, and the decision layer resolves a turn onto it. Defaults to the desktop.
      */
     machine?: PiHostMachine
-    /** The Cortana add-on's lane for this workspace, while the add-on runs. */
-    cortana?: CortanaWorkspaceAccess
     /**
      * On a machine that is not the workspace's primary: the file of content key wraps the primary
      * made for it, which the host opens instead of deriving keys (host-content-keys.ts). A host
@@ -433,15 +409,6 @@ export function piHostEnvironment(
      * compacted manager chain from it. A host without that feature ignores it.
      */
     keyringHeadFile?: string
-    /**
-     * The file naming the workspace's project folders (workspace-folders.ts), which the host's
-     * researcher children may read. A host without that feature ignores it.
-     */
-    workspaceFoldersFile?: string
-    /** Octy's machines bridge, for a bundle that takes it (`PiHostBundle.octyMachines`). */
-    octyMachines?: PiHostOctyMachines
-    /** Leaves the Pi engine off, on a bundle that can (`PiHostBundle.engineSwitch`). */
-    engineOff?: boolean
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
@@ -449,7 +416,7 @@ export function piHostEnvironment(
     spendCapUsd?: OctySpendCapUsd
   }>
 ): Record<string, string> {
-  const { pairing, cortana } = input
+  const { pairing } = input
   const inherited = input.inherited ?? (process.env as Record<string, string | undefined>)
   const spend = piHostSpendLimits(inherited, input.log, input.spendCapUsd)
   return buildComponentEnv(inherited, {
@@ -475,33 +442,13 @@ export function piHostEnvironment(
       ? { PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE: input.contentKeyWrapsFile }
       : {}),
     ...(input.keyringHeadFile ? { PI_HOST_RELAY_KEYRING_HEAD_FILE: input.keyringHeadFile } : {}),
-    ...(input.workspaceFoldersFile
-      ? { PI_HOST_WORKSPACE_FOLDERS_FILE: input.workspaceFoldersFile }
-      : {}),
-    // Octy's machines tool: the bridge's loopback URL; its token goes over stdin.
-    ...(input.octyMachines && input.bundle?.octyMachines === 1
-      ? { PI_HOST_OCTY_MACHINES_URL: input.octyMachines.url }
-      : {}),
-    // Automations, webhooks, standing rules and keys are served; Octy's lead is not.
-    ...(input.engineOff && input.bundle?.engineSwitch === 1 ? { PI_HOST_ENGINE: 'off' } : {}),
+    // Automations, webhooks, standing rules and keys are served. Agents run in Pi Roam, never here.
+    PI_HOST_ENGINE: 'off',
     // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
     ...(input.bundle
       ? {
           SERVICE_VERSION: input.bundle.release ?? 'unreleased',
           COMMIT_SHA: `sha256:${input.bundle.sha256}`,
-        }
-      : {}),
-    // The co-located Cortana add-on: the host reads context straight from it on loopback. The
-    // lane coordinates are public; its token goes over stdin with the other secrets.
-    ...(cortana
-      ? {
-          CORTANA_CONTEXT_ENDPOINT: cortana.contextEndpoint,
-          CORTANA_CONTEXT_PRINCIPAL_REF: cortana.principalRef,
-          CORTANA_CONTEXT_PROJECT_REF: cortana.projectId,
-          CORTANA_CONTEXT_SCOPE_DIGEST: cortana.scopeDigest,
-          // With the mapping, the host gives agents `propose_memory` (pi-host 9.2.0 and later;
-          // earlier hosts ignore it). Proposals wait for the owner's approval in Agent HQ.
-          CORTANA_CONTEXT_MAPPING_REF: cortana.mappingRef,
         }
       : {}),
   })
@@ -512,13 +459,7 @@ export function piHostEnvironment(
  * device, the principal it acts for and the primary device key it verifies keyrings against; the
  * primary key is the one this machine pinned, never a newer answer from Adea.
  */
-export function piHostSecrets(
-  identity: PiDeviceIdentity,
-  pairing: PiDevicePairing,
-  cortana?: CortanaWorkspaceAccess,
-  /** Only for a bundle that takes it (`PiHostBundle.octyMachines`). */
-  octyMachines?: PiHostOctyMachines
-): string {
+export function piHostSecrets(identity: PiDeviceIdentity, pairing: PiDevicePairing): string {
   return JSON.stringify({
     CONTROL_PLANE_SECRET_ENCRYPTION_KEY: identity.hostSecret,
     PI_HOST_RELAY_DEVICE_ID: pairing.runtimeNodeRefId,
@@ -532,11 +473,6 @@ export function piHostSecrets(
     // that host opens the wraps the primary made for it instead (PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE,
     // host-content-keys.ts), or, on a host without that feature, cannot open workspace content.
     PI_HOST_RELAY_CONTENT_KEY_SEED: identity.contentKeySeed,
-    // While the Cortana add-on runs: the workspace agent's raw bearer token for its loopback
-    // context lane. Absent otherwise.
-    ...(cortana ? { CORTANA_CONTEXT_TOKEN: cortana.agentToken } : {}),
-    // While Octy's machines bridge runs: the token the host's machines tool presents to it.
-    ...(octyMachines ? { PI_HOST_OCTY_MACHINES_TOKEN: octyMachines.token } : {}),
   })
 }
 
@@ -827,14 +763,6 @@ export function startPiHost(
     contentKeyWrapsFile?: string
     /** The head of the newest sender keyring the desktop accepted, which the host extends. */
     keyringHeadFile?: string
-    /** The project folders file researcher children read (workspace-folders.ts). */
-    workspaceFoldersFile?: string
-    /** The Cortana add-on's lane for this workspace, while the add-on runs. */
-    cortana?: CortanaWorkspaceAccess
-    /** Octy's machines bridge; sent only to a bundle that takes it (`PiHostBundle.octyMachines`). */
-    octyMachines?: PiHostOctyMachines
-    /** Leaves the Pi engine off, on a bundle that can (`PiHostBundle.engineSwitch`). */
-    engineOff?: boolean
     /** The workspace's spend cap from Settings › Octy, in dollars (spend-cap.ts). */
     spendCapUsd?: OctySpendCapUsd
     /** The executable that runs the bundle; the shell's own Bun by default. */
@@ -870,8 +798,6 @@ export function startPiHost(
     beforeOwnerPublish?: PiHostOwnerPublishHook
   }>
 ): PiHostHandle {
-  // Before any launch: a host may record its runtime in the store as soon as it opens it.
-  recordPiStoreRuntime(dirname(input.dataDir), input.bundle.piRuntime)
   const spawn = input.spawn ?? defaultSpawn
   const doFetch = input.fetchImpl ?? fetch
   const now = input.now ?? Date.now
@@ -1231,12 +1157,7 @@ export function startPiHost(
             ? { PI_HOST_STORE_OWNERSHIP_PROTOCOL: '1' }
             : {}),
         },
-        piHostSecrets(
-          input.identity,
-          input.pairing,
-          input.cortana,
-          input.bundle.octyMachines === 1 ? input.octyMachines : undefined
-        ),
+        piHostSecrets(input.identity, input.pairing),
         onLine,
         hostErrorLine
       )

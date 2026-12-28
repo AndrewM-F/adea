@@ -1,7 +1,6 @@
-import { MachineNotConnectedError, type AgentHqApiClient } from '@adea-ai/api-client'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
-import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import {
   modelConnectionsQueryKeys,
   useModelConnectionsQuery,
@@ -30,14 +29,12 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { type JSX } from '@solidjs/web'
 import { connectLocalMachine } from './machine-connection'
 import { createClientRequestId } from './request-id'
-import { providerModelNotice } from './lead-model-notices'
 import { modelDefaultsChoices, projectModelReadiness, subtasksFollowLead } from './lead-model-state'
 import { pinnedSubtasksModel, pinSubtasksModel } from './subtasks-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
-import { focusWithAttention } from './focus-attention'
 import { ProviderMark } from './provider-mark'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
-import { openSettingsSection, useModelSetup } from './model-setup'
+import { useModelSetup } from './model-setup'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
 
 const roles: readonly { role: ApiModelRole; label: string; verb: string }[] = [
@@ -123,11 +120,8 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const connections = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const save = useSetWorkspaceModelDefaultsMutation(props.client, () => props.workspaceId)
-  // The same provider keys the Providers pane lists (one shared query): a key saved on the machine
-  // whose models are not set up yet is named here, so the empty model rows explain themselves.
-  const keys = useProviderKeysQuery(props.client, () => props.workspaceId)
-  // A load that failed because the Pi host is down (or no provider key is held) says so, with
-  // Start or Add provider key, instead of a bare "Couldn't load model settings".
+  // Why nothing can be picked (no provider yet, or the machine's agents still starting) is said here,
+  // with what fixes it.
   const setup = useModelSetup(props.client, () => props.workspaceId)
   // The models are read on the workspace's machine. Settings also opens from Dev view, Usage and
   // Home, which never mount the Agent view that connects it, so a machine this app serves is
@@ -386,13 +380,12 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   // load, because the lead's own retry is the one that can provision or re-read it.
   const notice = (): Notice | undefined => {
     if (loadFailed() && leadFailing()) return undefined
-    const blocked = loadFailed() ? setup.block() : undefined
-    if (blocked && (blocked.kind === 'host_down' || blocked.kind === 'host_starting'))
+    const blocked = setup.block()
+    if (blocked && blocked.kind !== 'failed')
       return {
         tone: 'warn',
         text: blocked.text,
-        // This page holds the switch already, so an "Open Octy" here would do nothing.
-        ...(blocked.action && blocked.action.kind !== 'open_octy'
+        ...(blocked.action
           ? {
               action: {
                 label: blocked.action.label,
@@ -405,11 +398,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     if (loadFailed())
       return {
         tone: 'warn',
-        text:
-          connections.error instanceof MachineNotConnectedError ||
-          defaults.error instanceof MachineNotConnectedError
-            ? 'Couldn’t load model settings: this workspace’s machine isn’t connected yet.'
-            : 'Couldn’t load model settings.',
+        text: blocked?.text ?? 'Couldn’t load model settings.',
         action: { label: 'Retry', onClick: refresh },
       }
     const revoked = revokedLead()
@@ -418,27 +407,10 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         tone: 'info',
         text: `${providerName(revoked.provider)} disconnected. Pick another lead model.`,
       }
-    const pending = canManage()
-      ? providerModelNotice({
-          keys: settledData(keys)?.connections,
-          connections: inventory()?.connections,
-          defaults: configured()?.defaults,
-        })
-      : undefined
-    if (pending?.kind === 'key_found')
-      return {
-        tone: 'info',
-        text: pending.text,
-        action: { label: 'Review', onClick: () => reviewProviderKey(pending) },
-      }
-    if (pending)
-      return { tone: 'info', text: pending.text, action: { label: 'Refresh', onClick: refresh } }
     if (!loading() && !canManage())
       return { tone: 'lock', text: 'Only admins can change connections.' }
     return undefined
   }
-  const showEmptyConnections = () =>
-    !loadFailed() && listed()?.availability === 'available' && listed()?.connections.length === 0
 
   return (
     <SettingsSection
@@ -497,31 +469,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             )}
           </For>
         </ModelRows>
-        <p
-          role="status"
-          class={showEmptyConnections() ? 'text-sm text-muted-foreground' : 'sr-only'}
-        >
-          {showEmptyConnections() ? 'No model connections yet' : ''}
-        </p>
       </div>
     </SettingsSection>
   )
-}
-
-/**
- * Leads to the key's Set up models: its row when it is on screen, else the Settings page that lists
- * the key (a key of this computer under Machines › Providers, a workspace's own under Overrides).
- */
-function reviewProviderKey(key: Readonly<{ credentialId: string; inherited?: boolean }>) {
-  const target = [...document.querySelectorAll<HTMLElement>('[data-provider-setup]')].find(
-    (element) => element.dataset.providerSetup === key.credentialId
-  )
-  if (!target) {
-    openSettingsSection(key.inherited ? 'machine-providers' : 'workspace-overrides')
-    return
-  }
-  target.scrollIntoView({ block: 'center' })
-  focusWithAttention(target)
 }
 
 function ModelRows(props: { children: JSX.Element }) {

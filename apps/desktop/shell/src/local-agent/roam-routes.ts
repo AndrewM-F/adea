@@ -56,13 +56,6 @@ const HOST_ACTIONS: ReadonlySet<unknown> = new Set<RoamHostAction>([
   'reinstall',
   'begin',
 ])
-/** Provider keys on this computer. Only its own window gets them, never another device. */
-export type RoamKeys = Readonly<{
-  list: () => readonly Readonly<{ credentialId: string; provider: string; connectorRef: string }>[]
-  /** The secrets go from here to the bridge and nowhere else. */
-  secrets: () => readonly Readonly<{ credentialId: string; provider: string; secret: string }>[]
-}>
-
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const failed = (code: string, reason?: string): RoamFailure => ({
   error: { code, ...(reason ? { reason } : {}) },
@@ -78,9 +71,9 @@ export function createRoamRoutes(
     session: (workspaceId: string) => RoamSession | undefined
     /** This computer's Roam itself, for Settings. */
     host?: (action: RoamHostAction) => RoamHostStatus
-    /** Given for this computer's own window alone. Without it every `providers.*` is refused, and
-     * so is making or reading an invite link. */
-    keys?: RoamKeys
+    /** Set for this computer's own window alone. Without it every `providers.*` is refused, and so
+     * is making or reading an invite link. */
+    here?: boolean
     limits?: Partial<typeof LIMITS>
     now?: () => number
   }>
@@ -208,32 +201,8 @@ export function createRoamRoutes(
 
   // An invite link is a secret too, and one asked for from afar would open on this computer only.
   const away = (op: string) =>
-    !options.keys &&
+    !options.here &&
     (op.startsWith('providers.') || op === 'people.invite' || op === 'people.inviteLink')
-
-  /** The two operations of Adea's own keys, which the desktop answers. Undefined for any other. */
-  async function vault(
-    keys: RoamKeys,
-    session: RoamSession,
-    op: string,
-    input: unknown,
-    signal: AbortSignal
-  ): Promise<RoamAnswer | undefined> {
-    if (op === 'providers.saved') {
-      const saved = keys.list().map(({ credentialId, provider, connectorRef }) => ({
-        credentialId,
-        type: provider,
-        connectorRef,
-      }))
-      return { ok: saved }
-    }
-    if (op !== 'providers.copyKey') return undefined
-    const { credentialId, ...target } = (input ?? {}) as Record<string, unknown>
-    const saved = keys.secrets().find((key) => key.credentialId === credentialId)
-    if (!saved) return failed('not_found')
-    const { provider: type, secret: key } = saved
-    return session.call('providers.setKey', { ...target, type, key }, signal)
-  }
 
   async function call(session: RoamSession, workspaceId: string, body: Record<string, unknown>) {
     const { id, op, input } = body
@@ -245,9 +214,7 @@ export function createRoamRoutes(
     const controller = new AbortController()
     calls.set(key, controller)
     try {
-      const result =
-        (options.keys && (await vault(options.keys, session, op, input, controller.signal))) ??
-        (await session.call(op, input, controller.signal))
+      const result = await session.call(op, input, controller.signal)
       if (limits.answerBytes === Number.POSITIVE_INFINITY || sizeOf(result) <= limits.answerBytes)
         return result
       return failed('too_large')

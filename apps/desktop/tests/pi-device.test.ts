@@ -52,8 +52,6 @@ import {
   freeLoopbackPort,
   packagedPiHostBundlePath,
   readPiHostBundlePin,
-  releaseAsksForOcty,
-  releaseHasEngineSwitch,
   resolvePiHostBundle,
 } from '../shell/src/pi-device/index'
 import {
@@ -1708,38 +1706,6 @@ describe('Pi device manager', () => {
     }
   })
 
-  test('the pairing retried on its own waits for a turn that runs on the device-local host', async () => {
-    const store = createInMemoryVaultKeyStore()
-    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
-    let online = false
-    let turnRuns = true
-    const { instance, relayInputs, stopped } = manager({
-      credentialStore: store,
-      hostedPairingRetryMs: 5,
-      turnUnderWay: (runtimeNodeRefId) =>
-        turnRuns && runtimeNodeRefId === instance.localHost()?.pairing.runtimeNodeRefId,
-      fetchImpl: (async (url: string) => {
-        if (!online) throw new TypeError('offline')
-        return pairingFetch(url)
-      }) as unknown as typeof fetch,
-    })
-    try {
-      expect(await instance.reconcile()).toBe('running')
-      online = true
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      // Replacing the host now would end the turn, and nothing asked for that.
-      expect(stopped).toEqual([])
-      expect(relayInputs).toHaveLength(0)
-      turnRuns = false
-      for (let wait = 0; wait < 100 && relayInputs.length === 0; wait += 1)
-        await new Promise((resolve) => setTimeout(resolve, 5))
-      expect(relayInputs).toHaveLength(1)
-      expect(instance.relayAdmission()).toBe('paired')
-    } finally {
-      await instance.stop()
-    }
-  })
-
   test('says why it serves locally, and when it joined the signed-in workspace', async () => {
     // The shell writes these to its log: a relaunch that kept the sign-in but never joined the
     // workspace left nothing there to tell "no workspace selected" from "never tried".
@@ -1864,45 +1830,6 @@ describe('Pi device manager', () => {
     })
   }
 
-  test('local host lane changes restart once and never mix hosted and local scopes', async () => {
-    let localWorkspace = WORKSPACE
-    let token = 'lane-a'
-    const { instance, hostInputs, stopped, state } = manager({
-      localWorkspaceId: () => localWorkspace,
-      // The add-on maps only WORKSPACE on this machine.
-      cortanaLane: (workspaceId) =>
-        workspaceId === WORKSPACE
-          ? { contextEndpoint: 'http://127.0.0.1:4567/context', agentToken: token }
-          : undefined,
-      fetchImpl: (async () => {
-        throw new TypeError('offline')
-      }) as typeof fetch,
-    })
-    try {
-      await instance.reconcile()
-      expect(hostInputs[0]!.cortana?.agentToken).toBe('lane-a')
-      token = 'lane-b'
-      await instance.reconcile()
-      await instance.reconcile()
-      expect(hostInputs).toHaveLength(2)
-      expect(stopped).toEqual(['host'])
-      expect(hostInputs[1]!.cortana?.agentToken).toBe('lane-b')
-      localWorkspace = '22222222-2222-4222-8222-222222222222'
-      await instance.reconcile()
-      expect(instance.localHost()?.workspaceId).toBe(localWorkspace)
-      expect(hostInputs[2]!.cortana).toBeUndefined()
-      state.session = undefined
-      await instance.reconcile()
-      expect(hostInputs[3]!.cortana).toBeUndefined()
-      // With no account, the machine's own mapped workspace still gets its Cortana lane.
-      localWorkspace = WORKSPACE
-      await instance.reconcile()
-      expect(hostInputs.at(-1)!.cortana?.agentToken).toBe('lane-b')
-    } finally {
-      instance.stop()
-    }
-  })
-
   test('a new spend cap restarts the host once, with that cap', async () => {
     let cap: OctySpendCapUsd = '50'
     const { instance, hostInputs, stopped } = manager({
@@ -1923,47 +1850,6 @@ describe('Pi device manager', () => {
     } finally {
       instance.stop()
     }
-  })
-
-  test('the Pi engine is left off only when asked, and only on a bundle that can', async () => {
-    let engineOff = false
-    const { instance, hostInputs, stopped } = manager({
-      engineOff: () => engineOff,
-      fetchImpl: (async () => {
-        throw new TypeError('offline')
-      }) as typeof fetch,
-    })
-    try {
-      await instance.reconcile()
-      expect(hostInputs[0]!.engineOff).toBeUndefined()
-      engineOff = true
-      await instance.reconcile()
-      await instance.reconcile()
-      expect(hostInputs).toHaveLength(2)
-      expect(stopped).toEqual(['host'])
-      expect(hostInputs[1]!.engineOff).toBe(true)
-    } finally {
-      instance.stop()
-    }
-    const engine = (off: boolean, engineSwitch?: 1) =>
-      piHostEnvironment({
-        dataDir: '/data/pi',
-        port: 3210,
-        pairing,
-        localServicePublicKey: identity.localServicePublicKey,
-        bundle: {
-          path: '/b.js',
-          sha256: 'a'.repeat(64),
-          ...(engineSwitch ? { engineSwitch } : {}),
-        },
-        engineOff: off,
-        inherited: {},
-      }).PI_HOST_ENGINE
-    expect(engine(true, 1)).toBe('off')
-    expect(engine(false, 1)).toBeUndefined()
-    expect(engine(true)).toBeUndefined()
-    expect(releaseHasEngineSwitch('workspace-v10.28.1')).toBe(false)
-    expect(releaseHasEngineSwitch('workspace-v10.29.0')).toBe(true)
   })
 
   test('a headless machine starts its host as a vps, and the desktop is the default', async () => {
@@ -2529,13 +2415,6 @@ describe('Pi device manager', () => {
             ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1
               ? { storeOwnershipProtocol: 1 }
               : {}),
-            // A pinned host that takes the Octy machines bridge gets it too.
-            ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
-            // One that asks before Octy changes a machine says so.
-            ...(releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release) ? { octyApprovals: 1 } : {}),
-            ...(releaseHasEngineSwitch(PI_HOST_BUNDLE_PIN.release) ? { engineSwitch: 1 } : {}),
-            // And the Pi runtime it embeds, recorded before it opens a store.
-            ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
           }
         : undefined
     )

@@ -257,24 +257,13 @@ const missing = (provider: Account['provider'], label: string, acceptsKey = fals
     message: 'Not read in this profile',
   })
 
-test('a provider the Providers list shows as connected never reads "Not signed in"', async () => {
-  const connectedElsewhere = usageConnectedElsewhere(
-    [
-      { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: [], auth: 'ready' },
-      { harnessId: 'codex', displayName: 'Codex', accountHosts: [], auth: 'ready' },
-      { harnessId: 'cursor', displayName: 'Cursor', accountHosts: [], auth: 'ready' },
-    ],
-    [
-      {
-        credentialId: 'c1',
-        provider: 'opencode-go',
-        connectorRef: 'r',
-        status: 'active',
-        revision: 1,
-        createdAt: '2026-12-01T00:00:00Z',
-      },
-    ]
-  )
+test('a provider whose tool is signed in never reads "Not signed in"', async () => {
+  const connectedElsewhere = usageConnectedElsewhere([
+    { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: [], auth: 'ready' },
+    { harnessId: 'codex', displayName: 'Codex', accountHosts: [], auth: 'ready' },
+    { harnessId: 'cursor', displayName: 'Cursor', accountHosts: [], auth: 'ready' },
+    { harnessId: 'opencode', displayName: 'OpenCode', accountHosts: [], auth: 'ready' },
+  ])
   // Cursor signs in by itself, so its harness says nothing about a Cursor plan.
   expect([...connectedElsewhere].toSorted()).toEqual(['claude', 'codex', 'opencode'])
   const accounts = [

@@ -72,7 +72,6 @@ function mount(initial: object = {}, listed: () => object = inventory) {
       canManage: true,
       defaults: { revision: 1, lead: { connectionRef: ref(0), providerModel: 'model-0-1' } },
     }),
-    listProviderKeys: async () => ({ canManage: true, connections: [] }),
     localAgentPort: () => undefined,
   }
   const queryClient = new QueryClient()
@@ -168,12 +167,12 @@ test('a picked model that is no longer offered is named, not shown as its connec
   )
 })
 
-test('with no provider key the model menu says so once, in a row that cannot be picked', async () => {
+test('with no provider the model menu says so once, in a row that cannot be picked', async () => {
   mount({}, () => ({ ...inventory(), connections: [] }))
   await settle()
   pill('Model')!.click()
   await settle()
-  const reason = 'Octy needs a provider API key.'
+  const reason = 'Octy needs a provider.'
   const rows = [...document.querySelectorAll('[role="listbox"] [role="option"]')].filter((row) =>
     row.textContent?.includes(reason)
   )
@@ -190,7 +189,6 @@ test('New conversation: a chosen model that is gone goes back to Default in the 
       canManage: true,
       defaults: { revision: 1, lead: { connectionRef: ref(0), providerModel: 'model-0-1' } },
     }),
-    listProviderKeys: async () => ({ canManage: true, connections: [] }),
     hasLocalAgent: () => false,
     localAgentPort: () => undefined,
     listArtifacts: async () => ({ artifacts: [], nextCursor: null }),

@@ -1,12 +1,12 @@
-// "Add provider key" from a surface that has no model (the Agent view's model line, its pickers)
+// "Connect provider" from a surface that has no model (the Agent view's model line, its pickers)
 // opens Settings › Providers. Landing on the pane alone left the person looking for where to add
-// it, so the open also asks the pane to start the Add provider flow. The pane is lazy, so the ask
-// waits here until the pane mounts and takes it.
+// it, so the open also asks the pane to open its dialog. The pane is lazy, so the ask waits here
+// until the pane mounts and takes it.
 import { createSignal } from 'solid-js'
 
 const [pending, setPending] = createSignal(false)
 
-/** Asks Settings › Providers to open its Add provider dialog when it next shows. */
+/** Asks Settings › Providers to open its Connect provider dialog when it next shows. */
 export function requestAddProvider(): void {
   setPending(true)
 }

@@ -93,8 +93,7 @@ export function reviewedPiPin(): Buffer {
     parsePiRuntime(pin.piRuntime) &&
     /^workspace-v\d+\.\d+\.\d+$/.test(pin.release) &&
     DIGEST.test(pin.sha256) &&
-    pin.storeOwnershipProtocol === 1 &&
-    pin.octyMachines === 1, 'Invalid reviewed Pi host pin')
+    pin.storeOwnershipProtocol === 1, 'Invalid reviewed Pi host pin')
   return bytes
 }
 

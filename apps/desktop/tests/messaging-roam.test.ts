@@ -165,12 +165,11 @@ function setup() {
   const store = openLocalAgentStore(join(dir, 'store.sqlite'))
   const vault = new Map<string, string>()
   const { roam, session } = fakeRoam()
-  const state = { on: true, paid: false }
+  const state = { paid: false }
   const start = () => {
     const agent = createLocalAgent({
       store,
       scope: () => ({ identity, pairing }),
-      // The Pi host is not there at all: nothing here may need it.
       host: () => undefined,
       roamTurns: {
         ...createRoamTurns({
@@ -182,7 +181,7 @@ function setup() {
           current: () => 'home',
           retryMs: 5,
         }),
-        on: () => state.on,
+        available: () => true,
       },
       messagingSecrets: {
         get: (id) => vault.get(id),
@@ -310,18 +309,6 @@ test('nothing is sent while a tool cannot be turned off', async () => {
   expect(roam.chats).toHaveLength(1)
 }, 60_000)
 
-test('without the setting a new conversation needs the Pi host, and one on Roam stays there', async () => {
-  const { chat, connect, connections, request, state } = setup()
-  await connect('telegram')
-  chat.send('telegram', 'One')
-  await until('the first answer', () => chat.replies.telegram.length === 1)
-  state.on = false
-  const { body } = await request('GET', await connections())
-  expect(body.available).toEqual({ telegram: false, slack: false, discord: false })
-  chat.send('telegram', 'Two')
-  await until('the second answer', () => chat.replies.telegram.length === 2)
-}, 60_000)
-
 test('a chat app never spends the money of a workspace that pays for its chats', async () => {
   const { chat, roam, connect, connections, request, state } = setup()
   await connect('telegram')
@@ -335,12 +322,12 @@ test('a chat app never spends the money of a workspace that pays for its chats',
   expect(roam.messages.size).toBe(1)
 }, 60_000)
 
-test('a chat that began on the Pi host goes on in Roam, and its new session is told what was said', async () => {
+test('a chat that began before Roam goes on there, and its new session is told what was said', async () => {
   const { chat, connect, dir, roam } = setup()
   await connect('telegram')
   chat.send('telegram', 'My cat is called Miso')
   await until('the first answer', () => chat.replies.telegram.length === 1)
-  // As if the Pi host had answered it.
+  // As if it was answered before this computer had Roam.
   const kept = new Database(join(dir, 'store.sqlite'))
   kept.run('UPDATE lead_turns SET host = NULL')
   kept.close()

@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
+import { join } from 'node:path'
 
 import {
   piRelayApproversLine,
@@ -23,6 +24,7 @@ import type { DesktopSession } from '@adea-ai/auth/desktop'
 import { relaySigningKeyPairFromSeed } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
+import { createRoamTurns } from '../local-agent/roam-turns'
 import type { DirectListenScope } from '../pi-device/direct-listener'
 import { createPiDeviceManager, PI_HOST_DEFAULT_PORT, type PiDeviceStatus } from '../pi-device'
 import type { PiHostBundle } from '../pi-device/host'
@@ -40,6 +42,7 @@ import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import { isLanAddress } from '../pi-device/direct-listener'
 import { startLanAdvertiser, type LanAdvert, type LanAdvertiser } from '../lan/lan-discovery'
 import type { HeadlessDevRuntime } from './dev-runtime'
+import { runInRoam, type HeadlessRoam } from './roam'
 import { startDirectService, type DirectService } from './direct'
 import { uncachedSecretStore } from './secret-store'
 import {
@@ -58,8 +61,10 @@ import {
   type CliConfig,
   readRelayApprovals,
   readRelayRevocations,
+  takeRunRequest,
   writeApprovedRelaySessions,
   writeRelayApprovals,
+  writeRunAnswer,
   writeServeStatus,
   type ApprovedRelaySession,
   type CliServeStatus,
@@ -70,6 +75,9 @@ const RELAY_APPROVAL_WAIT_MS = 120_000
 /** How often serve re-checks the session, the chosen workspace and the host. */
 const SERVE_RECONCILE_MS = 30_000
 const ROAM_STATUS_MS = 2_000
+const RUN_POLL_MS = 1_000
+/** `adea run` gives up on a request that was not taken by then. */
+const RUN_FRESH_MS = 15_000
 /** How old a session may grow before serve refreshes (and so rotates) it. */
 const SESSION_REFRESH_MS = 12 * 60 * 60_000
 /** How often serve checks whether the session is due; a restart checks at once. */
@@ -261,8 +269,13 @@ export type ServeOptions = Readonly<{
    * without it nothing listens beyond loopback.
    */
   listen?: DirectListenScope
+  /** This machine's Pi Roam, which runs every agent turn asked of it. */
+  startRoam?: (log: (line: string) => void) => HeadlessRoam
   /** Opt-in in-process Dev Runtime for already-admitted direct requests. */
-  startDevRuntime?: (log: (line: string) => void) => HeadlessDevRuntime
+  startDevRuntime?: (
+    log: (line: string) => void,
+    roam: Pick<HeadlessRoam, 'session'>
+  ) => HeadlessDevRuntime
   /**
    * `--advertise`: tell ADEA apps on the LAN that this machine pairs (lan/lan-discovery.ts). Off
    * unless given, and only with a LAN listener; it advertises the machine code and routes, never
@@ -325,8 +338,6 @@ export function startServe(options: ServeOptions): ServeHandle {
   // Without an explicit port the Pi device takes 3210 when it is free and another loopback port
   // otherwise, so serve never collides with the desktop app or another serve on this machine.
   let hostPort = (): number => options.port ?? PI_HOST_DEFAULT_PORT
-  // The Control Plane workspace of the host running now, for `adea run` to find its keyring.
-  let hostWorkspaceId: (() => string | null) | undefined
   const startedAt = new Date(now()).toISOString()
   const stopRequestId = process.platform === 'win32' ? randomUUID() : undefined
   const displayName = options.displayName ?? hostname()
@@ -382,9 +393,9 @@ export function startServe(options: ServeOptions): ServeHandle {
   let stopping = false
   let reported: readonly [status: string, reason?: string] = ['starting']
   const roamStanding = (): string | undefined => {
-    const roam = devRuntime?.roamStatus?.()
-    if (!roam || (!roam.on && roam.state === 'off')) return undefined
-    return roam.code ? `${roam.state} (${roam.code})` : roam.state
+    const status = roam?.status()
+    if (!status || (!status.on && status.state === 'off')) return undefined
+    return status.code ? `${status.state} (${status.code})` : status.state
   }
   let reportedRoam: string | undefined
   const report = (status: string, reason?: string) => {
@@ -416,13 +427,11 @@ export function startServe(options: ServeOptions): ServeHandle {
         relayAdmission,
         workspaceId: readChoices().workspaceId ?? null,
         hostPort: hostPort(),
-        hostWorkspaceId: hostWorkspaceId?.() ?? null,
         ...(reason ? { reason } : {}),
         ...(direct ? { listening: direct.routes } : {}),
         ...(devRuntime ? { devRuntime: 'headless' } : {}),
         ...(reportedRoam ? { roam: reportedRoam } : {}),
         ...(stopRequestId ? { stopRequestId } : {}),
-        displayName,
         version: options.softwareVersion,
         startedAt,
         updatedAt: new Date(now()).toISOString(),
@@ -434,6 +443,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     if (changed) log(line)
   }
 
+  const roam = options.startRoam?.(log)
   const manager = createPiDeviceManager({
     dataDir: options.dataDir,
     cloudOrigin: options.cloudOrigin,
@@ -471,6 +481,27 @@ export function startServe(options: ServeOptions): ServeHandle {
     // Dev work this account's machines, browsers and phones ask for through the relay (adea#407),
     // once the operator allowed that session to run work here.
     ...(options.startDevRuntime ? { peerDevHost: () => devRuntime?.dispatchAccount } : {}),
+    // The turns of the workspace this machine serves, on the keys its operator saved here.
+    ...(roam
+      ? {
+          signedInRoam: {
+            // It starts by itself once a key is saved.
+            begin: () => {},
+            // Whoever else may read its answers is on its keyring.
+            shared: () => undefined,
+            paid: () => false,
+            turns: (workspaceId: string) =>
+              createRoamTurns({
+                dir: join(options.dataDir, 'roam-relay', 'runs', workspaceId),
+                session: () => roam.session(),
+                current: () => workspaceId,
+                members: true,
+                log,
+              }),
+            started: () => {},
+          },
+        }
+      : {}),
     onApprovalRound: approvalRoundLog(log),
     fetchImpl: options.fetchImpl,
     start: {
@@ -483,7 +514,6 @@ export function startServe(options: ServeOptions): ServeHandle {
     },
   })
   hostPort = manager.hostPort
-  hostWorkspaceId = () => manager.localHost()?.pairing.controlPlaneWorkspaceId ?? null
   const reverseApproval = createOperatorApproval({
     dataDir: options.dataDir,
     log,
@@ -534,9 +564,10 @@ export function startServe(options: ServeOptions): ServeHandle {
           await createDeviceDirectMachines(options.dataDir, options.store).pairBack(offer)
         },
       })
-      devRuntime = options.startDevRuntime?.(log)
+      devRuntime = options.startDevRuntime?.(log, roam ?? { session: () => undefined })
     } catch (error) {
       direct?.stop()
+      void roam?.stop()
       void manager.stop()
       throw error
     }
@@ -641,6 +672,17 @@ export function startServe(options: ServeOptions): ServeHandle {
     if (result === 'refreshed') await manager.reconcile()
   }
 
+  /** One turn for `adea run`, which waits for its answer. */
+  const answerRun = async () => {
+    const asked = takeRunRequest(options.dataDir, RUN_FRESH_MS, now)
+    if (!asked) return
+    const session = roam?.session()
+    const answer = session
+      ? await runInRoam(session, asked.prompt)
+      : { code: roamStanding() ?? 'no_provider_key' }
+    writeRunAnswer(options.dataDir, asked.requestId, answer)
+  }
+
   report('starting')
   const timers: Timer[] = [
     setInterval(() => background('reconcile', () => manager.reconcile()), SERVE_RECONCILE_MS),
@@ -649,6 +691,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     setInterval(() => {
       if (roamStanding() !== reportedRoam) report(...reported)
     }, ROAM_STATUS_MS),
+    setInterval(() => background('adea run', answerRun), RUN_POLL_MS),
   ]
   background('reconcile', () => manager.reconcile())
   background('session refresh', checkSession)
@@ -663,7 +706,12 @@ export function startServe(options: ServeOptions): ServeHandle {
       stopping = true
       for (const timer of timers) clearInterval(timer)
       direct?.stop()
-      const cleanup = await Promise.allSettled([advertiser?.stop(), devRuntime?.stop()])
+      // The Dev Runtime waits for its requests, and one may be waiting for a run that ends with Roam.
+      const cleanup = await Promise.allSettled([
+        advertiser?.stop(),
+        roam?.stop(),
+        devRuntime?.stop(),
+      ])
       const stopped = await manager.stop()
       if (stopped) report('stopped')
       for (const result of cleanup)

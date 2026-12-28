@@ -7,12 +7,7 @@ const PIN_FILE = 'apps/desktop/shell/src/pi-device/pi-host-pin.json'
 /** Tells the shell where the runner staged the pinned Pi host, for a build with no bundle layout. */
 export const STAGED_PI_HOST_VARIABLE = 'ADEA_LIVE_PI_HOST_BUNDLE'
 
-const OVERRIDE_VARIABLES = [
-  'ADEA_PI_HOST_BUNDLE',
-  'ADEA_PI_HOST_BUNDLE_SHA256',
-  'ADEA_PI_HOST_BUNDLE_OCTY_MACHINES',
-  'ADEA_PI_HOST_BUNDLE_ENGINE_SWITCH',
-] as const
+const OVERRIDE_VARIABLES = ['ADEA_PI_HOST_BUNDLE', 'ADEA_PI_HOST_BUNDLE_SHA256'] as const
 
 /**
  * Whether ADEA_PI_HOST_BUNDLE names a release this repository pins or once pinned. A launcher that

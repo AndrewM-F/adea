@@ -81,7 +81,6 @@ function mount(
       defaults = { revision: expectedRevision + 1, ...choices }
       return { defaults }
     },
-    listProviderKeys: async () => ({ canManage: true, connections: [] }),
     localAgentPort: () => undefined,
     getWorkspaceLead: async () => {
       throw new Error('not under test')

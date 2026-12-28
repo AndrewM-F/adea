@@ -3,9 +3,8 @@
 // talks to the owned, disposable Postgres named by DATABASE_URL. Browser sessions
 // are the app's own temporary sessions, minted by the bootstrap route.
 //
-// Model connections live on the member's main machine (provider keys in its OS keychain, Pi on the
-// device), reached only over an approved device relay. This browser never approved one, so the
-// lead is reported as the app really renders it before any key exists: setup-blocked with unknown
+// Model connections live on the member's main machine, in its Pi Roam, reached only over an approved device relay. This browser never approved one, so the
+// lead is reported as the app really renders it before any provider is connected: setup-blocked with unknown
 // placement, never ready, and no model runs. Adea serves no hosted model-connections fallback.
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { and, eq } from 'drizzle-orm'
@@ -397,10 +396,7 @@ test('without an approved machine the lead stays blocked before a key, with no h
   await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(
-    settings.getByText(
-      'Couldn’t load model settings: this workspace’s machine isn’t connected yet.',
-      { exact: true }
-    )
+    settings.getByText('This workspace’s machine isn’t connected.', { exact: true })
   ).toBeVisible({
     timeout: 30_000,
   })

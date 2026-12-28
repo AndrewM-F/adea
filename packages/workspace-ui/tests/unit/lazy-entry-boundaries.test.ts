@@ -61,10 +61,10 @@ function staticClosure(entry: string): Set<string> {
   return seen
 }
 
-const catalogPanes = ['providers-pane']
+const signInPanes = ['harness-sign-ins-pane']
 const hostPanes = ['runtime-nodes-pane', 'lead-model-pane']
 const leadChat = ['lead-turn-controls', 'lead-model-request']
-const entries = ['lead-chat', 'control-plane-catalog', 'control-plane-hosts']
+const entries = ['lead-chat', 'harness-sign-ins-pane', 'control-plane-hosts']
 
 function expectDisjoint(entry: string, forbidden: readonly string[]) {
   const closure = staticClosure(entry)
@@ -82,28 +82,20 @@ test('the retired shared Control Plane settings entry stays retired', () => {
 test('Lead chat reaches no settings pane', () => {
   expect([...staticClosure('lead-chat')]).toEqual(expect.arrayContaining(leadChat))
   expectDisjoint('lead-chat', [
-    ...catalogPanes,
+    ...signInPanes,
     ...hostPanes,
-    'control-plane-settings-model',
     'workspace-lead-status',
-    'control-plane-catalog',
     'control-plane-hosts',
   ])
 })
 
-test('catalog panes reach neither the host panes nor Lead chat', () => {
-  expect([...staticClosure('control-plane-catalog')]).toEqual(expect.arrayContaining(catalogPanes))
-  expectDisjoint('control-plane-catalog', [...hostPanes, ...leadChat, 'lead-chat'])
+test('the sign-ins reach neither the host panes nor Lead chat', () => {
+  expectDisjoint('harness-sign-ins-pane', [...hostPanes, ...leadChat, 'lead-chat'])
 })
 
-test('host and model panes reach neither the catalog panes nor Lead chat', () => {
+test('host and model panes reach neither the sign-ins nor Lead chat', () => {
   expect([...staticClosure('control-plane-hosts')]).toEqual(expect.arrayContaining(hostPanes))
-  expectDisjoint('control-plane-hosts', [
-    ...catalogPanes,
-    'control-plane-settings-model',
-    'lead-turn-controls',
-    'lead-chat',
-  ])
+  expectDisjoint('control-plane-hosts', [...signInPanes, 'lead-turn-controls', 'lead-chat'])
 })
 
 test('workspace Machines wires the local session inventory action to the signed runtime provider', () => {
@@ -129,12 +121,12 @@ test('the conversation surface and workspace settings panels load every entry on
     const closure = staticClosure(host)
     expect(entries.filter((entry) => closure.has(entry))).toEqual([])
     expect(
-      [...closure].filter((module) => [...catalogPanes, ...hostPanes].includes(module))
+      [...closure].filter((module) => [...signInPanes, ...hostPanes].includes(module))
     ).toEqual([])
   }
   expect(dynamicImports('conversation-surface')).toEqual(expect.arrayContaining(['lead-chat']))
   expect(dynamicImports('workspace-settings-panels')).toEqual(
-    expect.arrayContaining(['control-plane-catalog', 'control-plane-hosts'])
+    expect.arrayContaining(['harness-sign-ins-pane', 'control-plane-hosts'])
   )
 })
 

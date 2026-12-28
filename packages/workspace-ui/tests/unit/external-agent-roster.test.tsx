@@ -459,9 +459,8 @@ describe('connecting an OpenAI dot', () => {
 const cardText = (id: string) =>
   document.querySelector(`[aria-labelledby="agent-card-${id}"]`)?.textContent ?? ''
 
-test('Octy reads Needs setup, not Ready, while the workspace has no provider key', async () => {
+test('Octy reads Needs setup, not Ready, while the workspace has no provider', async () => {
   const client = {
-    listProviderKeys: async () => ({ canManage: false, connections: [] }),
     listModelConnections: async () => ({
       availability: 'available',
       canManage: true,
@@ -478,7 +477,6 @@ test('Octy reads Needs setup, not Ready, while the workspace has no provider key
 
 test('Octy reads Ready once a model can run', async () => {
   const client = {
-    listProviderKeys: async () => ({ canManage: false, connections: [] }),
     listModelConnections: async () => ({
       availability: 'available',
       canManage: true,

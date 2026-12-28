@@ -89,7 +89,7 @@ function LeadTurnModelChoicesForClient(props: {
 }) {
   const { inventory, currentInventory, defaultModel, defaultLevel, settled } =
     useLeadModelInventory(props)
-  // Why no model can run (the Pi host is down, no provider key yet), named in the menu with its fix.
+  // Why no model can run (Pi Roam isn't running, no provider yet), named in the menu with its fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
   // pick, the workspace defaults and what is admitted do not change with it.
@@ -226,7 +226,7 @@ function LeadTurnModelChoicesForClient(props: {
         ]
       : []
   }
-  /** Its fix, under the list: start the Pi host, or open Settings › Providers. */
+  /** Its fix, under the list: read again, or open Settings › Providers. */
   const setupFooter = () => {
     const action = setup.block()?.action
     return action ? { label: action.label, onSelect: () => void setup.run(action.kind) } : undefined

@@ -16,6 +16,7 @@ import {
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
+import { standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -35,6 +36,7 @@ function open(dataDir: string) {
     dataDir,
     credentialStore: createInMemoryVaultKeyStore(),
     host: () => undefined,
+    roamTurns: standInEngine(),
   })
   const call = async (
     method: string,

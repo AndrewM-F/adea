@@ -576,14 +576,6 @@ export function createDirectMachines(options: {
     },
 
     /**
-     * The sealed session to a paired machine, for running turns there. A newer keyring revision it
-     * sees is kept, so an older one is never trusted again.
-     */
-    async session(id: string) {
-      return startSession(find(read(), id))
-    },
-
-    /**
      * One Dev request to a machine this app controls (adea#315), sealed to it and answered sealed.
      * Refused here without sending anything when the machine revoked this session, or when the
      * person linked it only the other way. A machine that refuses this app's key or grant is

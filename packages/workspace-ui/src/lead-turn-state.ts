@@ -15,7 +15,6 @@ import type {
 } from '@adea-ai/api-client/model-connections'
 import {
   LEAD_PROFILE_NOT_ON_DEVICE,
-  LEAD_TURN_MACHINE_AUTHORITY_INVALID,
   LEAD_TURN_MACHINE_MISMATCH,
   LEAD_TURN_MESSAGE_CONFLICT,
 } from '@adea-ai/types'
@@ -24,7 +23,6 @@ import {
   LEAD_TURN_EXPIRED_COPY,
   LEAD_TURN_NEW_ADMISSION_COPY,
   leadTurnMachineMismatchCopy,
-  leadTurnMachineAuthorityCopy,
   leadTurnMessageConflictCopy,
   leadTurnQueuedCopy,
   leadTurnQueueExpiredCopy,
@@ -168,7 +166,6 @@ export type LeadTurnRefusalState =
   | typeof LEAD_PROFILE_NOT_ON_DEVICE
   | typeof LEAD_TURN_MACHINE_MISMATCH
   | typeof LEAD_TURN_MESSAGE_CONFLICT
-  | typeof LEAD_TURN_MACHINE_AUTHORITY_INVALID
 
 /**
  * The state a refused step reads as: the machine can't run the lead's pinned profile (see
@@ -191,7 +188,6 @@ export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | nul
     (code === 'RELAY_MESSAGE_INTENT_CONFLICT' && error.status === 409)
   )
     return LEAD_TURN_MESSAGE_CONFLICT
-  if (code === LEAD_TURN_MACHINE_AUTHORITY_INVALID) return LEAD_TURN_MACHINE_AUTHORITY_INVALID
   return null
 }
 /** A call this computer's agent host never answered: it timed out, or nothing was listening. */
@@ -704,9 +700,7 @@ export function createLeadTurnViewController(options: {
             ? leadTurnMachineMismatchCopy(boundMachine(options.scope().workspaceId))
             : refusal === LEAD_TURN_MESSAGE_CONFLICT
               ? leadTurnMessageConflictCopy(chosenMachineName(options.scope().workspaceId))
-              : refusal === LEAD_TURN_MACHINE_AUTHORITY_INVALID
-                ? leadTurnMachineAuthorityCopy(chosenMachineName(options.scope().workspaceId))
-                : otherwise,
+              : otherwise,
     })
   }
 

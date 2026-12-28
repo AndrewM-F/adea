@@ -362,12 +362,6 @@ const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const CHILD_TARGET_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const LEAD = '/v3/pi-durable/lead-dispatches'
 const INTENT_PATH = '/v1/relay/lead-intents'
-/**
- * The `context` of a `lead-context/v1` whose turn is the first message of a person's own chat with one
- * agent. The Pi host reads a blank context as none; a machine that runs such chats in Pi Roam learns
- * from it that it may take this one.
- */
-export const RELAY_FIRST_DIRECT_MESSAGE = '\n'
 /** A queued prepare needs at least this long before the intent expires to be worth keeping. */
 const QUEUED_PREPARE_MIN_MS = 60_000
 
@@ -506,7 +500,6 @@ export type RelayDeviceFeatures = Readonly<{
    * its conversation's own durable session on the host, with the agent's instructions.
    */
   leadIntentConversationSession: boolean
-  leadIntentExternalMessaging?: boolean
   /** An answer about a turn's jobs can carry their titles sealed (`sealTitles`). */
   leadJobTitles?: boolean
 }>
@@ -530,9 +523,6 @@ export function relayDeviceFeatures(body: unknown): RelayDeviceFeatures {
       isRecord(features) && features.leadIntentConversationProject === true,
     leadIntentConversationSession:
       isRecord(features) && features.leadIntentConversationSession === true,
-    ...(isRecord(features) && features.leadIntentExternalMessaging === true
-      ? { leadIntentExternalMessaging: true }
-      : {}),
     ...(isRecord(features) && features.leadJobTitles === true ? { leadJobTitles: true } : {}),
   }
 }

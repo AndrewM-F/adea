@@ -1,33 +1,23 @@
-/* The main pane while something of Roam is open: a session, or an item of a sidebar section. */
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+/* The main pane while something of Roam is open: a session, or a new one. */
+import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import { ChatEmpty } from '@adea-ai/ui/components/composites/chat'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
-import { Dynamic } from '@solidjs/web'
-import { createEffect, createMemo, Loading, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, Show, untrack } from 'solid-js'
 
 import { RoamAgentView } from './agent-view'
-import { ROAM_LIST_SECTIONS, type RoamListSection } from './areas'
 import { RoamNewSession } from './new-session'
 import type { RoamHost } from './session-host'
 
 export function RoamPane(props: {
   host: RoamHost
-  client: AgentHqApiClient
   workspaceId: string
-  /** Leaves an item of a section. Left out, what was there before shows. */
-  onBack?: () => void
-  sections?: readonly RoamListSection[]
+  /** This computer's Pi Roam. */
+  computer?: (action: RoamHostAction) => Promise<RoamHostStatus>
 }) {
   const { opened, open, roam, sessions, needsYou } = untrack(() => props.host)
   const session = createMemo(() => {
     const now = opened()
     return now?.kind === 'session' ? now : undefined
-  })
-  const item = createMemo(() => {
-    const now = opened()
-    if (now?.kind !== 'section') return undefined
-    const section = (props.sections ?? ROAM_LIST_SECTIONS).find(({ id }) => id === now.section)
-    return section && { section, item: now.item }
   })
   const start = createMemo(() => {
     const now = opened()
@@ -63,22 +53,10 @@ export function RoamPane(props: {
           <RoamNewSession
             roam={connection}
             workspaceId={props.workspaceId}
+            computer={props.computer}
             start={start()}
             onMade={(made) => open({ kind: 'session', session: made.session })}
           />
-        )}
-      </Show>
-      <Show when={item()}>
-        {(shown) => (
-          <Loading fallback={<LoadingBar label="Opening the conversation" />}>
-            <Dynamic
-              component={shown().section.page}
-              client={props.client}
-              workspaceId={props.workspaceId}
-              item={shown().item}
-              onBack={() => (props.onBack ? props.onBack() : open(undefined))}
-            />
-          </Loading>
         )}
       </Show>
       <Show when={session()}>

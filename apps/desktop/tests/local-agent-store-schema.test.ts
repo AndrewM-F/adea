@@ -191,8 +191,8 @@ describe('local agent store schema', () => {
     older.exec('DROP INDEX IF EXISTS lead_turns_dispatched')
     older.exec('ALTER TABLE lead_turns DROP COLUMN restored')
     const insert = older.query(
-      `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, admitted_at, created_seq)
-         VALUES (?, 'c', ?, ?, '2026-01-01T00:00:00.000Z', ?)`
+      `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, admitted_at, created_seq, host)
+         VALUES (?, 'c', ?, ?, '2026-01-01T00:00:00.000Z', ?, 'pi-roam')`
     )
     const states = [
       'completed',
@@ -334,6 +334,38 @@ describe('local agent store schema', () => {
     }
   })
 
+  test('a turn left open outside Pi Roam is over when the store opens; the others stay as they are', () => {
+    const path = storePath()
+    openLocalAgentStore(path).close()
+    const older = new Database(path)
+    older.exec('PRAGMA foreign_keys = OFF')
+    const insert = older.query(
+      `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, admitted_at, created_seq, host)
+         VALUES (?, 'c', ?, ?, '2026-01-01T00:00:00.000Z', ?, ?)`
+    )
+    const turns = [
+      ['running', null],
+      ['awaiting_input', 'machine-1'],
+      ['running', 'pi-roam'],
+      ['running', 'pi-roam:machine-1'],
+      ['completed', null],
+      ['timed_out', null],
+    ] as const
+    for (const [index, [state, host]] of turns.entries())
+      insert.run(`t${index}`, `m${index}`, JSON.stringify({ state }), index + 1, host)
+    older.close()
+    const store = openLocalAgentStore(path)
+    expect(turns.map((_, index) => store.leadTurn(`t${index}`)!.status.state)).toEqual([
+      'cancelled',
+      'cancelled',
+      'running',
+      'running',
+      'completed',
+      'timed_out',
+    ])
+    store.close()
+  })
+
   test('what the Agent view asks again and again reads only unfinished turns', () => {
     const path = storePath()
     const store = openLocalAgentStore(path)
@@ -348,13 +380,12 @@ describe('local agent store schema', () => {
       store.liveTurnChannels()
       store.runningLeadTurns()
       store.waitingLeadTurns()
-      store.leadTurnUnderWay('node', '2026-01-01T00:00:00.000Z')
     } finally {
       Database.prototype.query = query
     }
     try {
       const plans = asked.map((sql) => plan(db, sql.replaceAll('?', "'c'")))
-      expect(plans).toHaveLength(4)
+      expect(plans).toHaveLength(3)
       for (const each of plans) expect(each).toContain('USING INDEX lead_turns_unfinished')
       // The next turn's place in the order, asked at every message sent.
       expect(plan(db, 'SELECT MAX(created_seq) AS s FROM lead_turns')).toContain(

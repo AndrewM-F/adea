@@ -1,29 +1,28 @@
-// Signed-in chats and groups on this computer's Pi Roam. A signed-in conversation's turn reaches this machine
-// as sealed envelopes, which the relay client hands to the Pi host unopened. With Pi Roam on for
-// ADEA's turns, this opens an envelope first, answers it when it is about a turn that runs
-// in Roam, and signs the answer as the same machine. Anything else goes to the Pi host unchanged and
-// still sealed, so the window and Adea's server see one machine that answers as it always did.
+// Signed-in chats and groups on this computer's Pi Roam. A signed-in conversation's turn reaches this
+// machine as sealed envelopes. This opens an envelope first, answers it when it is about an agent's
+// turn or a model, and signs the answer as the machine. Anything else (automations, standing rules,
+// provider keys) goes to the Pi host unchanged and still sealed, so the window and Adea's server see
+// one machine.
 //
-// `local-agent/roam-turns.ts` runs the turns. This only stands between it and the relay, and repeats
-// what the Pi host checks before it starts one (control-plane `pi-host/relay-lead.ts`).
+// `local-agent/roam-turns.ts` runs the turns. This only stands between it and the relay, and checks
+// what a machine must check before it starts one.
 //
-// Which turns: a group's, and those of the person's own chat with one agent. The text the window seals
-// beside a prompt says which: who is in the group, or that a chat of one's own starts here. When that
-// can't be read there, or when the agent has already answered on the Pi host, the turn stays with the
-// Pi host. A chat of one's own that began in Roam stays in Roam: nothing else knows what was said.
+// A turn is a group's, or one of a person's own chat with one agent. The text the window seals beside
+// a prompt says which, and who is in the group.
 //
 // Where other people take part, the agent only answers: its session is closed first
 // (`local-agent/roam-closed-session.ts`), so nobody can make it read this computer's files, chats or
-// memory. That is every group but one whose only person is this machine's own, in their own workspace.
+// memory. That is every group but one whose only person is this machine's own, in their own workspace,
+// and every chat of somebody else. In a workspace shared with others the owner's own chat is closed
+// too, unless the workspace pays for it: Roam then has a place for that workspace alone.
 //
 // Who pays: the account this computer's owner has with a provider, or the workspace where it pays for
-// its chats. In such a workspace a chat of the owner's own with one agent runs here too.
+// its chats.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  RELAY_FIRST_DIRECT_MESSAGE,
   RelayLeadError,
   type LeadApprovalAnswerRequest,
   type LeadQuestionAnswerRequest,
@@ -57,7 +56,7 @@ import { createPersistentReplayStore } from './persistent-replay'
 
 export type RoamRelayAnswer = Readonly<{ status: number; body: unknown }>
 export type RoamRelay = Readonly<{
-  /** Answers an envelope about a turn that runs in Roam; undefined leaves it to the Pi host. */
+  /** Answers an envelope about a turn or a model; undefined leaves it to the Pi host. */
   answer(envelope: string): Promise<RoamRelayAnswer | undefined>
   /** The keyring the Pi host has just verified and kept: it may be newer than the desktop's. */
   keyring(text: string): void
@@ -94,13 +93,13 @@ const INTENT_PATH = '/v1/relay/lead-intents'
 const PUBLICATION_PATH = '/v1/pi-durable/lead-publication/current'
 const CHILD_PUBLICATION_PATH = '/v1/pi-durable/child-publication/current'
 const MODEL_PATHS: ReadonlySet<string> = new Set(Object.values(ROAM_MODEL_PATHS))
+const TURN_PATH = /^\/v\d+\/pi-durable\/(?:lead-|child)/
 const FUNDING_PATH = '/v1/model-connections/selection/funding/get'
 const RESULT_LIFETIME_MS = 60 * 60_000
 const PUBLICATION_LIFETIME_MS = 60_000
 /** Longer than the turn driver keeps a turn, so it never holds one this has forgotten. */
 const KEEP_MS = 31 * 24 * 60 * 60_000
 const RESULTS_KEPT = 256
-const PASSED_KEPT = 1_000
 /** The window files this many proposals of a turn, each at most this long. */
 const PROPOSALS_MAX = 5
 const PROPOSAL_MAX_CHARS = 2_000
@@ -151,46 +150,42 @@ const refuse = (code: string, status: number): never => {
 }
 const refused = (status: number, code: string): RoamRelayAnswer => ({ status, body: { code } })
 
+const GROUP_START = /^You are .+, in a group conversation/
+
 /**
  * What a group's text says, as `composeGroupLeadContext` (packages/api-client) writes it: whether one
- * person is alone in it with the agents, and whether this agent has answered them before. Undefined
- * for anything that is not exactly that text.
+ * person is alone in it with the agents. Undefined for the text of a chat with one agent, and
+ * `unreadable` for a group's text that is not exactly as it is written there.
  */
 export function readGroupContext(
   plaintext: string
-): Readonly<{ alone: boolean; answeredBefore: boolean; context: string }> | undefined {
+): Readonly<{ alone: boolean; context: string }> | 'unreadable' | undefined {
   let value: Record<string, unknown>
   try {
     value = record(JSON.parse(plaintext))
   } catch {
-    return undefined
+    return 'unreadable'
   }
-  if (value.schemaVersion !== 'lead-context/v1' || typeof value.instructions !== 'string') return
-  const lines = value.instructions.split('\n')
-  if (lines.length !== 6) return
-  const [who, people, agents, asked, holds] = lines as [string, string, string, string, string]
-  if (!/^You are .+, in a group conversation(?: called ".*")?\.$/.test(who)) return
-  if (!people.startsWith('People in the group: ') || !agents.startsWith('Agents in the group: '))
-    return
-  if (!/ asked you this turn, so only you answer it\./.test(asked)) return
-  const answeredBefore = holds.startsWith('The context holds the group’s messages since you last ')
-  if (!answeredBefore && !holds.startsWith('The context holds the group’s recent messages')) return
+  if (value.schemaVersion !== 'lead-context/v1') return 'unreadable'
+  const { instructions } = value
+  if (instructions === undefined) return undefined
+  if (typeof instructions !== 'string') return 'unreadable'
+  if (!GROUP_START.test(instructions)) return undefined
+  const lines = instructions.split('\n')
+  if (lines.length !== 6) return 'unreadable'
+  const [who, people, agents, asked] = lines as [string, string, string, string]
+  if (
+    !/^You are .+, in a group conversation(?: called ".*")?\.$/.test(who) ||
+    !people.startsWith('People in the group: ') ||
+    !agents.startsWith('Agents in the group: ') ||
+    !/ asked you this turn, so only you answer it\./.test(asked)
+  )
+    return 'unreadable'
   const names = people.slice('People in the group: '.length)
   return {
-    // A name with a comma in it reads as two people, which only keeps the turn on the Pi host.
+    // A name with a comma in it reads as two people, which only closes the session.
     alone: !names.includes(', ') && names !== 'none listed.',
-    answeredBefore,
     context: typeof value.context === 'string' ? value.context.trim() : '',
-  }
-}
-
-/** Whether the text says that a person's own chat with one agent starts with this message. */
-export function startsDirectChat(plaintext: string): boolean {
-  try {
-    const value = record(JSON.parse(plaintext))
-    return value.schemaVersion === 'lead-context/v1' && value.context === RELAY_FIRST_DIRECT_MESSAGE
-  } catch {
-    return false
   }
 }
 
@@ -199,12 +194,12 @@ export function createRoamRelay(
     /** Where the turns this answers for are kept. */
     dir: string
     turns: RoamTurns
-    /** Whether a new chat or group of this workspace starts in Roam now. */
-    on: () => boolean
-    /** Whether others share the workspace. Then every group's agent only answers. */
-    closed: () => boolean
-    /** Whether the workspace pays for its chats. Where it is shared and does not, a chat of one's own
-     * stays with the Pi host. */
+    /** The first need of Roam, which downloads and starts it. Does nothing once it began. */
+    begin?: () => void
+    /** Whether others share the workspace. Undefined where that is not known: then they do once
+     * somebody else is on its keyring. */
+    shared: () => boolean | undefined
+    /** Whether the workspace pays for its chats. */
     paid: () => boolean
     /** The Control Plane workspace the relay serves. */
     workspaceId: string
@@ -240,27 +235,23 @@ export function createRoamRelay(
     turns.set(turn.intent.intentId, turn)
   }
 
-  /** The conversations that run in Roam: a chat of one's own (`paid` in a shared workspace, which
-   * paid for it), or a group and whether its agent only answers there. One that is not here is new, or the Pi host has it. */
+  /** What a conversation stays: closed for good once it was, since other people's words are in it, and
+   * `paid` when it began on the workspace's money. */
   const conversationsFile = join(options.dir, 'conversations.json')
-  type Where = 'direct' | 'paid' | 'open' | 'closed'
+  type Where = 'paid' | 'open' | 'closed'
   const conversations = new Map<string, Where>()
   try {
     const kept = record(JSON.parse(readFileSync(conversationsFile, 'utf8')))
     for (const [key, where] of Object.entries(kept)) conversations.set(key, where as Where)
   } catch (error) {
-    // Without the list a conversation goes on at the Pi host, which is told the group's messages.
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
       options.log?.('desktop shell: the list of signed-in Pi Roam conversations is not readable')
   }
-  function keepConversation(key: string, where: Where | undefined): void {
+  function keepConversation(key: string, where: Where): void {
     if (conversations.get(key) === where) return
-    const next = new Map(conversations)
-    if (where) next.set(key, where)
-    else next.delete(key)
+    const next = new Map(conversations).set(key, where)
     writeFileDurably(conversationsFile, JSON.stringify(Object.fromEntries(next)))
-    if (where) conversations.set(key, where)
-    else conversations.delete(key)
+    conversations.set(key, where)
   }
   /** A sender names the conversation, so somebody else's never reaches the one of that name. */
   const keyOf = (ref: string, principalId: string) =>
@@ -284,7 +275,7 @@ export function createRoamRelay(
   })
   const content: RelayLeadContent = {
     async sealField(messageId, field, plaintext) {
-      // Every seal of a turn uses the key version its prompt came with, as the Pi host does.
+      // Every seal of a turn uses the key version its prompt came with.
       const turn = turnBy(({ intent }) => messageIdOf(intent) === messageId)
       if (!turn) throw new RelayLeadError('RELAY_CONTENT_UNAVAILABLE', 503)
       const key = await contentKey(turn.intent.sealedPrompt.ckv)
@@ -300,39 +291,24 @@ export function createRoamRelay(
     content,
   })
 
-  /** Whether every new turn of this workspace runs in Roam, so that its models are the ones to pick.
-   * In a shared workspace that does not pay, a person's own chats are still the Pi host's. */
-  const lists = () => options.on() && (!options.closed() || options.paid())
-
   // ---- the turns --------------------------------------------------------------------------------
   /** One intent is taken at a time, so that one delivered twice at once is one turn. */
   let taking: Promise<unknown> = Promise.resolve()
-  /** The turns the Pi host was handed. */
-  const passed = new Set<string>()
   function deliver(...asked: Parameters<typeof take>): ReturnType<typeof take> {
-    const result = taking.then(async () => {
-      const taken = await take(...asked)
-      const { conversationRef, intentId } = record(record(asked[0]).intent)
-      if (taken) return taken
-      // What goes to the Pi host stays there: each engine knows only its own part of a conversation,
-      // and a turn that is handed over again must not run in both.
-      keepConversation(keyOf(String(conversationRef), asked[1].principalId), undefined)
-      if (passed.size >= PASSED_KEPT) passed.delete(passed.values().next().value!)
-      passed.add(String(intentId))
-      return taken
-    })
+    const result = taking.then(() => take(...asked))
     taking = result.catch(() => undefined)
     return result
   }
 
-  /** The turn an intent asks for, or why it is refused, or undefined for the Pi host. */
+  /** The turn an intent asks for, or why it is refused. */
   async function take(
     body: unknown,
     sender: Readonly<{ principalId: string }>,
     issuedAt: string
-  ): Promise<RoamRelayAnswer | undefined> {
+  ): Promise<RoamRelayAnswer> {
+    const invalid = refused(400, 'RELAY_INTENT_INVALID')
     const intent = record(body).intent as RelayLeadIntent | undefined
-    if (typeof intent?.intentId !== 'string') return undefined
+    if (typeof intent?.intentId !== 'string') return invalid
     const accepted = (status: number) => ({
       status,
       body: {
@@ -360,42 +336,32 @@ export function createRoamRelay(
       return accepted(200)
     }
     const ref = intent.conversationRef
-    if (ref === undefined || !CONVERSATION_REF.test(ref)) return undefined
-    const conversation = keyOf(ref, sender.principalId)
-    const here = conversations.get(conversation)
-    const mine = here === 'direct' || here === 'paid'
     if (
-      // Switched off, a chat of one's own that is here waits for Roam: the Pi host would answer
-      // without knowing what was said.
-      (!options.on() && !mine) ||
-      passed.has(intent.intentId) ||
+      ref === undefined ||
+      !CONVERSATION_REF.test(ref) ||
       messageId === undefined ||
-      // Such a chat needs nothing beside its later messages, but what is there must be readable.
-      (beside === undefined && (!mine || intent.sealedContext !== undefined)) ||
-      intent.workspaceId !== options.workspaceId ||
-      intent.canonicalActorPrincipalId !== sender.principalId
+      intent.workspaceId !== options.workspaceId
     )
-      return undefined
-    // What can't be opened here is for the Pi host to refuse, or to run.
+      return invalid
+    if (intent.canonicalActorPrincipalId !== sender.principalId)
+      return refused(403, 'RELAY_READ_FORBIDDEN')
     const prompt = await content
       .openField(messageId, 'prompt', intent.sealedPrompt)
       .catch(() => undefined)
-    const direct = mine || (!here && startsDirectChat(beside!))
-    const group = direct ? undefined : readGroupContext(beside!)
-    if (!prompt?.trim() || !(direct || group)) return undefined
-    // It may use this computer, so it is only ever its owner's. In a shared workspace the workspace
-    // pays for it. One that began so waits while that can't be, as one waits for Roam.
-    if (direct && sender.principalId !== options.principalId) return undefined
-    const shared = options.closed()
-    if (direct && shared && here !== 'paid' && !options.paid()) return undefined
-    // A pick names a model of the engine whose list this machine shows.
-    if (!here && (group?.answeredBefore || (intent.requestedModelSelections && !lists())))
-      return undefined
-    // Closed once is closed for good. An open one that gets other people goes on in a new session,
-    // which knows nothing of the one before.
+    if (prompt === undefined || (intent.sealedContext && beside === undefined))
+      return refused(503, 'RELAY_CONTENT_UNAVAILABLE')
+    const group = beside === undefined ? undefined : readGroupContext(beside)
+    if (!prompt.trim() || group === 'unreadable') return invalid
+    const conversation = keyOf(ref, sender.principalId)
+    const here = conversations.get(conversation)
+    const shared = options.shared() ?? (await othersListed())
+    // One that began on the workspace's money waits while the workspace can't pay.
+    const paid = !group && shared && (here === 'paid' || options.paid())
+    // An open group that gets other people goes on in a new session, which knows nothing of the one
+    // before.
     const closed =
-      group !== undefined &&
-      (here === 'closed' || shared || !group.alone || sender.principalId !== options.principalId)
+      sender.principalId !== options.principalId ||
+      (group ? here === 'closed' || shared || !group.alone : shared && !paid)
     const window = relayIntentWindow({ expiresAt: intent.expiresAt, now: now(), issuedAt })
     if (window === 'expired') return refused(410, 'RELAY_INTENT_EXPIRED')
     if (window === 'invalid') return refused(400, 'RELAY_INTENT_INVALID')
@@ -420,10 +386,8 @@ export function createRoamRelay(
     }
     // The turn first: once it is known, a repeat finishes what a crash here left open.
     save(turn)
-    keepConversation(
-      conversation,
-      direct ? (shared ? 'paid' : 'direct') : closed ? 'closed' : 'open'
-    )
+    keepConversation(conversation, closed ? 'closed' : paid ? 'paid' : 'open')
+    options.begin?.()
     await lead.deliverIntent(turn.intent)
     return accepted(201)
   }
@@ -737,7 +701,7 @@ export function createRoamRelay(
         return { ...answered, ...receipt }
       }
       case `${LEAD}/approvals/answer`: {
-        // As on the Pi host: only the owner's own session decides what may touch this computer.
+        // Only the owner's own session decides what may touch this computer.
         if (
           sender.principalId !== options.principalId ||
           sender.kind !== 'session' ||
@@ -790,14 +754,13 @@ export function createRoamRelay(
     if (path === INTENT_PATH) {
       // A repeated intent is the same intent, so it needs no reservation before it is known as ours.
       const delivered = await deliver(request.body, sender, issuedAt)
-      if (!delivered) return undefined
       return (await claim()) ? delivered : 'duplicate'
     }
     const body = record(request.body)
     const input = record(body.payload ?? body.parameters)
     const { contractVersion, requestId, correlation } = body
     const identity = { contractVersion, requestId, correlation }
-    if (MODEL_PATHS.has(path) && lists()) {
+    if (MODEL_PATHS.has(path)) {
       if (!(await claim())) return 'duplicate'
       // What new chats of this computer start with is its owner's to choose, in their own session.
       const mine = sender.principalId === options.principalId && sender.kind === 'session'
@@ -807,8 +770,10 @@ export function createRoamRelay(
       return { status, body: status < 300 ? { ...identity, data: told } : told }
     }
     const turn = turnOf(path, input)
-    if (!turn) return undefined
+    if (!turn && !TURN_PATH.test(path)) return undefined
     if (!(await claim())) return 'duplicate'
+    // A turn from before this computer had Roam, or one that is forgotten.
+    if (!turn) return refused(404, 'PI_LEAD_DISPATCH_NOT_FOUND')
     // A turn is its asker's, also after others joined. The people of a group may follow its answer:
     // that is asked by its message, which only they know.
     const own = sender.principalId === turn.intent.canonicalActorPrincipalId
@@ -852,12 +817,14 @@ export function createRoamRelay(
     const own = await options.keyring()
     return handed && (!own || handed.revision > own.revision) ? handed : own
   }
+  const othersListed = async () =>
+    (await keyringNow())?.entries.some(
+      (entry) => entry.revokedAt === undefined && entry.principalId !== options.principalId
+    ) ?? true
   /** Sealed answers by command, for an envelope that is delivered twice. */
   const results = new Map<string, RoamRelayAnswer>()
 
   async function answer(text: string): Promise<RoamRelayAnswer | undefined> {
-    // Off, and nothing was ever answered here: the envelope is not even opened.
-    if (!options.on() && turns.size === 0 && conversations.size === 0) return undefined
     const [encryption, signing] = await keys
     const keyring = await keyringNow()
     if (!keyring) return undefined

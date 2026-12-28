@@ -41,7 +41,7 @@ export function messagingProviderAvailable(
     : canPair && state.available?.[provider] === true
 }
 
-/** Whether this computer cannot run a provider at all, rather than waiting on Octy's Pi host. */
+/** Whether this computer cannot run a provider at all, rather than waiting on Pi Roam. */
 export function messagingProviderUnsupported(
   state: MessagingConnections,
   provider: MessagingProvider
@@ -76,7 +76,7 @@ function summary(
   if (!status.available)
     return status.unsupported
       ? 'Not supported on this computer yet.'
-      : 'Needs Octy’s Pi host running on this computer.'
+      : 'Needs Pi Roam running on this computer.'
   return provider === 'telegram'
     ? 'Message your Agents from a private Telegram chat.'
     : `Message your Agents from a direct message on ${MESSAGING_PROVIDER_NAMES[provider]}.`

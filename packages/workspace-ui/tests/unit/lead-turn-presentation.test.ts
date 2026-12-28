@@ -5,7 +5,6 @@ import {
   LEAD_TURN_NO_MODEL_COPY,
   LEAD_TURN_PROVIDER_UNREACHABLE_COPY,
   LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
-  LEAD_TURN_RUNTIME_CHANGED_COPY,
   LEAD_TURN_UNKNOWN_COPY,
   leadTurnMachineMismatchCopy,
   leadTurnMachineRefusalCopy,
@@ -310,22 +309,7 @@ test('a follow-up held behind the running turn reads as queued, not blocked or r
   ).not.toBe('Queued')
 })
 
-test('a turn an update left unservable reads as failed, says why in plain words, and is final', () => {
-  // adea#392: after a Pi host upgrade changed the lead profile, a turn started before it could
-  // never be served again, and its waiting question held the conversation.
-  const value = leadTurnPresentation(
-    observed({ state: 'failed', dispatchId: 'dispatch', reasonCode: 'RUNTIME_CHANGED' }),
-    true
-  )
-  expect(value).toEqual({
-    label: 'Failed',
-    tone: 'bad',
-    notice: { kind: 'version', text: LEAD_TURN_RUNTIME_CHANGED_COPY },
-  })
-  expect(LEAD_TURN_RUNTIME_CHANGED_COPY).toBe(
-    'This turn was started by an older version of Octy and can’t continue. Send your message again.'
-  )
-  // Any other failure reads as before.
+test('a turn that failed for no recorded reason says only that', () => {
   expect(leadTurnPresentation(observed({ state: 'failed', dispatchId: 'dispatch' }), true)).toEqual(
     { label: 'Failed', tone: 'bad', notice: null }
   )
@@ -501,7 +485,7 @@ test('a failed turn says why it failed, in words a person can act on', () => {
       'Model provider error',
       {
         kind: 'failure',
-        text: 'It refused the request or didn’t answer. Send again, or check its key in Settings › Octy.',
+        text: 'It refused the request or didn’t answer. Send again, or check its key in Settings › Machines › Providers.',
       },
     ],
     // Not the refusal before a run, which says that nothing ran.

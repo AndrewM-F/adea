@@ -80,8 +80,6 @@ import { ADEA_REPOSITORY, createCommandSurface, type BridgeResult } from '../com
 import { createDesktopUpdater, createUpdater } from '@adea-ai/app-framework/desktop-updater'
 import { migrateRetiredUpdateChannel } from '../update-channel-migration'
 import { settleUpdateLaunch } from '../update-launch'
-import { guardPiRuntimeUpdates, releaseFeedPiRuntime } from '../update-pi-runtime-guard'
-import { readPiStoreRuntime } from '../pi-device/pi-store-runtime'
 import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
 import desktopPackage from '../../../package.json'
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
@@ -276,7 +274,6 @@ import {
   developerLaunchHandoff,
   requestDeveloperStart,
 } from '../developer-handoff'
-import { createDeviceLegacyArchive } from '../local-agent/archive-host'
 import { createDeviceLocalAgent, LOCAL_CONVERSATION_CHANGED_EVENT } from '../local-agent'
 import { createExternalAgentSecrets } from '../local-agent/external-agent-secrets'
 import {
@@ -296,7 +293,6 @@ import {
   packagedPiHostBundlePath,
   resolvePiHostBundle,
 } from '../pi-device'
-import { piHostWorkspaceFolders } from '../pi-device/workspace-folders'
 import {
   assertFreshRoamQualificationProfile,
   roamQualificationAllowsInvoke,
@@ -333,8 +329,7 @@ import {
   spendCapAmount,
   type OctySpendCapUsd,
 } from '../../../../../packages/types/src/octy-spend-cap'
-import { handlePiDeviceCredentialRequest, opaqueId } from '../pi-device/local-credentials'
-import { createDeviceMachineProviderKeys } from '../pi-device/machine-provider-keys'
+import { handlePiHostSwitchRequest } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createAutomationsHost } from '../pi-device/local-automations'
 import { createStandingRulesHost } from '../pi-device/local-standing-rules'
@@ -659,18 +654,17 @@ for (let attempt = 0; !server; attempt++) {
             bunServer.timeout(request, proxyIdleTimeoutSeconds(request))
             const cloud = (forwarded: Request) =>
               proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
-            // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
+            // The switch of this machine's Pi host is answered here, never by the cloud.
             const localContext = {
               host: () => piDevice?.localHost(),
               control: piHostControl,
               signingPublicKey: () => piDevice?.signingPublicKey(),
-              machineKeys: machineProviderKeys,
               session: loadDesktopSession,
               cloud,
             }
             // Launch decisions are resolved by this machine's Control Plane, also never the cloud.
             const local =
-              (await handlePiDeviceCredentialRequest(request, localContext)) ??
+              (await handlePiHostSwitchRequest(request, localContext)) ??
               (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
           }
@@ -1203,47 +1197,37 @@ function installedChangelog(entryDirectory: string): string {
 if (agentOwner !== 'roam') migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-state'))
 const releasesUrl = 'https://github.com/AndrewM-F/adea/releases'
 // An updater that cannot start must not stop the shell: it reports updates as
-// unavailable for this run instead. An update whose Pi host cannot reopen this machine's agent
-// data (the runtime its hosts recorded, pi-device/pi-store-runtime.ts) is held before it downloads.
+// unavailable for this run instead.
 async function createShippingUpdater() {
-  return guardPiRuntimeUpdates(
-    await createDesktopUpdater({
-      release: releaseConfig,
+  return await createDesktopUpdater({
+    release: releaseConfig,
+    repository: ADEA_REPOSITORY,
+    releasesUrl,
+    renderer: desktopRendererFor(process.platform),
+    entryDirectory: import.meta.dir,
+    dataDirectory: DATA_DIR,
+    // The channel lives with the shell's other file-backed state (commands.ts).
+    stateDirectory: join(DATA_DIR, 'desktop-state'),
+    currentVersion: APP_VERSION,
+    changelog: installedChangelog(import.meta.dir),
+    // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
+    helperScript: 'update-helper.js',
+    // Startup asks the release feed nothing: the idle check is opt-in (../network-policy.ts), and the
+    // version dialog still checks when it is opened.
+    checkWhenIdle: idleUpdateCheckAllowed(),
+    quit: () => Utils.quit(),
+    log: (line) => shellLog(`desktop shell: ${line}`),
+  }).catch((error: unknown) => {
+    shellLog(`desktop shell: updates unavailable: ${String(error)}`)
+    return createUpdater({
+      appName: releaseConfig.appName,
       repository: ADEA_REPOSITORY,
       releasesUrl,
-      renderer: desktopRendererFor(process.platform),
-      entryDirectory: import.meta.dir,
-      dataDirectory: DATA_DIR,
-      // The channel lives with the shell's other file-backed state (commands.ts).
-      stateDirectory: join(DATA_DIR, 'desktop-state'),
       currentVersion: APP_VERSION,
-      changelog: installedChangelog(import.meta.dir),
-      // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
-      helperScript: 'update-helper.js',
-      // Startup asks the release feed nothing: the idle check is opt-in (../network-policy.ts), and the
-      // version dialog still checks when it is opened.
-      checkWhenIdle: idleUpdateCheckAllowed(),
-      quit: () => Utils.quit(),
-      log: (line) => shellLog(`desktop shell: ${line}`),
-    }).catch((error: unknown) => {
-      shellLog(`desktop shell: updates unavailable: ${String(error)}`)
-      return createUpdater({
-        appName: releaseConfig.appName,
-        repository: ADEA_REPOSITORY,
-        releasesUrl,
-        currentVersion: APP_VERSION,
-        manager: null,
-        restart: async () => {},
-      })
-    }),
-    {
-      storeRuntime: () => readPiStoreRuntime(join(DATA_DIR, 'components', 'pi-host')),
-      targetRuntime: releaseFeedPiRuntime(
-        `${releaseConfig.releaseFeed.base}${releaseConfig.releaseFeed.app}/`
-      ),
-      log: (line) => shellLog(`desktop shell: ${line}`),
-    }
-  )
+      manager: null,
+      restart: async () => {},
+    })
+  })
 }
 const updates =
   agentOwner === 'roam'
@@ -1414,15 +1398,11 @@ const deviceSyncSettings = createDeviceSyncSettings({
 })
 // The opt-in Cortana App Library add-on (cortana-add-on/host.ts). Nothing runs unless the owner
 // installed and activated it; an add-on left active resumes here, supervised as an optional
-// component, and the Pi host below is pointed at its loopback lane.
+// component.
 const cortanaAddOn = createCortanaAddOnHost({
   dataDir: DATA_DIR,
   appVersion: APP_VERSION,
   port: CORTANA_ADD_ON_DEFAULT_PORT,
-  // Activating, deactivating or updating changes the lane the Pi host is pointed at: reconcile so
-  // the host restarts on the new lane now, not at the next app launch. `piDevice` is declared
-  // below; no lifecycle step settles before it exists, and a throw here is swallowed.
-  onLaneChange: () => void piDevice?.reconcile(),
 })
 // App Library installs (app-packages/host.ts): catalogs are read only when the Library opens or an
 // action needs one; installed modules are served at /__apps/ below; sidecars stop on quit.
@@ -1455,7 +1435,7 @@ if (!clientOnly && !nonessentialTrafficDisabled())
   setTimeout(() => void appPackages.startMcpSidecars().catch(() => undefined), 5_000).unref?.()
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
-// Settings › Providers names why the Pi host is not serving, and its Start button starts it.
+// Settings names why the Pi host is not serving.
 // Before the first reconcile answers, the host is on its way up (it starts at boot, below).
 // Settings › Machines › Octy turns the host off (and on again): off stops it and keeps it stopped,
 // across restarts too, until the person turns it on.
@@ -1465,7 +1445,6 @@ const piHostSwitch = createPiHostSwitch(piHostSwitchPath(DATA_DIR))
 const piHostSpendCaps = createPiHostSpendCaps(piHostSpendCapPath(DATA_DIR))
 const piHostControl = {
   status: () => (piDevice ? (piDevice.status() ?? 'host_starting') : 'disabled'),
-  start: () => piDevice?.start() ?? Promise.resolve('disabled' as const),
   enabled: () => agentOwner === 'legacy' && piHostSwitch.enabled(),
   setEnabled: async (enabled: boolean) => {
     if (!piDevice) return 'disabled' as const
@@ -1480,19 +1459,8 @@ const piHostControl = {
     return piDevice.reconcile()
   },
 }
-/** The person's own saved choice; undefined when there is none. */
-function roamChoice(): boolean | undefined {
-  const saved = savedDesktopPreferences.load() as { roamRuntime?: unknown } | null
-  return typeof saved?.roamRuntime === 'boolean' ? saved.roamRuntime : undefined
-}
-/** New conversations with ADEA's agents run in Roam too. It needs the person to have turned Roam on
- * themselves: what is on by default runs no agent turns. */
-function roamTurnsOn(): boolean {
-  const saved = savedDesktopPreferences.load() as { roamTurns?: unknown } | null
-  return saved?.roamTurns === true && roamChoice() === true
-}
-/** Settings › Machines › Pi Roam: the workspace's own chats run in this computer's Roam. The Pi
- * host above goes on with what Roam does not do: automations, standing rules, phones, messaging. */
+/** This computer's Pi Roam runs every agent of ADEA. The host above goes on with what Roam does not
+ * do: automations, standing rules and phones. */
 function createDesktopRoamOwner() {
   mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 })
   const dataDir = realpathSync(DATA_DIR)
@@ -1503,30 +1471,29 @@ function createDesktopRoamOwner() {
     bridge: (release) =>
       placeRoamBridge({ source: shippedRoamBridge(import.meta.dir), dataDir, release }),
     host: (release) => createDesktopRoamHost({ release, identity, clientOnly: false }),
-    ...roamRight(identity, roamChoice, roamBegun(dataDir, shellLog)),
+    ...roamRight(identity, roamBegun(dataDir, shellLog)),
     // Groups of a workspace shared with others, by agents that only answer (roam-relay.ts).
     closed: () => {
-      const home =
-        roamTurnsOn() && identity.sharedWorkspace() ? identity.personalWorkspaceId() : undefined
+      const home = identity.sharedWorkspace() ? identity.personalWorkspaceId() : undefined
       return home ? { scope: identity.currentScope(), home } : undefined
     },
     capUsd: (workspaceId) => spendCapAmount(piHostSpendCaps.capUsd(workspaceId)),
-    // A shared workspace pays only with `roamTurns`, and while Adea's server gives a ticket for it.
+    // A shared workspace pays only while Adea's server gives a ticket for it.
     // How Roam reads the ticket has not been checked on Windows.
     paid:
       process.platform === 'win32'
         ? undefined
         : createRoamWorkspaceLaunch({
             dataDir,
-            scope: () =>
-              roamTurnsOn() && identity.sharedWorkspace() ? identity.currentScope() : undefined,
+            scope: () => (identity.sharedWorkspace() ? identity.currentScope() : undefined),
             cloud: signedInCloud,
             changed: () => void roamOwner?.apply(),
           }),
     log: shellLog,
   })
 }
-const roamOwner = agentOwner === 'legacy' ? createDesktopRoamOwner() : undefined
+// Client-only, this computer runs no agents.
+const roamOwner = agentOwner === 'legacy' && !clientOnly ? createDesktopRoamOwner() : undefined
 /** The open account workspace's chats and groups on Pi Roam (roam-relay.ts). */
 let signedInRoam: Readonly<{ workspaceId: string; relay: RoamRelay }> | undefined
 const roamMemory = createRoamMemory({
@@ -1574,17 +1541,6 @@ const roamChats = roamOwner
   : undefined
 const workspacePaused = (workspaceId: string) =>
   Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
-// Old conversations stay readable from a closed copy, whichever runtime new ones use. Nothing is
-// copied until somebody opens them.
-const legacyArchive = createDeviceLegacyArchive({
-  dataDir: DATA_DIR,
-  credentialStore,
-  assertReadable: (workspaceId) => {
-    if (workspacePaused(workspaceId)) throw new Error('workspace_cleanup_pending')
-  },
-  projects: createProjectConversationAuthorization(identity, workspacePaused),
-  log: shellLog,
-})
 /** How long the boot waits on the Cortana add-on before starting the Pi host without its lane. */
 const PI_HOST_BOOT_FALLBACK_MS = 15_000
 // Machines paired directly (`adea serve --listen`): one store, shared by Settings › Machines and
@@ -1596,18 +1552,12 @@ const directMachines = createDeviceDirectMachines(
   credentialStore,
   clientOnly ? undefined : { reverseInvite: () => requestLocalServeInvite(cliDataDir()) }
 )
-// Settings › Machines › Providers: this machine's own keys, copied into a workspace's vault by its
-// copy run (local-credentials.ts `inheritMachineKeys`), which the window starts while its host runs.
-const machineProviderKeys = createDeviceMachineProviderKeys(DATA_DIR, credentialStore, () =>
-  opaqueId('crd', Date.now())
-)
 const messagingSecrets = await openingMessagingSecrets
 const externalAgentSecrets = await openingExternalAgentSecrets
 function createLegacyLocalAgent() {
   return createDeviceLocalAgent({
     dataDir: DATA_DIR,
     credentialStore,
-    legacyArchive,
     trustedTaskWorkspaceId: () =>
       identity.identityKind() === 'cloud' ? undefined : identity.currentScope().workspaceId,
     ...(messagingSecrets ? { messagingSecrets } : {}),
@@ -1630,26 +1580,31 @@ function createLegacyLocalAgent() {
           roam: createRoamRoutes({
             session: roamChats.session,
             host: roamOwner.control,
-            keys: machineProviderKeys,
+            here: true,
           }),
           roamHistory: () => roamChats.history,
-          roamTurns: {
-            ...(deviceTurns = createRoamTurns({
-              dir: join(DATA_DIR, 'roam-turns'),
-              session: roamChats.session,
-              current: () => identity.currentScope().workspaceId,
-              log: shellLog,
-            })),
-            on: roamTurnsOn,
-            paired: createPairedRoamTurns({
-              machines: directMachines,
-              dir: join(DATA_DIR, 'roam-turns-paired'),
-              log: shellLog,
-            }),
-          },
         }
       : {}),
-    machineKeys: machineProviderKeys,
+    // Client-only, no agent runs here: the turns go to a paired machine.
+    roamTurns: {
+      ...(deviceTurns = createRoamTurns({
+        dir: join(DATA_DIR, 'roam-turns'),
+        session: (id, given) => roamChats?.session(id, given),
+        current: () => identity.currentScope().workspaceId,
+        needed: () => void roamOwner?.control('begin'),
+        log: shellLog,
+      })),
+      available: () => {
+        const now = roamOwner?.status()
+        return now?.on === true && now.state === 'ready'
+      },
+      begin: () => void roamOwner?.control('begin'),
+      paired: createPairedRoamTurns({
+        machines: directMachines,
+        dir: join(DATA_DIR, 'roam-turns-paired'),
+        log: shellLog,
+      }),
+    },
     direct: directMachines,
     boundProjects: () => {
       const projects = host?.projectSession?.workspaceDeletionProjects() ?? []
@@ -2662,7 +2617,6 @@ function createLegacyPiDevice() {
     ),
     readSession: loadDesktopSession,
     sessionSettled: () => authStore.flushed?.() ?? Promise.resolve(),
-    turnUnderWay: (runtimeNodeRefId) => localAgent?.turnUnderWay(runtimeNodeRefId) ?? false,
     onHostedPairingFailed: (code) => {
       piRoute = undefined
       shellLog(
@@ -2700,8 +2654,6 @@ function createLegacyPiDevice() {
     localWorkspaceId: () => identity.currentScope().workspaceId,
     displayName: machineName(),
     enabled: () => piHostSwitch.enabled(),
-    // Off by default, and not tied to a setting: chats that began on the Pi engine still need it.
-    engineOff: () => process.env.ADEA_PI_HOST_ENGINE === 'off',
     spendCapUsd: (workspaceId: string) => piHostSpendCaps.capUsd(workspaceId),
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: APP_VERSION,
@@ -2754,15 +2706,9 @@ function createLegacyPiDevice() {
     peerDevHost: () => host?.accountPeerDev,
     ...(roamOwner && roamChats
       ? {
-          roamGroups: {
-            on: (workspaceId) => {
-              if (!roamTurnsOn() || identity.currentScope().workspaceId !== workspaceId)
-                return false
-              if (identity.personalWorkspace()) return true
-              // Its own account pays, or the workspace does within its limits.
-              return roamOwner.session(workspaceId, { closed: true }) !== undefined
-            },
-            closed: () => !identity.personalWorkspace(),
+          signedInRoam: {
+            begin: () => void roamOwner.control('begin'),
+            shared: () => !identity.personalWorkspace(),
             paid: (workspaceId) => roamOwner.session(workspaceId)?.paid === true,
             started: (workspaceId, relay) => {
               signedInRoam = { workspaceId, relay }
@@ -2775,6 +2721,7 @@ function createLegacyPiDevice() {
                   roamChats.session(id, given) ??
                   (given?.memory === false ? roamOwner.session(id, { closed: true }) : undefined),
                 current: () => workspaceId,
+                needed: () => void roamOwner.control('begin'),
                 members: true,
                 log: shellLog,
               })
@@ -2784,12 +2731,6 @@ function createLegacyPiDevice() {
           },
         }
       : {}),
-    // Researcher children read the workspace's project folders, read-only (workspace-folders.ts).
-    workspaceFolders: () =>
-      host?.projectSession && host.roots
-        ? piHostWorkspaceFolders(host.roots, identity.currentScope())
-        : [],
-    cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
   })
 }
 const piDevice = agentOwner === 'legacy' ? createLegacyPiDevice() : undefined

@@ -48,12 +48,7 @@ import {
   type OctyHost,
 } from './octy-gate'
 import { createOctyIdentityStore, octyIdentityPath } from './octy-identity'
-import {
-  createOctyMachines,
-  startOctyMachinesBridge,
-  type OctyMachineAccess,
-  type OctyMachines,
-} from './octy-machines'
+import { createOctyMachines, type OctyMachineAccess, type OctyMachines } from './octy-machines'
 import { cloudFetch } from '../cloud-fetch'
 import { createRelayApprovalPoll } from './relay-approval-poll'
 
@@ -61,7 +56,6 @@ import type {
   DesktopSessionCredential,
   DesktopSessionLoader,
 } from '../dev-runtime/channel/identity'
-import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { readSettledCredential } from '../desktop-auth-store'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
@@ -131,7 +125,6 @@ import {
   type RelayRecoveryKeyStatus,
   type RelayRecoveryKeyUse,
 } from './relay-recovery-key'
-import { parsePiRuntime } from './pi-runtime'
 import { pinRelayPrimary, PiDeviceRelayPinStoreError } from './relay-pin'
 import type { erasePiDeviceSync, startPiDeviceSync } from './sync'
 import type { RoamHistoryAccess } from './roam-history'
@@ -143,11 +136,6 @@ import {
   type PiSyncErased,
   type PiSyncKinds,
 } from './sync/surface'
-import {
-  createPiHostWorkspaceFoldersKeeper,
-  piHostWorkspaceFoldersPath,
-  type PiHostWorkspaceFolder,
-} from './workspace-folders'
 
 /**
  * The pi-host bundle this app version runs, pinned (pi-host-pin.json) by the Control Plane release
@@ -162,60 +150,25 @@ export function readPiHostBundlePin(value: unknown): Readonly<{
   release: string
   sha256: string
   storeOwnershipProtocol?: 1
-  octyMachines?: 1
-  piRuntime?: string
 }> | null {
-  const { release, sha256, storeOwnershipProtocol, octyMachines, piRuntime } = (value ?? {}) as {
+  const { release, sha256, storeOwnershipProtocol } = (value ?? {}) as {
     release?: unknown
     sha256?: unknown
     storeOwnershipProtocol?: unknown
-    octyMachines?: unknown
-    piRuntime?: unknown
   }
   if (
     typeof release !== 'string' ||
     !/^workspace-v\d+\.\d+\.\d+$/.test(release) ||
     typeof sha256 !== 'string' ||
     !/^[0-9a-f]{64}$/.test(sha256) ||
-    (storeOwnershipProtocol !== undefined && storeOwnershipProtocol !== 1) ||
-    (octyMachines !== undefined && octyMachines !== 1) ||
-    (piRuntime !== undefined && !parsePiRuntime(piRuntime))
+    (storeOwnershipProtocol !== undefined && storeOwnershipProtocol !== 1)
   )
     return null
   return Object.freeze({
     release,
     sha256,
     ...(storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 as const } : {}),
-    ...(octyMachines === 1 ? { octyMachines: 1 as const } : {}),
-    ...(typeof piRuntime === 'string' ? { piRuntime } : {}),
   })
-}
-
-/** The first Control Plane release whose host asks before Octy changes a machine (adea#448). */
-const OCTY_APPROVALS_SINCE = [10, 19, 0] as const
-
-/** The first Control Plane release whose host can run with its Pi engine off (adea#460). */
-const ENGINE_SWITCH_SINCE = [10, 29, 0] as const
-
-/** Whether a workspace release asks before Octy changes a machine; an unreadable one does not. */
-export function releaseAsksForOcty(release: string | undefined): boolean {
-  return releaseSince(release, OCTY_APPROVALS_SINCE)
-}
-
-/** Whether a workspace release can leave its Pi engine off; an unreadable one cannot. */
-export function releaseHasEngineSwitch(release: string | undefined): boolean {
-  return releaseSince(release, ENGINE_SWITCH_SINCE)
-}
-
-function releaseSince(release: string | undefined, since: readonly number[]): boolean {
-  const parts = /^workspace-v(\d+)\.(\d+)\.(\d+)$/
-    .exec(release ?? '')
-    ?.slice(1)
-    .map(Number)
-  if (!parts) return false
-  for (const [index, least] of since.entries())
-    if (parts[index] !== least) return parts[index]! > least
-  return true
 }
 
 export const PI_HOST_DEFAULT_PORT = 3210
@@ -347,11 +300,6 @@ export function createPiDeviceManager(
     /** The first wait before a failed hosted pairing is tried again; tests shorten it. */
     hostedPairingRetryMs?: number
     /**
-     * Whether a turn is under way on the host with this node id. A hosted pairing retried for an
-     * unchanged session waits for it: the device-local host it replaces would take the turn along.
-     */
-    turnUnderWay?: (runtimeNodeRefId: string) => boolean
-    /**
      * A hosted pairing failed and the machine serves on its device-local pairing until the retry
      * pairs it: `code` says why (unreachable, refused, malformed), never a credential.
      */
@@ -373,20 +321,10 @@ export function createPiDeviceManager(
       step?: string
     ) => void
     /**
-     * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it
-     * and given its agent token; a change of either restarts the host on the next reconcile.
-     */
-    cortanaLane?: (workspaceId: string) => CortanaWorkspaceAccess | undefined
-    /**
      * The workspace's spend cap in dollars (Settings › Octy › Who pays, spend-cap.ts). Read on
-     * every reconcile; a change restarts the host with the new cap, as a new Cortana lane does.
+     * every reconcile; a change restarts the host with the new cap.
      */
     spendCapUsd?: (workspaceId: string) => OctySpendCapUsd | undefined
-    /**
-     * Whether the Pi host leaves its Pi engine off and serves only automations, standing rules and
-     * keys. Read on every reconcile; a change restarts the host. Absent, the engine runs.
-     */
-    engineOff?: () => boolean
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
     runtime?: string
     /**
@@ -441,20 +379,17 @@ export function createPiDeviceManager(
     peerDevHost?: () => PeerDevHost | undefined
     /** This computer's Pi Roam for the turns of signed-in chats and groups (roam-relay.ts), by ADEA
      * workspace. */
-    roamGroups?: Readonly<{
-      on: (workspaceId: string) => boolean
-      /** The open workspace is shared, so its groups' agents only answer. */
-      closed: () => boolean
+    signedInRoam?: Readonly<{
+      /** Its first need, which downloads and starts it. */
+      begin: () => void
+      /** The open workspace is shared with others. Undefined where that is not known: then it is,
+       * once somebody else is on its keyring. */
+      shared: () => boolean | undefined
       /** The workspace pays for its chats. */
       paid: (workspaceId: string) => boolean
       turns: (workspaceId: string) => RoamTurns
       started: (workspaceId: string, relay: RoamRelay) => void
     }>
-    /**
-     * The workspace's project folders, which the host's researcher children may read (read-only).
-     * Read every few seconds while the manager runs; without it the host shares no folders.
-     */
-    workspaceFolders?: () => readonly PiHostWorkspaceFolder[]
     /**
      * A machine that is not on the keyring yet asks the manager devices to add its key. While it
      * waits this names the code the person matches on any of them, and those devices by name
@@ -589,18 +524,6 @@ export function createPiDeviceManager(
   const startSync = options.start?.sync ?? loadPiDeviceSync
   const eraseSync =
     options.start?.eraseSync ?? (async (input) => (await import('./sync')).erasePiDeviceSync(input))
-  const foldersKeeper = options.workspaceFolders
-    ? createPiHostWorkspaceFoldersKeeper({
-        path: piHostWorkspaceFoldersPath(options.dataDir),
-        folders: options.workspaceFolders,
-      })
-    : undefined
-  /** The folders file, written before each host starts and kept current while the manager runs. */
-  const workspaceFoldersFile = () => {
-    if (!foldersKeeper) return {}
-    foldersKeeper.start()
-    return { workspaceFoldersFile: piHostWorkspaceFoldersPath(options.dataDir) }
-  }
   const syncTarget = () =>
     typeof options.deviceSync === 'function' ? options.deviceSync() : options.deviceSync
   let running:
@@ -690,11 +613,11 @@ export function createPiDeviceManager(
     if (hostedRetry) clearTimeout(hostedRetry)
     hostedRetry = undefined
   }
-  const scheduleHostedRetry = (failed = true) => {
+  const scheduleHostedRetry = () => {
     if (managerStopped || hostedRetry) return
     const first = options.hostedPairingRetryMs ?? HOSTED_PAIRING_RETRY_MS
-    const wait = failed ? Math.min(first * 2 ** hostedFailures, HOSTED_PAIRING_RETRY_MAX_MS) : first
-    if (failed) hostedFailures += 1
+    const wait = Math.min(first * 2 ** hostedFailures, HOSTED_PAIRING_RETRY_MAX_MS)
+    hostedFailures += 1
     hostedRetry = setTimeout(() => {
       hostedRetry = undefined
       void reconcile().catch(() => undefined)
@@ -707,45 +630,18 @@ export function createPiDeviceManager(
     const session = credential ? { ...credential } : undefined
     const workspaceId = options.currentWorkspaceId()
     const localWorkspaceId = options.localWorkspaceId?.() ?? workspaceId
-    const cortana =
-      session && workspaceId && UUID.test(workspaceId)
-        ? options.cortanaLane?.(workspaceId)
-        : undefined
-    // The device-local host serves this machine's own workspace with no account, so its Cortana
-    // lane follows that workspace, signed in or not.
-    const localCortana =
-      localWorkspaceId && UUID.test(localWorkspaceId)
-        ? options.cortanaLane?.(localWorkspaceId)
-        : undefined
     const spendCapUsd = workspaceId ? options.spendCapUsd?.(workspaceId) : undefined
     const localSpendCapUsd = localWorkspaceId ? options.spendCapUsd?.(localWorkspaceId) : undefined
-    const engineOff = options.engineOff?.() === true
     // The session's id, not its credential: a refresh rotates the credential of the same session.
     const scope = [session?.sessionId, workspaceId, localWorkspaceId]
-    const key = JSON.stringify([
-      ...scope,
-      cortana?.contextEndpoint,
-      cortana?.agentToken,
-      spendCapUsd,
-      engineOff,
-    ])
-    const localKey = JSON.stringify([
-      'device-local',
-      ...scope,
-      localCortana?.contextEndpoint,
-      localCortana?.agentToken,
-      localSpendCapUsd,
-      engineOff,
-    ])
+    const key = JSON.stringify([...scope, spendCapUsd])
+    const localKey = JSON.stringify(['device-local', ...scope, localSpendCapUsd])
     return {
       session,
       workspaceId,
       localWorkspaceId,
-      cortana,
-      localCortana,
       spendCapUsd,
       localSpendCapUsd,
-      engineOff,
       key,
       localKey,
     }
@@ -789,7 +685,7 @@ export function createPiDeviceManager(
       if (managerStopped || capturedGeneration !== generation) return 'idle'
       return stopped ? 'credential_store_unavailable' : 'host_not_ready'
     }
-    const { session, workspaceId, cortana, spendCapUsd, engineOff, key } = target
+    const { session, workspaceId, spendCapUsd, key } = target
     if (relayUpdateRequiredFor !== key) relayUpdateRequiredFor = undefined
     if (relayRevokedFor !== key) relayRevokedFor = undefined
     if (running?.state === 'store_held') {
@@ -867,14 +763,6 @@ export function createPiDeviceManager(
       if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     }
     if (!options.cloudOrigin.startsWith('https://')) return 'insecure_cloud'
-    if (
-      running &&
-      !STOPPED_HOST_STATES.has(running.state) &&
-      options.turnUnderWay?.(running.local.pairing.runtimeNodeRefId)
-    ) {
-      scheduleHostedRetry(false)
-      return hostStatus(running)
-    }
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
     let identity
     try {
@@ -941,16 +829,9 @@ export function createPiDeviceManager(
     } catch {
       // Not written: the host still refuses a keyring older than one it or this desktop accepted.
     }
-    // Octy's machines tool (octy-machines.ts): the bridge listens before the host starts, so the
-    // host is launched with its address; it answers 503 until the sender below is set.
     let octyMachines: OctyMachines | undefined
-    const octyBridge =
-      options.bundle.octyMachines === 1
-        ? startOctyMachinesBridge({ machines: () => octyMachines })
-        : undefined
     const host = startHost({
       bundle: options.bundle,
-      ...(octyBridge ? { octyMachines: { url: octyBridge.url, token: octyBridge.token } } : {}),
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
       port,
       pidFile: join(options.dataDir, 'pi-host.pid'),
@@ -959,11 +840,8 @@ export function createPiDeviceManager(
       // Every host opens the wraps a manager made for this machine: any manager may start a version.
       contentKeyWrapsFile: hostContentKeyWrapsPath(options.dataDir, pairing),
       keyringHeadFile: keyringHeadPath(keyringStatePath),
-      ...workspaceFoldersFile(),
       ...(options.machine ? { machine: options.machine } : {}),
-      ...(cortana ? { cortana } : {}),
       ...(spendCapUsd ? { spendCapUsd } : {}),
-      ...(engineOff ? { engineOff } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
         if (running?.host === host || running === undefined) spendAlert = alert
@@ -1052,14 +930,14 @@ export function createPiDeviceManager(
     })
     // The content keys this machine kept from its wraps, newest first.
     const contentKeys = async () => (await keptSyncContentKeys(await contentKeysInput())?.()) ?? []
-    const { roamGroups } = options
-    const roam = roamGroups
+    const { signedInRoam } = options
+    const roam = signedInRoam
       ? createRoamRelay({
           dir: join(options.dataDir, 'roam-relay', pairing.controlPlaneWorkspaceId),
-          turns: roamGroups.turns(workspaceId),
-          on: () => roamGroups.on(workspaceId),
-          closed: roamGroups.closed,
-          paid: () => roamGroups.paid(workspaceId),
+          turns: signedInRoam.turns(workspaceId),
+          begin: signedInRoam.begin,
+          shared: signedInRoam.shared,
+          paid: () => signedInRoam.paid(workspaceId),
           workspaceId: pairing.controlPlaneWorkspaceId,
           deviceId: pairing.runtimeNodeRefId,
           principalId: pairing.relay.principalId,
@@ -1068,7 +946,7 @@ export function createPiDeviceManager(
           contentKeys,
         })
       : undefined
-    if (roam) roamGroups?.started(workspaceId, roam)
+    if (roam) signedInRoam?.started(workspaceId, roam)
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,
@@ -1129,64 +1007,61 @@ export function createPiDeviceManager(
       writeFileDurably(sealsNamesPath, '')
       return true
     }
-    if (octyBridge)
-      octyMachines = createOctyMachines({
-        workspaceId,
-        relayWorkspaceId: pairing.controlPlaneWorkspaceId,
-        deviceId: pairing.runtimeNodeRefId,
-        relaySecrets: identity.relaySecrets,
-        // The bundle's digest is verified before each start, so its release is what is running.
-        asksBeforeChanges: options.bundle.octyApprovals === 1,
-        octyKeys: createOctyIdentityStore({
-          path: octyIdentityPath(options.dataDir),
-          key: () => deriveOctyIdentityKey(loadPiDeviceSeed(options.credentialStore)),
-        }),
-        octyHost,
-        keyring: () => storedRelayKeyring(keyringStatePath, pairing),
-        nodes: () => workspaceRuntimeNodes(keyringInput),
-        post: (runtimeNodeId, envelope) =>
-          cloudFetch(options.fetchImpl)(
-            `${options.cloudOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/relay`,
-            {
-              method: 'POST',
-              headers: desktopHeaders(keyringInput),
-              body: envelope,
-              redirect: 'manual',
-              signal: AbortSignal.timeout(OCTY_MACHINES_RELAY_TIMEOUT_MS),
-            }
-          ),
-        octyHere: (): OctyMachineAccess => {
-          try {
-            return octyAccess(controlGrants, workspaceId).access
-          } catch {
-            return 'unknown'
+    octyMachines = createOctyMachines({
+      workspaceId,
+      relayWorkspaceId: pairing.controlPlaneWorkspaceId,
+      deviceId: pairing.runtimeNodeRefId,
+      relaySecrets: identity.relaySecrets,
+      octyKeys: createOctyIdentityStore({
+        path: octyIdentityPath(options.dataDir),
+        key: () => deriveOctyIdentityKey(loadPiDeviceSeed(options.credentialStore)),
+      }),
+      octyHost,
+      keyring: () => storedRelayKeyring(keyringStatePath, pairing),
+      nodes: () => workspaceRuntimeNodes(keyringInput),
+      post: (runtimeNodeId, envelope) =>
+        cloudFetch(options.fetchImpl)(
+          `${options.cloudOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/relay`,
+          {
+            method: 'POST',
+            headers: desktopHeaders(keyringInput),
+            body: envelope,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(OCTY_MACHINES_RELAY_TIMEOUT_MS),
           }
-        },
-        octyOffHere: () => octyTurnedOff(controlGrants, workspaceId),
-        resultSeal: async () => {
-          if (!(await sealsNames())) return undefined
-          // The newest version, read now: the kept ones only open, and may be from before someone left.
-          const [contentKey] = await syncContentKeys(await contentKeysInput())()
-          if (!contentKey) throw new Error('RELAY_CONTENT_KEY_UNAVAILABLE')
-          return {
-            contentKey,
-            workspaceId: pairing.controlPlaneWorkspaceId,
-            refKey: deriveResultRefKey(loadPiDeviceSeed(options.credentialStore)),
+        ),
+      octyHere: (): OctyMachineAccess => {
+        try {
+          return octyAccess(controlGrants, workspaceId).access
+        } catch {
+          return 'unknown'
+        }
+      },
+      octyOffHere: () => octyTurnedOff(controlGrants, workspaceId),
+      resultSeal: async () => {
+        if (!(await sealsNames())) return undefined
+        // The newest version, read now: the kept ones only open, and may be from before someone left.
+        const [contentKey] = await syncContentKeys(await contentKeysInput())()
+        if (!contentKey) throw new Error('RELAY_CONTENT_KEY_UNAVAILABLE')
+        return {
+          contentKey,
+          workspaceId: pairing.controlPlaneWorkspaceId,
+          refKey: deriveResultRefKey(loadPiDeviceSeed(options.credentialStore)),
+        }
+      },
+      // Octy's finished deliverables become workspace artifacts for Results (adea#447).
+      createArtifact: (artifact) =>
+        cloudFetch(options.fetchImpl)(
+          `${options.cloudOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`,
+          {
+            method: 'POST',
+            headers: desktopHeaders(keyringInput),
+            body: JSON.stringify(artifact),
+            redirect: 'manual',
+            signal: AbortSignal.timeout(OCTY_MACHINES_RELAY_TIMEOUT_MS),
           }
-        },
-        // Octy's finished deliverables become workspace artifacts for Results (adea#447).
-        createArtifact: (artifact) =>
-          cloudFetch(options.fetchImpl)(
-            `${options.cloudOrigin}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/artifacts`,
-            {
-              method: 'POST',
-              headers: desktopHeaders(keyringInput),
-              body: JSON.stringify(artifact),
-              redirect: 'manual',
-              signal: AbortSignal.timeout(OCTY_MACHINES_RELAY_TIMEOUT_MS),
-            }
-          ),
-      })
+        ),
+    })
     // Every machine keeps the content key wraps the managers made for it where its host reads
     // them, now and every membership round, so a rotation reaches the host without a restart.
     // The keyring is read first, so wraps from a manager added since are accepted.
@@ -1399,7 +1274,6 @@ export function createPiDeviceManager(
           clearInterval(departures)
           clearInterval(wrapsKeeper)
           octyMachines = undefined
-          octyBridge?.stop()
           try {
             this.sync?.handle.stop()
           } catch {
@@ -1446,13 +1320,7 @@ export function createPiDeviceManager(
     target: ReturnType<typeof readTarget>,
     capturedGeneration: number
   ): Promise<PiDeviceStatus> {
-    const {
-      localWorkspaceId,
-      localKey: key,
-      localCortana: cortana,
-      localSpendCapUsd: spendCapUsd,
-      engineOff,
-    } = target
+    const { localWorkspaceId, localKey: key, localSpendCapUsd: spendCapUsd } = target
     if (running?.key === key && running.state !== 'store_held') return hostStatus(running)
     if (!(await stopRunning())) return 'host_not_ready'
     if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
@@ -1479,11 +1347,8 @@ export function createPiDeviceManager(
       // failed with LOCAL_HOST_KEYRING_REFUSED. No desktop keyring backs a device-local pairing, so
       // the file stays absent and the host anchors its first keyring to this machine's own key.
       keyringHeadFile: keyringHeadPath(relayKeyringStatePath(options.dataDir, pairing)),
-      ...workspaceFoldersFile(),
       ...(options.machine ? { machine: options.machine } : {}),
-      ...(cortana ? { cortana } : {}),
       ...(spendCapUsd ? { spendCapUsd } : {}),
-      ...(engineOff ? { engineOff } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
         if (running?.host === host || running === undefined) spendAlert = alert
@@ -1699,7 +1564,6 @@ export function createPiDeviceManager(
     stop() {
       managerStopped = true
       clearHostedRetry()
-      foldersKeeper?.stop()
       generation += 1
       if (managerStopPromise) return managerStopPromise
       managerStopPromise = stopRunning().finally(() => {
@@ -1773,32 +1637,13 @@ export function resolvePiHostBundle(
 ): PiHostBundle | undefined {
   const path = environment.ADEA_PI_HOST_BUNDLE
   const sha256 = environment.ADEA_PI_HOST_BUNDLE_SHA256
-  // A development bundle built from a Control Plane that takes Octy's machines bridge says so.
-  if (!releaseBuild && path && sha256)
-    return {
-      path,
-      sha256,
-      ...(environment.ADEA_PI_HOST_BUNDLE_OCTY_MACHINES === '1' ? { octyMachines: 1 } : {}),
-      // The pinned file named by hand asks as the pin does; any other build has to say that it does.
-      ...(environment.ADEA_PI_HOST_BUNDLE_OCTY_APPROVALS === '1' ||
-      (sha256 === PI_HOST_BUNDLE_PIN?.sha256 && releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release))
-        ? { octyApprovals: 1 }
-        : {}),
-      ...(environment.ADEA_PI_HOST_BUNDLE_ENGINE_SWITCH === '1' ||
-      (sha256 === PI_HOST_BUNDLE_PIN?.sha256 && releaseHasEngineSwitch(PI_HOST_BUNDLE_PIN.release))
-        ? { engineSwitch: 1 }
-        : {}),
-    }
+  if (!releaseBuild && path && sha256) return { path, sha256 }
   if (packagedPath && PI_HOST_BUNDLE_PIN)
     return {
       path: packagedPath,
       sha256: PI_HOST_BUNDLE_PIN.sha256,
       release: PI_HOST_BUNDLE_PIN.release,
       ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
-      ...(PI_HOST_BUNDLE_PIN.octyMachines === 1 ? { octyMachines: 1 } : {}),
-      ...(releaseAsksForOcty(PI_HOST_BUNDLE_PIN.release) ? { octyApprovals: 1 } : {}),
-      ...(releaseHasEngineSwitch(PI_HOST_BUNDLE_PIN.release) ? { engineSwitch: 1 } : {}),
-      ...(PI_HOST_BUNDLE_PIN.piRuntime ? { piRuntime: PI_HOST_BUNDLE_PIN.piRuntime } : {}),
     }
   return undefined
 }

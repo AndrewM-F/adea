@@ -20,6 +20,7 @@ import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { goodCopyPath, keepGoodCopy } from '../shell/src/store-good-copy'
 import { openDeviceAgentStore, openLocalAgentStore } from '../shell/src/local-agent/store'
+import { standInEngine } from './support/engine-stand-in'
 
 const directories: string[] = []
 afterEach(() => {
@@ -129,6 +130,7 @@ describe('a store that cannot be opened', () => {
         storePath: path,
         credentialStore: createInMemoryVaultKeyStore(),
         host: () => undefined,
+        roamTurns: standInEngine(),
       })
     expect(local(storePath()).takeKeptStore()).toBeUndefined()
     const path = storePath()
@@ -160,6 +162,7 @@ describe('a store that cannot be opened', () => {
       externalAgentSecrets: createMemoryKeychainPort(),
       externalAgentCloud: () => undefined,
       host: () => undefined,
+      roamTurns: standInEngine(),
       log: (line) => lines.push(line),
     })
     expect(local.signedInExternalAgents).toBeUndefined()

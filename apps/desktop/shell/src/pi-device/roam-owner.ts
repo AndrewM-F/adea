@@ -47,11 +47,9 @@ type Options = Readonly<{
   /** The bridge file, ready to run on this release's Node. */
   bridge: (release: StagedRoamRelease) => string
   host: (release: StagedRoamRelease) => SelectedHost | undefined
-  /** The person's saved choice, read by this shell itself, or a default that has begun. */
+  /** Whether Roam is needed here. */
   wanted: () => boolean
-  /** On without a choice of the person's. */
-  byDefault?: () => boolean
-  /** The first need of a Roam that is on by default. */
+  /** Its first need. Left out, `wanted` alone decides. */
   begin?: () => void
   /** The workspace whose chats run here on the person's own account, or undefined when the active
    * one is paid for or governed by somebody else. */
@@ -160,25 +158,23 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * The workspace whose chats run in this computer's Roam, on the person's own account. Two rules, and
- * the second one never follows from a default: the computer's own workspace, and the signed-in
- * person's personal workspace when they turned Roam on themselves. A shared workspace can be paid
- * for or governed by somebody else, so its chats stay on the Pi host.
+ * The workspace whose chats run in this computer's Roam, on the person's own account: the computer's
+ * own, or the signed-in person's personal one. A shared workspace can be paid for or governed by
+ * somebody else, so it needs `paid` or `closed`.
  */
 export function roamScope(
   identity: Readonly<{
     identityKind: () => string
     personalWorkspace: () => boolean
     currentScope: () => Scope
-  }>,
-  turnedOn: () => boolean
+  }>
 ): Scope | undefined {
-  const own = identity.identityKind() === 'guest' || (turnedOn() && identity.personalWorkspace())
+  const own = identity.identityKind() === 'guest' || identity.personalWorkspace()
   return own ? identity.currentScope() : undefined
 }
 
-/** Whether a Roam that is on by default was needed yet. Its download is large, so it waits for the
- * first chat it could run or for the person to look at it in Settings, and then goes on by itself. */
+/** Whether Roam was needed yet. Its download is large, so it waits for the first chat it could run or
+ * for the person to look at it in Settings, and then goes on by itself. */
 export function roamBegun(dataDir: string, log?: (line: string) => void) {
   const file = join(dataDir, 'roam-begun')
   let begun = existsSync(file)
@@ -196,21 +192,16 @@ export function roamBegun(dataDir: string, log?: (line: string) => void) {
   }
 }
 
-/** The right to run here as the desktop's identity knows it, and how it is asked for again. Without a
- * choice (`undefined`) Roam is on in the computer's own workspace only. */
+/** The right to run here as the desktop's identity knows it, and how it is asked for again. */
 export function roamRight(
   identity: Parameters<typeof roamScope>[0] &
     Readonly<{ renewMembership: (withinMs: number) => Promise<void> }>,
-  choice: () => boolean | undefined,
   first: Pick<ReturnType<typeof roamBegun>, 'begun' | 'begin'>
-): Pick<Options, 'wanted' | 'scope' | 'renew' | 'byDefault' | 'begin'> {
-  const turnedOn = () => choice() === true
-  const byDefault = () => choice() === undefined && identity.identityKind() === 'guest'
+): Pick<Options, 'wanted' | 'scope' | 'renew' | 'begin'> {
   return {
-    wanted: () => turnedOn() || (byDefault() && first.begun()),
-    scope: () => roamScope(identity, turnedOn),
+    wanted: first.begun,
+    scope: () => roamScope(identity),
     renew: (withinMs) => identity.renewMembership(withinMs),
-    byDefault,
     begin: first.begin,
   }
 }
@@ -661,12 +652,10 @@ export function createRoamOwner(options: Options) {
   }
 
   function status(): RoamHostStatus {
-    // A shared workspace's own chats do not run here, which is what this tells.
-    if (run?.closed) return { on: false, state: 'off' }
     const { phase, receivedBytes, totalBytes } = runtime.status()
     return {
       on: ['own', 'paid'].includes(right()?.kind ?? ''),
-      ...(!closed && options.byDefault?.() ? { byDefault: true as const } : {}),
+      ...(!closed && options.begin && !options.wanted() ? { waiting: true as const } : {}),
       state,
       ...(code ? { code } : {}),
       ...(state === 'installing' && totalBytes !== undefined
@@ -689,8 +678,8 @@ export function createRoamOwner(options: Options) {
     control(action: RoamHostAction): RoamHostStatus {
       if (action === 'begin') {
         // One that began is left alone: a failed start is tried again only when the person asks.
-        if (!options.wanted() && options.byDefault?.()) {
-          options.begin?.()
+        if (!options.wanted() && options.begin) {
+          options.begin()
           void apply()
         }
         return status()

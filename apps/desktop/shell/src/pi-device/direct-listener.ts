@@ -1,18 +1,12 @@
 // `adea serve --listen`: the one network listener Adea opens, and only when asked. It serves direct
-// pairing (direct-pairing.ts) and stands in for Adea's relay: sealed envelopes from paired
-// sessions go to the loopback Pi host unchanged, exactly as relay-client.ts hands it relay frames.
-// It never opens an envelope or judges a sender; the host verifies every envelope against the
-// keyring this machine signed.
+// pairing (direct-pairing.ts) and the sealed Dev requests of the sessions that paired.
 //
-// It accepts eight routes and nothing else: the three pairing steps (only while a code is live), a
-// read of the signed keyring, a paired session's read of its content key wraps (each sealed to that
-// session and signed here, direct-content-keys.ts), the envelope route, a paired session's offer
-// to be controlled back (direct-reverse-offer.ts), and the Dev route (direct-dev.ts, adea#315):
-// sealed requests for this machine's Dev Runtime, each checked against this machine's grant for its
-// sender. Before an envelope is forwarded, this machine's own grants (control-gate.ts) may refuse
-// its sender: a `view` grant or a revoked one never reaches the host. No keyring upload (the
-// keyring is made here), no files, no shell. Every body is capped before it is read, each address is
-// rate limited per route kind, and no body is ever logged.
+// It accepts six routes and nothing else: the three pairing steps (only while a code is live), a
+// read of the signed keyring, a paired session's offer to be controlled back
+// (direct-reverse-offer.ts), and the Dev route (direct-dev.ts, adea#315): sealed requests for this
+// machine's Dev Runtime and its Pi Roam, each checked against this machine's grant for its sender. No
+// keyring upload (the keyring is made here), no files, no shell. Every body is capped before it is
+// read, each address is rate limited per route kind, and no body is ever logged.
 //
 // The transport is plain HTTP on purpose. What it carries is already sealed and signed end to
 // end, the same as through Adea's relay, and pairing runs CPace, which is safe over an open channel:
@@ -25,21 +19,12 @@ import { networkInterfaces } from 'node:os'
 import type { AuthorizedSenderKeyring } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import {
-  DIRECT_CONTENT_KEYS_PATH,
   DIRECT_KEYRING_PATH,
-  DIRECT_SESSION_KEY_ID,
   DIRECT_PAIR_CONFIRM_PATH,
   DIRECT_PAIR_HELLO_PATH,
   DIRECT_PAIR_MAX_BODY,
   DIRECT_PAIR_SHARE_PATH,
 } from '../../../../../packages/types/src/direct-pair'
-import {
-  PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
-  PI_DEVICE_RELAY_HOST_KEYRING_PATH,
-  PI_DEVICE_RELAY_MAX_ENVELOPE,
-  PI_DEVICE_RELAY_TIMEOUT_MS,
-} from '../../../../../packages/types/src/pi-device-relay'
-import type { ControlGate } from './control-gate'
 import {
   DIRECT_PEER_HARNESS_TIMEOUT_MS,
   PEER_DEV_MAX_ENVELOPE,
@@ -55,10 +40,8 @@ export type DirectListenScope = 'tailscale' | 'lan' | 'all'
 export const DIRECT_LISTEN_DEFAULT_PORT = 3290
 /** Pairing requests one address may send a minute. */
 const PAIR_REQUESTS_PER_MINUTE = 20
-/** Envelopes and keyring reads one address may send a minute. */
-const RELAY_REQUESTS_PER_MINUTE = 600
-/** Envelopes forwarded at once, as relay-client.ts allows. */
-const MAX_IN_FLIGHT = 32
+/** Keyring reads one address may send a minute. */
+const KEYRING_REQUESTS_PER_MINUTE = 600
 /**
  * Dev requests one address may send a minute: a terminal read waits up to 1.5 s for output, so an
  * attached terminal costs about one a second while idle and a few while busy.
@@ -66,16 +49,16 @@ const MAX_IN_FLIGHT = 32
 const DEV_REQUESTS_PER_MINUTE = 900
 /** Dev requests answered at once, all addresses together. */
 const MAX_DEV_IN_FLIGHT = 16
-/** Requests one address may have open at once, reading or forwarding. */
+/** Requests one address may have open at once, besides Dev requests. */
 const MAX_OPEN_PER_ADDRESS = 4
 /**
  * Dev requests one address may have open at once, counted apart from the others: each attached
- * terminal keeps one read waiting, and pairing or relay requests must never queue behind them.
+ * terminal keeps one read waiting, and pairing or keyring requests must never queue behind them.
  */
 const MAX_DEV_OPEN_PER_ADDRESS = 8
 /**
  * Envelope bytes all requests together may be reading at once, and one address's share of it:
- * a little over one largest envelope, so filling the whole budget takes 16 addresses.
+ * the largest envelopes it may have open, so filling the whole budget takes 16 addresses.
  */
 const MAX_READING_BYTES = 32 * 1024 * 1024
 const MAX_READING_BYTES_PER_ADDRESS = 2 * 1024 * 1024
@@ -90,9 +73,6 @@ const BODY_IDLE_MS = 2_000
 const BODY_MIN_BYTES_PER_SECOND = 64 * 1024
 /** Addresses the rate limiter tracks; past this the oldest are forgotten. */
 const MAX_TRACKED_ADDRESSES = 1_024
-/** How long the host is trusted to hold the keyring last handed to it before it is sent again. */
-const KEYRING_REFRESH_MS = 30_000
-
 type Interfaces = ReturnType<typeof networkInterfaces>
 
 function ipv4(value: string): number[] | undefined {
@@ -232,30 +212,14 @@ export function readTailnetAddresses(): string[] | undefined {
   }
 }
 
-/** The running Pi host the listener forwards to, while it is device-local and ready. */
-export type DirectListenerHost = Readonly<{
-  hostOrigin: string
-  ready: () => boolean
-  recheck: () => void
-}>
-
 export type DirectListenerOptions = Readonly<{
   pairing: DirectPairing
-  /** The device-local host, or undefined while there is none (signed in, or not started). */
-  host: () => DirectListenerHost | undefined
-  /** Whether the device is serving a direct keyring when no device-local Pi host is running. */
-  keyringAvailable?: () => boolean
+  /** Whether this machine has an identity of its own to pair with now. */
+  available: () => boolean
   /** The newest signed direct keyring. */
   keyring: () => Promise<AuthorizedSenderKeyring>
-  /**
-   * One paired session's content key wraps (direct-content-keys.ts), or undefined when the keyring
-   * does not list it as approved. Absent: content keys are not served.
-   */
-  contentKeyWraps?: (recipientKeyId: string) => Promise<readonly unknown[] | undefined>
-  /** Serializes keyring changes with forwards: a forward waits for any change already queued. */
+  /** Serializes keyring changes with requests: a request waits for any change already queued. */
   barrier: () => Promise<unknown>
-  /** This machine's grants: a refusal answers the sender and nothing reaches the host. */
-  gate?: ControlGate
   /**
    * A paired session's offer to let this machine control it back. Absent: the route answers 404.
    * It answers at once; the person decides later.
@@ -266,9 +230,6 @@ export type DirectListenerOptions = Readonly<{
    * envelope, checks the grant and answers sealed.
    */
   dev?: DirectDevHandler
-  /** The host refused the direct keyring at this revision: it holds a newer one. */
-  onKeyringRefused?: (revision: number) => void
-  fetchImpl?: typeof fetch
   now?: () => number
 }>
 
@@ -396,102 +357,10 @@ function bodyRefused(refusal: BodyRefusal, tooLarge: string): Response {
  */
 export function createDirectListenerHandler(options: DirectListenerOptions) {
   const now = options.now ?? Date.now
-  const fetchImpl = options.fetchImpl ?? fetch
   const allow = createLimiter(now)
-  let inFlight = 0
   let devInFlight = 0
   const reading: ReadingBudget = { total: 0, byAddress: new Map() }
   const open = new Map<string, number>()
-  let handed: { hostOrigin: string; revision: number; at: number } | undefined
-
-  // Hands the host the newest direct keyring when it may not hold it: a new host, a new
-  // revision, or a while since. A host that refuses it (400: it holds a newer revision, so this
-  // machine's file was deleted or rolled back) is not forwarded to: a revocation that the newer
-  // revision lacks must never be silently skipped.
-  const ensureKeyring = async (host: DirectListenerHost) => {
-    const keyring = await options.keyring()
-    if (
-      handed?.hostOrigin === host.hostOrigin &&
-      handed.revision === keyring.revision &&
-      now() - handed.at < KEYRING_REFRESH_MS
-    )
-      return true
-    const response = await fetchImpl(new URL(PI_DEVICE_RELAY_HOST_KEYRING_PATH, host.hostOrigin), {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(keyring),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(5_000),
-    })
-    await response.body?.cancel().catch(() => undefined)
-    if (!response.ok) {
-      if (response.status === 400) options.onKeyringRefused?.(keyring.revision)
-      return false
-    }
-    handed = { hostOrigin: host.hostOrigin, revision: keyring.revision, at: now() }
-    return true
-  }
-
-  const forward = async (request: Request, address: string): Promise<Response> => {
-    const host = options.host()
-    if (!host?.ready()) return refused(503, 'RELAY_DEVICE_OFFLINE')
-    if (inFlight >= MAX_IN_FLIGHT) return refused(503, 'RELAY_DEVICE_BUSY')
-    // Reading is bounded by the byte budget and the upload rate; a forward slot is taken only
-    // once the whole body is here, so slow uploads cannot hold the slots.
-    const read = await boundedText(request, PI_DEVICE_RELAY_MAX_ENVELOPE, {
-      reading,
-      address: peerNetwork(address),
-    })
-    if ('refused' in read) return bodyRefused(read.refused, 'RELAY_ENVELOPE_TOO_LARGE')
-    if (inFlight >= MAX_IN_FLIGHT) return refused(503, 'RELAY_DEVICE_BUSY')
-    const text = read.text
-    inFlight += 1
-    try {
-      // A forward that follows a revocation reaches the host only after the revoking keyring.
-      await options.barrier()
-      if (options.gate) {
-        let refusal
-        try {
-          refusal = await options.gate(text)
-        } catch {
-          return refused(503, 'CONTROL_GRANTS_UNAVAILABLE')
-        }
-        if (refusal) return refused(refusal.status, refusal.code)
-      }
-      if (!(await ensureKeyring(host))) return refused(503, 'RELAY_DEVICE_OFFLINE')
-      const answer = await fetchImpl(
-        new URL(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, host.hostOrigin),
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: text,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS - 500),
-        }
-      )
-      const body = await answer.text()
-      if (body.length > PI_DEVICE_RELAY_MAX_ENVELOPE || answer.status < 200 || answer.status > 599)
-        return refused(502, 'RELAY_UNAVAILABLE')
-      if (answer.status >= 500) host.recheck()
-      return new Response(body, {
-        status: answer.status,
-        headers: {
-          'content-type': 'application/json',
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-          ...(answer.headers.get('retry-after')
-            ? { 'retry-after': answer.headers.get('retry-after')! }
-            : {}),
-        },
-      })
-    } catch {
-      host.recheck()
-      return refused(502, 'RELAY_UNAVAILABLE')
-    } finally {
-      inFlight -= 1
-    }
-  }
-
   const devRequest = async (
     request: Request,
     address: string,
@@ -549,53 +418,31 @@ export function createDirectListenerHandler(options: DirectListenerOptions) {
       pathname === DIRECT_PAIR_HELLO_PATH ||
       pathname === DIRECT_PAIR_SHARE_PATH ||
       pathname === DIRECT_PAIR_CONFIRM_PATH
-    const contentKeys =
-      options.contentKeyWraps !== undefined && pathname.startsWith(DIRECT_CONTENT_KEYS_PATH)
     const offer = options.reverseOffer !== undefined && pathname === DIRECT_REVERSE_OFFER_PATH
     const dev = options.dev !== undefined && pathname === PEER_DEV_PATH
-    const relay =
-      pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH ||
-      pathname === DIRECT_KEYRING_PATH ||
-      contentKeys
-    if (!pairing && !relay && !offer && !dev) return refused(404, 'NOT_FOUND')
+    const keyring = pathname === DIRECT_KEYRING_PATH
+    if (!pairing && !keyring && !offer && !dev) return refused(404, 'NOT_FOUND')
     // Adea's own clients never send an Origin; a web page always does (DNS rebinding included).
     if (request.headers.has('origin')) return refused(403, 'ORIGIN_REFUSED')
-    const kind = pairing || offer ? 'pair' : dev ? 'dev' : 'relay'
+    const kind = pairing || offer ? 'pair' : dev ? 'dev' : 'keyring'
     const limit =
       kind === 'pair'
         ? PAIR_REQUESTS_PER_MINUTE
         : kind === 'dev'
           ? DEV_REQUESTS_PER_MINUTE
-          : RELAY_REQUESTS_PER_MINUTE
+          : KEYRING_REQUESTS_PER_MINUTE
     if (!allow(`${kind} ${address}`, limit))
       return refused(429, 'RATE_LIMITED', { 'retry-after': '60' })
-    if (pathname === DIRECT_KEYRING_PATH) {
+    if (keyring) {
       if (request.method !== 'GET') return refused(405, 'METHOD_NOT_ALLOWED')
-      if (!(options.keyringAvailable?.() ?? options.host()))
-        return refused(503, 'RELAY_DEVICE_OFFLINE')
+      if (!options.available()) return refused(503, 'RELAY_DEVICE_OFFLINE')
       try {
         return json(200, { keyring: await options.keyring() })
       } catch {
         return refused(503, 'RELAY_KEYRING_UNAVAILABLE')
       }
     }
-    if (contentKeys) {
-      if (request.method !== 'GET') return refused(405, 'METHOD_NOT_ALLOWED')
-      const keyId = pathname.slice(DIRECT_CONTENT_KEYS_PATH.length)
-      if (!DIRECT_SESSION_KEY_ID.test(keyId)) return refused(404, 'NOT_FOUND')
-      if (!options.host()) return refused(503, 'RELAY_DEVICE_OFFLINE')
-      try {
-        // A read that follows a revocation is answered from the revoking keyring.
-        await options.barrier()
-        const wraps = await options.contentKeyWraps!(keyId)
-        // An unknown or revoked key reads as an empty list, like Adea's own route.
-        return json(200, { wraps: wraps ?? [] })
-      } catch {
-        return refused(503, 'RELAY_CONTENT_KEYS_UNAVAILABLE')
-      }
-    }
     if (request.method !== 'POST') return refused(405, 'METHOD_NOT_ALLOWED')
-    if (pathname === PI_DEVICE_RELAY_HOST_ENVELOPES_PATH) return forward(request, address)
     if (dev) return devRequest(request, address, extendHarnessDeadline)
     if (offer) {
       const read = await boundedText(request, DIRECT_PAIR_MAX_BODY)
@@ -675,7 +522,7 @@ export function startDirectListener(
       hostname,
       port,
       // Bun refuses a larger body before the handler runs; the handler checks again as it reads.
-      maxRequestBodySize: PI_DEVICE_RELAY_MAX_ENVELOPE,
+      maxRequestBodySize: PEER_DEV_MAX_ENVELOPE,
       idleTimeout: 15,
       fetch: (request, server) =>
         // Only the advertised `ip:port` names: a rebound DNS name never matches.

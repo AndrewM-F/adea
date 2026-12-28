@@ -411,11 +411,6 @@ export function createCortanaAddOnHost(
     watchIntervalMs?: number
     /** The process Cortana watches for (this shell); production passes nothing. */
     parentPid?: number
-    /**
-     * Runs after every lifecycle step (activate, deactivate, update, uninstall, resume, stop), so
-     * whoever is pointed at the lane (the Pi host) picks the change up without an app restart.
-     */
-    onLaneChange?: () => void
   }>
 ) {
   const platform =
@@ -449,9 +444,6 @@ export function createCortanaAddOnHost(
     const pending = lifecycleTail.then(operation)
     const settled = () => {
       lifecyclePending -= 1
-      try {
-        input.onLaneChange?.()
-      } catch {}
     }
     lifecycleTail = pending.then(settled, settled)
     return pending

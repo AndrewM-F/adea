@@ -8,6 +8,7 @@ import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { createLocalProjectAuthorization } from '../shell/src/local-agent/projects'
+import { standInEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -38,6 +39,7 @@ function setup() {
       dataDir,
       credentialStore,
       host: () => undefined,
+      roamTurns: standInEngine(),
       boundProjects: () => bindings,
       authorizeProjects: createLocalProjectAuthorization(identity, () => paused),
     })

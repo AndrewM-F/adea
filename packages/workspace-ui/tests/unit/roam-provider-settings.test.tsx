@@ -10,8 +10,7 @@ const { RoamError } = await import('@adea-ai/types/roam/core')
 const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 const { RoamProviderSettings } = await import('../../src/roam/provider-settings')
 const { RoamProviderDialog } = await import('../../src/roam/provider-dialog')
-
-const { askUsableRoamKey, hasUsableRoamKey } = await import('../../src/roam/usable-key')
+const { requestAddProvider } = await import('../../src/provider-setup-intent')
 const { roamProviderErrorText } = await import('../../src/roam/provider-words')
 
 const disposers: Array<() => void> = []
@@ -67,17 +66,12 @@ const groq = {
   configFile: false,
   can: { replace: true, remove: true },
 }
-const SAVED = [
-  { credentialId: 'crd_1', type: 'groq', connectorRef: 'connector:groq' },
-  { credentialId: 'crd_2', type: 'openai', connectorRef: 'connector:openai:work' },
-]
 
 function roam(answers: Record<string, (input: any) => unknown> = {}) {
   const calls: { op: string; input: any }[] = []
   const watches: { op: string; input: any; handlers: any; stopped: boolean }[] = []
   const known: Record<string, (input: any) => unknown> = {
     'providers.choices': () => CHOICES,
-    'providers.saved': () => SAVED,
     'spend.state': () => ({ state: 'open' }),
     ...answers,
   }
@@ -129,40 +123,6 @@ async function dialog(target: object, answers = {}) {
   return { ...on, closed: () => closed }
 }
 
-test('a key saved in Adea is copied only by a press, one provider at a time', async () => {
-  const on = await settings([])
-  expect(document.querySelectorAll('[data-roam-saved-key]')).toHaveLength(2)
-  expect(on.asked('providers.copyKey')).toEqual([])
-  expect(text()).toContain('Saved in ADEA as work')
-
-  button('Copy the Groq key')!.focus()
-  button('Copy the Groq key')!.click()
-  button('Copy the OpenAI key')!.click()
-  await settle()
-  expect(on.asked('providers.copyKey')).toEqual([{ credentialId: 'crd_1' }])
-  expect(recordedToasts.map(({ title }: any) => title)).toEqual(['Groq connected.'])
-
-  on.watch('providers.watch').handlers.onEvent({ providers: [groq] })
-  await settle()
-  expect(document.querySelector('[data-roam-provider="groq"]')?.textContent).toContain('Connected')
-  expect(document.querySelector('[data-roam-saved-key="groq"]')).toBeNull()
-  expect(document.activeElement).not.toBe(document.body)
-})
-
-test('a saved key has the name Roam gives its provider, as in the picker', async () => {
-  await settings([], {
-    'providers.choices': () => [{ type: 'google', name: 'Google', key: true, signIn: false }],
-    'providers.saved': () => [
-      { credentialId: 'crd_3', type: 'google', connectorRef: 'connector:google' },
-    ],
-  })
-  expect(document.querySelector('[data-roam-saved-key="google"]')?.textContent).toStartWith(
-    'Google'
-  )
-  expect(text()).not.toContain('Google Gemini')
-  expect(button('Copy the Google key')).toBeDefined()
-})
-
 test('signing in again is not called replacing a key', async () => {
   await dialog({ type: 'openai-codex', replace: 'p1', signIn: true })
   expect(text()).toContain('Sign in to OpenAI Codex again')
@@ -200,7 +160,6 @@ test('keys that can’t be read say so, name the file to put back, and count as 
     'Can’t be read'
   )
   expect(text()).not.toContain('until you connect a provider')
-  expect(hasUsableRoamKey([{ ...groq, unreadable: true }])).toBe(false)
 
   await emit({ providers: [groq], vault: { problem: 'unreadable', file: null } })
   expect(vaultRow()).toContain('only your own account')
@@ -394,69 +353,63 @@ test('a sign-in left before Roam answered is ended as soon as it does', async ()
   expect(on.closed()).toBe(0)
 })
 
-test('only a key that works now lets a chat run on Roam, and no answer counts as none', async () => {
-  const ask = async (providers: object[], wanted?: string) => {
-    const on = roam()
-    const answer = askUsableRoamKey(on.connection, wanted)
-    on.watch('providers.watch').handlers.onEvent({ providers })
-    const usable = await answer
-    await settle()
-    expect(on.watch('providers.watch').stopped).toBe(true)
-    return usable
-  }
-  expect(await ask([groq])).toBe(true)
-  expect(await ask([groq], 'groq')).toBe(true)
-  expect(await ask([groq], 'openai')).toBe(false)
-  expect(await ask([])).toBe(false)
-  expect(await ask([{ ...groq, set: false }])).toBe(false)
-  expect(await ask([{ ...groq, signInAgain: true }])).toBe(false)
-
-  const ended = roam()
-  const answer = askUsableRoamKey(ended.connection)
-  ended.watch('providers.watch').handlers.onEnd(new RoamError('off'))
-  expect(await answer).toBe(false)
-  expect(await askUsableRoamKey(roam().connection, undefined, 1)).toBe(false)
-})
-
-test('without a usable key Settings says that chats stay where they are', async () => {
+test('without a usable key Settings says that agents wait for one', async () => {
   const on = await settings([{ ...groq, signInAgain: true }])
-  expect(text()).toContain('Your chats keep running without Pi Roam')
-  expect(text()).toContain('no Copy button')
+  expect(text()).toContain('Your agents can’t answer until')
   on.watch('providers.watch').handlers.onEvent({ providers: [groq] })
   await settle()
-  expect(text()).not.toContain('Your chats keep running without Pi Roam')
+  expect(text()).not.toContain('Your agents can’t answer until')
 })
-
-test('without a saved key nothing is said about copying one', async () => {
-  await settings([], { 'providers.saved': () => [] })
-  expect(text()).toContain('Your chats keep running without Pi Roam')
-  expect(text()).not.toContain('Copy')
-})
-
-const usableAt = async (state: string) => {
-  const on = roam({ 'spend.state': () => ({ state }) })
-  const answer = askUsableRoamKey(on.connection, 'groq')
-  on.watch('providers.watch').handlers.onEvent({ providers: [] })
-  return answer
-}
 
 test('at the spend cap a missing provider is not a missing key', async () => {
-  expect(await usableAt('reached')).toBe(true)
-  expect(await usableAt('open')).toBe(false)
-  expect(await usableAt('counting')).toBe(false)
-
   const on = await settings([])
-  expect(button('Copy the Groq key')).toBeDefined()
   const spent = { spentUsd: 51, capUsd: 50, unpricedTokens: 0 }
   on.watch('spend.watch').handlers.onEvent({ ...spent, state: 'reached' })
   await settle()
   expect(text()).toContain('$51.00 of the $50.00')
-  expect(text()).not.toContain('Your chats keep running without Pi Roam')
-  expect(button('Copy the Groq key')).toBeUndefined()
+  expect(text()).not.toContain('Your agents can’t answer until')
   window.location.hash = ''
   button('Raise the spend cap')!.click()
   expect(window.location.hash).toBe('#settings/machine-octy')
   on.watch('spend.watch').handlers.onEvent({ ...spent, capUsd: 100, state: 'open' })
   await settle()
   expect(text()).not.toContain('Spend cap reached')
+})
+
+test('“Connect provider” elsewhere lands on the dialog, unless the cap hides the providers', async () => {
+  const spent = { spentUsd: 51, capUsd: 50, unpricedTokens: 0 }
+  requestAddProvider()
+  const open = await settings([])
+  // Not before the spend is known: at the cap the providers are only hidden.
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  open.watch('spend.watch').handlers.onEvent({ ...spent, state: 'open' })
+  await settle()
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+  clear()
+
+  requestAddProvider()
+  const on = roam({ 'spend.state': () => ({ state: 'reached' }) })
+  await mount(() => <RoamProviderSettings connection={on.connection} />)
+  on.watch('spend.watch').handlers.onEvent({ ...spent, state: 'reached' })
+  on.watch('providers.watch').handlers.onEvent({ providers: [] })
+  await settle()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+})
+
+test('a changed list of providers is told on, the first one is not', async () => {
+  let changed = 0
+  const on = roam()
+  await mount(() => (
+    <RoamProviderSettings connection={on.connection} onChanged={() => (changed += 1)} />
+  ))
+  const list = on.watch('providers.watch').handlers
+  list.onEvent({ providers: [] })
+  await settle()
+  expect(changed).toBe(0)
+  list.onEvent({ providers: [groq] })
+  await settle()
+  expect(changed).toBe(1)
+  list.onEvent({ providers: [{ ...groq }] })
+  await settle()
+  expect(changed).toBe(1)
 })

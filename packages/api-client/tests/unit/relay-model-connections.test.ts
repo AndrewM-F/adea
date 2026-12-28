@@ -113,19 +113,19 @@ test('a native-only subscription login keeps the machine’s unsupported-auth re
   expect(refused.code).toBe('AUTH_MODE_UNSUPPORTED')
 })
 
-test('changes run as commands keyed by the request idempotency key', async () => {
-  const device = machine({ connection: connection('revoked') })
-  const result = await models(device.call).revokeModelConnection(adeaWorkspaceId, {
-    connectionRef,
-    expectedRevision: 1,
-    idempotencyKey: 'revoke-1',
+test('a change runs as a command keyed by the request idempotency key', async () => {
+  const lead = { connectionRef, providerModel: 'gpt-5' }
+  const device = machine({ defaults: { workspaceId, revision: 2, lead } })
+  const input = { expectedRevision: 1, lead }
+  await models(device.call).setWorkspaceModelDefaults(adeaWorkspaceId, {
+    ...input,
+    idempotencyKey: 'defaults-1',
   })
   const body = device.seen[0]!.body
-  expect(device.seen[0]!.path).toBe('/v1/model-connections/revoke')
-  expect(body.idempotencyKey).toBe('revoke-1')
-  expect(body.payload).toEqual({ connectionRef, expectedRevision: 1 })
+  expect(device.seen[0]!.path).toBe('/v1/model-connections/defaults/set')
+  expect(body.idempotencyKey).toBe('defaults-1')
+  expect(body.payload).toEqual(input)
   expect(typeof body.payloadHash).toBe('string')
-  expect(result.connection.status).toBe('revoked')
 })
 
 test('a selection must match the requested override and target', async () => {

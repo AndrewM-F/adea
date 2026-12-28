@@ -159,8 +159,6 @@ function Harness() {
         },
       }
     },
-    createModelConnection: unscripted,
-    revokeModelConnection: unscripted,
     getWorkspaceModelDefaults: unscripted,
     setWorkspaceModelDefaults: unscripted,
     getModelSelectionFunding: unscripted,

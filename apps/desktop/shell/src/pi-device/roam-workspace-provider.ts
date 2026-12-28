@@ -2,8 +2,7 @@
 // metered model endpoint, which admits and settles every request; the provider key stays there.
 // Roam starts requests by itself (subagents, retries, a resend after a crash), so nothing here is
 // the spending limit. This file only gives Roam an address and a short-lived ticket.
-//
-// roam-workspace-launch.ts uses it, behind the `roamTurns` setting.
+// roam-workspace-launch.ts uses it.
 import { rmSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 

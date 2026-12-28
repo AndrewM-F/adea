@@ -2,7 +2,7 @@
 
 Adea Server is the `adea` command: the headless install of Adea, beside Adea Desktop (the app). It
 runs Adea on a machine without a desktop session: a server, a VM, a cloud dev
-box or a spare Mac. It runs that machine's durable Pi agent headless and pairs the machine with
+box or a spare Mac. It runs that machine's agents headless and pairs the machine with
 the person's Adea account. Web and mobile then drive it as remote controls through the end-to-end
 encrypted relay, exactly as they drive a desktop machine. Tracking issue: #1721 (M27).
 
@@ -38,18 +38,16 @@ digest. The CLI never edits or forks it.
 | `adea logout`                                           | Ends the session with the cloud and forgets it locally.                                                                                                                                                                                       |
 | `adea workspace list`                                   | Lists the workspaces the account belongs to (`GET /api/workspaces`).                                                                                                                                                                          |
 | `adea workspace use <id>`                               | Chooses the workspace this machine serves, only if the listing includes it.                                                                                                                                                                   |
-| `adea serve [--port <n>] [--name <label>]`              | Runs this machine's Pi agent until SIGINT or SIGTERM.                                                                                                                                                                                         |
+| `adea serve [--port <n>] [--name <label>]`              | Runs this machine's agents until SIGINT or SIGTERM.                                                                                                                                                                                           |
 | `adea serve --listen[=lan\|all]`                        | Enables direct pairing for a device-local Pi host or an enabled headless Dev Runtime (see "Direct pairing").                                                                                                                                  |
 | `adea pair`                                             | Shows a one-time code a running `adea serve --listen` issued.                                                                                                                                                                                 |
 | `adea status [--json]`                                  | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list.                                                                                                                                                                 |
-| `adea run "<prompt>" [--model <sel>]`                   | Local check: runs one turn on this machine's Pi agent (see "Local turn check").                                                                                                                                                               |
-| `adea model list` / `adea model use <model>`            | Shows the models Octy can run on here, and picks one (see "Models").                                                                                                                                                                          |
+| `adea run "<prompt>"`                                   | Local check: runs one turn on this machine's agent (see "Local turn check").                                                                                                                                                                  |
 | `adea sync on <chats\|artifacts>... [--yes]\|off [...]` | Turns encrypted cloud sync on or off for Octy chats and artifacts (see "Cloud sync").                                                                                                                                                         |
 | `adea sessions`                                         | Lists relay sessions waiting for approval, and the approved ones.                                                                                                                                                                             |
 | `adea sessions approve\|deny <code>`                    | Answers one waiting session by its exact code.                                                                                                                                                                                                |
 | `adea sessions revoke <code>`                           | Revokes one approved session or machine key at once (see below).                                                                                                                                                                              |
-| `adea provider list\|add\|rotate\|setup\|revoke`        | Manages this machine's Pi provider keys, read without echo (see below).                                                                                                                                                                       |
-| `adea roam [on\|off]`                                   | Shows, or chooses, whether Pi Roam chats run here (see "Pi Roam").                                                                                                                                                                            |
+| `adea roam`                                             | Shows how Pi Roam, which runs this machine's agents, stands (see "Pi Roam").                                                                                                                                                                  |
 | `adea roam key list\|add\|remove`                       | Manages the provider keys of those chats, read without echo (see "Pi Roam").                                                                                                                                                                  |
 | `adea roam model list\|use <provider>/<model>`          | Lists the models those keys offer, and chooses the one new chats start with (see "Pi Roam").                                                                                                                                                  |
 | `adea service install [--port] [--name] [--listen]`     | Keeps `adea serve` running as this user (see below).                                                                                                                                                                                          |
@@ -115,18 +113,17 @@ can still add independent SSH machines directly.
 
 ## Pi Roam
 
-`adea roam on` lets this server run Pi Roam chats that another machine starts, follows and stops.
-It is off by default, is kept as `roamTurns` in `cli/config.json`, and needs
-`adea serve --listen --dev-runtime`. A running serve follows a change within seconds, so nothing
-has to be restarted. `cli/roam.ts` runs the desktop app's own Roam owner
-(`pi-device/roam-owner.ts`) without a window, under the headless Dev Runtime's device-local
-identity:
+Pi Roam runs this machine's agents: chats that another machine starts, follows and stops, the
+workspace's chats that reach this machine through the relay, and `adea run`. It starts once a
+provider key is saved (`adea roam key add <provider>`). A running serve follows a change within
+seconds, so nothing has to be restarted. `cli/roam.ts` runs the desktop app's own Roam owner
+(`pi-device/roam-owner.ts`) without a window:
 
-- Turning it on installs the pinned Pi Roam (about 420 MB) under `<CLI data dir>/dev-host`, starts
+- The first start installs the pinned Pi Roam (about 420 MB) under `<CLI data dir>/dev-host`, runs
   it on loopback and opens the bridge the CLI ships (`lib/roam-bridge/bridge.mjs`). `adea status`
   and `adea roam` say how it stands. A start that failed is tried again after a minute, then less
   and less often, up to every half hour.
-- Turning it off, or stopping serve, first stops every run and then Pi Roam. Chats and files stay.
+- Stopping serve first stops every run and then Pi Roam. Chats and files stay.
   `adea service` waits up to a minute for that.
 - A machine reaches it with sealed `peer.roam` requests, under the rules of `dev-runtime.md`: only
   a pairing with full control, or an account device the operator approved for this machine's own
@@ -135,17 +132,15 @@ identity:
   again; a message carries one request id, so it is never run twice.
 - Provider keys are entered here only: `adea roam key add <provider>` reads one without echo and
   seals it under the device seed. Serve copies it into Roam's store, replaces it there after the
-  next `add`, and removes it after `remove`. Another machine can neither read nor set one. These
-  keys are apart from the Pi host's (`adea provider`).
+  next `add`, and removes it after `remove`. Another machine can neither read nor set one. The key
+  is never an argument or an environment value, and is never printed or logged.
 - `adea roam model use <provider>/<model>` chooses the model that new chats start with, kept as
   `roamModel` in `cli/config.json`. Without one, a new chat is refused; no other model is put in
   its place. `adea roam model list` shows what the saved keys offer, as serve last read it.
-- An agent that is set to run on this server also runs its turns in this Pi Roam when the desktop
-  has its own `roamTurns` on. The desktop asks before the first turn of a conversation: a server
-  whose Roam is off, unreachable or without a model gets that conversation in its Pi host instead,
-  and a conversation keeps the engine it began on. The conversation and the record of each turn stay
-  on the desktop (`roam-turns-paired/<machine id>`). Losing the link does not stop a turn; stopping
-  it does.
+- An agent that is set to run on this server runs its turns in this Pi Roam. A desktop asks before
+  the first turn of a conversation: a server whose Roam is unreachable, or without a model, gets no
+  turn, and the person reads why. The conversation and the record of each turn stay on the desktop
+  (`roam-turns-paired/<machine id>`). Losing the link does not stop a turn; stopping it does.
 - Chats here have no ADEA long-term memory, because this server runs no Cortana.
 
 Without `XDG_RUNTIME_DIR`, Pi Roam needs a data directory whose socket path fits the system's limit
@@ -184,32 +179,6 @@ until it expires. The machine then reads as signed out: its Pi host keeps runnin
 only, and nothing reaches it through the relay until `adea login`. An `adea logout` or
 `adea login` that lands while a refresh is answered stands: serve reads the store itself, past its
 cache, before it saves the rotated session.
-
-## Provider keys
-
-A VPS has no window and a key is never sent to it through Adea, so `adea provider` puts one on the
-host from the machine itself (`shell/src/cli/provider.ts`). It reuses the desktop shell's own
-provider-key handler (`pi-device/local-credentials.ts`): the key goes from the CLI process to the
-Pi host on loopback, signed with this machine's local service key. Which host follows what
-`adea serve` runs, never a fallback from one to the other:
-
-- Serving a workspace: the cloud is asked only whether the signed-in account may manage the
-  workspace (`GET .../invitations`). It needs a live CLI session and a fresh pairing
-  (`update_required` is reported as "run adea update").
-- Serving no workspace (the direct-only host `adea serve --listen` pairs on): the key goes to the
-  device-local host's vault, the one turns on this machine run with, including those a directly
-  paired desktop runs here. No account owns that host, so the operator running the CLI as the user
-  that owns the data directory and secret store is its owner (as the desktop window is); nothing is
-  asked of the cloud. It is used only when `cli/serve-status.json` reports that very host (its
-  `hostWorkspaceId` is the device-local pairing derived from this store's seed); no seed is created.
-
-Either way it needs a ready host (`GET /ready`). A serve that is running but not serving yet is
-named with its status, not called stopped. The key is read from a
-terminal with echo off, or the first line of piped standard input; it is never an argument or an
-environment value and is never printed or logged. Rotation lists first to get the revision, then
-sends `expectedRevision`. Only the providers the pinned host can use are accepted: the API-key catalog in
-`packages/types/src/model-providers.ts` (`PI_DEVICE_CREDENTIAL_PROVIDERS`).
-Tests: `tests/cli-provider.test.ts`.
 
 ## Secret storage
 
@@ -259,7 +228,7 @@ since taking it for empty would open the other store and make this machine a new
   Machines and revocable there. A revoked node stays revoked. Adea refuses commands to it at
   once and closes its relay socket with code 4403. A refused or revoke-closed socket makes the
   machine ask about its pairing right away (at most once a minute), not at the hourly check, and
-  `adea serve` and `adea status` then say it was revoked. Its Pi agent keeps running for this
+  `adea serve` and `adea status` then say it was revoked. Its agents keep running for this
   machine only, and its data stays in place.
 - A relay session can send commands only after one of the workspace's manager devices approves its
   key (see "Manager devices" below). Every manager sees the request and the first answer wins.
@@ -590,43 +559,13 @@ Adea Server and Adea Desktop on the same Mac share the `com.adea.desktop.pi-devi
 service, so they are the same runtime node. Do not run both at once; if you must, give the CLI
 another `--port`.
 
-## Models
-
-A provider key is only a credential. The Pi host runs Octy on a model connection registered from
-it, and on the workspace's default models. After `adea provider add` or `rotate` saves a key, the
-CLI sets up its models the way the desktop app's Settings › Providers does
-(`packages/workspace-ui/src/provider-model-setup.ts`). It registers the key's connection, moves any
-saved defaults off connections the new one replaces, gives a workspace with no lead model the
-provider's starting model, and then revokes replaced connections that nothing uses. When that
-cannot finish, the key stays saved and the command exits 1, naming `adea provider setup <id>`,
-which runs the same setup again. Without it a headless machine had no way to make its key usable,
-and every turn stopped with `PI_LEAD_MODEL_NOT_READY` (`MODEL_UNAVAILABLE`).
-
-`adea model list` prints the ready models of the host's active connections as `provider/model`,
-and marks the one Octy runs on. `adea model use <model>` makes it Octy's lead model: the other
-roles keep their saved models, and a role with none follows the lead. A model that more than one
-provider offers is named as `provider/model`.
-
-These calls are the same sealed relay calls a browser makes, signed as this machine's own device
-key in the session `adea run` opens, so they need `adea serve` running.
-Tests: `tests/cli-model.test.ts`, `tests/cli-provider.test.ts`.
-
 ## Local turn check
 
-`adea run "<prompt>"` checks that this machine's own Pi host can run a lead turn, for setting up a
-headless machine (adea-ai/adea#258). It needs `adea serve` running. It reads the sender keyring the
-host holds, verifies it along the manager chain from the genesis machine this one pinned when it
-paired, and signs as this
-machine's own device key, which that keyring lists. The prompt goes straight to the host on
-loopback; Adea is not involved, and the turn is not recorded in the workspace. It prints the reply
-and exits 0, or exits 1 with the code the host or the check stopped with.
-`--model msel_<id>:<revision>` asks for a model selection already made.
-
-How the prompt is sealed depends on the host. When it opens the workspace content keys from this
-machine's wraps (`GET /v1/device` reports `features.contentKeyWraps`) and the workspace is not
-this machine's own device-local one, the prompt is sealed under the workspace content key, from the
-same wraps, as a browser's would be. Otherwise it is a local check, sealed with this machine's own content-key
-root: it proves the host takes, runs and answers a turn, not that it can open workspace content.
+`adea run "<prompt>"` checks that this machine's own Pi Roam can run a turn, for setting up a
+headless machine (adea-ai/adea#258). It needs `adea serve` running, a saved key and a chosen model.
+The request and its answer pass through owner-only files in the CLI's data directory; Adea is not
+involved, and the turn is not recorded in the workspace. It prints the reply and exits 0, or exits 1
+with the code the turn stopped with.
 
 ## Content keys on every machine
 

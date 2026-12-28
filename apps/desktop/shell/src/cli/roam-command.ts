@@ -1,6 +1,5 @@
-// `adea roam`: turns Pi Roam on or off for this machine's headless Dev Runtime, and keeps the
-// provider keys its chats use. A running serve follows both within seconds. A key is read without
-// echo or from piped input, is sealed on disk, and is never printed.
+// `adea roam`: keeps the provider keys and the model of the Pi Roam that `adea serve` runs here.
+// It runs once a key is saved, and a running serve follows a change within seconds. A key is read without echo or from piped input, is sealed on disk, and is never printed.
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
@@ -17,8 +16,7 @@ import {
 const PROVIDER = /^[a-z][a-z0-9.-]{0,127}$/
 const KEY_BYTES_MAX = 8192
 
-const ROAM_USAGE = `adea roam                     show whether Pi Roam is on here
-  adea roam on | off
+const ROAM_USAGE = `adea roam                     show how Pi Roam stands here
   adea roam key list
   adea roam key add <provider>       reads the key without echo, or from piped standard input
   adea roam key remove <provider>
@@ -34,14 +32,12 @@ type Input = Readonly<{
   readSecret: (question: string) => Promise<string | null>
 }>
 
-function standing(dataDir: string): string {
-  if (readCliConfig(dataDir).roamTurns !== true) return 'off (adea roam on)'
+function standing(dataDir: string, keys: number): string {
+  if (keys === 0) return 'waits for a provider key (adea roam key add <provider>)'
   const serve = readServeStatus(dataDir)
   if (!serve || serve.status === 'stopped' || !processAlive(serve.pid))
-    return 'on, and starts with adea serve --listen --dev-runtime'
-  if (serve.devRuntime !== 'headless')
-    return 'on, but this adea serve runs without --listen --dev-runtime, which Pi Roam needs'
-  return `on: ${serve.roam ?? 'starting'}`
+    return 'starts with adea serve'
+  return serve.roam ?? 'starting'
 }
 
 /** The models the last serve with Pi Roam found here. */
@@ -80,28 +76,17 @@ export async function runRoamCommand(input: Input): Promise<number> {
     input.err(`usage: ${ROAM_USAGE}`)
     return 2
   }
+  if (action === 'model') return modelCommand(input, usage)
+  const { cliRoamKeys } = await import('./roam')
+  const keys = cliRoamKeys(input.dataDir, input.store())
   if (action === undefined) {
-    input.out(`Pi Roam: ${standing(input.dataDir)}`)
+    input.out(`Pi Roam: ${standing(input.dataDir, keys.list().length)}`)
     input.out(
       `Model of new chats: ${readCliConfig(input.dataDir).roamModel ?? 'none chosen here (adea roam model use <provider>/<model>)'}`
     )
     return 0
   }
-  if (action === 'model') return modelCommand(input, usage)
-  if (action === 'on' || action === 'off') {
-    if (verb !== undefined) return usage()
-    const { roamTurns: _was, ...kept } = readCliConfig(input.dataDir)
-    writeCliConfig(input.dataDir, action === 'on' ? { ...kept, roamTurns: true } : kept)
-    input.out(
-      action === 'on'
-        ? `Pi Roam: ${standing(input.dataDir)}`
-        : 'Pi Roam is off. A running adea serve stops its chats and Pi Roam; nothing is deleted.'
-    )
-    return 0
-  }
   if (action !== 'key') return usage()
-  const { cliRoamKeys } = await import('./roam')
-  const keys = cliRoamKeys(input.dataDir, input.store())
   if (verb === 'list' && provider === undefined) {
     const saved = keys.list()
     if (saved.length === 0) input.out('No keys (adea roam key add <provider>).')
@@ -133,7 +118,7 @@ export async function runRoamCommand(input: Input): Promise<number> {
     keys.rotate(saved.credentialId, { expectedRevision: saved.revision, secret, idempotencyKey })
   else keys.create({ provider, connectorRef: provider, secret, idempotencyKey })
   input.out(
-    `The ${provider} key is saved, sealed on this machine. adea serve copies it into Pi Roam while that is on, and its log says so if Pi Roam refuses it.`
+    `The ${provider} key is saved, sealed on this machine. adea serve starts Pi Roam and copies it there, and its log says so if Pi Roam refuses it.`
   )
   return 0
 }

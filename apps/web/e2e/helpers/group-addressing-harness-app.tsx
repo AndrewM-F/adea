@@ -379,8 +379,6 @@ function build() {
       ],
     }),
     resolveWorkspaceModelSelection: unscripted,
-    createModelConnection: unscripted,
-    revokeModelConnection: unscripted,
     getWorkspaceModelDefaults: unscripted,
     setWorkspaceModelDefaults: unscripted,
     getModelSelectionFunding: unscripted,

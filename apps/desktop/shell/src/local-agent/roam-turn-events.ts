@@ -208,6 +208,8 @@ export function createRoamTurnLog(
   /** Entries of the turn that are told already, by id, with the answers among them counted. */
   let last = 0
   let answers = 0
+  /** The last answer ended at the model's length limit. */
+  let cut = false
   let live: RoamLive | undefined
   let gathering: ReturnType<typeof setTimeout> | undefined
   const open = new Map<string, RoamRequest>()
@@ -281,6 +283,7 @@ export function createRoamTurnLog(
     if (row.type !== 'answer') return []
     const place = answers
     answers += 1
+    cut = row.stop === 'length'
     const started = row.parts.flatMap((part, index) => {
       if (part.type !== 'call') return []
       const callId = `call-${place}.${index}`
@@ -420,6 +423,7 @@ export function createRoamTurnLog(
   return {
     /** Every event so far, in order. */
     all: (): readonly RuntimeEvent[] => events,
+    cut: () => cut,
     /** The open requests of the turn, by Roam's id. */
     open: (): readonly RoamRequest[] => [...open.values()],
     close,

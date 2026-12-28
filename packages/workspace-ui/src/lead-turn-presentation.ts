@@ -45,15 +45,6 @@ export function leadTurnMessageConflictCopy(machine: string): string {
   return `${machine} already has a turn for this message, so nothing new ran. Start a new message to ask again.`
 }
 
-/**
- * The machine refused this profile's machine authority, so nothing ran. A profile restored from a
- * file-level copy never inherits the device's authority (by design); pairing again or signing in
- * again gives it its own.
- */
-export function leadTurnMachineAuthorityCopy(machine: string): string {
-  return `Nothing ran. ${machine} doesn't accept this profile's machine authority, for example after the profile was restored from a copy. Pair this machine again or sign in again, then send the message again. Your saved message and draft are preserved.`
-}
-
 /** A turn whose prepare waits for its offline machine: queued there only, until `until`. */
 export function leadTurnQueuedCopy(machine: string, until: string): string {
   return `${machine} is offline. This turn is queued for it and prepares when it reconnects, until ${until}. Nothing runs on another machine.`
@@ -173,9 +164,13 @@ const FAILURE_PRESENTATION: Readonly<
     label: 'Model provider busy',
     text: 'It had too many requests. Wait a few minutes, then send again.',
   },
+  ANSWER_TOO_LONG: {
+    label: 'No answer',
+    text: 'The model reached its length limit before it answered. Ask for less at once, or pick another model.',
+  },
   PROVIDER_UNREACHABLE: {
     label: LEAD_TURN_PROVIDER_UNREACHABLE_LABEL,
-    text: 'It refused the request or didn’t answer. Send again, or check its key in Settings › Octy.',
+    text: 'It refused the request or didn’t answer. Send again, or check its key in Settings › Machines › Providers.',
   },
   SPEND_CAP_REACHED: {
     label: 'Spend limit reached',
@@ -186,15 +181,6 @@ const FAILURE_PRESENTATION: Readonly<
 /** The reason a follow-up waits for its conversation's earlier turn (the machine's record). */
 export const LEAD_TURN_HELD_REASON: LeadTurnReasonCode = 'CONVERSATION_BUSY'
 export const LEAD_TURN_HELD_COPY = 'Sends after the current reply.'
-
-/**
- * A turn the machine can never serve again: an update changed the lead profile or runtime it was
- * started under, so it failed, and nothing in it (a question, a child job) can be answered. The
- * conversation carries on with a new message.
- */
-export const LEAD_TURN_RUNTIME_CHANGED_REASON: LeadTurnReasonCode = 'RUNTIME_CHANGED'
-export const LEAD_TURN_RUNTIME_CHANGED_COPY =
-  'This turn was started by an older version of Octy and can’t continue. Send your message again.'
 
 /**
  * What an unprepared turn says, by what is known of why: this window's own failure or the
@@ -285,7 +271,6 @@ export type LeadTurnNotice = Readonly<{
     | 'failure'
     | 'read'
     | 'unknown'
-    | 'version'
   text: string
 }>
 
@@ -319,9 +304,6 @@ export function leadTurnPresentation(
   // A follow-up waiting for the conversation's earlier turn: it prepares when that one finishes.
   if (turn.state === 'blocked' && !turn.dispatchId && turn.reasonCode === LEAD_TURN_HELD_REASON)
     return { label: 'Queued', tone: 'neutral', notice: null, detail: LEAD_TURN_HELD_COPY }
-  // Final: an update means the machine can never serve this turn again.
-  if (turn.state === 'failed' && turn.reasonCode === LEAD_TURN_RUNTIME_CHANGED_REASON)
-    return { label, tone, notice: { kind: 'version', text: LEAD_TURN_RUNTIME_CHANGED_COPY } }
   const ended = turn.state === 'failed' && turn.reasonCode && FAILURE_PRESENTATION[turn.reasonCode]
   if (ended) return { label: ended.label, tone, notice: { kind: 'failure', text: ended.text } }
   // The host's silence is the newest fact about an unprepared turn: it reads as that at once, never

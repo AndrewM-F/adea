@@ -84,19 +84,6 @@ export type ApiModelDefaultsSetInput = Readonly<{
   direct?: ApiModelChoice
   idempotencyKey: string
 }>
-/** Registers an existing canonical vault credential; never writes credential material. */
-export type ApiModelConnectionCreateInput = Readonly<{
-  credentialRef: string
-  credentialRevision: number
-  idempotencyKey: string
-}>
-export type ApiModelConnectionRevokeInput = Readonly<{
-  connectionRef: string
-  expectedRevision: number
-  idempotencyKey: string
-}>
-/** Mutation metadata has no assessed models; refresh inventory for readiness. */
-export type ApiModelConnectionResponse = Readonly<{ connection: ApiModelConnection }>
 /** A preparation receipt, never execution or spending authority. */
 export type ApiModelSelection = Readonly<{
   selectionRef: string
@@ -148,14 +135,6 @@ export type ApiModelFundingResponse = Readonly<{ funding: ApiModelFundingView }>
 
 /** Structural port: the machine's model connections over the relay, and AgentHqApiClient. */
 export interface AgentHqModelConnectionsClient {
-  createModelConnection(
-    workspaceId: string,
-    input: ApiModelConnectionCreateInput
-  ): Promise<ApiModelConnectionResponse>
-  revokeModelConnection(
-    workspaceId: string,
-    input: ApiModelConnectionRevokeInput
-  ): Promise<ApiModelConnectionResponse>
   listModelConnections(workspaceId: string): Promise<ApiModelConnectionsResponse>
   getWorkspaceModelDefaults(workspaceId: string): Promise<ApiModelDefaultsResponse>
   setWorkspaceModelDefaults(

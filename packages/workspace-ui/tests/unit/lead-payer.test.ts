@@ -1,12 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import type { ApiLeadTurnStatus, ApiProviderKey } from '@adea-ai/api-client'
-import type {
-  ApiModelConnection,
-  ApiModelFundingSource,
-} from '@adea-ai/api-client/model-connections'
+import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
 
 import { modelChoices } from '../../src/agent-profile-model'
-import { providerModelNotice } from '../../src/lead-model-notices'
 import type { SelectableModel } from '../../src/lead-model-state'
 import {
   accountLabel,
@@ -103,93 +99,6 @@ describe('who pays', () => {
       kind: 'payer',
       text: 'The payer you picked can’t pay for this turn. Nothing ran. Send again with another payer or model.',
     })
-  })
-})
-
-const key = (provider: string, patch: Partial<ApiProviderKey> = {}): ApiProviderKey => ({
-  credentialId: `crd_${provider}`,
-  provider,
-  connectorRef: provider,
-  status: 'active',
-  revision: 1,
-  createdAt: '2026-11-01T00:00:00.000Z',
-  ...patch,
-})
-const connection = (
-  provider: string,
-  patch: Partial<ApiModelConnection> = {}
-): ApiModelConnection => ({
-  connectionRef: `mconn_${provider}`,
-  revision: 1,
-  provider,
-  accountRef: `${provider}-account`,
-  authKind: 'api_key',
-  fundingSource: 'byo_api',
-  status: 'active',
-  models: [
-    { providerModel: 'model', readiness: { ready: true, reasonCode: 'READY', remedy: null } },
-  ],
-  ...patch,
-})
-
-describe('Agent models notices for providers not yet usable', () => {
-  test('a saved key without model connections reads as found, to review', () => {
-    expect(
-      providerModelNotice({
-        keys: [key('anthropic')],
-        connections: [],
-        defaults: null,
-      })
-    ).toEqual({
-      kind: 'key_found',
-      provider: 'anthropic',
-      credentialId: 'crd_anthropic',
-      text: 'Anthropic key found. Review it to use its models.',
-    })
-  })
-
-  test('a key whose models are set up, or one that is revoked or expired, says nothing', () => {
-    expect(
-      providerModelNotice({
-        keys: [key('anthropic')],
-        connections: [connection('anthropic')],
-        defaults: null,
-      })
-    ).toBeUndefined()
-    expect(
-      providerModelNotice({
-        keys: [key('anthropic', { status: 'revoked' }), key('openai', { status: 'expired' })],
-        connections: [],
-        defaults: null,
-      })
-    ).toBeUndefined()
-  })
-
-  test('an active connection the machine lists without models reads as connected, to refresh', () => {
-    expect(
-      providerModelNotice({
-        keys: [key('anthropic')],
-        connections: [connection('anthropic', { models: [] })],
-        defaults: null,
-      })
-    ).toEqual({
-      kind: 'awaiting_models',
-      provider: 'anthropic',
-      text: 'Anthropic connected. Refresh to pick its models.',
-    })
-    expect(
-      providerModelNotice({
-        keys: [],
-        connections: [connection('anthropic', { models: [], status: 'revoked' })],
-        defaults: null,
-      })
-    ).toBeUndefined()
-  })
-
-  test('nothing is said before the inventory is read', () => {
-    expect(
-      providerModelNotice({ keys: [key('anthropic')], connections: undefined, defaults: null })
-    ).toBeUndefined()
   })
 })
 

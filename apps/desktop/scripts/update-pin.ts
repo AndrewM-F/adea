@@ -87,8 +87,8 @@ export async function herdrCoreChecksums(
 
 /**
  * The device Pi host: the release asset's sha256 (Control Plane publishes no checksum file), the
- * Pi durable runtime the asset embeds, which an update to this app is checked against
- * (update-pi-runtime-guard.ts), and the lead profile version it serves (local-agent/served-profile.ts).
+ * Pi durable runtime the asset embeds, without which an installed ADEA of before Pi Roam refuses to
+ * update to this one, and the lead profile version it serves (local-agent/served-profile.ts).
  */
 export async function piHostChecksum(
   pin: PiHostPin,

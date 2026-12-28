@@ -10,9 +10,6 @@ import {
 } from '../../../packages/workspace-ui/src/workspace-settings-section'
 import { expectInsideWindow } from './helpers/window-fit'
 
-/** Outcomes and failures are toasts, so the Providers list keeps its place while they come and go. */
-const toasts = (page: Page) => page.getByRole('region', { name: 'Notifications' })
-
 /** A section's panel in the shared Settings dialog, which names each panel by its tab. */
 const settingsPanel = (page: Page, label: string) =>
   page
@@ -634,14 +631,11 @@ test('a host without workspace updates renders General read-only', async ({ page
   await expect(panel.getByRole('group', { name: 'Virtual world' })).toBeVisible()
 })
 
-/** Inert canary standing in for a provider key; it must never reappear on the page. */
-const KEY_SECRET_CANARY = 'canary-provider-key-0b7e'
-
 async function openControlPlaneHarness(
   page: Page,
   mode: 'scoped' | 'unavailable',
   section: 'providers' | 'octy',
-  options: { connections?: boolean; modelSeed?: 'registered' } = {}
+  options: { connections?: boolean } = {}
 ): Promise<void> {
   const path = '/__workspace-settings'
   await page.route('**' + path, (route) =>
@@ -652,14 +646,12 @@ async function openControlPlaneHarness(
   )
   await page.goto(`${path}#settings/machine-${section}`)
   await page.locator('#harness-root').evaluate(
-    (element, [value, connections, seed]) => {
+    (element, [value, connections]) => {
       element.setAttribute('data-control-plane', value!)
-      // The provider fixture's starting machine state (see control-plane-settings-fixture.ts).
-      if (seed) element.setAttribute('data-model-seed', seed)
       // The desktop's workspace connections service, which runs harness sign-ins.
       if (connections) element.setAttribute('data-connections', '')
     },
-    [mode, options.connections ? 'yes' : '', options.modelSeed ?? ''] as const
+    [mode, options.connections ? 'yes' : ''] as const
   )
   await page.evaluate(
     async (url) => {
@@ -669,430 +661,6 @@ async function openControlPlaneHarness(
   )
 }
 
-async function recordedRequests(page: Page) {
-  return JSON.parse(
-    (await page.locator('#harness-root').getAttribute('data-requests')) ?? '[]'
-  ) as Array<{ method: string; path: string; body: Record<string, unknown> | null }>
-}
-
-test('Providers replaces and removes a key, then adds one picked from the list with a write-only key', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers')
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('heading', { name: 'Providers' })).toBeVisible()
-  await expect(panel.getByText('API key · added 2026-10-06')).toBeVisible()
-  // Nobody names a connector or types a provider.
-  await expect(panel.getByText(/connector/iu)).toHaveCount(0)
-
-  await keyAction(page, 'OpenAI', 'Replace key')
-  await panel.getByRole('textbox', { name: 'New OpenAI key' }).fill(`${KEY_SECRET_CANARY}-2`)
-  await panel.getByRole('button', { name: 'Replace', exact: true }).click()
-  await expect(toasts(page).filter({ hasText: 'OpenAI key replaced.' })).toBeVisible()
-  await expect(panel.getByText('API key · replaced 2026-10-07')).toBeVisible()
-
-  await keyAction(page, 'OpenAI', 'Remove')
-  const confirm = page.getByRole('alertdialog')
-  await expect(confirm).toContainText('Remove OpenAI?')
-  await confirm.getByRole('button', { name: 'Remove', exact: true }).click()
-  await expect(
-    toasts(page).filter({ hasText: 'OpenAI removed from this computer and its workspaces.' })
-  ).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toHaveCount(0)
-
-  await panel.getByRole('button', { name: 'Add provider' }).click()
-  const add = page.getByRole('dialog', { name: 'Add provider' })
-  await expect(add.getByRole('button', { name: /Sign in/u })).toBeVisible()
-  await add.getByRole('button', { name: 'Add an API key' }).click()
-  const form = page.getByRole('dialog', { name: 'Add an API key' })
-  const picker = form.getByRole('combobox', { name: 'Provider' })
-  await expect(picker).toHaveValue('OpenAI')
-  await picker.fill('Anthropic')
-  await page.getByRole('option', { name: 'Anthropic', exact: true }).click()
-  const key = form.getByLabel('API key', { exact: true })
-  await expect(key).toHaveAttribute('type', 'password')
-  await key.fill(KEY_SECRET_CANARY)
-  await form.getByRole('button', { name: 'Connect' }).click()
-  await expect(toasts(page).filter({ hasText: 'Anthropic connected.' })).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
-  // The provider's own row, with its company mark.
-  const anthropic = panel.locator('[data-slot="provider-row"]').filter({ hasText: 'Anthropic' })
-  await expect(anthropic.getByText('Anthropic', { exact: true })).toBeVisible()
-  await expect(anthropic.locator('[data-provider-mark="anthropic"]')).toBeVisible()
-
-  const created = (await recordedRequests(page)).find(
-    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys/machine')
-  )
-  // The fixture records only the key's length, so the page itself never holds it.
-  expect(created?.body).toEqual({
-    idempotencyKey: expect.any(String),
-    provider: 'anthropic',
-    secret: `<${KEY_SECRET_CANARY.length} characters>`,
-  })
-
-  // The key left once per write and never appears anywhere in the page.
-  expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
-})
-
-test('a second key of a provider is named, and the provider row picks which key is used', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers')
-  const panel = settingsPanel(page, 'Providers')
-  // One key: no picker, only a way to add another.
-  await expect(panel.getByRole('combobox', { name: 'Key for OpenAI' })).toHaveCount(0)
-  await keyAction(page, 'OpenAI', 'Add another key')
-  const form = page.getByRole('dialog', { name: 'Add an API key' })
-  await expect(form.getByRole('combobox', { name: 'Provider' })).toHaveValue('OpenAI (connected)')
-  const name = form.getByRole('textbox', { name: 'Name' })
-  await expect(name).toHaveValue('key-2')
-  await name.fill('work')
-  await form.getByLabel('API key', { exact: true }).fill(KEY_SECRET_CANARY)
-  await form.getByRole('button', { name: 'Connect' }).click()
-  await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
-
-  // The new key is in use; the picker switches back to the first one.
-  const picker = panel.getByRole('combobox', { name: 'Key for OpenAI' })
-  await expect(picker.locator('option:checked')).toHaveText('work')
-  await picker.selectOption({ label: 'Main' })
-  await expect(toasts(page).filter({ hasText: 'OpenAI now uses the Main key.' })).toBeVisible()
-  await expect(picker.locator('option:checked')).toHaveText('Main')
-  await expect.poll(async () => activeConnections(await modelState(page), 'openai').length).toBe(1)
-
-  const created = (await recordedRequests(page)).find(
-    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys/machine')
-  )
-  expect(created?.body).toMatchObject({ provider: 'openai', name: 'work' })
-  expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
-})
-
-type ModelState = {
-  connections: {
-    connectionRef: string
-    provider: string
-    status: string
-    credentialRevision: number
-  }[]
-  defaults: {
-    revision: number
-    lead?: { connectionRef: string; providerModel: string }
-    child?: { connectionRef: string; providerModel: string }
-    direct?: { connectionRef: string; providerModel: string }
-  }
-}
-
-/** The provider fixture's machine: its model connections and saved defaults. */
-async function modelState(page: Page): Promise<ModelState> {
-  return JSON.parse(
-    (await page.locator('#harness-root').getAttribute('data-model-state')) ?? '{}'
-  ) as ModelState
-}
-
-const activeConnections = (state: ModelState, provider: string) =>
-  state.connections.filter((item) => item.provider === provider && item.status === 'active')
-
-/** Makes the named machine calls refuse (`inventory`, `register`, `save`, `revoke`, `race`). */
-async function failModelCalls(page: Page, ...names: string[]) {
-  await page
-    .locator('#harness-root')
-    .evaluate((element, value) => element.setAttribute('data-model-fail', value), names.join(','))
-}
-
-/** Opens a provider row's key menu and picks one of its actions. */
-async function keyAction(page: Page, provider: string, action: string) {
-  await settingsPanel(page, 'Providers')
-    .getByRole('button', { name: `${provider} key actions` })
-    .click()
-  await page.getByRole('menuitem', { name: action, exact: true }).click()
-}
-
-async function replaceOpenAiKey(page: Page) {
-  const panel = settingsPanel(page, 'Providers')
-  await keyAction(page, 'OpenAI', 'Replace key')
-  await panel.getByRole('textbox', { name: 'New OpenAI key' }).fill(`${KEY_SECRET_CANARY}-2`)
-  await panel.getByRole('button', { name: 'Replace', exact: true }).click()
-}
-
-async function addAnthropicKey(page: Page) {
-  const panel = settingsPanel(page, 'Providers')
-  await panel.getByRole('button', { name: 'Add provider' }).click()
-  await page
-    .getByRole('dialog', { name: 'Add provider' })
-    .getByRole('button', { name: 'Add an API key' })
-    .click()
-  const form = page.getByRole('dialog', { name: 'Add an API key' })
-  // OpenAI is connected in these fixtures, so the first available provider is Anthropic.
-  await expect(form.getByRole('combobox', { name: 'Provider', exact: true })).toHaveValue(
-    'Anthropic'
-  )
-  await form.getByLabel('API key', { exact: true }).fill(KEY_SECRET_CANARY)
-  await form.getByRole('button', { name: 'Connect' }).click()
-  await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
-}
-
-test('a key saved before automatic setup is set up from its row and becomes the lead model', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers')
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByText('API key · added 2026-10-06 · Models not set up')).toBeVisible()
-  expect((await modelState(page)).connections).toEqual([])
-
-  await panel.getByRole('button', { name: 'Set up OpenAI models' }).click()
-  await expect(
-    toasts(page).filter({ hasText: 'OpenAI models are set up. The lead now uses gpt-5.5.' })
-  ).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
-  const state = await modelState(page)
-  const [openai] = activeConnections(state, 'openai')
-  expect(state.connections).toHaveLength(1)
-  expect(state.defaults).toEqual({
-    revision: 1,
-    lead: { connectionRef: openai!.connectionRef, providerModel: 'gpt-5.5' },
-    child: { connectionRef: openai!.connectionRef, providerModel: 'gpt-5.5' },
-  })
-})
-
-test('replacing a key moves the lead, subtasks and direct sessions to it with their models', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers', {
-    modelSeed: 'registered',
-  })
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
-  await replaceOpenAiKey(page)
-  await expect(
-    toasts(page).filter({
-      hasText: 'OpenAI key replaced. The lead, tasks and direct sessions now use the new key.',
-    })
-  ).toBeVisible()
-
-  const state = await modelState(page)
-  const [current] = activeConnections(state, 'openai')
-  expect(current).toMatchObject({ credentialRevision: 2 })
-  expect(current!.connectionRef).not.toBe('mconn_seed_openai')
-  expect(state.defaults).toEqual({
-    revision: 5,
-    lead: { connectionRef: current!.connectionRef, providerModel: 'gpt-5.5' },
-    child: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
-    direct: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
-  })
-  // The old connection went only once nothing named it.
-  expect(state.connections.find((item) => item.connectionRef === 'mconn_seed_openai')?.status).toBe(
-    'revoked'
-  )
-  expect(activeConnections(state, 'anthropic')).toHaveLength(1)
-})
-
-test('replacing a key leaves roles on other providers as they were', async ({ page }) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers', {
-    modelSeed: 'registered',
-  })
-  // Put the lead on Anthropic first, in Octy › Agent models, as a person would.
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await settings.getByRole('tab', { name: 'Octy', exact: true }).click()
-  await settingsPanel(page, 'Octy')
-    .getByRole('combobox', { name: /^Lead\b/u })
-    .click()
-  await page
-    .getByRole('option')
-    .filter({ hasText: 'Claude Sonnet 5.5' })
-    .filter({ hasText: 'Anthropic' })
-    .click()
-  await expect
-    .poll(async () => (await modelState(page)).defaults.lead?.connectionRef)
-    .toBe('mconn_seed_anthropic')
-
-  await settings.getByRole('tab', { name: 'Providers', exact: true }).click()
-  await replaceOpenAiKey(page)
-  await expect(
-    toasts(page).filter({
-      hasText: 'OpenAI key replaced. Tasks and direct sessions now use the new key.',
-    })
-  ).toBeVisible()
-  const state = await modelState(page)
-  const [current] = activeConnections(state, 'openai')
-  expect(state.defaults).toEqual({
-    revision: 6,
-    lead: { connectionRef: 'mconn_seed_anthropic', providerModel: 'claude-sonnet-5-5' },
-    child: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
-    direct: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
-  })
-})
-
-test('a failed model registration is reported, and Set up models finishes it without a duplicate', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers', {
-    modelSeed: 'registered',
-  })
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
-  // A second Anthropic key cannot be added while one is connected, so remove it first.
-  await keyAction(page, 'Anthropic', 'Remove')
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click()
-  await expect(
-    toasts(page).filter({ hasText: 'Anthropic removed from this computer and its workspaces.' })
-  ).toBeVisible()
-
-  await failModelCalls(page, 'register')
-  await addAnthropicKey(page)
-  await expect(
-    toasts(page).filter({
-      hasText:
-        'The Anthropic key is saved, but its models could not be set up. Use Set up models on its row to try again.',
-    })
-  ).toBeVisible()
-  await expect(panel.getByText(/Models not set up/u)).toBeVisible()
-  expect(activeConnections(await modelState(page), 'anthropic')).toEqual([])
-
-  await failModelCalls(page)
-  await panel.getByRole('button', { name: 'Set up Anthropic models' }).click()
-  await expect(toasts(page).filter({ hasText: 'Anthropic models are set up.' })).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Set up Anthropic models' })).toHaveCount(0)
-  // The retry reused the saved key: one write of it, one connection.
-  const writes = (await recordedRequests(page)).filter(
-    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys/machine')
-  )
-  expect(writes).toHaveLength(1)
-  expect(activeConnections(await modelState(page), 'anthropic')).toHaveLength(1)
-})
-
-test('a model inventory that cannot be read is a failed setup, not a silent success', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers')
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toBeVisible()
-  await failModelCalls(page, 'inventory')
-  await addAnthropicKey(page)
-  await expect(
-    toasts(page).filter({
-      hasText: 'The Anthropic key is saved, but its models could not be set up.',
-    })
-  ).toBeVisible()
-  await expect(toasts(page).filter({ hasText: 'Anthropic connected.' })).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'Set up Anthropic models' })).toBeVisible()
-  expect((await modelState(page)).connections).toEqual([])
-
-  await failModelCalls(page)
-  await panel.getByRole('button', { name: 'Set up Anthropic models' }).click()
-  await expect(toasts(page).filter({ hasText: /Anthropic models are set up\./u })).toBeVisible()
-})
-
-test('a defaults save that loses a race is retried on the new revision', async ({ page }) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers', {
-    modelSeed: 'registered',
-  })
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
-  await failModelCalls(page, 'race')
-  await replaceOpenAiKey(page)
-  await expect(toasts(page).filter({ hasText: /OpenAI key replaced\./u })).toBeVisible()
-  const state = await modelState(page)
-  const [current] = activeConnections(state, 'openai')
-  // The other writer's save took revision 5; this one saved on top of it.
-  expect(state.defaults.revision).toBe(6)
-  expect(state.defaults.lead).toEqual({
-    connectionRef: current!.connectionRef,
-    providerModel: 'gpt-5.5',
-  })
-})
-
-test('defaults that cannot be saved keep the old connection working until the retry moves them', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers', {
-    modelSeed: 'registered',
-  })
-  const panel = settingsPanel(page, 'Providers')
-  await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
-  await failModelCalls(page, 'save')
-  await replaceOpenAiKey(page)
-  await expect(
-    toasts(page).filter({
-      hasText:
-        'OpenAI models are registered, but the default models could not be updated. Use Set up models on its row to try again.',
-    })
-  ).toBeVisible()
-  let state = await modelState(page)
-  // Nothing was revoked while the defaults still name the old connection.
-  expect(state.connections.find((item) => item.connectionRef === 'mconn_seed_openai')?.status).toBe(
-    'active'
-  )
-  expect(state.defaults.lead?.connectionRef).toBe('mconn_seed_openai')
-
-  await failModelCalls(page)
-  await panel.getByRole('button', { name: 'Set up OpenAI models' }).click()
-  await expect(toasts(page).filter({ hasText: 'OpenAI models are set up.' })).toBeVisible()
-  state = await modelState(page)
-  const [current] = activeConnections(state, 'openai')
-  expect(activeConnections(state, 'openai')).toHaveLength(1)
-  expect(current).toMatchObject({ credentialRevision: 2 })
-  for (const role of ['lead', 'child', 'direct'] as const)
-    expect(state.defaults[role]?.connectionRef).toBe(current!.connectionRef)
-})
-
-/** Closes Settings and opens it again, so the Providers pane mounts fresh. */
-async function reopenSettings(page: Page) {
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Open settings fixture' }).click()
-  await expect(
-    settingsPanel(page, 'Providers').getByRole('heading', { name: 'Providers' })
-  ).toBeVisible()
-}
-
-for (const failure of ['register', 'save'] as const)
-  test(`a replacement whose ${failure === 'register' ? 'registration' : 'defaults save'} failed still offers Set up models after Settings reopens`, async ({
-    page,
-  }) => {
-    await openControlPlaneHarness(page, 'scoped', 'providers', {
-      modelSeed: 'registered',
-    })
-    const panel = settingsPanel(page, 'Providers')
-    await expect(panel.getByRole('button', { name: 'OpenAI key actions' })).toBeVisible()
-    await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
-    await failModelCalls(page, failure)
-    await replaceOpenAiKey(page)
-    await expect(
-      toasts(page).filter({ hasText: 'Use Set up models on its row to try again.' })
-    ).toBeVisible()
-
-    // A fresh pane knows nothing of the failure; the machine's state still says setup is due.
-    await reopenSettings(page)
-    const reopened = settingsPanel(page, 'Providers')
-    await expect(
-      reopened.getByText('API key · replaced 2026-10-07 · Models not set up')
-    ).toBeVisible()
-    let state = await modelState(page)
-    expect(state.defaults.lead?.connectionRef).toBe('mconn_seed_openai')
-    expect(
-      state.connections.find((item) => item.connectionRef === 'mconn_seed_openai')?.status
-    ).toBe('active')
-
-    await failModelCalls(page)
-    await reopened.getByRole('button', { name: 'Set up OpenAI models' }).click()
-    await expect(toasts(page).filter({ hasText: 'OpenAI models are set up.' })).toBeVisible()
-    await expect(reopened.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
-    state = await modelState(page)
-    const [current] = activeConnections(state, 'openai')
-    expect(activeConnections(state, 'openai')).toHaveLength(1)
-    expect(current).toMatchObject({ credentialRevision: 2 })
-    expect(state.defaults).toMatchObject({
-      lead: { connectionRef: current!.connectionRef, providerModel: 'gpt-5.5' },
-      child: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
-      direct: { connectionRef: current!.connectionRef, providerModel: 'gpt-5-mini' },
-    })
-
-    // Once finished, it stays finished across another reopen.
-    await reopenSettings(page)
-    await expect(
-      settingsPanel(page, 'Providers').getByRole('button', { name: 'Set up OpenAI models' })
-    ).toHaveCount(0)
-  })
-
 test('Sign in runs the harness sign-in and lists the subscription as signed in', async ({
   page,
 }) => {
@@ -1100,21 +668,15 @@ test('Sign in runs the harness sign-in and lists the subscription as signed in',
     connections: true,
   })
   const panel = settingsPanel(page, 'Providers')
-  await panel.getByRole('button', { name: 'Add provider' }).click()
-  await page
-    .getByRole('dialog', { name: 'Add provider' })
-    .getByRole('button', { name: /Sign in/u })
-    .click()
-  const signIn = page.getByRole('dialog', { name: 'Sign in' })
-  await expect(signIn.getByText('Anthropic', { exact: true })).toBeVisible()
-  await expect(signIn.getByText('OpenAI', { exact: true })).toBeVisible()
-  await signIn.getByRole('button', { name: 'Sign in to Anthropic' }).click()
+  const subscription = panel.locator('[data-provider="claude-code"]')
+  await expect(subscription.getByText('Anthropic', { exact: true })).toBeVisible()
+  await subscription.getByRole('button', { name: 'Sign in to Anthropic' }).click()
   await expect(
     page
       .getByRole('region', { name: /^Notifications/ })
       .getByText('Signed in to Anthropic.', { exact: true })
   ).toBeVisible()
-  await expect(panel.getByText('Runs Claude Code sessions. Octy needs an API key.')).toBeVisible()
+  await expect(subscription.getByText('Signed in', { exact: true })).toBeVisible()
 })
 
 test('outside the desktop app providers say they stay on the workspace machine', async ({

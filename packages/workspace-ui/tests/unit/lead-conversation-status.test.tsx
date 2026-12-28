@@ -53,7 +53,6 @@ function mount(ready: boolean) {
     listMessages: async () => ({ messages: [] }),
     getChannelLeadTurn: async () => ({ leadTurn: null }),
     getModelSelectionFunding: async () => ({ funding: { state: 'unavailable' } }),
-    listProviderKeys: async () => ({ canManage: false, connections: [] }),
     listModelConnections: async () => ({
       availability: 'available',
       canManage: true,
@@ -127,7 +126,7 @@ const text = () => document.body.textContent ?? ''
 
 test('the header says Needs setup while no model can run the conversation', async () => {
   mount(false)
-  await until(() => text().includes('Octy needs a provider API key.'), 'the composer line')
+  await until(() => text().includes('Octy needs a provider.'), 'the composer line')
   await until(() => text().includes('Needs setup'), 'the header status')
   expect(text()).not.toContain('Configured')
 })

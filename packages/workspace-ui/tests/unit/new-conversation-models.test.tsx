@@ -86,7 +86,6 @@ test('a picked model stays picked, and is sent, when the models cannot be read a
         canManage: true,
         defaults: { revision: 1, lead: { connectionRef, providerModel: 'model-default' } },
       }),
-    listProviderKeys: async () => ({ canManage: false, connections: [] }),
     localAgentPort: () => undefined,
   }
   const started: { requestedChoices: { lead?: { providerModel: string } } }[] = []

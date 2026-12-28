@@ -43,9 +43,6 @@ export type RoamProviderSignIn =
     }>
   | Readonly<{ state: 'signed_in'; provider: string }>
 
-/** A key Adea itself keeps on this computer, for what still runs on the Pi host. */
-export type RoamSavedKey = Readonly<{ credentialId: string; type: string; connectorRef: string }>
-
 type InPlace = Readonly<{ workspace?: string }>
 type Target = InPlace & Readonly<{ type: string; replace?: string }>
 type Nothing = Readonly<Record<string, never>>
@@ -78,14 +75,5 @@ export interface RoamProviderOps {
     mode: 'call'
     input: InPlace & Readonly<{ provider: string }>
     output: null
-  }
-  /** Answered by the desktop, not by Roam. */
-  'providers.saved': { mode: 'call'; input: Nothing; output: readonly RoamSavedKey[] }
-  /** Copies one saved key into Roam, on this computer. The saved key stays; its secret never comes
-   * to the window. */
-  'providers.copyKey': {
-    mode: 'call'
-    input: InPlace & Readonly<{ credentialId: string; replace?: string }>
-    output: Readonly<{ provider: string }>
   }
 }

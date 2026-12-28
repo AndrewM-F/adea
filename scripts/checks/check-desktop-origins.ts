@@ -121,11 +121,6 @@ export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly str
     files: ['apps/desktop/shell/src/dev-runtime/browser/headless-shell-pin.json'],
   },
   {
-    origin: 'https://archive.invalid',
-    reason: 'a reserved base for parsing a relative archive path; never requested',
-    files: ['apps/desktop/shell/src/local-agent/legacy-archive.ts'],
-  },
-  {
     origin: 'http://local.invalid',
     reason: 'a reserved base for parsing a relative request path; never requested',
     files: ['apps/desktop/shell/src/local-agent/roam-pilot.ts'],

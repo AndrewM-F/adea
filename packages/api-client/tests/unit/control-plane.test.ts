@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createApiClient } from '../../src'
 
-describe('Workspace Skills and provider keys API client', () => {
+describe('runtime nodes and launch decisions API client', () => {
   test('reads one registered node inventory with encoded workspace, node and cursor', async () => {
     let request: Request | undefined
     const client = createApiClient({
@@ -57,44 +57,5 @@ describe('Workspace Skills and provider keys API client', () => {
       Array.from({ length: 3 }, () => ['POST', '/api/workspaces/workspace%201/decisions/resolve'])
     )
     expect(await requests[0]!.json()).toEqual(envelope)
-  })
-  test('routes every call under the workspace and keeps secrets out of URLs', async () => {
-    const requests: Request[] = []
-    const client = createApiClient({
-      baseUrl: 'https://hq.example/api',
-      fetchImpl: async (input, init) => {
-        requests.push(new Request(input, init))
-        return Response.json({})
-      },
-    })
-    const key = 'idempotency-key-0001'
-    await client.listProviderKeys('workspace 1')
-    await client.createProviderKey('workspace 1', {
-      connectorRef: 'openai:default',
-      idempotencyKey: key,
-      provider: 'openai',
-      secret: 'secret-value-canary',
-    })
-    await client.rotateProviderKey('workspace 1', 'crd_1', {
-      expectedRevision: 1,
-      idempotencyKey: key,
-      secret: 'secret-value-canary',
-    })
-    await client.revokeProviderKey('workspace 1', 'crd_1', { idempotencyKey: key })
-
-    expect(
-      requests.map((request) => [
-        request.method,
-        new URL(request.url).pathname + new URL(request.url).search,
-      ])
-    ).toEqual([
-      ['GET', '/api/workspaces/workspace%201/provider-keys'],
-      ['POST', '/api/workspaces/workspace%201/provider-keys'],
-      ['POST', '/api/workspaces/workspace%201/provider-keys/crd_1/rotate'],
-      ['POST', '/api/workspaces/workspace%201/provider-keys/crd_1/revoke'],
-    ])
-    for (const request of requests) expect(request.url).not.toContain('secret-value-canary')
-    expect(await requests[1]!.json()).toMatchObject({ secret: 'secret-value-canary' })
-    expect(requests[1]!.headers.get('content-type')).toBe('application/json')
   })
 })

@@ -1,14 +1,14 @@
-// Settings › Octy › Pi host: the chip and switch follow the host on this computer while it starts,
-// when a read fails for a moment, and when it is started elsewhere on the page.
+// Settings › Octy › Pi host: the chip and switch follow the host on this computer while it starts
+// and when a read fails for a moment, and say why it is not running.
 import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
-const { controlPlaneQueryKeys } = await import('@adea-ai/data/control-plane')
 const { OctyHostSection, OctySpendCapRow } = await import('../../src/octy-settings')
+const { piHostProblem } = await import('../../src/pi-host-status')
+const { onSystem } = await import('./on-system')
 
 let dispose: (() => void) | undefined
 beforeEach(() => {
@@ -38,17 +38,8 @@ const later = async (ms: number) => {
 function mount(client: Record<string, unknown>, Row = OctyHostSection) {
   const host = document.createElement('div')
   document.body.append(host)
-  const full = { listProviderKeys: async () => ({ canManage: true, connections: [] }), ...client }
-  const queryClient = new QueryClient()
-  dispose = render(
-    () => (
-      <QueryClientProvider client={queryClient}>
-        <Row client={full as never} workspaceId="wsp-1" />
-      </QueryClientProvider>
-    ),
-    host
-  )
-  return { host, queryClient }
+  dispose = render(() => <Row client={client as never} workspaceId="wsp-1" />, host)
+  return { host }
 }
 const chip = (host: HTMLElement) => host.querySelector('[data-pi-host-status]')?.textContent?.trim()
 const toggle = (host: HTMLElement) => host.querySelector<HTMLInputElement>('input[role="switch"]')
@@ -69,6 +60,7 @@ test('a read that fails for a moment is asked again, and never says the app is m
   await settle()
   expect(host.textContent).not.toContain('Needs ADEA Desktop')
   await later(5_000)
+  await later(5_000)
   expect(chip(host)).toBe('Running')
   expect(toggle(host)!.disabled).toBe(false)
 })
@@ -85,17 +77,13 @@ test('a browser and a member who cannot manage the workspace each read why', asy
   expect(toggle(member.host)).toBeNull()
 })
 
-test('a host started elsewhere on the page shows as running here', async () => {
-  let status = 'host_not_ready'
-  const { host, queryClient } = mount({ piHostSwitch: async () => ({ status, enabled: true }) })
+const locked = () => piHostProblem('credential_store_unavailable')
+test('a host that cannot run says what to do about it', async () => {
+  const { host } = mount({ piHostSwitch: async () => ({ status: 'no_bundle', enabled: true }) })
   await settle()
-  expect(chip(host)).toBe('Not running')
-  // Start Pi host under Agent models: the host serves, and the keys are read again.
-  status = 'running'
-  await later(10)
-  void queryClient.refetchQueries({ queryKey: controlPlaneQueryKeys.providerKeys('wsp-1') })
-  await settle()
-  expect(chip(host)).toBe('Running')
+  expect(host.textContent).toContain('This build has no Pi host.')
+  onSystem('MacIntel', () => expect(locked()).toStartWith('It can’t open the Keychain.'))
+  onSystem('Win32', () => expect(locked()).toStartWith('ADEA can’t open your system keyring.'))
 })
 
 test('an answer asked for before the switch moved does not move it back', async () => {

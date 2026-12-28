@@ -19,7 +19,7 @@ import {
 } from '../../../../../packages/types/src/direct-pair'
 import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-device-relay'
 
-import { createControlGate, type ControlGateWithCarryIn } from '../pi-device/control-gate'
+import { createControlGate } from '../pi-device/control-gate'
 import {
   controlGrantsPath,
   createControlGrantStore,
@@ -32,7 +32,6 @@ import {
   type DirectReverseOffer,
 } from '../pi-device/direct-reverse-offer'
 
-import { directContentKeyStatePath, directContentKeyWraps } from '../pi-device/direct-content-keys'
 import {
   createDirectDevHandler,
   type DirectDevHandler,
@@ -153,7 +152,7 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     if (!input) throw new Error('this machine has no device-local pairing')
     return input
   }
-  // Keyring changes run one at a time; a forward waits for the ones already queued.
+  // Keyring changes run one at a time; a request waits for the ones already queued.
   let chain: Promise<unknown> = Promise.resolve()
   // The verified keyring, kept in memory so an unauthenticated keyring read or envelope does not
   // cost a file read and a signature check. Every queued change drops it.
@@ -176,7 +175,6 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     }
     return cached.keyring
   }
-  let refusedRevision: number | undefined
   const grants =
     options.grants ?? createControlGrantStore({ path: controlGrantsPath(options.dataDir) })
   // This machine's own keys, derived once per keyring file (deriving signs the base keyring).
@@ -186,20 +184,21 @@ export function startDirectService(options: DirectServiceOptions): DirectService
       own = { statePath: input.statePath, keys: directOwnKeyIds(input) }
     return own.keys
   }
-  let gate: { statePath: string; check: ControlGateWithCarryIn } | undefined
-  const gateFor = (input: DirectKeyringInput) => {
+  let gate: { statePath: string; carryIn: () => Promise<void> } | undefined
+  /** Gives the sessions paired before grants the access they had, as grants. */
+  const carryIn = (input: DirectKeyringInput) => {
     if (gate?.statePath !== input.statePath)
       gate = {
         statePath: input.statePath,
-        check: createControlGate({
+        carryIn: createControlGate({
           store: grants,
           workspaceId: input.pairing.controlPlaneWorkspaceId,
           via: 'direct',
           keyring: currentKeyring,
           own: () => ownKeys(input),
-        }),
+        }).carryIn,
       }
-    return gate.check
+    return gate.carryIn()
   }
 
   // Dev requests (adea#315): opened and checked against this machine's grants, then run by the app.
@@ -362,38 +361,15 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     scope: options.scope,
     ...(options.port === undefined ? {} : { port: options.port }),
     pairing,
-    host: localHost,
-    keyringAvailable: () => directIdentity() !== undefined,
+    available: () => directIdentity() !== undefined,
     keyring: currentKeyring,
-    // Rotating a version writes its state, so a read runs in the keyring queue, after any revocation.
-    contentKeyWraps: (recipientKeyId) =>
-      queue(async () => {
-        const input = required()
-        return directContentKeyWraps({
-          identity: input.identity,
-          keyring: await readDirectKeyring(input),
-          statePath: directContentKeyStatePath(input.statePath),
-          recipientKeyId,
-        })
-      }),
     barrier: () => chain,
-    gate: (envelope) => {
-      const input = keyringInput()
-      return input ? gateFor(input)(envelope) : Promise.resolve(undefined)
-    },
     reverseOffer,
     dev: (envelope, extendHarnessDeadline) => {
       const input = keyringInput()
       return input
         ? devFor(input)(envelope, extendHarnessDeadline)
         : Promise.resolve({ status: 503, body: { code: 'RELAY_DEVICE_OFFLINE' } })
-    },
-    onKeyringRefused: (revision) => {
-      if (refusedRevision === revision) return
-      refusedRevision = revision
-      options.log(
-        `the Pi host holds a newer direct keyring than revision ${revision} on disk (was the keyring file deleted or restored?), so nothing is forwarded; paired sessions stay refused until it is resolved`
-      )
     },
   })
   options.log(
@@ -431,8 +407,7 @@ export function startDirectService(options: DirectServiceOptions): DirectService
     const input = keyringInput()
     if (!input) return
     const workspaceId = input.pairing.controlPlaneWorkspaceId
-    // Sessions paired before grants keep the access they had, as grants.
-    await gateFor(input).carryIn()
+    await carryIn(input)
     const before = await directKeyringSessions(input, await currentKeyring())
     const requested = new Set(readRelayRevocations(options.dataDir))
     // A grant revoked here (Settings, or another tool) revokes its key in the keyring too.

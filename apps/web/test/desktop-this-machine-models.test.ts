@@ -29,16 +29,14 @@ test('this computer’s models go to its local agent over the bridge', async () 
 })
 
 test('a refused model call keeps the machine’s reason code', async () => {
-  // The bridge passes only the message on; Providers reads `code` to say the key was refused.
+  // The bridge passes only the message on; the pickers read `code` to say why.
   refusal = 'PROVIDER_POLICY_DENIED'
   try {
     const port = createDesktopLocalAgentPort()
     const direct = createDesktopThisMachineModels()
-    expect(await port.call('models', 'createModelConnection', ['w']).catch((e) => e)).toMatchObject(
-      {
-        code: 'PROVIDER_POLICY_DENIED',
-      }
-    )
+    expect(
+      await port.call('models', 'getWorkspaceModelDefaults', ['w']).catch((e) => e)
+    ).toMatchObject({ code: 'PROVIDER_POLICY_DENIED' })
     expect(await direct.listModelConnections('w').catch((e) => e)).toMatchObject({
       code: 'PROVIDER_POLICY_DENIED',
     })

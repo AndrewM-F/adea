@@ -15,8 +15,8 @@ against the environment you mean to change.
 ## Contract 4 consumer boundary
 
 The SDK administration, marketplace, project-state, Dev launch decision and local
-lead relay requests now use public contract 4.0. The desktop local provider-key,
-decision and Pi-session producers use the same outer version. Runtime discovery accepts only
+lead relay requests now use public contract 4.0. The desktop local decision
+producer uses the same outer version. Runtime discovery accepts only
 machine-owned `local_device` connections (`managed_local` or `external_local`);
 the pinned SDK rejects retired cloud/remote-host vocabulary before projection.
 Major-3 SDK responses fail closed rather than silently falling back. The separate
@@ -94,15 +94,10 @@ production backend readiness.
   `DEVICE_SYNC_READER_KEY_ID=enabled`: a Control Plane from before log
   compaction (CP !84) refuses the field there and every pull would fail.
   Leave it unset until that Control Plane is deployed.
-- **Provider keys never reach a hosted Control Plane.** Model provider API
-  keys (Settings › Machines › Providers) live only in the
-  vault of the Pi host on the workspace's machine. No Adea web route accepts
-  one: the desktop app on that machine answers every
-  `/api/workspaces/{id}/provider-keys` call itself against the loopback host
-  (`apps/desktop/shell/src/pi-device/local-credentials.ts`), signed by the
-  machine's local service key, and asks the cloud only whether the caller may
-  manage the workspace. A provider the host cannot use is refused, never
-  forwarded.
+- **Provider keys never reach Adea or a Control Plane.** Model provider API
+  keys (Settings › Machines › Providers) are saved in Pi Roam's own store on
+  the computer they are typed on. No Adea web route accepts one, and the
+  window's other devices can neither read nor change them.
 - **Automations stay on the machine (adea#400; Workflows until adea#445).**
   Settings › Machines › Octy › Automations lists, saves, approves, runs and
   cancels the workspace's own automations on the Pi host of the machine it is
@@ -173,8 +168,8 @@ one. Control Plane asks
 `POST /api/v1/roam-spending/person` whether the person still holds `runtime.invoke`, before each paid
 request. The answer is yes or no and nothing else.
 
-The desktop uses such a ticket only while its `roamTurns` setting is on, which is off by default and
-has no switch in the app yet. Pi Roam then gets the workspace's model as its only one in that workspace's
+The desktop uses such a ticket for that workspace's chats. Pi Roam then gets the workspace's model as
+its only one in that workspace's
 place: the person's own providers are turned off there and stay on in their own workspace. The model's
 key never leaves that host. Windows is left out until Roam has been checked reading the ticket there.
 

@@ -1,5 +1,5 @@
 // The signed-in desktop session lives in the Keychain (desktop-auth-store.ts). Every identity
-// consumer (the Pi device manager, the loopback provider-key route, and the identity authority's
+// consumer (the Pi device manager, the loopback route of the Pi host's switch, and the identity authority's
 // eligibility re-check) reads it through the one shared loader. Pins the regression where they read
 // a retired `desktop-state/session.sealed` file instead, found it absent, and fell back to local mode
 // while the user was signed in: a valid Keychain session with no legacy file is seen, an absent
@@ -35,11 +35,9 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createPiDeviceManager } from '../shell/src/pi-device'
-import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import {
-  handlePiDeviceCredentialRequest,
+  handlePiHostSwitchRequest,
   type LocalCredentialContext,
-  type PiDeviceLocalHost,
 } from '../shell/src/pi-device/local-credentials'
 
 const SESSION = {
@@ -229,8 +227,8 @@ describe('the Pi device manager reads the Keychain session', () => {
   })
 })
 
-describe('the loopback provider-key route reads the Keychain session', () => {
-  const route = `http://127.0.0.1:5199/api/workspaces/${WORKSPACE}/provider-keys`
+describe("the loopback route of the Pi host's switch reads the Keychain session", () => {
+  const route = `http://127.0.0.1:5199/api/workspaces/${WORKSPACE}/provider-keys/host`
   const request = () =>
     new Request(route, {
       headers: {
@@ -238,37 +236,16 @@ describe('the loopback provider-key route reads the Keychain session', () => {
         'x-adea-desktop-session': SESSION.sessionId,
       },
     })
-  const host: PiDeviceLocalHost = {
-    workspaceId: WORKSPACE,
-    hostOrigin: 'http://127.0.0.1:3210',
-    pairing: {
-      runtimeNodeId: '6f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a',
-      runtimeNodeRefId: 'rnr_01JABCDEF0123456789ABCDEFG',
-      assertionIssuer: 'https://runtime-nodes.adea.invalid/rnr_01JABCDEF0123456789ABCDEFG',
-      keyId: '7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
-      controlPlaneWorkspaceId: 'wsp_01JABCDEF0123456789ABCDEFG',
-    },
-    identity: derivePiDeviceIdentity(Buffer.alloc(32, 9)),
-    ready: () => true,
-    recheck: () => undefined,
-  }
   function context(session: LocalCredentialContext['session']) {
     const cloudCalls: Request[] = []
     const value: LocalCredentialContext = {
-      host: () => host,
+      host: () => undefined,
       session,
       cloud: async (forwarded) => {
         cloudCalls.push(forwarded)
         return Response.json({ invitations: [] })
       },
-      fetchImpl: (async (_url: URL | string, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body))
-        return Response.json({
-          requestId: body.requestId,
-          correlation: body.correlation,
-          data: { credentials: [] },
-        })
-      }) as typeof fetch,
+      control: { status: () => 'running' },
     }
     return { value, cloudCalls }
   }
@@ -276,9 +253,9 @@ describe('the loopback provider-key route reads the Keychain session', () => {
   test('a Keychain session with no legacy file is this machine’s session', async () => {
     const dir = dataDir()
     const { value, cloudCalls } = context(loader(dir, signedIn()))
-    const response = await handlePiDeviceCredentialRequest(request(), value)
+    const response = await handlePiHostSwitchRequest(request(), value)
     // Not refused as unauthenticated: the shell matched the presented session to the Keychain's
-    // and asked the cloud whether that session may manage keys.
+    // and asked the cloud whether that session may manage the workspace.
     expect(response?.status).toBe(200)
     expect(cloudCalls).toHaveLength(1)
     expect(cloudCalls[0]!.headers.get('authorization')).toBe(`Desktop ${SESSION.credential}`)
@@ -287,14 +264,14 @@ describe('the loopback provider-key route reads the Keychain session', () => {
 
   test('with no Keychain session the presented session is refused', async () => {
     const { value, cloudCalls } = context(loader(dataDir(), createMemoryKeychainPort()))
-    const response = await handlePiDeviceCredentialRequest(request(), value)
+    const response = await handlePiHostSwitchRequest(request(), value)
     expect(response?.status).toBe(401)
     expect(cloudCalls).toEqual([])
   })
 
   test('a Keychain failure is refused as unavailable, never as signed out', async () => {
     const { value, cloudCalls } = context(loader(dataDir(), failing()))
-    const response = await handlePiDeviceCredentialRequest(request(), value)
+    const response = await handlePiHostSwitchRequest(request(), value)
     expect(response?.status).toBe(503)
     expect((await response!.json()).code).toBe('credential_store_unavailable')
     expect(cloudCalls).toEqual([])

@@ -36,7 +36,7 @@ import type { TaskRunNote } from './task-run-notes'
 
 /**
  * The board and Octy, in step (#kanban-agents): a queued task the lead may take is picked up by this
- * machine's lead (Pi host), moved to In progress, run as a lead turn in its own conversation, and
+ * machine's lead, moved to In progress, run as a lead turn in its own conversation, and
  * moved to In review when the lead finishes (or straight to Completed, when the person turned review
  * off). One task runs at a time per workspace, in priority order. Everything goes through the routes the board and the Agent view already use, so it works
  * the same with no account (the machine's own store) and signed in (Adea, relayed to the machine).
@@ -482,7 +482,7 @@ export function taskRunBlockedCopy(error: unknown): string {
   if (error instanceof MachineNotConnectedError) return 'Waiting for your machine to connect.'
   if (error instanceof ApiClientError) {
     if (error.status === 503 || error.code === 'local_agent_unavailable')
-      return 'Waiting for the Pi host to start.'
+      return 'Waiting for Pi Roam to start.'
     if (error.status === 401 || error.status === 403) return 'Sign in again so Octy can start.'
   }
   if (leadTurnRefusalState(error)) return 'Octy can’t start this here. Open its conversation.'

@@ -3,55 +3,14 @@ import type {
   ApiModelFundingView,
   AgentHqModelConnectionsClient,
 } from '@adea-ai/api-client/model-connections'
+import { ModelMetadataUnavailable } from '@adea-ai/api-client/model-projections'
 import {
   currentModelFundingView,
   modelConnectionsQueryKeys,
   modelConnectionsQueryOptions,
-  modelConnectionsMutationOptions,
+  MODELS_STARTING_POLL_MS,
 } from '../../src/model-connections'
 import { QueryClient } from '@tanstack/solid-query'
-
-test('model registration and revocation refresh inventory without treating mutations as ready', async () => {
-  const received: unknown[] = []
-  const client = {
-    createModelConnection: async (workspaceId: string, input: unknown) => {
-      received.push({ workspaceId, input })
-      return { connection: { models: [] } }
-    },
-    revokeModelConnection: async (workspaceId: string, input: unknown) => {
-      received.push({ workspaceId, input })
-      return { connection: { models: [] } }
-    },
-  } as unknown as AgentHqModelConnectionsClient
-  const queries = new QueryClient()
-  const workspaceInventoryKey = modelConnectionsQueryKeys.listForClient('workspace', 1)
-  const otherInventoryKey = modelConnectionsQueryKeys.listForClient('other', 2)
-  queries.setQueryData(workspaceInventoryKey, { connections: [] })
-  queries.setQueryData(otherInventoryKey, { connections: [] })
-  const create = modelConnectionsMutationOptions.create(client, queries, 'workspace')
-  const revoke = modelConnectionsMutationOptions.revoke(client, queries, 'workspace')
-  const registerInput = {
-    credentialRef: 'crd_existing',
-    credentialRevision: 1,
-    idempotencyKey: 'register-model:one',
-  }
-  const revokeInput = {
-    connectionRef: 'mconn_existing',
-    expectedRevision: 1,
-    idempotencyKey: 'revoke-model:one',
-  }
-  expect(await create.mutationFn(registerInput)).toEqual({ connection: { models: [] } })
-  await create.onSuccess()
-  expect(queries.getQueryState(workspaceInventoryKey)?.isInvalidated).toBeTrue()
-  expect(queries.getQueryState(otherInventoryKey)?.isInvalidated).toBeFalse()
-  await revoke.mutationFn(revokeInput)
-  await revoke.onSuccess()
-  expect(received).toEqual([
-    { workspaceId: 'workspace', input: registerInput },
-    { workspaceId: 'workspace', input: revokeInput },
-  ])
-  queries.clear()
-})
 
 test('model inventory cache identity is isolated between signed clients under one workspace', async () => {
   const first = { listModelConnections: async () => ({ owner: 'first' }) }
@@ -193,4 +152,15 @@ test('expired payer disclosure loses payer fields and preserves only accepted bi
     state: 'blocked',
     reasonCode: 'READINESS_UNAVAILABLE',
   })
+})
+
+test('models a starting machine cannot tell yet are asked for again; other failures wait for Retry', () => {
+  const { refetchInterval } = modelConnectionsQueryOptions.list(
+    {} as AgentHqModelConnectionsClient,
+    'workspace'
+  )
+  const after = (error: unknown) => refetchInterval({ state: { error } })
+  expect(after(new ModelMetadataUnavailable('READINESS_UNAVAILABLE'))).toBe(MODELS_STARTING_POLL_MS)
+  expect(after(new ModelMetadataUnavailable('PROVIDER_POLICY_DENIED'))).toBe(false)
+  expect(after(null)).toBe(false)
 })

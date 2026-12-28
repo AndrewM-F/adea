@@ -9,6 +9,7 @@ import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { scriptedEngine } from './support/engine-stand-in'
 
 const WORKSPACE = '0b0e7c5a-6f0e-4a55-8f5e-2f1f5f7c1a11'
 const HOME = '7d8c1c52-1b0f-4d0c-9c54-0a3f1de3b222'
@@ -100,15 +101,13 @@ function world() {
       const account = state.paired ?? device
       return {
         workspaceId: state.paired ? WORKSPACE : HOME,
-        hostOrigin: 'http://127.0.0.1:1',
-        identity: account.identity,
         pairing: account.pairing,
-        ready: () => true,
         ...(state.paired
           ? { signedIn: { sessionId: state.paired.sessionId, contentKeys: async () => [] } }
           : {}),
       }
     },
+    roamTurns: scriptedEngine(() => ({ lead: {} })),
     signedInMessaging: () => {
       if (state.vaultFails) throw new Error('keychain locked')
       return state.signedIn && { workspaceId: WORKSPACE, sessionId: state.signedIn.sessionId }

@@ -1,7 +1,5 @@
 import type { RoamConnection } from '@adea-ai/types/roam/core'
-import type { RoamProviderOps } from '@adea-ai/types/roam/providers'
 import type { RoamSearchOps } from '@adea-ai/types/roam/search'
-import type { RoamSpendOps } from '@adea-ai/types/roam/spend'
 import type { ChannelSummary } from '@adea-ai/types'
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { createApiClient } from '@adea-ai/api-client'
@@ -38,12 +36,7 @@ import { createStoredNameSealing } from './stored-names'
 import { settingsSectionHash } from './settings-section'
 import { highlightSetting } from './settings-highlight'
 import type { SettingsSearchEntry } from './settings-search'
-import {
-  machineSelection,
-  octyRunsHere,
-  publishThisMachineDevice,
-  syncedLibrary,
-} from './machine-selection'
+import { machineSelection, publishThisMachineDevice, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { octyDefaultPayer } from './octy-payer'
 import { startWhenIdle, whileLoaded } from './load-when-idle'
@@ -63,13 +56,7 @@ import { nextUnlistedTask, unlistedTaskFailure, type UnlistedTask } from './unli
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { agentChatChannel, conversationStranded } from './agent-view-surface'
-import {
-  changeAttachments,
-  keepAttachments,
-  keptHost,
-  keptOpenings,
-  keptTopic,
-} from './composer-keep'
+import { changeAttachments, keepAttachments, keptOpenings, keptTopic } from './composer-keep'
 import {
   agentViewConversations,
   DEFAULT_DIRECT_TITLE,
@@ -83,9 +70,7 @@ import {
   newConversationTitle,
 } from './new-conversation-model'
 import type { RoamAgentOps } from './roam/areas'
-import type { RoamChatHost, RoamChatOps } from './roam/chat-host'
 import { RoamPane } from './roam/pane-surface'
-import { createReplacedChats, needsRoam } from './roam/replaced-chats'
 import { RoamRouteProvider, type RoamRoute } from './roam/route'
 import { createRoamHost, type RoamOpened } from './roam/session-host'
 import {
@@ -193,7 +178,6 @@ const clearStartedDraft = (created: boolean, start: NewConversationStart) => {
   )
   if (nextDraft !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, nextDraft)
   if (!created) return
-  keptHost.set(undefined)
   keptTopic.clear()
 }
 
@@ -431,29 +415,6 @@ export function ConventionalWorkspaceShell(props: {
   })
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const drafts = useWorkspaceState((state) => state.drafts)
-  const replaced = createReplacedChats({
-    client: () => controller.client,
-    workspaceId: () => controller.workspaceId,
-    roam: () =>
-      roamHost.roam() as unknown as RoamConnection<RoamProviderOps & RoamSpendOps> | undefined,
-    open: () =>
-      chatSurface() === 'conversation' && !newConversation() && !roamHost.opened()
-        ? selectedChannelId()
-        : undefined,
-    drafts,
-    lead: () => leadAgent()?.id,
-    tasks: () => controller.tasks,
-  })
-  // Agent view's own list: what Roam replaced is under Earlier conversations.
-  const listedConversations = createMemo(() => {
-    const all = controller.navigation()
-    return replaced.on()
-      ? {
-          ...all,
-          directAgentChannels: all.directAgentChannels.filter((channel) => !replaced.has(channel)),
-        }
-      : all
-  })
   type Surface = 'agents' | 'conversation' | 'synced' | 'tasks'
   const setSurface = (surface: Surface) => {
     roamHost.open(undefined)
@@ -614,26 +575,34 @@ export function ConventionalWorkspaceShell(props: {
     }
   )
 
-  const replacedChat = (channelId: string | null | undefined) =>
-    replaced.has(controller.channels.find(({ id }) => id === channelId))
-  /** A chat that Roam replaced, to read. */
-  const openEarlier = (channelId: string, message?: string) => {
-    setSelectedArtifactId(null)
-    openRoam({
-      kind: 'section',
-      section: 'earlier',
-      item: { id: channelId, ...(message ? { message } : {}) },
-    })
-    if (window.matchMedia('(max-width: 48rem)').matches)
-      workspaceStore.getState().setMobileSidebarOpen(false)
+  /** This computer's own workspace: each one-to-one chat with Octy is a session of its Pi Roam. */
+  const startsInRoam = (agentId: string | undefined) => {
+    const { workspaceId } = controller
+    return (
+      workspaceId !== undefined &&
+      workspaceId !== null &&
+      controller.client.localAgentPort(workspaceId) !== undefined &&
+      (agentId === undefined || agentId === leadAgent()?.id)
+    )
   }
-  const startInRoam = (text: string) => {
+  /** Opens a new session with this text. False where no Roam runs, such as in client-only mode. */
+  const startInRoam = async (text: string) => {
+    const { workspaceId } = controller
+    if (!roamHost.roam()) {
+      // The first need of it: it is downloaded from here on, which the new session shows.
+      const now = await services()
+        ?.roamHost?.('begin')
+        .catch(() => undefined)
+      if (!now?.on) return false
+      flush()
+      if (controller.workspaceId !== workspaceId) return true
+    }
     setSelectedArtifactId(null)
     openRoam({ kind: 'new', ...(text.trim() ? { text } : {}) })
+    return true
   }
 
   const selectChannel = (channelId: string, projectId?: string) => {
-    if (replacedChat(channelId)) return openEarlier(channelId)
     setNewConversation(false)
     setSelectedArtifactId(null)
     setSearchTargetMessageId(null)
@@ -651,14 +620,16 @@ export function ConventionalWorkspaceShell(props: {
       notifyError('Unread conversations could not be marked as read.', { key: READ_MARK_NOTICE })
     )
 
-  const openNewConversation = (agentId?: string) => {
-    if (replaced.startsWith(agentId)) {
+  const openNewConversation = async (agentId?: string) => {
+    if (startsInRoam(agentId)) {
       // What was typed for it comes along, such as the text of a prompt link.
       const store = workspaceStore.getState()
-      startInRoam(store.drafts[NEW_CONVERSATION_DRAFT] ?? '')
-      store.setDraft(NEW_CONVERSATION_DRAFT, '')
-      if (window.matchMedia('(max-width: 48rem)').matches) store.setMobileSidebarOpen(false)
-      return
+      const text = store.drafts[NEW_CONVERSATION_DRAFT] ?? ''
+      if (await startInRoam(text)) {
+        store.setDraft(NEW_CONVERSATION_DRAFT, '')
+        if (window.matchMedia('(max-width: 48rem)').matches) store.setMobileSidebarOpen(false)
+        return
+      }
     }
     setNewConversationStart({ agentId })
     setSelectedArtifactId(null)
@@ -695,18 +666,6 @@ export function ConventionalWorkspaceShell(props: {
     // Not a choice of the person's: a Roam conversation that a reload opens again still may.
     if (isStranded && !untrack(roamHost.opened)) showSurface('agents')
   })
-  // Selected elsewhere (Virtual view, the last time) or before Roam was on.
-  const selectedReplaced = () =>
-    chatSurface() === 'conversation' && replacedChat(selectedChannelId())
-  createEffect(
-    () =>
-      selectedReplaced() && !newConversation() && !roamHost.opened() && !roamHost.reopening()
-        ? selectedChannelId()
-        : undefined,
-    (channelId) => {
-      if (channelId) openEarlier(channelId)
-    }
-  )
   /**
    * The conversation on screen. One stays selected underneath the other pages, a new chat and a Pi
    * Roam session.
@@ -744,11 +703,11 @@ export function ConventionalWorkspaceShell(props: {
     // The list could not be read, or the person has gone elsewhere meanwhile.
     if (!channels || chatSurface() !== 'agents') return
     const ongoing = agentChatChannel(notDeleted(channels), agentId)
-    if (ongoing && !replaced.has(ongoing)) {
+    if (ongoing && !startsInRoam(agentId)) {
       selectChannel(ongoing.id)
       return
     }
-    openNewConversation(agentId)
+    await openNewConversation(agentId)
   }
   const onAgentsPage = () => chatShown() && chatSurface() === 'agents'
   let openingChannelId = ''
@@ -797,43 +756,13 @@ export function ConventionalWorkspaceShell(props: {
       ),
     }
   }
-  let chatHost: RoamChatHost | undefined
-  /** Whether the conversation started on Pi Roam, in the workspace of an account that has it on. Off,
-   * nothing of it is loaded or asked. This computer's own workspace has one rule for all its chats:
-   * replaced-chats.ts. */
-  const startOnRoam = async (start: NewConversationStart, left: () => boolean) => {
-    const { workspaceId } = controller
-    const roam = roamHost.roam()
-    if (!roam || !workspaceId || replaced.own()) return false
-    // Another paired machine may run Octy; its chats stay with it.
-    if (!octyRunsHere(workspaceId)) return false
-    const { createChatHost } = await import('./roam/chat-host')
-    chatHost ??= createChatHost(undefined, keptHost)
-    const stayed = () => controller.workspaceId === workspaceId
-    const started = await chatHost
-      .start(workspaceId, roam as unknown as RoamConnection<RoamChatOps>, start)
-      .catch((error: unknown) => {
-        throw stayed() ? error : new WorkspaceSwitchedError()
-      })
-    // The workspace changed meanwhile: nothing may start in the one now shown.
-    if (!stayed()) {
-      if (started) return true
-      throw new WorkspaceSwitchedError()
-    }
-    if (!started) return false
-    clearStartedDraft(true, start)
-    // Who has gone elsewhere finds it in the list. Not left, the page already shows; if it is kept
-    // behind Kanban, Kanban stays.
-    if (!left() && roamHost.roam()) {
-      setNewConversation(false)
-      roamHost.open({ kind: 'session', ...started })
-    }
-    return true
-  }
   const startConversation = async (start: NewConversationStart, left: () => boolean) => {
-    if (!start.groupAgentIds && replaced.startsWith(start.agentId)) {
+    if (
+      !start.groupAgentIds &&
+      startsInRoam(start.agentId) &&
+      (await startInRoam(start.submission.bodyText))
+    ) {
       // Roam has models, folders and files of its own, so the person sends it there.
-      startInRoam(start.submission.bodyText)
       workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, '')
       if (start.submission.artifactIds.length)
         notifyInfo('Add your files again', {
@@ -841,12 +770,6 @@ export function ConventionalWorkspaceShell(props: {
         })
       return
     }
-    // On by default, Roam is downloaded once a chat needs it. This one does not wait for it.
-    if (replaced.own() && needsRoam(start))
-      void services()
-        ?.roamHost?.('begin')
-        .catch(() => {})
-    if (await startOnRoam(start, left)) return
     const home = controller.workspaceId
     const channel = await (
       start.groupAgentIds
@@ -994,7 +917,7 @@ export function ConventionalWorkspaceShell(props: {
       if (channelMove && !editable) {
         // The sidebar's own list and order, so the keys walk what is on screen.
         const shown = agentViewConversations(
-          listedConversations(),
+          controller.navigation(),
           controller.agents,
           controller.readState
         )
@@ -1128,22 +1051,12 @@ export function ConventionalWorkspaceShell(props: {
               error: unlistedChannelRead.error,
               lifecycleState: keptData(unlistedChannelRead)?.channel.lifecycleState,
             }),
-            // Which chats Roam replaced shows only once the agents are read.
-            waiting: replaced.on() && !replaced.known(),
           }
         : undefined,
     (input) => {
       if (!input) return
-      const {
-        query,
-        workspaceId,
-        channels,
-        channelsLoaded,
-        channelGone,
-        tasks,
-        taskFailure,
-        waiting,
-      } = input
+      const { query, workspaceId, channels, channelsLoaded, channelGone, tasks, taskFailure } =
+        input
       // A link to another workspace the member belongs to (an accepted
       // invitation opens `/?workspace=<id>`) switches to it first; an unknown id
       // is ignored by selectWorkspace.
@@ -1159,14 +1072,10 @@ export function ConventionalWorkspaceShell(props: {
       if (!channelId && !taskId && query.workspace) {
         // A workspace-only link has nothing further to select.
       } else if (channelId && channels.some(({ id }) => id === channelId)) {
-        if (waiting) return
         const channel = channels.find(({ id }) => id === channelId)!
-        if (replaced.has(channel)) openEarlier(channel.id, query.message)
-        else {
-          selectChannel(channel.id, channel.projectId)
-          workspaceStore.getState().setThreadRootMessageId(query.thread ?? null)
-          setSearchTargetMessageId(query.message ?? null)
-        }
+        selectChannel(channel.id, channel.projectId)
+        workspaceStore.getState().setThreadRootMessageId(query.thread ?? null)
+        setSearchTargetMessageId(query.message ?? null)
       } else if (taskId && tasks.some(({ id }) => id === taskId)) {
         workspaceStore.getState().setSelectedTaskId(taskId)
         setSurface('tasks')
@@ -1239,8 +1148,6 @@ export function ConventionalWorkspaceShell(props: {
       return
     }
     if (result.kind === 'message' && result.channelId) {
-      if (replacedChat(result.channelId))
-        return openEarlier(result.channelId, result.messageId ?? result.id)
       selectChannel(result.channelId, result.projectId)
       workspaceStore.getState().setThreadRootMessageId(result.threadRootMessageId ?? null)
       // The cleared target lands first, so picking the same hit again goes to it again.
@@ -1321,7 +1228,7 @@ export function ConventionalWorkspaceShell(props: {
                 channelBusy={controller.channelBusy}
                 mobileOpen={mobileSidebarOpen()}
                 kept={!chatShown()}
-                navigation={listedConversations()}
+                navigation={controller.navigation()}
                 onArchiveChannel={controller.channelActions.archive}
                 onDeletingChange={setDeletingIds}
                 newConversationActive={newConversation() && chatSurface() === 'conversation'}
@@ -1357,14 +1264,6 @@ export function ConventionalWorkspaceShell(props: {
                     <Loading fallback={null}>
                       <RoamSessionList
                         host={roamHost}
-                        client={controller.client}
-                        workspaceId={controller.workspaceId!}
-                        listed={(id) =>
-                          [
-                            ...listedConversations().directAgentChannels,
-                            ...listedConversations().groupChannels,
-                          ].some((channel) => channel.id === id)
-                        }
                         onOpen={(opened) => {
                           openRoam(opened)
                           close()
@@ -1449,7 +1348,7 @@ export function ConventionalWorkspaceShell(props: {
                       onMessage={openAgentChat}
                       onNewConversation={async (agentId, topic) => {
                         // Roam names a conversation by its first message, so the topic starts that.
-                        if (replaced.startsWith(agentId)) return startInRoam(topic.title)
+                        if (startsInRoam(agentId) && (await startInRoam(topic.title))) return
                         const started = await controller.startAgentTopic(
                           agentId,
                           topic,
@@ -1770,12 +1669,8 @@ export function ConventionalWorkspaceShell(props: {
                         <RoamRouteProvider value={() => props.roamRoute}>
                           <RoamPane
                             host={roamHost}
-                            onBack={() =>
-                              // Nothing behind it but the same chat.
-                              selectedReplaced() ? setSurface('agents') : roamHost.open(undefined)
-                            }
-                            client={controller.client}
                             workspaceId={controller.workspaceId!}
+                            computer={services()?.roamHost}
                           />
                         </RoamRouteProvider>
                       </Show>

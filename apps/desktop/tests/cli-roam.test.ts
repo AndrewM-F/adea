@@ -19,10 +19,13 @@ import {
   copyRoamKeys,
   followRoam,
   roamModelsPath,
+  runInRoam,
   startHeadlessRoam,
   useRoamModel,
 } from '../shell/src/cli/roam'
+import { runCli, type CliIo } from '../shell/src/cli/main'
 import { runRoamCommand } from '../shell/src/cli/roam-command'
+import { startServe } from '../shell/src/cli/serve'
 import { controlService, servicePlan } from '../shell/src/cli/service'
 import { readCliConfig, writeCliConfig, writeServeStatus } from '../shell/src/cli/state'
 import { createPeerDevRuntimeHost } from '../shell/src/dev-runtime/peer/peer-host'
@@ -218,16 +221,10 @@ describe('serve follows the choice', () => {
 
   test('off, the real composition installs and writes nothing', async () => {
     const serveDataDir = scratch()
-    const dataDir = join(serveDataDir, 'dev-host')
-    mkdirSync(dataDir)
     const roam = startHeadlessRoam({
-      dataDir,
       serveDataDir,
       entryDir: serveDataDir,
-      identity: {
-        identityKind: () => 'guest',
-        currentScope: () => ({ accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }),
-      } as never,
+      cloudOrigin: 'https://adea.example',
       credentialStore: memoryStore() as never,
       log: () => {},
     })
@@ -235,7 +232,89 @@ describe('serve follows the choice', () => {
     expect(roam.session()).toBeUndefined()
     expect(roam.status()).toEqual({ on: false, state: 'off' })
     await roam.stop()
-    expect(readdirSync(dataDir)).toEqual([])
+    // Only whose machine it is, which its Dev Runtime reads too.
+    expect(readdirSync(join(serveDataDir, 'dev-host'))).toEqual(['dev-runtime'])
+  })
+})
+
+/** Roam as one turn of `adea run` uses it. */
+function answering(end: object) {
+  const sent: unknown[] = []
+  const roam: RoamSession = {
+    call: async (op, input) => {
+      sent.push([op, input])
+      return { ok: { session: 's1', conversation: 'main' } }
+    },
+    watch(op, input, { event }) {
+      sent.push([op, input])
+      queueMicrotask(() => {
+        event({ type: 'state', state: 'working', entry: 1 })
+        event({ type: 'state', entry: 1, ...end })
+      })
+      return () => {}
+    },
+  }
+  return { roam, sent }
+}
+
+describe('adea run', () => {
+  test('sends one message in a chat of its own, and says how it ended', async () => {
+    const { roam, sent } = answering({ state: 'answered', text: 'pong' })
+    expect(await runInRoam(roam, 'ping')).toEqual({ reply: 'pong' })
+    expect(sent).toMatchObject([
+      ['turns.create', {}],
+      ['turns.run', { session: 's1', text: 'ping', onCancel: 'stop' }],
+    ])
+    const failed = answering({ state: 'failed', reason: 'no_model' })
+    expect(await runInRoam(failed.roam, 'ping')).toEqual({ code: 'no_model' })
+    const silent: RoamSession = { ...roam, watch: () => () => {} }
+    expect(await runInRoam(silent, 'ping', 1)).toEqual({ code: 'timed_out' })
+  })
+
+  test('asks the running serve, prints the reply and leaves nothing on disk', async () => {
+    const dataDir = scratch()
+    const { roam } = answering({ state: 'answered', text: 'pong' })
+    const lines: string[] = []
+    const terminal: CliIo = {
+      out: (line) => lines.push(line),
+      err: (line) => lines.push(line),
+      readLine: async () => null,
+      readSecret: async () => null,
+      environment: { ADEA_DATA_DIR: dataDir, ADEA_CLOUD_ORIGIN: 'http://localhost:3000' },
+      entryDir: scratch(),
+      openStore: () => memoryStore() as never,
+      sleep: () => Bun.sleep(100),
+    }
+    const run = (...words: string[]) => runCli(['run', ...words], terminal)
+    expect(await run()).toBe(2)
+    expect(await run('ping')).toBe(1)
+    expect(lines.at(-1)).toContain('adea serve is not running')
+    let session: RoamSession | undefined = roam
+    const serve = startServe({
+      dataDir,
+      cloudOrigin: 'http://localhost:3000',
+      store: memoryStore() as never,
+      bundle: undefined,
+      softwareVersion: '0.0.0',
+      log: () => {},
+      startRoam: () => ({
+        check: async () => {},
+        session: () => session,
+        status: () => ({ on: true, state: session ? 'ready' : 'failed', code: 'install_failed' }),
+        stop: async () => {},
+      }),
+    })
+    try {
+      expect(await run('ping')).toBe(0)
+      expect(lines.at(-1)).toBe('pong')
+      session = undefined
+      expect(await run('ping')).toBe(1)
+      expect(lines.at(-1)).toContain('install_failed')
+      const kept = readdirSync(join(dataDir, 'cli')).filter((name) => name.startsWith('run-'))
+      expect(kept).toEqual([])
+    } finally {
+      await serve.stop()
+    }
   })
 })
 
@@ -254,11 +333,6 @@ test('adea roam keeps the other choices, and a key only sealed', async () => {
       readSecret: async () => secret,
     })
   expect(await roam([])).toBe(0)
-  expect(lines[0]).toContain('off')
-  expect(await roam(['on'])).toBe(0)
-  expect(readCliConfig(dataDir)).toEqual({ updateChannel: 'daily', roamTurns: true })
-  expect(await roam(['off'])).toBe(0)
-  expect(readCliConfig(dataDir)).toEqual({ updateChannel: 'daily' })
   expect(await roam(['model', 'use', 'openai/big/one'])).toBe(0)
   expect(readCliConfig(dataDir)).toEqual({ updateChannel: 'daily', roamModel: 'openai/big/one' })
   mkdirSync(join(dataDir, 'cli'), { recursive: true })

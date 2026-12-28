@@ -7,14 +7,12 @@
 // that confirms a guess. The machine's primary key arrives in CI, so the keyring that comes back is
 // verified against a key the code vouched for, and only then pinned.
 //
-// After pairing, the relay modules (relay-lead and the rest) run unchanged over
-// `createRelayDeviceCall`. Each POST uses a route verified against the pinned key.
-// A failed POST changes route selection for the next command.
+// After pairing, Dev requests (Pi Roam's among them) go sealed over `createRelayDeviceCall`. Each POST
+// uses a route verified against the pinned key. A failed POST changes route selection for the next
+// command.
 import { randomBytes } from 'node:crypto'
 
-import { createRelayContent } from '@adea-ai/api-client/relay-content'
 import { createRelayDeviceCall, RelayDeviceError } from '@adea-ai/api-client/relay-device-fetch'
-import { createRelayLeadClient } from '@adea-ai/api-client/relay-lead'
 import {
   createRelaySession,
   type RelaySessionRecord,
@@ -33,7 +31,6 @@ import { CpaceAbort, startCpace } from '../../../../../packages/types/src/cpace'
 import type { DirectConnection } from '../../../../../packages/types/src/dev-runtime'
 import {
   canonicalDirectPairCode,
-  DIRECT_CONTENT_KEYS_PATH,
   DIRECT_KEYRING_PATH,
   DIRECT_PAIR_CONFIRM_PATH,
   DIRECT_PAIR_HELLO_PATH,
@@ -46,7 +43,6 @@ import {
   parseDirectPairWelcome,
 } from '../../../../../packages/types/src/direct-pair'
 import {
-  PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
   PI_DEVICE_RELAY_TIMEOUT_MS,
   piRelayKeyFingerprint,
 } from '../../../../../packages/types/src/pi-device-relay'
@@ -552,15 +548,11 @@ export async function openDirectMachineSession(
     return verified.address
   }
 
-  async function postOnce(
-    path: string,
-    envelope: unknown,
-    timeoutMs = PI_DEVICE_RELAY_TIMEOUT_MS
-  ): Promise<Response> {
+  async function postOnce(envelope: unknown, timeoutMs: number): Promise<Response> {
     const { address } = await route()
     let response: Response
     try {
-      response = await fetchImpl(directUrl(address, path), {
+      response = await fetchImpl(directUrl(address, PEER_DEV_PATH), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(envelope),
@@ -581,39 +573,9 @@ export async function openDirectMachineSession(
     return response
   }
 
-  // The session asks the relay for one thing over a direct pairing: its content key wraps, which
-  // the listener serves (direct-content-keys.ts). Approval needs no route: pairing approved it.
-  const contentKeysPrefix = `/v1/workspaces/${encodeURIComponent(record.workspaceId)}/relay/content-keys/`
-  const request = async <T>(path: string, init: RequestInit): Promise<T> => {
-    if ((init.method ?? 'GET') !== 'GET' || !path.startsWith(contentKeysPrefix))
-      throw new Error('DIRECT_SESSION_HAS_NO_APPROVAL_ROUTE')
-    const keyId = decodeURIComponent(path.slice(contentKeysPrefix.length))
-    const verified = await route().catch((error) => {
-      if (error instanceof DirectPairSessionRevokedError) return undefined
-      throw error
-    })
-    if (!verified) return { wraps: [] } as T
-    const { address } = verified
-    const response = await fetchImpl(
-      directUrl(address, `${DIRECT_CONTENT_KEYS_PATH}${encodeURIComponent(keyId)}`),
-      {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(PAIR_REQUEST_TIMEOUT_MS),
-      }
-    ).catch((error) => {
-      failRoute(address, error)
-      throw error
-    })
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined)
-      throw new DirectPairError('DIRECT_PAIR_UNREACHABLE')
-    }
-    return (await response.json()) as T
-  }
-
   const session = createRelaySession({
-    request,
+    // Pairing approved this session, and it opens no content: it asks Adea's relay for nothing.
+    request: () => Promise.reject(new Error('DIRECT_SESSION_HAS_NO_RELAY_ROUTE')),
     workspaceId: record.workspaceId,
     ...(options.now ? { now: options.now } : {}),
     store: memoryStore({
@@ -628,37 +590,22 @@ export async function openDirectMachineSession(
       },
     }),
   })
-  const call = createRelayDeviceCall({
-    session,
-    keyring: () => keyring(),
-    post: (_path, envelope) => postOnce(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, envelope),
-    singleAttempt: true,
-    workspaceId: record.workspaceId,
-    // A device-local machine is its own runtime node and primary device.
-    runtimeNodeId: record.primaryDeviceId,
-    deviceId: record.primaryDeviceId,
-    ...(options.sleep ? { sleep: options.sleep } : {}),
-  })
   const devCall = (timeoutMs: number) =>
     createRelayDeviceCall({
       session,
       keyring: () => keyring(),
-      post: (_path, envelope) => postOnce(PEER_DEV_PATH, envelope, timeoutMs),
+      post: (_path, envelope) => postOnce(envelope, timeoutMs),
       singleAttempt: true,
       lifetimeMs: PEER_DEV_COMMAND_LIFETIME_MS,
       workspaceId: record.workspaceId,
+      // A device-local machine is its own runtime node and primary device.
       runtimeNodeId: record.primaryDeviceId,
       deviceId: record.primaryDeviceId,
       ...(options.sleep ? { sleep: options.sleep } : {}),
     })
   const regularDevCall = devCall(PI_DEVICE_RELAY_TIMEOUT_MS)
   const harnessDevCall = devCall(DIRECT_PEER_HARNESS_TIMEOUT_MS)
-  // Prompts and answers are sealed under the machine's content key, from the wraps it made for
-  // this session; the session opens each wrap only when the machine's pinned primary signed it.
-  const content = createRelayContent({ session, workspaceId: record.workspaceId })
   return {
-    call,
-    content,
     connection: (): DirectConnection => ({
       ...(lastVerified
         ? {
@@ -672,12 +619,6 @@ export async function openDirectMachineSession(
         : {}),
       ...(lastError ? { lastError } : {}),
     }),
-    lead: createRelayLeadClient({
-      call,
-      workspaceId: record.workspaceId,
-      content,
-      ...(options.now ? { now: () => options.now!().getTime() } : {}),
-    }),
     keyring,
     /** Dev requests for the machine's own Dev Runtime (packages/types/src/peer-dev.ts). */
     dev: (command: PeerDevRequest) => {
@@ -689,9 +630,5 @@ export async function openDirectMachineSession(
       selected
         ? [selected.address, ...addresses.filter((address) => address !== selected?.address)]
         : [...addresses],
-    /** This session's key, as the machine's keyring lists it. */
-    senderKeyId: signing.keyId,
-    /** The machine's own device id: it is its own runtime node and primary device. */
-    deviceId: record.primaryDeviceId,
   }
 }

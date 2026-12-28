@@ -582,7 +582,7 @@ test('the shell runs Roam in the personal workspace until the sign-out, as its e
   const { owner, reach, events } = setup(
     undefined,
     undefined,
-    roamRight(identity, () => true, roamBegun(dataDir))
+    roamRight(identity, { begun: () => true, begin: () => {} })
   )
   await owner.apply()
   await reach('ready')
@@ -594,40 +594,34 @@ test('the shell runs Roam in the personal workspace until the sign-out, as its e
   await reach('off')
   expect(events).toContain('stop')
   const entry = readFileSync(join(import.meta.dir, '../shell/src/bun/index.ts'), 'utf8')
-  expect(entry).toContain('...roamRight(identity, roamChoice, roamBegun(dataDir, shellLog))')
+  expect(entry).toContain('...roamRight(identity, roamBegun(dataDir, shellLog))')
   expect(entry).toContain("if (write.change === 'cleared') void roamOwner?.apply()")
 })
 
-test('an account workspace runs here only when it is personal and Roam was turned on', () => {
+test("Roam runs for the computer's own workspace and a personal one, never for a shared one", () => {
   const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
-  const allowed = (kind: string, personal: boolean, turnedOn: boolean) =>
-    roamScope(
-      { identityKind: () => kind, personalWorkspace: () => personal, currentScope: () => scope },
-      () => turnedOn
-    ) === scope
-  expect(allowed('guest', false, false)).toBe(true)
-  expect(allowed('device', true, true)).toBe(true)
-  expect(allowed('device', true, false)).toBe(false)
-  expect(allowed('device', false, true)).toBe(false)
-  expect(allowed('cloud', false, true)).toBe(false)
+  const allowed = (kind: string, personal: boolean) =>
+    roamScope({
+      identityKind: () => kind,
+      personalWorkspace: () => personal,
+      currentScope: () => scope,
+    }) === scope
+  expect(allowed('guest', false)).toBe(true)
+  expect(allowed('device', true)).toBe(true)
+  expect(allowed('device', false)).toBe(false)
+  expect(allowed('cloud', false)).toBe(false)
 })
 
-test('without a choice Roam is on for the computer’s own workspace, and waits to be needed', async () => {
+test('Roam waits to be needed, and starts with the app from then on', async () => {
   const dataDir = mkdtempSync(join(root, 'begun-'))
   const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
-  const now = { kind: 'guest', personal: false, choice: undefined as boolean | undefined }
   const identity = {
-    identityKind: () => now.kind,
-    personalWorkspace: () => now.personal,
+    identityKind: () => 'guest',
+    personalWorkspace: () => false,
     currentScope: () => scope,
     renewMembership: async () => {},
   }
-  const launch = () =>
-    setup(
-      undefined,
-      undefined,
-      roamRight(identity, () => now.choice, roamBegun(dataDir))
-    )
+  const launch = () => setup(undefined, undefined, roamRight(identity, roamBegun(dataDir)))
   const first = launch()
   // A start of the app, a look and Settings' other actions download nothing.
   await first.owner.apply()
@@ -635,10 +629,10 @@ test('without a choice Roam is on for the computer’s own workspace, and waits 
   first.owner.control('apply')
   await Bun.sleep(20)
   expect(first.events).toEqual([])
-  expect(first.owner.status()).toEqual({ on: false, state: 'off', byDefault: true })
+  expect(first.owner.status()).toEqual({ on: false, state: 'off', waiting: true })
   expect(first.owner.session('w')).toBeUndefined()
   // The first chat that needs it. Asked again, it starts nothing twice.
-  expect(first.owner.control('begin')).toMatchObject({ on: true, byDefault: true })
+  expect(first.owner.control('begin')).toMatchObject({ on: true })
   first.owner.control('begin')
   await first.reach('ready')
   expect(first.events.filter((event) => event === 'install')).toHaveLength(1)
@@ -647,20 +641,8 @@ test('without a choice Roam is on for the computer’s own workspace, and waits 
   const next = launch()
   await next.owner.apply()
   await next.reach('ready')
-  // Off is a choice, and stays one.
-  now.choice = false
-  next.owner.control('apply')
-  await next.reach('off')
-  next.owner.control('begin')
-  await Bun.sleep(20)
-  expect(next.owner.status()).toEqual({ on: false, state: 'off' })
-  // An account's workspace runs here only when the person turned it on.
-  now.choice = undefined
-  now.kind = 'device'
-  now.personal = true
-  next.owner.control('begin')
-  await Bun.sleep(20)
-  expect(next.owner.status()).toEqual({ on: false, state: 'off' })
+  expect(next.owner.status()).toMatchObject({ on: true })
+  await next.owner.close()
 })
 
 test('a window that asks while Roam stops to start again waits for it', async () => {
@@ -791,11 +773,11 @@ test('a shared workspace’s groups use the personal place, and nothing else rea
   expect(await group()!.call('ping', {}, never)).toEqual({ ok: null })
   expect(group()!.paid).toBe(false)
   expect(last().place).toBe(placeOf('w'))
-  // The window, phones and backups see no Roam in it, nor the personal one behind it.
+  // The window, phones and backups see no Roam in it, nor the personal one behind it. Settings does.
   expect(owner.session('s')).toBeUndefined()
   expect(owner.session('w')).toBeUndefined()
   expect(owner.session('w', { closed: true })).toBeUndefined()
-  expect(owner.status()).toEqual({ on: false, state: 'off' })
+  expect(owner.status()).toEqual({ on: false, state: 'ready' })
   await owner.apply()
   expect(starts()).toBe(before + 1)
   // A server that gives no answer now ends nothing. One that says the workspace pays does: from

@@ -102,14 +102,11 @@ describe('orch task graph mirrors the package manifests', () => {
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:web:test')
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:desktop-watcher')
     expect(tasks['orch:desktop:test'].dependsOn).toContain('orch:desktop-watcher')
-    // The watcher has its own task and the real Pi host files run in adea:desktop-tools.
+    // The watcher has its own task.
     // No other desktop test may disappear from the unit report.
     expect(byName.get('@adea-ai/desktop')!.scripts.test).not.toContain('--path-ignore-patterns')
     expect(tasks['orch:desktop:test'].command.match(/--path-ignore-patterns=\S+/g)).toEqual([
       '--path-ignore-patterns="**/git-status-watcher.test.ts"',
-      '--path-ignore-patterns="**/local-agent-live.test.ts"',
-      '--path-ignore-patterns="**/local-agent-pi-agents-live.test.ts"',
-      '--path-ignore-patterns="**/pi-store-transition-live.test.ts"',
     ])
     expect(tasks['orch:desktop-watcher'].command).toContain('tests/git-status-watcher.test.ts')
   })

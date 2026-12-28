@@ -1,46 +1,35 @@
-// Provider keys over the Roam routes: this computer's own window only, and never the secret.
+// Provider keys over the Roam routes: this computer's own window only.
 import { expect, test } from 'bun:test'
 
-import {
-  createRoamRoutes,
-  type RoamKeys,
-  type RoamSession,
-} from '../shell/src/local-agent/roam-routes'
+import { createRoamRoutes, type RoamSession } from '../shell/src/local-agent/roam-routes'
 
-const SECRET = ['kept', 'on', 'this', 'computer'].join('-')
-const saved = { credentialId: 'crd_1', provider: 'groq', connectorRef: 'adea-groq', secret: SECRET }
-
-function routes(keys?: RoamKeys) {
-  const calls: { op: string; input: unknown }[] = []
+function routes(here?: boolean) {
+  const calls: string[] = []
   const watched: string[] = []
   const session: RoamSession = {
-    call: async (op, input) => {
-      calls.push({ op, input })
-      return { ok: { provider: 'p1' } }
+    call: async (op) => {
+      calls.push(op)
+      return { ok: null }
     },
     watch: (op) => {
       watched.push(op)
       return () => {}
     },
   }
-  const { handle } = createRoamRoutes({ session: () => session, ...(keys ? { keys } : {}) })
+  const { handle } = createRoamRoutes({ session: () => session, ...(here ? { here } : {}) })
   let id = 0
-  const ask = async (kind: string, op: string, input: unknown = {}) => {
+  const ask = async (kind: string, op: string) => {
     id += 1
-    const answer = await handle('w', [kind], 'POST', { stream: 's', id: `${id}`, op, input })
+    const answer = await handle('w', [kind], 'POST', { stream: 's', id: `${id}`, op, input: {} })
     return answer.handled ? answer.body : undefined
   }
   return { ask, calls, watched }
 }
-const keys: RoamKeys = {
-  list: () => [saved],
-  secrets: () => [saved],
-}
 
-test('without the keys of this computer every provider operation is refused', async () => {
+test('another device is refused every provider operation', async () => {
   const { ask, calls, watched } = routes()
   const refused = { error: { code: 'forbidden', reason: 'this_computer_only' } }
-  for (const op of ['setKey', 'saved', 'copyKey', 'choices', 'remove', 'answerSignIn', 'later'])
+  for (const op of ['setKey', 'choices', 'remove', 'answerSignIn', 'later'])
     expect(await ask('call', `providers.${op}`)).toEqual(refused)
   for (const op of ['watch', 'signIn'])
     expect(await ask('watch', `providers.${op}`)).toEqual(refused)
@@ -50,37 +39,13 @@ test('without the keys of this computer every provider operation is refused', as
   expect(calls).toEqual([])
   expect(watched).toEqual([])
   for (const op of ['sessions.list', 'people.revokeInvite'])
-    expect(await ask('call', op)).toEqual({ ok: { provider: 'p1' } })
+    expect(await ask('call', op)).toEqual({ ok: null })
 })
 
-test('the window sees which keys Adea has, and copies one without ever getting it', async () => {
-  const { ask, calls } = routes(keys)
-  const list = await ask('call', 'providers.saved')
-  expect(list).toEqual({
-    ok: [{ credentialId: 'crd_1', type: 'groq', connectorRef: 'adea-groq' }],
-  })
-  const copied = await ask('call', 'providers.copyKey', { credentialId: 'crd_1', replace: 'p0' })
-  expect(copied).toEqual({ ok: { provider: 'p1' } })
-  expect(calls).toEqual([
-    { op: 'providers.setKey', input: { replace: 'p0', type: 'groq', key: SECRET } },
-  ])
-  expect(JSON.stringify([list, copied])).not.toContain(SECRET)
-})
-
-test('a key that is gone or cannot be read says nothing more', async () => {
-  const gone = routes(keys)
-  expect(await gone.ask('call', 'providers.copyKey', { credentialId: 'crd_2' })).toEqual({
-    error: { code: 'not_found' },
-  })
-  expect(await gone.ask('call', 'providers.copyKey')).toEqual({ error: { code: 'not_found' } })
-  expect(gone.calls).toEqual([])
-  const unreadable = routes({
-    ...keys,
-    secrets: () => {
-      throw new Error(SECRET)
-    },
-  })
-  expect(await unreadable.ask('call', 'providers.copyKey', { credentialId: 'crd_1' })).toEqual({
-    error: { code: 'failed' },
-  })
+test("this computer's own window manages them", async () => {
+  const { ask, calls, watched } = routes(true)
+  await ask('call', 'providers.setKey')
+  await ask('watch', 'providers.watch')
+  expect(calls).toEqual(['providers.setKey'])
+  expect(watched).toEqual(['providers.watch'])
 })

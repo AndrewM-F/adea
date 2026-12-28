@@ -1,8 +1,8 @@
-// Workspace-paid chats in this computer's Roam. Off with the `roamTurns` setting: `scope` is then
-// undefined, so this asks for no ticket and leaves Roam's own files alone.
+// Workspace-paid chats in this computer's Roam. Without a shared workspace `scope` is
+// undefined: this then asks for no ticket and leaves Roam's own files alone.
 //
 // A signed-in workspace pays only while Adea's server gives this person a ticket for it. Any other
-// answer leaves its chats on the Pi host. The limit itself is kept by the server, for each request.
+// answer leaves its chats to the person's own account, where agents only answer. The limit itself is kept by the server, for each request.
 //
 // Where a workspace does not pay, its groups may run on the account of this computer's owner. So
 // `pays` tells a workspace that does not from one that does and can't right now.

@@ -658,28 +658,20 @@ that binding. It checks read and post consent separately. It expires updates aft
 hour, ignores attachments and group messages, and retains an in-flight send receipt
 before calling Telegram. An ambiguous send is reported and is never retried automatically.
 
-A connection has its own durable Pi session. Messaging intents use a reserved scope and
-conversation namespace, admitted only by a Pi host that advertises the message-only
-capability. They omit agent memory and carry the instructions and enabled skills of the
-agent's profile, because only the paired person sees the replies. The Pi host omits
-retrieved context and host tools. Each turn uses the existing model and budget authority.
-Removing the binding prevents new admission and withholds replies still in flight.
-
-While `roamTurns` is on, a new connection's conversation runs in this computer's Pi Roam instead,
-with the model new Roam chats start with. Its session is closed before each message: it takes
-nothing from the workspace but that model's provider, it is private, and it gets no memory server,
-so its agent has no tools and no other session's agent can read it or write to it. If Roam shows
-that anything else still applies there, nothing is sent and the turn fails. A connection stays on
-the engine its conversation began on. One whose agent has its own model begins on the Pi host,
-as does every one in a workspace that pays for its Roam chats: Roam answers chat apps only on
-the person's own keys.
+A connection's conversation runs in this computer's Pi Roam, with its agent's model or the one new
+chats start with. Messaging intents omit agent memory and carry the instructions and enabled skills
+of the agent's profile, because only the paired person sees the replies. The session is closed before
+each message: it takes nothing from the workspace but that model's provider, it is private, and it
+gets no memory server, so its agent has no tools and no other session's agent can read it or write to
+it. If Roam shows that anything else still applies there, nothing is sent and the turn fails.
+Removing the binding prevents new admission and withholds replies still in flight. In a workspace that
+pays for its chats no chat app is answered: Roam answers them only on the person's own keys.
 
 A signed-in workspace's agents can be reached the same way from a desktop in it (#493). The
 connection belongs to that account in that workspace. Its bot token, delivery metadata and
 conversation stay on the computer that made it and never reach the hosted service, so the
-conversation does not appear in the workspace. The shell runs its turns on this computer's
-Pi host while the host is paired by the current session, sealed with the workspace content
-key that device was given. Adea's agent list, read as the signed-in person, decides whether
+conversation does not appear in the workspace. The shell runs its turns in this computer's
+Pi Roam, sealed with the workspace content key that device was given. Adea's agent list, read as the signed-in person, decides whether
 the agent may still answer; a connection of an archived or deleted agent is removed.
 Signing out, or changing account or workspace, stops the connections at once, and another
 account neither sees nor can use them. The device workspace's connections stop while a
@@ -753,7 +745,7 @@ add `external` (`delivery`, `failureCode`, `late`) from the relay's own record o
 
 ### A group of this computer on Pi Roam (#460)
 
-With `roamTurns` on (off by default), a group kept on this computer answers from Pi Roam, here or on
+A group kept on this computer answers from Pi Roam, here or on
 the paired machine an agent is set to run on. Each agent has a Roam session of its own on each
 machine, and Roam knows nothing of the group, so the order and the shared
 context are kept here (`local-agent/roam-group.ts`).
@@ -775,21 +767,16 @@ Tests: `tests/roam-group.test.ts`.
 ### A signed-in chat or group on Pi Roam (#460)
 
 The window seals every step of a signed-in turn to the machine through Adea's relay, and Adea takes
-only answers that machine signed. With `roamTurns` on, the desktop app opens an envelope before the Pi
-host gets it and answers the steps of a turn that runs in Roam, signed as the same machine
-(`pi-device/roam-relay.ts`). The server and the database are unchanged. Every other
-envelope goes to the Pi host as it came. With the setting off, and no such turn kept, nothing is
-opened.
+only answers that machine signed. The desktop app, or `adea serve`, opens an envelope before the Pi
+host gets it and answers the steps of a turn and the model calls, signed as the same machine
+(`pi-device/roam-relay.ts`). Every other envelope (automations, standing rules, launch decisions)
+goes to the Pi host as it came.
 
 - **Which turns.** Those of a group, and of a person's own chat with one agent. The text the window
-  seals beside the prompt says who is in the group, or that such a chat starts with this message: a
-  blank `context` (`RELAY_FIRST_DIRECT_MESSAGE`), which the Pi host reads as none. Anything else goes
-  to the Pi host, as does a conversation that starts with a chosen model.
-- **A chat of one's own.** Only the computer's owner's, in their personal workspace, with the agent's
-  tools. An older chat stays on the Pi host. One that began in Roam stays there, also while
-  Roam is off: it then waits, because the Pi host would answer without knowing what was said.
-- **While a turn works.** Its asker can say more, answer its question and decide an approval. As on
-  the Pi host, only the owner's own approved session decides an approval.
+  seals beside the prompt says which, and who is in the group. Any other turn is refused.
+- **A chat of one's own.** In their personal workspace, or one that pays for its chats, the computer's
+  owner chats with the agent's tools. In another shared workspace the agent only answers.
+- **While a turn works.** Its asker can say more, answer its question and decide an approval. Only the owner's own approved session decides an approval.
 - **Memory.** The window tells an agent what it keeps. What an agent proposes to remember is sealed
   with its turn and goes back with the turn's end, so the person reviews it as before. With
   Cortana set up, proposals go to Cortana.
@@ -801,19 +788,14 @@ opened.
   one that gets another person goes on in a new session, which knows nothing of the one before.
 - **A shared workspace.** Roam then runs the place of the owner's personal workspace, once that was
   set up here, for closed sessions only (`closed` in `pi-device/roam-owner.ts`). The window, phones
-  and backups see no Roam there. A workspace that pays keeps its groups on the Pi host.
-- **One engine for each conversation.** Where the agent has answered on the Pi host before, the
-  conversation stays there. One that leaves Roam because the setting was turned off stays with
-  the Pi host too. A turn that already runs in Roam is still answered from
-  there.
-- **Checks.** The same as the Pi host's: the newest keyring this machine verified, an envelope runs
-  once, a sender starts turns only as themselves, an events page is read only by the message whose
-  turn it is, and an intent has an age limit.
-- **Order.** The agents answer side by side, as on the Pi host: the window writes what each one reads
+  and backups see no Roam there. A workspace that pays has a place of its own.
+- **Checks.** The newest keyring this machine verified decides who may ask. An envelope runs once, a
+  sender starts turns only as themselves, an events page is read only by the message whose turn it is,
+  and an intent has an age limit.
+- **Order.** The agents answer side by side: the window writes what each one reads
   before it starts.
 - **Whose turn.** Only its asker can read or stop it. The group's people can follow the answer of a
-  closed one by its message, as on the Pi host.
-- **Not yet.** A turn's subagents are not listed.
+  closed one by its message.
 
 Tests: `tests/roam-relay.test.ts`, which runs the window's own client on one side and Adea's own checks
 on the other.

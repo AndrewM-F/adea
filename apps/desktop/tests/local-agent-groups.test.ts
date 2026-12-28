@@ -1,6 +1,6 @@
 // #388: a group conversation on this machine with several agents (Octy, a named Pi agent and a
 // Grok Bot that lives with its provider). Only the agents a person's message addresses run, one
-// turn each, attributed to that agent and replying to the message. The Pi host is a fake session;
+// turn each, attributed to that agent and replying to the message. Pi Roam is a fake session;
 // the relay and the Grok routine are fakes that keep what the real ones keep.
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -16,6 +16,7 @@ import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { scriptedEngine } from './support/engine-stand-in'
 
 const dirs: string[] = []
 const stops: (() => void)[] = []
@@ -106,8 +107,6 @@ const hostAnswer = (operation: string, status: number, body: Record<string, unkn
 
 function setup(
   options: {
-    sessions?: boolean
-    unanswered?: () => boolean
     dispatch?: () => Promise<unknown>
   } = {}
 ) {
@@ -126,15 +125,9 @@ function setup(
     return new Response('{}', { status: await webhook.answer() })
   }) as typeof fetch
   const secrets = new Map<string, string>()
-  // The Pi host: a session that keeps each conversation (or an older one that does not), and
-  // records every intent it is handed.
+  // Pi Roam: a session that records every intent it is handed.
   const delivered: any[] = []
   const lead = {
-    device: async () => {
-      if (options.unanswered?.())
-        throw Object.assign(new Error('RELAY_UNAVAILABLE'), { code: 'RELAY_UNAVAILABLE' })
-      return { features: { leadIntentConversationSession: options.sessions !== false } }
-    },
     collectPrepare: async () => null,
     deliverIntent: async (intent: unknown) => {
       delivered.push(intent)
@@ -149,16 +142,7 @@ function setup(
     store,
     scope: () => ({ identity, pairing }),
     host: () => undefined,
-    direct: {
-      chosen: () => ({ kind: 'direct', id: 'this-mac' }),
-      open: async () =>
-        ({
-          workspaceId: pairing.controlPlaneWorkspaceId,
-          principalId: pairing.relay.principalId,
-          deviceId: 'this-mac',
-          lead,
-        }) as never,
-    },
+    roamTurns: scriptedEngine(() => ({ lead })),
     externalAgents: {
       cloud: () => cloud,
       secrets: {
@@ -630,10 +614,18 @@ describe('a group on this machine', () => {
     const held = (await context.local.invoke('turns', 'prepare', [octySecond!.intentId])) as any
     expect(held.machineQueue).toMatchObject({ state: 'queued', reason: 'conversation' })
     expect(await context.local.invoke('turns', 'queued', [octySecond!.intentId])).toBe(true)
-    // The researcher's turn for the same message goes to the host at once.
-    await context.local.invoke('turns', 'prepare', [researcherSecond!.intentId]).catch(() => null)
-    expect(context.delivered.map((intent) => intent.intentId)).toEqual([researcherSecond!.intentId])
-    expect(await context.local.invoke('turns', 'queued', [researcherSecond!.intentId])).toBe(false)
+    // The researcher answers the same message after Octy, and another message at once.
+    await context.local.invoke('turns', 'prepare', [researcherSecond!.intentId])
+    expect(await context.local.invoke('turns', 'queued', [researcherSecond!.intentId])).toBe(true)
+    context.store.saveLeadTurnStatus(researcherSecond!.intentId, {
+      ...researcherSecond!.status,
+      state: 'cancelled',
+    })
+    await post(context, group.id, 'msg-3', 'Third', [researcher.id])
+    const [researcherThird] = context.store.messageLeadTurns('msg-3')
+    await context.local.invoke('turns', 'prepare', [researcherThird!.intentId]).catch(() => null)
+    expect(context.delivered.map((intent) => intent.intentId)).toEqual([researcherThird!.intentId])
+    expect(await context.local.invoke('turns', 'queued', [researcherThird!.intentId])).toBe(false)
     // A turn that ran out of time is over: it holds nothing back.
     context.store.saveLeadTurnStatus(octyFirst!.intentId, {
       ...octyFirst!.status,
@@ -754,21 +746,6 @@ describe('a group on this machine', () => {
     expect((await post(context, group.id, 'msg-2', 'And then?', [])).status).toBe(200)
   })
 
-  test("a host that does not answer keeps the turn waiting, never out of its conversation's session", async () => {
-    let unanswered = true
-    const context = setup({ unanswered: () => unanswered })
-    const { octy, group } = await groupOfThree(context)
-    await post(context, group.id, 'msg-1', 'First', [octy.id])
-    const [turn] = context.store.messageLeadTurns('msg-1')
-    const prepare = () =>
-      context.local.invoke('turns', 'prepare', [turn!.intentId]).catch((error) => error.code)
-    expect(await prepare()).toBe('RELAY_UNAVAILABLE')
-    expect(context.delivered).toEqual([])
-    unanswered = false
-    await prepare()
-    expect(context.store.leadTurn(turn!.intentId)!.delivery?.conversationRef).toStartWith('conv_')
-  })
-
   test('a turn that ended any way, also out of time, holds no later turn', async () => {
     const context = setup()
     const { octy, group } = await groupOfThree(context)
@@ -791,7 +768,7 @@ describe('a group on this machine', () => {
     }
   })
 
-  test("each agent's host session is its own, and is told the group and what was said, by whom", async () => {
+  test("each agent's session is its own, and is told the group and what was said, by whom", async () => {
     const context = setup()
     const { octy, researcher, grok, group } = await groupOfThree(context)
     // A direct chat with the researcher, for its conversation reference.
@@ -810,60 +787,46 @@ describe('a group on this machine', () => {
     await post(context, group.id, 'msg-2', 'Researcher and Octy, go.', [researcher.id, octy.id])
     const [researcherTurn, octyTurn] = context.store.messageLeadTurns('msg-2')
     const dmTurn = context.store.leadTurnForMessage('dm-1')!
-    for (const turn of [researcherTurn!, octyTurn!, dmTurn])
+    const hand = async (turn: { intentId: string }) => {
       await context.local.invoke('turns', 'prepare', [turn.intentId]).catch(() => null)
-    const [toResearcher, toOcty, toDirect] = context.delivered
-    expect(toResearcher.intentId).toBe(researcherTurn!.intentId)
+      const intent = context.delivered.at(-1)
+      expect(intent.intentId).toBe(turn.intentId)
+      const id = promptIdOf(intent)
+      return [
+        intent,
+        await context.local.content.openField(id, 'prompt', intent.sealedPrompt),
+      ] as const
+    }
+    const [toResearcher, prompt] = await hand(researcherTurn!)
+    const [toDirect] = await hand(dmTurn)
+    // Octy answers after the researcher, and reads its answer.
+    await answerTurn(context, researcherTurn!.intentId, 'On it.')
+    const [toOcty, octyPrompt] = await hand(octyTurn!)
     // The host takes one turn for each message id and opens only a prompt sealed for that id.
     expect(promptIdOf(toResearcher)).not.toBe(promptIdOf(toOcty))
-    for (const intent of [toResearcher, toOcty])
-      expect(
-        await context.local.content.openField(promptIdOf(intent), 'prompt', intent.sealedPrompt)
-      ).toBe('Researcher and Octy, go.')
     expect(promptIdOf(toDirect)).toBe('dm-1')
     // One session per agent in the group, apart from the agent's direct chat.
     expect(new Set([toResearcher, toOcty, toDirect].map((i) => i.conversationRef)).size).toBe(3)
-    const context1 = JSON.parse(
-      await context.local.content.openField(
-        promptIdOf(toResearcher),
-        'lead-context',
-        toResearcher.sealedContext
-      )
-    )
-    const instructions: string = context1.instructions
-    expect(instructions).toContain('You are Researcher')
-    expect(instructions).toContain('"Launch plan"')
-    expect(instructions).toContain('Octy, Researcher, Grok Bot')
-    expect(instructions).toContain('addressed to: Researcher, Octy')
-    expect(instructions).toContain('Answer only as Researcher')
-    expect(instructions).toContain('Person: Kick off')
-    expect(instructions).toContain('Grok Bot: Ready when you are.')
+    expect(prompt).toContain('You are Researcher')
+    expect(prompt).toContain('"Launch plan"')
+    expect(prompt).toContain('Octy, Researcher, Grok Bot')
+    expect(prompt).toContain('addressed to: Researcher, Octy')
+    expect(prompt).toContain('Answer only as Researcher')
+    expect(prompt).toContain('Person: Kick off')
+    expect(prompt).toContain('Grok Bot: Ready when you are.')
+    expect(prompt).toEndWith('Researcher and Octy, go.')
     // Never another conversation's messages.
-    expect(instructions).not.toContain('Secret plan')
-    const octyContext = JSON.parse(
-      await context.local.content.openField(
-        promptIdOf(toOcty),
-        'lead-context',
-        toOcty.sealedContext
-      )
-    ).instructions
-    expect(octyContext).toContain('Answer only as Octy')
+    expect(prompt).not.toContain('Secret plan')
+    expect(octyPrompt).toContain('Answer only as Octy')
+    expect(octyPrompt).toContain('Researcher: On it.')
 
     // The researcher's next turn is told only what was said since its last turn.
-    await answerTurn(context, researcherTurn!.intentId, 'On it.')
+    await answerTurn(context, octyTurn!.intentId, 'Me too.')
     await post(context, group.id, 'msg-between', 'The budget is 10k.', [])
     await post(context, group.id, 'msg-3', 'Anything new?', [researcher.id])
     const [next] = context.store.messageLeadTurns('msg-3')
-    await context.local.invoke('turns', 'prepare', [next!.intentId]).catch(() => null)
-    const latest = context.delivered.at(-1)
+    const [latest, since] = await hand(next!)
     expect(latest.conversationRef).toBe(toResearcher.conversationRef)
-    const since = JSON.parse(
-      await context.local.content.openField(
-        promptIdOf(latest),
-        'lead-context',
-        latest.sealedContext
-      )
-    ).instructions
     expect(since).toContain('since your last turn')
     expect(since).toContain('Person: The budget is 10k.')
     expect(since).not.toContain('Kick off')
@@ -871,7 +834,7 @@ describe('a group on this machine', () => {
   })
 
   test("a turn is given the agent's saved facts with their source, never a proposal", async () => {
-    const context = setup({ sessions: false })
+    const context = setup()
     const { researcher, group } = await groupOfThree(context)
     await context.call(
       'POST',
@@ -890,30 +853,16 @@ describe('a group on this machine', () => {
     await post(context, group.id, 'msg-2', 'Your view?', [researcher.id])
     const [turn] = context.store.messageLeadTurns('msg-2')
     await context.local.invoke('turns', 'prepare', [turn!.intentId]).catch(() => null)
-    const prompt = await context.local.content.open(
-      context.store.leadTurn(turn!.intentId)!.promptSealed!
+    const intent = context.delivered.find((given) => given.intentId === turn!.intentId)
+    const { instructions } = JSON.parse(
+      await context.local.content.openField(
+        promptIdOf(intent),
+        'lead-context',
+        intent.sealedContext
+      )
     )
-    expect(prompt).toContain('- Cites primary sources (the person told you, ')
-    expect(prompt).not.toContain('Unreviewed guess')
-  })
-
-  test('an older host is given the group transcript in the prompt, labelled by author', async () => {
-    const context = setup({ sessions: false })
-    const { researcher, grok, group } = await groupOfThree(context)
-    await post(context, group.id, 'msg-1', 'Kick off', [grok.id])
-    await context.settle()
-    await context.answer(context.received[0]!.claim, 'Ready.', 'r-1')
-    await context.settle()
-    await post(context, group.id, 'msg-2', 'Your view?', [researcher.id])
-    const [turn] = context.store.messageLeadTurns('msg-2')
-    await context.local.invoke('turns', 'prepare', [turn!.intentId]).catch(() => null)
-    const kept = context.store.leadTurn(turn!.intentId)!.promptSealed!
-    const prompt = await context.local.content.open(kept)
-    expect(prompt).toContain('This group conversation ("Launch plan")')
-    expect(prompt).toContain('Person: Kick off')
-    expect(prompt).toContain('Grok Bot: Ready.')
-    expect(prompt).toContain('Answer only as Researcher')
-    expect(prompt.endsWith('Your view?')).toBe(true)
+    expect(instructions).toContain('- Cites primary sources (the person told you, ')
+    expect(instructions).not.toContain('Unreviewed guess')
   })
 
   test('a Grok Bot in a group gets the history by author and a reference apart from its direct chat', async () => {

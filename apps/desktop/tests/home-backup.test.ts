@@ -10,6 +10,7 @@ import type { RuntimeEvent, RuntimeSession } from '../../../packages/types/src/d
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { localAgentStorePath, openLocalAgentStore } from '../shell/src/local-agent/store'
+import { standInEngine } from './support/engine-stand-in'
 
 const WORKSPACE = 'wrk_personal'
 const PROJECT = '11111111-1111-4111-8111-111111111111'
@@ -27,6 +28,7 @@ function home(said: readonly string[] = []) {
     dataDir,
     credentialStore: createInMemoryVaultKeyStore(),
     host: () => undefined,
+    roamTurns: standInEngine(),
     authorizeProjects: async () => () => {},
     authorizeProjectConversations: async () => ({ scope, assertCurrent() {} }),
     deviceHomeHistory: () => ({

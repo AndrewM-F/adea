@@ -385,7 +385,6 @@ describe('test suite boundaries', () => {
     for (const spec of [
       'apps/web/e2e/home-readiness-real.spec.ts',
       'apps/web/e2e/workspace-lead-entry.spec.ts',
-      'apps/web/e2e/lead-readiness-machine.spec.ts',
       'apps/web/e2e/agent-dev-same-session.spec.ts',
       'apps/web/e2e/dev-child-cancel.spec.ts',
     ]) {

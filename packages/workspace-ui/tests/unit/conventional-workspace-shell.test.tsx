@@ -98,35 +98,7 @@ const message = (channelId: string, sequence: number) => ({
   sequence,
 })
 
-const connectionRef = `mconn_${'a'.repeat(32)}`
-const modelInventory = {
-  availability: 'available',
-  canManage: true,
-  target: {
-    location: 'local_device',
-    harness: 'pi_durable',
-    harnessVersion: '1.0.0',
-    providerBinding: 'pi_durable_models',
-  },
-  connections: [
-    {
-      connectionRef,
-      revision: 1,
-      provider: 'groq',
-      accountRef: `groq-key:${'0f'.repeat(16)}`,
-      authKind: 'api_key',
-      fundingSource: 'byo_api',
-      status: 'active',
-      models: [
-        {
-          providerModel: 'big',
-          readiness: { ready: true, reasonCode: 'READY', remedy: null },
-          thinkingLevels: ['low'],
-        },
-      ],
-    },
-  ],
-}
+const localPort = { request: async () => ({ handled: false }) }
 
 /** Mounts the shell on a workspace with a project conversation between two direct ones. */
 function mountShell(
@@ -142,8 +114,10 @@ function mountShell(
     send?: Promise<void>
     /** The person has a second workspace, `x`, with no conversations. */
     second?: boolean
-    /** Pi Roam is on in this signed-in workspace, and the person has a key it can use. */
-    roam?: ReturnType<typeof fakeRoam>['roam']
+    /** The computer's own workspace, with this Pi Roam. */
+    own?: ReturnType<typeof ownWorkspace>
+    /** An account's workspace on a computer with this Pi Roam. */
+    account?: ReturnType<typeof ownWorkspace>
   }> = {}
 ) {
   const channels: unknown[] = hold.fresh
@@ -233,17 +207,9 @@ function mountShell(
       prepared.push(intentId)
       throw new Error('no machine')
     },
-    ...(hold.roam
-      ? {
-          listModelConnections: async () => modelInventory,
-          getWorkspaceModelDefaults: async () => ({
-            availability: 'available',
-            canManage: true,
-            defaults: { revision: 1, lead: { connectionRef, providerModel: 'big' } },
-          }),
-        }
-      : {}),
+    ...(hold.own ? { localAgentPort: () => localPort } : {}),
   })
+  const computer = hold.own ?? hold.account
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   dispose = render(
     () => (
@@ -251,7 +217,12 @@ function mountShell(
         <TooltipProvider>
           <WorkspacePersistenceProvider owner={() => ({ kind: 'principal', id: 'u' })}>
             <ConventionalWorkspaceShell
-              services={{ client, ...(hold.roam ? { roam: hold.roam } : {}) } as never}
+              services={
+                {
+                  client,
+                  ...(computer ? { roam: computer.here(), roamHost: computer.roamHost } : {}),
+                } as never
+              }
               deepLink={link}
               onConsumeDeepLink={() => setLink({})}
               onConversationShown={(channelId) => onScreen.push(channelId)}
@@ -676,75 +647,57 @@ test('a first message whose workspace was left while its conversation was create
   expect(sent).toEqual([])
 })
 
-/** A Roam that takes the chat, up to `held`: that one waits for `answer`. */
-const roamHolding = (held: 'sessions.models' | 'conversation.send', answer: Promise<unknown>) => {
-  const groq = { provider: 'p1', type: 'groq', method: 'api_key', set: true, signInAgain: false }
-  const calls = {
-    'spend.state': () => ({ capUsd: 5, spentUsd: 0, unpricedTokens: 0, state: 'open' }),
-    'sessions.models': () => ({
-      complete: true,
-      providers: [{ id: 'p1', name: 'Groq', available: true, models: [{ id: 'big' }] }],
-    }),
-    'sessions.create': () => ({ session: 's1', conversation: '1' }),
-    'conversation.send': () => undefined,
-    [held]: () => answer,
-  }
-  return fakeRoam(calls, ({ op, handlers }) => {
-    if (op === 'providers.watch') handlers.onEvent({ providers: [groq] })
+/** The computer's own workspace, whose Pi Roam is there or comes when it is asked for. */
+const ownWorkspace = (comes: boolean) => {
+  const { roam } = fakeRoam({
+    'sessions.models': () => ({ complete: true, providers: [] }),
   })
-}
-/** Starts a conversation that goes to Roam, and waits until Roam is asked for `held`. */
-const startOnRoam = async (fake: ReturnType<typeof roamHolding>, held: string) => {
-  const machine = { deviceId: 'desk', name: 'Desk', online: true }
-  publishMachineSelection('w', { machines: [machine], choice: { machine } } as never)
-  publishThisMachineDevice('w', 'desk')
-  await until(() => document.querySelector('#workspace-main') !== null, 'the workspace')
-  await startConversation('Plan the launch')
-  await until(() => fake.made.some(({ op }) => op === held), held)
-}
-
-test.each([
-  ['Roam turned out not to have its model', 'sessions.models', false],
-  ['Roam refused it', 'conversation.send', true],
-] as const)(
-  'a first message whose workspace was left before %s is reported',
-  async (_name, held, refused) => {
-    const answer = Promise.withResolvers<unknown>()
-    const fake = roamHolding(held, answer.promise)
-    const { sent } = mountShell({ second: true, roam: fake.roam })
-    await startOnRoam(fake, held)
-    workspaceStore.getState().switchWorkspace('x')
-    await promisesSettled()
-    if (refused) answer.reject(new Error('lost'))
-    else answer.resolve({ complete: true, providers: [] })
-    await until(() => errors().length > 0, 'the failure')
-    expect(errors()).toEqual([
-      {
-        tone: 'error',
-        title: 'Not sent because you switched workspaces. Your draft is kept there.',
-        description: 'New conversation',
-      },
-    ])
-    expect(sent).toEqual([])
+  const [here, setHere] = createSignal<typeof roam>()
+  const asked: (string | undefined)[] = []
+  const roamHost = async (action?: string) => {
+    asked.push(action)
+    if (comes) setHere(() => roam)
+    return comes ? { on: true, state: 'ready' } : { on: false }
   }
-)
+  return { asked, here, roamHost }
+}
+const newSession = () => document.querySelector<HTMLElement>('[data-roam-new-session]')
+const pressNewConversation = async () => {
+  await until(() => openChat() !== undefined, 'the Agents')
+  document.querySelector<HTMLElement>('nav button[aria-label="New conversation"]')!.click()
+}
 
-test('a conversation that starts on Roam while Kanban shows does not leave Kanban', async () => {
-  const answer = Promise.withResolvers<unknown>()
-  const fake = roamHolding('conversation.send', answer.promise)
-  const { showBoard, views } = mountShell({ roam: fake.roam })
-  await startOnRoam(fake, 'conversation.send')
-  showBoard(true)
-  await promisesSettled()
-  answer.resolve(undefined)
-  await until(() => draft('new-conversation') === '', 'the start')
-  await promisesSettled()
-  expect(views).toEqual([])
-  // Going back to Agent view shows the conversation, not the page it was started from.
+test('a new conversation in the computer’s own workspace is a session of its Pi Roam', async () => {
+  const own = ownWorkspace(true)
+  const { writes } = mountShell({ own })
+  await until(() => openChat() !== undefined, 'the Agents')
+  workspaceStore.getState().setDraft('new-conversation', 'Plan the launch')
+  await pressNewConversation()
+  await until(() => newSession() !== null, 'the new session')
+  // It was asked for once, and what was typed came along.
+  expect(own.asked.filter((action) => action === 'begin')).toHaveLength(1)
+  expect(newSession()!.querySelector('textarea')?.value).toBe('Plan the launch')
+  expect(draft('new-conversation')).toBe('')
   expect(document.querySelector('[data-new-conversation]')).toBeNull()
-  expect(JSON.parse(sessionStorage.getItem('adea.roam.open-session')!)).toMatchObject({
-    session: 's1',
-  })
+  expect(writes).toEqual([])
+})
+
+test('a computer that runs no Pi Roam still starts a conversation', async () => {
+  const own = ownWorkspace(false)
+  mountShell({ own })
+  await pressNewConversation()
+  await until(() => document.querySelector('[data-new-conversation]') !== null, 'the page')
+  expect(own.asked).toContain('begin')
+  expect(newSession()).toBeNull()
+})
+
+test('a new conversation in an account’s workspace is one of ADEA, answered by Pi Roam', async () => {
+  const own = ownWorkspace(true)
+  const { sent } = mountShell({ account: own })
+  await startConversation('Plan the launch')
+  await until(() => sent.length === 1, 'the message')
+  expect(newSession()).toBeNull()
+  expect(own.asked).not.toContain('begin')
 })
 
 test('a first message is kept when who is in the workspace changes while its conversation is created', async () => {

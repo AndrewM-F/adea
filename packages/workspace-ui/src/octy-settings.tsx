@@ -3,7 +3,6 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
 import {
-  modelConnectionsQueryKeys,
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
@@ -23,21 +22,19 @@ import {
   OCTY_NO_SPEND_CAP,
   OCTY_SPEND_CAP_PRESETS_USD,
 } from '@adea-ai/types/octy-spend-cap'
-import { useQueryClient } from '@tanstack/solid-query'
 import { notify } from '@adea-ai/app-ui/lib/notify'
-import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { projectRoleModel, projectSelectableModels } from './lead-model-state'
 import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
-import { errorFields } from './pi-host-status'
+import { errorFields, piHostProblem } from './pi-host-status'
 import { chooseMachine, machineSelection } from './machine-selection'
 import type { RelayApprovalService } from './platform'
 import LeadModelPane from './lead-model-pane'
 
 const HOST_HELP =
-  'Octy runs on this computer’s Pi host, which holds its provider keys and runs its turns. Off stops the host and keeps it from starting until you turn it back on.'
+  'It runs automations, and connects your other devices and your shared workspaces to the agents on this computer. Off stops it and keeps it from starting until you turn it back on.'
 const RUNS_ON_HELP =
   'One machine runs Octy for the whole workspace: its agents, history and spend. Pick one that stays on. Your other machines stay reachable for projects and sessions.'
 const PAYER_HELP =
@@ -72,12 +69,10 @@ function hostSwitchBlock(error: unknown): string | undefined {
 }
 
 /**
- * Settings › Machines › Octy, "Pi host": whether Octy's Pi host runs on this machine. Only the
- * desktop app hosts one, so a browser shows the row read-only.
+ * Settings › Machines › Octy, "Pi host": whether the Pi host runs on this machine. Only the desktop
+ * app hosts one, so a browser shows the row read-only.
  */
 export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: string }) {
-  const queryClient = useQueryClient()
-  const keys = useProviderKeysQuery(props.client, () => props.workspaceId)
   const [state, setState] = createSignal<Readonly<{ status: string; enabled: boolean }>>()
   /** Why this row can't be used here, in words. */
   const [blocked, setBlocked] = createSignal<string>()
@@ -111,14 +106,6 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       void read(workspaceId)
     }
   )
-  // The keys answer (or refuse) anew each time the host starts or stops, wherever that was asked:
-  // Start Pi host under Agent models, or another window. The chip follows it.
-  createEffect(
-    () => `${keys.dataUpdatedAt}:${keys.errorUpdatedAt}`,
-    (_, before) => {
-      if (before !== undefined && !busy()) void read(props.workspaceId)
-    }
-  )
   // A host on its way up, or one that did not answer, is asked again shortly, so the chip settles
   // on its own.
   createEffect(
@@ -136,11 +123,6 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
     try {
       const next = await props.client.setPiHostEnabled(workspaceId, enabled)
       if (workspaceId === props.workspaceId) setState(next)
-      // The keys and models live behind the host: read them again for its new state.
-      await keys.refetch()
-      void queryClient.invalidateQueries({
-        queryKey: modelConnectionsQueryKeys.all(workspaceId),
-      })
     } catch {
       notify('error', 'Couldn’t change it. Try again.', { key: 'octy-pi-host' })
       // The read this replaced is not coming back, so a chip on Starting would stay there.
@@ -153,9 +135,8 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   return (
     <SettingsSection title="Pi host" help={HOST_HELP}>
       <SettingsRow
-        label="Run Octy on this computer"
-        help="Turn off to stop Octy’s Pi host here. Octy can’t run turns on this computer while it is off."
-        description={blocked()}
+        label="Run the Pi host on this computer"
+        description={blocked() ?? piHostProblem(state()?.status)}
       >
         <div class="flex items-center gap-2">
           <Show when={!blocked()}>
@@ -164,7 +145,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
               checked={state()?.enabled ?? true}
               disabled={busy() || !state()}
               onChange={(checked: boolean) => void toggle(checked)}
-              aria-label="Run Octy on this computer"
+              aria-label="Run the Pi host on this computer"
               children={false}
             />
           </Show>
