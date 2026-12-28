@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.174.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.4...v0.174.0) (2026-12-28)
+
+
+### Features
+
+* **desktop:** run every agent in Pi Roam only ([3ad38b7](https://gitlab.com/adea-ai/ade/adea/commit/3ad38b7462874526339e1c903390008614bc4080))
+
+
+### Bug Fixes
+
+* **deps:** update adea-ai design system ([c521ebd](https://gitlab.com/adea-ai/ade/adea/commit/c521ebd5c2f9c209ee626093c98f1177a922d4a6))
+* **deps:** update app-framework to 0.84.43 ([2545846](https://gitlab.com/adea-ai/ade/adea/commit/254584612c1c99e562e97a6d13a79c9073fd264e))
+* **deps:** update dependency @adea-ai/ui to v0.183.50 ([27bf9ef](https://gitlab.com/adea-ai/ade/adea/commit/27bf9efade53f61f8c552d9632aea5efd9d91434))
+* **deps:** update dependency ccusage to v20.1.4 ([06a188f](https://gitlab.com/adea-ai/ade/adea/commit/06a188f79ea49c17e8cbb8cf93b9878c5185b8e9))
+* **deps:** update external non-major dependencies ([27c9e8b](https://gitlab.com/adea-ai/ade/adea/commit/27c9e8bde800bd83082c651ae6bfe0014293fde8))
+* **desktop:** give Octy's Pi Roam chats the microphone and voice mode ([a5d1cfa](https://gitlab.com/adea-ai/ade/adea/commit/a5d1cfa69fe8daf9f5f154c40653faaeb0349afc))
+* **desktop:** say when the keyring is missing, and leave no live link handler ([7bd7383](https://gitlab.com/adea-ai/ade/adea/commit/7bd7383e5bca7e8acc5e1178e1d19aceea0c5a32))
+
+
+### Tests
+
+* **web:** follow the addresses cf 1.2.0 asks for ([be52253](https://gitlab.com/adea-ai/ade/adea/commit/be52253a2465e9a5bb29e008d9cc4e0994722156))
+
+
+### CI
+
+* **release:** try a broken-off installer download up to five times ([e7b1dca](https://gitlab.com/adea-ai/ade/adea/commit/e7b1dca5f1e78d1369d3f1ddc0b262e733dbc9c5))
+
 ## [0.173.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.173.3...v0.173.4) (2026-12-27)
 
 
