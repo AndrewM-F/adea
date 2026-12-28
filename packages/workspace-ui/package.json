@@ -873,8 +873,8 @@
     "@adea-ai/workspace-nav": "workspace:*",
     "@jsquash/webp": "1.5.0",
     "@lucide/solid": "1.92.0",
-    "@solidjs/web": "2.0.5",
-    "solid-js": "2.0.5",
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6",
     "uqr": "0.1.3"
   },
   "devDependencies": {

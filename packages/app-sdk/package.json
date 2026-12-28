@@ -147,12 +147,12 @@
   "dependencies": {
     "@adea-ai/ui": "0.183.47",
     "@lucide/solid": "1.92.0",
-    "@solidjs/web": "2.0.5",
-    "solid-js": "2.0.5"
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
-    "@solidjs/compiler": "2.0.4",
+    "@solidjs/compiler": "2.0.5",
     "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/postcss": "^4.3.5",
     "vite": "^8.3.7"
