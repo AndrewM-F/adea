@@ -411,6 +411,75 @@ class RunnerRetryWaitTest(unittest.TestCase):
             hosted.wait()
         self.assertEqual(hosted.posts, [])
 
+    def test_a_rate_limited_read_waits_as_asked_within_the_deadline(self):
+        for value, waited in (("73", 73), (None, 60), (str(WAIT_SECONDS), 0)):
+            with self.subTest(value=value):
+                h = Hosted(LOST)
+                h.second_attempt()
+                limited = [hosted_desktop_release.RateLimited(value)]
+                methods = []
+
+                def github(method, path, h=h, limited=limited, methods=methods, **kwargs):
+                    methods.append(method)
+                    if limited:
+                        raise limited.pop()
+                    return h.github(method, path, **kwargs)
+
+                def wait(h=h, github=github):
+                    return wait_for_release_build(
+                        h.candidate,
+                        {"githubRunId": h.run_id},
+                        h.proof,
+                        h.gitlab,
+                        github,
+                        guard=lambda: None,
+                        clock=lambda h=h: h.elapsed,
+                        pause=h.pause,
+                    )
+
+                if waited:
+                    self.assertEqual(wait(), 2)
+                else:
+                    with self.assertRaisesRegex(Refused, "exceeds hosted deadline"):
+                        wait()
+                self.assertEqual(h.elapsed, waited)
+                self.assertEqual(set(methods), {"GET"})
+
+    def test_a_read_that_stays_rate_limited_is_refused_after_five_tries(self):
+        h = Hosted(LOST)
+        tries = []
+
+        def github(method, path, **kwargs):
+            tries.append(method)
+            raise hosted_desktop_release.RateLimited("1")
+
+        with self.assertRaises(hosted_desktop_release.RateLimited):
+            wait_for_release_build(
+                h.candidate,
+                {"githubRunId": h.run_id},
+                h.proof,
+                h.gitlab,
+                github,
+                guard=lambda: None,
+                clock=lambda: h.elapsed,
+                pause=h.pause,
+            )
+        self.assertEqual(tries, ["GET"] * 5)
+
+    def test_only_a_rate_limited_read_may_be_repeated(self):
+        error = hosted_desktop_release.urllib.error.HTTPError(
+            "https://api.github.com", 429, "limited", {"Retry-After": "73"}, None
+        )
+        with patch.object(hosted_desktop_release.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = error
+            call = api_client("https://api.github.com", {})
+            with self.assertRaises(hosted_desktop_release.RateLimited) as result:
+                call("GET", "/x")
+            self.assertEqual(result.exception.retry_after, "73")
+            with self.assertRaises(Refused) as result:
+                call("POST", "/x", {})
+            self.assertNotIsInstance(result.exception, hosted_desktop_release.RateLimited)
+
     def test_an_accepted_rerun_has_no_json_body(self):
         class Client:
             status = 201

@@ -3,13 +3,15 @@
 Its only write starts the second attempt of that build after GitHub lost a hosted runner.
 """
 import argparse
+from email.utils import parsedate_to_datetime
+from math import ceil
 import os
 from pathlib import Path
 import sys
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 
 from hosted_desktop_release import (
-    REPOSITORIES, Candidate, Refused, admission, api_client, env_number,
+    REPOSITORIES, Candidate, RateLimited, Refused, admission, api_client, env_number,
     github_action_credential, identifier, require, require_preview_policy,
 )
 from hosted_release_intake import wait_for_initial_run
@@ -41,6 +43,20 @@ def protected_candidate(environ):
                      env_number(environ, 'CI_PIPELINE_ID'))
 
 
+def retry_delay(value, retry):
+    """Seconds to wait after a rate-limited read: GitHub's own answer, else 1 to 8 minutes."""
+    if value is None:
+        return 60 * 2 ** retry
+    if value.isascii() and value.isdecimal() and len(value) <= 9:
+        return max(1, int(value))
+    try:
+        date = parsedate_to_datetime(value)
+        require(date.tzinfo is not None, 'invalid Retry-After')
+        return max(1, ceil(date.timestamp() - time()))
+    except (ValueError, TypeError, OverflowError):
+        raise Refused('invalid Retry-After') from None
+
+
 def wait_for_release_build(candidate, dispatch, proof, gitlab, github, *, guard=None,
                            clock=monotonic, pause=sleep, heartbeat=None):
     require(set(dispatch) == {'githubRunId'} and identifier(dispatch['githubRunId']),
@@ -63,6 +79,28 @@ def wait_for_release_build(candidate, dispatch, proof, gitlab, github, *, guard=
         admission(candidate, tag, pipeline, job, current)
         guard()
 
+    deadline = clock() + WAIT_SECONDS
+
+    def read(path):
+        # Only reads are repeated. One rate-limited read must not lose a finished build (cortana #219).
+        for retry in range(5):
+            guard()
+            require(clock() < deadline, 'hosted read deadline reached')
+            try:
+                return github('GET', path)
+            except RateLimited as error:
+                if retry == 4:
+                    raise
+                delay = retry_delay(error.retry_after, retry)
+            require(clock() + delay < deadline, 'rate limit exceeds hosted deadline')
+            while delay:
+                guard()
+                if heartbeat:
+                    heartbeat()
+                step = min(delay, 60)
+                pause(step)
+                delay -= step
+
     def rerun(path):
         verify_admission()
         # A failed or lost response is never retried: the request may already have been accepted.
@@ -71,8 +109,8 @@ def wait_for_release_build(candidate, dispatch, proof, gitlab, github, *, guard=
 
     verify_admission()
     attempt = wait_for_initial_run(
-        candidate, dispatch['githubRunId'], lambda path: github('GET', path),
-        deadline=clock() + WAIT_SECONDS, guard=guard, clock=clock, pause=pause,
+        candidate, dispatch['githubRunId'], read,
+        deadline=deadline, guard=guard, clock=clock, pause=pause,
         heartbeat=heartbeat, rerun=rerun)
     verify_admission()
     # An exit status is only a dependency gate. Intake independently re-verifies the candidate.

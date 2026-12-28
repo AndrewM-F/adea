@@ -31,7 +31,7 @@ const envelope = 'hosted_release_envelope.py'
 const pins = 'hosted-release-age.json'
 const sourcePins = {
   [envelope]: '51c79a8a639c2c4bc0251e74bafcb2fdfb250c00a7c69dfeeffdd3bbb4d05fcd',
-  'hosted_desktop_release.py': '51c1529199f8a8ebfc1d58015d982c2e129cefe582361b767c6bb2cb9675b820',
+  'hosted_desktop_release.py': '5096e00fb8ac343851f9897a7fa0c6a7f4c5b592010b8cd3ab8f46891d2ac471',
   [pins]: 'a14354df43a877b160ddd759d9c8085ffc812d35abcbb4133475d8caab05343e',
 }
 

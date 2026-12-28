@@ -245,6 +245,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class RateLimited(Refused):
+    def __init__(self, retry_after):
+        super().__init__('release API read rate limited (429)')
+        self.retry_after = retry_after
+
+
 def api_client(origin, headers):
     opener = urllib.request.build_opener(NoRedirect())
 
@@ -265,6 +271,8 @@ def api_client(origin, headers):
                 body = response.read(1024 * 1024 + 1)
         except (urllib.error.URLError, TimeoutError) as error:
             status = getattr(error, 'code', None)
+            if method == 'GET' and status == 429:
+                raise RateLimited((error.headers or {}).get('Retry-After')) from None
             detail = f' ({status})' if isinstance(status, int) else ''
             raise Refused(f'release API request failed{detail}; check the exact run before retry') from None
         require(len(body) <= 1024 * 1024, 'release API response is larger than its bound')
