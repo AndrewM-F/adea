@@ -168,6 +168,8 @@ export async function startHeadlessShell(
      * with that GitButler installed. It answers only `--version`.
      */
     gitButlerVersion?: string
+    /** Refuses each `fetch` the shell makes to anything but itself, and lists them in this file. */
+    fetchLog?: string
   } = {}
 ): Promise<HeadlessShell> {
   const keyring = options.keyring ?? 'unlocked'
@@ -228,6 +230,10 @@ export async function startHeadlessShell(
       : keyring === 'no_service'
         ? ['dbus-run-session', [`--config-file=${busConfig}`, ...inBash]]
         : ['dbus-run-session', inBash]
+  // Core keeps its socket in the runtime directory, so stopping it needs the same one.
+  const runtimeEnv = realKeyring
+    ? { XDG_DATA_HOME: join(home, 'data'), XDG_RUNTIME_DIR: runtimeDir(base) }
+    : {}
   const child: ChildProcess = spawn(command, args, {
     cwd: resolve(root, 'apps/desktop/shell'),
     env: {
@@ -236,13 +242,9 @@ export async function startHeadlessShell(
       ADEA_DATA_DIR: dataDir,
       ADEA_SHELL_PORT: String(port),
       HOME: home,
-      ...(realKeyring
-        ? {
-            ADEA_HEADLESS_REAL_KEYRING: '1',
-            XDG_DATA_HOME: join(home, 'data'),
-            XDG_RUNTIME_DIR: runtimeDir(base),
-          }
-        : {}),
+      ...(realKeyring ? { ADEA_HEADLESS_REAL_KEYRING: '1' } : {}),
+      ...runtimeEnv,
+      ...(options.fetchLog ? { ADEA_HEADLESS_FETCH_LOG: options.fetchLog } : {}),
       SHELL: shellPath,
       // What the native folder panel answers: the folder that holds the repository.
       ADEA_HEADLESS_FOLDER_PICK: base,
@@ -271,7 +273,12 @@ export async function startHeadlessShell(
     // Core outlives the shell by design; stop the one this run started, which lives under this HOME.
     spawnSync(coreBinary, ['server', 'stop'], {
       // The shell runs on its own data directory, so its core is that directory's session.
-      env: { ...process.env, HOME: home, HC_SESSION: dataDirCoreSessionName(dataDir) },
+      env: {
+        ...process.env,
+        ...runtimeEnv,
+        HOME: home,
+        HC_SESSION: dataDirCoreSessionName(dataDir),
+      },
       stdio: 'ignore',
       timeout: 10_000,
     })
