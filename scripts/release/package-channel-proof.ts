@@ -377,30 +377,34 @@ type PlanEntry = { out: string; track: string }
 function planOnceEffect(
   work: string,
   release: Release,
-  releaseCli: string
+  releaseCli: string,
+  aptSuite: string
 ): Effect.Effect<PlanEntry, HostOperationFailure | Error> {
   return Effect.gen(function* () {
     const policyText = yield* hostNative(() =>
       readFile(join(policyDir, 'package-channels.json'), 'utf8')
     )
     const policy = yield* hostSync(() => JSON.parse(policyText))
-    const track = release.channel === 'stable' ? 'stable' : 'daily'
-    policy.channels.apt = { ...policy.channels.apt, suite: track }
+    policy.channels.apt = { ...policy.channels.apt, suite: aptSuite }
     // Only the two repository channels are proved, so a release without another platform's files
     // still plans.
     delete policy.downloads
     const policyPath = join(work, `policy-${release.tag}.json`)
     yield* hostNative(() => writeFile(policyPath, JSON.stringify(policy)))
+    // A cross-channel proof (for example Stable -> next Daily candidate) stages both versions into
+    // one APT suite so the single rendered .sources file resolves both repo-from and repo-to.
+    let manifestPath = release.manifest
+    if (release.channel !== aptSuite) {
+      const raw = yield* hostNative(() => readFile(release.manifest, 'utf8'))
+      const parsed = yield* hostSync(() => JSON.parse(raw) as Record<string, unknown>)
+      manifestPath = join(work, `manifest-plan-${release.tag}.json`)
+      yield* hostNative(() =>
+        writeFile(manifestPath, JSON.stringify({ ...parsed, channel: aptSuite }))
+      )
+    }
     const out = join(work, `plan-${release.tag}`)
-    yield* mustEffect(releaseCli, [
-      'package-channels',
-      policyPath,
-      release.manifest,
-      out,
-      'apt',
-      'rpm',
-    ])
-    return { out, track }
+    yield* mustEffect(releaseCli, ['package-channels', policyPath, manifestPath, out, 'apt', 'rpm'])
+    return { out, track: aptSuite }
   })
 }
 
@@ -445,7 +449,18 @@ if [ -f /proof-ca.crt ]; then
   fi
 fi
 `
+type ContainerRuntime = 'docker' | 'podman'
+
+function resolveContainerRuntimeEffect(): Effect.Effect<ContainerRuntime, Error> {
+  return Effect.gen(function* () {
+    if ((yield* shEffect('docker', ['info'])).ok) return 'docker'
+    if ((yield* shEffect('podman', ['info'])).ok) return 'podman'
+    return yield* Effect.fail(new Error('a running Docker or Podman daemon is required'))
+  })
+}
+
 function inContainerEffect(
+  runtime: ContainerRuntime,
   image: string,
   mounts: Record<string, string>,
   script: string,
@@ -455,7 +470,7 @@ function inContainerEffect(
   for (const [host, target] of Object.entries(mounts)) args.push('-v', `${host}:${target}:ro`)
   args.push('--platform', 'linux/amd64')
   if (ca) args.push('-v', `${ca}:/proof-ca.crt:ro`)
-  return shEffect('docker', [...args, image, 'bash', '-euo', 'pipefail', '-s'], {
+  return shEffect(runtime, [...args, image, 'bash', '-euo', 'pipefail', '-s'], {
     input: `${trustCa}${script}`,
   })
 }
@@ -475,6 +490,7 @@ cat "$bundle/Resources/version.json"
 echo`
 
 function proveAptEffect(
+  runtime: ContainerRuntime,
   work: string,
   releases: Release[],
   key: { home: string; fpr: string },
@@ -535,6 +551,7 @@ function proveAptEffect(
     for (const image of PROOF_IMAGES.apt) {
       const steps: Step[] = []
       const run = yield* inContainerEffect(
+        runtime,
         image,
         { [repos[0]!]: '/repo-from', [repos[1]!]: '/repo-to', [work]: '/work' },
         `
@@ -577,6 +594,7 @@ step done
 }
 
 function proveRpmEffect(
+  runtime: ContainerRuntime,
   work: string,
   releases: Release[],
   key: { home: string; fpr: string },
@@ -647,6 +665,7 @@ function proveRpmEffect(
     for (const image of PROOF_IMAGES.rpm) {
       const steps: Step[] = []
       const run = yield* inContainerEffect(
+        runtime,
         image,
         { [work]: '/work' },
         `
@@ -785,15 +804,15 @@ function proveEffect(
       return yield* Effect.fail(new Error('--from must be older than --to'))
     if (!(yield* hostSync(() => existsSync(releaseCli))))
       return yield* Effect.fail(new Error(`release-tools planner not installed at ${releaseCli}`))
-    if (!(yield* shEffect('docker', ['info'])).ok)
-      return yield* Effect.fail(new Error('a running Docker daemon is required'))
+    const runtime = yield* resolveContainerRuntimeEffect()
     yield* hostNative(() => mkdir(out)) // refuses an existing directory
     const work = join(out, 'work')
     const plans = new Map<string, PlanEntry>()
+    let aptSuite = 'daily'
     const planFor = (release: Release): Effect.Effect<PlanEntry, HostOperationFailure | Error> => {
       const cached = plans.get(release.tag)
       if (cached) return Effect.succeed(cached)
-      return planOnceEffect(work, release, releaseCli).pipe(
+      return planOnceEffect(work, release, releaseCli, aptSuite).pipe(
         Effect.tap((entry) => Effect.sync(() => void plans.set(release.tag, entry)))
       )
     }
@@ -825,12 +844,15 @@ function proveEffect(
         const loaded = feed
           ? yield* feedReleasesEffect(work, feed, tags!)
           : yield* fixtureReleasesEffect(work)
+        aptSuite = loaded[0]?.channel === 'stable' ? 'stable' : 'daily'
         if (channels.includes('apt'))
           proofResults.push(
-            ...(yield* proveAptEffect(work, loaded, key, !feed, ca, releaseCli, planFor))
+            ...(yield* proveAptEffect(runtime, work, loaded, key, !feed, ca, releaseCli, planFor))
           )
         if (channels.includes('rpm'))
-          proofResults.push(...(yield* proveRpmEffect(work, loaded, key, !feed, ca, planFor)))
+          proofResults.push(
+            ...(yield* proveRpmEffect(runtime, work, loaded, key, !feed, ca, planFor))
+          )
         return { results: proofResults, releases: loaded }
       })
     )
