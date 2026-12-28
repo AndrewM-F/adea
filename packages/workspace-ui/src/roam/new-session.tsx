@@ -305,7 +305,9 @@ export function RoamNewSession(props: {
       .call('conversation.send', {
         session: session.session,
         conversation: session.conversation,
-        ...message,
+        parts: message.parts,
+        whenBusy: message.whenBusy,
+        requestId: message.requestId,
       })
       .catch((error: unknown) => {
         // Deleted since, from the list: the next press makes another.

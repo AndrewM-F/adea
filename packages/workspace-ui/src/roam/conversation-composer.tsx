@@ -34,11 +34,20 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
+import {
+  ComposerVoiceButtons,
+  ComposerVoiceStatus,
+  createComposerVoiceMode,
+  createDraftDictation,
+  type VoiceReply,
+} from '../composer-voice'
 import { createClientRequestId } from '../request-id'
+import { mergeTranscription } from '../transcription'
 import { RoamAttachmentRow } from './attachment-row'
 import { createRoamAttachments, type RoamKeptFiles } from './attachments'
 import { createRoamMentionPicker, RoamMentionList } from './mention-picker'
 import { roamFailure } from './session-words'
+import { useRoamVoice } from './voice'
 
 export type RoamComposerConnection = RoamConnection<
   RoamConversationOps & RoamFilesOps & RoamMentionsOps
@@ -47,6 +56,8 @@ export type RoamMessage = Readonly<{
   parts: readonly RoamSendPart[]
   whenBusy: 'steer' | 'followUp'
   requestId: string
+  /** Said in voice mode: the draft is another message, and stays. */
+  spoken?: true
 }>
 export type RoamDraft = Readonly<{ text: string; mentions: readonly RoamMentionPart[] }>
 export type RoamUnanswered = {
@@ -167,6 +178,8 @@ export function RoamComposer(props: {
   /** The model, folder and other choices. */
   controls?: JSX.Element
   usage?: Parameters<typeof ChatUsage>[0]['usage']
+  /** Awaits the answer to a spoken message; a conversation without it has no voice mode. */
+  voiceReply?: VoiceReply
   /** Rarer actions, in the options menu. */
   menuItems?: JSX.Element
 }) {
@@ -279,11 +292,16 @@ export function RoamComposer(props: {
 
   const ready = () =>
     props.draft.text.trim().length > 0 || files.items().some(({ status }) => status !== 'failed')
+  /** Settles once the message on its way is answered; a spoken one waits for it. */
+  let inFlight: Promise<void> | undefined
   const send = async (whenBusy: 'steer' | 'followUp') => {
     if (!ready() || sending() || props.blocked) return
+    dictation.sent()
     const draft = props.draft
     // The button goes off with the empty field, and must not take the keyboard's place with it.
     const byKeyboard = document.activeElement?.matches(':focus-visible') === true
+    const answered = Promise.withResolvers<void>()
+    inFlight = answered.promise
     own = true
     setSending(true)
     setNotice(undefined)
@@ -311,8 +329,55 @@ export function RoamComposer(props: {
     } finally {
       own = false
       if (!disposed) setSending(false)
+      answered.resolve()
     }
   }
+  /** Sends what was said on its own: it takes no files and leaves the draft as it is. */
+  const say = async (transcript: string, conversation: string) => {
+    const text = transcript.trim()
+    if (disposed || conversation !== props.conversationKey) return false
+    if (!text || sending() || props.blocked) return false
+    // Said twice, it is two messages.
+    const requestId = createClientRequestId()
+    setSending(true)
+    setNotice(undefined)
+    try {
+      await props.onSend({ parts: [text], whenBusy: 'followUp', requestId, spoken: true })
+      return true
+    } catch (error) {
+      if (disposed) return false
+      // The words go to the draft, where sending them again is the same message.
+      unanswered.last = { words: wordsOf(conversation, [text]), id: requestId }
+      props.onDraftChange({
+        ...props.draft,
+        text: mergeTranscription(props.draft.text, text),
+      })
+      sayFailed(error)
+      return false
+    } finally {
+      if (!disposed) setSending(false)
+    }
+  }
+  const voice = useRoamVoice()
+  const dictation = createDraftDictation({
+    voice: () => voice().client,
+    target: () => props.conversationKey,
+    draft: () => props.draft.text,
+    onDraftChange: (text) => props.onDraftChange({ ...props.draft, text }),
+    onSettled: () => {
+      const end = field?.value.length ?? 0
+      field?.focus()
+      field?.setSelectionRange(end, end)
+    },
+    onSubmit: () => void send('followUp'),
+  })
+  const voiceMode = createComposerVoiceMode({
+    voice: () => (voice().mode ? voice().client : undefined),
+    target: () => props.conversationKey,
+    reply: () => props.voiceReply,
+    sending: () => inFlight,
+    send: say,
+  })
   const stop = async () => {
     if (!props.onStop || stopping()) return
     // The button goes away with the run, and must not take the keyboard's place with it.
@@ -385,6 +450,7 @@ export function RoamComposer(props: {
       readOnly={sending()}
       placeholder={props.placeholder ?? 'Type something...'}
       menuItems={props.menuItems}
+      status={<ComposerVoiceStatus dictation={dictation} voiceMode={voiceMode} quiet={sending()} />}
       mentions={mentions.open() ? <RoamMentionList picker={mentions} /> : undefined}
       attachments={files.items().length ? <RoamAttachmentRow attachments={files} /> : undefined}
       followUps={
@@ -452,6 +518,7 @@ export function RoamComposer(props: {
           >
             <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
           </div>
+          <ComposerVoiceButtons dictation={dictation} voiceMode={voiceMode} sending={sending()} />
           <Show when={props.working}>
             <Show when={props.onStop}>
               <PromptInputButton

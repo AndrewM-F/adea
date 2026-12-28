@@ -44,6 +44,7 @@ import {
 import { followRoamOp } from './session-follow'
 import { roamFailure, runFailure, spendBlocked, spendWords } from './session-words'
 import { conversationDraftKey, keptUnanswered, readDraft, watchDraft, writeDraft } from './unsent'
+import { createRoamVoiceReply } from './voice'
 
 /** Beside a draft: its files, and what may have arrived already. */
 const unanswered = new Map<string, RoamUnanswered>()
@@ -207,7 +208,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
       requestId: message.requestId,
     })
     // Also when the person went to another conversation meanwhile.
-    writeDraft(at, draftAfterSend(readDraft(at), text))
+    if (!message.spoken) writeDraft(at, draftAfterSend(readDraft(at), text))
   }
   createEffect(
     () => props.quote,
@@ -227,6 +228,10 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
     }
   )
 
+  const voiceReply = createMemo(() => {
+    void key()
+    return createRoamVoiceReply(() => props.state)
+  })
   const stop = async () => {
     stopped = key()
     await props.roam.call('conversation.stop', { ...props.target })
@@ -277,6 +282,7 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
           onDraftChange={(next) => writeDraft(at, next)}
           onSend={send}
           onStop={mayStop() ? stop : undefined}
+          voiceReply={voiceReply()}
           working={props.state.live?.working ?? false}
           blocked={blocked()}
           queue={props.state.queue}
