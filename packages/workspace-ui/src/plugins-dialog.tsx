@@ -470,7 +470,9 @@ function NavigationMissing() {
         <EmptyMedia variant="icon">
           <Blocks aria-hidden="true" />
         </EmptyMedia>
-        <EmptyTitle>Navigation is unavailable</EmptyTitle>
+        <EmptyTitle role="heading" aria-level={2}>
+          Navigation is unavailable
+        </EmptyTitle>
         <EmptyDescription>
           Open the App Library from the rail to manage navigation.
         </EmptyDescription>

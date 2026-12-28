@@ -92,7 +92,7 @@ function WidgetCard<T>(props: {
         />
         <Link
           to={props.to}
-          class="focus-visible:after:ring-ring truncate font-medium outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2"
+          class="focus-visible:after:ring-ring truncate font-medium @max-xs:whitespace-normal outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2"
         >
           {remoteWidget(props.id).title}
         </Link>

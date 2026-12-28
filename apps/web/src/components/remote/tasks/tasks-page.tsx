@@ -366,6 +366,7 @@ export function TasksPage() {
               <section
                 ref={(element) => (listPane = element)}
                 aria-label="Task list"
+                data-octy-task-list=""
                 class={cn(
                   'border-border flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-sm lg:border-e',
                   {
@@ -373,43 +374,55 @@ export function TasksPage() {
                   }
                 )}
               >
-                {toolbar()}
-                <div ref={place.ref} class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-                  <TaskOverviewList
-                    groups={groups()}
-                    now={now()}
-                    selectedId={selected()?.taskId}
-                    importantOpen={importantOpen()}
-                    // A search looks through finished tasks too.
-                    resolvedOpen={resolvedOpen() || filter().query.search.trim() !== ''}
-                    onToggleImportant={() => setImportantOpen((value) => !value)}
-                    onToggleResolved={() => setResolvedOpen((value) => !value)}
-                    onOpen={open}
-                    context={(item) => remoteTaskContext(item, tasks().workspaces)}
-                    rowActions={{
-                      complete: (item) =>
-                        run(
-                          () => remoteTaskActions.complete(item.task),
-                          'This task could not be marked done. Try again.'
-                        ),
-                      reopen: (item) =>
-                        run(
-                          () => remoteTaskActions.reopen(item.task),
-                          'This task could not be reopened. Try again.'
-                        ),
-                    }}
-                    empty={empty()}
-                  />
+                {/* With large text in a short window all of it scrolls (globals.css), since the
+                    toolbar and the field alone would fill the page. */}
+                <div
+                  ref={place.aroundRef}
+                  data-octy-task-pane=""
+                  class="flex h-full min-h-0 flex-col overflow-hidden"
+                >
+                  {toolbar()}
+                  <div
+                    ref={place.ref}
+                    data-octy-task-rows=""
+                    class="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
+                  >
+                    <TaskOverviewList
+                      groups={groups()}
+                      now={now()}
+                      selectedId={selected()?.taskId}
+                      importantOpen={importantOpen()}
+                      // A search looks through finished tasks too.
+                      resolvedOpen={resolvedOpen() || filter().query.search.trim() !== ''}
+                      onToggleImportant={() => setImportantOpen((value) => !value)}
+                      onToggleResolved={() => setResolvedOpen((value) => !value)}
+                      onOpen={open}
+                      context={(item) => remoteTaskContext(item, tasks().workspaces)}
+                      rowActions={{
+                        complete: (item) =>
+                          run(
+                            () => remoteTaskActions.complete(item.task),
+                            'This task could not be marked done. Try again.'
+                          ),
+                        reopen: (item) =>
+                          run(
+                            () => remoteTaskActions.reopen(item.task),
+                            'This task could not be reopened. Try again.'
+                          ),
+                      }}
+                      empty={empty()}
+                    />
+                  </div>
+                  <Show when={tasks().workspaces.length}>
+                    <AddTask
+                      workspaces={tasks().workspaces}
+                      workspaceId={filter().scope.workspaceId}
+                      projectId={filter().query.projectId}
+                      side={side()}
+                      onAdded={() => setImportantOpen(true)}
+                    />
+                  </Show>
                 </div>
-                <Show when={tasks().workspaces.length}>
-                  <AddTask
-                    workspaces={tasks().workspaces}
-                    workspaceId={filter().scope.workspaceId}
-                    projectId={filter().query.projectId}
-                    side={side()}
-                    onAdded={() => setImportantOpen(true)}
-                  />
-                </Show>
               </section>
               <section
                 aria-label="Task"

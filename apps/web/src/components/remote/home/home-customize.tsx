@@ -39,9 +39,9 @@ const EDGE_PX = 96
 const SCROLL_PX = 12
 
 /** Home's grid: two columns on a phone, one where the text is too large for two, four in a wide window. */
-export const HOME_GRID = 'grid gap-3 @3xs:max-md:grid-cols-2 md:grid-cols-4'
+export const HOME_GRID = 'grid gap-3 @3xs:grid-cols-2 md:@xl:grid-cols-4'
 /** A full-width card in it. */
-export const HOME_FULL = '@3xs:col-span-2 md:col-span-2'
+export const HOME_FULL = '@3xs:col-span-2'
 
 const title = (id: RemoteWidgetId) => remoteWidget(id).title
 

@@ -25,15 +25,20 @@ export function LinkRow(props: {
     <>
       <Show when={props.icon}>
         {(icon) => (
-          <span class="flex size-8 shrink-0 items-center justify-center [&_svg]:size-4">
+          <span class="flex size-8 shrink-0 @max-[18rem]:size-5 items-center justify-center [&_svg]:size-4">
             {icon()}
           </span>
         )}
       </Show>
       <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span class="truncate font-medium">{props.title}</span>
+        {/* Large text has no room for a name on one line, so there it wraps rather than being cut. */}
+        <span class="truncate font-medium @max-[18rem]:wrap-anywhere @max-[18rem]:whitespace-normal">
+          {props.title}
+        </span>
         <Show when={props.description}>
-          <span class="text-muted-foreground truncate text-xs">{props.description}</span>
+          <span class="text-muted-foreground truncate text-xs @max-[18rem]:wrap-anywhere @max-[18rem]:whitespace-normal">
+            {props.description}
+          </span>
         </Show>
       </span>
       <Show when={props.trailing}>

@@ -185,7 +185,9 @@ export function StateMessage(props: {
     <div class="dev-scm-state">
       <Empty>
         <EmptyHeader>
-          <EmptyTitle>{props.title}</EmptyTitle>
+          <EmptyTitle role="heading" aria-level={3}>
+            {props.title}
+          </EmptyTitle>
           <Show when={props.description}>
             <EmptyDescription>{props.description}</EmptyDescription>
           </Show>

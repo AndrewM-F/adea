@@ -41,7 +41,9 @@ export function WorkspaceEmpty(props: { action?: JSX.Element; detail: string; ti
         <EmptyMedia variant="icon">
           <Inbox aria-hidden="true" />
         </EmptyMedia>
-        <EmptyTitle id={titleId}>{props.title}</EmptyTitle>
+        <EmptyTitle role="heading" aria-level={2} id={titleId}>
+          {props.title}
+        </EmptyTitle>
         <EmptyDescription>{props.detail}</EmptyDescription>
       </EmptyHeader>
       <Show when={action()}>{action()}</Show>
