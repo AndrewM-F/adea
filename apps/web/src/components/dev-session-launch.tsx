@@ -21,6 +21,8 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { MessageComposer } from '@adea-ai/ui/components/conversation'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import {
+  keepLaunchText,
+  launchText,
   queueTuiPrompt,
   type ChatConversation,
   type ChatConversationModel,
@@ -185,10 +187,20 @@ export function DevSessionLaunch(
      * into a CLI with no structured driver itself and shows the reply as a chat turn.
      */
     typesIntoTerminal?: boolean
+    /** The session's agent started by itself; this screen stays until chat can take the typing. */
+    started?: boolean
   }>
 ): JSX.Element {
   const [selection, setSelection] = createSignal<LaunchSelection>(launchSelectionMemory().last)
-  const [prompt, setPrompt] = createSignal('')
+  // Kept for the session as it is typed: its agent can start on its own (Dev view opens the
+  // session's first terminal) and take this screen away, and the text goes on where it went.
+  const [prompt, setPrompt] = createSignal(
+    untrack(() => launchText(props.conversation.runtimeSessionId))
+  )
+  const typePrompt = (text: string) => {
+    setPrompt(text)
+    keepLaunchText(props.conversation.runtimeSessionId, text)
+  }
   // The workspace's own model rule applies at launch (the model's `initialModel`); the page only
   // needs this machine's harnesses and which profile the session runs as.
   // The last read for this workspace is shown at once and re-read behind it: the machine's
@@ -253,24 +265,40 @@ export function DevSessionLaunch(
   const account = () => accountOptions().find((profile) => profile.id === accountId())
 
   const launch = async () => {
+    if (props.started) {
+      const text = prompt().trim()
+      if (text === '') return
+      keepLaunchText(sessionId(), '')
+      queueTuiPrompt(sessionId(), text)
+      props.onLaunched(props.conversation)
+      return
+    }
     const current = known()
     const chosen = choice()
     if (!current) throw new Error('This machine’s harnesses are still being read.')
     if (!chosen) throw new Error('No harness ready. Check Settings › Harnesses.')
     const level = effort()
     const text = prompt().trim()
+    const launching = sessionId()
     // Chat UI is a view of the harness's own TUI: the harness starts in the terminal under this
     // chat, whatever structured mode it also has, so Agent view can flip to the TUI and back on
     // the same live session. Chat types the first message in once the CLI is up, so the message
     // and its reply read as a turn here.
     const intoTerminal = props.typesIntoTerminal === true
     const typed = intoTerminal && text !== ''
+    // On its way now: the text must not also show up as unsent when the agent takes this screen.
+    keepLaunchText(launching, '')
     // The composer keeps the draft and shows a rejection as its own error.
-    const launched = await props.model.launch(props.conversation.runtimeSessionId, {
-      ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID(), intoTerminal),
-      ...(level ? { effort: level } : {}),
-      ...(account() ? { providerProfileId: account()!.id } : {}),
-    })
+    const launched = await props.model
+      .launch(props.conversation.runtimeSessionId, {
+        ...deviceLaunchInput(current, chosen, typed ? '' : text, crypto.randomUUID(), intoTerminal),
+        ...(level ? { effort: level } : {}),
+        ...(account() ? { providerProfileId: account()!.id } : {}),
+      })
+      .catch((error: unknown) => {
+        keepLaunchText(launching, text)
+        throw error
+      })
     if (typed) queueTuiPrompt(launched.runtimeSessionId, text)
     props.onLaunched(launched)
   }
@@ -279,13 +307,15 @@ export function DevSessionLaunch(
   onSettled(() => input()?.focus())
 
   const blockedReason = () =>
-    !known() && facts.loading
-      ? ''
-      : facts.state === 'errored'
-        ? 'This machine’s harnesses could not be read.'
-        : choice()
-          ? undefined
-          : 'No harness ready. Check Settings › Harnesses.'
+    props.started
+      ? undefined
+      : !known() && facts.loading
+        ? ''
+        : facts.state === 'errored'
+          ? 'This machine’s harnesses could not be read.'
+          : choice()
+            ? undefined
+            : 'No harness ready. Check Settings › Harnesses.'
 
   return (
     // Laid out like Agent view's new conversation: one question over a centered composer.
@@ -300,7 +330,7 @@ export function DevSessionLaunch(
       <div class="flex w-full max-w-180 flex-col gap-1">
         <MessageComposer
           value={prompt()}
-          onValueChange={setPrompt}
+          onValueChange={typePrompt}
           onSubmit={launch}
           inputRef={setInput}
           inputId="dev-session-launch-prompt"

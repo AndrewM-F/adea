@@ -97,6 +97,8 @@ export type HomeOpen =
       projectId?: string
       /** The terminal whose program waits for the person: its pane takes focus. */
       terminalId?: string
+      /** What waits shows only in the session's chat (its agent runs in no terminal). */
+      chat?: true
     }>
   | Readonly<{ kind: 'url'; url: string }>
   /** Opens in Source control; `url` is the forge page, for when Source control is off the rail. */
@@ -557,6 +559,7 @@ export function homeApprovalOpen(
           runtimeSessionId: item.runtimeSessionId,
           ...(item.projectId ? { projectId: item.projectId } : {}),
           ...(item.terminalId ? { terminalId: item.terminalId } : {}),
+          ...(item.chat ? { chat: true as const } : {}),
         }
       : undefined
   }
@@ -564,12 +567,13 @@ export function homeApprovalOpen(
     const runtimeSessionId = approvalId.slice(SESSION.length)
     const target = dev?.targets.get(runtimeSessionId)
     // The pane that waits: the terminal its program reported from, when it is a terminal program.
-    const terminalId = dev?.attention?.find((candidate) => candidate.id === approvalId)?.terminalId
+    const waiting = dev?.attention?.find((candidate) => candidate.id === approvalId)
     return {
       kind: 'session',
       runtimeSessionId,
       ...(target?.kind === 'session' && target.projectId ? { projectId: target.projectId } : {}),
-      ...(terminalId ? { terminalId } : {}),
+      ...(waiting?.terminalId ? { terminalId: waiting.terminalId } : {}),
+      ...(waiting?.chat ? { chat: true as const } : {}),
     }
   }
   if (approvalId.startsWith(MACHINE)) return { kind: 'machines' }

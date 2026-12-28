@@ -14,6 +14,10 @@
 //   offers no one-time reject). A lasting option (`allow_always`, `reject_always`) is never chosen
 //   for the person. Unobserved, or without a one-time allow, the request is rejected at once: a
 //   tool never runs because nobody was asked. Closing the connection cancels what is still held.
+// - The harness may ask the person questions as a form (`elicitation/create`). While the host
+//   observes the connection, a form this host can show whole is held and handed on as a
+//   `question_request` update, answered through `answerQuestion`. A form it cannot show is
+//   declined, and one nobody answers is cancelled: neither is ever taken for an answer.
 // - Anything else the harness asks of the client (file or terminal access) is refused as an
 //   unknown method; the client advertises no such capability.
 import { envPath, withPath } from '../../env-path'
@@ -36,6 +40,7 @@ import {
 } from './acp-lane'
 import { stopHarnessProcess } from './process-tree'
 import { acpMcpServers } from './mcp-servers'
+import { acpForm, acpFormContent, type AcpForm } from './acp-elicitation'
 import { acpServerPasswordVariable } from './native-session'
 import { nativeConfigIsolation, type NativeConfigIsolation } from './native-config-isolation'
 import { acpErrorFailure, HARNESS_PROCESS_ENDED_ERROR } from './provider-failure'
@@ -133,6 +138,14 @@ export function acpPermissionRequestId(id: JsonRpcId): string | undefined {
   return text.length <= 200 && /^[\x21-\x7e]+$/.test(text) ? text : undefined
 }
 
+/** The opaque id a held `elicitation/create` is known by on the host, on the same terms. */
+function acpQuestionRequestId(id: JsonRpcId): string | undefined {
+  return acpPermissionRequestId(id)?.replace(/^permission:/, 'question:')
+}
+
+/** A held `elicitation/create`: its JSON-RPC id and the form it asks. */
+type HeldQuestion = Readonly<{ id: JsonRpcId; form: AcpForm }>
+
 /** The one-time option of `kind` the harness offered, if any. */
 function onceOption(options: readonly Json[], kind: 'allow_once' | 'reject_once') {
   const found = options.find(
@@ -149,6 +162,8 @@ type Connection = {
   subscribers: Set<(update: unknown) => void>
   /** Permission requests held open for the host's answer, by `acpPermissionRequestId`. */
   permissions: Map<string, HeldPermission>
+  /** Questions held open for the person's answers, by `acpQuestionRequestId`. */
+  questions: Map<string, HeldQuestion>
   closed: boolean
   /** The host asked for this close (or a failed start): the end is not reported as unexpected. */
   closing: boolean
@@ -230,6 +245,49 @@ export function createStdioAcpDriver(
     return outcome
   }
 
+  /** Holds a form for the person, or answers it at once when nobody here can be asked it. */
+  function askQuestion(connection: Connection, id: JsonRpcId, params: Json): void {
+    // A URL is not advertised, and a form for another session is not this run's to answer.
+    if (params['mode'] !== 'form' || params['sessionId'] !== connection.sessionId) {
+      write(connection, { id, error: { code: -32602, message: 'not a form of this session' } })
+      return
+    }
+    const requestId = acpQuestionRequestId(id)
+    const form = acpForm(params)
+    if (!form || requestId === undefined) {
+      write(connection, { id, result: { action: 'decline' } })
+      return
+    }
+    if (connection.closed || connection.subscribers.size === 0) {
+      write(connection, { id, result: { action: 'cancel' } })
+      return
+    }
+    // A repeated request id while one is held is the same request; it is not asked twice.
+    if (connection.questions.has(requestId)) return
+    connection.questions.set(requestId, { id, form })
+    emit(connection, {
+      sessionUpdate: 'question_request',
+      requestId,
+      questions: form.questions,
+    })
+  }
+
+  /** The harness takes back a request it made: nobody is asked it any more. */
+  function withdraw(connection: Connection, id: unknown): void {
+    if (typeof id !== 'number' && typeof id !== 'string') return
+    const permission = acpPermissionRequestId(id)
+    const question = acpQuestionRequestId(id)
+    const held =
+      permission !== undefined && connection.permissions.delete(permission)
+        ? permission
+        : question !== undefined && connection.questions.delete(question)
+          ? question
+          : undefined
+    if (held === undefined) return
+    write(connection, { id, error: { code: -32800, message: 'request cancelled' } })
+    emit(connection, { sessionUpdate: 'permission_withdrawn', requestId: held })
+  }
+
   function answerAgentRequest(connection: Connection, message: Json): void {
     const id = message['id'] as JsonRpcId
     if (message['method'] === 'session/request_permission') {
@@ -275,6 +333,10 @@ export function createStdioAcpDriver(
       })
       return
     }
+    if (message['method'] === 'elicitation/create') {
+      askQuestion(connection, id, isRecord(message['params']) ? message['params'] : {})
+      return
+    }
     write(connection, {
       id,
       error: { code: -32601, message: 'method not supported by this client' },
@@ -292,7 +354,8 @@ export function createStdioAcpDriver(
         const kind = isRecord(update) ? update['sessionUpdate'] : undefined
         if (HOST_UPDATES.has(kind)) return
         if (update !== undefined) emit(connection, update)
-      }
+      } else if (method === '$/cancel_request')
+        withdraw(connection, ((message['params'] ?? {}) as Json)['requestId'])
       return
     }
     if (id !== undefined && connection.pending.has(id as JsonRpcId)) {
@@ -333,6 +396,7 @@ export function createStdioAcpDriver(
     connection.pending.clear()
     // The process is gone: nothing held can be answered any more.
     connection.permissions.clear()
+    connection.questions.clear()
   }
 
   return {
@@ -397,6 +461,7 @@ export function createStdioAcpDriver(
         pending: new Map(),
         subscribers: new Set(),
         permissions: new Map(),
+        questions: new Map(),
         closed: false,
         closing: false,
         skipPermissions: input.skipPermissions === true,
@@ -439,7 +504,10 @@ export function createStdioAcpDriver(
         setTimeout(() => resolve({ error: { message: 'timed out' } }), handshakeTimeoutMs).unref?.()
       )
       const initialized = await Promise.race([
-        request(connection, 'initialize', { protocolVersion: 1, clientCapabilities: {} }),
+        request(connection, 'initialize', {
+          protocolVersion: 1,
+          clientCapabilities: { elicitation: { form: {} } },
+        }),
         timeout,
       ])
       if (initialized['error'] || !initialized['result'])
@@ -553,6 +621,8 @@ export function createStdioAcpDriver(
       // ACP: a client that stops a session answers its open permission requests as cancelled.
       for (const requestId of connection.permissions.keys())
         settlePermission(connection, requestId, 'cancel')
+      for (const { id } of connection.questions.values())
+        if (!connection.closed) write(connection, { id, result: { action: 'cancel' } })
       ended(connection)
       // The stop is confirmed only once the process, and every command it still ran, has exited.
       await stopHarnessProcess(connection.process, awaitHarnessExit)
@@ -596,6 +666,18 @@ export function createStdioAcpDriver(
       if (!connection || connection.closed) return { ok: false }
       const outcome = settlePermission(connection, input.requestId, input.decision)
       return outcome === undefined ? { ok: false } : { ok: true, outcome }
+    },
+    answerQuestion(input) {
+      const connection = connections.get(input.connectionId)
+      const held = connection?.questions.get(input.requestId)
+      if (!connection || connection.closed || !held) return { ok: false }
+      connection.questions.delete(input.requestId)
+      const content = input.answers && acpFormContent(held.form, input.answers)
+      write(connection, {
+        id: held.id,
+        result: content ? { action: 'accept', content } : { action: 'cancel' },
+      })
+      return { ok: input.answers === undefined || content !== undefined }
     },
     subscribeUpdates(input) {
       const connection = connections.get(input.connectionId)

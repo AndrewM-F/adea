@@ -193,6 +193,17 @@ describe('Needs you', () => {
       runtimeSessionId: 's3',
       terminalId: 'term-pi',
     })
+    // An agent that runs in no terminal asks in its session's chat.
+    const { terminalId: _terminal, ...unbound } = asking
+    const chatDev: HomeDevSnapshot = {
+      targets: new Map(),
+      attention: [{ ...unbound, chat: true }],
+    }
+    expect(homeApprovalOpen('session:s3', chatDev)).toEqual({
+      kind: 'session',
+      runtimeSessionId: 's3',
+      chat: true,
+    })
   })
 })
 

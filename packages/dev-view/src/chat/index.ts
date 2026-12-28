@@ -8,6 +8,7 @@ export {
   type ChatComposerProps,
   type ChatInputAuthority,
 } from './chat-composer'
+export { chatDraftScopeKey } from './draft'
 export { ChatTranscript, type ChatTranscriptProps } from './chat-transcript'
 export {
   DirectSessionHandoffControls,
@@ -15,7 +16,7 @@ export {
 } from './handoff-controls'
 export { ChatView, type ChatViewProps } from './chat-view'
 export { type LiveHarnessOffer } from './live-session-controls'
-export { queueTuiPrompt } from './tui-conversation'
+export { keepLaunchText, launchText, queueTuiPrompt } from './first-message'
 export * from './presentation'
 export * from './notifications'
 export * from './search'

@@ -11,6 +11,7 @@ import { iconBodyFor, iconVanishesOn } from '../src/harness-tile'
 import {
   DEV_OPEN_REQUEST_TTL_MS,
   pendingDevOpen,
+  openRequestPane,
   requestDevSessionOpen,
   settleDevOpen,
 } from '../src/layout/open-request'
@@ -128,10 +129,29 @@ describe('notification Open', () => {
     expect(pendingDevOpen(1100)).toBeUndefined()
   })
 
+  test('the pane that opens runs what waits, or shows the chat it waits in', () => {
+    const pane = { kind: 'leaf', pane: 'terminal' } as const
+    const shell = { ...pane, id: 'shell', resourceId: 't-shell' }
+    const agent = { ...pane, id: 'agent', resourceId: 't-agent' }
+    const panes = {
+      leaves: [shell, agent],
+      terminalOf: (leaf: { resourceId?: string }) => leaf.resourceId,
+      runsAgent: (leaf: { id: string }) => leaf.id === 'agent',
+      chatLeafId: 'shell',
+    }
+    expect(openRequestPane({ terminalId: 't-shell' }, panes)).toBe('shell')
+    expect(openRequestPane({}, panes)).toBe('agent')
+    expect(openRequestPane({}, { ...panes, leaves: [shell] })).toBeUndefined()
+    // Its agent runs in no terminal: the pane its chat shows in, over the old shell there.
+    expect(openRequestPane({ chat: true }, panes)).toBe('shell')
+  })
+
   test('the Dev view focuses the pane running the waiting terminal', () => {
     const entry = read('../src/dev-workspace-entry.tsx')
     expect(entry).toContain('pendingDevOpen')
-    expect(entry).toContain('paneTerminalId')
+    expect(entry).toContain('openRequestPane')
+    // A question in chat alone brings chat up under Agent TUI too.
+    expect(entry).toContain("setSessionSurface(request.runtimeSessionId, 'chat')")
     expect(entry).toContain('markNeedsYouSeen')
   })
 })

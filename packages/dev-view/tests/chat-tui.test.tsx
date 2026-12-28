@@ -13,7 +13,8 @@ const { flush } = await import('solid-js')
 const { ChatView } = await import('../src/chat/chat-view')
 const { transcriptWindow } = await import('../src/chat/model/transcript')
 const { registerTuiBridge } = await import('../src/terminal/tui-bridge')
-const { queueTuiPrompt, resetTuiTurns, tuiTurns } = await import('../src/chat/tui-conversation')
+const { handTextToTerminal, resetTuiTurns, tuiTurns } = await import('../src/chat/tui-conversation')
+const { keepLaunchText, launchText, queueTuiPrompt } = await import('../src/chat/first-message')
 
 afterAll(() => GlobalRegistrator.unregister())
 
@@ -338,4 +339,71 @@ test('without its terminal mounted here, chat still points at the terminal', asy
   const host = mount()
   await until(() => (host.textContent ?? '').includes('This session runs in the terminal.'))
   expect(host.querySelector('[data-chat-tui]')).toBeNull()
+})
+
+/** `fakeCli` with an input that takes a paste as one block, as agent CLIs ask for. */
+const pasteCli = (options: { menu?: boolean } = {}) => {
+  const cli = fakeCli((line) => `Got ${line}`, options)
+  const taken: string[] = []
+  const bridge = {
+    ...cli.bridge,
+    bracketedPaste: () => true,
+    write: (text: string) => {
+      taken.push(text)
+      return cli.bridge.write(text.replace('\x1b[200~', '').replace('\x1b[201~', ''))
+    },
+  }
+  return { ...cli, bridge, taken }
+}
+
+test("text still being written goes into the agent's own input, not entered", async () => {
+  const cli = pasteCli()
+  keepLaunchText('session-a', 'half a thou')
+  let typed = 0
+  cleanup.push(
+    handTextToTerminal({
+      runtimeSessionId: 'session-a',
+      bridge: cli.bridge,
+      onTyped: () => (typed += 1),
+    })
+  )
+  cli.draw()
+  await until(() => typed === 1, 5_000)
+  expect(cli.taken).toEqual(['\x1b[200~half a thou\x1b[201~'])
+  expect(cli.bridge.screen().lines.at(-1)).toBe('> half a thou')
+  expect(launchText('session-a')).toBe('')
+})
+
+test('unsent text waits out a question the CLI asks first, and is kept until the CLI shows it', async () => {
+  const cli = pasteCli({ menu: true })
+  keepLaunchText('session-a', 'half a thou')
+  cleanup.push(handTextToTerminal({ runtimeSessionId: 'session-a', bridge: cli.bridge }))
+  cli.draw()
+  await until(() => cli.taken.length === 1, 5_000)
+  await wait(5_000)
+  expect(launchText('session-a')).toBe('half a thou')
+  expect(cli.taken).not.toContain('\r')
+  // The person answers the CLI's menu themselves.
+  cli.bridge.write('\r')
+  await until(() => launchText('session-a') === '', 10_000)
+  expect(cli.bridge.screen().lines.at(-1)).toBe('> half a thou')
+})
+
+test('unsent text is never typed key by key: a CLI without pastes leaves it for chat', async () => {
+  const cli = fakeCli((line) => `Got ${line}`)
+  keepLaunchText('session-a', 'yes')
+  cleanup.push(handTextToTerminal({ runtimeSessionId: 'session-a', bridge: cli.bridge }))
+  cli.draw()
+  await wait(30_000)
+  expect(cli.written).toEqual([])
+  expect(launchText('session-a')).toBe('yes')
+})
+
+test('a first message that was sent is typed and entered when the terminal took the pane', async () => {
+  const cli = fakeCli((line) => `Got ${line}`)
+  queueTuiPrompt('session-a', 'first question')
+  cleanup.push(handTextToTerminal({ runtimeSessionId: 'session-a', bridge: cli.bridge }))
+  cli.draw()
+  await until(() => cli.written.includes('\r'), 5_000)
+  expect(cli.written).toEqual(['first question', '\r'])
 })

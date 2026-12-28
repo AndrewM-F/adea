@@ -2271,6 +2271,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     projectId?: string
     terminalId?: string
     agent?: true
+    chat?: true
   }) => {
     const navigation = devSessionNavigation({
       preferences: railPreferences(),
@@ -2290,6 +2291,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           ...(target.projectId !== undefined ? { projectId: target.projectId } : {}),
           ...(target.terminalId !== undefined ? { terminalId: target.terminalId } : {}),
           ...(target.agent ? { agent: true as const } : {}),
+          ...(target.chat ? { chat: true as const } : {}),
         }),
       notifyLoadFailed
     )

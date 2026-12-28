@@ -1331,6 +1331,9 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // Sealed names: the client that opens and seals them rides startup. Measured on Linux: total
   // 10,073,941 / 3,481,554 / 909; startup 1,457,329 / 531,461. The caps that grow leave under 0.5%.
   // The keyring words are one small chunk that the Agent and Dev views share: 911 files.
+  // Text typed for a new session follows its agent into the terminal (#528): Dev view loads the
+  // terminal conversation on demand, which the utility panes measure. On Linux: 640,820 / 231,370
+  // (+4,333 / +2,089 on main 99ee0324); total 9,964,683 / 3,449,635 / 902. The cap leaves under 0.5%.
   total: { rawBytes: 10_110_000, gzipBytes: 3_495_000, fileCount: 911 },
   startup: { rawBytes: 1_463_000, gzipBytes: 533_800 },
   views: {
@@ -1340,7 +1343,7 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
     chat: { rawBytes: 361_500, gzipBytes: 139_100 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
     devShell: { rawBytes: 551_800, gzipBytes: 205_000 },
-    devUtilityPanes: { rawBytes: 638_500, gzipBytes: 230_300 },
+    devUtilityPanes: { rawBytes: 643_500, gzipBytes: 232_400 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_190_500, gzipBytes: 382_500 },
     devEditor: { rawBytes: 962_500, gzipBytes: 342_200 },

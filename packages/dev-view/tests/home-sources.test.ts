@@ -392,6 +392,8 @@ describe('running and recent sessions', () => {
         since: '2026-11-13T11:58:00Z',
         runtimeSessionId: 's1',
         projectId: 'p1',
+        // Only chat can answer what the host holds for a run without a terminal.
+        chat: true,
         harnessId: 'claude-code',
         approval: {
           harnessRunId: 'run-s1-awaiting_approval',
@@ -421,6 +423,7 @@ describe('running and recent sessions', () => {
     expect(question).toMatchObject({
       need: 'Reply',
       title: expect.stringMatching(/ asks: Which target\?$/),
+      chat: true,
     })
     expect(question).not.toHaveProperty('approval')
   })

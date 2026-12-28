@@ -70,6 +70,8 @@ export type HomeDevAttention = Readonly<{
   projectId?: string
   /** The terminal the waiting program runs in, when it is a terminal program (OSC 7501). */
   terminalId?: string
+  /** The host holds what it asked and it runs in no terminal: only the session's chat shows it. */
+  chat?: true
   /** The harness that waits (`claude-code`, `pi`), when known: its logo stands for it. */
   harnessId?: string
   /**
@@ -418,6 +420,7 @@ export function homeAttentionItems(
           since: approval.requestedAt,
           runtimeSessionId: run.runtimeSessionId,
           projectId: context.session?.projectId,
+          ...(run.terminalId ? {} : { chat: true as const }),
           ...(harnessId ? { harnessId } : {}),
           approval: {
             harnessRunId: run.id,
@@ -458,7 +461,7 @@ export function homeAttentionItems(
       need,
       runtimeSessionId: run.runtimeSessionId,
       projectId: context.session?.projectId,
-      ...(run.terminalId ? { terminalId: run.terminalId } : {}),
+      ...(run.terminalId ? { terminalId: run.terminalId } : asked ? { chat: true as const } : {}),
       ...(harnessId ? { harnessId } : {}),
     })
   }
