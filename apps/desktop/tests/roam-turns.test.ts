@@ -226,7 +226,7 @@ function setup() {
   const pairing = deriveLocalPiDevicePairing(seed, identity)
   const store = openLocalAgentStore(join(dir, 'store.sqlite'))
   const { roam, session } = fakeRoam()
-  const state = { workspace: 'home' as string | undefined }
+  const state = { workspace: 'home' as string | undefined, begun: 0 }
   const turnsDir = join(dir, 'roam-turns')
   // A machine paired directly: its own Roam, behind the same door a real one has.
   const there = fakeRoam()
@@ -258,6 +258,9 @@ function setup() {
           gatherMs: 5,
         })),
         available: () => true,
+        begin: () => {
+          state.begun += 1
+        },
         paired: createPairedRoamTurns({
           dir: join(dir, 'roam-turns-paired'),
           machines: {
@@ -666,6 +669,17 @@ describe('a model picked in the conversation', () => {
     const { selectionRef, selectionRevision } = selection
     return { requestedModelSelections: { lead: { selectionRef, selectionRevision } } }
   }
+
+  test('is looked for without a first need of Roam: only a message is one', async () => {
+    const context = setup()
+    const channel = await direct(context)
+    context.state.workspace = 'elsewhere'
+    for (const method of ['listModelConnections', 'getWorkspaceModelDefaults'])
+      await expect(models(context, method)).rejects.toMatchObject({ code: 'READINESS_UNAVAILABLE' })
+    expect(context.state.begun).toBe(0)
+    await send(context, channel.id, 'one', 'Hello')
+    expect(context.state.begun).toBe(1)
+  })
 
   test('comes from what Roam offers, with the model that new chats start with', async () => {
     const context = setup()

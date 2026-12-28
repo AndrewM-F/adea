@@ -175,13 +175,13 @@ test('with no provider the notice leads to where one is connected', async () => 
 
 const starting = () =>
   Promise.reject(Object.assign(new Error('off'), { code: 'READINESS_UNAVAILABLE' }))
-test('while Pi Roam starts the pane says so, with nothing to press', async () => {
+test('while Pi Roam does not run the pane says so and leads to Providers', async () => {
   mount({ revision: 1 }, 'active', 'w-off', {
     listModelConnections: starting,
     getWorkspaceModelDefaults: starting,
     getWorkspaceLead: unanswered,
   })
   await until(() => document.body.textContent!.includes('Pi Roam isn’t running yet.'), 'why')
-  expect(button('Open Providers')).toBeUndefined()
+  expect(button('Open Providers')).toBeDefined()
   expect(button('Retry')).toBeUndefined()
 })
