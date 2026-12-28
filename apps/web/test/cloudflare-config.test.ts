@@ -62,10 +62,15 @@ async function probeCfComparison(
           id: 'test-service',
           default_environment: {
             environment: 'production',
-            script: { tag: 'test', last_deployed_from: 'dash' },
+            script: {
+              tag: 'test',
+              last_deployed_from: 'dash',
+              compatibility_date: '2025-01-01',
+              compatibility_flags: [],
+            },
           },
         }
-      } else if (url.pathname.endsWith('/environments/production/bindings')) {
+      } else if (url.pathname.endsWith('/scripts/example-worker/bindings')) {
         result = [
           { type: 'send_email', name: 'MAIL', allowed_sender_addresses: ['sender@example.test'] },
         ]
@@ -78,10 +83,8 @@ async function probeCfComparison(
             previews_enabled: false,
           },
         ]
-      } else if (url.pathname.endsWith('/environments/production/subdomain')) {
+      } else if (url.pathname.endsWith('/scripts/example-worker/subdomain')) {
         result = { enabled: false, previews_enabled: false }
-      } else if (url.pathname.endsWith('/environments/production')) {
-        result = { script: { compatibility_date: '2025-01-01', compatibility_flags: [] } }
       } else if (url.pathname.endsWith('/schedules')) {
         result = { schedules: [] }
       } else if (url.pathname.endsWith('/deployments')) {
@@ -540,7 +543,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     // route defaults and omitted optional email fields the live API returns. A fake upload is
     // stopped by the fixture; a real removal or mismatched zone must be rejected before that point.
     const unchanged = await probeCfComparison('unchanged')
-    expect(unchanged.calls.some((call) => call.endsWith('/environments/production/bindings'))).toBe(
+    expect(unchanged.calls.some((call) => call.endsWith('/scripts/example-worker/bindings'))).toBe(
       true
     )
     expect(unchanged.calls.some((call) => call.endsWith('/workers/domains/records'))).toBe(true)
@@ -569,12 +572,13 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('the pinned cf runs on the Node range the production deploy selects', async () => {
     // The shared deploy workflow has no Node input; it runs the runner image's own Node. The product
     // caller selects the image through `runner`. cf declares which Node versions it supports, and the
-    // image must provide one of them: ubuntu-latest (26.04) ships Node 24.21.0, below ^24.22.0.
+    // image must provide one of them: ubuntu-24.04 ships Node 22.23. (cf 1.1 also refused the 24.21.0
+    // of ubuntu-latest; cf 1.2 takes every version from 22.19.0.)
     const root = dirname(dirname(Bun.fileURLToPath(import.meta.resolve('cf'))))
     const { engines } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
       engines: { node: string }
     }
-    expect(engines.node).toContain('^22.23.0')
+    expect(Bun.semver.satisfies('22.23.0', engines.node)).toBe(true)
     const workflow = Bun.YAML.parse(
       await Bun.file(
         new URL(
