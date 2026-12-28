@@ -221,7 +221,7 @@ const devMachine = (): RemoteDevMachine => ({
 })
 
 /** Answers every read of the account's machines and of one session with objects of their own. */
-function answering() {
+function answering(history?: typeof remoteReview.readRemoteHistory) {
   let approvals = 0
   const spies = [
     spyOn(remoteMachines, 'loadRemoteMachines').mockImplementation(async () => [
@@ -266,7 +266,9 @@ function answering() {
         },
       ]
     }),
-    spyOn(remoteReview, 'readRemoteHistory').mockImplementation(async () => ({ items: [] })),
+    spyOn(remoteReview, 'readRemoteHistory').mockImplementation(
+      history ?? (async () => ({ items: [] }))
+    ),
     spyOn(remoteDev, 'readRemoteFollowUps').mockImplementation(async () => ({
       items: [{ id: 'msg_1', text: 'Then run the tests', state: 'queued' }],
       version: 1,
@@ -623,5 +625,86 @@ test('a decided request takes no second decision while the list is read again', 
     await waitFor(() => !approve()[0]!.disabled, 'the request stayed closed')
   } finally {
     void mock.module('../src/lib/remote-approvals', () => actual)
+  }
+})
+
+const refresh = () => document.dispatchEvent(new Event('visibilitychange'))
+const approvalPrompt = () => document.body.textContent?.match(/Run npm test \(\d+\)/)?.[0]
+
+test('leaving Chat during catch-up stops older pages but keeps session approvals live', async () => {
+  const cursors: (string | undefined)[] = []
+  const pending = Promise.withResolvers<void>()
+  let newest = 1
+  let offline = false
+  const page = (seq: number): Awaited<ReturnType<typeof remoteReview.readRemoteHistory>> => ({
+    runtimeSessionId: 'ses_1',
+    generation: 1,
+    beforeSequence: String(seq + 1),
+    retainedFromSequence: '1',
+    retainedThroughSequence: String(newest),
+    historyStart: 'generation_start',
+    items: [
+      {
+        schemaVersion: 1,
+        eventId: `event-${seq}`,
+        runtimeSessionId: 'ses_1',
+        generation: 1,
+        occurredAt: '2026-10-31T00:00:00Z',
+        receivedAt: '2026-10-31T00:00:00Z',
+        source: 'host',
+        sourceEventId: `source-${seq}`,
+        confidence: 'authoritative',
+        classification: 'workspace_private',
+        seq: String(seq),
+        kind: 'turn.assistant_delta',
+        payload: { messageId: 'msg_1', deltaIndex: seq - 1, text: 'Hello' },
+      },
+    ],
+    ...(seq > 1 ? { nextCursor: String(seq) } : {}),
+  })
+  const stop = answering(async (_workspace, _machine, _session, cursor) => {
+    cursors.push(cursor)
+    if (cursors.length === 2) await pending.promise
+    if (offline) throw new Error('offline')
+    return page(cursor ? Number(cursor) - 1 : newest)
+  })
+  try {
+    await open(() => (
+      <DevSessionPage workspaceId={WORKSPACE} deviceId={MACHINE} sessionId="ses_1" />
+    ))
+    await waitFor(() => cursors.length === 1 && !!buttonNamed('Allow once'), 'session did not open')
+    newest = 10
+    refresh()
+    await waitFor(() => cursors.length === 2, 'catch-up did not start')
+    named('Terminal')!.click()
+    await waitFor(() => !field('remote-follow-up'), 'Chat did not close')
+    pending.resolve()
+    const previous = approvalPrompt()
+    refresh()
+    await waitFor(
+      () => !!approvalPrompt() && approvalPrompt() !== previous,
+      'approval did not refresh'
+    )
+    expect(cursors).toEqual([undefined, undefined])
+    offline = true
+    named('Chat')!.click()
+    await waitFor(() => cursors.length === 3, 'Chat did not refresh on return')
+    await waitFor(
+      () => !!document.body.textContent?.includes('No conversation to show'),
+      'missing offline error'
+    )
+    offline = false
+    refresh()
+    await waitFor(
+      () => cursors.length === 4 && !document.body.textContent?.includes('No conversation to show'),
+      'did not recover'
+    )
+    newest = 20
+    refresh()
+    await waitFor(() => cursors.length === 9, 'active catch-up did not finish')
+    expect(cursors.slice(2)).toEqual([undefined, undefined, undefined, '20', '19', '18', '17'])
+  } finally {
+    pending.resolve()
+    stop()
   }
 })

@@ -68,9 +68,11 @@ export function DevChat(props: {
     if (reading || loadingOlder()) return
     reading = true
     try {
-      const next = await catchUpRemoteEvents(events() ?? [], (cursor) =>
-        readRemoteHistory(props.workspaceId, props.machine, props.session, cursor)
-      )
+      const next = await catchUpRemoteEvents(events() ?? [], (cursor) => {
+        // A page already on its way can arrive after Chat closes. Do not start another one.
+        if (!alive) throw new DOMException('Chat closed', 'AbortError')
+        return readRemoteHistory(props.workspaceId, props.machine, props.session, cursor)
+      })
       if (!alive) return
       // Older pages may have arrived meanwhile.
       setEvents((current) =>
