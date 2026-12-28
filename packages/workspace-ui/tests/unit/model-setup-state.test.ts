@@ -15,10 +15,11 @@ describe('model setup block', () => {
     expect(modelSetupBlock(base)).toBeUndefined()
   })
 
-  test('agents still starting offer nothing to press: they are asked again', () => {
+  test('agents not running yet point at Settings › Providers, which starts them', () => {
     expect(modelSetupBlock({ ...base, error: starting })).toEqual({
       kind: 'starting',
       text: 'Pi Roam isn’t running yet.',
+      action: { kind: 'open_providers', label: 'Open Providers' },
     })
   })
 

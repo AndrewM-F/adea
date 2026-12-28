@@ -1591,7 +1591,6 @@ function createLegacyLocalAgent() {
         dir: join(DATA_DIR, 'roam-turns'),
         session: (id, given) => roamChats?.session(id, given),
         current: () => identity.currentScope().workspaceId,
-        needed: () => void roamOwner?.control('begin'),
         log: shellLog,
       })),
       available: () => {
@@ -2721,7 +2720,6 @@ function createLegacyPiDevice() {
                   roamChats.session(id, given) ??
                   (given?.memory === false ? roamOwner.session(id, { closed: true }) : undefined),
                 current: () => workspaceId,
-                needed: () => void roamOwner.control('begin'),
                 members: true,
                 log: shellLog,
               })

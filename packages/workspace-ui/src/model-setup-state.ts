@@ -12,6 +12,7 @@ export type ModelSetupBlock = Readonly<{
   action?: Readonly<{ kind: ModelSetupAction; label: string }>
 }>
 
+const PROVIDERS = Object.freeze({ kind: 'open_providers', label: 'Open Providers' } as const)
 const RETRY = Object.freeze({ kind: 'retry', label: 'Retry' } as const)
 
 /**
@@ -27,8 +28,9 @@ export function modelSetupBlock(input: {
   const { readyModels, providers, error } = input
   if (readyModels > 0) return undefined
   if (error) {
-    // It is asked again on its own, so there is nothing to press.
-    if (modelsNotServed(error)) return { kind: 'starting', text: 'Pi Roam isn’t running yet.' }
+    // It is asked again on its own. Before Pi Roam's first use, opening Providers downloads it.
+    if (modelsNotServed(error))
+      return { kind: 'starting', text: 'Pi Roam isn’t running yet.', action: PROVIDERS }
     return (error as { code?: unknown }).code === 'MACHINE_NOT_CONNECTED'
       ? { kind: 'failed', text: 'This workspace’s machine isn’t connected.', action: RETRY }
       : { kind: 'failed', text: 'Couldn’t load models.', action: RETRY }
@@ -43,6 +45,6 @@ export function modelSetupBlock(input: {
     : {
         kind: 'no_ready_model',
         text: 'No model is ready yet.',
-        action: { kind: 'open_providers', label: 'Open Providers' },
+        action: PROVIDERS,
       }
 }

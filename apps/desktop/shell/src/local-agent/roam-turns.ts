@@ -135,8 +135,6 @@ export type RoamTurnsOptions = Readonly<{
   session: (workspaceId: string, given?: Readonly<{ memory: boolean }>) => RoamSession | undefined
   /** The workspace that is open now: a new conversation stays in it. */
   current: () => string | undefined
-  /** An agent is about to be used while no Roam runs. */
-  needed?: () => void
   /** Every closed conversation here is a group's, whose people belong to the workspace. So one that
    * pays for its chats pays for these too. A chat app's writers never spend its money. */
   members?: boolean
@@ -1346,11 +1344,8 @@ export function createRoamTurns(options: RoamTurnsOptions) {
       workspace === undefined
         ? undefined
         : (options.session(workspace) ?? options.session(workspace, { memory: false }))
-    if (!roam) {
-      // An agent is about to be used here, and Roam may still have to be downloaded for it.
-      options.needed?.()
-      return { status: 503, body: { code: 'READINESS_UNAVAILABLE' } }
-    }
+    // The window reads these by itself, so this is no first need of Roam: it downloads nothing.
+    if (!roam) return { status: 503, body: { code: 'READINESS_UNAVAILABLE' } }
     return answerRoamModels(modelsOf(roam, workspace!), workspaceId, path, input).catch(() => ({
       status: 503,
       body: { code: 'READINESS_UNAVAILABLE' },
