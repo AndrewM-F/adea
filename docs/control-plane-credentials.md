@@ -173,6 +173,21 @@ its only one in that workspace's
 place: the person's own providers are turned off there and stay on in their own workspace. The model's
 key never leaves that host. Windows is left out until Roam has been checked reading the ticket there.
 
+A workspace may have its agents ask before a tool runs on somebody's computer. In that host's
+`roam-spending/policy.json`, its entry then has `tools`:
+
+```json
+"tools": { "default": "run", "tools": { "bash": "ask", "write": "ask", "edit": "ask" } }
+```
+
+Each rule is `run`, `ask` or `refuse`, by the tool's name in Roam. Without `tools`, every tool runs.
+`codemode` runs scripts that call the other tools, so it gets the strictest of all rules unless it is
+named. The endpoint holds the model's answer back until the rule or the person allows it, so a
+computer never learns of a call that was refused. ADEA shows the question in the chat, reads it from
+`GET /api/v1/workspaces/{id}/roam-spending/tool-approvals` and sends the answer there with `POST`.
+Only the person whose chat it is can answer, within an hour. These requests use the scope
+`model-endpoint:approve-tool`, never the ticket, which the agent's own computer holds.
+
 All three signing values are in the client-bundle denylist (`apps/web/start/client-policy.ts`).
 
 ## Provisioning runbook

@@ -57,6 +57,7 @@ import {
   type RoamModelsPort,
 } from './roam-models'
 import type { RoamSession } from './roam-routes'
+import type { RoamToolQuestions } from '../pi-device/roam-tool-questions'
 import {
   approvalIdOf,
   approvalReply,
@@ -138,6 +139,8 @@ export type RoamTurnsOptions = Readonly<{
   /** Every closed conversation here is a group's, whose people belong to the workspace. So one that
    * pays for its chats pays for these too. A chat app's writers never spend its money. */
   members?: boolean
+  /** Puts to the person what a workspace that pays wants asked before a tool runs. */
+  toolQuestions?: RoamToolQuestions
   now?: () => Date
   log?: (line: string) => void
   /** The first wait before a turn asks again a Roam that does not answer; it grows to `RETRY_MAX_MS`. */
@@ -723,6 +726,9 @@ export function createRoamTurns(options: RoamTurnsOptions) {
           .follow(owner, rows, asking)
           .catch(() => options.log?.('local agent: the subagents of a turn are read again later'))
     }
+    const over = new AbortController()
+    const asks = roam.paid && !closed ? turnIn(asked.session) : undefined
+    if (asks) void options.toolQuestions?.({ roam, session: asked.session }, asks, over.signal)
     const stop = roam.watch('turns.run', input, {
       event: (value) => {
         const event = value as RoamTurnEvent
@@ -744,6 +750,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     try {
       return await promise
     } finally {
+      over.abort()
       stop()
       log.stop()
     }

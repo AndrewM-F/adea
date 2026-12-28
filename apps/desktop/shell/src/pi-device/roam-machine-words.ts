@@ -195,7 +195,7 @@ const HIDDEN_NAMES_MAX = 8
 const HIDDEN_NAME_LENGTH_MAX = 64
 
 /** A value on one line. Characters that reorder or break the words around them are escaped. */
-function quoted(value: unknown): string {
+export function quoted(value: unknown): string {
   return (JSON.stringify(value) ?? 'null').replace(
     /[\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
@@ -256,6 +256,14 @@ function cut(text: string, max: number): string {
   return text
 }
 
+/** A prompt as an event may carry it: one that is longer says at its end how much is missing. */
+export function boundedPrompt(whole: string): { readonly prompt: string; readonly cut: boolean } {
+  if (cut(whole, PROMPT_MAX) === whole) return { prompt: whole, cut: false }
+  const kept = cut(whole, PROMPT_MAX - PROMPT_CUT_NOTE_MAX)
+  const missing = whole.length - kept.length
+  return { prompt: `${kept}… [Cut: ${missing} more characters are not shown]`, cut: true }
+}
+
 /**
  * The approval card's prompt for one Dev operation: what Octy wants to do, on which machine, and
  * every body field that says what happens there (the text typed, the file saved and its content).
@@ -297,14 +305,8 @@ export function machineRunPrompt(request: RoamMachineRun): {
   ]
     .join('')
     .toWellFormed()
-  if (cut(whole, PROMPT_MAX) === whole)
-    return { prompt: whole, complete: fields !== undefined && hidden.length === 0 }
-  const room = PROMPT_MAX - PROMPT_CUT_NOTE_MAX
-  const kept = cut(whole, room)
-  return {
-    prompt: `${kept}… [Cut: ${whole.length - kept.length} more characters are not shown]`,
-    complete: false,
-  }
+  const { prompt, cut: short } = boundedPrompt(whole)
+  return { prompt, complete: !short && fields !== undefined && hidden.length === 0 }
 }
 
 /** The standing rule that Always allow makes: this operation on this machine only. */

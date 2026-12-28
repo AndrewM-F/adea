@@ -67,7 +67,10 @@ const names = (rows: readonly Readonly<{ name: string }>[]) =>
 export function TasksPage() {
   const { state, refresh } = useRemoteTasks()
   const navigate = useNavigate()
-  const params = useParams({ strict: false })
+  // Named here: the type of every route's parameters together is too large to look one up in.
+  const params: () => Readonly<{ workspaceId?: string; taskId?: string }> = useParams({
+    strict: false,
+  })
   const now = useNow()
   const data = () => state().data
 
