@@ -120,6 +120,10 @@ export function retentionCategoryRule(category: string): RetentionRule {
 /** Retention periods in whole days. `null` means unset and refuses deletion. */
 export type RetentionPeriods = Readonly<Record<RetentionCategory, number | null>>
 
+/**
+ * Adea deletes nothing because of its age, so no category has a period
+ * (https://adea.dev/docs/decisions/adea/adr-050-retention-periods/).
+ */
 export const UNSET_RETENTION_PERIODS: RetentionPeriods = Object.freeze({
   messages: null,
   contexts: null,
@@ -132,24 +136,6 @@ export const UNSET_RETENTION_PERIODS: RetentionPeriods = Object.freeze({
 })
 
 export const MAX_RETENTION_PERIOD_DAYS = 36_500
-
-/**
- * The periods selected for general release (https://adea.dev/docs/decisions/adea/adr-050-retention-periods/).
- * Messages and contexts keep 30 days, receipts and logs 90, backups expire after 35.
- * Native transcripts, artifacts and memory are user-owned and stay unset, so the
- * gate keeps refusing their deletion by period. An active hold, including a legal
- * hold, refuses deletion before any period is read.
- */
-export const APPROVED_RETENTION_PERIODS: RetentionPeriods = Object.freeze({
-  messages: 30,
-  contexts: 30,
-  native_transcripts: null,
-  receipts: 90,
-  artifacts: null,
-  memory: null,
-  logs: 90,
-  backups: 35,
-})
 
 const DAY_MS = 86_400_000
 const OPAQUE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/

@@ -40,9 +40,8 @@ user IDs or workspace foreign keys.
 ## Retention gate
 
 `src/retention-policy.ts` holds the per-category retention rules and the pure deletion gate
-(M18.02, #1221). `APPROVED_RETENTION_PERIODS` keeps messages and contexts 30 days, receipts and logs 90 and backups 35;
-native transcripts, artifacts and memory stay unset. Cleanup uses `UNSET_RETENTION_PERIODS` unless the
-caller passes periods, so every deletion is refused by default.
+(M18.02, #1221). No category has a period: Adea deletes nothing because of its age. Cleanup uses
+`UNSET_RETENTION_PERIODS` unless the caller passes periods, so the gate refuses every deletion by default.
 Verified completion needs trusted delete and read-check receipts for every required coverage kind.
 Durable holds, deletion authority, and cleanup receipts live in `retention_*` tables
 (migration 0053). `src/retention-cleanup.ts` composes the gate over them. Both are described
