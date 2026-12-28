@@ -72,6 +72,7 @@ import {
 import type { RoamAgentOps } from './roam/areas'
 import { RoamPane } from './roam/pane-surface'
 import { RoamRouteProvider, type RoamRoute } from './roam/route'
+import { RoamVoiceProvider } from './roam/voice'
 import { createRoamHost, type RoamOpened } from './roam/session-host'
 import {
   createPendingOpenings,
@@ -1667,11 +1668,20 @@ export function ConventionalWorkspaceShell(props: {
                     >
                       <Show when={roamHost.opened()} fallback={chatPane()}>
                         <RoamRouteProvider value={() => props.roamRoute}>
-                          <RoamPane
-                            host={roamHost}
-                            workspaceId={controller.workspaceId!}
-                            computer={services()?.roamHost}
-                          />
+                          <ViewActiveProvider value={chatActive}>
+                            <RoamVoiceProvider
+                              value={() => ({
+                                client: services()?.voice,
+                                mode: services()?.desktopVoiceMode === true,
+                              })}
+                            >
+                              <RoamPane
+                                host={roamHost}
+                                workspaceId={controller.workspaceId!}
+                                computer={services()?.roamHost}
+                              />
+                            </RoamVoiceProvider>
+                          </ViewActiveProvider>
                         </RoamRouteProvider>
                       </Show>
                     </div>

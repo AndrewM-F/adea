@@ -20,16 +20,10 @@ import { workspaceStore } from '@adea-ai/state'
 import { shortcutText, subscribeShortcuts } from '@adea-ai/dev-view/shortcuts'
 import { focusDropped } from './keep-focus'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
-import {
-  createVoiceConversation,
-  VoiceConversationButton,
-  VoiceConversationStatus,
-  type VoiceClient,
-} from '@adea-ai/app-framework/voice'
+import type { VoiceClient } from '@adea-ai/app-framework/voice'
 
 import { ComposerAttachmentButton, ComposerMenuItem } from '@adea-ai/ui/components/conversation'
 import { ChatInput } from '@adea-ai/dev-view/chat/chat-input'
-import { SourceDictationButton } from '@adea-ai/dev-view/dictation'
 import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
@@ -38,9 +32,12 @@ import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
 import { createClientRequestId } from './request-id'
-import { createVoiceModeFence } from './voice-mode-fence'
-import { createVoiceDictation } from './voice-dictation'
-import { useViewActive } from './view-active'
+import {
+  ComposerVoiceButtons,
+  ComposerVoiceStatus,
+  createComposerVoiceMode,
+  createDraftDictation,
+} from './composer-voice'
 import { attachmentsOf, changeAttachments } from './composer-keep'
 import { submissionIdentity } from './composer-submission-identity'
 import { openMentionStart, parseAgentMentions } from './workspace-text-match'
@@ -406,7 +403,7 @@ export function MessageComposer(props: {
         return outcome?.clearDraft !== false
       }
       // What is said after this belongs to no draft, so the microphone does not stay open for it.
-      if (!dictationFinished) endDictation()
+      dictation.sent()
       const retained = props.retained
       const retry =
         retained !== undefined &&
@@ -485,130 +482,22 @@ export function MessageComposer(props: {
     focusDraft('end')
   }
 
-  // Dictation writes into the draft as it hears: each partial replaces the previous one after the
-  // draft as it stood when dictation started, and the final text settles it there, editable. A
-  // dictation that ends without text (cancelled, nothing heard) puts the draft back.
-  let dictationBase = ''
-  let dictationShown: string | undefined
-  let dictationFinished = false
-  // One dictation belongs to one conversation: opening another cancels it, and what it heard so far
-  // stays in the draft it was spoken into.
-  const dictation = createMemo(() => {
-    void props.channelId
-    onCleanup(() => {
-      dictationShown = undefined
-      dictationFinished = false
-    })
-    return createVoiceDictation(props.voice)
+  const dictation = createDraftDictation({
+    voice: () => props.voice,
+    target: () => props.channelId,
+    draft: () => props.draft,
+    onDraftChange: (draft) => props.onDraftChange(draft),
+    onSettled: () => focusDraft('end'),
+    onSubmit: () => void submit(),
   })
-  /** Lets go of the microphone and keeps what was heard in the draft. */
-  const endDictation = () => {
-    if (dictation().state() === 'idle') return
-    dictationShown = undefined
-    void dictation().cancel()
-  }
-  const showDictation = (text: string) => {
-    dictationShown = mergeTranscription(dictationBase, text)
-    props.onDraftChange(dictationShown)
-  }
-  const untouched = () => props.draft === (dictationShown ?? dictationBase)
-  createEffect(
-    () => dictation().state(),
-    (state, previous) => {
-      if (state !== 'idle' && (previous === undefined || previous === 'idle')) {
-        dictationBase = props.draft
-        dictationShown = undefined
-        dictationFinished = false
-      } else if (state === 'idle' && previous !== undefined && previous !== 'idle') {
-        // Cancelled or failed: the partial text goes and the draft as it was comes back.
-        if (!dictationFinished && dictationShown !== undefined && untouched())
-          props.onDraftChange(dictationBase)
-        else if (dictationFinished && untouched()) focusDraft('end')
-        dictationShown = undefined
-      }
-    }
-  )
-  const onDictationText = (text: string, final: boolean) => {
-    // Once sent, a final text already on its way has nothing left to settle.
-    if (disposed || dictationFinished) return
-    if (final) dictationFinished = true
-    // Typing during dictation wins: the person's edits are never overwritten.
-    if (!untouched()) return
-    if (text.trim()) showDictation(text)
-    else if (final) props.onDraftChange(dictationBase)
-  }
-  // Opted in (Settings › Voice › Send after dictating): the message goes once the text is in, as
-  // long as it added words and the draft still reads as the dictated text.
-  const onDictationFinal = (text: string) => {
-    const merged = mergeTranscription(dictationBase, text)
-    if (merged === dictationBase) return
-    const channelId = props.channelId
-    void Promise.resolve().then(() => {
-      if (!disposed && props.channelId === channelId && props.draft === merged) void submit()
-    })
-  }
-
-  // Voice mode: the final transcript goes as the message, and the Agent's reply is read aloud.
-  // Talking over the reply stops it; the reply watch ends with the turn's signal. One conversation
-  // belongs to one reply source and one channel: when either changes, the old one is disposed (its
-  // microphone, speech and pending answer end) and its turn can neither send nor read a reply here.
-  // The fence makes a Stop or Escape final even while the permission prompt or the registration
-  // is still pending: nothing that completes for an ended opening starts listening.
-  const voiceFence = createVoiceModeFence()
-  onCleanup(voiceFence.end)
-  const voiceClient = createMemo(() =>
-    voiceFence.client(
-      props.desktopVoiceMode && props.voice?.platform === 'desktop' ? props.voice : undefined
-    )
-  )
-  const conversation = createMemo(() => {
-    const reply = props.voiceReply
-    if (!reply) return undefined
-    const channelId = props.channelId
-    let ended = false
-    onCleanup(() => {
-      ended = true
-      voiceFence.end()
-    })
-    return voiceFence.conversation(
-      createVoiceConversation(voiceClient(), {
-        respond: async (transcript, signal) => {
-          if (ended || signal.aborted) return undefined
-          const watch = new AbortController()
-          const stopWatching = () => watch.abort()
-          signal.addEventListener('abort', stopWatching, { once: true })
-          await sendsInFlight.get(channelId)
-          if (ended || signal.aborted) return undefined
-          // Watch before sending, so a fast reply is not missed.
-          const replied = reply(watch.signal)
-          try {
-            if (!(await send(transcript, channelId)) || ended || signal.aborted) return undefined
-            const text = await replied
-            return ended || signal.aborted ? undefined : text
-          } finally {
-            signal.removeEventListener('abort', stopWatching)
-            watch.abort()
-          }
-        },
-      })
-    )
-  })
-  const conversing = () => (conversation()?.state() ?? 'off') !== 'off'
-  // A kept view stays mounted while another is on screen. Nothing there shows that the microphone is
-  // open, and what is said there is not meant for this conversation.
-  const viewActive = useViewActive()
-  createEffect(viewActive, (shown) => {
-    if (shown) return
-    untrack(() => {
-      endDictation()
-      if (conversing()) void conversation()?.stop()
-    })
+  const voiceMode = createComposerVoiceMode({
+    voice: () => (props.desktopVoiceMode ? props.voice : undefined),
+    target: () => props.channelId,
+    reply: () => props.voiceReply,
+    sending: (channelId) => sendsInFlight.get(channelId),
+    send: (transcript, channelId) => send(transcript, channelId),
   })
 
-  // A dictation failure is a toast; the composer's status line keeps only "Listening…".
-  createNoticeToast(() => dictation().error(), {
-    key: `composer-dictation-error:${untrack(() => props.channelId)}`,
-  })
   // An older page of artifacts that would not load, beside the picker's own Load older button.
   createNoticeToast(
     () =>
@@ -616,22 +505,6 @@ export function MessageComposer(props: {
         ? 'Couldn’t load older artifacts. Try again.'
         : undefined,
     { key: 'composer-older-artifacts-error' }
-  )
-
-  const dictationStatus = (
-    <Show
-      when={
-        conversation() && (conversing() || conversation()?.error()) ? conversation() : undefined
-      }
-      keyed
-      fallback={
-        <Show when={!dictation().error() && !sending() && dictation().state() === 'listening'}>
-          <p class="text-muted-foreground px-2 text-xs">Listening…</p>
-        </Show>
-      }
-    >
-      {(current) => <VoiceConversationStatus conversation={current} />}
-    </Show>
   )
 
   const [sendKey, setSendKey] = createSignal(composerSendKey())
@@ -684,7 +557,7 @@ export function MessageComposer(props: {
       replyTo={props.replyTo}
       status={
         <>
-          {dictationStatus}
+          <ComposerVoiceStatus dictation={dictation} voiceMode={voiceMode} quiet={sending()} />
           <Show when={mentionSuggestions().length}>
             {(count) => (
               <p class="visually-hidden">
@@ -822,28 +695,12 @@ export function MessageComposer(props: {
       }
       trailingActions={
         <>
-          <Show when={dictation()} keyed>
-            {(current) => (
-              <SourceDictationButton
-                source={current}
-                disabled={props.disabled || sending() || conversing()}
-                onText={(text, final) => {
-                  if (current === dictation()) onDictationText(text, final)
-                }}
-                onFinal={(text) => {
-                  if (current === dictation()) onDictationFinal(text)
-                }}
-              />
-            )}
-          </Show>
-          <Show when={conversation()} keyed>
-            {(current) => (
-              <VoiceConversationButton
-                conversation={current}
-                disabled={props.disabled || dictation().state() !== 'idle'}
-              />
-            )}
-          </Show>
+          <ComposerVoiceButtons
+            dictation={dictation}
+            voiceMode={voiceMode}
+            disabled={props.disabled}
+            sending={sending()}
+          />
         </>
       }
       footer={props.footer}
