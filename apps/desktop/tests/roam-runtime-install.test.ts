@@ -1,7 +1,7 @@
 // The Pi Roam install with a small stand-in release: real archives, a local download host that can
 // cut a body off, and the release's own probe answered by the test.
 import { afterAll, afterEach, expect, test } from 'bun:test'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix, win32 } from 'node:path'
 
 import { createRoamRuntime, type RoamRuntimePin } from '../shell/src/pi-device/roam-runtime-install'
 
@@ -55,7 +55,7 @@ function archive(file: string, contents: Record<string, string>) {
     mkdirSync(dirname(join(folder, path)), { recursive: true })
     writeFileSync(join(folder, path), text)
   }
-  const made = Bun.spawnSync(['tar', '-czf', '-', '-C', folder, '.'])
+  const made = Bun.spawnSync(['tar', '-czf', '-', '-C', folder, ...readdirSync(folder)])
   const bytes = Buffer.from(made.stdout)
   files.set(file, bytes)
   return { file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
@@ -90,17 +90,18 @@ function setup() {
       arch: 'x64',
       pin,
       run: async (argv) => {
+        const paths = more.platform === 'win32' ? win32 : posix
         const at = argv.at(-2)!
         const stdout = argv.includes('paths')
           ? JSON.stringify({
               config: at,
               data: at,
               state: at,
-              cache: join(at, 'cache'),
-              plugins: [join(at, 'plugins')],
-              log: join(at, 'logs', 'server.log'),
-              sources: join(at, 'plugin-sources'),
-              copies: join(at, 'plugin-copies'),
+              cache: paths.join(at, 'cache'),
+              plugins: [paths.join(at, 'plugins')],
+              log: paths.join(at, 'logs', 'server.log'),
+              sources: paths.join(at, 'plugin-sources'),
+              copies: paths.join(at, 'plugin-copies'),
             })
           : argv.length === 2
             ? pin.node
@@ -175,4 +176,77 @@ test('a disk that ran out while unpacking is called full, and leaves room again'
   const free = async (path: string) => (path === folder ? 2 ** 40 : 4096)
   await expect(make({ pin: bad, free }).ensure()).rejects.toMatchObject({ code: 'disk_full' })
   expect(readdirSync(folder)).toEqual(['downloads'])
+})
+
+test('Windows unpacks the main archive in parts and gets every file once', async () => {
+  const named = [
+    `${packages}/elanor-icons-react/a.js`,
+    `${packages}/pi-roam/dist/pi-roam.js`,
+    'node_modules/@base-ui/b.js',
+    'node_modules/openai/c.js',
+    'node_modules/@anthropic-ai/d.js',
+    'node_modules/@smithy/e.js',
+    'node_modules/@aws-sdk/f.js',
+  ]
+  const rest = ['node_modules/other/g.js', 'README.md']
+  const linked = ['bin/pi-roam', 'node_modules/@esbuild/linux-x64/bin/esbuild']
+  const release = (file: string, paths: string[]): RoamRuntimePin => ({
+    ...pin,
+    pieces: {
+      'pi-roam': archive(file, {
+        [`${packages}/pi-roam/package.json`]:
+          '{"name":"@earendil-works/pi-roam","version":"4.5.6"}',
+        ...Object.fromEntries(paths.map((path) => [path, path])),
+      }),
+      node: {
+        'windows-x64': archive('node-win.tgz', { 'bin/node.exe': 'n', 'bin/esbuild.exe': 'e' }),
+      },
+      piEnv: {
+        'windows-x64': archive('pi-env-win.tgz', { 'pi-env-windows-x64/pi-env.exe': 'env' }),
+      },
+    },
+  })
+  // The second release has none of the folders that go to a tar of their own but one.
+  for (const [file, paths] of [
+    ['whole.tgz', [...named, ...rest]],
+    ['other.tgz', [`${packages}/pi-roam/dist/pi-roam.js`, ...rest]],
+  ] as const) {
+    const { make, folder } = setup()
+    const { releaseRoot } = await make({
+      platform: 'win32',
+      pin: release(file, [...paths, ...linked]),
+    }).ensure()
+    for (const path of paths) expect(readFileSync(join(releaseRoot, path), 'utf8')).toBe(path)
+    for (const path of linked) expect(existsSync(join(releaseRoot, path))).toBe(false)
+    expect(readdirSync(folder)).not.toContain('downloads')
+  }
+})
+
+test('unpacking counts up to the whole download and never past it', async () => {
+  const { make } = setup()
+  const big = {
+    ...pin,
+    pieces: {
+      ...pin.pieces,
+      node: {
+        'linux-x64': archive('big-node.tgz', {
+          'bin/node': 'node',
+          'bin/data': randomBytes(4_000_000).toString('hex'),
+        }),
+      },
+    },
+  }
+  const runtime = make({ pin: big })
+  const seen: number[] = []
+  const timer = setInterval(() => {
+    const status = runtime.status()
+    if (status.state === 'installing' && status.phase === 'unpacking')
+      seen.push(status.receivedBytes / status.totalBytes)
+  }, 1)
+  await runtime.ensure()
+  clearInterval(timer)
+  expect(seen.length).toBeGreaterThan(2)
+  expect(seen).toEqual(seen.toSorted((a, b) => a - b))
+  expect(seen[0]).toBeLessThan(0.9)
+  expect(seen.at(-1)).toBeLessThanOrEqual(1)
 })

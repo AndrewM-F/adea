@@ -26,8 +26,9 @@ export function roamHostText(status: RoamHostStatus): string | undefined {
     return 'ADEA downloads it when an agent is first needed: about 120 MB, which takes about 520 MB on disk.'
   if (state === 'starting') return 'The first start can take a few minutes. You can keep working.'
   if (state !== 'installing') return undefined
-  if (phase === 'unpacking' || phase === 'verifying')
-    return 'Downloaded. Unpacking can take a few minutes. You can keep working.'
+  if (phase === 'unpacking' && totalBytes)
+    return `Downloaded. Unpacking: ${Math.floor((100 * (receivedBytes ?? 0)) / totalBytes)}%. This can take a few minutes. You can keep working.`
+  if (phase === 'verifying') return 'Unpacked. Checking it now. You can keep working.'
   if (phase === 'downloading' && totalBytes)
     return `${megabytes(receivedBytes ?? 0)} of ${megabytes(totalBytes)} MB. You can keep working.`
   return undefined

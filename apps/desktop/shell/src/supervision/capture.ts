@@ -11,7 +11,7 @@ export async function captureOutput(
   options: Readonly<{
     timeoutMs: number
     maxBytes: number
-    input?: Uint8Array
+    input?: Uint8Array | ReadableStream<Uint8Array>
     signal?: AbortSignal
     cwd?: string
     windowsHide?: boolean
