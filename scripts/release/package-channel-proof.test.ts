@@ -113,6 +113,13 @@ cat >>"$here/native.sh"
 if [ -f "$here/docker-fail" ]; then printf '::step install\\nE: broken\\n'; exit 1; fi
 printf '::step install\\n::step done\\n'
 `,
+  podman: `#!/bin/sh
+here=$(dirname "$0")
+if [ "$1" = info ]; then [ -f "$here/podman-down" ] && exit 1; exit 0; fi
+echo podman >>"$here/runtime-used"
+cat >>"$here/native.sh"
+printf '::step install\\n::step done\\n'
+`,
   gpg: `#!/bin/sh
 here=$(dirname "$0")
 out=''
@@ -407,7 +414,67 @@ test('a feed proof checks each asset against its release manifest', async () => 
   })
 })
 
-test('the proof needs the planner, a Docker daemon and a readable key', async () => {
+test('a cross-channel APT proof (stable -> daily) stages both versions into one suite', async () => {
+  await withStubs(async ({ bin, base }) => {
+    const feed = join(base, 'feed')
+    const tags = ['v1.0.0', 'v1.0.1']
+    const channels = ['stable', 'daily']
+    for (const [index, tag] of tags.entries()) {
+      await mkdir(join(feed, tag), { recursive: true })
+      const assets = []
+      for (const name of [`Adea-${tag}-linux-x64.tar.zst`, `Adea-${tag}-linux-x64.deb`]) {
+        const bytes = Buffer.alloc(64, name)
+        await writeFile(join(feed, tag, name), bytes)
+        assets.push({
+          name,
+          size: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        })
+      }
+      await writeFile(
+        join(feed, tag, 'release.json'),
+        JSON.stringify({ tag, channel: channels[index], assets })
+      )
+    }
+    const releaseCli = join(bin, 'adea-release')
+    await writeFile(
+      releaseCli,
+      `#!/bin/sh
+case "$1" in
+  package-channels)
+    suite=$(sed -n 's/.*"suite":"\\([^"]*\\)".*/\\1/p' "$2")
+    channel=$(sed -n 's/.*"channel":"\\([^"]*\\)".*/\\1/p' "$3")
+    echo "plan:$suite:$channel" >> "$(dirname "$0")/suites.log"
+    [ "$suite" = "$channel" ] || { echo "suite/channel mismatch: $suite != $channel" >&2; exit 1; }
+    mkdir -p "$4/apt" "$4/rpm"
+    printf 'URIs: https://packages.adea.dev/apt\\nSuites: %s\\nSigned-By: /usr/share/keyrings/adea.gpg\\n' "$suite" > "$4/apt/adea-desktop.sources" ;;
+  stage-apt-repository)
+    suite=$(sed -n 's/.*"suite":"\\([^"]*\\)".*/\\1/p' "$3")
+    echo "stage:$suite" >> "$(dirname "$0")/suites.log"
+    mkdir -p "$6/dists/$suite" && echo index > "$6/dists/$suite/Packages" ;;
+  *) exit 1 ;;
+esac
+`
+    )
+    const proof = await prove({
+      channels: ['apt'],
+      out: join(base, 'mixed'),
+      feed,
+      tags,
+      releaseCli,
+    })
+    expect(proof.ok).toBe(true)
+    const log = (await readFile(join(bin, 'suites.log'), 'utf8')).trim().split('\n')
+    expect(log).toEqual([
+      'plan:stable:stable',
+      'stage:stable',
+      'plan:stable:stable',
+      'stage:stable',
+    ])
+  })
+})
+
+test('the proof falls back to Podman when Docker is unavailable and fails if neither runs', async () => {
   await withStubs(async ({ bin, base }) => {
     const releaseCli = join(bin, 'adea-release')
     await expect(
@@ -415,9 +482,14 @@ test('the proof needs the planner, a Docker daemon and a readable key', async ()
     ).rejects.toThrow('release-tools planner not installed')
     await writeFile(join(bin, 'gpg-nofpr'), '')
     expect(await main(['apt', join(base, 'b')], { releaseCli })).toBe(1)
+    await rm(join(bin, 'gpg-nofpr'))
     await writeFile(join(bin, 'docker-down'), '')
+    const viaPodman = await prove({ channels: ['rpm'], out: join(base, 'podman'), releaseCli })
+    expect(viaPodman.ok).toBe(true)
+    expect((await readFile(join(bin, 'runtime-used'), 'utf8')).trim()).toBe('podman')
+    await writeFile(join(bin, 'podman-down'), '')
     await expect(prove({ channels: ['apt'], out: join(base, 'c'), releaseCli })).rejects.toThrow(
-      'a running Docker daemon is required'
+      'a running Docker or Podman daemon is required'
     )
   })
 })
