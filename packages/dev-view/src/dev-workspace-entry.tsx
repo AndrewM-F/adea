@@ -10,7 +10,9 @@
  * runtime authority boundaries, accessibility, and unavailable typed seams.
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
+import { firstMessageWaits } from './chat/first-message'
 import type { TerminalAgentTools } from './terminal/adea-view'
+import { tuiBridge } from './terminal/tui-bridge'
 import type { DevWindowTarget } from './open-window'
 import { useWorkspaceState, workspaceStore, wideViewportAtLoad } from '@adea-ai/state'
 import type {
@@ -242,7 +244,12 @@ import {
   sessionHarnessAgent,
 } from './terminal/running-agents'
 import { markNeedsYouSeen, needsYouUnseen } from './layout/needs-you'
-import { pendingDevOpen, requestDevSessionOpen, settleDevOpen } from './layout/open-request'
+import {
+  openRequestPane,
+  pendingDevOpen,
+  requestDevSessionOpen,
+  settleDevOpen,
+} from './layout/open-request'
 import {
   layoutOwnerAfterEdit,
   paneFolder,
@@ -485,6 +492,11 @@ export type DevSessionChatTarget = Readonly<{
   readonly projectName?: string
   /** The branch the session's worktree has checked out, read live, when known. */
   readonly branch?: string
+  /**
+   * Whether the session's agent is known to be one chat follows, read live. Until then its
+   * terminal can still take the pane from chat.
+   */
+  readonly followsAgent?: boolean
   /**
    * The pane's terminal, for the chat of an agent started in another pane of the session (beside
    * the session's own agent): chat follows only the run bound to this terminal, and Show Agent TUI
@@ -1484,6 +1496,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         get branch() {
           const crumb = selectedBreadcrumb()
           return crumb?.projectId === projectId ? crumb.branch : undefined
+        },
+        get followsAgent() {
+          const agent = runningSessionAgent([runtimeSessionId])
+          return agent !== undefined && chatUiShowsAgent(agent.id)
         },
         showAgentTerminal: (terminalId?: string) => showAgentTerminal(runtimeSessionId, terminalId),
         openSession: (session) =>
@@ -3739,14 +3755,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       )
         return undefined
       if (request.agent && request.terminalId !== undefined) return { request }
-      const leaves = listLeaves(layout().center)
-      const waiting =
-        (request.terminalId !== undefined
-          ? leaves.find(
-              (leaf) => leaf.pane === 'terminal' && paneTerminalId(leaf) === request.terminalId
-            )
-          : undefined) ?? leaves.find((leaf) => isAgentPane(leaf))
-      return { request, leafId: waiting?.id }
+      const leafId = openRequestPane(request, {
+        leaves: listLeaves(layout().center),
+        terminalOf: paneTerminalId,
+        runsAgent: isAgentPane,
+        chatLeafId: agentLeafId(),
+      })
+      return { request, leafId }
     },
     (found) => {
       if (!found) return
@@ -3759,6 +3774,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         void loadProjection()
         showAgentTerminal(request.runtimeSessionId, request.terminalId)
         return
+      }
+      // Its agent runs in no terminal, so its question is in chat alone: an old shell in the pane
+      // would hide it under Agent TUI.
+      if (request.chat && props.renderSessionChat) {
+        markHarnessSession(request.runtimeSessionId)
+        setSessionSurface(request.runtimeSessionId, 'chat')
       }
       if (!leafId) return
       updateLayout((state) => focusPane(state, leafId))
@@ -3872,6 +3893,49 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           ended: endedTerminals(),
         })
       : undefined
+  // A new session's first message was typed in Chat UI, then its agent's own terminal took the pane
+  // (Chat UI does not follow that agent, or the person switched): the text goes on in there.
+  const agentTerminalInFront = createMemo(
+    () => {
+      const runtimeSessionId = selectedSession()
+      if (!props.renderSessionChat || !runtimeSessionId || sessionSurface() !== 'terminal')
+        return undefined
+      if (layoutSessionId() !== runtimeSessionId) return undefined
+      const leaf = leafById(agentLeafId())
+      const bridge = leaf && isAgentPane(leaf) ? tuiBridge(paneTerminalId(leaf)) : undefined
+      return bridge && leaf ? { runtimeSessionId, bridge, leafId: leaf.id } : undefined
+    },
+    {
+      equals: (previous, next) =>
+        previous === next ||
+        (previous !== undefined &&
+          next !== undefined &&
+          previous.runtimeSessionId === next.runtimeSessionId &&
+          previous.bridge === next.bridge &&
+          previous.leafId === next.leafId),
+    }
+  )
+  createEffect(agentTerminalInFront, (target) => {
+    if (!target || !firstMessageWaits(target.runtimeSessionId)) return
+    let left = false
+    let cancel: (() => void) | undefined
+    void import('./chat/tui-conversation').then(({ handTextToTerminal }) => {
+      if (left) return
+      cancel = handTextToTerminal({
+        runtimeSessionId: target.runtimeSessionId,
+        bridge: target.bridge,
+        onTyped: () => {
+          // The screen they typed in is gone, and the keys with it.
+          if (document.activeElement === document.body)
+            focusPaneElement(target.leafId, { typing: true })
+        },
+      })
+    })
+    return () => {
+      left = true
+      cancel?.()
+    }
+  })
   const agentPaneTarget = createMemo(() => {
     const projectId = selectedProject()
     const runtimeSessionId = selectedSession()

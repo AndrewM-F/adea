@@ -1,8 +1,11 @@
 import {
+  chatDraftScopeKey,
   ChatView,
   createFirstRunRuntimePort,
   FirstRunOnboarding,
   handoffTurnNeedsRefresh,
+  keepLaunchText,
+  launchText,
   resolveHandoffSessionAuthority,
 } from '@adea-ai/dev-view/chat'
 import type {
@@ -36,7 +39,7 @@ import { sameScope } from '@adea-ai/types/dev-runtime-scope'
 import { openRemoteChild } from '../lib/remote-child-presentation'
 import { remoteChildAvailable } from '../lib/remote-child-availability'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, onCleanup, Show, untrack } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { AlertCircle } from '@lucide/solid'
@@ -104,6 +107,10 @@ export type DevSessionChatHost = Readonly<{
 const CHAT_ATTACH_DEADLINE_MS = 20_000
 const CHAT_ATTACH_TIMEOUT_MESSAGE =
   'This conversation is taking too long to open. Retry, or show the session as a terminal.'
+
+/** The longest the launch screen stays over a started agent whose chat takes no text yet. */
+const LAUNCH_HOLD_MS = 15_000
+const LAUNCH_HOLD_POLL_MS = 50
 
 /**
  * One Dev session shown as chat: the RuntimeSession's structured transcript
@@ -223,6 +230,65 @@ export function DevSessionChat(
     }
   )
   onCleanup(() => lifecycle.invalidate())
+  // Dev view starts a new session's agent by itself, often while the first message is still being
+  // written. The launch screen then stays, with the chat drawn unseen behind it, until the chat's
+  // composer takes text: the text and the keys move over together. An agent chat does not follow
+  // takes the pane with its terminal instead, and Dev view hands it the text there.
+  let surface: HTMLDivElement | undefined
+  const chatInput = () =>
+    surface?.querySelector<HTMLTextAreaElement>('[data-chat-composer] textarea:not(:disabled)')
+  /** The session whose launch screen is up, until its chat or its own launch takes over. */
+  const [launchingId, setLaunchingId] = createSignal<string>()
+  const launchHeld = createMemo(() => {
+    const active = conversation()
+    return (
+      active !== undefined &&
+      !active.archived &&
+      !chatSessionNeedsLaunch(active) &&
+      launchingId() === active.runtimeSessionId
+    )
+  })
+  createEffect(conversation, (active) => {
+    if (!active) return
+    if (chatSessionNeedsLaunch(active) || launchText(active.runtimeSessionId) !== '')
+      setLaunchingId(active.runtimeSessionId)
+  })
+  /** Moves what was typed for the first message into the chat's composer. */
+  const takeLaunchText = () => {
+    const active = untrack(conversation)
+    const text = active ? launchText(active.runtimeSessionId) : ''
+    if (!active || text === '') return
+    const next = untrack(() => props.modelHost).setDraft(
+      untrack(() => props.target).scope,
+      {
+        runtimeSessionId: active.runtimeSessionId,
+        generation: active.generation,
+        scopeKey: chatDraftScopeKey(active.scope),
+      },
+      active.draft ? `${active.draft}\n${text}` : text
+    )
+    if (!next) return
+    keepLaunchText(active.runtimeSessionId, '')
+    setConversation(next)
+  }
+  createEffect(launchHeld, (held) => {
+    if (!held) return
+    const since = Date.now()
+    const timer = setInterval(() => {
+      const ready = untrack(() => props.target).followsAgent !== false && chatInput()
+      if (!ready && Date.now() - since < LAUNCH_HOLD_MS) return
+      clearInterval(timer)
+      const typing = document.activeElement?.closest('[data-dev-session-launch]') != null
+      takeLaunchText()
+      setLaunchingId(undefined)
+      flush()
+      const input = typing ? chatInput() : undefined
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+    }, LAUNCH_HOLD_POLL_MS)
+    return () => clearInterval(timer)
+  })
   // Another window of this session changed its unsent draft: show it here too (adea#404).
   createEffect(
     () => props.modelHost,
@@ -657,7 +723,7 @@ export function DevSessionChat(
   }
 
   return (
-    <div class="workspace-runtime-chat" data-session-surface="chat">
+    <div class="workspace-runtime-chat" data-session-surface="chat" ref={(el) => (surface = el)}>
       <Show
         when={conversation()}
         fallback={
@@ -683,9 +749,8 @@ export function DevSessionChat(
           const request = lifecycle.current()
           const scope = props.target.scope
           return (
-            <Show
-              when={!chatSessionNeedsLaunch(active())}
-              fallback={
+            <>
+              <Show when={chatSessionNeedsLaunch(active()) || launchHeld()}>
                 <DevSessionLaunch
                   client={props.client}
                   runtime={props.runtime}
@@ -696,127 +761,135 @@ export function DevSessionChat(
                   branch={props.target.branch}
                   onShowTerminal={props.onShowTerminal}
                   typesIntoTerminal={props.target.showAgentTerminal !== undefined}
+                  started={launchHeld()}
                   onLaunched={(launched) => {
                     if (!lifecycle.isCurrent(request)) return
                     if (launched.runtimeSessionId !== active().runtimeSessionId) return
+                    setLaunchingId(undefined)
                     setConversation(launched)
                   }}
-                />
-              }
-            >
-              <Show
-                when={!remoteSession()}
-                fallback={
-                  <section aria-label="Remote child session" class="flex h-full flex-col">
-                    <RemoteChildSummary
-                      backLabel="Back to conversation"
-                      onBack={() => {
-                        remoteRequest++
-                        setRemoteSession(undefined)
-                      }}
-                      session={remoteSession()}
-                      busy={remoteOpening()}
-                      actions={
-                        <Show when={props.onOpenRemoteDev}>
-                          <Button
-                            variant="outline"
-                            onClick={() => {
-                              const session = remoteSession()
-                              if (session)
-                                props.onOpenRemoteDev?.({
-                                  scope: session.scope,
-                                  intentId: session.remote.intentId,
-                                  delegationId: session.remote.delegationId,
-                                })
-                            }}
-                          >
-                            Open in Dev
-                          </Button>
-                        </Show>
-                      }
-                      onRecheck={() => {
-                        const child = remoteSession()?.remote.delegationId
-                        setRemoteSession(undefined)
-                        if (child) void openChild(child)
-                      }}
-                    />
-                  </section>
-                }
-              >
-                <ChatView
-                  conversation={active()}
-                  // A pane's own agent (launched alongside the session's run): only its run.
-                  {...(props.target.terminalId !== undefined
-                    ? { terminalId: props.target.terminalId }
-                    : {})}
-                  model={model()!}
-                  dictation={props.dictation}
-                  onJumpToTerminal={props.onShowTerminal}
-                  // Continue in CLI: Dev view shows the terminal the agent now runs in.
-                  {...(props.target.showAgentTerminal
-                    ? {
-                        onContinuedInTerminal: (handoff: TerminalHandoff) => {
-                          if (!lifecycle.isCurrent(request)) return
-                          props.target.showAgentTerminal?.(handoff.terminalId)
-                        },
-                      }
-                    : {})}
-                  // A structured run whose harness ended starts again here; chat follows the
-                  // session the host now has.
-                  onRestarted={(launched) => {
-                    if (!lifecycle.isCurrent(request)) return
-                    if (launched.runtimeSessionId !== active().runtimeSessionId) return
-                    setConversation(launched)
-                  }}
-                  // #1177 production handoff supply: the view derives from the
-                  // live conversation plus canonical workspace-lead facts
-                  // resolved above; session-stop and reconnect stay
-                  // model-backed, lead cancellation runs the canonical
-                  // lead-turn cancel path, and handoff requests run the
-                  // canonical admission path.
-                  // Only while the workspace lead coordinates this session: a direct session
-                  // has no handoff to show, so the chat is just its transcript and composer.
-                  handoff={
-                    leadSupply().turn
-                      ? {
-                          leadTurn: leadSupply().turn,
-                          leadAgent: leadSupply().agent,
-                          leadChannelId: leadSupply().channelId,
-                          childObservations: childObservations(),
-                        }
-                      : undefined
-                  }
-                  {...launchProps()}
-                  harnessOffer={harnessOffer}
-                  agentChoices={agentChoices}
-                  runtime={props.runtime}
-                  onOpenConversation={(opened) => props.onLaunched?.(opened)}
-                  onOpenChild={leadSupply().turn ? openChild : undefined}
-                  childOpening={remoteOpening()}
-                  openableChildIds={openableChildIds()}
-                  onCancelChild={leadSupply().turn ? cancelChild : undefined}
-                  childCancelPending={childCancelPending()}
-                  childCancelNotice={childCancelNotice()}
-                  onLeadStop={leadSupply().turn ? cancelWorkspaceLead : undefined}
-                  onRequestHandoff={requestWorkspaceHandoff}
-                  onRefreshLead={() => resolveLeadSupply(true)}
-                  isHandoffConflict={isHandoffConflictError}
-                  readingPosition={props.modelHost.readingPosition(scope, active())}
-                  onReadingPositionChange={(identity, position) => {
-                    if (!lifecycle.isCurrent(request)) return
-                    props.modelHost.setReadingPosition(scope, identity, position)
-                  }}
-                  draftRevision={props.modelHost.draftRevision(scope, active().runtimeSessionId)}
-                  onDraftChange={createDesktopChatDraftChangeHandler({
-                    scope,
-                    modelHost: props.modelHost,
-                    lifecycle,
-                    request,
-                    onConversationChange: setConversation,
-                  })}
                 />
               </Show>
-            </Show>
+              <Show when={!chatSessionNeedsLaunch(active())}>
+                <div class={launchHeld() ? 'hidden' : 'contents'}>
+                  <Show
+                    when={!remoteSession()}
+                    fallback={
+                      <section aria-label="Remote child session" class="flex h-full flex-col">
+                        <RemoteChildSummary
+                          backLabel="Back to conversation"
+                          onBack={() => {
+                            remoteRequest++
+                            setRemoteSession(undefined)
+                          }}
+                          session={remoteSession()}
+                          busy={remoteOpening()}
+                          actions={
+                            <Show when={props.onOpenRemoteDev}>
+                              <Button
+                                variant="outline"
+                                onClick={() => {
+                                  const session = remoteSession()
+                                  if (session)
+                                    props.onOpenRemoteDev?.({
+                                      scope: session.scope,
+                                      intentId: session.remote.intentId,
+                                      delegationId: session.remote.delegationId,
+                                    })
+                                }}
+                              >
+                                Open in Dev
+                              </Button>
+                            </Show>
+                          }
+                          onRecheck={() => {
+                            const child = remoteSession()?.remote.delegationId
+                            setRemoteSession(undefined)
+                            if (child) void openChild(child)
+                          }}
+                        />
+                      </section>
+                    }
+                  >
+                    <ChatView
+                      conversation={active()}
+                      // A pane's own agent (launched alongside the session's run): only its run.
+                      {...(props.target.terminalId !== undefined
+                        ? { terminalId: props.target.terminalId }
+                        : {})}
+                      model={model()!}
+                      dictation={props.dictation}
+                      onJumpToTerminal={props.onShowTerminal}
+                      // Continue in CLI: Dev view shows the terminal the agent now runs in.
+                      {...(props.target.showAgentTerminal
+                        ? {
+                            onContinuedInTerminal: (handoff: TerminalHandoff) => {
+                              if (!lifecycle.isCurrent(request)) return
+                              props.target.showAgentTerminal?.(handoff.terminalId)
+                            },
+                          }
+                        : {})}
+                      // A structured run whose harness ended starts again here; chat follows the
+                      // session the host now has.
+                      onRestarted={(launched) => {
+                        if (!lifecycle.isCurrent(request)) return
+                        if (launched.runtimeSessionId !== active().runtimeSessionId) return
+                        setConversation(launched)
+                      }}
+                      // #1177 production handoff supply: the view derives from the
+                      // live conversation plus canonical workspace-lead facts
+                      // resolved above; session-stop and reconnect stay
+                      // model-backed, lead cancellation runs the canonical
+                      // lead-turn cancel path, and handoff requests run the
+                      // canonical admission path.
+                      // Only while the workspace lead coordinates this session: a direct session
+                      // has no handoff to show, so the chat is just its transcript and composer.
+                      handoff={
+                        leadSupply().turn
+                          ? {
+                              leadTurn: leadSupply().turn,
+                              leadAgent: leadSupply().agent,
+                              leadChannelId: leadSupply().channelId,
+                              childObservations: childObservations(),
+                            }
+                          : undefined
+                      }
+                      {...launchProps()}
+                      harnessOffer={harnessOffer}
+                      agentChoices={agentChoices}
+                      runtime={props.runtime}
+                      onOpenConversation={(opened) => props.onLaunched?.(opened)}
+                      onOpenChild={leadSupply().turn ? openChild : undefined}
+                      childOpening={remoteOpening()}
+                      openableChildIds={openableChildIds()}
+                      onCancelChild={leadSupply().turn ? cancelChild : undefined}
+                      childCancelPending={childCancelPending()}
+                      childCancelNotice={childCancelNotice()}
+                      onLeadStop={leadSupply().turn ? cancelWorkspaceLead : undefined}
+                      onRequestHandoff={requestWorkspaceHandoff}
+                      onRefreshLead={() => resolveLeadSupply(true)}
+                      isHandoffConflict={isHandoffConflictError}
+                      readingPosition={props.modelHost.readingPosition(scope, active())}
+                      onReadingPositionChange={(identity, position) => {
+                        if (!lifecycle.isCurrent(request)) return
+                        props.modelHost.setReadingPosition(scope, identity, position)
+                      }}
+                      draftRevision={props.modelHost.draftRevision(
+                        scope,
+                        active().runtimeSessionId
+                      )}
+                      onDraftChange={createDesktopChatDraftChangeHandler({
+                        scope,
+                        modelHost: props.modelHost,
+                        lifecycle,
+                        request,
+                        onConversationChange: setConversation,
+                      })}
+                    />
+                  </Show>
+                </div>
+              </Show>
+            </>
           )
         }}
       </Show>

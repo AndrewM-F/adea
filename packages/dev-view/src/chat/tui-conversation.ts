@@ -11,6 +11,15 @@ import { createCurrentSignal } from '../current-signal'
 import type { TuiBridge } from '../terminal/tui-bridge'
 import type { TuiScreen } from '../terminal/tui-screen'
 import {
+  firstMessageWaits,
+  keepLaunchText,
+  launchText,
+  queueTuiPrompt,
+  resetFirstMessages,
+  takeTuiPrompt,
+  tuiPromptWaits,
+} from './first-message'
+import {
   TUI_KEYS,
   tuiInputBytes,
   tuiReply,
@@ -111,27 +120,125 @@ function updateLatest(sessionKey: string, change: (turn: TuiTurn) => TuiTurn) {
   })
 }
 
-/**
- * First messages for sessions whose CLI is starting in a terminal, by runtime session id. A chat
- * launch of a CLI without a structured driver leaves its first message here instead of on the
- * launch, and chat types it in once the CLI is up, so the message and its reply are a chat turn.
- */
-const pendingPrompts = new Map<string, string>()
-
-export function queueTuiPrompt(runtimeSessionId: string, text: string): void {
-  pendingPrompts.set(runtimeSessionId, text)
-}
-
-function takeTuiPrompt(runtimeSessionId: string): string | undefined {
-  const text = pendingPrompts.get(runtimeSessionId)
-  pendingPrompts.delete(runtimeSessionId)
-  return text
-}
-
-/** Drops every session's turns and waiting first messages (tests). */
+/** Drops every session's turns, waiting first messages and unsent first texts (tests). */
 export function resetTuiTurns(): void {
   store.setTurns(new Map())
-  pendingPrompts.clear()
+  resetFirstMessages()
+}
+
+/**
+ * Calls `onReady` once the CLI in `bridge` has started, drawn and gone still, or `onNeverStarted`
+ * when its shell never ran it. Returns the cancel.
+ */
+function whenCliReady(options: {
+  bridge: () => TuiBridge | undefined
+  now: () => number
+  /** When the CLI last drew anything. */
+  lastOutput: () => number | undefined
+  onReady: () => void
+  onNeverStarted: (bridge: TuiBridge) => void
+}): () => void {
+  const waitingSince = options.now()
+  // When the CLI was first seen running; output before then is the shell's.
+  let startedAt: number | undefined
+  const timer = setInterval(() => {
+    const at = options.now()
+    const bridge = options.bridge()
+    // The terminal's shell has not started the CLI: typed now, the message would be the shell's.
+    if (bridge?.programRunning?.() === false) {
+      startedAt = undefined
+      if (at - waitingSince < TUI_START_MAX_MS) return
+      clearInterval(timer)
+      options.onNeverStarted(bridge)
+      return
+    }
+    startedAt ??= at
+    // Drawn and still; a CLI seen drawing nothing yet gets a moment to start.
+    const lastOutput = options.lastOutput()
+    const ready =
+      lastOutput !== undefined && lastOutput >= startedAt
+        ? at - lastOutput >= TUI_READY_QUIET_MS
+        : at - startedAt >= TUI_READY_SILENT_MS
+    if (!ready && at - startedAt < TUI_READY_MAX_MS) return
+    clearInterval(timer)
+    options.onReady()
+  }, TICK_MS)
+  return () => clearInterval(timer)
+}
+
+/** How often text waits out a question of the CLI's own (a folder trust menu) before it stays. */
+const HAND_OVER_TRIES = 3
+
+/**
+ * A new session's first message, for an agent whose terminal takes the pane from Chat UI. One that
+ * was sent is typed in and entered; one still being written is only put in the agent's own input,
+ * for the person to go on with. It waits for the CLI to be ready, and text the CLI does not show
+ * (it asks something of its own first) waits for its next screen. Returns the cancel; what was not
+ * handed over stays kept.
+ */
+export function handTextToTerminal(options: {
+  runtimeSessionId: string
+  bridge: TuiBridge
+  onTyped?: () => void
+  now?: () => number
+}): () => void {
+  const { runtimeSessionId, bridge } = options
+  const now = options.now ?? Date.now
+  if (!firstMessageWaits(runtimeSessionId)) return () => undefined
+  let cancelled = false
+  let cancelWait: (() => void) | undefined
+  let lastOutput: number | undefined
+  let onOutput: (() => void) | undefined
+  const unsubscribe = bridge.onChange(() => {
+    lastOutput = now()
+    onOutput?.()
+  })
+  const stop = () => {
+    cancelled = true
+    cancelWait?.()
+    unsubscribe()
+  }
+  const hand = async (): Promise<boolean> => {
+    const sent = takeTuiPrompt(runtimeSessionId)
+    const text = sent ?? launchText(runtimeSessionId)
+    if (text === '') return true
+    const before = bridge.screen()
+    const block = bridge.bracketedPaste()
+    // Unsent text goes in only as one paste: typed key by key it could answer a menu.
+    const typed =
+      (sent !== undefined || block) && bridge.write(tuiInputBytes(text, block).body)
+        ? await waitFor(() => tuiShowsTyped(before, bridge.screen(), text), TUI_ECHO_WAIT_MS)
+        : false
+    if (sent === undefined) {
+      if (typed && launchText(runtimeSessionId) === text) keepLaunchText(runtimeSessionId, '')
+      return typed
+    }
+    if (!typed) {
+      queueTuiPrompt(runtimeSessionId, sent)
+      return false
+    }
+    await delay(SUBMIT_DELAY_MS)
+    bridge.write(tuiInputBytes(text, false).submit)
+    return true
+  }
+  const attempt = (left: number) => {
+    onOutput = undefined
+    cancelWait = whenCliReady({
+      bridge: () => bridge,
+      now,
+      lastOutput: () => lastOutput,
+      onNeverStarted: stop,
+      onReady: () => {
+        void hand().then((done) => {
+          if (done) options.onTyped?.()
+          if (done || left <= 1) stop()
+          else if (!cancelled) onOutput = () => attempt(left - 1)
+        })
+      },
+    })
+  }
+  attempt(HAND_OVER_TRIES)
+  return stop
 }
 
 export type TuiConversation = Readonly<{
@@ -304,34 +411,20 @@ export function createTuiConversation(options: {
   createEffect(
     () => (options.bridge() && turns().length === 0 ? options.runtimeSessionId() : undefined),
     (runtimeSessionId) => {
-      if (!runtimeSessionId || !pendingPrompts.has(runtimeSessionId)) return
-      const waitingSince = now()
-      // When the CLI was first seen running; output before then is the shell's.
-      let startedAt: number | undefined
-      const timer = setInterval(() => {
-        const at = now()
-        const bridge = untrack(options.bridge)
-        // The terminal's shell has not started the CLI: typed now, the message would be the shell's.
-        if (bridge?.programRunning?.() === false) {
-          startedAt = undefined
-          if (at - waitingSince < TUI_START_MAX_MS) return
-          clearInterval(timer)
+      if (!runtimeSessionId || !tuiPromptWaits(runtimeSessionId)) return
+      return whenCliReady({
+        bridge: () => untrack(options.bridge),
+        now,
+        lastOutput: () => lastOutput,
+        onReady: () => {
+          const text = takeTuiPrompt(runtimeSessionId)
+          if (text) void send(text).catch(() => queueTuiPrompt(runtimeSessionId, text))
+        },
+        onNeverStarted: (bridge) => {
           const text = takeTuiPrompt(runtimeSessionId)
           if (text) keepUnsent(untrack(options.sessionKey), bridge, text)
-          return
-        }
-        startedAt ??= at
-        // Drawn and still; a CLI seen drawing nothing yet gets a moment to start.
-        const ready =
-          lastOutput !== undefined && lastOutput >= startedAt
-            ? at - lastOutput >= TUI_READY_QUIET_MS
-            : at - startedAt >= TUI_READY_SILENT_MS
-        if (!ready && at - startedAt < TUI_READY_MAX_MS) return
-        clearInterval(timer)
-        const text = takeTuiPrompt(runtimeSessionId)
-        if (text) void send(text).catch(() => queueTuiPrompt(runtimeSessionId, text))
-      }, TICK_MS)
-      return () => clearInterval(timer)
+        },
+      })
     }
   )
 

@@ -196,9 +196,11 @@ describe('ACP lane tool consent', () => {
       await prompt('run-2', 'second turn')
 
       const entries = readLog(paths.log)
-      // The host provisions no MCP servers and advertises no client capability.
-      expect(entries.find((entry) => entry.method === 'initialize')?.params).toMatchObject({
-        clientCapabilities: {},
+      // The host provisions no MCP servers and advertises nothing but forms for the person: no
+      // file, terminal or URL access.
+      expect(entries.find((entry) => entry.method === 'initialize')?.params).toEqual({
+        protocolVersion: 1,
+        clientCapabilities: { elicitation: { form: {} } },
       })
       expect(entries.find((entry) => entry.method === 'session/new')?.params).toMatchObject({
         mcpServers: [],
