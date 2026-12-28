@@ -106,6 +106,7 @@
   "marketplace-route.ts": "effect-helper",
   "membership-request.ts": "boundary-route-helper",
   "membership-route-programs.ts": "effect-helper",
+  "old-home-sweep.ts": "promise-legacy",
   "password-hasher.ts": "promise-legacy",
   "pi-device-relay-connect.ts": "promise-legacy",
   "pi-device-relay-primary.ts": "promise-legacy",

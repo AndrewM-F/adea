@@ -16,12 +16,15 @@ import { RequestDatabase } from './effect/database'
 import {
   type WorkspaceRouteFailure,
   admitWorkspaceRoute,
+  guardWorkspaceRoute,
   WorkspaceRouteInvalidRequest,
   workspaceRouteCommandEffect,
   workspaceRouteResponse,
 } from './effect/workspace-route'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { createLeadTurnProductEffect } from './lead-turn-product'
+import { withDesktopWorkspaceCors } from './desktop-workspace'
+import { oldHomeSweepWait } from './old-home-sweep'
 
 export type LeadTurnOperation = 'status' | 'latest' | 'recent' | 'awaiting'
 /**
@@ -42,6 +45,21 @@ export const handleLeadTurnRequestProgram = (
       ? isConversationUuid(params.intentId)
       : operation === 'awaiting' || isConversationUuid(params.channelId))
   return Effect.gen(function* () {
+    if (operation === 'recent' && pathIsValid) {
+      yield* guardWorkspaceRoute(request)
+      const wait = yield* Effect.promise(() => oldHomeSweepWait(request, params.workspaceId))
+      if (wait !== null)
+        return withDesktopWorkspaceCors(
+          Response.json(
+            { code: 'lead_turn_reads_limited' },
+            {
+              status: 429,
+              headers: { 'cache-control': 'private, no-store', 'retry-after': String(wait) },
+            }
+          ),
+          request
+        )
+    }
     const resolution = yield* admitWorkspaceRoute(
       request,
       'workspace.read',
