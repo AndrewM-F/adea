@@ -159,7 +159,11 @@ export function rememberedTerminalAgent(terminalId: string): CliAgent | undefine
   return agents().get(terminalId)?.agent ?? rememberedEntry(terminalId)?.agent
 }
 
-const [commands, setCommands] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
+// `ownedWrite`, here and on the two below: a terminal pane clears its own entry while it is being
+// removed. Refusing that write threw out of the sign-out that removed it.
+const [commands, setCommands] = createCurrentSignal<ReadonlyMap<string, string>>(new Map(), {
+  ownedWrite: true,
+})
 
 /**
  * What the terminal is running at its prompt right now (the agent's name, else the command line),
@@ -179,7 +183,9 @@ export function reportTerminalCommand(terminalId: string, running: string | unde
   setCommands(next)
 }
 
-const [foregrounds, setForegrounds] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
+const [foregrounds, setForegrounds] = createCurrentSignal<ReadonlyMap<string, string>>(new Map(), {
+  ownedWrite: true,
+})
 
 /**
  * The name of the process in the terminal's foreground as the host last reported it (from Herdr
@@ -212,7 +218,9 @@ export function runningTerminalProgram(terminalId: string | undefined): CliAgent
   return terminalProgram({ command, foreground })
 }
 
-const [titles, setTitles] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
+const [titles, setTitles] = createCurrentSignal<ReadonlyMap<string, string>>(new Map(), {
+  ownedWrite: true,
+})
 
 /**
  * Called by the terminal pane with the window title its program set (OSC 0 or 2), and with

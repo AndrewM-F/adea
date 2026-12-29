@@ -303,6 +303,7 @@ export { default as CopyPlus } from '@lucide/solid/icons/copy-plus'
 
 export { default as Highlighter } from '@lucide/solid/icons/highlighter'
 export { default as LayoutPanelTop } from '@lucide/solid/icons/layout-panel-top'
+export { default as PanelTop } from '@lucide/solid/icons/panel-top'
 export { default as MoveVertical } from '@lucide/solid/icons/move-vertical'
 export { default as PanelBottom } from '@lucide/solid/icons/panel-bottom'
 export { default as Rows2 } from '@lucide/solid/icons/rows-2'

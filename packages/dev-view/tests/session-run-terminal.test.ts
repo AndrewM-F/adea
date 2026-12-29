@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { DevCommand, HarnessRun, PaneLeaf } from '@adea-ai/types/dev-runtime'
 
+import { createLayoutState, listLeaves } from '../src/layout/operations'
 import {
   afterTerminalEnded,
   endedRunOfPane,
@@ -13,6 +14,7 @@ import {
   liveAlongsideTerminals,
   liveRunTerminalId,
   paneToShowRunTerminal,
+  placeRunningTerminals,
   readEndedAgent,
   readSessionAlongsideTerminals,
   readSessionRunTerminal,
@@ -336,5 +338,44 @@ describe('the ended agent a pane can start again (adea#450)', () => {
         runtimeSessionId: 'session-a',
       })
     ).toEqual(['term-cc'])
+  })
+})
+
+const place = (shown: PaneLeaf, terminalIds: string[], primaryTerminalId?: string, room = 8) => {
+  let id = 10
+  return listLeaves(
+    placeRunningTerminals(createLayoutState<PaneLeaf>(shown), {
+      terminalIds,
+      primaryTerminalId,
+      hasRoom: (count) => count < room,
+      nextId: () => ++id,
+      centerWidth: 1600,
+    }).center
+  ).map((pane) => pane.resourceId)
+}
+
+describe('placeRunningTerminals', () => {
+  test('a default layout gets a pane for every agent still running', () => {
+    expect(place(leaf('dev-terminal'), ['agent-a', 'agent-b', 'agent-c']).toSorted()).toEqual([
+      'agent-a',
+      'agent-b',
+      'agent-c',
+    ])
+  })
+
+  test('the primary terminal keeps its own pane while it runs', () => {
+    expect(place(leaf('dev-terminal'), ['primary', 'agent-a'], 'primary')).toEqual([
+      undefined,
+      'agent-a',
+    ])
+  })
+
+  test('a primary terminal that ended gives its pane to one that runs', () => {
+    expect(place(leaf('dev-terminal'), ['agent-a'], 'ended')).toEqual(['agent-a'])
+  })
+
+  test('a terminal already shown is not shown twice, and a full layout takes no more', () => {
+    expect(place(leaf('one', 'agent-a'), ['agent-a'])).toEqual(['agent-a'])
+    expect(place(leaf('one', 'agent-a'), ['agent-a', 'agent-b'], undefined, 1)).toEqual(['agent-a'])
   })
 })

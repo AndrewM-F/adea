@@ -7,7 +7,8 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 's
  * Each sheet registers with its own open state and a way to close it. The sheet that opened last
  * holds the edge; when another takes it, the previous one's `close` runs.
  */
-const [holder, setHolder] = createSignal<symbol>()
+// `ownedWrite`: a sheet that is removed while open lets go of the holder from its own cleanup.
+const [holder, setHolder] = createSignal<symbol | undefined>(undefined, { ownedWrite: true })
 
 export function exclusiveSideSheet(open: Accessor<boolean>, close: () => void): void {
   const id = Symbol('side-sheet')

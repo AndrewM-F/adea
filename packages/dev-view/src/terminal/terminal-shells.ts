@@ -4,7 +4,10 @@ import type { ShellProfile } from '@adea-ai/types/dev-runtime'
 
 import { createCurrentSignal } from '../current-signal'
 
-const [shells, setShells] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
+// `ownedWrite`: a terminal pane clears its own entry while it is being removed.
+const [shells, setShells] = createCurrentSignal<ReadonlyMap<string, string>>(new Map(), {
+  ownedWrite: true,
+})
 
 /** The shell's name for a terminal, or undefined until its pane reports one. */
 export function terminalShellName(terminalId: string | undefined): string | undefined {
