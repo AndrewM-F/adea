@@ -97,6 +97,7 @@ describe('searching settings', () => {
       ['input-notifications', 'Completion sound'],
       ['voice', 'Allow downloads'],
       ['source-control', 'Branch manager'],
+      ['top-bar', 'Action buttons'],
       ['workspace-overrides', 'Overrides'],
       ['device-sync', 'Session history'],
     ] as const)

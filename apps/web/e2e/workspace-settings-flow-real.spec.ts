@@ -35,12 +35,12 @@ test('picking a workspace icon saves it and the mark follows', async ({ page }) 
   await expect(dialog.getByRole('button', { name: 'Workspace icon: Rocket' })).toBeVisible()
 })
 
-test('the Appearance tab hands over to the right-pane panel, and Manage themes stays a small dialog', async ({
+test('the Appearance › Global tab hands over to the right-pane panel, and Manage themes stays a small dialog', async ({
   page,
 }) => {
   const id = await createWorkspace(page.context(), 'Appearance flow')
   const dialog = await openWorkspaceGeneral(page, id)
-  await dialog.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  await dialog.getByRole('tab', { name: 'Global', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeHidden()
   const panel = page.getByRole('dialog', { name: 'Appearance', exact: true })
   await expect(panel).toBeVisible()

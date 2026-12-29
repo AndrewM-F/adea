@@ -848,6 +848,13 @@
       "development": "./src/agent-avatars.tsx",
       "import": "./dist/agent-avatars.js",
       "default": "./dist/agent-avatars.js"
+    },
+    "./top-bar-preferences": {
+      "types": "./dist/top-bar-preferences.d.ts",
+      "solid": "./src/top-bar-preferences.ts",
+      "development": "./src/top-bar-preferences.ts",
+      "import": "./dist/top-bar-preferences.js",
+      "default": "./dist/top-bar-preferences.js"
     }
   },
   "scripts": {

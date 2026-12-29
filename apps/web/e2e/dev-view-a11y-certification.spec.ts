@@ -362,8 +362,8 @@ test('cert dialogs: the settings tab pattern and help-center focus restore hold 
 
   // Roving arrows move both focus and selection within the tablist.
   await page.keyboard.press('ArrowDown')
-  await expect(dialog.getByRole('tab', { name: 'Appearance' })).toBeFocused()
-  await expect(dialog.getByRole('tab', { name: 'Appearance' })).toHaveAttribute(
+  await expect(dialog.getByRole('tab', { name: 'Your machines' })).toBeFocused()
+  await expect(dialog.getByRole('tab', { name: 'Your machines' })).toHaveAttribute(
     'aria-selected',
     'true'
   )

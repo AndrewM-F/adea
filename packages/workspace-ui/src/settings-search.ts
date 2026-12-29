@@ -369,6 +369,23 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       { title: 'Prompt templates' },
     ],
   ],
+  'top-bar': [
+    [
+      'Action buttons',
+      [
+        'top bar',
+        'toolbar',
+        'app bar',
+        'header',
+        'runtime resources',
+        'appearance button',
+        'bell',
+        'reorder',
+        'customize',
+      ],
+    ],
+    ['Back and forward', ['navigation', 'history', 'arrows', 'top bar', 'toolbar']],
+  ],
   // Terminal and Code open the Appearance panel on their tab: nothing to flash in the dialog.
   terminal: [
     ['Terminal theme', ['terminal colors', 'terminal palette', 'ansi'], { flash: false }],

@@ -8,8 +8,15 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
 export { settingsSections, type SettingsSection }
 
-/** Where the framework's Appearance section sits: after Account, in the Account group. */
-export const appearanceSettingsPlacement = { position: 1, group: 'Account' } as const
+/**
+ * Where the framework's Appearance section sits: in the Appearance group, below Top bar and ahead
+ * of Terminal and Code, labelled Global because the group already says Appearance.
+ */
+export const appearanceSettingsPlacement = {
+  position: settingsSections.indexOf('terminal'),
+  group: 'Appearance',
+  label: 'Global',
+} as const
 
 /** The sections that configure the selected workspace, and the workspace section each opens. */
 export const workspaceScopedSettingsSections = {
