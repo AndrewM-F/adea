@@ -138,6 +138,7 @@ import {
   appearancePanelTabForHash,
   appearancePanelTabForSection,
   appearancePanelTabForEvent,
+  appearancePanelTabForMenuChoice,
 } from '../lib/appearance-panel-sections'
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
@@ -3596,6 +3597,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     onSectionChange: (id) => {
       if (id !== 'account') awaitedSection = undefined
+      const chosen = appearancePanelTabForMenuChoice(id)
+      if (chosen) {
+        openAppearancePanel(chosen)
+        return
+      }
       if (!appearancePanelTabForSection(id)) lastRealSettingsSection = id
       setSettingsSection(id)
     },

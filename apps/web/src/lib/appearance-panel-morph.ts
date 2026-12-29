@@ -17,12 +17,16 @@ type TransitionDocument = Document & {
 }
 
 /**
- * The open Settings dialog: the one that holds the Appearance section's tab. The panel has tabs
- * of its own, so a tab list alone does not tell the two apart.
+ * The open Settings dialog: the one that holds the Appearance section's tab or, in a narrow window,
+ * the dropdowns. The panel has tabs of its own, so a tab list alone does not tell the two apart.
  */
 const settingsDialog = (root: ParentNode) =>
-  [...root.querySelectorAll<HTMLElement>('[role="tab"][id$="-trigger-appearance"]')]
-    .map((tab) => tab.closest<HTMLElement>('[role="dialog"]'))
+  [
+    ...root.querySelectorAll<HTMLElement>(
+      '[role="tab"][id$="-trigger-appearance"], [data-navigation-layout="menus"]'
+    ),
+  ]
+    .map((navigation) => navigation.closest<HTMLElement>('[role="dialog"]'))
     .find(
       (dialog): dialog is HTMLElement =>
         dialog !== null && !dialog.hasAttribute('data-closed') && dialog.checkVisibility()
