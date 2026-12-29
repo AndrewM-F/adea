@@ -27,6 +27,8 @@ Production migrations do not use a public database route. Operator connections (
 
 ## Migration workflow
 
+The running version of octy.ink keeps serving while its database changes, so a change takes two merges: add the new shape first, and remove the old one in a later merge, once no released version reads it. `bun run lint` (`scripts/checks/check-migration-safety.ts`) refuses a new migration that drops, renames, retypes or empties something, requires a value the running version does not write, or cannot run in one transaction. When such a statement is safe now, say why in the file, on a line of its own: `-- safe-to-release: <reason>`.
+
 1. Review the exact source head and additive SQL migrations.
 2. Verify target identity, schema ownership, CA fingerprint, effective TLS, and runtime grants.
 3. Run `bun run --cwd packages/db db:verify` with `DATABASE_MIGRATION_URL` from supported secure storage. It checks canonical migration history before applying and compares history after a deterministic rerun.
