@@ -93,12 +93,16 @@ function setup(timeoutMs?: number) {
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     })
   const approvals = create()
-  const ask = (questions: unknown = claudeQuestions(input)) =>
+  const ask = (
+    questions: unknown = claudeQuestions(input),
+    terminal?: Parameters<typeof approvals.ask>[0]['terminal']
+  ) =>
     approvals.ask({
       session,
       harnessRunId: 'run-1',
       connection: CONNECTION,
       update: { sessionUpdate: 'question_request', requestId: 'claude:req-1', questions },
+      ...(terminal ? { terminal } : {}),
     })
   const answer = (overrides = {}) =>
     approvals.answerQuestion({
@@ -235,6 +239,35 @@ describe('a harness question on the host', () => {
     restarted.ask()
     restarted.create().expireRecorded({ session: base, harnessRunId: 'run-1' })
     expect(restarted.find('question.expired')).toBeDefined()
+  })
+
+  test('one its terminal shows too waits as long as the terminal does, and is answered there', async () => {
+    const given: unknown[] = []
+    const terminal = {
+      answer: (answers: unknown) => {
+        given.push(answers)
+        return { ok: true }
+      },
+    }
+    const answered = setup(20)
+    expect(answered.ask(undefined, terminal)).toBe('held')
+    await Bun.sleep(60)
+    expect(answered.approvals.waiting('run-1')).toBe(true)
+    answered.answer()
+    expect(given).toEqual([right])
+
+    // Left to the terminal: the host never says for the person that nobody answered.
+    const ended = setup()
+    ended.ask(undefined, terminal)
+    ended.approvals.expireRun('run-1')
+    expect(ended.find('question.expired')).toBeDefined()
+    expect(setup().ask([], terminal)).toBe('refused')
+    expect(given).toHaveLength(1)
+    expect([...answered.told, ...ended.told]).toEqual([])
+
+    const gone = setup()
+    gone.ask(undefined, { answer: () => ({ ok: false }) })
+    expect(() => gone.answer()).toThrow(code('already_completed'))
   })
 
   test('one the log cannot record is refused; hidden characters are shown', () => {

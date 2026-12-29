@@ -22,9 +22,9 @@
 //   (`dev.session.answerHarnessQuestion`) are checked against the questions the host recorded, and
 //   only a request held here can be answered, so an answer can never allow a tool or reach another
 //   request. Expired, the harness is told nobody answered.
-// - A harness in its terminal shows the same request there (`terminal`): the person may answer in
-//   either place. It is held for as long as the terminal asks, and a request that expires or cannot
-//   be recorded is left to the terminal, so the host never says no for the person.
+// - A harness in its terminal shows the same request or question there (`terminal`): the person may
+//   answer in either place. It is held for as long as the terminal asks, and a request that expires
+//   or cannot be recorded is left to the terminal, so the host never says no for the person.
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
 
@@ -238,17 +238,24 @@ type Pending = {
   prompt: string
   /** The effect a decision must name, or the questions an answer must fit. */
   asks:
-    | Readonly<{ kind: 'approval'; effectDigest: string }>
-    | Readonly<{ kind: 'question'; request: RuntimeQuestionRequest }>
+    | Readonly<{
+        kind: 'approval'
+        effectDigest: string
+        terminal?: TerminalRequest<'allow' | 'reject'> | undefined
+      }>
+    | Readonly<{
+        kind: 'question'
+        request: RuntimeQuestionRequest
+        terminal?: TerminalRequest<readonly RuntimeQuestionAnswer[]> | undefined
+      }>
   requestedAt: string
   /** Absent for a request its terminal shows too: that one waits as long as the terminal does. */
   timer?: ReturnType<typeof setTimeout>
-  terminal?: TerminalRequest
 }
 
 /** A request the harness also asks in its own terminal, and how an answer from here reaches it. */
-type TerminalRequest = Readonly<{
-  answer(decision: 'allow' | 'reject'): Readonly<{ ok: boolean }>
+type TerminalRequest<Answer> = Readonly<{
+  answer(answer: Answer): Readonly<{ ok: boolean }>
 }>
 
 export type HarnessApprovals = Readonly<{
@@ -262,7 +269,7 @@ export type HarnessApprovals = Readonly<{
     connection: Readonly<{ id: string; generation: number }>
     update: unknown
     worktreeRoot?: string
-    terminal?: TerminalRequest
+    terminal?: TerminalRequest<'allow' | 'reject'>
   }): 'held' | 'refused'
   /** Answers a held request after validating it; throws the typed refusal otherwise. */
   answer(input: {
@@ -286,6 +293,7 @@ export type HarnessApprovals = Readonly<{
     harnessRunId: string
     connection: Readonly<{ id: string; generation: number }>
     update: unknown
+    terminal?: TerminalRequest<readonly RuntimeQuestionAnswer[]>
   }): 'held' | 'refused'
   /** Answers a held question after validating it; throws the typed refusal otherwise. */
   answerQuestion(input: {
@@ -350,10 +358,6 @@ export function createHarnessApprovals(input: {
     runtimeSessionId: entry.runtimeSessionId,
     requestId: entry.driverRequestId,
   })
-  const tellHarness = (entry: Pending, decision: 'allow' | 'reject') =>
-    entry.terminal
-      ? entry.terminal.answer(decision)
-      : input.lane.answerPermission({ ...heldAs(entry), decision })
 
   function settle(entry: Pending): void {
     const key = keyOf(entry.harnessRunId, entry.requestId)
@@ -399,8 +403,10 @@ export function createHarnessApprovals(input: {
     const key = keyOf(entry.harnessRunId, entry.requestId)
     if (pending.get(key) !== entry) return
     settle(entry)
-    if (entry.asks.kind === 'question') input.lane.answerQuestion(heldAs(entry))
-    else if (!entry.terminal) tellHarness(entry, 'reject')
+    if (!entry.asks.terminal) {
+      if (entry.asks.kind === 'question') input.lane.answerQuestion(heldAs(entry))
+      else input.lane.answerPermission({ ...heldAs(entry), decision: 'reject' })
+    }
     recordExpired(entry, entry.asks.kind)
     input.onChanged?.({
       harnessRunId: entry.harnessRunId,
@@ -470,7 +476,7 @@ export function createHarnessApprovals(input: {
       requestId,
       requestEventId,
       prompt,
-      asks: { kind: 'approval', effectDigest },
+      asks: { kind: 'approval', effectDigest, terminal: params.terminal },
       requestedAt,
     })
   }
@@ -478,7 +484,7 @@ export function createHarnessApprovals(input: {
   function hold(
     params: Pick<
       Parameters<HarnessApprovals['open']>[0],
-      'session' | 'harnessRunId' | 'connection' | 'terminal'
+      'session' | 'harnessRunId' | 'connection'
     >,
     request: Pick<
       Pending,
@@ -492,9 +498,7 @@ export function createHarnessApprovals(input: {
       acpConnectionId: params.connection.id,
       connectionGeneration: params.connection.generation,
       ...request,
-      ...(params.terminal
-        ? { terminal: params.terminal }
-        : { timer: setTimeout(() => expire(entry), timeoutMs) }),
+      ...(request.asks.terminal ? {} : { timer: setTimeout(() => expire(entry), timeoutMs) }),
     }
     ;(entry.timer as { unref?: () => void } | undefined)?.unref?.()
     const { kind } = request.asks
@@ -519,12 +523,13 @@ export function createHarnessApprovals(input: {
     const key = keyOf(params.harnessRunId, requestId)
     if (pending.has(key)) return 'held'
     const refuseToHarness = (): 'refused' => {
-      input.lane.answerQuestion({
-        acpConnectionId: connection.id,
-        expectedGeneration: connection.generation,
-        runtimeSessionId: params.session.id,
-        requestId: driverRequestId,
-      })
+      if (!params.terminal)
+        input.lane.answerQuestion({
+          acpConnectionId: connection.id,
+          expectedGeneration: connection.generation,
+          runtimeSessionId: params.session.id,
+          requestId: driverRequestId,
+        })
       return 'refused'
     }
     if (settled.has(key)) return refuseToHarness()
@@ -555,7 +560,7 @@ export function createHarnessApprovals(input: {
         requestId,
         requestEventId: event.eventId,
         prompt: request.questions[0]!.prompt,
-        asks: { kind: 'question', request },
+        asks: { kind: 'question', request, terminal: params.terminal },
         requestedAt,
       })
     } catch {
@@ -612,7 +617,10 @@ export function createHarnessApprovals(input: {
     const { entry, asks } = admit(params, 'approval')
     if (params.effectDigest !== asks.effectDigest)
       refuse('identity_mismatch', 'the answer does not name the request it answers')
-    const told = tellHarness(entry, params.decision === 'approved' ? 'allow' : 'reject')
+    const decision = params.decision === 'approved' ? 'allow' : 'reject'
+    const told = asks.terminal
+      ? asks.terminal.answer(decision)
+      : input.lane.answerPermission({ ...heldAs(entry), decision })
     if (!told.ok) {
       expire(entry)
       refuse('already_completed', 'the harness is no longer waiting for this approval')
@@ -664,7 +672,10 @@ export function createHarnessApprovals(input: {
     }
     if (params.answers.some((given) => 'text' in given && given.text.length > MAX_ANSWER_TEXT))
       refuse('invalid_state', 'an answer is too long')
-    if (!input.lane.answerQuestion({ ...heldAs(entry), answers: params.answers }).ok) {
+    const told = asks.terminal
+      ? asks.terminal.answer(params.answers)
+      : input.lane.answerQuestion({ ...heldAs(entry), answers: params.answers })
+    if (!told.ok) {
       expire(entry)
       refuse('already_completed', 'the harness is no longer waiting for this answer')
     }

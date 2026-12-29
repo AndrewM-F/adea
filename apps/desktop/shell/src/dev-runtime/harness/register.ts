@@ -2511,6 +2511,18 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         }),
       onPermissionClosed: (requestId) =>
         approvals.withdraw({ harnessRunId: run.id, connection, requestId }),
+      onQuestions: (update) =>
+        approvals.ask({
+          session: live(),
+          harnessRunId: run.id,
+          connection,
+          update,
+          terminal: {
+            answer: (answers) => follower.answerQuestions(update.requestId, answers),
+          },
+        }),
+      onQuestionsClosed: (requestId) =>
+        approvals.withdraw({ harnessRunId: run.id, connection, requestId }),
     })
     nativeTranscripts.set(run.id, follower)
     openCodeFollowers.set(run.id, follower)
