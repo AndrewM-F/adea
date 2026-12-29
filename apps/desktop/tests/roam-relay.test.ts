@@ -656,6 +656,10 @@ describe('a signed-in chat or group on Pi Roam', () => {
     const own = await refOf('m')
     await begin(context, await intentOf(context, id(1), 'Hello', groupText(), own))
     expect(roam.messages.get(id(1))!.model).toBe('key/m')
+    // The server refuses a preparation, or a payer, that names another model than the picked one.
+    const { data } = await context.lead.prepare(id(1))
+    expect(data).toMatchObject(own.requestedModelSelections.lead)
+    expect(data.funding).toMatchObject(own.requestedModelSelections.lead)
 
     Object.assign(state, { shared: true, paid: true })
     roam.offered.push('large')
