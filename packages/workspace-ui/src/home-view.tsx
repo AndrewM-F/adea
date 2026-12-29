@@ -81,7 +81,7 @@ export type HomeViewProps = {
   /** The widgets Home offers (the apps' `widgets`), in the order Customize lists new ones. */
   widgets: readonly HomeWidgetEntry[]
   userName?: string
-  /** What still has to be set up, above the widgets; draws nothing when there is nothing to do. */
+  /** What still has to be set up, below the widgets; draws nothing when there is nothing to do. */
   setup?: () => JSX.Element
 }
 
@@ -628,6 +628,11 @@ export function HomeView(props: HomeViewProps) {
       })
       .filter((column) => column.ids.length || (moving && wide()))
   })
+  /**
+   * Whether the setup card takes two of three columns. In two columns or one it takes the whole
+   * width; with fewer than two columns drawn, the window's own count decides.
+   */
+  const setupInThree = () => (columns().length > 1 ? columns().length : count()) >= 3
   /** The shown widgets of each column `layout` would draw: a column without any is left out. */
   const drawnIn = (layout: HomeColumns) =>
     homeDisplayColumns(layout, count())
@@ -1002,13 +1007,6 @@ export function HomeView(props: HomeViewProps) {
             </div>
           </header>
 
-          <Show when={!focusMode() && props.setup}>
-            {(setup) => (
-              <div class="mt-5 shrink-0 empty:hidden min-[900px]:max-w-3xl">
-                <Loading fallback={null}>{setup()()}</Loading>
-              </div>
-            )}
-          </Show>
           <Show
             when={!focusMode()}
             fallback={
@@ -1098,6 +1096,20 @@ export function HomeView(props: HomeViewProps) {
                 )}
               </For>
             </div>
+          </Show>
+          {/* Not a widget, so it stays out of the columns: at the bottom of the page, as wide as two of
+            them. */}
+          <Show when={!focusMode() && props.setup}>
+            {(setup) => (
+              <div
+                data-home-setup
+                class={cn('mt-auto grid shrink-0 pt-3.5 empty:hidden', {
+                  'grid-cols-3 gap-3.5 *:col-span-2': setupInThree(),
+                })}
+              >
+                <Loading fallback={null}>{setup()()}</Loading>
+              </div>
+            )}
           </Show>
           <p class="sr-only" role="status" aria-live="polite">
             {announcement()}

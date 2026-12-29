@@ -1707,6 +1707,12 @@
   }
 }
 
+/* The setup card is no widget: the accent outlines it, on the widgets' corners. */
+[data-home-setup] > [data-slot='card'] {
+  border-color: var(--primary);
+  border-radius: var(--radius-2xl);
+}
+
 /* Home › Customize › Image: scenes, Rotate, your image and Upload are one 16:9 tile size, sharing
    the panel's full width in one row (the toggle group's own box steps aside so its tiles and the
    Upload button are columns of the same grid). The padding keeps the pick and focus rings, which

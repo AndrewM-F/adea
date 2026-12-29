@@ -290,6 +290,38 @@ test('a column taller than a short window scrolls instead of cutting its last wi
   expect(column.classList.contains('min-[900px]:-mx-3.5')).toBe(true)
 })
 
+const setup = () => document.querySelector<HTMLElement>('[data-home-setup]')
+test('the setup card comes after the widgets, as wide as two columns, and leaves with Focus', async () => {
+  const widgets = ['one', 'two', 'three'].map((id, preferredColumn) => ({
+    id,
+    title: id,
+    icon: Inbox,
+    defaultShown: true,
+    preferredColumn,
+    body: CountedBody,
+  }))
+  for (const [width, twoOfThree] of [
+    [700, false],
+    [1000, false],
+    [1440, true],
+  ] as const) {
+    dispose?.()
+    document.body.innerHTML = ''
+    window.happyDOM?.setViewport?.({ width, height: 900 })
+    dispose = render(
+      () => <HomeView widgets={widgets} setup={() => <p>Set up</p>} />,
+      document.body
+    )
+    await settle()
+    const grid = document.querySelector('[data-home-grid]')!
+    expect(grid.compareDocumentPosition(setup()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(setup()!.classList.contains('*:col-span-2')).toBe(twoOfThree)
+  }
+  button('Focus')!.click()
+  await settle()
+  expect(setup()).toBeNull()
+})
+
 test('a set focus keeps the accent, drawn toward the card text for contrast', async () => {
   dispose = render(() => <HomeView widgets={[]} />, document.body)
   await settle()
