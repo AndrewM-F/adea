@@ -30,7 +30,10 @@ afterAll(async () => {
   await GlobalRegistrator.unregister()
 })
 
-async function openApprovals(events: () => Promise<unknown>) {
+async function openApprovals(
+  events: () => Promise<unknown>,
+  observed?: 'running' | 'awaiting_input'
+) {
   const client = remoteClient()
   const spies = [
     spyOn(relay, 'connectRemoteWorkspace').mockImplementation(async () => 'connected'),
@@ -42,7 +45,18 @@ async function openApprovals(events: () => Promise<unknown>) {
     ),
     spyOn(client, 'getChannelLeadTurns').mockImplementation(
       async () =>
-        ({ leadTurns: [{ state: 'running', dispatchId: 'd1', messageId: 'm1' }] }) as never
+        ({
+          leadTurns: [{ state: 'running', intentId: 'i1', dispatchId: 'd1', messageId: 'm1' }],
+        }) as never
+    ),
+    // The machine status read is new. Exercise its fallback directly instead of waiting for
+    // the generic HTTP 503 retry schedule (which can outlast the UI assertion on busy runners).
+    spyOn(client, 'getLeadTurnStatus').mockImplementation(async () => {
+      if (!observed) throw new Error('RELAY_DEVICE_OFFLINE')
+      return { leadTurn: { state: observed } } as never
+    }),
+    spyOn(client, 'getLeadTurnChildren').mockImplementation(
+      async () => ({ children: [] }) as never
     ),
     spyOn(client, 'leadTurnEvents').mockImplementation(() => ({ events }) as never),
   ]
@@ -84,7 +98,22 @@ test('a running turn whose machine does not answer is never called caught up', a
   expect(document.body.textContent).not.toContain('All caught up')
 })
 
-test('a running turn that waits on nothing is caught up', async () => {
-  await openApprovals(async () => ({ events: [], nextSeq: 0, complete: true }))
+test('an unreadable turn status with a confirmed empty event window is caught up', async () => {
+  let reads = 0
+  await openApprovals(async () => {
+    reads += 1
+    return { events: [], nextSeq: 0, complete: true }
+  })
   await shows('All caught up')
+  expect(reads).toBe(1)
+})
+
+test('a machine-confirmed running turn needs no approval event read', async () => {
+  let reads = 0
+  await openApprovals(async () => {
+    reads += 1
+    return { events: [], nextSeq: 0, complete: true }
+  }, 'running')
+  await shows('All caught up')
+  expect(reads).toBe(0)
 })
