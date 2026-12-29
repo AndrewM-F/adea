@@ -25,6 +25,7 @@ import { lucideIconData } from './start/lucide-icon-data.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { compressDesktopDevChunks } from './start/compress-desktop-dev-chunks.ts'
 import { desktopPreloadDependencies } from './start/desktop-preload-dependencies.ts'
+import { holdUpdatesDuringPull } from './start/hold-updates-during-pull.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 import { themeStylesheets } from './start/theme-stylesheets.ts'
 
@@ -245,6 +246,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     plugins: [
+      holdUpdatesDuringPull(),
       desktopPreloadDependencies(),
       desktopRouteTree(),
       // SPA mode prerenders the static shell the shell's local server serves;

@@ -50,6 +50,7 @@ import {
   DEVELOPER_APP_RESTART_EXIT_CODE,
   developerAppIdentity,
 } from '@adea-ai/app-framework/developer-app'
+import { installedPackages, watchInstalledPackages } from './installed-packages.ts'
 import { iconHeaderBytes, isCurrentLiveIcon, liveIconSlots } from './live-icon.ts'
 import {
   type LiveRunResult,
@@ -186,7 +187,10 @@ const waitForViteEffect = (vitePort: number, isStopping: () => boolean): Effect.
     ).pipe(Effect.ignore)
   })
 
-/** Whether `dev.pull` holds its lock: a live pid in the lock file. */
+/** How often the runner looks for packages installed under the running dev server. */
+const PACKAGE_CHECK_MS = 1_000
+
+/** Whether an update holds its lock (dev-control/pull-lock.ts): a live pid in the lock file. */
 function isPullLockActive(lockPath: string): boolean {
   return runHostSync(
     hostSync(() => {
@@ -457,6 +461,7 @@ function startSupervisor({
     },
   })
   let shellWatcher: FSWatcher | undefined
+  const pullLockPath = join(dataDir, 'dev-pull.lock')
   const viteEnv = {
     ...process.env,
     ADEA_DESKTOP_CLOUD_ORIGIN: target.cloudOrigin,
@@ -468,15 +473,19 @@ function startSupervisor({
       .filter(Boolean)
       .join(' '),
     ADEA_LIVE_VITE_PORT: String(vitePort),
+    // While the app updates itself, the dev server leaves the open window alone.
+    ADEA_LIVE_PULL_LOCK: pullLockPath,
   }
   // A Vite crash (an out-of-memory abort is exit 134) restarts Vite alone, on the same port. The
   // shell and its window stay up: the page's Vite client polls the server while it is gone and
   // reloads once it answers again.
   const viteRestarts = createRestartPolicy()
   let vite: ChildProcess | undefined
+  let packagesChanged: (() => boolean) | undefined
   function startVite(): void {
     if (lifecycle.isStopping()) return
     viteRestarts.started()
+    packagesChanged = watchInstalledPackages(() => installedPackages(webRoot))
     const child = start('bun', ['run', 'desktop:live'], { cwd: webRoot, env: viteEnv })
     vite = child
     child.on('exit', (code, signal) => {
@@ -583,16 +592,15 @@ function startSupervisor({
     })
   }
 
-  const pullLockPath = join(dataDir, 'dev-pull.lock')
   const onShellSourceChange = createShellRestarter({
     currentShell: () => shell,
     log: console.log,
     // One restart at a time: resolves once the replacement shell has started.
     restart: restartShell,
   })
-  // Shell (main process) edits cannot hot-reload; restart the shell on change unless `dev.pull`
-  // is actively fast-forwarding and installing dependencies (in which case `dev.pull` triggers
-  // the exact restart once install + dep build finish).
+  // Shell (main process) edits cannot hot-reload; restart the shell on change unless an update
+  // is actively fast-forwarding and installing dependencies (it then asks for the exact restart
+  // itself, once install + dep build finish).
   const shellSource = join(shellRoot, 'src')
   const isEdit = createSourceChanges(shellSource)
   shellWatcher = watch(shellSource, { recursive: true }, (_event, filename) => {
@@ -610,10 +618,8 @@ function startSupervisor({
   process.on('SIGTERM', () => shutdown(0))
   process.on('SIGHUP', () => shutdown(0))
   process.on('SIGQUIT', () => shutdown(0))
-  // Control plane can request a Vite-only restart via SIGUSR1 without touching the shell or Herdr.
-  process.on('SIGUSR1', () => {
-    if (lifecycle.isStopping()) return
-    console.log('desktop live: Vite restart requested by control plane')
+  /** Restarts Vite alone; the shell, its window and Herdr stay up. */
+  function restartVite(): void {
     const runningVite = vite
     vite = undefined
     if (runningVite) {
@@ -625,7 +631,22 @@ function startSupervisor({
     } else {
       startVite()
     }
+  }
+  // Control plane can request a Vite-only restart via SIGUSR1.
+  process.on('SIGUSR1', () => {
+    if (lifecycle.isStopping()) return
+    console.log('desktop live: Vite restart requested by control plane')
+    restartVite()
   })
+  // Vite keeps the plugins and packages it started with. After an install underneath it (git and
+  // bun by hand, or an update told not to restart) it would compile new files with old plugins and
+  // cover the window with an error. An update that restarts by itself holds its lock until then.
+  setInterval(() => {
+    if (lifecycle.isStopping() || !vite || isPullLockActive(pullLockPath) || !packagesChanged?.())
+      return
+    console.log('desktop live: installed packages changed; restarting Vite')
+    restartVite()
+  }, PACKAGE_CHECK_MS).unref()
 
   /** Whatever ends the launcher, no child group or developer-app helper outlives it. */
   function reapOnExit(): void {

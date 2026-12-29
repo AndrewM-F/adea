@@ -75,6 +75,11 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
     return current && current !== 'checking' ? current.behind : undefined
   }
 
+  const restarting = () => {
+    const next = result()?.scheduledRestart
+    return next === 'shell' || next === 'full'
+  }
+
   const pull = async () => {
     if (busy()) return
     setBusy(true)
@@ -82,10 +87,13 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
     try {
       const answer = await pullLatestDev()
       setResult(answer)
-      // The files under the dev server were just replaced: let hot reload settle,
-      // then reload so the dialog comes back over a clean document.
-      if (answer.ok) setTimeout(() => window.location.reload(), RELOAD_DELAY_MS)
-      else setBusy(false)
+      if (answer.ok) {
+        // A restarting shell takes this window with it; it stays busy until then.
+        if (answer.scheduledRestart === 'shell' || answer.scheduledRestart === 'full') return
+        // The files under the dev server were just replaced: let it settle, then reload so the
+        // dialog comes back over a clean document.
+        setTimeout(() => window.location.reload(), RELOAD_DELAY_MS)
+      } else setBusy(false)
     } catch {
       setResult({ ok: false, message: 'The desktop shell could not pull; try again.' })
       setBusy(false)
@@ -124,7 +132,7 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
               <Show when={busy()}>
                 <Spinner size="inline" label={false} />
               </Show>
-              Pull latest changes
+              {restarting() ? 'Restarting' : 'Pull latest changes'}
             </Button>
           </div>
         </Show>
