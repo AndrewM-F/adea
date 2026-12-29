@@ -35,7 +35,7 @@
     "@adea-ai/runtime-sdk": "3.4.5",
     "@adea-ai/types": "workspace:*",
     "@adea-ai/voice": "0.8.61",
-    "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "skills": "1.9.0"
   },
   "devDependencies": {
