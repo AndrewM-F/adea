@@ -76,7 +76,6 @@ import {
   createChatTurnFold,
   CHAT_ASSISTANT_TEXT_LIMIT,
   type ChatTurnApproval,
-  type ChatTurnCall,
   type ChatTurnMethod,
   type ChatTurnNotice,
   type ChatTurnQuestion,
@@ -107,7 +106,7 @@ import {
   ChatHistoryRail,
   type ChatHistoryRailItem,
 } from './chat-history-rail'
-import { CallAlert, CallLine, createLineOpen, kindIcon } from './chat-calls'
+import { CallLine, createLineOpen, kindIcon } from './chat-calls'
 import { ResultLine } from './chat-results'
 import { chatTranscriptActionDisabledReason } from './transcript-availability'
 import { observeVisibleReply, type ReplyPaintTarget } from './model/renderer-first-reply'
@@ -901,11 +900,10 @@ type FoldNode = Extract<WorkNode, { type: 'fold' }>
 type Block =
   | Readonly<{ type: 'lines'; key: string; nodes: readonly WorkNode[] }>
   | Readonly<{ type: 'entry'; key: string; entry: PresentedStandaloneEntry }>
-  | Readonly<{ type: 'alert'; key: string; entry: ChatTurnCall }>
   | Readonly<{ type: 'fold'; key: string; fold: FoldNode }>
 
 /**
- * Consecutive lines share one list; prose, cards, alerts and the turn's fold stand between them.
+ * Consecutive lines share one list; prose, cards and the turn's fold stand between them.
  * A list is keyed by its first line, unless one of its lines was already in a list: then it keeps
  * that list's key (`previous`, line key to list key), so evicting a turn's oldest line does not
  * rebuild the lines after it, with their open state, focus and selection.
@@ -924,9 +922,6 @@ function blocksOf(
     } else if (node.type === 'entry') {
       lines = undefined
       blocks.push({ type: 'entry', key: node.key, entry: node.entry as PresentedStandaloneEntry })
-    } else if (node.type === 'step' && node.alert && node.entry.type === 'call') {
-      lines = undefined
-      blocks.push({ type: 'alert', key: node.key, entry: node.entry })
     } else if (lines) lines.push(node)
     else {
       lines = [node]
@@ -997,7 +992,6 @@ function WorkBlocks(props: {
                 />
               )}
             </Show>
-            <Show when={as('alert')}>{(alert) => <CallAlert entry={() => alert().entry} />}</Show>
             <Show when={as('fold')}>
               {(fold) => <FoldLine fold={() => fold().fold} context={props.context} />}
             </Show>
@@ -1043,9 +1037,7 @@ function WorkLines(props: { nodes: () => readonly WorkNode[]; context: WorkConte
                 />
               )}
             </Show>
-            <Show when={as('changes')}>
-              {(changes) => <ChangesLine files={changes().files} active={props.context.live()} />}
-            </Show>
+            <Show when={as('changes')}>{(changes) => <ChangesLine files={changes().files} />}</Show>
           </>
         )
       }}
@@ -1166,7 +1158,7 @@ const FILE_CHANGE: Readonly<Record<ChangedFile['action'], ChangeSummaryFile['cha
 }
 
 /** What a turn's edits changed (the shared `ChangeSummary`), opening to its files and their diffs. */
-function ChangesLine(props: { files: readonly ChangedFile[]; active: boolean }): JSX.Element {
+function ChangesLine(props: { files: readonly ChangedFile[] }): JSX.Element {
   const files = createMemo<readonly ChangeSummaryFile[]>(() =>
     props.files.map((file) => ({
       path: file.path,
@@ -1176,7 +1168,7 @@ function ChangesLine(props: { files: readonly ChangedFile[]; active: boolean }):
       ...(file.patch !== undefined ? { patch: file.patch } : {}),
     }))
   )
-  return <ChangeSummary files={files()} active={props.active} data-change-summary="" />
+  return <ChangeSummary files={files()} data-change-summary="" />
 }
 
 function TruncationNote(props: { limit?: number; contextUnavailable?: boolean }): JSX.Element {

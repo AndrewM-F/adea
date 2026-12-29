@@ -7,7 +7,6 @@ import {
   callOutputSearchResults,
   callOutputSources,
   callOutputText,
-  firstLine,
   looksLikeStack,
 } from '../src/chat/model/call-output'
 
@@ -116,11 +115,10 @@ describe('call output', () => {
     ])
   })
 
-  test('a stack trace needs three frames; an alert takes the first line', () => {
+  test('a stack trace needs three frames', () => {
     const stack = 'Error: boom\n    at a (x.ts:1:2)\n    at b (y.ts:3:4)\n    at c (z.ts:5:6)'
     expect(looksLikeStack(stack)).toBe(true)
     expect(looksLikeStack('Error: boom')).toBe(false)
-    expect(firstLine('\n  Error: boom\nmore')).toBe('Error: boom')
   })
 
   test('output with thousands of blank lines is checked for a stack trace at once', () => {

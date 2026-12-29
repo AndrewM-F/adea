@@ -97,9 +97,13 @@ describe('a native Claude Code turn', () => {
     try {
       await settle()
       expect(view.host.querySelectorAll('[data-turn-fold]').length).toBeGreaterThan(0)
-      const failure = view.host.querySelector('[data-call-failure]')?.textContent
-      expect(failure).toMatch(/^Read [^`]+ · failed/)
-      expect(failure).toContain('File does not exist.')
+      // One quiet line that says it failed; what went wrong is one click away.
+      const failure = view.host.querySelector('[data-call-phase="failed"]')
+      expect(failure?.textContent).toMatch(/^Read .+failed/)
+      expect(failure?.textContent).not.toContain('File does not exist.')
+      failure?.querySelector('button')?.click()
+      await settle()
+      expect(failure?.textContent).toContain('File does not exist.')
     } finally {
       view.dispose()
     }
