@@ -1,8 +1,11 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { ChannelReadStateSummary, ChannelSummary } from '@adea-ai/types'
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
+import type { RoamAgentOps } from '../../src/roam/areas'
+import type { RoamHost, RoamOpened } from '../../src/roam/session-host'
 
-GlobalRegistrator.register()
+GlobalRegistrator.register({ url: 'http://localhost/' })
 
 const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
@@ -19,6 +22,7 @@ afterAll(async () => {
 })
 
 const { until } = await import('./until')
+const { fakeRoam } = await import('./roam-fake')
 
 const channel = (id: string, title: string) =>
   ({
@@ -44,6 +48,87 @@ const row = (name: string) =>
   [...document.querySelectorAll('[data-conventional-nav-item]')].find((item) =>
     item.textContent?.includes(name)
   )!
+
+test('workspace and machine-local conversations share a section, with Octy on the local row', async () => {
+  const [opened, setOpened] = createSignal<RoamOpened>()
+  const { roam } = fakeRoam<RoamAgentOps>({})
+  const host: RoamHost = {
+    roam: () => roam,
+    sessions: {
+      value: () => ({
+        sessions: [
+          {
+            id: 'local',
+            name: 'Local plan',
+            parent: 'workspace-1',
+            path: [],
+            role: 'admin',
+            main: 'main',
+            status: 'idle',
+            busy: 0,
+            answeredAt: 0,
+            madeAt: 1,
+            touchedAt: 1,
+          },
+        ],
+      }),
+      ended: () => undefined,
+      retry: () => undefined,
+    },
+    needsYou: () => new Set(),
+    hasUnread: () => false,
+    markAllRead: async () => undefined,
+    reopening: () => false,
+    opened,
+    open: (next) => {
+      setOpened(next)
+    },
+  }
+  dispose = render(
+    () => (
+      <AgentSidebar
+        view="agent"
+        activeWorkspace={undefined}
+        host={{} as never}
+        agents={[]}
+        channelBusy={false}
+        mobileOpen
+        navigation={{
+          directAgentChannels: [],
+          groupChannels: [channel('c1', 'Team plan')],
+          projects: [],
+        }}
+        readState={[]}
+        selectedChannelId={null}
+        roamConversations={{ host, onOpen: host.open, offerLocalStart: false }}
+        onArchiveChannel={async () => undefined}
+        onCreateConversation={() => undefined}
+        onMarkAllRead={() => undefined}
+        onMarkChannelUnread={async () => undefined}
+        onOpenAgents={() => undefined}
+        onRenameChannel={async () => undefined}
+        onSelectChannel={() => undefined}
+        onToggleMobile={() => undefined}
+      />
+    ),
+    document.body
+  )
+  await until(() => Boolean(row('Local plan')), 'the machine-local conversation')
+  const section = row('Team plan').closest('[role="region"][aria-label="Conversations"]')
+  expect(section?.contains(row('Local plan'))).toBe(true)
+  // Its code loads after the rows.
+  await until(
+    () => Boolean(section?.querySelector('button[aria-label="Archived conversations"]')),
+    'the archive'
+  )
+  expect(document.querySelector('h2[aria-label="Pi Roam"]')).toBeNull()
+  expect(section?.querySelectorAll('button[aria-label^="New"]').length).toBe(1)
+  expect(row('Local plan').querySelector('img')?.getAttribute('src')).toBe(OCTY_FACE_SRC)
+  const local = row('Local plan') as HTMLButtonElement
+  local.click()
+  await until(() => row('Local plan').getAttribute('aria-current') === 'page', 'the selection')
+  expect(opened()).toEqual({ kind: 'session', session: 'local' })
+})
 
 test('a read-state refresh updates unread badges in place and moves the selection', async () => {
   const channels = [channel('c1', 'Launch'), channel('c2', 'Support')]
