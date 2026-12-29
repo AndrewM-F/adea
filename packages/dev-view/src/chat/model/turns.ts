@@ -628,6 +628,8 @@ function foldChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnProjection
       ...(parent !== undefined ? { parentCallId: parent } : {}),
       ...(merged.name === undefined && call.name !== undefined ? { name: call.name } : {}),
       ...(merged.input === undefined && call.input !== undefined ? { input: call.input } : {}),
+      ...(merged.ends === undefined && call.ends !== undefined ? { ends: call.ends } : {}),
+      ...(merged.exit === undefined && call.exit !== undefined ? { exit: call.exit } : {}),
       ...(call.output !== undefined && (advances || merged.output === undefined)
         ? { output: call.output }
         : {}),

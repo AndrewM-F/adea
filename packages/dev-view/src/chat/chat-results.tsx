@@ -36,6 +36,7 @@ import {
   type ChatWorkStatus,
 } from './model/results'
 import { terminalSgrText } from './model/terminal-style'
+import { terminalEnding } from './model/work-view'
 
 const RESULT_KINDS: Record<ChatResult['type'], string> = {
   checkpoint: 'checkpoint.observed',
@@ -115,12 +116,17 @@ function TerminalResult(props: {
   live: boolean
   common: Record<string, string>
 }): JSX.Element {
+  const ending = () => terminalEnding(props.terminal)
   const status = (): TraceStatus | undefined => {
     switch (props.terminal.status) {
       case 'succeeded':
         return 'success'
       case 'failed':
-        return 'error'
+        return ending() === undefined
+          ? 'error'
+          : ending()!.type === 'answer'
+            ? 'success'
+            : undefined
       case 'cancelled':
         return 'cancelled'
       case 'running':
@@ -135,13 +141,16 @@ function TerminalResult(props: {
     const t = props.terminal
     if (t.status === 'running') return props.live ? { state: 'running' } : undefined
     if (t.status === 'cancelled') return { state: 'cancelled' }
-    return t.exitCode === undefined ? undefined : { state: 'exited', code: t.exitCode }
+    return t.exitCode === undefined || ending() !== undefined
+      ? undefined
+      : { state: 'exited', code: t.exitCode }
   }
   const line = createLineOpen(() => false)
   const output = () => terminalSgrText(props.terminal.text, props.terminal.spans)
   const meta = () =>
     [
       props.terminal.status === 'running' && !props.live ? 'not finished' : undefined,
+      ending()?.words,
       props.terminal.durationMs !== undefined
         ? formatDuration(props.terminal.durationMs / 1000)
         : undefined,
