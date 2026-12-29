@@ -161,7 +161,7 @@ test("the lead model list is searchable, ranked, and says each model's price and
   await picker(page, 'Lead model').click()
   const search = page.getByPlaceholder('Search models')
   await expect(search).toBeFocused()
-  const rows = page.getByRole('option').filter({ hasText: /^Model [AB]/ })
+  const rows = page.getByRole('option', { name: /^Model [AB]/ })
   // Ranked by the stored order preference (Balanced unless changed).
   await expect(rows.first()).toContainText('Model B')
   await expect(option(page, 'Model B')).toContainText(
