@@ -232,8 +232,10 @@ describe('serve follows the choice', () => {
     expect(roam.session()).toBeUndefined()
     expect(roam.status()).toEqual({ on: false, state: 'off' })
     await roam.stop()
-    // Only whose machine it is, which its Dev Runtime reads too.
-    expect(readdirSync(join(serveDataDir, 'dev-host'))).toEqual(['dev-runtime'])
+    // Only whose machine it is and its device key, which its Dev Runtime reads too.
+    const place = join(serveDataDir, 'dev-host')
+    expect(readdirSync(place).toSorted()).toEqual(['desktop-state', 'dev-runtime'])
+    expect(readdirSync(join(place, 'desktop-state'))).toEqual(['device.key'])
   })
 })
 
