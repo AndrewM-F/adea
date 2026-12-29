@@ -91,6 +91,7 @@
     "scripts/checks/auth/ci-built-worker-desktop-auth.ts",
     "scripts/checks/check-docs.ts",
     "scripts/checks/check-effect-closure.ts",
+    "scripts/checks/check-migration-safety.ts",
     "scripts/checks/check-privacy.ts",
     "scripts/checks/check-voice-package-pins.ts",
     "scripts/checks/ui/check-spacing-tokens.ts",
