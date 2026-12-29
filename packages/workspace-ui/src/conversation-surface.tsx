@@ -19,12 +19,7 @@ import {
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import {
-  CHAT_HISTORY_RAIL_GUTTER,
-  CHAT_HISTORY_RAIL_MIN_ITEMS,
-  ChatHistoryRail,
-  type ChatHistoryRailItem,
-} from '@adea-ai/dev-view/chat/chat-history-rail'
+import type { ChatHistoryRailItem } from '@adea-ai/dev-view/chat/chat-history-rail'
 import { CHAT_INPUT_FRAME_CLASS } from '@adea-ai/dev-view/chat/chat-input'
 import { Download, Info, MailCheck, Search, Share2, UserPlus, Users } from '@lucide/solid'
 import {
@@ -114,6 +109,14 @@ import { agentAvatarSrc } from './agent-avatars'
 import type { ExternalAgentWaiting } from './external-agent-waiting'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
 
+const CHAT_HISTORY_RAIL_MIN_ITEMS = 2
+const CHAT_HISTORY_RAIL_GUTTER = '@min-[26rem]/chat-thread:ps-8'
+
+const ChatHistoryRail = lazy(() =>
+  import('@adea-ai/dev-view/chat/chat-history-rail').then((module) => ({
+    default: module.ChatHistoryRail,
+  }))
+)
 const ExternalAgentChatStatus = lazy(() =>
   import('./external-agent-chat').then((module) => ({ default: module.ExternalAgentChatStatus }))
 )
@@ -2398,11 +2401,15 @@ export function ConversationSurface(props: {
                 </Show>
               </div>
             </MessageScroller>
-            <ChatHistoryRail
-              items={railItems}
-              scroller={transcript}
-              class="@max-[26rem]/chat-thread:hidden"
-            />
+            <Show when={railShown()}>
+              <Loading fallback={null}>
+                <ChatHistoryRail
+                  items={railItems}
+                  scroller={transcript}
+                  class="@max-[26rem]/chat-thread:hidden"
+                />
+              </Loading>
+            </Show>
           </div>
         </ConversationPane>
       )}
