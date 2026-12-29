@@ -59,6 +59,24 @@ describe('values in a Linux keyring without a password', () => {
     expect(await secrets.get({ service: 's', name: 'n' })).toBe(value)
   })
 
+  test.each([
+    'adea-base64:',
+    'adea-base64:x',
+    'adea-base64:Zm9v', // "foo" is always written literally
+    'adea-base64:IGFiYw==!!', // ignored punctuation after padding
+    'adea-base64:IGFiYw', // missing padding
+    'adea-base64:IP8=', // leading space and invalid UTF-8
+  ])('preserves a legacy literal the writer cannot emit: %s', (stored) => {
+    expect(fromKeyringText(stored)).toBe(stored)
+  })
+
+  test('an exact encoding is indistinguishable from the same legacy literal', () => {
+    const stored = 'adea-base64:IGFiYw=='
+    expect(toKeyringText(' abc')).toBe(stored)
+    expect(fromKeyringText(stored)).toBe(' abc')
+    expect(fromKeyringText(toKeyringText(stored))).toBe(stored)
+  })
+
   test('a value every keyring keeps is stored and read as it is', () => {
     for (const value of ['plain', '{"a":"b c"}', 'é•']) {
       expect(toKeyringText(value)).toBe(value)

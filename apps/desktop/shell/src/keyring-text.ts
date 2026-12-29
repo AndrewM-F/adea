@@ -14,10 +14,13 @@ const survives = (value: string) =>
 export const toKeyringText = (value: string): string =>
   survives(value) ? value : PREFIX + Buffer.from(value, 'utf8').toString('base64')
 
-export const fromKeyringText = (stored: string): string =>
-  stored.startsWith(PREFIX)
-    ? Buffer.from(stored.slice(PREFIX.length), 'base64').toString('utf8')
-    : stored
+export const fromKeyringText = (stored: string): string => {
+  if (!stored.startsWith(PREFIX)) return stored
+  const decoded = Buffer.from(stored.slice(PREFIX.length), 'base64').toString('utf8')
+  // Base64 decoding is permissive. Keep legacy literals unless the writer could have
+  // produced these exact bytes. A literal identical to a valid encoding remains ambiguous.
+  return toKeyringText(decoded) === stored ? decoded : stored
+}
 
 /** Bun.secrets for a Linux keyring: every value is stored in a form the keyring gives back whole. */
 export function keyringTextSecrets(secrets: BunSecretsApi): BunSecretsApi {
