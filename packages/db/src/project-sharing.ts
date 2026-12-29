@@ -11,6 +11,7 @@ import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { canReadProject, requireProjectAccessScope } from './project-access'
 import { projectSummary } from './project-summary'
 import { projectMembers, projects, users, workspaceMemberships } from './schema'
+import { personName } from './user-profiles'
 import { appendWorkspaceEvent } from './transactions'
 
 /**
@@ -105,7 +106,7 @@ export async function listProjectMembersForUser(
   if (!canReadProject(scope, projectId)) throw new Error(UNAVAILABLE)
   await requireProjectRow(database, workspaceId, projectId)
   const rows = await database
-    .select({ displayName: users.displayName, member: projectMembers })
+    .select({ displayName: personName(users), member: projectMembers })
     .from(projectMembers)
     .innerJoin(users, eq(users.id, projectMembers.userId))
     .where(
@@ -138,7 +139,7 @@ export async function setProjectMember(
     await requireManager(transaction, workspaceId, principal)
     await requireProjectRow(transaction, workspaceId, projectId)
     const [target] = await transaction
-      .select({ displayName: users.displayName })
+      .select({ displayName: personName(users) })
       .from(workspaceMemberships)
       .innerJoin(users, eq(users.id, workspaceMemberships.userId))
       .where(

@@ -1,4 +1,4 @@
-// The profile photo and username belong to the signed-in account (Settings › Account): read from it
+// The profile photo and name belong to the signed-in account (Settings › Account): read from it
 // and saved to it, shown only while signed in, and forgotten on sign-out. A copy an earlier version
 // kept on this device is never shown; it is offered to an empty account once on sign-in, then
 // deleted. The DOM is registered before the components load because Solid's browser build decides
@@ -29,6 +29,7 @@ const { ProfileSettings } = await import('../../src/profile-settings')
 const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 
 type Profile = {
+  displayName?: string | null
   email?: string
   name: string | null
   photo: string | null
@@ -55,11 +56,20 @@ afterAll(async () => {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** An account service in memory: records each call, answers the profile it keeps. */
-function account(initial: Partial<Profile> = {}, options: { fail?: boolean } = {}) {
+function account(
+  initial: Partial<Profile> = {},
+  options: { fail?: boolean; signUpName?: string } = {}
+) {
   const profile: Profile = { name: null, photo: null, updatedAt: null, ...initial }
   const calls: string[] = []
   const answer = () =>
-    options.fail ? Promise.reject(new Error('down')) : Promise.resolve({ profile: { ...profile } })
+    options.fail
+      ? Promise.reject(new Error('down'))
+      : Promise.resolve({
+          profile: options.signUpName
+            ? { ...profile, displayName: profile.name ?? options.signUpName }
+            : { ...profile },
+        })
   const client = {
     getAccountProfile: () => {
       calls.push('get')
@@ -236,10 +246,10 @@ const choose = async (host: HTMLElement) => {
 }
 
 describe('ProfileSettings', () => {
-  test('signed out, shows no photo or username rows', () => {
+  test('signed out, shows no photo or name rows', () => {
     const host = mount(async () => PHOTO)
     expect(host.querySelector('[data-slot="profile-photo-setting"]')).toBeNull()
-    expect(host.querySelector('input[aria-label="Username"]')).toBeNull()
+    expect(host.querySelector('input[aria-label="Name"]')).toBeNull()
   })
 
   test('uploads a photo to the account, previews it, and removes it', async () => {
@@ -305,7 +315,7 @@ describe('ProfileSettings', () => {
     expect(calls).toEqual(['get', 'upload image/webp'])
   })
 
-  test('a saved username and email are read again when the read at sign-in failed', async () => {
+  test('a saved name and email are read again when the read at sign-in failed', async () => {
     const options = { fail: true }
     const { client, calls } = account({ email: 'octy@example.com', name: 'Octy' }, options)
     await bindAccountProfile({ principalId: 'user-1', client })
@@ -314,7 +324,7 @@ describe('ProfileSettings', () => {
     const host = mount()
     await settle()
     flush()
-    const input = host.querySelector('input[aria-label="Username"]') as HTMLInputElement
+    const input = host.querySelector('input[aria-label="Name"]') as HTMLInputElement
     expect(input.value).toBe('Octy')
     expect(accountEmail()).toBe('octy@example.com')
     // Read once: opening Settings again asks nothing more.
@@ -325,11 +335,11 @@ describe('ProfileSettings', () => {
     expect(accountEmail()).toBe('')
   })
 
-  test('saves the username to the account on blur', async () => {
+  test('saves the name to the account on blur', async () => {
     const { client, profile } = account()
     await bindAccountProfile({ principalId: 'user-1', client })
     const host = mount()
-    const input = host.querySelector('input[aria-label="Username"]') as HTMLInputElement
+    const input = host.querySelector('input[aria-label="Name"]') as HTMLInputElement
     input.value = ' octy '
     input.dispatchEvent(new Event('input', { bubbles: true }))
     flush()
@@ -342,26 +352,60 @@ describe('ProfileSettings', () => {
     expect(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)).toBeNull()
   })
 
-  test('a username that could not be saved stays in the field to try again', async () => {
+  test('a name that could not be saved stays in the field to try again', async () => {
     clearRecordedToasts()
     const options = { fail: false }
     const { client } = account({}, options)
     await bindAccountProfile({ principalId: 'user-1', client })
     options.fail = true
     const host = mount()
-    const input = host.querySelector('input[aria-label="Username"]') as HTMLInputElement
+    const input = host.querySelector('input[aria-label="Name"]') as HTMLInputElement
     input.value = 'octy'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     flush()
     input.dispatchEvent(new Event('blur'))
     await settle()
     flush()
-    expect(recordedToasts.map((entry) => entry.title)).toContain('Couldn’t save your username')
+    expect(recordedToasts.map((entry) => entry.title)).toContain('Couldn’t save your name')
     expect(input.value).toBe('octy')
     options.fail = false
     input.dispatchEvent(new Event('blur'))
     await settle()
     flush()
     expect(accountProfileName()).toBe('octy')
+  })
+
+  test('starts with the sign-up name; a typed one replaces it, and clearing brings it back', async () => {
+    const { client, calls } = account({}, { signUpName: 'Sam Carter' })
+    await bindAccountProfile({ principalId: 'user-1', client })
+    const host = mount()
+    const input = host.querySelector('input[aria-label="Name"]') as HTMLInputElement
+    const commit = async (value: string) => {
+      input.value = value
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      flush()
+      input.dispatchEvent(new Event('blur'))
+      await settle()
+      flush()
+    }
+    expect(input.value).toBe('Sam Carter')
+    // Typed back to what it was: nothing to save.
+    await commit('Sam Carter ')
+    expect(calls).toEqual(['get'])
+    expect(input.value).toBe('Sam Carter')
+    await commit('Sam')
+    expect(accountProfileName()).toBe('Sam')
+    await commit('')
+    expect(accountProfileName()).toBe('Sam Carter')
+    expect(input.value).toBe('Sam Carter')
+    expect(calls).toEqual(['get', 'update {"name":"Sam"}', 'update {"name":null}'])
+  })
+
+  test('a sign-up name does not stop the offer to move what this device kept', async () => {
+    localStorage.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify({ name: 'dev', photo: PHOTO }))
+    const { client } = account({}, { signUpName: 'Sam Carter' })
+    let offers = 0
+    await bindAccountProfile({ principalId: 'user-1', client }, () => offers++)
+    expect(offers).toBe(1)
   })
 })

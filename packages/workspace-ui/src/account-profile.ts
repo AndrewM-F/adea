@@ -47,7 +47,8 @@ let generation = 0
 
 const fromAccount = (profile: ApiAccountProfile | undefined) => ({
   email: profile?.email ?? '',
-  name: normalizeProfileName(profile?.name ?? ''),
+  // Not cut to the field's length: a name from sign-up may be longer.
+  name: (profile?.displayName ?? profile?.name ?? '').replace(/\s+/g, ' ').trim(),
   photo: isProfilePhoto(profile?.photo) ? profile.photo : '',
 })
 
@@ -61,7 +62,10 @@ export function accountEmail(): string {
   return state().email
 }
 
-/** The name the signed-in person chose; empty when none, or signed out. */
+/**
+ * What the signed-in person is called everywhere: the name they typed in Settings, else the one from
+ * sign-up. Empty when unknown, or signed out.
+ */
 export function accountProfileName(): string {
   return state().name
 }
@@ -177,7 +181,7 @@ export async function removeAccountPhoto(): Promise<void> {
   apply(binding, token, (await binding.client.updateAccountProfile({ photo: null })).profile)
 }
 
-/** Sets the account's name; empty clears it. Rejects on failure. */
+/** Sets the account's name; empty goes back to the one from sign-up. Rejects on failure. */
 export async function saveAccountProfileName(name: string): Promise<void> {
   const { binding, token } = bound()
   const normalized = normalizeProfileName(name)

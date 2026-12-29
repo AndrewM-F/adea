@@ -26,7 +26,7 @@ type SealedBody = Readonly<{
 }>
 
 /** The whole answer Adea's auth service gives for a signed-in account, as the auth client reads it. */
-export const signedInSession = (userId: string) => ({
+const signedInSession = (userId: string) => ({
   user: {
     id: userId,
     name: 'Signed-in person',
@@ -44,6 +44,20 @@ export const signedInSession = (userId: string) => ({
     expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
   },
 })
+
+/** Signs the page in: the auth service's session, and the account profile the pages read with it. */
+export async function signPageIn(page: Page, userId: string) {
+  await page.route('**/api/auth/get-session', (route) =>
+    route.fulfill({ json: signedInSession(userId) })
+  )
+  await page.route('**/api/v1/account/profile', (route) =>
+    route.fulfill({
+      json: {
+        profile: { displayName: 'Signed-in person', name: null, photo: null, updatedAt: null },
+      },
+    })
+  )
+}
 
 /**
  * Makes the page a browser its workspace's main machine already approved: a session key pinned to

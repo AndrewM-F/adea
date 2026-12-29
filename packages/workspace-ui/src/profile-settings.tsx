@@ -15,12 +15,17 @@ import {
   saveAccountPhoto,
   saveAccountProfileName,
 } from './account-profile'
-import { PROFILE_NAME_MAX_LENGTH, profilePhotoFromFile } from './local-profile'
+import {
+  normalizeProfileName,
+  PROFILE_NAME_MAX_LENGTH,
+  profilePhotoFromFile,
+} from './local-profile'
 
 /**
  * Settings › Account: the account's photo (shown on the side rail and in the account menu on every
- * machine it signs in on) and an optional username. Saved to the account; signed out, or in a guest
- * workspace, the rows are not shown and no photo or name is.
+ * machine it signs in on) and the person's name, which starts as the one from sign-up and is used
+ * everywhere the app names them. Saved to the account; signed out, or in a guest workspace, the rows
+ * are not shown and no photo or name is.
  */
 export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<string> }) {
   const [fileInput, setFileInput] = createSignal<HTMLInputElement>()
@@ -32,7 +37,7 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
   createNoticeToast(() => photoFailed() && 'Couldn’t use that image', {
     key: 'profile-photo-error',
   })
-  createNoticeToast(() => nameFailed() && 'Couldn’t save your username', {
+  createNoticeToast(() => nameFailed() && 'Couldn’t save your name', {
     key: 'profile-name-error',
   })
 
@@ -68,6 +73,7 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
     if (draft === undefined) return
     setNameDraft(undefined)
     setNameFailed(false)
+    if (normalizeProfileName(draft) === accountProfileName()) return
     try {
       await saveAccountProfileName(draft)
     } catch {
@@ -117,11 +123,11 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
           </Show>
         </div>
       </SettingsRow>
-      <SettingsRow label="Username">
+      <SettingsRow label="Name">
         <Input
           class="w-48"
-          aria-label="Username"
-          placeholder="Optional"
+          aria-label="Name"
+          placeholder="Your name"
           maxlength={PROFILE_NAME_MAX_LENGTH}
           value={nameDraft() ?? accountProfileName()}
           onInput={(event) => setNameDraft(event.currentTarget.value)}

@@ -624,15 +624,19 @@ function accountProfileFixture(): AccountProfileClient {
     photo: null,
     updatedAt: null,
   }
+  // Called by the sign-up name until one is typed.
+  const answered = () => ({
+    profile: { ...profile, displayName: profile.name ?? 'Sam Carter' },
+  })
   const answer = () => {
     profile.updatedAt = new Date().toISOString()
     document
       .querySelector('#harness-root')
       ?.setAttribute('data-account-profile', JSON.stringify(profile))
-    return Promise.resolve({ profile: { ...profile } })
+    return Promise.resolve(answered())
   }
   return {
-    getAccountProfile: () => Promise.resolve({ profile: { ...profile } }),
+    getAccountProfile: () => Promise.resolve(answered()),
     updateAccountProfile: (input) => {
       if ('name' in input) profile.name = input.name ?? null
       if ('photo' in input) profile.photo = null

@@ -6,7 +6,7 @@ import { eq, inArray } from 'drizzle-orm'
 
 import { deleteAccountForAuthIdentity } from '../../src/account-deletion'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
-import { createUserWithAuthIdentity } from '../../src/identity'
+import { createUserWithAuthIdentity, getUserDisplayName } from '../../src/identity'
 import { authIdentities, userProfiles, users } from '../../src/schema'
 import { readUserProfile, saveUserProfile } from '../../src/user-profiles'
 
@@ -28,10 +28,13 @@ describe.skipIf(!connectionUrl)('user profiles', () => {
     await connection.close()
   })
 
-  async function user(): Promise<{ principal: UserPrincipalRef; subject: string }> {
+  async function user(
+    displayName?: string
+  ): Promise<{ principal: UserPrincipalRef; subject: string }> {
     const subject = `profile-${crypto.randomUUID()}`
     const principal = await createUserWithAuthIdentity(connection.db, {
       identity: { provider: 'better-auth', subject },
+      ...(displayName ? { profile: { displayName } } : {}),
     })
     userIds.push(principal.userId)
     return { principal, subject }
@@ -40,6 +43,7 @@ describe.skipIf(!connectionUrl)('user profiles', () => {
   test('an account with no profile reads nulls; saves change only the fields named', async () => {
     const { principal } = await user()
     expect(await readUserProfile(connection.db, principal)).toEqual({
+      displayName: null,
       name: null,
       photo: null,
       updatedAt: null,
@@ -56,6 +60,21 @@ describe.skipIf(!connectionUrl)('user profiles', () => {
       name: 'Octy',
       photo: null,
     })
+  })
+
+  test('is called by the typed name, else by the one from sign-up', async () => {
+    const { principal } = await user('Sam Carter')
+    const called = async () => [
+      (await readUserProfile(connection.db, principal)).displayName,
+      await getUserDisplayName(connection.db, principal),
+    ]
+    expect(await called()).toEqual(['Sam Carter', 'Sam Carter'])
+    const saved = await saveUserProfile(connection.db, principal, { name: 'Sam' })
+    expect(saved).toMatchObject({ displayName: 'Sam', name: 'Sam' })
+    expect(await called()).toEqual(['Sam', 'Sam'])
+    const cleared = await saveUserProfile(connection.db, principal, { name: null })
+    expect(cleared).toMatchObject({ displayName: 'Sam Carter', name: null })
+    expect(await called()).toEqual(['Sam Carter', 'Sam Carter'])
   })
 
   test('the table refuses a photo that is not a bounded image data URL', async () => {

@@ -220,6 +220,7 @@ function profileJson(
   return workspaceJsonResponse(
     {
       profile: {
+        displayName: profile.displayName,
         ...(resolution.email ? { email: resolution.email } : {}),
         name: profile.name,
         photo: profile.photo,
@@ -232,7 +233,7 @@ function profileJson(
   )
 }
 
-/** GET /api/v1/account/profile: name and photo (null when never set) and the confirmed email. */
+/** GET /api/v1/account/profile: what the account is called, its photo and confirmed email. */
 export function accountProfileProgram(request: Request): AccountProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {

@@ -15,6 +15,7 @@ import {
 } from './desktop-auth'
 import { workspaceEventsWaiting } from './event-log'
 import { desktopSessions, users, workspaceMemberships, workspaces } from './schema'
+import { personName } from './user-profiles'
 import { statementParameters } from './statement-parameters'
 import { grantAuditCte, grantAudited, type WorkspaceGrantAudit } from './workspace-grant-audit'
 import { rosterFromRows, type WorkspaceRosterRead } from './workspace-invitations'
@@ -152,7 +153,7 @@ export async function resolveDesktopSessionWithRoster(
     .select({
       session: desktopSessions,
       deletionRequestedAt: workspaces.deletionRequestedAt,
-      displayName: memberUser.displayName,
+      displayName: personName(memberUser),
       liveWorkspaceId: workspaces.id,
       memberUserId: memberUser.id,
       role: member.role,

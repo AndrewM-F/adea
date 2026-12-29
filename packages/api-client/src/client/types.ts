@@ -418,15 +418,18 @@ export type ApiAccountSummaryResponse = AccountSummary
  * The signed-in account's own profile: the name and photo shown for it on every machine. The photo
  * is a small `data:image/...;base64,` URL. Nulls were never set. `email` is the confirmed address it
  * signs in with; missing when there is none, or from a server that does not send it yet.
+ * `displayName` is what the person is called everywhere: `name`, the one they typed, else the one
+ * from sign-up. Missing from a server that does not send it yet.
  */
 export type ApiAccountProfile = Readonly<{
+  displayName?: string | null
   email?: string
   name: string | null
   photo: string | null
   updatedAt: string | null
 }>
 export type ApiAccountProfileResponse = Readonly<{ profile: ApiAccountProfile }>
-/** A name to set (`null` clears it), and `photo: null` to clear the photo. */
+/** A name to set (`null` goes back to the one from sign-up), and `photo: null` to clear the photo. */
 export type ApiAccountProfileUpdateInput = Readonly<{ name?: string | null; photo?: null }>
 
 export type ApiChannelResponse = Readonly<{ channel: ChannelSummary }>

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { expect, test } from './helpers/app-harness-test'
-import { approveBrowser, signedInSession } from './helpers/approved-browser'
+import { approveBrowser, signPageIn } from './helpers/approved-browser'
 
 // Octy, the site octy.ink serves to a signed-in browser: the worker gate as the dev server
 // answers it, and the Approvals, Home and Agents journeys over mocked Adea routes. The machine that
@@ -161,9 +161,7 @@ async function open(page: Page, path: string, machine?: Record<string, unknown[]
 async function approved(page: Page) {
   // This harness models the same active account as the approved relay session.
   // Leave the real signed-out worker gate and separate auth fixtures unchanged.
-  await page.route('**/api/auth/get-session', (route) =>
-    route.fulfill(json(signedInSession(userId)))
-  )
+  await signPageIn(page, userId)
   await approveBrowser(page, {
     workspaceId: workspace.id,
     userId,
@@ -455,9 +453,7 @@ test.describe('agents', () => {
       }
       return route.fulfill(json({ host: storedHost, updatedAt: storedHost ? timestamp : null }))
     })
-    await page.route('**/api/auth/get-session', (route) =>
-      route.fulfill(json(signedInSession(userId)))
-    )
+    await signPageIn(page, userId)
     await page.route(`${base}/read-state/channels/chn-octy`, (route) =>
       route.fulfill(json({ readState: [] }))
     )

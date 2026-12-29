@@ -13,13 +13,18 @@ mock.module('@tanstack/solid-router', () => ({
 }))
 mock.module('server-only', () => ({}))
 
-type Stored = { name: string | null; photo: string | null; updatedAt: Date | null }
+type Stored = {
+  displayName: string | null
+  name: string | null
+  photo: string | null
+  updatedAt: Date | null
+}
 const fixtures = {
   principal: true,
   temporary: false,
   email: undefined as string | undefined,
   disabled: false,
-  stored: { name: null, photo: null, updatedAt: null } as Stored,
+  stored: { displayName: 'Sam Carter', name: null, photo: null, updatedAt: null } as Stored,
   saves: [] as unknown[],
 }
 
@@ -67,6 +72,7 @@ mock.module('@adea-ai/db', () => ({
     fixtures.stored = {
       ...fixtures.stored,
       ...patch,
+      displayName: patch.name ?? 'Sam Carter',
       updatedAt: new Date('2026-12-20T00:00:00.000Z'),
     }
     return fixtures.stored
@@ -91,7 +97,7 @@ afterEach(() => {
   fixtures.temporary = false
   fixtures.email = undefined
   fixtures.disabled = false
-  fixtures.stored = { name: null, photo: null, updatedAt: null }
+  fixtures.stored = { displayName: 'Sam Carter', name: null, photo: null, updatedAt: null }
   fixtures.saves.length = 0
 })
 
@@ -134,7 +140,7 @@ describe('GET /api/v1/account/profile', () => {
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({
-      profile: { name: null, photo: null, updatedAt: null },
+      profile: { displayName: 'Sam Carter', name: null, photo: null, updatedAt: null },
     })
   })
 
@@ -142,6 +148,7 @@ describe('GET /api/v1/account/profile', () => {
     fixtures.email = 'octy@example.com'
     expect((await (await get()).json()).profile.email).toBe('octy@example.com')
     expect((await (await post({ name: 'Octy' })).json()).profile).toMatchObject({
+      displayName: 'Octy',
       email: 'octy@example.com',
       name: 'Octy',
     })
