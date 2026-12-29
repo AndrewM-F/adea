@@ -3,11 +3,12 @@
  * resize, and keyboard movement; this pane supplies the lane's page, copied
  * from the canvas the pane already draws.
  */
-import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 
 import type { BrowserLane } from '@adea-ai/types/dev-runtime'
 import { FloatingPreview } from '@adea-ai/ui/components/layout/floating-preview'
 
+import { createPageVisible } from '../polling'
 import { LANE_KIND_LABEL } from './lane-kind-label'
 
 /** The box floats at a desktop page's shape until the page's own is known. */
@@ -38,9 +39,14 @@ export function MiniPreview(props: {
     }
     copy.getContext('2d')?.drawImage(page, 0, 0)
   }
+  const pageVisible = createPageVisible()
+  createEffect(pageVisible, (visible) => {
+    if (!visible) return
+    mirror()
+    const timer = setInterval(mirror, COPY_EVERY_MS)
+    return () => clearInterval(timer)
+  })
   onSettled(() => mirror())
-  const timer = setInterval(mirror, COPY_EVERY_MS)
-  onCleanup(() => clearInterval(timer))
 
   return (
     // The host hook container (`.dev-browser-mini` in browser-pane.css) sizes

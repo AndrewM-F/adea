@@ -68,6 +68,35 @@ test('ticks while visible, skips while hidden, and catches up once when shown ag
   expect(listeners.size).toBe(0)
 })
 
+test('keeps no interval timer while hidden, idle or stopped', () => {
+  installDocument()
+  const realSetInterval = globalThis.setInterval
+  const realClearInterval = globalThis.clearInterval
+  const live = new Set<unknown>()
+  globalThis.setInterval = ((run: () => void, ms?: number) => {
+    const timer = realSetInterval(run, ms)
+    live.add(timer)
+    return timer
+  }) as unknown as typeof setInterval
+  globalThis.clearInterval = ((timer: unknown) => {
+    live.delete(timer)
+    realClearInterval(timer as ReturnType<typeof setInterval>)
+  }) as unknown as typeof clearInterval
+  try {
+    const stop = visibleInterval(() => undefined, 1_000)
+    expect(live.size).toBe(1)
+    setVisibility('hidden')
+    expect(live.size).toBe(0)
+    setVisibility('visible')
+    expect(live.size).toBe(1)
+    stop()
+    expect(live.size).toBe(0)
+  } finally {
+    globalThis.setInterval = realSetInterval
+    globalThis.clearInterval = realClearInterval
+  }
+})
+
 test('a slow read holds the next ticks instead of stacking a second one under it', async () => {
   let started = 0
   const pending: Array<() => void> = []

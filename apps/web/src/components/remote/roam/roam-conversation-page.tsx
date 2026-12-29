@@ -10,6 +10,7 @@ import { RoamNewSession } from '@adea-ai/workspace-ui/roam/new-session'
 import { followRoamOp } from '@adea-ai/workspace-ui/roam/session-follow'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { remoteRoam, type RemoteRoamOps } from '../../../lib/remote-roam'
 import {
   NEW_ROAM_SESSION,
@@ -57,22 +58,31 @@ export function RoamConversationPage(props: { workspaceId: string; at: RoamSessi
     return at?.state === 'asking' ? at : undefined
   }
 
-  const again = () => {
-    if (document.visibilityState === 'visible' && standing.latest?.state !== 'open') refetch()
-  }
-  onSettled(() => {
-    let asked = Date.now()
-    const timer = setInterval(() => {
-      const wait = standing.latest?.state === 'asking' ? ASKING_AGAIN_MS : AGAIN_MS
-      if (standing.loading || Date.now() - asked < wait) return
-      asked = Date.now()
-      again()
-    }, ASKING_AGAIN_MS)
-    document.addEventListener('visibilitychange', again)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', again)
+  createEffect(
+    () => {
+      const state = standing.latest?.state
+      return state === 'open' ? false : state === 'asking' ? ASKING_AGAIN_MS : AGAIN_MS
+    },
+    (wait) => {
+      if (!wait) return
+      return visibleInterval(() => {
+        if (standing.loading) return
+        refetch()
+      }, wait)
     }
+  )
+  onSettled(() => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- reads this page's standing and refetch.
+    const again = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        standing.latest?.state !== 'open' &&
+        !standing.loading
+      )
+        refetch()
+    }
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
   })
 
   return (

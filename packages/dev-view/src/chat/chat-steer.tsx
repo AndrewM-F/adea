@@ -1,4 +1,5 @@
-import { createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { type JSX } from '@solidjs/web'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { toast } from '@adea-ai/ui/components/ui/toast'
@@ -50,17 +51,24 @@ export function createSteerBinding(input: {
   const controller = createSteerController(input)
   const [view, setView] = createSignal<SteerControllerView>(controller.view())
   const unsubscribe = controller.subscribe(setView)
-  let timer: ReturnType<typeof setInterval> | undefined = setInterval(() => {
-    if (controller.waiting()) void controller.refresh()
-  }, WAITING_READ_MS)
   let offerToast: number | undefined
   onCleanup(() => {
     unsubscribe()
     controller.dispose()
-    if (timer !== undefined) clearInterval(timer)
-    timer = undefined
     if (offerToast !== undefined) toast.dismiss(offerToast)
   })
+  createEffect(
+    () => {
+      view()
+      return controller.waiting()
+    },
+    (waiting) => {
+      if (!waiting) return
+      return visibleInterval(() => {
+        if (controller.waiting()) void controller.refresh()
+      }, WAITING_READ_MS)
+    }
+  )
   void controller.refresh()
   const sendNext = input.sendNextTurn
   // The host keeps offering a correction whose turn ended, and both a toast and the thread show it.

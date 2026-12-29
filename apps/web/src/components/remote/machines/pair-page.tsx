@@ -1,13 +1,4 @@
-import {
-  createEffect,
-  createSignal,
-  Match,
-  onCleanup,
-  onSettled,
-  Show,
-  Switch,
-  untrack,
-} from 'solid-js'
+import { createEffect, createSignal, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { useLocation, useNavigate } from '@tanstack/solid-router'
 import { CircleCheck, TriangleAlert } from '@lucide/solid'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
@@ -19,6 +10,7 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { RemoteSignedOutError } from '../../../lib/remote-machines'
 import {
   askToPair,
@@ -126,12 +118,13 @@ export function PairPage(props: { workspaceId?: string | undefined }) {
       pairNamed(link.workspaceId, link.code)
     }
   )
-  onSettled(() => {
-    const timer = setInterval(() => {
-      if (pairing()?.step === 'waiting' && document.visibilityState === 'visible') void look()
-    }, POLL_MS)
-    return () => clearInterval(timer)
-  })
+  createEffect(
+    () => pairing()?.step === 'waiting',
+    (waiting) => {
+      if (!waiting) return
+      return visibleInterval(() => void look(), POLL_MS)
+    }
+  )
   const submit = () => {
     const read = readPairingInput(typed(), window.location.origin)
     if (read.state !== 'ok') return setNotice(REFUSED[read.state])

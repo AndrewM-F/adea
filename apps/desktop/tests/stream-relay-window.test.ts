@@ -1,6 +1,6 @@
 // A relay stream's window bounds abandonment, not use: a terminal stays attached for hours and an
 // idle one sends nothing. The window is renewed while the page that bound the stream listens.
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 
 import type { DevStreamGrant } from '../../../packages/types/src/dev-runtime'
 
@@ -121,4 +121,26 @@ test('without a listening probe every stream still ends with its window', async 
   state.clock.at = START + 7 * MINUTE
   expect(state.input(WRITE)).toMatchObject({ status: 'refused', code: 'not_found' })
   expect(state.closes()).toHaveLength(1)
+})
+
+test('arms its own sweep for the next expiry and keeps no timer once stopped', async () => {
+  jest.useFakeTimers()
+  jest.setSystemTime(new Date(START))
+  try {
+    const state = harness({})
+    expect((await state.open(WRITE, 'write')).status).toBe('granted')
+    await jest.advanceTimersByTimeAsync(6 * MINUTE - 1)
+    expect(state.closes()).toEqual([])
+    state.clock.at = START + 6 * MINUTE
+    await jest.advanceTimersByTimeAsync(1)
+    expect(state.closes()).toHaveLength(1)
+
+    const stopped = harness({})
+    expect((await stopped.open(OTHER, 'write')).status).toBe('granted')
+    stopped.relay.stop()
+    await jest.advanceTimersByTimeAsync(7 * MINUTE)
+    expect(stopped.closes()).toEqual([])
+  } finally {
+    jest.useRealTimers()
+  }
 })

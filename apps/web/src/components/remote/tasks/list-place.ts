@@ -64,19 +64,28 @@ export function createListPlace<View>() {
       clearTimeout(giveUp)
     }
     const turns: Array<() => void> = []
+    const listeners: AbortController[] = []
     onCleanup(() => {
       stop()
       for (const forget of turns) forget()
+      for (const listening of listeners) listening.abort()
     })
     onSettled(() => history.subscribe(() => steps.add(step())))
     steps.add(step())
 
     const follow = (element: HTMLElement) => {
       turns.push(followTurns(element))
-      element.addEventListener('scroll', () => {
-        if (!placing) top = element.scrollTop
-      })
-      for (const by of SCROLLING) element.addEventListener(by, stop, { passive: true })
+      const listening = new AbortController()
+      listeners.push(listening)
+      const options = { passive: true, signal: listening.signal }
+      element.addEventListener(
+        'scroll',
+        () => {
+          if (!placing) top = element.scrollTop
+        },
+        options
+      )
+      for (const by of SCROLLING) element.addEventListener(by, stop, options)
     }
 
     return {

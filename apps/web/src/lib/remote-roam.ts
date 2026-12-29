@@ -34,19 +34,32 @@ const UNREACHED: ReadonlySet<string> = new Set([...AWAY, 'busy', 'outcome_unknow
 
 const following = () => document.visibilityState === 'visible' && navigator.onLine
 
+const shownWaiters = new Set<() => void>()
+let listeningForShown = false
+
+function stopListeningForShown() {
+  if (!listeningForShown) return
+  listeningForShown = false
+  document.removeEventListener('visibilitychange', wakeShownWaiters)
+  window.removeEventListener('online', wakeShownWaiters)
+}
+
+function wakeShownWaiters() {
+  if (!following()) return
+  stopListeningForShown()
+  for (const resolve of shownWaiters) resolve()
+  shownWaiters.clear()
+}
+
 /** The page is on screen and has a network. A phone in a pocket, or without signal, asks nothing. */
 export function pageShown(): Promise<void> {
   if (following()) return Promise.resolve()
-  return new Promise((resolve) => {
-    const check = () => {
-      if (!following()) return
-      document.removeEventListener('visibilitychange', check)
-      window.removeEventListener('online', check)
-      resolve()
-    }
-    document.addEventListener('visibilitychange', check)
-    window.addEventListener('online', check)
-  })
+  if (!listeningForShown) {
+    listeningForShown = true
+    document.addEventListener('visibilitychange', wakeShownWaiters)
+    window.addEventListener('online', wakeShownWaiters)
+  }
+  return new Promise((resolve) => shownWaiters.add(resolve))
 }
 
 const keyOf = (workspaceId: string, machineId: string) => `${workspaceId}\n${machineId}`

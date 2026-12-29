@@ -1,9 +1,10 @@
 // The account's Dev sessions kept fresh while a page shows them, and the alerts for the ones that
-// start waiting on the person (adea#407). A visible page reads every 20 seconds; a hidden one reads
+// start waiting on the person (adea#407). A page in use reads every 20 seconds; a hidden one reads
 // only while alerts are on, once a minute, and a locked phone reads nothing.
-import { createEffect, createSignal, onSettled } from 'solid-js'
+import { createEffect, createSignal, onSettled, untrack } from 'solid-js'
 
 import { createAsyncResource, type AsyncResource } from '@adea-ai/state/async-resource'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { refreshGap } from './data-use'
 import { onReconnect } from './offline/refetch'
 import { loadRemoteDev } from './remote-dev'
@@ -26,21 +27,14 @@ export function refreshWhileVisible(refetch: () => void, busy: () => boolean, ev
 }
 
 /**
- * Reads `refetch` on a timer while the page is visible, and once when it comes back. Lists wait
- * longer where the person asked Octy to use less data.
+ * Reads `refetch` on a timer while the page is visible and in use (`visibleInterval`), and once when
+ * it comes back. Lists wait longer where the person asked Octy to use less data.
  */
 export function pollWhileVisible(refetch: () => void, busy: () => boolean, everyMs: number) {
   const read = () => {
-    if (document.visibilityState === 'visible' && !busy()) refetch()
+    if (!busy()) refetch()
   }
-  onSettled(() => {
-    const timer = setInterval(read, refreshGap(everyMs))
-    document.addEventListener('visibilitychange', read)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', read)
-    }
-  })
+  onSettled(() => visibleInterval(read, refreshGap(everyMs)))
 }
 
 export function useRemoteDev(): { dev: AsyncResource<RemoteDevRead>; refetch: () => void } {
@@ -74,11 +68,29 @@ export function useRemoteDevAlerts(
 ) {
   const [on, setOn] = createSignal(alertsWanted())
   let seen: ReadonlySet<string> | undefined
+  let alertTimer: ReturnType<typeof setInterval> | undefined
+  const syncAlertTimer = (enabled: boolean = untrack(on)) => {
+    const hidden = document.visibilityState !== 'visible'
+    const wanted = hidden && enabled
+    if (wanted && alertTimer === undefined) {
+      alertTimer = setInterval(() => {
+        if (document.visibilityState !== 'visible' && !dev.loading) refetch()
+      }, ALERT_REFRESH_MS)
+    } else if (!wanted && alertTimer !== undefined) {
+      clearInterval(alertTimer)
+      alertTimer = undefined
+    }
+  }
+  createEffect(on, syncAlertTimer)
+  const onVisibility = () => syncAlertTimer()
   onSettled(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState !== 'visible' && on() && !dev.loading) refetch()
-    }, ALERT_REFRESH_MS)
-    return () => clearInterval(timer)
+    onVisibility()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (alertTimer !== undefined) clearInterval(alertTimer)
+      alertTimer = undefined
+    }
   })
   createEffect(
     () => dev.latest,

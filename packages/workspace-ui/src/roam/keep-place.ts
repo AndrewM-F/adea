@@ -29,7 +29,7 @@ export const typeOn = (form: HTMLElement | undefined) => {
 }
 
 /** What had focus last in any kept part: a field left behind in another one gives nothing back. */
-let latest: HTMLElement | undefined
+let latest: WeakRef<HTMLElement> | undefined
 
 /**
  * Keeps the keyboard's place in `root`, as its `ref`: when the focused control leaves the screen (a
@@ -43,7 +43,9 @@ export function keepFocus(root: HTMLElement): void {
   root.addEventListener('pointerdown', () => (byPointer = true), true)
   root.addEventListener('keydown', () => (byPointer = false), true)
   root.addEventListener('focusin', (event) => {
-    if (event.target instanceof HTMLElement) held = latest = event.target
+    if (!(event.target instanceof HTMLElement)) return
+    held = event.target
+    latest = new WeakRef(event.target)
   })
   root.addEventListener('focusout', (event) => {
     const left = event.target as HTMLElement
@@ -54,7 +56,7 @@ export function keepFocus(root: HTMLElement): void {
     })
   })
   new MutationObserver((records) => {
-    if (!held || held !== latest || byPointer) return
+    if (!held || held !== latest?.deref() || byPointer) return
     if (held.isConnected) {
       // Only a control that was enabled again or put back. Any other change can come while the
       // person is leaving it: for a moment between two controls nothing has focus.

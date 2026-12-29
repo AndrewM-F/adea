@@ -9,7 +9,7 @@ import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-iden
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { ArrowLeft, ArrowRight, CircleHelp, Search, Settings } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
 import { topBarPreferences } from '@adea-ai/workspace-ui/top-bar-preferences'
 import {
   WorkspaceBreadcrumbs,
@@ -117,6 +117,10 @@ export function workspaceTopBarSlots(props: {
   // The frontier the next record builds on. Kept beside the signal because a signal read
   // lags its write until the next flush, and two history events can land in one tick.
   let recorded = initialPosition
+  let actionsElement: HTMLDivElement | undefined
+  onCleanup(() => {
+    actionsElement?.removeEventListener('focusin', revealFocusedViewAction)
+  })
 
   onSettled(() => {
     let restored: number | undefined
@@ -226,6 +230,7 @@ export function workspaceTopBarSlots(props: {
           // Portal events follow their logical owner for delegated handlers.
           // Listen natively at the physical mount so focused pane actions scroll too.
           ref={(element) => {
+            actionsElement = element
             props.actionsMount(element)
             element.addEventListener('focusin', revealFocusedViewAction)
           }}

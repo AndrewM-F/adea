@@ -30,7 +30,8 @@ import type {
   PeerMachine,
   SshConfigHost,
 } from '@adea-ai/types/dev-runtime'
-import { createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import { createCurrentSignal } from '../current-signal'
 import { createMachineStatusPoll, machineStatusFor } from './machine-status'
@@ -451,12 +452,9 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     add().step !== 'idle' ||
     prompts().length > 0 ||
     currentMachines().some((machine) => machine.state === 'connecting')
-  let promptTicks = 0
-  const promptTimer = setInterval(() => {
-    promptTicks += 1
-    if (dialing() || promptTicks % 5 === 0) void loadPrompts()
-  }, 1_000)
-  onCleanup(() => clearInterval(promptTimer))
+  createEffect(dialing, (active) =>
+    visibleInterval(() => void loadPrompts(), active ? 1_000 : 5_000)
+  )
   /**
    * Hands the person's answer (or a cancel, `undefined`) to the ssh that asked. Not an action:
    * it must go through while the add that is waiting on it holds the busy flag.
@@ -686,7 +684,7 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   // background (lan-discovery.ts).
   const [nearby, setNearby] = createSignal<NearbyMachines | undefined>()
   let nearbyWatchers = 0
-  let nearbyTimer: ReturnType<typeof setInterval> | undefined
+  let stopNearbyPoll: (() => void) | undefined
   const loadNearby = async () => {
     const fence = fences.capture('scope')
     if (!fence) return
@@ -707,21 +705,22 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     nearbyWatchers += 1
     if (nearbyWatchers === 1) {
       void loadNearby()
-      nearbyTimer = setInterval(() => void loadNearby(), 3_000)
+      stopNearbyPoll = visibleInterval(() => void loadNearby(), 3_000)
     }
     let stopped = false
     return () => {
       if (stopped) return
       stopped = true
       nearbyWatchers -= 1
-      if (nearbyWatchers === 0 && nearbyTimer !== undefined) {
-        clearInterval(nearbyTimer)
-        nearbyTimer = undefined
+      if (nearbyWatchers === 0) {
+        stopNearbyPoll?.()
+        stopNearbyPoll = undefined
       }
     }
   }
   onCleanup(() => {
-    if (nearbyTimer !== undefined) clearInterval(nearbyTimer)
+    stopNearbyPoll?.()
+    stopNearbyPoll = undefined
   })
 
   /**

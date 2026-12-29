@@ -101,6 +101,12 @@ export function onAttentionChange(listener: () => void): () => void {
 export function visibleInterval(tick: () => unknown, ms: number): () => void {
   let running = false
   let stopped = false
+  let timer: ReturnType<typeof setInterval> | undefined
+  const clear = () => {
+    if (timer === undefined) return
+    clearInterval(timer)
+    timer = undefined
+  }
   const run = () => {
     if (stopped || running || !pageAttended()) return
     let result: unknown
@@ -120,11 +126,26 @@ export function visibleInterval(tick: () => unknown, ms: number): () => void {
       }
     )
   }
-  const timer = setInterval(run, ms)
-  const stopWatching = onAttentionChange(run)
+  const schedule = () => {
+    if (stopped || timer !== undefined || !pageAttended()) return
+    timer = setInterval(run, ms)
+  }
+  // A hidden or idle page keeps no timer at all: a timer that only returns early still wakes the
+  // process. Attention changes re-arm it and catch up once.
+  const wake = () => {
+    if (stopped) return
+    if (!pageAttended()) {
+      clear()
+      return
+    }
+    run()
+    schedule()
+  }
+  schedule()
+  const stopWatching = onAttentionChange(wake)
   return () => {
     stopped = true
-    clearInterval(timer)
+    clear()
     stopWatching()
   }
 }

@@ -284,10 +284,30 @@ export function startRendererStorageCarryOver(target: Window = window): void {
     return next
   }
   let interval: ReturnType<typeof setInterval> | undefined
-  const stop = () => {
+  const hidden = () => target.document.visibilityState === 'hidden'
+  const stopTimer = () => {
+    if (interval === undefined) return
     clearInterval(interval)
+    interval = undefined
+  }
+  const startTimer = () => {
+    if (interval !== undefined || hidden()) return
+    interval = setInterval(() => {
+      if (!hidden()) resend()
+    }, RENDERER_STORAGE_RESEND_MS)
+  }
+  const onVisibilityChange = () => {
+    if (hidden()) {
+      stopTimer()
+      return
+    }
+    resend()
+    startTimer()
+  }
+  const stop = () => {
+    stopTimer()
     target.removeEventListener('pagehide', resend)
-    target.document.removeEventListener('visibilitychange', resend)
+    target.document.removeEventListener('visibilitychange', onVisibilityChange)
   }
   function resend() {
     void Promise.resolve()
@@ -303,9 +323,9 @@ export function startRendererStorageCarryOver(target: Window = window): void {
     .then(
       (answer) => {
         if (!answer?.wanted) return
-        interval = setInterval(resend, RENDERER_STORAGE_RESEND_MS)
         target.addEventListener('pagehide', resend)
-        target.document.addEventListener('visibilitychange', resend)
+        target.document.addEventListener('visibilitychange', onVisibilityChange)
+        startTimer()
       },
       () => {}
     )

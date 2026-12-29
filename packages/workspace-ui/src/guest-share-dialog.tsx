@@ -6,7 +6,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiGuestShare, GuestShareLifetime } from '@adea-ai/api-client/guest-shares'
 import type { AgentSummary, OpenedMessage } from '@adea-ai/types'
-import { pageAttended } from '@adea-ai/state/visible-interval'
+import { pageAttended, visibleInterval } from '@adea-ai/state/visible-interval'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -129,10 +129,10 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
     if (!pageAttended()) return
     void load(true)
   }
-  const poll = setInterval(readAgain, GUEST_SHARE_POLL_MS)
+  const stopPolling = visibleInterval(readAgain, GUEST_SHARE_POLL_MS)
   globalThis.addEventListener?.('focus', readAgain)
   onCleanup(() => {
-    clearInterval(poll)
+    stopPolling()
     globalThis.removeEventListener?.('focus', readAgain)
   })
 

@@ -13,7 +13,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { GUEST_FEEDBACK_MAX_TEXT } from '@adea-ai/api-client/guest-shares'
-import { createSignal, flush, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, flush, For, Match, onSettled, Show, Switch } from 'solid-js'
 
 import {
   forgetGuestLink,
@@ -42,7 +42,6 @@ export function GuestSharePage() {
   let suggestionBox: HTMLTextAreaElement | undefined
   let link: GuestLink | undefined
   let binding = ''
-  let timer: number | undefined
 
   const check = async (recheck: boolean) => {
     if (!link) return
@@ -60,12 +59,6 @@ export function GuestSharePage() {
     if (outcome.status === 'gone' || !opened()) setState(outcome.status)
   }
 
-  const watch = () => {
-    timer ??= window.setInterval(() => {
-      if (document.visibilityState === 'visible' && state() === 'open') void check(true)
-    }, RECHECK_MS)
-  }
-
   /** The first open binds the link to this browser, so it waits for the guest's own click. */
   const openHere = async () => {
     if (!link) return
@@ -77,7 +70,6 @@ export function GuestSharePage() {
     }
     setState('loading')
     await check(false)
-    watch()
   }
 
   onSettled(openNewLinks)
@@ -99,11 +91,20 @@ export function GuestSharePage() {
       return
     }
     binding = kept
-    void check(false).then(watch)
+    void check(false)
   })
-  onCleanup(() => {
-    if (timer !== undefined) window.clearInterval(timer)
-  })
+  createEffect(
+    () => state() === 'open',
+    (open) => {
+      if (!open) return
+      // Not `visibleInterval`: a conversation left on screen must still go once its link is revoked
+      // or expires, also when nobody has touched the page for a while.
+      const timer = setInterval(() => {
+        if (document.visibilityState === 'visible') void check(true)
+      }, RECHECK_MS)
+      return () => clearInterval(timer)
+    }
+  )
 
   const send = async () => {
     if (!link || !suggestion().trim()) return
