@@ -123,10 +123,10 @@ release:
   interruptible: false
   variables:
     ADEA_RELEASE_TAG_PIPELINE: '1'
-    RELEASE_TOOLING_REF: '046f7e8bbece3ab0dc0d0dc944398c74162c4813'
+    RELEASE_TOOLING_REF: 'f3f28abb9e1a4fc92aa13a60b2c66542675248a3'
   script:
     - |
-      [ "${RELEASE_TOOLING_REF:-}" = "046f7e8bbece3ab0dc0d0dc944398c74162c4813" ] ||
+      [ "${RELEASE_TOOLING_REF:-}" = "f3f28abb9e1a4fc92aa13a60b2c66542675248a3" ] ||
         { echo 'Release tooling ref does not match the reviewed helper'; exit 1; }
     - !reference [.release-please, script]
 # Vite Task's cache (node_modules/.vite/task-cache), carried from one job to the next. Every job
