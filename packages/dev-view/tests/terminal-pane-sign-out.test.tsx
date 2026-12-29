@@ -78,35 +78,9 @@ function fakeRuntime(): DevRuntimeService {
   } as unknown as DevRuntimeService
 }
 
-test.if(!DEV)(
-  'signing out with a terminal open passes on Solid’s development build',
-  async () => {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        'test',
-        '--conditions=browser',
-        '--conditions=development',
-        '--preload',
-        '@adea-ai/ui/testing/solid-transform',
-        fileURLToPath(import.meta.url),
-      ],
-      { cwd: fileURLToPath(new URL('..', import.meta.url)), stdout: 'pipe', stderr: 'pipe' }
-    )
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ])
-    expect(code, stdout + stderr).toBe(0)
-    expect(stderr).toContain('1 pass')
-  },
-  30_000
-)
-
-test.if(Boolean(DEV))(
-  'a terminal pane removed with its workspace clears its reports without throwing',
-  async () => {
+// Only the test for the build at hand is registered: a skipped one stops a release.
+if (DEV)
+  test('a terminal pane removed with its workspace clears its reports without throwing', async () => {
     const runtime = fakeRuntime()
     const [signedIn, setSignedIn] = createSignal(true)
     const container = document.createElement('div')
@@ -146,5 +120,26 @@ test.if(Boolean(DEV))(
     }).toEqual({ command: undefined, foreground: undefined, shell: undefined })
     dispose()
     container.remove()
-  }
-)
+  })
+else
+  test('signing out with a terminal open passes on Solid’s development build', async () => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        'test',
+        '--conditions=browser',
+        '--conditions=development',
+        '--preload',
+        '@adea-ai/ui/testing/solid-transform',
+        fileURLToPath(import.meta.url),
+      ],
+      { cwd: fileURLToPath(new URL('..', import.meta.url)), stdout: 'pipe', stderr: 'pipe' }
+    )
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    expect(code, stdout + stderr).toBe(0)
+    expect(stderr).toContain('1 pass')
+  }, 30_000)
