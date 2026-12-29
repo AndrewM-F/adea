@@ -254,17 +254,21 @@ describe.skipIf(!connectionUrl)('read path statement counts', () => {
     // walk every message of the channel through the channel index and read each row. With
     // scans that ignore indexes disabled, check the chosen index conditions and actual work.
     const explainer = postgres(connectionUrl!, { max: 1 })
-    const plan = await explainer
-      .begin(async (transaction) => {
-        await transaction`set local enable_seqscan = off`
-        await transaction`set local enable_bitmapscan = off`
-        const [row] = await transaction.unsafe(
-          `explain (analyze, buffers, format json) ${inbox.statements[index]}`,
-          inbox.parameters[index] as never[]
-        )
-        return (row as Record<string, unknown>)['QUERY PLAN'] as [{ Plan: PlanNode }]
-      })
-      .finally(() => explainer.end({ timeout: 5 }))
+    let plan: [{ Plan: PlanNode }]
+    try {
+      await explainer`begin`
+      await forgetMessageStatistics(explainer)
+      await explainer`set local enable_seqscan = off`
+      await explainer`set local enable_bitmapscan = off`
+      const [row] = await explainer.unsafe(
+        `explain (analyze, buffers, format json) ${inbox.statements[index]}`,
+        inbox.parameters[index] as never[]
+      )
+      plan = (row as Record<string, unknown>)['QUERY PLAN'] as [{ Plan: PlanNode }]
+      await explainer`rollback`
+    } finally {
+      await explainer.end({ timeout: 5 })
+    }
     const subplanScans = collectSubplanMessageScans(plan[0].Plan)
     expect(subplanScans.length).toBeGreaterThan(0)
     expect(subplanScans.some((scan) => scan['Index Name'] === 'messages_live_thread_idx')).toBe(
@@ -309,6 +313,19 @@ type PlanNode = {
   'Parent Relationship'?: string
   Plans?: PlanNode[]
   'Relation Name'?: string
+}
+
+/**
+ * Makes the planner forget what it knows of `messages`, for one transaction the caller rolls back.
+ * Every integration test shares this database, so its statistics are whatever earlier tests left and
+ * autovacuum has seen so far. Once they say a workspace holds a few messages, any index that starts
+ * with the workspace looks as good as the one that also matches the channel.
+ */
+async function forgetMessageStatistics(explainer: postgres.Sql) {
+  await explainer`select pg_clear_relation_stats('app', 'messages')`
+  await explainer`select pg_clear_attribute_stats('app', 'messages', attname::text, false)
+    from pg_attribute
+    where attrelid = 'app.messages'::regclass and attnum > 0 and not attisdropped`
 }
 
 /**

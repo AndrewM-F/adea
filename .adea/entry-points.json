@@ -431,7 +431,8 @@
         "./pending-openings": "client",
         "./conversation-read-state": "client",
         "./workspace-utility-dialogs": "client",
-        "./agent-avatars": "client"
+        "./agent-avatars": "client",
+        "./top-bar-preferences": "client"
       }
     }
   }
