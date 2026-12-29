@@ -53,6 +53,7 @@ import {
   WorkSummary,
   type WorkEntry as SummaryEntry,
 } from '@adea-ai/ui/components/composites/work-summary'
+import { AgentProgress } from '@adea-ai/app-ui/components/agent-progress'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import type {
   RuntimeEvent,
@@ -197,6 +198,10 @@ export type ChatTranscriptProps = Readonly<{
    * draws under its text, such as pictures. Absent, every prompt is the reader's own.
    */
   userDetails?: (eventId: string) => ChatUserDetails | undefined
+  /**
+   * The agent's own icon beside "Thinking…" while it answers; absent, the bot icon.
+   */
+  agentMark?: () => JSX.Element
   /**
    * Draw the turns in place, without the scrolling thread: the host already scrolls (a turn's
    * work shown under its message). History, older turns and the reading position do not apply.
@@ -766,7 +771,7 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
           .turn()
           .entries.flatMap((entry) => (entry.type === 'text' && entry.text ? [entry.text] : []))
           .join('\n\n')
-  // A minimal turn's fold already says it is working.
+  // A minimal turn's fold already says how long it has worked, and what on.
   const folded = () => nodes().some((node) => node.type === 'fold')
   const context: WorkContext = {
     live,
@@ -834,10 +839,11 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
         >
           <MessageContent>
             <WorkBlocks nodes={nodes} context={context} />
-            <Show when={live() && !folded()}>
+            <Show when={live() && !(folded() && props.chat.awaitingApproval)}>
               <WorkingLine
                 awaitingApproval={props.chat.awaitingApproval === true}
-                durationMs={durationMs()}
+                since={folded() ? undefined : span()?.start}
+                mark={props.chat.agentMark}
               />
             </Show>
           </MessageContent>
@@ -1192,27 +1198,21 @@ function TruncationNote(props: { limit?: number; contextUnavailable?: boolean })
   )
 }
 
-/** The working line while no fold says so: "Working", with how long so far. */
-function WorkingLine(props: { awaitingApproval: boolean; durationMs?: number }): JSX.Element {
+/** The end of a live turn: the agent is busy, or it waits for the person. */
+function WorkingLine(props: {
+  awaitingApproval: boolean
+  since?: number
+  mark?: () => JSX.Element
+}): JSX.Element {
   return (
-    <Trace>
-      <Show
-        when={props.awaitingApproval}
-        fallback={
-          <TraceLine
-            title="Working"
-            status="running"
-            meta={
-              props.durationMs !== undefined && props.durationMs >= 1_000
-                ? formatDuration(props.durationMs / 1000)
-                : undefined
-            }
-          />
-        }
-      >
+    <Show
+      when={props.awaitingApproval}
+      fallback={<AgentProgress since={props.since} mark={props.mark} />}
+    >
+      <Trace>
         <TraceLine title="Waiting for a response from you" status="pending" />
-      </Show>
-    </Trace>
+      </Trace>
+    </Show>
   )
 }
 

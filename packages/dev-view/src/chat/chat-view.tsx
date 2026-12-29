@@ -11,6 +11,8 @@ import {
   flush as flushUpdates,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
+
+import { HarnessMark } from '../harness-mark'
 import {
   createNoticeToast,
   dismissNotice,
@@ -568,6 +570,24 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     },
     { equals: (left, right) => left?.run === right?.run && left?.offer === right?.offer }
   )
+  // The harness that answers, whichever way it runs, for its icon beside "Thinking…".
+  const answering = createMemo(
+    () => {
+      const installationId =
+        terminalRun()?.installationId ??
+        runRecords().findLast((run) => run.runtimeSessionId === sessionId())?.installationId
+      const offer = installationId === undefined ? undefined : props.harnessOffer?.(installationId)
+      return offer && { family: offer.family, name: offer.name }
+    },
+    { equals: (left, right) => left?.family === right?.family && left?.name === right?.name }
+  )
+  const agentMark = createMemo(() => {
+    const harness = answering()
+    return (
+      harness &&
+      (() => <HarnessMark harnessId={harness.family} name={harness.name} class="size-5" />)
+    )
+  })
   const liveModelControls = () => (
     <Show when={liveSession()} keyed>
       {(live) => (
@@ -1473,6 +1493,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   <TuiTranscript
                     resetKey={scopeKey}
                     turns={tui.turns()}
+                    agentMark={agentMark()}
                     onPress={tui.press}
                     onResend={(turnId) => void tui.resend(turnId)}
                   />
@@ -1491,6 +1512,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 replyPaintTarget={replyPaintTarget()}
                 onReplyPainted={rendererFirstReply.painted}
                 running={followsLog() ? logTurnOpen() && !cliQuestion() : responding()}
+                agentMark={agentMark()}
                 askedOnScreen={cliQuestion() !== undefined}
                 detail={detail()}
                 awaitingApproval={props.awaitingApproval || runAwaitingApproval()}

@@ -9,7 +9,7 @@
 import { createMemo, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { Chat, ChatEmpty } from '@adea-ai/ui/components/composites/chat'
-import { Trace, TraceLine } from '@adea-ai/ui/components/ui/trace'
+import { AgentProgress } from '@adea-ai/app-ui/components/agent-progress'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import type { OutputDetail } from './chat-preferences'
@@ -38,6 +38,8 @@ export type LeadTurnEventTranscriptProps = Readonly<{
   showAnswer?: boolean
   /** Hold long replies behind "Show more" (see `ChatTranscriptProps.clampProse`). */
   clampProse?: boolean
+  /** The agent's own icon beside the working line; absent, the bot icon. */
+  agentMark?: ChatTranscriptProps['agentMark']
 }>
 
 export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JSX.Element {
@@ -55,9 +57,9 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
         when={scope()}
         fallback={
           <Show when={props.running}>
-            <Trace data-lead-turn-transcript="" data-inline="">
-              <TraceLine title="Working" status="running" />
-            </Trace>
+            <div data-lead-turn-transcript="" data-inline="">
+              <AgentProgress mark={props.agentMark} />
+            </div>
           </Show>
         }
       >
@@ -69,6 +71,7 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
               running={props.running}
               onAnswerQuestion={props.onAnswerQuestion}
               detail={detail()}
+              agentMark={props.agentMark}
               inline
               hideAnswer={props.showAnswer !== true}
               hideUser
@@ -97,9 +100,7 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
             when={props.running}
             fallback={<ChatEmpty title="This turn reported no progress." />}
           >
-            <Trace>
-              <TraceLine title="Working" status="running" />
-            </Trace>
+            <AgentProgress mark={props.agentMark} />
           </Show>
         }
       >
@@ -110,6 +111,7 @@ export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JS
             running={props.running}
             onAnswerQuestion={props.onAnswerQuestion}
             detail={detail()}
+            agentMark={props.agentMark}
             clampProse={props.clampProse}
           />
         )}

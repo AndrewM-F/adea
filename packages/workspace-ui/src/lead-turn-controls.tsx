@@ -3,6 +3,8 @@ import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { AgentProgress } from '@adea-ai/app-ui/components/agent-progress'
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
@@ -57,6 +59,7 @@ import {
   type LeadTurnTone,
 } from './lead-turn-presentation'
 import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
+import { AgentAvatarMark } from './agent-avatars'
 import { refreshLocalMachine } from './machine-connection'
 import { machineSelection } from './machine-selection'
 import { LeadTurnSpendCapToast } from './lead-turn-spend-toast'
@@ -103,6 +106,8 @@ const LIVE_STATES = new Set([
   'awaiting_input',
   'cancelling',
 ])
+
+const STOPPING = ['Stopping…']
 
 /** Ended without an answer: only a completed turn posts one as a message. */
 const UNPOSTED_STATES = new Set(['failed', 'cancelled', 'timed_out'])
@@ -178,7 +183,12 @@ export function LeadTurnControls(props: {
    * steered into its run instead of waiting behind it.
    */
   onTurnChange?: (turn: ApiLeadTurnStatus | null) => void
+  /** The image of the agent that answers; absent, Octy's. */
+  agentAvatar?: string
 }) {
+  const agentMark = () => (
+    <AgentAvatarMark src={props.agentAvatar ?? OCTY_FACE_SRC} class="size-5" />
+  )
   const [view, setView] = createSignal<LeadTurnView>(emptyLeadTurnView())
   const currentTurn = () => view().turn
   const [confirmed, setConfirmed] = createSignal(false)
@@ -1064,6 +1074,20 @@ export function LeadTurnControls(props: {
         onClosed={() => void controller.refresh()}
         onAlwaysAllow={alwaysAllow()}
       />
+      {/* On its machine, with nothing to show for it yet. */}
+      <Show
+        when={
+          live() &&
+          currentTurn()?.state !== 'awaiting_input' &&
+          !providerStopped() &&
+          turnEvents.events().length === 0
+        }
+      >
+        <AgentProgress
+          mark={agentMark}
+          lines={currentTurn()?.state === 'cancelling' ? STOPPING : undefined}
+        />
+      </Show>
       <Show when={currentTurn()?.dispatchId && turnEvents.events().length > 0}>
         <div data-lead-turn-work="" class="min-w-0">
           <LeadTurnTranscript
@@ -1071,6 +1095,7 @@ export function LeadTurnControls(props: {
             state={providerStopped() ? 'complete' : turnEvents.state()}
             onAnswerQuestion={questionTurn() ? answerQuestion : undefined}
             inline
+            agentMark={agentMark}
             showAnswer={providerStopped() || UNPOSTED_STATES.has(currentTurn()?.state ?? '')}
           />
         </div>

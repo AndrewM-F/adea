@@ -5,6 +5,8 @@ import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { ApiExternalAgentDeliveryStatus } from '@adea-ai/api-client'
 
+import type { ExternalAgentWaiting } from '../../src/external-agent-waiting'
+
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
@@ -36,6 +38,9 @@ function mount(initial: readonly ApiExternalAgentDeliveryStatus[]) {
     failing: false,
     reads: 0,
     timelineReads: 0,
+    /** Holds the timeline read an answer asks for, when set. */
+    timeline: undefined as Promise<unknown> | undefined,
+    waiting: undefined as ExternalAgentWaiting | undefined,
   }
   const [sent, setSent] = createSignal(0)
   const [channel, setChannel] = createSignal('channel-1')
@@ -65,7 +70,11 @@ function mount(initial: readonly ApiExternalAgentDeliveryStatus[]) {
           } as never
         }
         sentKey={sent()}
-        onTimelineChange={() => (state.timelineReads += 1)}
+        onTimelineChange={() => {
+          state.timelineReads += 1
+          return state.timeline
+        }}
+        onWaitingChange={(waiting) => (state.waiting = waiting)}
       />
     ),
     document.body
@@ -140,6 +149,31 @@ test('a message no machine here delivers is not looked for forever', async () =>
   expect(chat.state.reads).toBe(reads)
 })
 
+test('a long wait is looked at less and less, and a settled one not at all', async () => {
+  const chat = mount([delivery('m1', 'sent')])
+  await pass()
+  const readsIn = async (ms: number) => {
+    const before = chat.state.reads
+    await pass(ms)
+    return chat.state.reads - before
+  }
+  expect(await readsIn(60_000)).toBe(60)
+  await pass(2 * 60_000)
+  expect(await readsIn(60_000)).toBe(20)
+  await pass(7 * 60_000)
+  expect(await readsIn(60_000)).toBe(4)
+  chat.state.deliveries = [delivery('m1', 'failed')]
+  await pass(15_000)
+  expect(await readsIn(10 * 60_000)).toBe(0)
+})
+
+test('a failed read is not repeated at the fast pace, and is given up', async () => {
+  const chat = mount([])
+  chat.state.failing = true
+  await pass(10 * 60_000)
+  expect(chat.state.reads).toBeLessThanOrEqual(12)
+})
+
 test('a chat opened after its answer landed elsewhere reads its timeline again', async () => {
   const chat = mount([delivery('m1', 'answered')])
   await pass()
@@ -159,4 +193,39 @@ test('nothing is read after the chat is closed', async () => {
   const reads = chat.state.reads
   await pass(30_000)
   expect(chat.state.reads).toBe(reads)
+})
+
+test('a wait is told from the send until the answer is on show', async () => {
+  const chat = mount([delivery('m1', 'answered')])
+  await pass()
+  expect(chat.state.waiting).toBeUndefined()
+  chat.send()
+  expect(chat.state.waiting).toMatchObject({ channelId: 'channel-1', phase: 'sending' })
+  chat.state.deliveries = [delivery('m2', 'queued'), delivery('m1', 'answered')]
+  await pass(3_000)
+  expect(chat.state.waiting).toMatchObject({ messageId: 'm2', phase: 'queued' })
+  chat.state.deliveries = [delivery('m2', 'sent'), delivery('m1', 'answered')]
+  await pass(3_000)
+  expect(chat.state.waiting).toMatchObject({ messageId: 'm2', phase: 'sent' })
+
+  let shown!: () => void
+  chat.state.timeline = new Promise<void>((resolve) => (shown = resolve))
+  chat.state.deliveries = [delivery('m2', 'answered'), delivery('m1', 'answered')]
+  await pass(3_000)
+  expect(chat.state.waiting).toMatchObject({ messageId: 'm2' })
+  shown()
+  await pass()
+  expect(chat.state.waiting).toBeUndefined()
+})
+
+test('a message that failed, or that nothing here delivers, is not waited for', async () => {
+  const chat = mount([delivery('m1', 'sent')])
+  await pass()
+  chat.state.deliveries = [delivery('m1', 'failed')]
+  await pass(3_000)
+  expect(chat.state.waiting).toBeUndefined()
+  expect(text()).toContain('Not delivered')
+  chat.send()
+  await pass(60_000)
+  expect(chat.state.waiting).toBeUndefined()
 })

@@ -57,6 +57,7 @@ import {
 } from './addressed-turn-model'
 import { keepFocus } from './keep-focus'
 import { agentAvatarSrc } from './agent-avatars'
+import { ExternalAgentWaitingRow } from './external-agent-waiting'
 import { ConversationAvatar } from './conversation-avatar'
 import { AVATAR_GROUP_MAX, AvatarGroupRest } from './conversation-people'
 import { accountPhoto } from './account-profile'
@@ -833,6 +834,7 @@ function TurnRow(props: {
         }
       : turnPresentation(props.turn)
   const agent = () => props.addressing.qualify(props.turn)
+  const avatar = () => props.addressing.agentAvatar(props.turn.agentId)
   const cancelState = () => props.addressing.cancelStates()[props.turn.id]
   const delivery = () =>
     props.addressing
@@ -948,6 +950,15 @@ function TurnRow(props: {
           </Text>
         )}
       </Show>
+      {/* Whoever asked sees the turn itself below; everyone sees that an answer is under way. */}
+      <Show when={props.turn.state === 'dispatching' && !ownLeadIntent()}>
+        <ExternalAgentWaitingRow
+          name={agent().name ?? agent().label}
+          avatar={avatar()}
+          phase={props.turn.external?.delivery === 'queued' ? 'queued' : 'sent'}
+          since={props.turn.createdAt}
+        />
+      </Show>
       <Show when={ownLeadIntent()} keyed>
         {(intentId) => (
           <GroupLeadTurnRun
@@ -959,6 +970,7 @@ function TurnRow(props: {
             sent={props.addressing.askedHere(props.turn)}
             askedAt={props.turn.createdAt}
             agentLabel={agent().label}
+            agentAvatar={avatar()}
             onTimelineChange={props.addressing.refresh}
           />
         )}

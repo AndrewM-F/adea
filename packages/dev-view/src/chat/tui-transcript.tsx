@@ -11,7 +11,6 @@ import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import {
   Message,
   MessageAction,
@@ -22,6 +21,7 @@ import {
   MessageText,
 } from '@adea-ai/ui/components/ui/message'
 import { ChatStart } from './chat-start'
+import { AgentProgress } from '@adea-ai/app-ui/components/agent-progress'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 
 import type { TuiKey } from './model/tui-reply'
@@ -30,6 +30,8 @@ import type { TuiTurn } from './tui-conversation'
 export function TuiTranscript(props: {
   resetKey: string
   turns: readonly TuiTurn[]
+  /** The CLI's own icon beside "Thinking…"; absent, the bot icon. */
+  agentMark?: () => JSX.Element
   onPress?: (key: TuiKey) => void
   onResend?: (turnId: string) => void
 }): JSX.Element {
@@ -64,6 +66,7 @@ export function TuiTranscript(props: {
             <TuiTurnView
               turn={turn()}
               last={index() === props.turns.length - 1}
+              agentMark={props.agentMark}
               onPress={props.onPress}
               onResend={props.onResend}
             />
@@ -77,6 +80,7 @@ export function TuiTranscript(props: {
 function TuiTurnView(props: {
   turn: TuiTurn
   last: boolean
+  agentMark?: () => JSX.Element
   onPress?: (key: TuiKey) => void
   onResend?: (turnId: string) => void
 }): JSX.Element {
@@ -108,7 +112,7 @@ function TuiTurnView(props: {
             <MessageText text={props.turn.reply} streaming={working()} />
           </Show>
           <Show when={working() && !props.turn.reply}>
-            <Spinner size="inline" label="Working" />
+            <AgentProgress mark={props.agentMark} />
           </Show>
         </MessageContent>
         <Show when={props.last && props.onPress}>
