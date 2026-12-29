@@ -2012,6 +2012,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   }),
   // Adea (Dev) control plane: routes renderer replies back to pending UDS requests.
   onDevControlReply: (reply) => devControlUiBridge?.handleReply(reply) ?? false,
+  pullDevApp: () => devControlServer?.call('dev.pull', { windowReloads: true }),
   notificationPermission,
   pickFolder,
   pickFiles,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -263,6 +263,83 @@ describe('createDevControlUiBridge', () => {
     expect(bridge.handleReply({ requestId, ok: true, result: { pathname: '/dev' } })).toBe(true)
     expect(await promise).toEqual({ pathname: '/dev' })
     expect(bridge.pendingCount()).toBe(0)
+  })
+})
+
+/** `dev.pull` over a scripted checkout; `during` runs while the packages install. */
+function pullHoldingWindow(input: {
+  changed: string
+  install?: { status: number; output: string }
+  params?: Record<string, unknown>
+}) {
+  const dir = makeTempDir()
+  const lock = join(dir, 'dev-pull.lock')
+  const restarts: string[] = []
+  let moved = false
+  let during: string | undefined
+  const handlers = createDevControlHandlers({
+    appVersion: '0.0.0',
+    pid: 4242,
+    dataDir: dir,
+    socketPath: join(dir, 'dev-control.sock'),
+    checkout: dir,
+    viteUrl: 'http://127.0.0.1:5179',
+    shellPort: 4799,
+    env: { ADEA_DEV_WORKTREE: '1' },
+    run: (cmd, args) => {
+      const key = `${cmd} ${args.join(' ')}`
+      if (key === 'git rev-parse --absolute-git-dir') return { status: 0, output: '/r/.git/w/d' }
+      if (key.endsWith('--git-common-dir')) return { status: 0, output: '/r/.git' }
+      if (key.startsWith('git merge --ff-only')) moved = true
+      if (key === 'git rev-parse HEAD') return { status: 0, output: moved ? 'bbb' : 'aaa' }
+      if (key.startsWith('git rev-list --count')) return { status: 0, output: '1' }
+      if (key.startsWith('git diff --name-only')) {
+        const only = key.includes('-- bun.lock')
+        return { status: 0, output: only && input.changed !== 'bun.lock' ? '' : input.changed }
+      }
+      if (key.startsWith('bun install')) {
+        during = readFileSync(lock, 'utf8')
+        return input.install ?? { status: 0, output: '' }
+      }
+      return { status: 0, output: '' }
+    },
+    isWindowFocused: () => true,
+    focusWindow: () => {},
+    herdrState: () => ({ status: 'ready', terminals: 0 }),
+    requestRestart: (target) => restarts.push(target),
+    runtimeScope: () => undefined,
+    dispatchRuntime: async () => undefined,
+    uiBridge: createDevControlUiBridge({ publish: () => {} }),
+  })
+  const result = handlers['dev.pull']!(input.params ?? {}) as Record<string, unknown>
+  return { result, lock, restarts, during: () => during }
+}
+
+describe('dev.pull and the open window', () => {
+  test('an update that changes packages holds the window until its own full restart', async () => {
+    const { result, lock, restarts, during } = pullHoldingWindow({ changed: 'bun.lock' })
+    expect(during()).toBe('4242\nwindow\n')
+    expect(result).toMatchObject({ ok: true, scheduledRestart: 'full' })
+    await Bun.sleep(700)
+    expect(restarts).toEqual(['full'])
+    expect(existsSync(lock)).toBe(true)
+  })
+
+  test('a failed install restarts nothing, says why, and lets errors show again', async () => {
+    const { result, lock, restarts } = pullHoldingWindow({
+      changed: 'bun.lock',
+      install: { status: 1, output: 'no network\n' },
+    })
+    expect(result).toMatchObject({ ok: false, scheduledRestart: 'none' })
+    expect(result.message).toContain('no network')
+    await Bun.sleep(700)
+    expect(restarts).toEqual([])
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  test('without a restart to follow the window is not held', () => {
+    const { during } = pullHoldingWindow({ changed: 'bun.lock', params: { noRestart: true } })
+    expect(during()).toBe('4242\n')
   })
 })
 

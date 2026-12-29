@@ -14,6 +14,8 @@ const CONNECTION_IDLE_TIMEOUT_MS = 60_000
 
 export type DevControlServer = Readonly<{
   socketPath: string
+  /** Runs a method in this process, for the app's own window; undefined when it does not exist. */
+  call: (method: string, params?: Record<string, unknown>) => unknown
   close: () => void
 }>
 
@@ -128,6 +130,7 @@ export function serveDevControl(
 
   return {
     socketPath,
+    call: (method, params = {}) => handlers[method]?.(params),
     close: () => {
       if (closed) return
       closed = true

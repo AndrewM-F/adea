@@ -6,8 +6,6 @@
 // - Renderer UI bridge: `ui.state`, `ui.snapshot`, `ui.navigate`, `ui.reload`, `ui.console`,
 //   `ui.dom`, `ui.click`, `ui.type`, `ui.key`, `ui.wait`, `ui.eval`
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 
 import {
   devOperationDefinitions,
@@ -23,7 +21,8 @@ import {
   readDevLogTail,
   type DevRestartKind,
 } from './lifecycle'
-import { DEV_PULL_LOCK_FILE, isRecord, type DevControlHandlers } from './protocol'
+import { isRecord, type DevControlHandlers } from './protocol'
+import { createPullLock, PULL_RELOAD_DELAY_MS } from './pull-lock'
 import { captureDevWindowScreenshot } from './screenshot'
 import type { DevControlUiBridge } from './ui-bridge'
 
@@ -122,6 +121,7 @@ export function createDevControlHandlers(deps: DevControlDeps): DevControlHandle
   const env = deps.env ?? process.env
   const run = deps.run ?? defaultRun
   const logPath = deps.logPath ?? defaultDevLogPath()
+  const pullLock = createPullLock(deps)
 
   const handlers: Record<string, (params: Record<string, unknown>) => unknown | Promise<unknown>> =
     {
@@ -198,14 +198,11 @@ export function createDevControlHandlers(deps: DevControlDeps): DevControlHandle
 
       'dev.pull': (params) => {
         const noRestart = params.noRestart === true
-        const lockPath = join(deps.dataDir, DEV_PULL_LOCK_FILE)
-        try {
-          mkdirSync(deps.dataDir, { recursive: true })
-          writeFileSync(lockPath, `${deps.pid}\n`, 'utf8')
-        } catch {
-          // Best-effort guard against live.ts shellWatcher racing git merge / bun install.
-        }
+        // The version dialog reloads its own window once it has the answer.
+        const windowReloads = params.windowReloads === true
+        let scheduledRestart: DevControlRestartTarget | undefined
         let result: ReturnType<typeof pullAndPrepareDevWorktree>
+        pullLock.hold(!noRestart)
         try {
           result = pullAndPrepareDevWorktree({
             run,
@@ -213,22 +210,18 @@ export function createDevControlHandlers(deps: DevControlDeps): DevControlHandle
             env,
             noRestart,
           })
+          if (!noRestart && result.ok) scheduledRestart = toRestartTarget(result.restartKind)
         } finally {
-          try {
-            rmSync(lockPath, { force: true })
-          } catch {
-            // Already removed.
-          }
+          pullLock.release(scheduledRestart !== undefined)
         }
-        const scheduledRestart =
-          !noRestart && result.ok ? toRestartTarget(result.restartKind) : undefined
         if (scheduledRestart) {
-          // Delay slightly so the NDJSON reply flushes to the caller before the shell exits.
-          setTimeout(() => deps.requestRestart(scheduledRestart), 120)
-        } else if (!noRestart && result.ok && result.restartKind === 'reload') {
+          const target = scheduledRestart
+          // Delay slightly so the reply flushes to the caller before the shell exits.
+          setTimeout(() => deps.requestRestart(target), 120)
+        } else if (!noRestart && result.ok && result.restartKind === 'reload' && !windowReloads) {
           setTimeout(() => {
             void deps.uiBridge.request('ui.reload', {}, 3_000).catch(() => undefined)
-          }, 120)
+          }, PULL_RELOAD_DELAY_MS)
         }
         return {
           ...result,

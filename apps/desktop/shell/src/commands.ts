@@ -68,8 +68,7 @@ import type { NativeNotificationApi } from './notifications/harness-run-notifica
 import { readNotificationPreferences } from './notifications/notification-preferences'
 import type { CompletionSoundPlayer } from './notifications/completion-sound'
 import { isCompletionSound } from '@adea-ai/types/notification-preferences'
-import { defaultRun, defaultRunAsync, devPullStatusAsync, pullLatestMain } from './dev-pull'
-import { createPiHostPrefetch } from './dev-pull-pi-host'
+import { defaultRunAsync, devPullStatusAsync } from './dev-pull'
 import type { UiBridgeReply } from './dev-control/ui-bridge'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
@@ -599,6 +598,8 @@ export function createCommandSurface(
     relaunchApp?: () => void
     /** Receives renderer replies for Adea (Dev) control plane `ui.*` requests. */
     onDevControlReply?: (reply: UiBridgeReply) => boolean
+    /** Adea (Dev) only: updates the managed checkout and restarts what changed (dev-control). */
+    pullDevApp?: () => unknown
     /**
      * The editors this machine can open a worktree in (`default_editor_*`, external-editors.ts).
      * Defaults to the apps found in `/Applications`; tests inject a list.
@@ -1569,18 +1570,14 @@ export function createCommandSurface(
     desktop_update_install: (args) => updates.install(parseUpdateInstall(args)),
     desktop_update_channel: () => updates.channel(),
     desktop_update_channel_save: (args) => updates.saveChannel(parseUpdateChannel(args)),
-    // Adea (Dev) only: the managed worktree pulls origin/main without a relaunch
-    // (dev-pull.ts). The launcher's ADEA_DEV_WORKTREE=1 is the guard, so a build from
-    // the GitButler workspace can never reset a checkout, and local changes refuse.
-    // The Pi host origin/main pins is fetched first (dev-pull-pi-host.ts): without it, nothing moves.
-    desktop_dev_pull: () => {
-      const pull = {
-        run: defaultRun,
-        checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
-        env: process.env,
-      }
-      return pullLatestMain({ ...pull, beforeMove: createPiHostPrefetch(pull).beforeMove })
-    },
+    // Adea (Dev) only: the version dialog's pull is the control plane's `dev.pull`, so it installs
+    // and rebuilds first and restarts what the change needs once, instead of the runner restarting
+    // the shell halfway. The managed worktree is the guard there; local changes refuse.
+    desktop_dev_pull: () =>
+      options?.pullDevApp?.() ?? {
+        ok: false,
+        message: 'This build is not the managed developer app.',
+      },
     // Read-only: how many commits origin/main is ahead, so Pull is offered only when it would move.
     desktop_dev_pull_status: () =>
       devPullStatusAsync({
