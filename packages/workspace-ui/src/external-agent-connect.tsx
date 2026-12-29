@@ -1,9 +1,10 @@
 // Connect an agent that already lives with a provider (#387): a Grok Bot or an OpenAI dot, from
 // that provider's card on the Agents page. There is no picker: the card names the provider, so
-// the link is made at once and the sheet opens on the provider's own setup, followed as it is. For Grok, Adea's connector (URL and a token shown
-// once) goes into Grok and the Bot's routine webhook comes back here. For a dot, Adea is added to
-// ChatGPT as a plugin that signs in with the connection key, and the dot subscribes to Adea's
-// messages. Either way the link reads connected only after the agent answered a check through
+// the link is made at once and the sheet opens on the provider's own setup, followed as it is. For
+// Grok, the Bot sets itself up from one message, or the person adds Adea's connector by hand; either
+// way the Bot makes a webhook routine and that routine's webhook comes back here. For a dot, Adea is
+// added to ChatGPT as a plugin that signs in with the connection key, and the dot subscribes to
+// Adea's messages. The link reads connected only after the agent answered a check through
 // Adea. Providers that cannot be reached yet say why, in one line.
 import type { AgentSummary } from '@adea-ai/types'
 import type { ApiExternalAgentConnected, ApiExternalAgentLink } from '@adea-ai/api-client'
@@ -18,6 +19,7 @@ import {
   Switch,
   untrack,
 } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 
 import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -26,6 +28,8 @@ import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { createCopyFeedback } from '@adea-ai/ui/lib/clipboard'
 
 import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
@@ -56,6 +60,44 @@ export const DOT_SUBSCRIBE_PROMPT =
   'Subscribe to new ADEA messages (adea.message.created). For each one, answer the text and ' +
   'send your answer with the ADEA reply tool, passing its claim.'
 
+const GROK_ROUTINE =
+  'a routine named ADEA with a webhook trigger and this instruction: "The request body is a ' +
+  "message from ADEA. Answer its text, then send your answer with the ADEA connector's reply tool, " +
+  'passing the claim from the body and a new reply_id."'
+
+/** What to send the Bot once its connector was added by hand: only a Bot can make a webhook routine. */
+export const GROK_ROUTINE_PROMPT = `Please create ${GROK_ROUTINE}`
+
+/**
+ * What to send the Bot to have it do all of it: add ADEA's connector and make the routine. The
+ * connection key is never in it: the person gives it on ADEA's sign-in page or in Grok's masked
+ * secret card, so neither the chat nor the Bot sees it.
+ */
+export const grokSetupPrompt = (connectorUrl: string) =>
+  `Please connect yourself to ADEA, a chat app I use. Do both steps.
+
+1. If you have no ADEA connector yet, add a custom MCP server (not a catalog app) named ADEA at ${connectorUrl}. It signs in with OAuth, so show me its sign-in. If you can't use OAuth, ask me for the connection key in a secure secret card and send it as the HTTP header "Authorization: Bearer <key>". Never ask for the key in this chat.
+
+2. Create ${GROK_ROUTINE}
+
+Tell me when both are done.`
+
+/** Grok copies the routine's key alone or as the whole header: both are the key. */
+const routineKey = (pasted: string) =>
+  pasted.trim().replace(/^(?:authorization:\s*)?bearer\s+/i, '')
+
+/** One part of a setup: what to do, with the values it needs right under it. */
+function SetupStep(props: { title: string; children: JSX.Element }) {
+  return (
+    <li>
+      <div class="flex flex-col gap-3">
+        <p class="font-medium">{props.title}</p>
+        {props.children}
+      </div>
+    </li>
+  )
+}
+
 function CopyField(props: { label: string; value: string }) {
   const { copied, copy } = createCopyFeedback()
   return (
@@ -77,6 +119,118 @@ function CopyField(props: { label: string; value: string }) {
         </ActionButton>
       </div>
     </FormField>
+  )
+}
+
+/** A whole message to paste elsewhere: enough of it to know it by, and a button that says so. */
+function CopyMessage(props: { label: string; value: string }) {
+  const { copied, copy } = createCopyFeedback()
+  return (
+    <div class="flex flex-col items-start gap-2">
+      <FormField label={props.label} class="w-full">
+        <Textarea readonly value={props.value} class="max-h-32" />
+      </FormField>
+      <Button type="button" variant="outline" size="sm" onClick={() => void copy(props.value)}>
+        <Show when={copied()} fallback={<Copy aria-hidden="true" />}>
+          <Check aria-hidden="true" />
+        </Show>
+        {copied() ? 'Copied' : 'Copy message'}
+      </Button>
+    </div>
+  )
+}
+
+/** Grok's setup, start to end: by the Bot itself, or with the connector added by hand. */
+function GrokSteps(props: { connector: ApiExternalAgentConnected['connector'] }) {
+  const [way, setWay] = createSignal<'bot' | 'manual'>('bot')
+  return (
+    <>
+      <ToggleGroup
+        attached
+        class="w-full"
+        aria-label="How to set it up"
+        value={way()}
+        onChange={(value: string | null) => {
+          if (value === 'bot' || value === 'manual') setWay(value)
+        }}
+      >
+        <ToggleGroupItem class="flex-1" variant="outline" value="bot">
+          Bot sets it up
+        </ToggleGroupItem>
+        <ToggleGroupItem class="flex-1" variant="outline" value="manual">
+          Manual setup
+        </ToggleGroupItem>
+      </ToggleGroup>
+      <ol class="flex list-decimal flex-col gap-5 pl-5 text-sm">
+        <Show
+          when={way() === 'manual'}
+          fallback={
+            <>
+              <SetupStep title="Send this to your Bot">
+                <p>
+                  In Grok, open the chat of the Bot you want here and paste this message. The Bot
+                  adds ADEA and makes the routine that brings it your messages.
+                </p>
+                <CopyMessage
+                  label="Message to your Bot"
+                  value={grokSetupPrompt(props.connector.url)}
+                />
+              </SetupStep>
+              <SetupStep title="Give it the connection key">
+                <p>
+                  When the Bot asks you to sign in, paste this key on ADEA’s page or in Grok’s
+                  secret card, never in the chat. It is shown only now. If the Bot can’t add ADEA,
+                  use Manual setup.
+                </p>
+                <CopyField label="Connection key" value={props.connector.token} />
+              </SetupStep>
+            </>
+          }
+        >
+          <SetupStep title="Add ADEA to Grok">
+            <p>
+              In the Grok Bot desktop app, open <strong>Connect apps</strong> in the sidebar and
+              choose <strong>Add a custom connector</strong> at the bottom. Set Type to{' '}
+              <strong>Remote HTTPS</strong> and fill in these values. The header value is shown only
+              now.
+            </p>
+            <CopyField label="Name" value="ADEA" />
+            <CopyField label="Server URL" value={props.connector.url} />
+            <CopyField label="HTTP header name" value="Authorization" />
+            <CopyField label="HTTP header value" value={`Bearer ${props.connector.token}`} />
+            <p>
+              Choose <strong>Add plugin</strong> to save it.
+            </p>
+          </SetupStep>
+          <SetupStep title="Create the routine">
+            <p>
+              Grok has no form for a webhook routine: the Bot makes it. Open the chat of the Bot you
+              want here and paste this message.
+            </p>
+            <CopyMessage label="Message to your Bot" value={GROK_ROUTINE_PROMPT} />
+          </SetupStep>
+        </Show>
+        {/* The same either way, and what was pasted stays when the way is switched. */}
+        <SetupStep title="Paste the routine’s webhook">
+          <p>
+            In Grok, click the Bot’s name at the top of its chat, open <strong>Details</strong> and
+            choose the ADEA routine. Copy both values from its <strong>Webhook</strong> section.
+          </p>
+          <FormField label="POST to (webhook URL)">
+            <Input name="url" type="url" required placeholder="https://" />
+          </FormField>
+          <FormField label="Webhook key">
+            <Input name="key" type="password" required autocomplete="off" />
+          </FormField>
+        </SetupStep>
+        <SetupStep title="Check the connection">
+          <p>
+            Choose <strong>Check connection</strong> below. The Bot gets a test message; if Grok
+            asks to approve the reply tool, approve it.
+          </p>
+        </SetupStep>
+      </ol>
+    </>
   )
 }
 
@@ -305,7 +459,7 @@ export function ExternalAgentConnectDialog(props: {
                     event.preventDefault()
                     const form = new FormData(event.currentTarget)
                     const url = String(form.get('url') ?? '').trim()
-                    const key = String(form.get('key') ?? '').trim()
+                    const key = routineKey(String(form.get('key') ?? ''))
                     if (busy()) return
                     setBusy(true)
                     setError(null)
@@ -319,34 +473,16 @@ export function ExternalAgentConnectDialog(props: {
                     } catch (cause) {
                       if (errorCode(cause) === 'credential_store_unavailable')
                         setError(KEYRING_REFUSED)
-                      else setError('Check the webhook URL (https) and key, then try again.')
+                      else
+                        setError(
+                          'Copy the URL and the key again from the routine’s Webhook section in Grok.'
+                        )
                     } finally {
                       setBusy(false)
                     }
                   }}
                 >
-                  <ol class="flex list-decimal flex-col gap-1 pl-5 text-sm">
-                    <li>
-                      In Grok, add a custom connector: Remote HTTPS, this URL, and the header below.
-                      The token is shown only now.
-                    </li>
-                    <li>
-                      On the Bot you want here, add a routine with a Webhook trigger and the
-                      instruction: answer the message in the body, then reply through ADEA.
-                    </li>
-                    <li>Paste the routine’s webhook URL and key below.</li>
-                  </ol>
-                  <CopyField label="Connector URL" value={connected.connector.url} />
-                  <CopyField
-                    label="Authorization header"
-                    value={`Bearer ${connected.connector.token}`}
-                  />
-                  <FormField label="Routine webhook URL">
-                    <Input name="url" type="url" required placeholder="https://" />
-                  </FormField>
-                  <FormField label="Routine webhook key">
-                    <Input name="key" type="password" required autocomplete="off" />
-                  </FormField>
+                  <GrokSteps connector={connected.connector} />
                   <p class="text-xs text-muted-foreground">
                     The key stays in this computer’s keychain. Messages pass through ADEA’s server
                     to reach you and are not stored there.
