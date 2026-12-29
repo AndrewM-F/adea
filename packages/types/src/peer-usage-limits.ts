@@ -5,7 +5,7 @@
  * Each machine reads provider usage only from the sign-ins kept on it. Another machine this app
  * may read (a direct pairing or one of the person's account machines) answers with its own last
  * reading, so the same provider account signed in on two machines can be shown once. The answer
- * is built by `peerUsageSnapshot` from a fixed list of fields: no credential, token, key, cookie,
+ * is built by `peerUsageSnapshot` from a fixed list of fields: no credential, token, key,
  * sign-in path, provider message or profile id ever leaves the machine. An account's identity is
  * the verified `accountKey` digest of the provider's own account ids (never a name or an email),
  * and only a verified key may merge two rows. The asking side reads the answer through
@@ -20,7 +20,7 @@ export const PEER_USAGE_PROVIDERS = [
   'claude',
   'codex',
   'antigravity',
-  'cursor',
+  'grok',
   'opencode',
   'minimax',
   'deepseek',

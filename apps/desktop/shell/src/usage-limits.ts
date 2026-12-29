@@ -8,8 +8,8 @@
 //   back to the rate limits Codex wrote into its newest session log.
 // - Antigravity: the unmodified `agy` CLI (`agy usage --json`), opt-in via Connect and read only
 //   on-demand (cached, no background polling, never reads Google tokens or calls Google endpoints).
-// - Cursor: the Cursor app's sign-in (`state.vscdb`, `cursorAuth/accessToken`) or a pasted session
-//   cookie → cursor.com/api/usage-summary.
+// - Grok Build: the unmodified `grok` CLI (`grok usage --json`), which prints the plan's limit from
+//   its own sign-in. Adea only checks that the CLI's sign-in file exists and never opens it.
 // - OpenCode Go: a pasted key, `OPENCODE_API_KEY` or OpenCode's own login (`auth.json`) →
 //   opencode.ai/zen/go/v1/usage.
 //
@@ -21,8 +21,9 @@
 // where the tool keeps it, so a token the tool rotated is picked up on the next read.
 //
 // A sign-in kept in a plain file the tool owns (Codex's `auth.json`, Claude Code's
-// `.credentials.json` on Linux and Windows) is read once Home asks, with no click, since reading it
-// prompts nothing; each row can be turned off in Settings, and that choice is kept. The macOS
+// `.credentials.json` on Linux and Windows, Grok Build's `auth.json`) is used once Home asks, with
+// no click, since that prompts nothing; each row can be turned off in Settings, and that choice is
+// kept. The macOS
 // Keychain item waits for one Connect click (it may prompt), which is remembered across restarts
 // and updates. Results (never credentials) are cached in memory and on disk so Home draws at once
 // after a restart, and the last good reading stays on Home, with its age, while a later read fails:
@@ -36,10 +37,9 @@
 // An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's: an
 // acceptance or certification run beside the real install) never touches the machine's real
 // sign-ins: not the Keychain, not another tool's files, not an environment key, and it never runs
-// another tool's sign-in. Only a key or cookie pasted into that profile is used. The Adea (Dev)
+// another tool's sign-in. Only a key pasted into that profile is used. The Adea (Dev)
 // developer app keeps its own data directory but is the developer's own app on their own machine,
 // so it reads them like the default install (`readsHostSignIns` in desktop-profile.ts).
-import { createHash } from 'node:crypto'
 import { writeFileDurably } from './durable-file'
 import { envPath, joinPathList, withPath } from './env-path'
 import { readJsonStateForUpdate } from './json-state-file'
@@ -81,7 +81,7 @@ export const USAGE_LIMIT_PROVIDERS = [
   'claude',
   'codex',
   'antigravity',
-  'cursor',
+  'grok',
   'opencode',
   'minimax',
   'deepseek',
@@ -90,6 +90,14 @@ export const USAGE_LIMIT_PROVIDERS = [
   'kilo',
 ] as const
 export type UsageLimitProvider = (typeof USAGE_LIMIT_PROVIDERS)[number]
+
+/**
+ * Providers a released Adea kept a pasted secret for and this one no longer reads: the desktop shell
+ * deletes what is left of them from the OS credential store. Cursor's session cookie went when
+ * Cursor became Grok Build (December 2026). Drop an entry once no supported version stored it.
+ */
+export const RETIRED_USAGE_KEYS = ['cursor'] as const
+
 type UsageLimitKind = 'subscription' | 'api_credits'
 
 type UsageLimitBalance = Readonly<{
@@ -138,13 +146,15 @@ type UsageLimitAccount = Readonly<{
   connected: boolean
   /** Reading needs a click first (a Keychain prompt). */
   needsConsent: boolean
-  /** A key or cookie can be pasted in Settings. */
+  /** A key can be pasted in Settings. */
   acceptsKey: boolean
   /** A pasted key is stored for this provider. */
   hasKey: boolean
   state: UsageLimitState
   /** What the row's sign-in button does: renew an expired sign-in, or sign in from scratch. */
   renew?: UsageLimitRenew
+  /** Where to get the tool this row needs, when it is not on this machine. */
+  installUrl?: string
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
@@ -178,8 +188,10 @@ type UsageProfileSource = Readonly<{
 
 type UsageLimitRenew = 'renew' | 'sign_in'
 /** The providers whose own command-line tool can renew or redo their sign-in. */
-const RENEWABLE = { claude: 'claude-code', codex: 'codex', antigravity: 'antigravity' } as const
-type RenewableProvider = keyof typeof RENEWABLE
+const RENEWABLE = ['claude', 'codex', 'antigravity', 'grok'] as const
+type RenewableProvider = (typeof RENEWABLE)[number]
+const isRenewable = (provider: UsageLimitProvider): provider is RenewableProvider =>
+  (RENEWABLE as readonly string[]).includes(provider)
 
 type Reading = Readonly<{
   state: UsageLimitState
@@ -227,9 +239,7 @@ export type UsageLimitsInput = Readonly<{
   keychainHas?: (service: string) => Promise<boolean>
   /** Reads a macOS Keychain item's secret (may prompt the person). */
   keychainRead?: (service: string) => Promise<string | null>
-  /** Reads one value from a SQLite `ItemTable` (Cursor's state.vscdb), read-only. */
-  sqliteItem?: (path: string, key: string) => string | undefined
-  /** Finds a provider's own command-line tool (`claude`, `codex`, `agy`) on this machine. */
+  /** Finds a provider's own command-line tool (`claude`, `codex`, `agy`, `grok`) on this machine. */
   findCli?: (provider: RenewableProvider) => string | undefined
   /** Runs that tool with a fixed argv and resolves its exit code; tests pass their own. */
   runCli?: (argv: readonly string[], timeoutMs: number, signal?: AbortSignal) => Promise<number>
@@ -272,6 +282,9 @@ const MAX_RETRY_MS = 30 * 60_000
 /** How long the last good reading stays on Home while reads fail. */
 const KEEP_GOOD_MS = 7 * 24 * 60 * 60_000
 const REQUEST_TIMEOUT_MS = 10_000
+/** `grok usage` may first have to start Grok Build's own background service. */
+const GROK_USAGE_TIMEOUT_MS = 15_000
+const GROK_INSTALL_URL = 'https://grok.com/product/build'
 const CLAUDE_KEYCHAIN = 'Claude Code-credentials'
 /** Long enough for one short Haiku answer on a slow network. */
 const RENEW_TIMEOUT_MS = 90_000
@@ -282,7 +295,7 @@ const LABELS: Record<UsageLimitProvider, string> = {
   claude: 'Claude',
   codex: 'ChatGPT',
   antigravity: 'Antigravity',
-  cursor: 'Cursor',
+  grok: 'Grok Build',
   opencode: 'OpenCode Go',
   minimax: 'MiniMax',
   deepseek: 'DeepSeek',
@@ -295,7 +308,7 @@ const KINDS: Record<UsageLimitProvider, UsageLimitKind> = {
   claude: 'subscription',
   codex: 'subscription',
   antigravity: 'subscription',
-  cursor: 'subscription',
+  grok: 'subscription',
   opencode: 'subscription',
   minimax: 'subscription',
   deepseek: 'api_credits',
@@ -308,7 +321,7 @@ const FAMILIES: Record<UsageLimitProvider, string> = {
   claude: 'claude',
   codex: 'codex',
   antigravity: 'antigravity',
-  cursor: 'cursor',
+  grok: 'grok',
   opencode: 'opencode',
   minimax: 'minimax',
   deepseek: 'deepseek',
@@ -318,7 +331,6 @@ const FAMILIES: Record<UsageLimitProvider, string> = {
 }
 
 const ACCEPTS_KEY: ReadonlySet<UsageLimitProvider> = new Set([
-  'cursor',
   'opencode',
   'minimax',
   'deepseek',
@@ -380,17 +392,6 @@ function windowKind(seconds: number | undefined): UsageWindowKind | undefined {
 
 const FIVE_HOURS = 5 * 3600
 const WEEK = 7 * 24 * 3600
-
-function decodeJwt(token: string): Json | undefined {
-  const part = token.split('.')[1]
-  if (!part) return undefined
-  try {
-    const parsed: unknown = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
-    return isObject(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
-}
 
 function readJsonFile(path: string): Json | undefined {
   try {
@@ -501,36 +502,6 @@ export function parseCodexRateLimits(limits: unknown, now: number): UsageLimitWi
     codexWindow(limits.primary, '5-hour', now, keys),
     codexWindow(limits.secondary, 'Week', now, keys),
   ].filter((window): window is UsageLimitWindow => window !== undefined)
-}
-
-/** cursor.com/api/usage-summary: the included plan's share of the billing cycle. */
-export function parseCursorUsage(body: unknown): Reading {
-  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
-  const plan = typeof body.membershipType === 'string' ? planName(body.membershipType) : undefined
-  const individual = isObject(body.individualUsage) ? body.individualUsage : {}
-  const included = isObject(individual.plan) ? individual.plan : undefined
-  const resetsAt = isoOf(body.billingCycleEnd)
-  let used: number | undefined
-  if (included) {
-    used = numberOf(included.totalPercentUsed)
-    const spent = numberOf(included.used)
-    const limit = numberOf(included.limit)
-    if (used === undefined && spent !== undefined && limit !== undefined && limit > 0)
-      used = (spent / limit) * 100
-  }
-  if (body.isUnlimited === true && used === undefined) used = 0
-  const windows: UsageLimitWindow[] =
-    used === undefined
-      ? []
-      : [
-          {
-            id: 'month',
-            label: 'Month',
-            usedPercent: clampPercent(used),
-            ...(resetsAt ? { resetsAt } : {}),
-          },
-        ]
-  return { state: 'ok', ...(plan ? { plan } : {}), windows }
 }
 
 /** opencode.ai/zen/go/v1/usage: rolling (5-hour), weekly and monthly windows. */
@@ -646,6 +617,57 @@ export function parseAntigravityUsage(body: unknown): Reading {
   if (windows.length === 0)
     return { state: 'error', message: 'Antigravity returned no usage windows', windows: [] }
   return { state: 'ok', windows }
+}
+
+const grokWindows = {
+  weekly: { id: 'week', label: 'Week', kind: 'weekly' },
+  monthly: { id: 'month', label: 'Month', kind: 'monthly' },
+} as const
+
+/**
+ * `grok usage --json`, as Grok Build's own guide documents it ("Your plan's usage as JSON"): one
+ * limit, by the week or the month. Every `status` but `ok` is a sign-in with no plan limit of its
+ * own to show, and says so.
+ */
+export function parseGrokUsage(body: unknown): Reading {
+  const unexpected: Reading = {
+    state: 'error',
+    message: 'Unexpected Grok Build usage reply',
+    windows: [],
+  }
+  if (!isObject(body)) return unexpected
+  switch (body.status) {
+    case 'ok':
+      break
+    case 'managedByTeam':
+      return { state: 'ok', message: 'Your team manages these limits', windows: [] }
+    case 'apiKey':
+      return { state: 'ok', message: 'Uses an API key, which has no plan limit', windows: [] }
+    case 'modelEndpoint':
+    case 'selfMetered':
+    case 'noBillingData':
+      return { state: 'ok', windows: [] }
+    default:
+      return unexpected
+  }
+  const plan = typeof body.plan === 'string' && body.plan.trim() ? body.plan.trim() : undefined
+  const named = plan ? { plan } : {}
+  const used = numberOf(body.usedPercent)
+  if (used === undefined)
+    // The tool says when it could not read a part; without that, the plan reports no limit.
+    return body.partialFailure
+      ? { state: 'error', ...named, message: 'Could not read Grok Build usage', windows: [] }
+      : { state: 'ok', ...named, windows: [] }
+  const window =
+    body.period === 'weekly' || body.period === 'monthly'
+      ? grokWindows[body.period]
+      : { id: 'plan', label: 'Plan' }
+  const resetsAt = isoOf(body.resetsAt)
+  return {
+    state: 'ok',
+    ...named,
+    windows: [{ ...window, usedPercent: clampPercent(used), ...(resetsAt ? { resetsAt } : {}) }],
+  }
 }
 
 /**
@@ -918,28 +940,6 @@ const readingTime = (reading: Reading, fetchedAt: number) =>
 const isReading = (value: unknown): value is Reading =>
   isObject(value) && typeof value.state === 'string' && Array.isArray(value.windows)
 
-function defaultSqliteItem(path: string, key: string): string | undefined {
-  try {
-    // bun:sqlite exists in the shell's Bun; required lazily so this module loads in plain tests.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { Database } = require('bun:sqlite') as typeof import('bun:sqlite')
-    const db = new Database(path, { readonly: true })
-    try {
-      const row = db.query('SELECT value FROM ItemTable WHERE key = ?').get(key) as
-        | { value?: unknown }
-        | undefined
-      const value = row?.value
-      if (typeof value === 'string') return value
-      if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8')
-      return undefined
-    } finally {
-      db.close()
-    }
-  } catch {
-    return undefined
-  }
-}
-
 async function securityRun(args: readonly string[]): Promise<{ code: number; out: string }> {
   try {
     const proc = Bun.spawn(['/usr/bin/security', ...args], {
@@ -1007,8 +1007,40 @@ const mtime = (path: string) => {
 
 const pick = (reading: Reading) => (reading.plan ? { plan: reading.plan } : {})
 
+const GROK_SPEC = {
+  executableNames: ['grok'],
+  envOverride: 'ADEA_GROK_BUILD_EXECUTABLE',
+  homeRelativePaths: ['.local/bin'],
+  absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
+}
+
+/**
+ * Whether a resolved `grok` is Grok Build's: its installer keeps it under `.grok`, npm under
+ * `@xai-official/grok`. Other command-line tools share the name, and one of them could take
+ * `usage` for a prompt and spend the person's money on it.
+ */
+const isGrokBuildCli = (path: string) => /[\\/](?:\.grok|@xai-official[\\/]grok)[\\/]/i.test(path)
+
+/** Grok Build's own folder first, so another tool named `grok` on PATH does not hide it. */
+export function findGrokCli(
+  env: Readonly<Record<string, string | undefined>>,
+  probe = defaultPathProbe()
+): string | undefined {
+  const home = env.HOME || homedir()
+  const own = env.GROK_HOME || join(home, '.grok')
+  const inOwn = resolveExecutable({
+    spec: { ...GROK_SPEC, homeRelativePaths: [], absolutePaths: [join(own, 'bin')] },
+    env: { [GROK_SPEC.envOverride]: env[GROK_SPEC.envOverride] },
+    probe,
+  })
+  if (inOwn.found) return inOwn.identity
+  const found = resolveExecutable({ spec: GROK_SPEC, env: { ...env, HOME: home }, probe })
+  return found.found && isGrokBuildCli(found.identity) ? found.identity : undefined
+}
+
 function defaultFindCli(provider: RenewableProvider): string | undefined {
-  const spec = harnessFamilySpec(RENEWABLE[provider])
+  if (provider === 'grok') return findGrokCli(process.env)
+  const spec = harnessFamilySpec(provider === 'claude' ? 'claude-code' : provider)
   if (!spec) return undefined
   const found = resolveExecutable({ spec, env: process.env, probe: defaultPathProbe() })
   return found.found ? found.identity : undefined
@@ -1117,7 +1149,6 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const http = input.fetch ?? defaultFetch
   const keychainHas = input.keychainHas ?? defaultKeychainHas
   const keychainRead = input.keychainRead ?? defaultKeychainRead
-  const sqliteItem = input.sqliteItem ?? defaultSqliteItem
   const findCli = input.findCli ?? defaultFindCli
   const runCli = input.runCli ?? defaultRunCli
   const runCliOutput = input.runCliOutput ?? defaultRunCliOutput
@@ -1179,32 +1210,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const claudeFile = () => join(env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'), '.credentials.json')
   const codexAuth = () => join(env.CODEX_HOME ?? join(home, '.codex'), 'auth.json')
   const codexSessions = () => join(env.CODEX_HOME ?? join(home, '.codex'), 'sessions')
-  const cursorDb = () =>
-    platform === 'darwin'
-      ? join(
-          home,
-          'Library',
-          'Application Support',
-          'Cursor',
-          'User',
-          'globalStorage',
-          'state.vscdb'
-        )
-      : platform === 'win32'
-        ? join(
-            env.APPDATA ?? join(home, 'AppData', 'Roaming'),
-            'Cursor',
-            'User',
-            'globalStorage',
-            'state.vscdb'
-          )
-        : join(
-            env.XDG_CONFIG_HOME ?? join(home, '.config'),
-            'Cursor',
-            'User',
-            'globalStorage',
-            'state.vscdb'
-          )
+  const grokAuth = () => join(env.GROK_HOME ?? join(home, '.grok'), 'auth.json')
   const openCodeAuth = () =>
     join(env.XDG_DATA_HOME ?? join(home, '.local', 'share'), 'opencode', 'auth.json')
   const piAuth = () => join(home, '.pi', 'agent', 'auth.json')
@@ -1282,8 +1288,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         return existsSync(codexAuth())
       case 'antigravity':
         return findCli('antigravity') !== undefined
-      case 'cursor':
-        return storedKey('cursor') !== undefined || existsSync(cursorDb())
+      case 'grok':
+        return existsSync(grokAuth()) && findCli('grok') !== undefined
       case 'opencode':
         return connected
           ? openCodeKey() !== undefined
@@ -1325,15 +1331,16 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const openCodeKey = (): string | undefined => openCodeKeys()[0]
 
   /**
-   * A sign-in read with no click: the token file Codex keeps, and Claude Code's credentials file
-   * (Linux and Windows). Reading either prompts nothing and sends it only to its own provider, so
-   * Home shows these as soon as they exist (docs/privacy.md). The macOS Keychain item, Cursor's
-   * cookie database and an OpenCode key wait for Connect.
+   * A sign-in read with no click: the token file Codex keeps, Claude Code's credentials file (Linux
+   * and Windows), and Grok Build's, which only its own CLI opens. None prompts for anything and each
+   * goes only to its own provider, so Home shows these as soon as they exist (docs/privacy.md). The
+   * macOS Keychain item and an OpenCode key wait for Connect.
    */
   function readsWithoutConsent(provider: UsageLimitProvider): boolean {
     if (!hostSignIns) return false
     if (provider === 'codex') return existsSync(codexAuth())
     if (provider === 'claude') return !usesKeychain() && existsSync(claudeFile())
+    if (provider === 'grok') return existsSync(grokAuth()) && findCli('grok') !== undefined
     return false
   }
 
@@ -1579,48 +1586,6 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     }
   }
 
-  async function readCursor(): Promise<Reading> {
-    const pasted = storedKey('cursor')
-    let cookie: string | undefined
-    if (pasted) {
-      const value = pasted.replace(/^WorkosCursorSessionToken=/, '').trim()
-      cookie = value.includes('%3A%3A') || value.includes('::') ? value : sessionCookie(value)
-    } else {
-      if (!hostSignIns) return { state: 'missing', message: missingText('cursor'), windows: [] }
-      const token = sqliteItem(cursorDb(), 'cursorAuth/accessToken')?.trim()
-      if (!token) return { state: 'missing', message: 'Sign in to Cursor', windows: [] }
-      if (!token.includes('.'))
-        return {
-          state: 'error',
-          message: 'Paste a cursor.com session cookie',
-          windows: [],
-        }
-      const exp = numberOf(decodeJwt(token)?.exp)
-      if (exp !== undefined && exp * 1000 < now())
-        return {
-          state: 'expired',
-          message: 'Open Cursor to renew its sign-in',
-          windows: [],
-        }
-      cookie = sessionCookie(token)
-    }
-    if (!cookie)
-      return {
-        state: 'error',
-        message: 'Paste a cursor.com session cookie',
-        windows: [],
-      }
-    const reply = await getJson('https://cursor.com/api/usage-summary', {
-      Cookie: `WorkosCursorSessionToken=${cookie}`,
-    })
-    if (reply.body === undefined)
-      return failure(
-        reply.status,
-        pasted ? 'Paste a new cursor.com session cookie' : 'Open Cursor to renew its sign-in'
-      )
-    return parseCursorUsage(reply.body)
-  }
-
   async function readOpenCode(): Promise<Reading> {
     const keys = openCodeKeys()
     if (keys.length === 0) return { state: 'missing', message: 'Add an OpenCode key', windows: [] }
@@ -1667,6 +1632,31 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       return { state: 'error', message: 'Unexpected Antigravity usage reply', windows: [] }
     }
     return parseAntigravityUsage(parsed)
+  }
+
+  async function readGrok(): Promise<Reading> {
+    if (!hostSignIns) return { state: 'missing', message: missingText('grok'), windows: [] }
+    const cli = findCli('grok')
+    if (!cli) return { state: 'missing', message: missingText('grok'), windows: [] }
+    const reply = await runCliOutput([cli, 'usage', '--json'], GROK_USAGE_TIMEOUT_MS)
+    if (reply.code !== 0) {
+      if (/not signed in|sign in again|grok login/i.test(reply.stderr))
+        return { state: 'expired', message: 'Sign in to Grok Build', windows: [] }
+      // A Grok Build, or a background service of it, from before this command could answer.
+      if (/can.t (?:show|report)/i.test(reply.stderr))
+        return { state: 'error', message: 'Update Grok Build to see its limits here', windows: [] }
+      return { state: 'error', message: 'Could not read Grok Build usage', windows: [] }
+    }
+    // A deployment that meters its own turns answers in words, even with `--json`.
+    if (/managed by your team/i.test(reply.stdout))
+      return parseGrokUsage({ status: 'managedByTeam' })
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(reply.stdout)
+    } catch {
+      parsed = undefined
+    }
+    return parseGrokUsage(parsed)
   }
 
   const creditEndpoints = {
@@ -1768,7 +1758,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     claude: readClaude,
     codex: readCodex,
     antigravity: readAntigravity,
-    cursor: readCursor,
+    grok: readGrok,
     opencode: readOpenCode,
     minimax: readMiniMax,
     deepseek: readDeepSeek,
@@ -1835,14 +1825,19 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           acceptsKey: ACCEPTS_KEY.has(provider),
           hasKey: storedKey(provider) !== undefined,
         }
-        if (!found)
+        if (!found) {
+          // Grok Build's file is never opened, so nothing says whether the next sign-in is the same
+          // account: figures from before a sign-out are not kept for it.
+          if (provider === 'grok') cache.delete(provider)
           return {
             ...base,
             state: 'missing',
             ...renewOffer(provider, 'missing'),
+            ...installOffer(provider),
             message: missingText(provider),
             windows: [],
           }
+        }
         if (!connected) return { ...base, state: 'off', windows: [] }
         const identity = identityFields(provider)
         let entry = cache.get(provider)
@@ -1901,20 +1896,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
             : join(home, '.claude.json')
         )
   }
-  /** The account a provider's cached figures belong to. Cursor's is only ever kept as a digest. */
-  function signedInKey(provider: UsageLimitProvider): string | undefined {
-    if (provider !== 'cursor') return identityFields(provider).accountKey
-    const pasted = storedKey('cursor')
-    const token =
-      pasted ?? (hostSignIns ? sqliteItem(cursorDb(), 'cursorAuth/accessToken') : undefined)
-    const user = token && cursorUser(token.trim())
-    return user
-      ? createHash('sha256')
-          .update(`adea.provider-account.v1\ncursor\n\n${user}`)
-          .digest('hex')
-          .slice(0, 32)
-      : undefined
-  }
+  /** The account a provider's cached figures belong to, where its tool says which. */
+  const signedInKey = (provider: UsageLimitProvider) => identityFields(provider).accountKey
   function identityFields(
     provider: UsageLimitProvider
   ): Pick<UsageLimitAccount, 'identity' | 'accountKey'> {
@@ -2048,10 +2031,17 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   ): { renew?: UsageLimitRenew } {
     // Renewing runs the real install's own tool on its real sign-in: never from an isolated profile.
     if (!hostSignIns) return {}
-    if (!(provider in RENEWABLE) || (state !== 'expired' && state !== 'missing')) return {}
-    if (!findCli(provider as RenewableProvider)) return {}
+    if (!isRenewable(provider) || (state !== 'expired' && state !== 'missing')) return {}
+    if (!findCli(provider)) return {}
     // Claude Code renews an expired token by itself; anything else needs its browser sign-in.
     return { renew: provider === 'claude' && state === 'expired' ? 'renew' : 'sign_in' }
+  }
+
+  /** Where to get a tool that is not here, for a row that has no other way to connect. */
+  function installOffer(provider: UsageLimitProvider): { installUrl?: string } {
+    return provider === 'grok' && hostSignIns && !findCli('grok')
+      ? { installUrl: GROK_INSTALL_URL }
+      : {}
   }
 
   /** The sign-in still waiting on the browser. One at a time: a new one ends it. */
@@ -2063,9 +2053,9 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   async function renew(provider: UsageLimitProvider) {
-    if (!(provider in RENEWABLE)) throw new Error('no sign-in for provider')
+    if (!isRenewable(provider)) throw new Error('no sign-in for provider')
     if (!hostSignIns) throw new Error('isolated_profile')
-    const cli = findCli(provider as RenewableProvider)
+    const cli = findCli(provider)
     if (!cli) throw new Error('cli_not_found')
     const fresh = async () => {
       // A read that began before the tool ran holds the old sign-in.
@@ -2100,20 +2090,19 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     } finally {
       ended.resolve()
     }
-    if (provider !== 'antigravity')
-      await input.signedIn?.(RENEWABLE[provider as 'claude' | 'codex']).catch(() => undefined)
+    if (provider === 'claude' || provider === 'codex')
+      await input.signedIn?.(provider === 'claude' ? 'claude-code' : 'codex').catch(() => undefined)
     await fresh()
     return read()
   }
 
   function sourceLabel(provider: UsageLimitProvider): string {
-    if (provider === 'cursor' && storedKey('cursor')) return 'Session cookie'
-    if (ACCEPTS_KEY.has(provider) && provider !== 'cursor' && storedKey(provider)) return 'API key'
+    if (ACCEPTS_KEY.has(provider) && storedKey(provider)) return 'API key'
     return {
       claude: 'Claude Code sign-in',
       codex: 'Codex sign-in',
       antigravity: 'Antigravity CLI',
-      cursor: 'Cursor sign-in',
+      grok: 'Grok Build sign-in',
       opencode: 'OpenCode sign-in',
       minimax: 'MiniMax API key',
       deepseek: 'DeepSeek API key',
@@ -2125,16 +2114,12 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   function missingText(provider: UsageLimitProvider): string {
     if (!hostSignIns)
-      return provider === 'cursor'
-        ? 'Paste a session cookie for this profile'
-        : ACCEPTS_KEY.has(provider)
-          ? 'Paste a key for this profile'
-          : 'Not read in this profile'
+      return ACCEPTS_KEY.has(provider) ? 'Paste a key for this profile' : 'Not read in this profile'
     return {
       claude: findCli('claude') ? 'Sign in to Claude Code' : 'Install Claude Code to sign in',
       codex: findCli('codex') ? 'Sign in to Codex with ChatGPT' : 'Install Codex to sign in',
       antigravity: 'Install and sign in to Antigravity',
-      cursor: 'Sign in to Cursor',
+      grok: findCli('grok') ? 'Sign in to Grok Build' : 'Install Grok Build to sign in',
       opencode: 'Add an OpenCode key',
       minimax: 'Add a MiniMax API key',
       deepseek: 'Add a DeepSeek API key',
@@ -2278,22 +2263,4 @@ function resetPassed(windows: readonly UsageLimitWindow[], now: number): UsageLi
     const { resetsAt: _passed, ...rest } = window
     return { ...rest, usedPercent: 0 }
   })
-}
-
-/** `<userId>%3A%3A<token>`: the cookie cursor.com sets, rebuilt from the app's access token. */
-function sessionCookie(token: string): string | undefined {
-  const user = tokenUser(token)
-  return user ? `${user}%3A%3A${token}` : undefined
-}
-
-function tokenUser(token: string): string | undefined {
-  const sub = decodeJwt(token)?.sub
-  return typeof sub === 'string' ? sub.split('|').pop() || undefined : undefined
-}
-
-/** The user id in a Cursor access token or in a pasted session cookie. */
-function cursorUser(value: string): string | undefined {
-  const cookie = value.replace(/^WorkosCursorSessionToken=/, '').trim()
-  const [user, token] = cookie.split(/%3A%3A|::/)
-  return token === undefined ? tokenUser(cookie) : user || undefined
 }

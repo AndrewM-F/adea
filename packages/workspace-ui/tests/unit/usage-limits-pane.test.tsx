@@ -319,16 +319,16 @@ test('a provider whose tool is signed in never reads "Not signed in"', async () 
     { harnessId: 'cursor', displayName: 'Cursor', accountHosts: [], auth: 'ready' },
     { harnessId: 'opencode', displayName: 'OpenCode', accountHosts: [], auth: 'ready' },
   ])
-  // Cursor signs in by itself, so its harness says nothing about a Cursor plan. Discovery only knows
-  // that OpenCode has run, which is no sign-in.
+  // Cursor's harness says nothing about a usage row. Discovery only knows that OpenCode has run,
+  // which is no sign-in.
   expect([...connectedElsewhere].toSorted()).toEqual(['claude', 'codex'])
   const accounts = [
     missing('claude', 'Claude'),
     missing('codex', 'ChatGPT'),
-    missing('cursor', 'Cursor'),
+    missing('grok', 'Grok Build'),
     missing('opencode', 'OpenCode Go', true),
   ].map((entry) =>
-    entry.provider === 'cursor' || entry.provider === 'opencode'
+    entry.provider === 'grok' || entry.provider === 'opencode'
       ? { ...entry, renew: undefined }
       : entry
   )
@@ -350,13 +350,35 @@ test('a provider whose tool is signed in never reads "Not signed in"', async () 
   const openCode = document.querySelector('[data-usage-row="opencode"]')!
   expect(openCode.textContent).not.toContain('Connected')
   expect(openCode.querySelector('button')!.textContent).toBe('Add key')
-  // Only Cursor, which nothing shows as connected, says it is not signed in; no row offers a
+  // Only Grok Build, which nothing shows as connected, says it is not signed in; no row offers a
   // sign-in that Providers already has.
   const notSignedIn = [...document.querySelectorAll('[data-slot="usage-limit-row"]')].filter(
     (row) => row.textContent?.includes('Not signed in')
   )
-  expect(notSignedIn.map((row) => row.getAttribute('data-provider'))).toEqual(['cursor'])
+  expect(notSignedIn.map((row) => row.getAttribute('data-provider'))).toEqual(['grok'])
   expect(document.querySelector('[data-usage-renew]')).toBeNull()
+})
+
+test('a tool that is not installed links to its download, in place of "Not signed in"', async () => {
+  const url = 'https://grok.com/product/build'
+  const rows = [
+    {
+      ...missing('grok', 'Grok Build'),
+      renew: undefined,
+      message: 'Install Grok Build to sign in',
+      installUrl: url,
+    },
+  ]
+  const service = { read: async () => rows, connect: async () => rows, renew: async () => rows }
+  dispose = render(() => <UsageLimitsPane service={service} />, document.body)
+  await settle()
+  const row = document.querySelector('[data-usage-row="grok"]')!
+  expect(row.textContent).toContain('Install Grok Build to sign in')
+  expect(row.textContent).not.toContain('Not signed in')
+  const link = row.querySelector('a')!
+  expect(link.getAttribute('href')).toBe(url)
+  expect(link.getAttribute('aria-label')).toBe('Install Grok Build')
+  expect(row.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 1024 1024')
 })
 
 const signedOutCodex = (overrides: Partial<Account>) =>

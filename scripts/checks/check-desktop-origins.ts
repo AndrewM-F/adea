@@ -205,11 +205,14 @@ export const BASELINED_ORIGINS: readonly (AllowedOrigin & { files?: readonly str
   {
     origin: 'https://cursor.com',
     reason:
-      "the subscription usage the shell process reads with the user's own Cursor sign-in for Usage limits, and the public installer script that names Cursor's newest build for harness version checks (never the webview)",
-    files: [
-      'apps/desktop/shell/src/usage-limits.ts',
-      'apps/desktop/shell/src/dev-runtime/harness/update.ts',
-    ],
+      "the public installer script that names Cursor's newest build for harness version checks (never the webview)",
+    files: ['apps/desktop/shell/src/dev-runtime/harness/update.ts'],
+  },
+  {
+    origin: 'https://grok.com',
+    reason:
+      "Grok Build's download page, a link in Usage limits when the tool is not installed; the shell never fetches it",
+    files: ['apps/desktop/shell/src/usage-limits.ts'],
   },
   {
     origin: 'https://opencode.ai',

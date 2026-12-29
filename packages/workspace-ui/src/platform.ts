@@ -715,7 +715,7 @@ export type WorkspacePlatformServices = Readonly<{
   /** Desktop-only scan for service command-line tools (Settings › Connections). */
   serviceClis?: ServiceClisService
   /**
-   * Desktop-only plan usage left per subscription (Claude, ChatGPT, Cursor, OpenCode Go), read
+   * Desktop-only plan usage left per subscription (Claude, ChatGPT, Grok Build, OpenCode Go), read
    * from the sign-ins on this machine: Home's Usage left and Settings › Providers › Usage limits.
    */
   usageLimits?: UsageLimitsService
@@ -891,7 +891,7 @@ export type UsageLimitProvider =
   | 'claude'
   | 'codex'
   | 'antigravity'
-  | 'cursor'
+  | 'grok'
   | 'opencode'
   | 'minimax'
   | 'deepseek'
@@ -951,12 +951,14 @@ export type UsageLimitAccount = Readonly<{
   connected: boolean
   /** Reading needs a click first (a macOS Keychain prompt). */
   needsConsent: boolean
-  /** A key or session cookie can be pasted. */
+  /** A key can be pasted. */
   acceptsKey: boolean
   hasKey: boolean
   state: 'ok' | 'off' | 'missing' | 'expired' | 'error'
   /** The row's sign-in button: renew an expired sign-in, or sign in from scratch. */
   renew?: 'renew' | 'sign_in'
+  /** Where to get the tool this row needs, when it is not on this machine. */
+  installUrl?: string
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]

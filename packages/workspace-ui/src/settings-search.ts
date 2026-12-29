@@ -214,7 +214,16 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     [
       'Usage limits',
-      ['quota', 'rate limit', 'remaining', 'subscription', 'sign in', 'claude code', 'codex'],
+      [
+        'quota',
+        'rate limit',
+        'remaining',
+        'subscription',
+        'sign in',
+        'claude code',
+        'codex',
+        'grok build',
+      ],
     ],
     [
       'Accounts',
