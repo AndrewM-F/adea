@@ -240,6 +240,8 @@ export const PAIRING_RECHECK_MS = 60 * 60_000
  * most this often, so a revoke is seen at once and a network outage does not hammer Adea.
  */
 export const PAIRING_REFUSED_RECHECK_MS = 60_000
+/** How long commands wait for a Pi Roam that is starting: a first install can take minutes. */
+const ROAM_START_WAIT_MS = 60_000
 /** How long a machine Adea has no name for is not asked about again, for the grants list. */
 const UNNAMED_DEVICE_RETRY_MS = 15 * 60_000
 /**
@@ -382,6 +384,8 @@ export function createPiDeviceManager(
     signedInRoam?: Readonly<{
       /** Its first need, which downloads and starts it. */
       begin: () => void
+      /** It is on its way up: a turn handed over now would be refused. */
+      starting: () => boolean
       /** The open workspace is shared with others. Undefined where that is not known: then it is,
        * once somebody else is on its keyring. */
       shared: () => boolean | undefined
@@ -947,12 +951,23 @@ export function createPiDeviceManager(
         })
       : undefined
     if (roam) signedInRoam?.started(workspaceId, roam)
+    // Adea hands over the turns it kept for this machine as soon as the machine takes commands, and
+    // each is answered once. So none are taken before Roam can answer them, within reason.
+    let roamStartingSince: number | undefined
+    const roamStarting = () => {
+      if (!signedInRoam?.starting()) {
+        roamStartingSince = undefined
+        return false
+      }
+      roamStartingSince ??= now()
+      return now() - roamStartingSince < ROAM_START_WAIT_MS
+    }
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,
       identity,
       hostOrigin: `http://127.0.0.1:${port}`,
-      hostReady: () => host.ready(),
+      hostReady: () => host.ready() && !roamStarting(),
       recheckHost: () => host.recheck(),
       // Adea refused the socket, or closed it on a revoke: ask about the pairing now.
       onRefused: () => {

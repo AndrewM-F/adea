@@ -2715,6 +2715,7 @@ function createLegacyPiDevice() {
       ? {
           signedInRoam: {
             begin: () => void roamOwner.control('begin'),
+            starting: () => ['installing', 'starting'].includes(roamOwner.status().state),
             shared: () => !identity.personalWorkspace(),
             paid: (workspaceId) => roamOwner.session(workspaceId)?.paid === true,
             started: (workspaceId, relay) => {

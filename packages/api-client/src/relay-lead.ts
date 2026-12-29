@@ -1302,17 +1302,20 @@ export function createRelayLeadClient(
     return extras
   }
   /**
-   * What the machine takes; a refused read, or none while it is offline, counts as nothing. A read
-   * whose answer was lost says nothing, so it fails: the turn would run outside its conversation.
+   * What the machine takes; a refused read counts as nothing. One that is offline can't say, so the
+   * turn waits for it with its conversation: a machine refuses a turn that names none. A read whose
+   * answer was lost says nothing, so it fails: the turn would run outside its conversation.
    */
   async function takes(mayRead: boolean): Promise<RelayDeviceFeatures> {
     const none = { leadIntentConversationProject: false, leadIntentConversationSession: false }
-    if (!mayRead && !deviceRead) return none
+    const offline = { ...none, leadIntentConversationSession: true }
+    if (!mayRead && !deviceRead) return offline
     return device().then(
       (info) => info.features,
       (error: unknown) => {
-        if (isRecord(error) && error.code === 'RELAY_UNAVAILABLE') throw error
-        return none
+        const code = isRecord(error) ? error.code : undefined
+        if (code === 'RELAY_UNAVAILABLE') throw error
+        return code === 'RELAY_DEVICE_OFFLINE' ? offline : none
       }
     )
   }
@@ -1421,7 +1424,7 @@ export function createRelayLeadClient(
      * any other, in that order: the machine runs them when it reconnects, up to the intent's own
      * expiry. Both are kept in this browser, so the answer is still collected after a reload. The
      * intent keeps the shape its first delivery chose; never delivered, it carries the project only
-     * when an earlier read of this machine advertised it.
+     * when an earlier read of this machine advertised it; its conversation goes along either way.
      */
     async queuePrepare(
       intent: RelayLeadIntent,
