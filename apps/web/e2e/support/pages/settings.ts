@@ -22,8 +22,6 @@ export const allSettingsSections: readonly SettingsSection[] = settingsSections
  */
 const expectedSettingsLabels: Readonly<Record<SettingsSection, string>> = {
   account: 'Account & app',
-  terminal: 'Terminal',
-  code: 'Code',
   machines: 'Your machines',
   'machine-execution': 'Execution',
   'machine-agents': 'Harnesses',
@@ -42,6 +40,9 @@ const expectedSettingsLabels: Readonly<Record<SettingsSection, string>> = {
   voice: 'Voice',
   prompts: 'Prompt templates',
   keyboard: 'Keyboard shortcuts',
+  'top-bar': 'Top bar',
+  terminal: 'Terminal',
+  code: 'Code',
   'privacy-data': 'Privacy & data',
   'device-sync': 'Sync',
   'archived-sessions': 'Archived sessions',

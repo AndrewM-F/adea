@@ -7,9 +7,10 @@ import {
 } from '@adea-ai/ui/components/composites/workspace-switcher'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { ArrowLeft, ArrowRight } from '@lucide/solid'
+import { ArrowLeft, ArrowRight, CircleHelp, Search, Settings } from '@lucide/solid'
 import type { JSX } from '@solidjs/web'
-import { createMemo, createSignal, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { topBarPreferences } from '@adea-ai/workspace-ui/top-bar-preferences'
 import {
   WorkspaceBreadcrumbs,
   type WorkspaceBreadcrumb,
@@ -85,6 +86,10 @@ export function workspaceTopBarSlots(props: {
   resources?: JSX.Element
   /** The notifications bell and its sheet, after the appearance control. */
   notifications?: JSX.Element
+  /** Optional quick actions the user can add to the top bar from Settings › Appearance › Top bar. */
+  onSearch?: () => void
+  onOpenSettings?: () => void
+  onOpenHelp?: () => void
   /**
    * Mount for the active view's title-slot control: the source-control view
    * portals its pull-request search here in place of the plain title. Rendered
@@ -162,9 +167,12 @@ export function workspaceTopBarSlots(props: {
     }
   })
 
+  const preferences = topBarPreferences
+  const showsAppearanceButton = () => preferences().actions.includes('appearance')
+
   return {
     navigation: (
-      <>
+      <Show when={preferences().showNavigation}>
         <ActionButton
           variant="ghost"
           size="icon-sm"
@@ -187,7 +195,7 @@ export function workspaceTopBarSlots(props: {
         >
           <ArrowRight aria-hidden="true" />
         </ActionButton>
-      </>
+      </Show>
     ),
     // Switching only changes what the window shows: it never restarts durable agents,
     // moves records or discards work (the host funnels it through the same helper
@@ -239,9 +247,56 @@ export function workspaceTopBarSlots(props: {
     actions: (
       <>
         {props.appButtons}
-        {props.resources}
-        <WorkspaceAppearanceControl />
-        {props.notifications}
+        <For each={preferences().actions}>
+          {(action) => (
+            <Switch>
+              <Match when={action === 'resources'}>{props.resources}</Match>
+              <Match when={action === 'appearance'}>
+                <WorkspaceAppearanceControl />
+              </Match>
+              <Match when={action === 'notifications'}>{props.notifications}</Match>
+              <Match when={action === 'search' && props.onSearch}>
+                <ActionButton
+                  variant="ghost"
+                  size="icon-sm"
+                  tooltip="Search workspace"
+                  tooltipIcon={<Search aria-hidden="true" />}
+                  aria-label="Search workspace"
+                  onClick={() => props.onSearch?.()}
+                >
+                  <Search aria-hidden="true" />
+                </ActionButton>
+              </Match>
+              <Match when={action === 'settings' && props.onOpenSettings}>
+                <ActionButton
+                  variant="ghost"
+                  size="icon-sm"
+                  tooltip="Open settings"
+                  tooltipIcon={<Settings aria-hidden="true" />}
+                  aria-label="Settings"
+                  onClick={() => props.onOpenSettings?.()}
+                >
+                  <Settings aria-hidden="true" />
+                </ActionButton>
+              </Match>
+              <Match when={action === 'help' && props.onOpenHelp}>
+                <ActionButton
+                  variant="ghost"
+                  size="icon-sm"
+                  tooltip="Open help"
+                  tooltipIcon={<CircleHelp aria-hidden="true" />}
+                  aria-label="Help"
+                  onClick={() => props.onOpenHelp?.()}
+                >
+                  <CircleHelp aria-hidden="true" />
+                </ActionButton>
+              </Match>
+            </Switch>
+          )}
+        </For>
+        <Show when={!showsAppearanceButton()}>
+          <WorkspaceAppearanceControl showButton={false} />
+        </Show>
         {/* The trailing slot mirrors the leading one: divider first, then the active
             view's right-sidebar toggle (Dev portals its utility-pane control). Views
             without a right pane render no slot at all, so exactly one control speaks

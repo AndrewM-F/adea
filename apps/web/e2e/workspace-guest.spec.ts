@@ -150,8 +150,8 @@ test('a guest can use a workspace before opening the optional persistence flow',
   const signInButton = settings.getByRole('button', { name: 'Sign in', exact: true })
   await expect(signInButton).toBeVisible()
 
-  // The Appearance tab hands over to the right-pane panel, which holds the mode control.
-  await settings.getByRole('tab', { name: 'Appearance' }).click()
+  // The Appearance › Global tab hands over to the right-pane panel, which holds the mode control.
+  await settings.getByRole('tab', { name: 'Global' }).click()
   await expect(settings).toBeHidden()
   await expect(
     page

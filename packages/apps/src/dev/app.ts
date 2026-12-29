@@ -15,19 +15,19 @@ export const devApp = defineApp({
   defaultEnabled: true,
   main: () => import('./dev-app-view').then(({ loadDevView }) => loadDevView()),
   utilities: view(() => import('./dev-app-utilities'), 'DevUtilitiesView'),
-  // Both open the Appearance panel on their tab; Settings lists them beside Appearance.
+  // Both open the Appearance panel on their tab; Settings lists them in the Appearance group.
   settingsPages: [
     shellPage({
       id: 'terminal',
       label: 'Terminal',
-      group: 'Account',
+      group: 'Appearance',
       icon: SquareTerminal,
       description: 'Theme, font, shell and toolbar for terminals.',
     }),
     shellPage({
       id: 'code',
       label: 'Code',
-      group: 'Account',
+      group: 'Appearance',
       icon: Code2,
       description: 'Theme, font and editor options for code.',
     }),

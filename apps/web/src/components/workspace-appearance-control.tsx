@@ -80,7 +80,11 @@ export function provideAppearanceRuntime(runtime: DevRuntimeService | undefined)
 }
 
 /** Keep the editor and theme catalogue lazy until the first intentional open. */
-export function WorkspaceAppearanceControl() {
+export function WorkspaceAppearanceControl(props?: {
+  /** False when the user hid the top-bar button; the sheet still opens from Settings and search. */
+  showButton?: boolean
+}) {
+  const showButton = () => props?.showButton !== false
   const [accessed, setAccessed] = createSignal(false)
   const [open, setOpen] = createSignal(false)
   // Another side sheet taking the edge closes this one as if it were dismissed: the panel is
@@ -102,42 +106,58 @@ export function WorkspaceAppearanceControl() {
     },
     { defer: true }
   )
+  const control = () => (
+    <Show when={instance()} keyed>
+      <AppearanceControl
+        open={open()}
+        onOpen={() => {
+          setPanelTab('global')
+          setOpen(true)
+        }}
+        onClose={() => setOpen(false)}
+        tab={panelTab()}
+        onTabChange={setPanelTab}
+        globalRows={<GlobalAppearanceRows />}
+        globalRowsAfterFonts={<GlobalAppearanceRowsAfterFonts />}
+        terminalRows={<TerminalAppearanceRows runtime={panelRuntime()} />}
+        codeRows={<CodeAppearanceRows />}
+      />
+    </Show>
+  )
   return (
     <Show
-      when={accessed()}
+      when={showButton()}
       fallback={
-        <ActionButton
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Open appearance settings"
-          tooltipIcon={<Palette aria-hidden="true" />}
-          aria-label="Appearance settings"
-          onClick={() => {
-            // The top bar's button always opens on Global; the Settings links name their tab.
-            setPanelTab('global')
-            setOpen(true)
-            setAccessed(true)
-          }}
-        >
-          <Palette aria-hidden="true" />
-        </ActionButton>
+        // Keep the internal trigger out of layout and focus while letting the portaled side sheet
+        // open whenever Settings or search calls `requestAppearancePanel`.
+        <Show when={accessed() && open()}>
+          <span class="hidden" aria-hidden="true">
+            {control()}
+          </span>
+        </Show>
       }
     >
-      <Show when={instance()} keyed>
-        <AppearanceControl
-          open={open()}
-          onOpen={() => {
-            setPanelTab('global')
-            setOpen(true)
-          }}
-          onClose={() => setOpen(false)}
-          tab={panelTab()}
-          onTabChange={setPanelTab}
-          globalRows={<GlobalAppearanceRows />}
-          globalRowsAfterFonts={<GlobalAppearanceRowsAfterFonts />}
-          terminalRows={<TerminalAppearanceRows runtime={panelRuntime()} />}
-          codeRows={<CodeAppearanceRows />}
-        />
+      <Show
+        when={accessed()}
+        fallback={
+          <ActionButton
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Open appearance settings"
+            tooltipIcon={<Palette aria-hidden="true" />}
+            aria-label="Appearance settings"
+            onClick={() => {
+              // The top bar's button always opens on Global; the Settings links name their tab.
+              setPanelTab('global')
+              setOpen(true)
+              setAccessed(true)
+            }}
+          >
+            <Palette aria-hidden="true" />
+          </ActionButton>
+        }
+      >
+        {control()}
       </Show>
     </Show>
   )

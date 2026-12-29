@@ -790,7 +790,7 @@ test.describe('with a supported GitButler on PATH and worktrees on Auto', () => 
 // fits its dialog across, and its last control can be scrolled to with the wheel (a clipped page
 // that cannot scroll is the failure this catches).
 /** The Settings tabs that open the Appearance panel on their tab instead of a page. */
-const APPEARANCE_PANEL_TABS = ['Appearance', 'Terminal', 'Code']
+const APPEARANCE_PANEL_TABS = ['Global', 'Terminal', 'Code']
 const SETTINGS_WINDOWS = [{ name: 'narrow', width: 768, height: 1024 }, ...MAC_WINDOWS]
 for (const window of SETTINGS_WINDOWS) {
   test.describe(`settings at a ${window.name} window`, () => {
@@ -815,19 +815,17 @@ for (const window of SETTINGS_WINDOWS) {
       const tabs = await dialog.getByRole('tab').allInnerTexts()
       expect(tabs.length).toBeGreaterThan(8)
       for (const name of tabs) {
-        // Appearance, Terminal and Code open the Appearance panel on their own tab, not a page of
+        // Global, Terminal and Code open the Appearance panel on their own tab, not a page of
         // this dialog; the panel is covered by the appearance baselines.
         if (APPEARANCE_PANEL_TABS.includes(name)) {
           await open()
           await dialog.getByRole('tab', { name, exact: true }).first().click()
           const panel = page.getByRole('dialog', { name: 'Appearance', exact: true })
           await expect(panel).toBeVisible()
-          // Terminal and Code open the panel on their own tab; Appearance opens it on its first.
-          if (name !== 'Appearance')
-            await expect(panel.getByRole('tab', { name, exact: true })).toHaveAttribute(
-              'aria-selected',
-              'true'
-            )
+          await expect(panel.getByRole('tab', { name, exact: true })).toHaveAttribute(
+            'aria-selected',
+            'true'
+          )
           await expectInsideWindow(page, panel, 0)
           await page.keyboard.press('Escape')
           await expect(panel).toBeHidden()

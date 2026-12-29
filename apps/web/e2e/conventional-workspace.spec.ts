@@ -4099,7 +4099,7 @@ for (const { width, fontSize } of [
 
     const tablist = settings.getByRole('tablist', { name: 'Settings sections' })
     const account = tablist.getByRole('tab', { name: 'Account & app', exact: true })
-    const appearance = tablist.getByRole('tab', { name: 'Appearance', exact: true })
+    const globalAppearance = tablist.getByRole('tab', { name: 'Global', exact: true })
     const workspacesTab = tablist.getByRole('tab', { name: 'Your workspaces', exact: true })
     const agentsTab = tablist.getByRole('tab', { name: 'Agents', exact: true })
     const archived = tablist.getByRole('tab', { name: 'Archived sessions', exact: true })
@@ -4107,18 +4107,8 @@ for (const { width, fontSize } of [
     await expect(tablist).toHaveAttribute('aria-orientation', rail ? 'vertical' : 'horizontal')
 
     await account.focus()
-    await page.keyboard.press(next)
-    await expect(appearance).toBeFocused()
-    await expect(appearance).toHaveAttribute('aria-selected', 'true')
-    await expect(page).toHaveURL(/#settings\/appearance$/)
 
-    // Terminal and Code sit beside Appearance in the Account group.
-    for (const section of ['terminal', 'code']) {
-      await page.keyboard.press(next)
-      await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
-    }
-
-    // The Machines group sits before Workspaces. Every arrow moves the
+    // The Machines group sits right after Account, before Workspaces. Every arrow moves the
     // real focus, selects the tab, and navigates its own settings route.
     for (const [label, href] of [
       ['Your machines', /#settings\/machines$/],
@@ -4137,7 +4127,7 @@ for (const { width, fontSize } of [
     }
 
     // The Workspaces group (directory, then the selected workspace's own
-    // sections) sits between Machines and Workflows in the same tab order.
+    // sections) sits between Machines and Agents & input in the same tab order.
     await page.keyboard.press(next)
     await expect(workspacesTab).toBeFocused()
     await expect(workspacesTab).toHaveAttribute('aria-selected', 'true')
@@ -4155,6 +4145,30 @@ for (const { width, fontSize } of [
     await expect(agentsTab).toBeFocused()
     await expect(agentsTab).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/agents$/)
+
+    for (const section of [
+      'source-control',
+      'input-notifications',
+      'voice',
+      'prompts',
+      'keyboard',
+    ]) {
+      await page.keyboard.press(next)
+      await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
+    }
+
+    // The Appearance group sits below Agents & input: Top bar, Global, Terminal and Code.
+    await page.keyboard.press(next)
+    await expect(tablist.getByRole('tab', { name: 'Top bar', exact: true })).toBeFocused()
+    await expect(page).toHaveURL(/#settings\/top-bar$/)
+    await page.keyboard.press(next)
+    await expect(globalAppearance).toBeFocused()
+    await expect(globalAppearance).toHaveAttribute('aria-selected', 'true')
+    await expect(page).toHaveURL(/#settings\/appearance$/)
+    for (const section of ['terminal', 'code']) {
+      await page.keyboard.press(next)
+      await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
+    }
 
     await page.keyboard.press('Home')
     await expect(account).toBeFocused()

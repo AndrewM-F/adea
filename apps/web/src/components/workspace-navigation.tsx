@@ -3808,6 +3808,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get showTitleControls() {
       return activeAppId() === 'source-control'
     },
+    onSearch: openSearch,
+    onOpenSettings: () => openSettings('workspace-general'),
+    onOpenHelp: () => appCommands?.openHelp(),
     sidebarMount: setSidebarActionMount,
     get showSidebarDivider() {
       return contextualUtilitiesAvailable()

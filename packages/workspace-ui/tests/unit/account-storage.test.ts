@@ -381,6 +381,9 @@ const DEVICE_KEYS: ReadonlySet<string> = new Set([
   'adea:shortcut-sync:v1',
   'adea:terminal-session-tips:v1',
   'adea:thread-title:v1',
+  // The buttons a person shows in this window's top bar, and the event that tells its other parts.
+  'adea:top-bar-preferences',
+  'adea:top-bar-preferences:v1',
   'adea:voice-legacy-dictation-migrated:v1',
   'adea:workspace-history-maximum:v1',
   'adea:workspace-preferences:v1',

@@ -428,7 +428,7 @@ function Harness() {
           ...adeaSections.slice(0, appearanceSettingsPlacement.position),
           {
             id: 'appearance',
-            label: 'Appearance',
+            label: appearanceSettingsPlacement.label,
             group: appearanceSettingsPlacement.group,
             icon: <Palette aria-hidden="true" />,
             // The app forwards this tab to the right-pane panel, so it has no panel of its own.

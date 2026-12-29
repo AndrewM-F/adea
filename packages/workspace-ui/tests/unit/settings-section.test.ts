@@ -34,8 +34,6 @@ describe('Adea settings sections', () => {
   test('Settings holds the workspace sections between Account and Automations', () => {
     expect(settingsSections).toEqual([
       'account',
-      'terminal',
-      'code',
       'machines',
       'machine-execution',
       'machine-agents',
@@ -54,6 +52,9 @@ describe('Adea settings sections', () => {
       'voice',
       'prompts',
       'keyboard',
+      'top-bar',
+      'terminal',
+      'code',
       'privacy-data',
       'device-sync',
       'archived-sessions',
@@ -70,9 +71,20 @@ describe('Adea settings sections', () => {
     expect(settingsSectionHash('workspace-general')).toBe('#settings/workspace-general')
   })
 
-  test('the framework Appearance section sits after Account in the Account group', () => {
-    expect(appearanceSettingsPlacement).toEqual({ position: 1, group: 'Account' })
+  test('the Appearance group sits below Agents & input with Top bar above Global, Terminal and Code', () => {
+    expect(appearanceSettingsPlacement).toEqual({
+      position: settingsSections.indexOf('terminal'),
+      group: 'Appearance',
+      label: 'Global',
+    })
     expect(groupOf('account')).toBe('Account')
+    expect(groupOf('top-bar')).toBe('Appearance')
+    expect(labelOf('top-bar')).toBe('Top bar')
+    expect(groupOf('terminal')).toBe('Appearance')
+    expect(groupOf('code')).toBe('Appearance')
+    expect(settingsSections.indexOf('top-bar')).toBe(settingsSections.indexOf('keyboard') + 1)
+    expect(settingsSections.indexOf('terminal')).toBe(settingsSections.indexOf('top-bar') + 1)
+    expect(settingsSections.indexOf('code')).toBe(settingsSections.indexOf('terminal') + 1)
   })
 
   test('Sync sits in Data & access, after Privacy & data', () => {
@@ -130,7 +142,14 @@ describe('Adea settings sections', () => {
     const groups = [
       ...new Set(orderSettingsPages(settingsPageContributions()).map((entry) => entry.group)),
     ]
-    expect(groups).toEqual(['Account', 'Machines', 'Workspaces', 'Agents & input', 'Data & access'])
+    expect(groups).toEqual([
+      'Account',
+      'Machines',
+      'Workspaces',
+      'Agents & input',
+      'Appearance',
+      'Data & access',
+    ])
     expect(settingsSections).not.toContain('updates')
   })
 

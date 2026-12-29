@@ -25,6 +25,7 @@ import { CapabilityList } from './capability-card'
 import { DeviceSyncSettings } from './device-sync-settings'
 import { KeyboardShortcutsSettings } from './keyboard-shortcuts-settings'
 import { PromptTemplatesSettings } from './prompt-templates-ui'
+import { TopBarSettings } from './top-bar-settings'
 import { focusSettingsSection, keepSettingsFocus } from './settings-focus'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
@@ -722,6 +723,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={props.section === 'keyboard'}>
         <KeyboardShortcutsSettings />
+      </Show>
+      <Show when={props.section === 'top-bar'}>
+        <TopBarSettings />
       </Show>
       <Show when={props.section === 'privacy-data'}>
         <Section title="On this computer" help="Private messages never leave your machines.">

@@ -61,3 +61,17 @@ test('a request opens the panel on what is saved now, not on what an earlier ope
   requestAppearancePanel('global')
   expect((await until(sizeField)).value).toBe('15')
 })
+
+test('hiding the top-bar button omits the trigger while keeping Settings hand-over working', async () => {
+  dispose = render(
+    () => (
+      <ThemeProvider>
+        <WorkspaceAppearanceControl showButton={false} />
+      </ThemeProvider>
+    ),
+    document.body
+  )
+  expect(document.querySelector('button[aria-label="Appearance settings"]')).toBeNull()
+  requestAppearancePanel('global')
+  expect(await until(sizeField)).toBeTruthy()
+})

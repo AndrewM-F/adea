@@ -421,20 +421,25 @@ test('missing desktop bridge degrades private health and offers no System Settin
 })
 
 test('Settings holds a Workspaces group between Account and Workflows', async ({ page }) => {
-  // With the theme provider the framework's Appearance section is listed too, after Account.
+  // With the theme provider the framework's Appearance section is listed too, as Global in the
+  // Appearance group below Agents & input.
   await openSettingsHarness(page, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   const tablist = dialog.getByRole('tablist', { name: 'Settings sections' })
   const adeaLabels = settingsSections.map((section) => settingsLabel(section))
+  const terminalIndex = settingsSections.indexOf('terminal')
   await expect(tablist.getByRole('tab')).toHaveText([
-    adeaLabels[0]!,
-    'Appearance',
-    ...adeaLabels.slice(1),
+    ...adeaLabels.slice(0, terminalIndex),
+    'Global',
+    ...adeaLabels.slice(terminalIndex),
   ])
   const labels = await tablist.getByRole('tab').allTextContents()
-  expect(labels.indexOf('Your workspaces')).toBeGreaterThan(labels.indexOf('Appearance'))
+  expect(labels.indexOf('Your workspaces')).toBeGreaterThan(labels.indexOf('Account & app'))
   expect(labels.indexOf('Your workspaces')).toBeLessThan(labels.indexOf('Agents'))
-  for (const group of ['Account', 'Workspaces', 'Agents & input', 'Data & access'])
+  expect(labels.indexOf('Top bar')).toBeGreaterThan(labels.indexOf('Keyboard shortcuts'))
+  expect(labels.indexOf('Global')).toBeGreaterThan(labels.indexOf('Top bar'))
+  expect(labels.indexOf('Global')).toBeLessThan(labels.indexOf('Terminal'))
+  for (const group of ['Account', 'Workspaces', 'Agents & input', 'Appearance', 'Data & access'])
     await expect(tablist.getByText(group, { exact: true }).first()).toBeVisible()
 })
 

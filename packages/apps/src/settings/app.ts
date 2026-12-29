@@ -14,6 +14,7 @@ import {
   MessagesSquare,
   Mic,
   Network,
+  PanelTop,
   Play,
   RefreshCw,
   Server,
@@ -147,6 +148,13 @@ export const settingsApp = defineApp({
       group: 'Agents & input',
       icon: Keyboard,
       description: 'Every chord ADEA binds, and where it works.',
+    }),
+    shellPage({
+      id: 'top-bar',
+      label: 'Top bar',
+      group: 'Appearance',
+      icon: PanelTop,
+      description: 'Choose which action buttons show in the top bar and their order.',
     }),
     shellPage({
       id: 'privacy-data',
