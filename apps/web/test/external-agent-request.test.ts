@@ -611,6 +611,147 @@ const subscribeBody = (url = CALLBACK, extra: Record<string, unknown> = {}) => (
   },
 })
 
+const MODERN_VERSION = '2026-07-28'
+const modernRequest = (
+  token: string | null,
+  method: string,
+  params: Record<string, unknown> = {},
+  headers: Record<string, string> = {}
+) => {
+  const request = mcp(token, {
+    jsonrpc: '2.0',
+    id: 1,
+    method,
+    params: {
+      ...params,
+      _meta: {
+        'io.modelcontextprotocol/protocolVersion': MODERN_VERSION,
+        'io.modelcontextprotocol/clientCapabilities': {},
+      },
+    },
+  })
+  request.headers.set('MCP-Protocol-Version', MODERN_VERSION)
+  request.headers.set('Mcp-Method', method)
+  if (method === 'tools/call' && typeof params.name === 'string')
+    request.headers.set('Mcp-Name', params.name)
+  for (const [name, value] of Object.entries(headers)) request.headers.set(name, value)
+  return request
+}
+
+test('MCP 2.0 discovery exposes the authenticated dot event and reply without a handshake', async () => {
+  const memory = memoryStore()
+  const dot = await connect(memory, 'openai_dot')
+  const grok = await connect(memory, 'grok_bot')
+  const call = async (token: string | null, method: string, params: Record<string, unknown> = {}) =>
+    externalAgentMcpResponse(modernRequest(token, method, params), memory.store)
+  expect((await call(null, 'server/discover')).status).toBe(401)
+  const discovery = await (await call(dot.token, 'server/discover')).json()
+  expect(discovery).toMatchObject({
+    result: {
+      resultType: 'complete',
+      supportedVersions: expect.arrayContaining([MODERN_VERSION]),
+      capabilities: { tools: {}, events: {} },
+      ttlMs: 0,
+      cacheScope: 'private',
+    },
+  })
+  const probe = await externalAgentMcpResponse(
+    mcp(dot.token, { jsonrpc: '2.0', id: 1, method: 'server/discover' }),
+    memory.store
+  )
+  expect(await probe.json()).toMatchObject({
+    result: { resultType: 'complete', capabilities: { events: {} } },
+  })
+  const otherDiscovery = await (await call(grok.token, 'server/discover')).json()
+  expect(otherDiscovery.result.capabilities.events).toBeUndefined()
+  const events = await (await call(dot.token, 'events/list')).json()
+  expect(events.result).toMatchObject({
+    resultType: 'complete',
+    events: [{ name: EXTERNAL_AGENT_EVENT_NAME, delivery: ['webhook'] }],
+  })
+  const tools = await (await call(dot.token, 'tools/list')).json()
+  expect(tools.result).toMatchObject({
+    resultType: 'complete',
+    ttlMs: 0,
+    cacheScope: 'private',
+    tools: [{ name: 'reply' }],
+  })
+})
+
+test('MCP 2.0 subscribes, answers a claim and unsubscribes with the existing authorization', async () => {
+  const memory = memoryStore()
+  const dot = await connect(memory, 'openai_dot')
+  const other = await connect(memory, 'openai_dot')
+  const seen: Request[] = []
+  const at = new Date('2026-12-14T15:00:00Z')
+  const call = async (token: string, method: string, params: Record<string, unknown>) =>
+    (
+      await externalAgentMcpResponse(
+        modernRequest(token, method, params),
+        memory.store,
+        () => at,
+        echoingCallback(seen)
+      )
+    ).json()
+  const subscribed = await call(dot.token, 'events/subscribe', subscribeBody().params)
+  expect(subscribed.result).toMatchObject({
+    resultType: 'complete',
+    cursor: null,
+    truncated: false,
+  })
+  expect(seen).toHaveLength(1)
+  const claim = await deliver(memory, dot.connection.id, 'modern-event-1', 'message')
+  const args = { name: 'reply', arguments: { claim, text: 'Hello', reply_id: 'modern-reply' } }
+  const crossed = await call(other.token, 'tools/call', args)
+  expect(crossed.result).toMatchObject({ resultType: 'complete', isError: true })
+  const reply = await call(dot.token, 'tools/call', args)
+  expect(reply.result).toMatchObject({
+    resultType: 'complete',
+    structuredContent: { outcome: 'delivered' },
+  })
+  expect((await call(dot.token, 'tools/call', args)).result).toMatchObject({
+    resultType: 'complete',
+    structuredContent: { outcome: 'already_delivered' },
+  })
+  const deleted = await call(dot.token, 'events/unsubscribe', {
+    name: EXTERNAL_AGENT_EVENT_NAME,
+    arguments: {},
+    delivery: { mode: 'webhook', url: CALLBACK },
+  })
+  expect(deleted.result).toMatchObject({ resultType: 'complete' })
+  expect(memory.subscriptions).toHaveLength(0)
+})
+
+test('MCP 2.0 rejects a mismatched method or tool header before any write', async () => {
+  const memory = memoryStore()
+  const dot = await connect(memory, 'openai_dot')
+  const seen: Request[] = []
+  const request = modernRequest(dot.token, 'events/subscribe', subscribeBody().params, {
+    'Mcp-Method': 'tools/list',
+  })
+  const response = await externalAgentMcpResponse(
+    request,
+    memory.store,
+    () => new Date(),
+    echoingCallback(seen)
+  )
+  expect(response.status).toBe(400)
+  expect(await response.json()).toMatchObject({ error: { code: -32020 } })
+  expect(memory.subscriptions).toHaveLength(0)
+  expect(seen).toHaveLength(0)
+  const mismatchedTool = await externalAgentMcpResponse(
+    modernRequest(
+      dot.token,
+      'tools/call',
+      { name: 'reply', arguments: {} },
+      { 'Mcp-Name': 'other' }
+    ),
+    memory.store
+  )
+  expect(mismatchedTool.status).toBe(400)
+  expect(await mismatchedTool.json()).toMatchObject({ error: { code: -32020 } })
+})
+
 test('a dot subscribes after its callback echoes a signed challenge; only the device can open it', async () => {
   const memory = memoryStore()
   const link = await connect(memory, 'openai_dot')

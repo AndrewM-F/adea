@@ -488,6 +488,9 @@ export async function externalAgentSubscriptionsResponse(
 // ---- MCP (Streamable HTTP, JSON responses) -------------------------------------------------
 
 const MCP_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
+const MCP_MODERN_VERSION = '2026-07-28'
+const MCP_SUPPORTED_VERSIONS = [MCP_MODERN_VERSION, ...MCP_PROTOCOL_VERSIONS]
+const MCP_SERVER_INFO = { name: 'adea', title: 'ADEA', version: '1.0.0' }
 const MCP_INSTRUCTIONS =
   'ADEA is a chat app. When a message from ADEA reaches you, it comes with a claim (xac_...). ' +
   'Answer it by calling the reply tool with that claim, your full answer, and a unique reply_id. ' +
@@ -502,13 +505,30 @@ const CALLBACK_URL_MAX_CHARS = 2048
 
 type JsonRpcId = string | number | null
 
-function rpc(id: JsonRpcId, result: unknown) {
-  return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'cache-control': 'no-store' } })
+function rpc(id: JsonRpcId, result: Record<string, unknown>, modern = false, cacheable = false) {
+  const body = modern
+    ? {
+        ...result,
+        resultType: 'complete',
+        ...(cacheable ? { ttlMs: 0, cacheScope: 'private' } : {}),
+        _meta: { 'io.modelcontextprotocol/serverInfo': MCP_SERVER_INFO },
+      }
+    : result
+  return Response.json(
+    { jsonrpc: '2.0', id, result: body },
+    { headers: { 'cache-control': 'no-store' } }
+  )
 }
 
-function rpcError(id: JsonRpcId, code: number, message: string, status = 200) {
+function rpcError(
+  id: JsonRpcId,
+  code: number,
+  message: string,
+  status = 200,
+  data?: Record<string, unknown>
+) {
   return Response.json(
-    { jsonrpc: '2.0', id, error: { code, message } },
+    { jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } },
     { status, headers: { 'cache-control': 'no-store' } }
   )
 }
@@ -666,7 +686,8 @@ async function subscribe(
   link: ExternalAgentBearerLink,
   store: ExternalAgentMcpStore,
   at: Date,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  modern: boolean
 ): Promise<Response> {
   const delivery = isRecord(params.delivery) ? params.delivery : {}
   if (params.name !== EXTERNAL_AGENT_EVENT_NAME)
@@ -741,12 +762,16 @@ async function subscribe(
       )
     throw error
   }
-  return rpc(id, {
-    id: subscriptionId,
-    refreshBefore: refreshBefore.toISOString(),
-    cursor: null,
-    truncated: false,
-  })
+  return rpc(
+    id,
+    {
+      id: subscriptionId,
+      refreshBefore: refreshBefore.toISOString(),
+      cursor: null,
+      truncated: false,
+    },
+    modern
+  )
 }
 
 /**
@@ -783,24 +808,66 @@ export async function externalAgentMcpResponse(
   const link = await store.link(tokenDigest, now())
   if (!link || (link.state === 'revoked' && message.method !== 'tools/call'))
     return unauthorized(request)
+  // A modern request carries its protocol version on each call; do not infer it from a
+  // previous authenticated request. Discovery also supports a versionless capability probe.
+  const metadata = params['_meta']
+  const meta = isRecord(metadata) ? metadata : {}
+  const version = meta['io.modelcontextprotocol/protocolVersion']
+  const headerVersion = request.headers.get('mcp-protocol-version')
+  const discovery = message.method === 'server/discover'
+  const modern = discovery || version !== undefined || headerVersion === MCP_MODERN_VERSION
+  if (modern && (!discovery || version !== undefined || headerVersion !== null)) {
+    if (
+      typeof version !== 'string' ||
+      !isRecord(meta['io.modelcontextprotocol/clientCapabilities'])
+    )
+      return rpcError(id, -32602, 'Missing per-request MCP protocol metadata', 400)
+    if (version !== MCP_MODERN_VERSION)
+      return rpcError(id, -32022, 'UnsupportedProtocolVersion', 400, {
+        supported: MCP_SUPPORTED_VERSIONS,
+      })
+    if (
+      headerVersion !== version ||
+      request.headers.get('mcp-method') !== message.method ||
+      (message.method === 'tools/call' && request.headers.get('mcp-name') !== params.name)
+    )
+      return rpcError(id, -32020, 'HeaderMismatch', 400)
+  } else if (
+    discovery &&
+    request.headers.has('mcp-method') &&
+    request.headers.get('mcp-method') !== message.method
+  ) {
+    return rpcError(id, -32020, 'HeaderMismatch', 400)
+  }
+  const respond = (result: Record<string, unknown>, cacheable = false) =>
+    rpc(id, result, modern, cacheable)
   switch (message.method) {
+    case 'server/discover':
+      return respond(
+        {
+          supportedVersions: MCP_SUPPORTED_VERSIONS,
+          capabilities: { tools: {}, ...(link.provider === 'openai_dot' ? { events: {} } : {}) },
+          instructions: MCP_INSTRUCTIONS,
+        },
+        true
+      )
     case 'initialize': {
       const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : ''
-      return rpc(id, {
+      return respond({
         protocolVersion: MCP_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false }, events: {} },
-        serverInfo: { name: 'adea', title: 'ADEA', version: '1.0.0' },
+        serverInfo: MCP_SERVER_INFO,
         instructions: MCP_INSTRUCTIONS,
       })
     }
     case 'ping':
-      return rpc(id, {})
+      return respond({})
     case 'tools/list':
-      return rpc(id, { tools: [EXTERNAL_AGENT_REPLY_TOOL] })
+      return respond({ tools: [EXTERNAL_AGENT_REPLY_TOOL] }, true)
     case 'events/list':
-      return rpc(id, { events: link.provider === 'openai_dot' ? [EXTERNAL_AGENT_EVENT] : [] })
+      return respond({ events: link.provider === 'openai_dot' ? [EXTERNAL_AGENT_EVENT] : [] })
     case 'events/subscribe':
-      return subscribe(id, params, link, store, now(), fetchImpl)
+      return subscribe(id, params, link, store, now(), fetchImpl, modern)
     case 'events/unsubscribe': {
       const delivery = isRecord(params.delivery) ? params.delivery : {}
       if (typeof params.name === 'string' && typeof delivery.url === 'string')
@@ -808,7 +875,7 @@ export async function externalAgentMcpResponse(
           connectionId: link.id,
           id: await subscriptionIdOf(link.id, delivery.url, params.name),
         })
-      return rpc(id, {})
+      return respond({})
     }
     case 'tools/call': {
       if (params.name !== EXTERNAL_AGENT_REPLY_TOOL.name)
@@ -818,17 +885,15 @@ export async function externalAgentMcpResponse(
       const text = typeof args.text === 'string' ? args.text : ''
       const replyId = typeof args.reply_id === 'string' ? args.reply_id.trim() : ''
       if (!EXTERNAL_AGENT_CLAIM.test(claim))
-        return rpc(id, toolText(REFUSAL_TEXT.claim_unknown, true, { refused: 'claim_unknown' }))
+        return respond(toolText(REFUSAL_TEXT.claim_unknown, true, { refused: 'claim_unknown' }))
       if (!text.trim() || text.length > EXTERNAL_AGENT_REPLY_MAX_CHARS)
-        return rpc(
-          id,
+        return respond(
           toolText(`The answer must be 1 to ${EXTERNAL_AGENT_REPLY_MAX_CHARS} characters.`, true, {
             refused: 'text_invalid',
           })
         )
       if (!EXTERNAL_AGENT_REPLY_ID.test(replyId))
-        return rpc(
-          id,
+        return respond(
           toolText(
             'reply_id must be 1 to 128 letters, digits, dot, dash, colon or underscore.',
             true,
@@ -845,7 +910,7 @@ export async function externalAgentMcpResponse(
       })
       if ('refused' in target) {
         if (target.refused === 'connection_unknown') return unauthorized(request)
-        return rpc(id, toolText(REFUSAL_TEXT[target.refused], true, { refused: target.refused }))
+        return respond(toolText(REFUSAL_TEXT[target.refused], true, { refused: target.refused }))
       }
       const sealed = await sealExternalAgentReply({
         recipientKey: target.recipientKey,
@@ -861,10 +926,9 @@ export async function externalAgentMcpResponse(
       const stored = await store.store(target, { replyId, sealed })
       if (typeof stored !== 'string') {
         if (stored.refused === 'connection_unknown') return unauthorized(request)
-        return rpc(id, toolText(REFUSAL_TEXT[stored.refused], true, { refused: stored.refused }))
+        return respond(toolText(REFUSAL_TEXT[stored.refused], true, { refused: stored.refused }))
       }
-      return rpc(
-        id,
+      return respond(
         toolText(
           stored === 'duplicate'
             ? 'Already delivered to ADEA.'
