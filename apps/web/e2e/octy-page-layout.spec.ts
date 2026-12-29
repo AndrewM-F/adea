@@ -1,5 +1,5 @@
 import { defaultPushPreferences } from '@adea-ai/types/push'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import axe from 'axe-core'
 import { resolve } from 'node:path'
 
@@ -300,6 +300,37 @@ const hidden = (page: Page, selector: string) =>
     selector
   )
 
+/** The sides on which what scrolls or clips around `control` hides a part of it. */
+const cutOff = (control: Locator) =>
+  control.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    let [left, top, right, bottom] = [0, 0, window.innerWidth, window.innerHeight]
+    for (let around = element.parentElement; around; around = around.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(around)
+      const edge = around.getBoundingClientRect()
+      if (overflowX !== 'visible') {
+        left = Math.max(left, edge.left + around.clientLeft)
+        right = Math.min(right, edge.left + around.clientLeft + around.clientWidth)
+      }
+      if (overflowY !== 'visible') {
+        top = Math.max(top, edge.top + around.clientTop)
+        bottom = Math.min(bottom, edge.top + around.clientTop + around.clientHeight)
+      }
+    }
+    const over = {
+      left: left - box.left,
+      top: top - box.top,
+      right: box.right - right,
+      bottom: box.bottom - bottom,
+    }
+    return Object.entries(over)
+      .filter(([, by]) => by > 1)
+      .map(
+        ([side, by]) =>
+          `${side} by ${Math.round(by)} of ${Math.round(box.width)}×${Math.round(box.height)}`
+      )
+  })
+
 for (const textSize of ['100%', '150%', '200%'])
   test.describe(`Octy with ${textSize} text`, () => {
     test.use({ hasTouch: true })
@@ -353,6 +384,60 @@ for (const textSize of ['100%', '150%', '200%'])
         expect(await hidden(page, 'nav[aria-label="Octy"] a')).toEqual([])
       })
     }
+
+    for (const [width, height] of [
+      [390, 844],
+      [844, 390],
+      [1180, 820],
+    ] as const)
+      test(`searching tasks by keyboard shows what has focus at ${width}×${height}`, async ({
+        page,
+        consoleGuard,
+      }) => {
+        consoleGuard.expect(ABORTED_EVENTS)
+        await page.setViewportSize({ width, height })
+        await mockWorkspace(page)
+        await page.route(`**/api/v1/workspaces/${workspace.id}/tasks`, (route) =>
+          route.fulfill(json([...tasks('in_progress', 39), ...tasks('in_review', 41)]))
+        )
+        await page.route(`**/api/v1/workspaces/${workspace.id}/lead-turns**`, (route) =>
+          route.fulfill(json({ leadTurns: [] }))
+        )
+        await open(page, '/tasks', 'Tasks', textSize)
+        const search = page.getByRole('button', { name: 'Search tasks' })
+        await search.press('Enter')
+        const field = page.getByRole('searchbox', { name: 'Search tasks' })
+        await expect(field).toBeFocused()
+
+        const statuses = page.getByRole('group', { name: 'Filter by status' }).getByRole('button')
+        const count = await statuses.count()
+        await page.keyboard.press('Tab')
+        for (let index = 0; index < count; index++) {
+          await page.keyboard.press('Tab')
+          await expect(statuses.nth(index)).toBeFocused()
+          await expect.poll(() => cutOff(statuses.nth(index))).toEqual([])
+        }
+        for (let index = count - 2; index >= 0; index--) {
+          await page.keyboard.press('Shift+Tab')
+          await expect(statuses.nth(index)).toBeFocused()
+          await expect.poll(() => cutOff(statuses.nth(index))).toEqual([])
+        }
+
+        const ready = statuses.filter({ hasText: 'Ready for review' })
+        await ready.press('Space')
+        await expect(ready).toHaveAttribute('aria-pressed', 'true')
+        // The rows come in pages, so the last one is drawn once the end of the others is near.
+        const row = (index: number) => page.locator(`[data-task-row="in_review-${index}"]`)
+        await row(39).scrollIntoViewIfNeeded()
+        await expect(row(40)).toBeAttached()
+        await row(40).focus()
+        await expect(row(40)).toBeFocused()
+        await expect.poll(() => cutOff(row(40))).toEqual([])
+
+        await field.press('Escape')
+        await expect(search).toBeFocused()
+        await expect.poll(() => cutOff(search)).toEqual([])
+      })
 
     test('turning the phone keeps the task in hand in view', async ({ page, consoleGuard }) => {
       consoleGuard.expect(ABORTED_EVENTS)
