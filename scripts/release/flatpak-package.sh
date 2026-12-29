@@ -6,7 +6,7 @@
 #
 # Without --tag it takes the newest Daily. The release's own linux-x64 archive is the payload, checked
 # against its release.json. The recipe is staged by the same code that stages it for a release.
-# flatpak-builder needs user namespaces.
+# flatpak-builder needs user namespaces, so .github/workflows/flatpak-package.yml runs it.
 #
 # It writes Adea-<tag>-linux-x64.flatpak, its .sha256, the staged recipe/ and build.log.
 set -euo pipefail

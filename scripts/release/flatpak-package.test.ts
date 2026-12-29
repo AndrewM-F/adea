@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -40,4 +40,17 @@ test('a machine without user namespaces is refused before anything is fetched', 
   expect(result.status).toBe(1)
   expect(result.stdout).toContain('does not allow user namespaces')
   expect(result.wrote).toBe(false)
+})
+
+test('the build job publishes nothing and does not keep the package', () => {
+  const workflow = readFileSync(
+    resolve(import.meta.dir, '../../.github/workflows/flatpak-package.yml'),
+    'utf8'
+  )
+  expect(workflow).toContain('scripts/release/flatpak-package.sh')
+  expect(workflow).toContain('contents: read')
+  expect(workflow).not.toContain('secrets.')
+  const kept = workflow.slice(workflow.indexOf('actions/upload-artifact'))
+  expect(kept).toContain('build.log')
+  expect(kept).not.toMatch(/\.flatpak$/m)
 })
