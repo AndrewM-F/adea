@@ -110,7 +110,6 @@ const CHAT_ATTACH_TIMEOUT_MESSAGE =
 
 /** The longest the launch screen stays over a started agent whose chat takes no text yet. */
 const LAUNCH_HOLD_MS = 15_000
-const LAUNCH_HOLD_POLL_MS = 50
 
 /**
  * One Dev session shown as chat: the RuntimeSession's structured transcript
@@ -271,13 +270,24 @@ export function DevSessionChat(
     keepLaunchText(active.runtimeSessionId, '')
     setConversation(next)
   }
+  let refreshLaunchHold: (() => void) | undefined
+  createEffect(
+    () => props.target.followsAgent,
+    () => refreshLaunchHold?.()
+  )
   createEffect(launchHeld, (held) => {
     if (!held) return
     const since = Date.now()
-    const timer = setInterval(() => {
+    let finished = false
+    let observer: MutationObserver | undefined
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    const finish = (force: boolean) => {
+      if (finished) return
       const ready = untrack(() => props.target).followsAgent !== false && chatInput()
-      if (!ready && Date.now() - since < LAUNCH_HOLD_MS) return
-      clearInterval(timer)
+      if (!ready && !force && Date.now() - since < LAUNCH_HOLD_MS) return
+      finished = true
+      observer?.disconnect()
+      if (deadline !== undefined) clearTimeout(deadline)
       const typing = document.activeElement?.closest('[data-dev-session-launch]') != null
       takeLaunchText()
       setLaunchingId(undefined)
@@ -286,8 +296,25 @@ export function DevSessionChat(
       if (!input) return
       input.focus()
       input.setSelectionRange(input.value.length, input.value.length)
-    }, LAUNCH_HOLD_POLL_MS)
-    return () => clearInterval(timer)
+    }
+    refreshLaunchHold = () => finish(false)
+    if (surface && typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => finish(false))
+      observer.observe(surface, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled'],
+      })
+    }
+    deadline = setTimeout(() => finish(true), Math.max(0, LAUNCH_HOLD_MS - (Date.now() - since)))
+    finish(false)
+    return () => {
+      finished = true
+      observer?.disconnect()
+      if (deadline !== undefined) clearTimeout(deadline)
+      refreshLaunchHold = undefined
+    }
   })
   // Another window of this session changed its unsent draft: show it here too (adea#404).
   createEffect(

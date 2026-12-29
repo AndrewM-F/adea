@@ -219,6 +219,8 @@ export type FileStreamRelay = {
    *  inbound closed, provider cleanup, no reply frame). */
   dispose(input: { identity: ChannelIdentity; streamId: string }): RelayResult<RelayStreamAccepted>
   sweep(): void
+  /** Stops the expiry sweep timer when the shell quits. */
+  stop(): void
 }
 
 /**
@@ -253,6 +255,31 @@ export function createFileStreamRelay(input: {
 }): FileStreamRelay {
   const now = input.now ?? Date.now
   const sessions = new Map<string, RelaySession>()
+  let sweepTimer: ReturnType<typeof setTimeout> | undefined
+
+  function clearSweepTimer(): void {
+    if (sweepTimer === undefined) return
+    clearTimeout(sweepTimer)
+    sweepTimer = undefined
+  }
+
+  /** Wakes the sweep when the next session expires, and keeps no timer while none is bound. */
+  function scheduleSweep(): void {
+    clearSweepTimer()
+    if (sessions.size === 0) return
+    let next = Number.POSITIVE_INFINITY
+    for (const session of sessions.values()) next = Math.min(next, session.expiresAt)
+    if (!Number.isFinite(next)) return
+    sweepTimer = setTimeout(
+      () => {
+        sweepTimer = undefined
+        sweepSessions()
+        scheduleSweep()
+      },
+      Math.max(1, next - now())
+    )
+    sweepTimer.unref?.()
+  }
 
   function publishFrame(streamId: string, frame: DevStreamFrame): void {
     for (const { envelope, json } of serializedRelayFrames(streamId, frame))
@@ -261,6 +288,7 @@ export function createFileStreamRelay(input: {
 
   function teardown(session: RelaySession, announceAbandon: boolean): void {
     sessions.delete(session.grant.grantId)
+    if (sessions.size === 0) clearSweepTimer()
     session.inbound.markClosed()
     try {
       session.onClose?.()
@@ -388,6 +416,7 @@ export function createFileStreamRelay(input: {
       } catch (error) {
         session.close('incompatible', error instanceof Error ? error.message : 'provider failed')
       }
+      if (sessions.has(grant.grantId)) scheduleSweep()
       return { status: 'granted', grant }
     },
 
@@ -442,6 +471,11 @@ export function createFileStreamRelay(input: {
 
     sweep() {
       sweepSessions()
+      scheduleSweep()
+    },
+
+    stop() {
+      clearSweepTimer()
     },
   }
 }

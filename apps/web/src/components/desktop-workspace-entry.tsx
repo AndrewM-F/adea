@@ -15,6 +15,7 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
 import type { DesktopSession, DesktopSessionState } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -298,8 +299,7 @@ export function DesktopWorkspaceEntry(props: {
     // now and every few minutes.
     if (developerApp) {
       checkMainForUpdates()
-      const timer = setInterval(checkMainForUpdates, DEV_MAIN_CHECK_MS)
-      return () => clearInterval(timer)
+      return visibleInterval(checkMainForUpdates, DEV_MAIN_CHECK_MS)
     }
     void invoke<{ phase: string }>('desktop_update_status')
       .then((snapshot) => noteUpdatePhase(snapshot.phase))
@@ -1424,9 +1424,12 @@ function DesktopWorkspace(props: {
     setChatModelWanted(true)
   }
   onSettled(() => {
-    if (typeof requestIdleCallback === 'function')
-      requestIdleCallback(prefetchDevChat, { timeout: 5_000 })
-    else setTimeout(prefetchDevChat, 2_000)
+    if (typeof requestIdleCallback === 'function') {
+      const idle = requestIdleCallback(prefetchDevChat, { timeout: 5_000 })
+      return () => globalThis.cancelIdleCallback?.(idle)
+    }
+    const timer = setTimeout(prefetchDevChat, 2_000)
+    return () => clearTimeout(timer)
   })
   const accountDeletion = createDesktopAccountDeletion({
     // Read on open only: building Settings never touches the runtime's cloud origin.

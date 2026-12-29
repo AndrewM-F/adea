@@ -1,6 +1,6 @@
 // Opening a guest link replaces the page and the button that asked for it: focus follows, and the
 // suggestion box has it back once a suggestion was sent.
-import { afterAll, afterEach, beforeEach, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, jest, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register({ url: 'https://adea.test/guest' })
@@ -8,13 +8,14 @@ GlobalRegistrator.register({ url: 'https://adea.test/guest' })
 const link = { shareId: 'share-1', token: 't', key: 'k' }
 const real = await import('../src/lib/guest-share-open')
 let sent: string[] = []
+let revoked = false
 void mock.module('../src/lib/guest-share-open', () => ({
   ...real,
   takeGuestLink: () => link,
   keptGuestBinding: () => undefined,
   guestBinding: () => 'binding',
   openGuestShare: async () => ({
-    status: 'open',
+    status: revoked ? 'gone' : 'open',
     opened: {
       allowFeedback: true,
       expiresAt: '2030-01-01T00:00:00.000Z',
@@ -37,6 +38,7 @@ const { GuestSharePage } = await import('../src/components/guest-share-page')
 let dispose: (() => void) | undefined
 beforeEach(() => {
   sent = []
+  revoked = false
 })
 afterEach(() => {
   dispose?.()
@@ -74,4 +76,28 @@ test('focus follows the shared conversation in, and stays in the suggestion box'
   button('Send suggestion').blur()
   await until(() => sent.length === 1 && box.value === '')
   expect(document.activeElement).toBe(box)
+})
+
+test('a revoked conversation leaves a page nobody has touched for a while', async () => {
+  const container = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => <GuestSharePage />, container)
+  const open = () =>
+    [...container.querySelectorAll('button')].find(
+      (each) => each.textContent?.trim() === 'Open shared conversation'
+    )
+  await until(() => Boolean(open()))
+  jest.useFakeTimers()
+  try {
+    open()!.click()
+    await jest.advanceTimersByTimeAsync(10)
+    expect(container.textContent).toContain('Ship it')
+    // Longer than an unattended page keeps its ordinary polls going.
+    await jest.advanceTimersByTimeAsync(20 * 60_000)
+    expect(container.textContent).toContain('Ship it')
+    revoked = true
+    await jest.advanceTimersByTimeAsync(60_000)
+    expect(container.textContent).not.toContain('Ship it')
+  } finally {
+    jest.useRealTimers()
+  }
 })

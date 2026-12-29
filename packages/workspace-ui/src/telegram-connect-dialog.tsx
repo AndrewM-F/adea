@@ -8,6 +8,7 @@ import type {
 } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { JSX } from '@solidjs/web'
 
 import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
@@ -263,13 +264,14 @@ export function MessagingConnectDialog(
       if (revision === loadRevision) setLoadFailed(true)
     }
   }
-  onSettled(() => void refetch())
-  const refresh = setInterval(() => {
-    if (!busy()) void refetch()
-  }, 3000)
+  onSettled(() => {
+    void refetch()
+    return visibleInterval(() => {
+      if (!busy()) void refetch()
+    }, 3000)
+  })
   onCleanup(() => {
     ++loadRevision
-    clearInterval(refresh)
   })
 
   async function change(work: () => Promise<unknown>) {

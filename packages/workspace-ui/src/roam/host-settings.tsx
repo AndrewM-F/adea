@@ -2,7 +2,8 @@ import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import { roamHostText } from './host-status'
 
@@ -37,19 +38,15 @@ export function RoamHostSection(props: {
       setStatus(undefined)
     }
   }
-  let timer: ReturnType<typeof setInterval> | undefined
   createEffect(
     () => {
       const now = status()
       return !now || now.state === 'ready' || now.state === 'off'
     },
-    (settled) => {
+    (settled) =>
       // Faster while something is under way; slowly otherwise, as Roam can also end by itself.
-      timer = setInterval(() => void ask('status'), settled ? 10_000 : 1_000)
-      return () => clearInterval(timer)
-    }
+      visibleInterval(() => void ask('status'), settled ? 10_000 : 1_000)
   )
-  onCleanup(() => clearInterval(timer))
   void ask('status')
 
   const act = async (action: RoamHostAction) => {

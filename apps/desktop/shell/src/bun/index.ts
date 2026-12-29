@@ -850,6 +850,7 @@ nativeWindow.on('blur', () => {
 desktopShellWindow = nativeWindow
 // The main window closing ends the app's windows: pop-outs close too and reopen at the next start.
 nativeWindow.on('close', () => {
+  windowEventRate.dispose()
   linuxCefFocus.dispose()
   if (folderProblem) process.exit(0)
   if (agentOwner === 'roam') requestQualificationQuit()
@@ -1484,7 +1485,7 @@ const appPackages = createAppPackagesHost({
   safeMode: process.argv.includes('--safe-mode') || process.env.ADEA_SAFE_MODE === '1',
   publish: (event, payload) => gateway.publish(event, payload),
 })
-if (!clientOnly) appPackages.watchPersonal()
+const stopPersonalAppsWatch = clientOnly ? () => undefined : appPackages.watchPersonal()
 // Agents get installed apps' MCP servers without the apps being opened: those sidecars start a
 // little after boot, unless background network is off (../network-policy.ts); then the first
 // harness launch that asks starts them.
@@ -2260,10 +2261,7 @@ const fileStreamRelay = createFileStreamRelay({
   listening: (channelIdentity) =>
     gateway.isListening(FILE_STREAM_RELAY_EVENT, channelIdentity.channelId),
 })
-// The relay sweeps abandoned streams only when another opens or frames, so a page that went away
-// left its streams (each a Core viewer receiving all output, and a heartbeat) until then. A
-// minute's sweep reclaims them once their grace runs out.
-setInterval(() => fileStreamRelay.sweep(), 60_000).unref?.()
+// The relay arms its own sweep for the next stream expiry, so an idle shell keeps no timer for it.
 
 /** Relay commands present the channel identity the bridge holds (public
  *  binding values); every relay operation re-proves it against the session
@@ -3013,6 +3011,11 @@ const exitShell = installShellExit({
     for (const stop of [
       // Pop-outs are remembered for the next start; the capture shortcut is released.
       () => appWindows.closeAllForQuit(),
+      () => windowEventRate.dispose(),
+      () => windowOpacity.dispose(),
+      () => linuxCefFocus.dispose(),
+      () => fileStreamRelay.stop(),
+      () => stopPersonalAppsWatch(),
       () => windowCapture.dispose(),
       // Its `gsettings monitor` child would outlive the shell.
       () => systemTheme.dispose(),

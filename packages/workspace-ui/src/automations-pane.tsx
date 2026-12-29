@@ -39,6 +39,7 @@ import {
   onCleanup,
   onSettled,
 } from 'solid-js'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 
 import type {
   Automation,
@@ -174,7 +175,7 @@ export function AutomationsPane(props: {
   )
   createEffect(live, (on) => {
     if (!on) return
-    const timer = setInterval(() => {
+    return visibleInterval(() => {
       const automationId = historyFor()
       if (!automationId) return
       void props.service
@@ -188,7 +189,6 @@ export function AutomationsPane(props: {
         .then(setWorker)
         .catch(() => undefined)
     }, LIVE_HISTORY_MS)
-    return () => clearInterval(timer)
   })
 
   const act = async <T,>(key: string, change: () => Promise<T>): Promise<T | undefined> => {

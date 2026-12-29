@@ -41,6 +41,18 @@ test('a timer that could not be changed is tried again, and no timer is a no-op'
   createWindowEventRate(undefined).setFocused(false)
 })
 
+test('dispose cancels a pending slowdown and ignores later focus changes', () => {
+  const set: number[] = []
+  const rate = createWindowEventRate((ms) => set.push(ms) > 0)
+  rate.setFocused(false)
+  rate.dispose()
+  settle()
+  rate.setFocused(true)
+  rate.setFocused(false)
+  settle()
+  expect(set).toEqual([])
+})
+
 test('a process without the Electrobun wrapper has no timer to change', () => {
   expect(electrobunWindowEventTimer(() => undefined, '/nonexistent/libNativeWrapper.so')).toBe(
     undefined

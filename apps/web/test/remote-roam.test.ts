@@ -53,6 +53,52 @@ test('nothing is followed while the page is hidden or has no network', async () 
   }
 })
 
+test('waiters for a hidden page share one listener set and release it once shown', async () => {
+  const state = { visible: false, onLine: false }
+  const target = new EventTarget()
+  let visibilityListeners = 0
+  let onlineListeners = 0
+  const add = target.addEventListener.bind(target)
+  const remove = target.removeEventListener.bind(target)
+  target.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject) => {
+    if (type === 'visibilitychange') visibilityListeners += 1
+    if (type === 'online') onlineListeners += 1
+    add(type, listener)
+  }) as typeof target.addEventListener
+  target.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject) => {
+    if (type === 'visibilitychange') visibilityListeners -= 1
+    if (type === 'online') onlineListeners -= 1
+    remove(type, listener)
+  }) as typeof target.removeEventListener
+  const doc = Object.assign(target, {})
+  Object.defineProperty(doc, 'visibilityState', {
+    get: () => (state.visible ? 'visible' : 'hidden'),
+  })
+  const before = { document: globalThis.document, window: globalThis.window }
+  Object.assign(globalThis, { document: doc, window: target })
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      get onLine() {
+        return state.onLine
+      },
+    },
+  })
+  try {
+    const waits = [pageShown(), pageShown(), pageShown()]
+    expect(visibilityListeners).toBe(1)
+    expect(onlineListeners).toBe(1)
+    state.visible = true
+    state.onLine = true
+    target.dispatchEvent(new Event('visibilitychange'))
+    await Promise.all(waits)
+    expect(visibilityListeners).toBe(0)
+    expect(onlineListeners).toBe(0)
+  } finally {
+    Object.assign(globalThis, before)
+  }
+})
+
 const refused = (reason: 'host_offline' | 'busy') =>
   ({ kind: 'refused', reason, code: 'X' }) as unknown as PeerDevAnswer
 

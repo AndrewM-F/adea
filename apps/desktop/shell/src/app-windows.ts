@@ -417,6 +417,10 @@ export function createAppWindows(input: {
       if (!quitting) {
         state = { ...state, frames: { ...state.frames, [window.key]: window.frame } }
         persist()
+        if (windows.size === 0 && frameTimer !== undefined) {
+          clearTimeout(frameTimer)
+          frameTimer = undefined
+        }
       }
       input.onClosed?.(id)
     },
@@ -437,6 +441,10 @@ export function createAppWindows(input: {
     closeAllForQuit(): void {
       if (quitting) return
       persist()
+      if (frameTimer !== undefined) {
+        clearTimeout(frameTimer)
+        frameTimer = undefined
+      }
       quitting = true
       for (const window of windows.values()) {
         try {

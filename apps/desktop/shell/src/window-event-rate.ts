@@ -21,22 +21,33 @@ export const HOST_MESSAGE_POLL_MS = 'adeaHostMessagePollMs'
 /** Sets the interval of the polling timer; false when it could not be changed. */
 export type WindowEventTimer = (ms: number) => boolean
 
-export type WindowEventRate = Readonly<{ setFocused(focused: boolean): void }>
+export type WindowEventRate = Readonly<{
+  setFocused(focused: boolean): void
+  /** Drops a pending slowdown when the shell is closing; later focus changes are ignored. */
+  dispose(): void
+}>
 
 /** Slows the polling timer while no window has the focus. A no-op without a timer. */
 export function createWindowEventRate(setInterval: WindowEventTimer | undefined): WindowEventRate {
   let current = FOCUSED_WINDOW_EVENTS_MS
   let pending: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
   const apply = (ms: number) => {
     if (ms !== current && setInterval?.(ms)) current = ms
   }
   return {
     setFocused(focused) {
-      if (!setInterval) return
+      if (disposed || !setInterval) return
       clearTimeout(pending)
+      pending = undefined
       if (focused) return apply(FOCUSED_WINDOW_EVENTS_MS)
       pending = setTimeout(() => apply(UNFOCUSED_WINDOW_EVENTS_MS), UNFOCUSED_AFTER_MS)
       pending.unref?.()
+    },
+    dispose() {
+      disposed = true
+      if (pending !== undefined) clearTimeout(pending)
+      pending = undefined
     },
   }
 }

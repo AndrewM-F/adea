@@ -5,7 +5,7 @@
 // is on a ui release that ships it; this local copy then goes away.
 // `createLatest` replaces the hand-rolled `++generation … if (generation !==
 // current) return` guards on async reads.
-import { createEffect, createSignal, getOwner, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, getOwner, onCleanup, untrack, type Accessor } from 'solid-js'
 import { isServer } from '@solidjs/web'
 
 export type PollOptions = {
@@ -57,6 +57,7 @@ export function createPoll(
   let started = false
   let lastPeriod: number | false = false
   let rescheduleOnVisible = false
+  let hiddenSince: number | undefined
 
   const clear = () => {
     if (timer !== undefined) clearTimeout(timer)
@@ -68,10 +69,10 @@ export function createPoll(
     // The interval the effect last applied, not a fresh read: schedule runs from
     // timers and the effect's apply phase, neither of which tracks.
     const ms = lastPeriod
-    if (disposed || !ms || ms <= 0) return
+    if (disposed || !ms || ms <= 0 || untrack(hidden)) return
     timer = setTimeout(() => {
       timer = undefined
-      if (hidden()) {
+      if (untrack(hidden)) {
         missed = true
         return
       }
@@ -126,15 +127,25 @@ export function createPoll(
         if (options.immediate === false || isHidden) {
           // A start while hidden owes the immediate run to the first visible moment.
           missed = isHidden && options.immediate !== false
-          schedule()
+          if (isHidden) {
+            hiddenSince ??= Date.now()
+            rescheduleOnVisible = true
+          } else schedule()
         } else void run()
         return
       }
       if (isHidden) {
-        // A new interval while hidden is owed a schedule on return: no timer may be
-        // pending (a `false` cleared it), and nothing else would start one.
-        if (periodChanged) rescheduleOnVisible = true
+        // No timer stays pending while hidden; returning to visible either catches up
+        // with one run (`missed`) or starts the schedule again.
+        clear()
+        hiddenSince ??= Date.now()
+        rescheduleOnVisible = true
         return
+      }
+      if (hiddenSince !== undefined) {
+        // A hidden spell at least one interval long is owed one catch-up run.
+        if (lastPeriod && Date.now() - hiddenSince >= lastPeriod) missed = true
+        hiddenSince = undefined
       }
       const reschedule = periodChanged || rescheduleOnVisible
       rescheduleOnVisible = false

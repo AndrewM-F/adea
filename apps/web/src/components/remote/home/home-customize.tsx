@@ -143,10 +143,15 @@ export function HomeCustomize(props: {
           {(placed) => {
             // A card stands for one widget for as long as it is on the page.
             const id = placed().id
+            let card: HTMLElement | undefined
+            onCleanup(() => {
+              if (card && cards.get(id) === card) cards.delete(id)
+            })
             return (
               <li
                 data-home-widget={id}
                 ref={(element) => {
+                  card = element
                   cards.set(id, element)
                 }}
                 class={cn(
