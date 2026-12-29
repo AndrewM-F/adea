@@ -18,12 +18,22 @@ const {
   readLocalProfile,
   takeLegacyLocalProfile,
 } = await import('../../src/local-profile')
-const { accountPhoto, accountProfileAvailable, accountProfileName, bindAccountProfile } =
-  await import('../../src/account-profile')
+const {
+  accountEmail,
+  accountPhoto,
+  accountProfileAvailable,
+  accountProfileName,
+  bindAccountProfile,
+} = await import('../../src/account-profile')
 const { ProfileSettings } = await import('../../src/profile-settings')
 const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 
-type Profile = { name: string | null; photo: string | null; updatedAt: string | null }
+type Profile = {
+  email?: string
+  name: string | null
+  photo: string | null
+  updatedAt: string | null
+}
 
 const PHOTO = 'data:image/webp;base64,UklGRg=='
 const OTHER = 'data:image/webp;base64,TkVX'
@@ -293,6 +303,26 @@ describe('ProfileSettings', () => {
     reads[0]!.resolve('data:image/webp;base64,T0xE')
     await settle()
     expect(calls).toEqual(['get', 'upload image/webp'])
+  })
+
+  test('a saved username and email are read again when the read at sign-in failed', async () => {
+    const options = { fail: true }
+    const { client, calls } = account({ email: 'octy@example.com', name: 'Octy' }, options)
+    await bindAccountProfile({ principalId: 'user-1', client })
+    expect(accountEmail()).toBe('')
+    options.fail = false
+    const host = mount()
+    await settle()
+    flush()
+    const input = host.querySelector('input[aria-label="Username"]') as HTMLInputElement
+    expect(input.value).toBe('Octy')
+    expect(accountEmail()).toBe('octy@example.com')
+    // Read once: opening Settings again asks nothing more.
+    mount()
+    await settle()
+    expect(calls).toEqual(['get', 'get'])
+    await bindAccountProfile(null)
+    expect(accountEmail()).toBe('')
   })
 
   test('saves the username to the account on blur', async () => {
