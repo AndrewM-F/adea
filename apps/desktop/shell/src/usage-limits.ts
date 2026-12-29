@@ -238,6 +238,11 @@ export type UsageLimitsInput = Readonly<{
     argv: readonly string[],
     timeoutMs: number
   ) => Promise<Readonly<{ code: number; stdout: string; stderr: string }>>
+  /**
+   * A tool's browser sign-in ended: what else knows whether it is signed in, such as Dev view's
+   * launches, looks again. One that fails leaves the sign-in as it is.
+   */
+  signedIn?: (harnessId: 'claude-code' | 'codex') => Promise<void>
   /** The isolated provider accounts on this machine (adea#403). */
   profiles?: () => readonly UsageProfileSource[]
 }>
@@ -2092,6 +2097,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     } finally {
       ended.resolve()
     }
+    if (provider !== 'antigravity')
+      await input.signedIn?.(RENEWABLE[provider as 'claude' | 'codex']).catch(() => undefined)
     await fresh()
     return read()
   }
@@ -2121,8 +2128,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           ? 'Paste a key for this profile'
           : 'Not read in this profile'
     return {
-      claude: 'Sign in to Claude Code',
-      codex: 'Sign in to Codex with ChatGPT',
+      claude: findCli('claude') ? 'Sign in to Claude Code' : 'Install Claude Code to sign in',
+      codex: findCli('codex') ? 'Sign in to Codex with ChatGPT' : 'Install Codex to sign in',
       antigravity: 'Install and sign in to Antigravity',
       cursor: 'Sign in to Cursor',
       opencode: 'Add an OpenCode key',

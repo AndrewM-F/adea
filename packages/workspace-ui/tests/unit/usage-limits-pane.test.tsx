@@ -4,8 +4,12 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const { UsageLimitsPane, usageConnectedElsewhere, usageLimitSummary } =
-  await import('../../src/usage-limits-pane')
+const {
+  default: UsageLimitsSection,
+  UsageLimitsPane,
+  usageConnectedElsewhere,
+  usageLimitSummary,
+} = await import('../../src/usage-limits-pane')
 type Account = import('../../src/platform').UsageLimitAccount
 type MachineUsage = import('../../src/platform').MachineUsage
 
@@ -264,14 +268,19 @@ test('a provider whose tool is signed in never reads "Not signed in"', async () 
     { harnessId: 'cursor', displayName: 'Cursor', accountHosts: [], auth: 'ready' },
     { harnessId: 'opencode', displayName: 'OpenCode', accountHosts: [], auth: 'ready' },
   ])
-  // Cursor signs in by itself, so its harness says nothing about a Cursor plan.
-  expect([...connectedElsewhere].toSorted()).toEqual(['claude', 'codex', 'opencode'])
+  // Cursor signs in by itself, so its harness says nothing about a Cursor plan. Discovery only knows
+  // that OpenCode has run, which is no sign-in.
+  expect([...connectedElsewhere].toSorted()).toEqual(['claude', 'codex'])
   const accounts = [
     missing('claude', 'Claude'),
     missing('codex', 'ChatGPT'),
     missing('cursor', 'Cursor'),
     missing('opencode', 'OpenCode Go', true),
-  ].map((entry) => (entry.provider === 'cursor' ? { ...entry, renew: undefined } : entry))
+  ].map((entry) =>
+    entry.provider === 'cursor' || entry.provider === 'opencode'
+      ? { ...entry, renew: undefined }
+      : entry
+  )
   expect(usageLimitSummary(accounts[0]!, connectedElsewhere)).toBe('No usage limits read')
   const service = {
     read: async () => accounts,
@@ -286,7 +295,10 @@ test('a provider whose tool is signed in never reads "Not signed in"', async () 
   const connected = [...document.querySelectorAll('[data-usage-connected]')].map((node) =>
     node.getAttribute('data-usage-connected')
   )
-  expect(connected).toEqual(['claude', 'codex', 'opencode'])
+  expect(connected).toEqual(['claude', 'codex'])
+  const openCode = document.querySelector('[data-usage-row="opencode"]')!
+  expect(openCode.textContent).not.toContain('Connected')
+  expect(openCode.querySelector('button')!.textContent).toBe('Add key')
   // Only Cursor, which nothing shows as connected, says it is not signed in; no row offers a
   // sign-in that Providers already has.
   const notSignedIn = [...document.querySelectorAll('[data-slot="usage-limit-row"]')].filter(
@@ -294,6 +306,58 @@ test('a provider whose tool is signed in never reads "Not signed in"', async () 
   )
   expect(notSignedIn.map((row) => row.getAttribute('data-provider'))).toEqual(['cursor'])
   expect(document.querySelector('[data-usage-renew]')).toBeNull()
+})
+
+const signedOutCodex = (overrides: Partial<Account>) =>
+  account({
+    provider: 'codex',
+    label: 'ChatGPT',
+    detected: false,
+    state: 'missing',
+    message: 'Install Codex to sign in',
+    ...overrides,
+  })
+const codexRow = () => document.querySelector('[data-usage-row="codex"]')!
+
+test('a signed-out tool is signed in to from its row, and one installed meanwhile shows on return', async () => {
+  let rows = [signedOutCodex({})]
+  const renewed: string[] = []
+  dispose = render(
+    () => (
+      <UsageLimitsSection
+        usageLimits={{
+          read: async () => rows,
+          connect: async () => rows,
+          renew: async (provider) => {
+            renewed.push(provider)
+            rows = [
+              signedOutCodex({ detected: true, connected: true, needsConsent: false, state: 'ok' }),
+            ]
+            return rows
+          },
+        }}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(document.body.textContent).not.toContain('Subscriptions')
+  expect(codexRow().textContent).toContain('Install Codex to sign in')
+  expect(codexRow().querySelector('button')).toBeNull()
+
+  rows = [signedOutCodex({ message: 'Sign in to Codex with ChatGPT', renew: 'sign_in' })]
+  window.dispatchEvent(new Event('focus'))
+  await settle()
+  codexRow().querySelector<HTMLButtonElement>('[data-usage-renew]')!.click()
+  await settle()
+  expect(renewed).toEqual(['codex'])
+  expect(codexRow().querySelector('[data-usage-renew]')).toBeNull()
+  expect(codexRow().querySelector('[role="switch"]')).not.toBeNull()
+})
+
+test('a browser says where providers are managed', () => {
+  dispose = render(() => <UsageLimitsSection />, document.body)
+  expect(document.body.textContent).toContain('Manage providers in ADEA Desktop.')
 })
 
 test('an isolated account row names its profile, its source and freshness, and is counted once', async () => {

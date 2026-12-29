@@ -1714,6 +1714,7 @@ const usageLimits = createUsageLimitsHost({
   // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it. The Adea (Dev)
   // developer app is the developer's own app, so it reads them like the default install.
   hostSignIns: readsHostSignIns(ACTIVE_DESKTOP_PROFILE),
+  signedIn: async (harnessId) => host?.harness?.signedIn(harnessId),
   keys: {
     get: (provider) => usageLimitKeys.get(provider),
     set: (provider, value) => usageLimitKeys.set(provider, value),

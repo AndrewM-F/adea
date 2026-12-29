@@ -131,8 +131,9 @@ export function RoamProviderSettings(props: {
     <Show when={!notHere(list.ended())}>
       <SettingsSection
         ref={keepFocus}
-        title="Providers"
-        help="Your agents use these. Keys and sign-ins stay on this computer, and your other devices can’t see or change them."
+        title="Octy Providers"
+        description="For Octy and the agents you create in ADEA. Dev view uses each tool’s own sign-in."
+        help="Keys and sign-ins stay on this computer, and your other devices can’t see or change them."
         action={
           <Show when={list.value()}>
             <Button type="button" onClick={() => setTarget({})}>

@@ -21,7 +21,11 @@ import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import type { HarnessAccountProfile, WorkspaceConnections } from '@adea-ai/types/dev-runtime'
-import type { WorkspaceConnectionsService } from '@adea-ai/workspace-ui/platform'
+import type {
+  UsageLimitAccount,
+  UsageLimitsService,
+  WorkspaceConnectionsService,
+} from '@adea-ai/workspace-ui/platform'
 import { createWebVoiceClient } from '@adea-ai/app-framework/voice'
 import {
   bindAccountProfile,
@@ -398,7 +402,7 @@ function Harness() {
     permissionsService: missingDesktopBridge ? desktopMacPermissionsService : undefined,
     services: {
       ...(document.querySelector('#harness-root')?.hasAttribute('data-connections')
-        ? { connections: connectionsFixture() }
+        ? { connections: connectionsFixture(), usageLimits: usageLimitsFixture() }
         : {}),
       ...(missingDesktopBridge
         ? { privateContent: localContentAuthority, deviceSync: desktopDeviceSyncService }
@@ -495,6 +499,41 @@ render(
   document.querySelector('#harness-root')!
 )
 
+/** Claude Code installed and signed out; its sign-in finishes at once here. */
+function usageLimitsFixture(): UsageLimitsService {
+  let claude: UsageLimitAccount = {
+    provider: 'claude',
+    label: 'Claude',
+    source: 'Claude Code sign-in',
+    detected: false,
+    connected: false,
+    needsConsent: true,
+    acceptsKey: false,
+    hasKey: false,
+    state: 'missing',
+    renew: 'sign_in',
+    message: 'Sign in to Claude Code',
+    windows: [],
+  }
+  return {
+    read: async () => [claude],
+    connect: async () => [claude],
+    renew: async () => {
+      const { renew: _done, message: _asked, ...account } = claude
+      claude = {
+        ...account,
+        detected: true,
+        connected: true,
+        needsConsent: false,
+        state: 'ok',
+        plan: 'Max',
+        windows: [{ id: 'five_hour', label: '5-hour', usedPercent: 20 }],
+      }
+      return [claude]
+    },
+  }
+}
+
 /** A device that has three harnesses installed, one saved Claude account and no git credentials. */
 function connectionsFixture(): WorkspaceConnectionsService {
   const scope = {
@@ -549,16 +588,6 @@ function connectionsFixture(): WorkspaceConnectionsService {
       ],
     }),
     setGitHosting: async () => connections,
-    // The CLI sign-in finishes at once here: the harness reads as signed in afterwards.
-    signIn: async (input) => {
-      connections = {
-        ...connections,
-        availableHarnesses: connections.availableHarnesses.map((harness) =>
-          harness.harnessId === input.harnessId ? { ...harness, auth: 'ready' as const } : harness
-        ),
-      }
-      return connections
-    },
     setHarnessAccount: async (input) => {
       connections = {
         ...connections,

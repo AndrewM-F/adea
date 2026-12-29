@@ -554,6 +554,8 @@ export type HarnessRuntimeRegistration = Readonly<{
    * exits and discovery has re-read the harness, rejects when it refused or timed out.
    */
   signIn(harnessId: 'claude-code' | 'codex'): Promise<void>
+  /** That sign-in was run elsewhere (Settings › Usage limits): look at the harness again. */
+  signedIn(harnessId: 'claude-code' | 'codex'): Promise<void>
 }>
 
 /**
@@ -1148,8 +1150,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       .connections.find((candidate) => candidate.family === harnessId)
     if (!entry) throw devError('not_found', `${harnessId} is not installed on this machine`)
     await runSignIn(entry.executableIdentity, HARNESS_SIGN_IN_ARGS[harnessId])
+    await signedIn(harnessId)
+  }
+
+  async function signedIn(harnessId: 'claude-code' | 'codex'): Promise<void> {
+    const entry = inventory
+      .read(input.scope)
+      .connections.find((candidate) => candidate.family === harnessId)
     // Another account can list other models: read them afresh.
-    forgetAcpModelListings(entry.executableIdentity)
+    if (entry) forgetAcpModelListings(entry.executableIdentity)
     await runRescan(probeOnly(harnessId))
   }
 
@@ -4964,6 +4973,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     discoveredFamilies,
     renewInventory,
     signIn,
+    signedIn,
     rescan: async (harnessId) => {
       if ((input.discoverySources?.length ?? 0) === 0) return
       const snapshot = await runRescan(harnessId ? probeOnly(harnessId) : undefined)
