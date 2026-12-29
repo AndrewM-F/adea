@@ -7,6 +7,7 @@ import {
   createCloudIdentityVerifier,
   createDesktopIdentityAuthority,
 } from '../dev-runtime/channel/identity'
+import { loadDeviceKey } from '../device-key'
 import { windowsOwnerAcl } from '../windows-owner-acl'
 import { CLI_SHELL_ORIGIN } from './sign-in'
 
@@ -19,6 +20,13 @@ export function headlessPlace(input: Readonly<{ serveDataDir: string; cloudOrigi
     throw new Error('the headless state root must be a directory')
   if (process.platform === 'win32') windowsOwnerAcl().restrict(dataDir, 'directory')
   else chmodSync(dataDir, 0o700)
+  // Queued follow-ups and prompt attachments are sealed under the device key. The desktop app makes
+  // it at its first start; here nothing else would.
+  const stateDir = join(dataDir, 'desktop-state')
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  if (!lstatSync(stateDir).isDirectory())
+    throw new Error('the headless device key must be in a directory')
+  loadDeviceKey(join(stateDir, 'device.key'))
   const identity = createDesktopIdentityAuthority({
     dataDir,
     verifier: createCloudIdentityVerifier({

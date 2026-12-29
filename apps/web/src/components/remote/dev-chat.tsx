@@ -15,9 +15,12 @@ import type { FollowUpQueueSnapshot } from '@adea-ai/types/dev-runtime-follow-up
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import {
+  answerRemoteApproval,
+  answerRemoteQuestion,
   deliverRemoteFollowUp,
   queueRemoteFollowUp,
   readRemoteFollowUps,
+  remoteApprovalOf,
   removeRemoteFollowUp,
   type RemoteDevMachine,
   type RemoteDevSession,
@@ -55,6 +58,8 @@ export function DevChat(props: {
   draft: string
   onDraft: (text: string) => void
   onOpenTerminal: () => void
+  /** An approval or a question was answered here, or found answered elsewhere. */
+  onAnswered: () => void
 }) {
   const [events, setEvents] = createSignal<readonly RuntimeEvent[]>()
   const [older, setOlder] = createSignal<string>()
@@ -68,10 +73,10 @@ export function DevChat(props: {
     if (reading || loadingOlder()) return
     reading = true
     try {
-      const next = await catchUpRemoteEvents(events() ?? [], (cursor) => {
+      const next = await catchUpRemoteEvents(events() ?? [], (cursor, limit) => {
         // A page already on its way can arrive after Chat closes. Do not start another one.
         if (!alive) throw new DOMException('Chat closed', 'AbortError')
-        return readRemoteHistory(props.workspaceId, props.machine, props.session, cursor)
+        return readRemoteHistory(props.workspaceId, props.machine, props.session, cursor, limit)
       })
       if (!alive) return
       // Older pages may have arrived meanwhile.
@@ -92,6 +97,17 @@ export function DevChat(props: {
     () => reading,
     CHAT_REFRESH_MS
   )
+  /** The machine decides an answer; what it refuses is said under the request it was for. */
+  const answer = async (send: () => Promise<void>) => {
+    try {
+      await send()
+    } catch (error) {
+      throw new Error(refusalText(error, 'The answer was not taken.'), { cause: error })
+    } finally {
+      props.onAnswered()
+      void read()
+    }
+  }
   const loadOlder = async () => {
     const cursor = older()
     if (!cursor || loadingOlder()) return
@@ -157,6 +173,36 @@ export function DevChat(props: {
                 loadingOlder={loadingOlder()}
                 historyFailed={olderFailed()}
                 onLoadOlder={loadOlder}
+                onResolveApproval={
+                  props.canControl
+                    ? (event, decision) =>
+                        answer(async () => {
+                          const approval = remoteApprovalOf(event)
+                          if (!approval) throw new Error('This approval takes no answer.')
+                          await answerRemoteApproval(
+                            props.workspaceId,
+                            props.machine,
+                            props.session,
+                            approval,
+                            decision
+                          )
+                        })
+                    : undefined
+                }
+                onAnswerQuestion={
+                  props.canControl
+                    ? (requestId, answers, _question, event) =>
+                        answer(() =>
+                          answerRemoteQuestion(
+                            props.workspaceId,
+                            props.machine,
+                            event,
+                            requestId,
+                            answers
+                          )
+                        )
+                    : undefined
+                }
               />
             </div>
           </Show>

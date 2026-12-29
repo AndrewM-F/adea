@@ -368,6 +368,7 @@ function SessionView(props: {
               draft={draft()}
               onDraft={setDraft}
               onOpenTerminal={() => setPanel('terminal')}
+              onAnswered={props.onChanged}
             />
           )}
         </Show>
@@ -429,7 +430,7 @@ function StopDialog(props: {
       }
     >
       <p class="text-sm">
-        Stop sends Ctrl-C to the program on {props.machineName}. What it already changed stays.
+        This stops what the session is doing on {props.machineName}. What it already changed stays.
       </p>
     </ModalDialog>
   )

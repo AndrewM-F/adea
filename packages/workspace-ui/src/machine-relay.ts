@@ -673,14 +673,15 @@ export async function createAccountPeerLink(input: {
     import('@adea-ai/types/peer-dev-slots'),
   ])
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+  /** `keyring` when this session may command a machine under it: not one approved to read history. */
+  const commanding = async (keyring: AuthorizedSenderKeyring) => {
+    const { keyId } = await session.identity()
+    const own = keyring.entries.find((entry) => entry.senderKeyId === keyId)
+    return own && own.scope !== 'content' ? keyring : undefined
+  }
   const approved = async () => {
     const approval = (await session.pinned()) ? await session.approval() : null
-    if (approval?.state !== 'approved') return undefined
-    const { keyId } = await session.identity()
-    const own = approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)
-    // A session approved to read history only never commands a machine.
-    if (!own || own.scope === 'content') return undefined
-    return approval.keyring
+    return approval?.state === 'approved' ? commanding(approval.keyring) : undefined
   }
   let listed: { at: number; machines: RelayMachine[] } | undefined
   const relayMachines = async (): Promise<RelayMachine[]> => {
@@ -707,6 +708,12 @@ export async function createAccountPeerLink(input: {
           const keyring = await approved()
           if (!keyring) throw new RelayDeviceError('RELAY_SESSION_NOT_APPROVED', 0)
           return keyring
+        },
+        // An open terminal or chat asks many times a minute, so a call does not read the keyring
+        // first each time: the relay refuses one sealed under any but the newest.
+        keptKeyring: async () => {
+          const kept = (await session.pinned()) ? await session.keptKeyring() : null
+          return (kept && (await commanding(kept))) ?? null
         },
         // A post that got no answer may have reached the machine, which may have run it.
         post: (path: string, envelope: unknown) =>

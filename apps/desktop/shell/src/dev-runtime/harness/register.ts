@@ -127,6 +127,7 @@ import {
   codexControlSocket,
   followCodexAppServer,
   type CodexAppServerFollower,
+  type OpenCodeServerFollower,
   followOpenCodeServer,
   loopbackPort,
   openCodeServesOnPort,
@@ -515,6 +516,11 @@ export type HarnessRuntimeRegistration = Readonly<{
    * find a run that already ended and leave it as it is, instead of calling it disconnected.
    */
   endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void
+  /**
+   * Stops the turn of the agent in a terminal through the agent's own server, where the terminal's
+   * stop key would close it. Undefined where no such agent runs; else whether its server took it.
+   */
+  interruptTerminalAgent(terminalId: string, generation: number): Promise<boolean> | undefined
   /** Closes an archived session's structured harness lanes, its runs first as cancelled. */
   endSessionLanes(runtimeSessionId: string, detail: string): Promise<void>
   /**
@@ -2109,6 +2115,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   const nativeTranscripts = new Map<string, Readonly<{ stop(): Promise<void> }>>()
   /** The followed Codex threads among them, which also take a steer (adea#451). */
   const codexFollowers = new Map<string, CodexAppServerFollower>()
+  /** The followed OpenCode TUIs among them, which their own server stops. */
+  const openCodeFollowers = new Map<string, OpenCodeServerFollower>()
   /** Terminal runs whose own process the host saw end, its shell possibly living on. */
   const endedInTerminal = new Set<string>()
 
@@ -2467,19 +2475,36 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       return
     }
     if (saved?.port === undefined || saved.password === undefined) return
-    nativeTranscripts.set(
-      run.id,
-      followOpenCodeServer({
-        port: saved.port,
-        password: saved.password,
-        cwds,
-        since,
-        ...(known !== undefined ? { sessionId: known } : {}),
-        onFound,
-        onConversation,
-        onItem: record,
-      })
-    )
+    // What an earlier app process recorded as waiting is closed first; a request the TUI still
+    // shows is read from its server again, under a connection of this process.
+    approvals.expireRecorded({ session: live(), harnessRunId: run.id })
+    syncApprovalState(run.id, session.id)
+    const connection = { id: `opencode:${run.id}:${now()}`, generation: session.generation }
+    const follower = followOpenCodeServer({
+      port: saved.port,
+      password: saved.password,
+      cwds,
+      since,
+      ...(known !== undefined ? { sessionId: known } : {}),
+      onFound,
+      onConversation,
+      onItem: record,
+      onPermission: (update) =>
+        approvals.open({
+          session: live(),
+          harnessRunId: run.id,
+          connection,
+          update,
+          worktreeRoot: cwd,
+          terminal: {
+            answer: (decision) => follower.answerPermission(update.requestId, decision),
+          },
+        }),
+      onPermissionClosed: (requestId) =>
+        approvals.withdraw({ harnessRunId: run.id, connection, requestId }),
+    })
+    nativeTranscripts.set(run.id, follower)
+    openCodeFollowers.set(run.id, follower)
   }
 
   /** The events recorded for a run from its harness's own session (`source: 'native'`). */
@@ -2502,6 +2527,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   function stopNativeTranscript(runId: string): void {
     forgetNativeSession(runId)
     codexFollowers.delete(runId)
+    openCodeFollowers.delete(runId)
     const follower = nativeTranscripts.get(runId)
     if (!follower) return
     nativeTranscripts.delete(runId)
@@ -2535,6 +2561,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       endedInTerminal.add(run.id)
       // The person's stop ended it, and `stopRun` says how.
       if (stopping.has(run.id)) return
+      // What it still asked can no longer be answered.
+      approvals.expireRun(run.id)
       const current = runs.get(run.id)
       if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
       const desired: HarnessRunState =
@@ -2727,6 +2755,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     detail: string
   ): boolean {
     if (run.terminalId === undefined) return false
+    // What it asked can no longer be answered, whether this app process or an earlier one held it.
+    approvals.expireRun(run.id)
     try {
       runs.observe({
         runId: run.id,
@@ -2740,6 +2770,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
     const live = input.resolveSession(run.runtimeSessionId) ?? session
     if (live) {
+      approvals.expireRecorded({ session: live, harnessRunId: run.id })
       appendEventFact({
         session: live,
         harnessRunId: run.id,
@@ -4793,6 +4824,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
+  function interruptTerminalAgent(terminalId: string, generation: number) {
+    for (const [runId, follower] of openCodeFollowers) {
+      const run = runs.get(runId)
+      if (run?.terminalId === terminalId && run.terminalGeneration === generation)
+        return follower.interrupt()
+    }
+    return undefined
+  }
+
   function endTerminalRuns(terminalIds: ReadonlySet<string>, detail: string): void {
     for (const run of runs.list()) {
       if (run.terminalId === undefined || !terminalIds.has(run.terminalId)) continue
@@ -4903,6 +4943,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   return {
     reconciled,
     endTerminalRuns,
+    interruptTerminalAgent,
     endSessionLanes,
     commands: [
       ...Object.keys(providers),

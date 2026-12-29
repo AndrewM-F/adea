@@ -11,7 +11,10 @@ import type { PeerDevRequest } from '@adea-ai/types/peer-dev'
 import type {
   HarnessRun,
   LocalRuntimeSession,
+  RuntimeApprovalRequest,
   RuntimeConnectionInventorySnapshot,
+  RuntimeEvent,
+  RuntimeQuestionAnswer,
   RuntimeSession,
   TerminalRecord,
   Worktree,
@@ -32,7 +35,7 @@ const LIST_PAGES = 20
 /** A read older than this is labelled stale. */
 export const STALE_AFTER_MS = 60_000
 
-/** What a session needs from the person, when its terminal program said so (OSC 7501). */
+/** What a session needs from the person: its harness asked the machine, or its terminal program said so. */
 type RemoteDevNeed = 'permission' | 'question' | 'auth' | 'blocked'
 
 export type RemoteDevSession = Readonly<{
@@ -168,11 +171,14 @@ export class RemoteDevError extends Error {
   }
 }
 
+type WaitingRun = Pick<HarnessRun, 'runtimeSessionId' | 'pendingApprovals' | 'pendingQuestion'>
+
 /** One session as the page shows it, from the machine's own records. */
 export function remoteDevSessions(
   sessions: readonly LocalRuntimeSession[],
   terminals: readonly TerminalRecord[],
-  worktrees: readonly Pick<Worktree, 'id' | 'title' | 'branchRef' | 'headRef'>[] = []
+  worktrees: readonly Pick<Worktree, 'id' | 'title' | 'branchRef' | 'headRef'>[] = [],
+  waiting: readonly WaitingRun[] = []
 ): RemoteDevSession[] {
   const byId = new Map(terminals.map((terminal) => [terminal.id, terminal]))
   const bySession = new Map<string, TerminalRecord>()
@@ -180,6 +186,14 @@ export function remoteDevSessions(
     if (terminal.state !== 'exited' && !bySession.has(terminal.runtimeSessionId))
       bySession.set(terminal.runtimeSessionId, terminal)
   const trees = new Map(worktrees.map((tree) => [tree.id, tree]))
+  // What a session's harness asked the machine itself; its terminal may say nothing about it.
+  const asks = new Map<string, Readonly<{ need: RemoteDevNeed; message: string }>>()
+  for (const { runtimeSessionId, pendingApprovals, pendingQuestion } of waiting) {
+    const approval = pendingApprovals?.[0]
+    if (approval) asks.set(runtimeSessionId, { need: 'permission', message: approval.prompt })
+    else if (pendingQuestion && !asks.has(runtimeSessionId))
+      asks.set(runtimeSessionId, { need: 'question', message: pendingQuestion.prompt })
+  }
   const order: Record<RemoteDevSession['lifecycle'], number> = {
     active: 0,
     preparing: 1,
@@ -197,8 +211,10 @@ export function remoteDevSessions(
       const tree = trees.get(session.worktreeId)
       const status = terminal?.agentStatus
       const branch = session.branch ?? shortRef(tree?.branchRef ?? tree?.headRef)
+      const asked = asks.get(session.id)
       const need: RemoteDevNeed | undefined =
-        status?.state === 'blocked' ? (status.kind ?? 'blocked') : undefined
+        asked?.need ?? (status?.state === 'blocked' ? (status.kind ?? 'blocked') : undefined)
+      const needMessage = asked?.message ?? status?.message
       return {
         id: session.id,
         title: session.displayName || tree?.title || branch || 'Session',
@@ -221,7 +237,7 @@ export function remoteDevSessions(
           : {}),
         working: status?.state === 'working',
         ...(need ? { need } : {}),
-        ...(need && status?.message ? { needMessage: status.message } : {}),
+        ...(need && needMessage ? { needMessage } : {}),
       }
     })
     .toSorted(
@@ -266,7 +282,7 @@ async function readMachine(
     )
     // One lost list says nothing about what runs there: without it, an open terminal would read as
     // ended and close under the person typing in it.
-    const [sessions, terminals, worktrees] = await Promise.all([
+    const [sessions, terminals, worktrees, waiting] = await Promise.all([
       askAll<LocalRuntimeSession>(link, machine, 'dev.session.list'),
       askRemote<{ items: readonly TerminalRecord[] }>(link, machine, {
         v: 1,
@@ -282,8 +298,16 @@ async function readMachine(
       askAll<Worktree>(link, machine, 'dev.worktree.list').catch(
         (): readonly Worktree[] => cached?.worktrees ?? []
       ),
+      askRemote<{ items: readonly HarnessRun[] }>(link, machine, {
+        v: 1,
+        operation: 'dev.harness.runs',
+        body: { state: 'awaiting_approval', limit: LIST_LIMIT },
+      }).then(
+        (read) => read.items,
+        (): readonly HarnessRun[] => []
+      ),
     ])
-    const rows = remoteDevSessions(sessions, terminals, worktrees)
+    const rows = remoteDevSessions(sessions, terminals, worktrees, waiting)
     const at = now()
     lastRead.set(key, { at, sessions: rows, terminals, worktrees })
     return {
@@ -402,7 +426,7 @@ export async function loadRemoteDev(now: () => number = Date.now): Promise<{
 }
 
 /**
- * Interrupts the program in a session's terminal (Ctrl-C), as its own window's Stop does. The
+ * Interrupts the program in a session's terminal (its stop key, or the agent's own stop), as its own window's Stop does. The
  * machine checks this browser's grant and the terminal's generation: a replaced terminal or a
  * replayed request is refused there.
  */
@@ -497,6 +521,49 @@ export async function answerRemoteApproval(
       decision,
     },
     resource: { kind: 'runtime_session', id: session.id, generation: approval.generation },
+  })
+}
+
+/** The prompt a conversation's `approval.requested` event holds, or undefined when it takes no answer. */
+export function remoteApprovalOf(event: RuntimeEvent): RemoteDevApproval | undefined {
+  if (event.kind !== 'approval.requested' || event.harnessRunId === undefined) return undefined
+  // The transcript offers an answer only for a payload it decoded and the machine marked answerable.
+  const payload = event.payload as RuntimeApprovalRequest
+  if (payload.effectDigest === undefined) return undefined
+  return {
+    harnessRunId: event.harnessRunId,
+    requestId: payload.requestId,
+    generation: event.generation,
+    prompt: payload.prompt,
+    effectDigest: payload.effectDigest,
+    requestedAt: event.occurredAt,
+  }
+}
+
+/** Answers the question a conversation's `question.requested` event holds, on the terms of an approval. */
+export async function answerRemoteQuestion(
+  workspaceId: string,
+  machine: Pick<RemoteDevMachine, 'machineId' | 'name'>,
+  event: Pick<RuntimeEvent, 'runtimeSessionId' | 'harnessRunId' | 'generation'>,
+  questionRequestId: string,
+  answers: readonly RuntimeQuestionAnswer[]
+): Promise<void> {
+  const link = await peerLink(workspaceId)
+  await askRemote(link, machine, {
+    v: 1,
+    operation: 'dev.session.answerHarnessQuestion',
+    body: {
+      runtimeSessionId: event.runtimeSessionId,
+      expectedGeneration: event.generation,
+      harnessRunId: event.harnessRunId,
+      questionRequestId,
+      answers,
+    },
+    resource: {
+      kind: 'runtime_session',
+      id: event.runtimeSessionId,
+      generation: event.generation,
+    },
   })
 }
 

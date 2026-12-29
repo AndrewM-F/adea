@@ -335,6 +335,38 @@ describe('incremental chat fold', () => {
     expect(frames).toBe(expected)
   }, 60_000)
 
+  test('a prompt put on the command line and its echo are one turn, frame by frame', () => {
+    const base = generated(7, 1)[0]!
+    const at = (
+      seq: number,
+      kind: RuntimeEvent['kind'],
+      payload: unknown,
+      source: RuntimeEvent['source'] = 'native'
+    ) =>
+      ({
+        ...base,
+        eventId: `l${seq}`,
+        sourceEventId: `l${seq}`,
+        seq: String(seq),
+        harnessRunId: 'run-1',
+        kind,
+        payload,
+        source,
+      }) as RuntimeEvent
+    const events = [
+      at(1, 'turn.user_input', { text: 'Fix it', transport: 'launch_argv' }, 'host'),
+      // OpenCode's session is found in between.
+      at(2, 'terminal.transcript_reference', { format: 'opencode-server' }, 'host'),
+      at(3, 'turn.user_input', { text: 'Fix it', transport: 'native_log' }),
+      at(4, 'turn.assistant_message', { text: 'Done.' }),
+      at(5, 'turn.user_input', { text: 'Fix it', transport: 'native_log' }),
+    ]
+    for (const limit of [2, 3, 5]) replay(events, limit)
+    const { turns } = createChatTurnFold().build(rows(events, false))
+    expect(turns.map((turn) => turn.id)).toEqual(['l1', 'l5'])
+    expect(turns[0]?.entries.map((entry) => entry.id)).toEqual(['l4'])
+  })
+
   test('the generated sequences exercise the cross-turn joins the fold must keep', () => {
     // Without these the equivalence above would prove little: an outcome settling a request
     // from an earlier turn, a call extended from a later turn, and a run end told by a session

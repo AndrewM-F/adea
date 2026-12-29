@@ -453,12 +453,17 @@ export async function openRemoteRequest(
   })
 }
 
+/** Events in one page of a conversation, and in the first page read to catch up with one. */
+const HISTORY_PAGE = 200
+const CATCH_UP_FIRST = 20
+
 /** A page of the session's stored conversation, newest page first; older pages by cursor. */
 export async function readRemoteHistory(
   workspaceId: string,
   machine: Machine,
   session: Pick<RemoteDevSession, 'id' | 'generation'>,
-  cursor?: string
+  cursor?: string,
+  limit = HISTORY_PAGE
 ): Promise<RuntimeEventHistoryPage> {
   const link = await peerLink(workspaceId)
   const { decodeRuntimeEventHistoryPage } = await import('@adea-ai/types/dev-runtime-history')
@@ -469,7 +474,7 @@ export async function readRemoteHistory(
       body: {
         runtimeSessionId: session.id,
         expectedGeneration: session.generation,
-        limit: 200,
+        limit,
         ...(cursor ? { cursor } : {}),
       },
       resource: { kind: 'runtime_session', id: session.id, generation: session.generation },
@@ -503,18 +508,24 @@ const CATCH_UP_PAGES = 5
  */
 export async function catchUpRemoteEvents(
   shown: readonly RuntimeEvent[],
-  read: (cursor?: string) => Promise<RuntimeEventHistoryPage>
+  read: (cursor?: string, limit?: number) => Promise<RuntimeEventHistoryPage>
 ): Promise<Readonly<{ events: readonly RuntimeEvent[]; restarted?: { older?: string } }>> {
   const newest = shown.at(-1)
+  const reaches = (events: readonly RuntimeEvent[]) =>
+    newest !== undefined && (!events[0] || Number(events[0].seq) <= Number(newest.seq) + 1)
+  // An open chat asks every few seconds and mostly finds little or nothing new. A page's cursor
+  // only goes on in pages of its own size, so when this one falls short the reading starts anew.
+  if (newest) {
+    const { items } = await read(undefined, CATCH_UP_FIRST)
+    if (reaches(items)) return { events: mergeRemoteEvents(shown, items) }
+  }
   let events: readonly RuntimeEvent[] = []
   let older: string | undefined
   for (let count = 0; count < CATCH_UP_PAGES; count += 1) {
-    const page = await read(older)
+    const page = await read(older, HISTORY_PAGE)
     events = mergeRemoteEvents(page.items, events)
     older = page.nextCursor
-    const oldest = events[0]
-    if (newest && (!oldest || Number(oldest.seq) <= Number(newest.seq) + 1))
-      return { events: mergeRemoteEvents(shown, events) }
+    if (reaches(events)) return { events: mergeRemoteEvents(shown, events) }
     if (!newest || !older) break
   }
   return { events, restarted: older ? { older } : {} }

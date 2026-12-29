@@ -11,12 +11,14 @@ import {
   codexControlSocket,
   createCodexThreadMapper,
   createOpenCodeSessionMapper,
+  openCodePermission,
   followCodexAppServer,
   followOpenCodeServer,
   loopbackPort,
   openCodeAuthorization,
   openCodeServesOnPort,
 } from '../shell/src/dev-runtime/harness/native-session'
+import { harnessApprovalPrompt } from '../shell/src/dev-runtime/harness/acp-approvals'
 import { connectLocalWebSocket } from '../shell/src/dev-runtime/harness/ws-unix'
 
 const cleanups: Array<() => void | Promise<void>> = []
@@ -559,6 +561,7 @@ describe('OpenCode server', () => {
     const auth = openCodeAuthorization('secret')
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>()
     const seen: string[] = []
+    let stops = true
     const encoder = new TextEncoder()
     const send = (event: unknown) => {
       for (const stream of streams)
@@ -598,6 +601,8 @@ describe('OpenCode server', () => {
               parts: [{ id: 'p1', messageID: 'm1', type: 'text', text: 'hello' }],
             },
           ])
+        if (url.pathname === '/session/ses_1/abort' && request.method === 'POST')
+          return Response.json(true, { status: stops ? 200 : 500 })
         return new Response('', { status: 404 })
       },
     })
@@ -658,6 +663,11 @@ describe('OpenCode server', () => {
       { sessionUpdate: 'prompt_response', stopReason: 'end_turn' },
     ])
     expect(seen).toContain('/event')
+    // Stop ends the turn through the server, so the TUI stays open.
+    expect(await follower.interrupt()).toBe(true)
+    expect(seen.at(-1)).toBe('/session/ses_1/abort')
+    stops = false
+    expect(await follower.interrupt()).toBe(false)
   })
 
   test('a session made while the stream is open is adopted from its event', async () => {
@@ -705,5 +715,61 @@ describe('OpenCode server', () => {
       )
     await until(() => conversations.length === 1)
     expect(conversations).toEqual(['ses_9'])
+  })
+
+  test('a request the starting server never answers is made again', async () => {
+    const encoder = new TextEncoder()
+    let streams = 0
+    const doFetch = (async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname
+      if (path === '/session')
+        return Response.json([{ id: 'ses_1', directory: '/w', time: { created: Date.now() } }])
+      if (path !== '/event') return Response.json([])
+      streams += 1
+      if (streams === 1)
+        return await new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        )
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start: (controller) =>
+            controller.enqueue(encoder.encode('data: {"type":"server.connected"}\n\n')),
+        })
+      )
+    }) as typeof fetch
+    const conversations: string[] = []
+    const follower = followOpenCodeServer({
+      port: 1,
+      password: 'p',
+      cwds: ['/w'],
+      retryMs: 10,
+      answerMs: 50,
+      fetch: doFetch,
+      onConversation: (id) => conversations.push(id),
+      onItem: () => {},
+    })
+    cleanups.push(() => follower.stop())
+    await until(() => conversations.length === 1)
+    // An answered stream stays open, however long it is quiet.
+    await Bun.sleep(120)
+    expect(streams).toBe(2)
+  })
+
+  test('a permission reads in the words an approval shows', () => {
+    const prompt = (asked: Record<string, unknown>) =>
+      harnessApprovalPrompt(openCodePermission({ id: 'per_1', ...asked })?.toolCall, '/w')
+    expect(
+      prompt({ permission: 'bash', patterns: ['ls *'], metadata: { command: 'ls -la' } })
+    ).toBe('Run ls -la')
+    expect(prompt({ permission: 'edit', patterns: ['/w/a.ts', '/w/b.ts'] })).toBe(
+      'Edit a.ts and 1 more'
+    )
+    expect(prompt({ permission: 'webfetch', patterns: ['https://a.test'], metadata: {} })).toBe(
+      'Fetch https://a.test'
+    )
+    expect(prompt({ permission: 'external_directory', patterns: ['/etc/*'] })).toBe(
+      'external_directory with {"patterns":["/etc/*"]}'
+    )
+    expect(openCodePermission({ id: '../x', permission: 'bash' })).toBeUndefined()
   })
 })

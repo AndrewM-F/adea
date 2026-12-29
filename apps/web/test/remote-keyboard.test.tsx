@@ -227,6 +227,7 @@ test('a queued message names itself, keeps the keyboard, and a long one says why
         draft={draft()}
         onDraft={setDraft}
         onOpenTerminal={() => {}}
+        onAnswered={() => undefined}
       />
     ),
     document.body
