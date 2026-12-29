@@ -34,7 +34,7 @@ import type { AgentModelProfilesService } from './agent-model-profile-dialog'
 import { AgentProfileSection, type AgentProfileService } from './agent-profile-section'
 import { AgentRulesSection } from './agent-rules-section'
 import type { OctyRulesService } from './octy-rules-model'
-import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
+import { agentAvatarSrc, agentOwnImage, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
 import {
@@ -83,6 +83,7 @@ import {
   createNoticeToast,
   dismissNotice,
   notifyError,
+  notifyInfo,
   notifySuccess,
 } from '@adea-ai/app-ui/lib/notify'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -218,7 +219,7 @@ const EXTERNAL_STATES = {
 } as const
 
 function AgentAvatar(props: {
-  agent: Pick<AgentSummary, 'id' | 'avatarRef' | 'isWorkspaceLead'>
+  agent: Pick<AgentSummary, 'id' | 'avatarRef' | 'external' | 'isWorkspaceLead'>
   /** A picked image not saved yet; an empty string previews the default. */
   preview?: string
 }) {
@@ -403,7 +404,7 @@ function AgentRosterCard(props: {
           </span>
         </div>
         <div class="flex min-w-0 flex-col items-center gap-3 text-center">
-          <AgentLogo src={agentAvatarSrc(agent())} provider={agent().external?.provider} />
+          <AgentLogo src={agentOwnImage(agent())} provider={agent().external?.provider} />
           <CardTitle
             id={`agent-card-${agent().id}`}
             role="heading"
@@ -884,6 +885,68 @@ function filled(form: HTMLFormElement, name: 'name' | 'topic'): boolean {
   return false
 }
 
+const NAME_POLL_MS = 3_000
+/** A run at the provider can take a while; after this the person can simply ask again. */
+const NAME_WAIT_MS = 2 * 60_000
+
+/**
+ * Asks a linked Agent what its person named it in the provider's app, and puts that in the Name
+ * field. Nothing is renamed until the person saves.
+ */
+function ExternalAgentNameButton(props: {
+  agent: AgentSummary
+  service: ExternalAgentService
+  onName: (name: string) => void
+}) {
+  const [asking, setAsking] = createSignal(false)
+  const closed = new AbortController()
+  onCleanup(() => closed.abort())
+  const live = () => !closed.signal.aborted
+  const provider = () => EXTERNAL_PROVIDER_LABELS[props.agent.external!.provider]
+  const ask = async () => {
+    const { id, name } = props.agent
+    const { service, onName } = props
+    const key = 'external-agent-name'
+    dismissNotice(key)
+    setAsking(true)
+    try {
+      await service.ping(id)
+      const until = Date.now() + NAME_WAIT_MS
+      while (live()) {
+        const { reportedName } = await service.link(id)
+        if (!live()) return
+        if (reportedName) return onName(reportedName)
+        if (reportedName === null)
+          return notifyInfo(`${name} didn’t say what it’s called. Type its name here instead.`, {
+            key,
+          })
+        if (Date.now() >= until) break
+        await new Promise((resolve) => setTimeout(resolve, NAME_POLL_MS))
+      }
+      if (live()) notifyError(`${name} hasn’t answered. Try again later.`, { key })
+    } catch {
+      if (live()) notifyError(`Couldn’t ask ${name} from this computer.`, { key })
+    } finally {
+      if (live()) setAsking(false)
+    }
+  }
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      class="self-start"
+      disabled={asking()}
+      onClick={() => void ask()}
+    >
+      <Show when={asking()}>
+        <Spinner aria-hidden="true" />
+      </Show>
+      {asking() ? 'Asking…' : `Use its ${provider()} name`}
+    </Button>
+  )
+}
+
 /** Keeps the image picked in Customize, once the save it belongs to went through. */
 function keepImage(agentId: string, picked: string | null) {
   if (picked !== null && !setAgentAvatar(agentId, picked))
@@ -915,7 +978,8 @@ function AgentCustomizationForm(props: {
   rules?: OctyRulesService
   messaging?: MessagingConnectionsService
   readImage?: (file: Blob) => Promise<string>
-  /** Where a linked agent's connection key is read and renewed; absent where nothing is linked. */
+  /** Where a linked agent's name is asked for and its connection key is read and renewed; absent
+   * where nothing is linked. */
   externalAgents?: ExternalAgentService
   onExternalAgentsChanged?: () => void
 }) {
@@ -983,6 +1047,7 @@ function AgentCustomizationForm(props: {
   createNoticeToast(() => imageFailed() && 'Couldn’t use that image', { key: 'agent-image-error' })
   createNoticeToast(() => props.error, { key: 'agent-customize-error' })
   const [fileInput, setFileInput] = createSignal<HTMLInputElement>()
+  const [nameInput, setNameInput] = createSignal<HTMLInputElement>()
   let imageRequest = 0
   onCleanup(() => imageRequest++)
   const uploaded = () => image() ?? uploadedAgentAvatar(props.agent.id)
@@ -1087,7 +1152,25 @@ function AgentCustomizationForm(props: {
         </div>
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
           <FormField label="Name">
-            <Input name="name" required maxlength={120} value={props.agent.name} />
+            <Input
+              ref={setNameInput}
+              name="name"
+              required
+              maxlength={120}
+              value={props.agent.name}
+            />
+            <Show when={props.agent.external?.state === 'ready' && props.externalAgents}>
+              {(service) => (
+                <ExternalAgentNameButton
+                  agent={props.agent}
+                  service={service()}
+                  onName={(name) => {
+                    const input = nameInput()
+                    if (input) input.value = name
+                  }}
+                />
+              )}
+            </Show>
           </FormField>
           <FormField label="Project">
             <NativeSelect

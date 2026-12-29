@@ -64,6 +64,8 @@ export type HumanChoice = Readonly<{
 
 export type AgentChoice = Readonly<{
   agentId: string
+  /** The provider it lives with, for an agent linked from one. */
+  external?: AgentSummary['external']
   key: string
   kind: 'agent'
   name: string
@@ -128,6 +130,7 @@ export function audienceChoices(input: {
       .filter((agent) => agent.lifecycleState === 'active')
       .map((agent) => ({
         agentId: agent.id,
+        ...(agent.external ? { external: agent.external } : {}),
         key: agentKey(agent.id),
         kind: 'agent' as const,
         name: agent.name,

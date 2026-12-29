@@ -6,6 +6,7 @@ import type {
 } from '@adea-ai/app-core/scene-graph'
 import type { AgentSummary, ChannelReadStateSummary, WorkspaceSummary } from '@adea-ai/types'
 
+import { externalAgentIcon } from './agent-avatars'
 import {
   agentViewConversations,
   conversationDisplayLabel,
@@ -75,7 +76,11 @@ export function virtualSceneInput(sources: VirtualSceneSources): VirtualSceneInp
     snapshot: {
       workspace: sources.workspace,
       runtime: sceneRuntime(sources.machineChoice),
-      agents: sources.agents,
+      // The map draws a linked agent as its provider does; ADEA's own keep their initials.
+      agents: sources.agents.map((agent) => {
+        const icon = agent.avatarRef ? undefined : externalAgentIcon(agent)
+        return icon ? { ...agent, avatarRef: icon } : agent
+      }),
       conversations,
       threads: [],
       turns,

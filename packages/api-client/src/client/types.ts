@@ -274,6 +274,11 @@ export type ApiExternalAgentLink = Readonly<{
   webhookSet: boolean
   /** Why the last check could not be delivered, while the link still waits for an answer. */
   checkFailure?: string | null
+  /**
+   * What the agent said it is called with its provider, in its answer to the last check since ADEA
+   * started; null when it gave no name, absent until it answered.
+   */
+  reportedName?: string | null
   capabilities: Readonly<{
     sharedContext: boolean
     progress: boolean
