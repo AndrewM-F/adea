@@ -83,7 +83,7 @@ const shape = (nodes: readonly WorkNode[]): unknown[] =>
       case 'entry':
         return node.key
       case 'step':
-        return `step:${node.key}${node.open ? ':open' : ''}${node.alert ? ':alert' : ''}`
+        return `step:${node.key}${node.open ? ':open' : ''}`
       case 'group':
         return `group:${summarizeWork(node.work).phrase}`
       case 'fold':
@@ -106,7 +106,7 @@ describe('planTurnWork', () => {
       'changes:1 +1 -1',
       'step:r1',
       'a1',
-      'step:c5:alert',
+      'step:c5',
       't2',
     ])
   })
@@ -118,7 +118,7 @@ describe('planTurnWork', () => {
       'step:r1',
       'group:Ran 1 command, edited 1 file',
       'a1',
-      'step:c5:open',
+      'step:c5',
       'changes:1 +1 -1',
       't2',
     ])
@@ -153,6 +153,12 @@ describe('planTurnWork', () => {
       'step:c1',
       'step:c2:open',
     ])
+    // What the turn changed is summed up once it is over.
+    const edited = [turn[5]!, running[1]!]
+    const changes = (live: boolean) =>
+      planTurnWork(edited, { detail: 'standard', live }).filter((node) => node.type === 'changes')
+    expect(changes(true)).toHaveLength(0)
+    expect(changes(false)).toHaveLength(1)
     // Once the session stops, the command is not running any more.
     expect(planTurnWork(running, { detail: 'minimal', live: false })[0]).toMatchObject({
       active: false,

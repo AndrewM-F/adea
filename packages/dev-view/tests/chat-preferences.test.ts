@@ -34,17 +34,17 @@ describe('chat preferences', () => {
     expect(chatPreferences()).toEqual({
       showTimes: false,
       agentDetail: 'minimal',
-      chatDetail: 'detailed',
+      chatDetail: 'standard',
     })
     expect(localStorage.getItem(CHAT_PREFERENCES_KEY)).toBeNull()
   })
 
   test('each view has its own output detail: the Agent view the least, Dev chat the most', () => {
     expect(outputDetail('agent')).toBe('minimal')
-    expect(outputDetail('chat')).toBe('detailed')
+    expect(outputDetail('chat')).toBe('standard')
     setChatPreferences({ agentDetail: 'standard' })
     expect(outputDetail('agent')).toBe('standard')
-    expect(outputDetail('chat')).toBe('detailed')
+    expect(outputDetail('chat')).toBe('standard')
     // Only what differs from the default is kept.
     expect(JSON.parse(localStorage.getItem(CHAT_PREFERENCES_KEY)!)).toEqual({
       agentDetail: 'standard',

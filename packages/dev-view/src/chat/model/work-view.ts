@@ -10,14 +10,16 @@
 //   calls. A reader acts on these, so no setting hides them.
 // - `minimal`: the work before the answer (calls, reasoning, interim prose) folds into one "Worked
 //   for 2m 14s" line, closed; while the turn runs the line reads "Working for 12s" with the latest
-//   step. A failed call shows as an alert. Opening the fold shows the turn at `standard`.
+//   step. A failed call keeps a line of its own, closed. Opening the fold shows the turn at
+//   `standard`.
 // - `standard`: interim prose shows; each run of two or more steps folds into one summary line
-//   ("Explored 4 files, ran 2 commands"), closed, that opens to the steps; reasoning stays closed.
+//   ("Explored 4 files, ran 2 commands"), closed, that opens to the steps; a failed call keeps a
+//   line of its own, closed; reasoning stays closed.
 // - `detailed`: every step on its own line with its kind's title; a failure and the command still
 //   running open by themselves, and reasoning shows.
 //
-// Edits also add a change summary ("Changed 3 files +40 -12") at `minimal` and `standard`, unless
-// the producer already reported the turn's changed files.
+// A finished turn's edits also add a change summary ("Changed 3 files +40 -12") at `minimal` and
+// `standard`, unless the producer already reported the turn's changed files.
 import type { OutputDetail } from '../chat-preferences'
 import type { ChatTurnEntry } from './turns'
 import type { WorkEntry as SummaryEntry } from '@adea-ai/ui/components/composites/work-summary'
@@ -39,8 +41,8 @@ export type WorkEntry = ChatTurnEntry & Keyed
 export type WorkNode<E extends WorkEntry = WorkEntry> =
   /** A text, notice, approval or question, drawn as it is. */
   | Readonly<{ type: 'entry'; key: string; entry: E }>
-  /** A step or a result on its own line. `open`: it opens by itself. `alert`: a failed call as an alert. */
-  | Readonly<{ type: 'step'; key: string; entry: E; open: boolean; alert?: boolean }>
+  /** A step or a result on its own line. `open`: it opens by itself. */
+  | Readonly<{ type: 'step'; key: string; entry: E; open: boolean }>
   /**
    * A run of steps as one summary line (the shared `WorkSummary`, worded from `work`) that opens
    * to them. `active`: the run is the turn's live one.
@@ -242,7 +244,7 @@ function standardNodes<E extends WorkEntry>(entries: readonly E[], live: boolean
         type: 'step',
         key: entry.key,
         entry,
-        open: failedCall(entry) || failedResult(entry),
+        open: failedResult(entry),
       })
     else nodes.push({ type: 'entry', key: entry.key, entry })
   }
@@ -303,7 +305,8 @@ export function planTurnWork<E extends WorkEntry>(
   if (detail === 'detailed') return detailedNodes(entries, live)
 
   const reported = entries.some((entry) => entry.type === 'result' && entry.result.type === 'files')
-  const changes = reported ? undefined : summarizeChanges(stepsOf(entries, live))
+  // While the turn runs, its latest step already says what it edits.
+  const changes = live || reported ? undefined : summarizeChanges(stepsOf(entries, live))
   const answerAt = finalTextStart(entries)
   const changeNode = (): WorkNode<E>[] =>
     changes
@@ -336,7 +339,6 @@ export function planTurnWork<E extends WorkEntry>(
         key: entry.key,
         entry,
         open: failedResult(entry),
-        ...(failedCall(entry) ? { alert: true } : {}),
       })
       continue
     }

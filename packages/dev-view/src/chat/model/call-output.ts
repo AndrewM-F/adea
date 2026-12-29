@@ -173,19 +173,6 @@ export function looksLikeStack(text: string | undefined): boolean {
   return (frames?.length ?? 0) >= 3
 }
 
-/** The first line of a failure's text, for an alert's description. */
-export function firstLine(text: string | undefined, limit = 200): string | undefined {
-  const line = text
-    ?.split('\n')
-    .map((part) => part.trim())
-    .find(Boolean)
-  return line === undefined
-    ? undefined
-    : line.length > limit
-      ? `${line.slice(0, limit - 1)}…`
-      : line
-}
-
 export type CallSearchResult = Readonly<{ path: string; line?: number; preview?: string }>
 
 const MAX_SEARCH_RESULTS = 500

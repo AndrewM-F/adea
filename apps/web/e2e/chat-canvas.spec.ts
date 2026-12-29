@@ -56,6 +56,8 @@ async function openCanvas(
   await page.addInitScript((selected: string) => {
     localStorage.clear()
     localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: selected }))
+    // Every step on its own line and reasoning open. The default (standard) folds them away.
+    localStorage.setItem('adea:chat-view:v1', JSON.stringify({ chatDetail: 'detailed' }))
   }, theme)
   await page.route('**/api/workspaces/bootstrap', (route) =>
     route.fulfill({
@@ -388,7 +390,7 @@ test.describe('summaries and citations: truth, preservation and untrusted text',
   }) => {
     await openCanvas(page, 'grounded')
     const toggle = reasoning(page).getByRole('button').first()
-    // Dev chat's default detail (detailed) shows reasoning open; the keys fold and reopen it.
+    // Detailed output shows reasoning open; the keys fold and reopen it.
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await toggle.focus()
     await page.keyboard.press('Enter')
@@ -1588,7 +1590,7 @@ test.describe('touch, motion and layout', () => {
   test('reduced motion stops the spinner and the shimmer', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await openCanvas(page, 'streaming')
-    const running = page.locator('[data-slot="trace-line"][data-status="running"]').first()
+    const running = page.locator('[data-slot="agent-progress"]')
     await expect(running).toBeVisible()
     // Nothing in the line keeps moving. The shimmer drops its animation; the shared Spinner keeps
     // its name, but reduced motion cuts every loop to one near-instant pass, so it stands still.

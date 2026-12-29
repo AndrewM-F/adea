@@ -44,7 +44,8 @@ function OutputDetailRow(props: {
 
 /**
  * Settings › Agents › Sessions: how much of an agent's work each view shows. The Agent view starts
- * at Minimal (the answer, with its work folded into one line), Dev chat at Detailed.
+ * at Minimal (the answer, with its work folded into one line), Dev chat at Standard
+ * (everything the agent wrote, with the steps between it folded).
  */
 export function OutputDetailSetting() {
   return (

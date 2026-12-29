@@ -17,9 +17,10 @@ import { createDevicePreference } from '@adea-ai/state/persisted-storage'
  * - `minimal`: the answer. The work before it folds into one "Worked for 2m · 14 steps" line that
  *   opens on demand; plans, test results, file changes and approvals still show, because they are
  *   results the reader acts on. The Agent view's default.
- * - `standard`: the answer with its work as titled steps, each closed; reasoning folds away.
+ * - `standard`: everything the agent wrote, with each run of steps between it as one closed line;
+ *   reasoning folds away. The Dev chat's default.
  * - `detailed`: every step on its own line; a failed step and the command still running open by
- *   themselves, and reasoning shows. The Dev chat's default.
+ *   themselves, and reasoning shows.
  */
 export type OutputDetail = 'minimal' | 'standard' | 'detailed'
 
@@ -41,7 +42,7 @@ export const CHAT_PREFERENCES_KEY = 'adea:chat-view:v1'
 export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
   showTimes: false,
   agentDetail: 'minimal',
-  chatDetail: 'detailed',
+  chatDetail: 'standard',
 }
 
 const isOutputDetail = (value: unknown): value is OutputDetail =>

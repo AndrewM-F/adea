@@ -125,6 +125,10 @@ async function mockBootstrap(page: Page) {
 
 async function openChatFixture(page: Page, state: string) {
   await mockBootstrap(page)
+  // Every step on its own line. The default (standard) folds two or more into one.
+  await page.addInitScript(() =>
+    localStorage.setItem('adea:chat-view:v1', JSON.stringify({ chatDetail: 'detailed' }))
+  )
   await page.goto(`/?view=agent&chatE2e=visual&chatState=${state}`)
   const fixture = page.locator('[data-chat-visual-state]')
   await expect(fixture).toHaveAttribute('data-chat-visual-state', state, { timeout: 30_000 })

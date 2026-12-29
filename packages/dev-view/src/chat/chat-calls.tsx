@@ -15,8 +15,7 @@ import {
 } from '@lucide/solid'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { type JSX } from '@solidjs/web'
-import { Text } from '@adea-ai/ui/components/ui/typography'
-import { CodeBlock, InlineCode } from '@adea-ai/ui/components/ui/code-block'
+import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import { DiffBlock } from '@adea-ai/ui/components/ui/diff-block'
 import { Trace, TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
 import { formatDuration } from '@adea-ai/ui/components/composites/reasoning'
@@ -38,7 +37,6 @@ import {
   callOutputSearchResults,
   callOutputSources,
   callOutputText,
-  firstLine,
   looksLikeStack,
 } from './model/call-output'
 import type { ChatTurnCall } from './model/turns'
@@ -82,6 +80,7 @@ function callMeta(call: ChatCall, live: boolean, duration = true): string | unde
   const parts: string[] = []
   if (!isTerminalPhase(call.phase) && !live) parts.push('not finished')
   else if (call.phase === 'requested') parts.push('requested')
+  else if (call.phase === 'failed') parts.push('failed')
   if (duration && isTerminalPhase(call.phase) && call.durationMs !== undefined)
     parts.push(formatDuration(call.durationMs / 1000) ?? '')
   const words = parts.filter(Boolean).join(' · ')
@@ -217,31 +216,6 @@ function CallLines(props: {
         </Show>
       )}
     </For>
-  )
-}
-
-/**
- * A failed call on its own line, where the turn's work is folded away. It is part of the
- * transcript's record, not news, so it reads as the turn's text rather than a banner.
- */
-export function CallAlert(props: { entry: () => ChatTurnCall }): JSX.Element {
-  const step = createMemo(() => workStep(props.entry(), false)!)
-  return (
-    <div
-      class="flex flex-col gap-0.5"
-      data-entry-id={props.entry().id}
-      data-event-id={props.entry().id}
-      data-call-failure=""
-    >
-      <Text variant="strong">{`${titleWords(workTitle(step().facts, 'failed'))} · failed`}</Text>
-      <Show when={firstLine(callOutputText(inlineText(props.entry().call.output)))}>
-        {(line) => (
-          <Text variant="caption" tone="muted">
-            {line()}
-          </Text>
-        )}
-      </Show>
-    </div>
   )
 }
 
@@ -458,7 +432,7 @@ export function CallLine(props: {
           name={heading().name}
           description={
             heading().command !== undefined ? (
-              <InlineCode>{heading().command}</InlineCode>
+              <span class="font-code">{heading().command}</span>
             ) : undefined
           }
           status={status()}
