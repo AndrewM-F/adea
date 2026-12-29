@@ -14,18 +14,44 @@ import { RoamLoading } from './roam-loading'
 import { followRoamOp } from './session-follow'
 import { isRoamOff, roamErrorText } from './setup-state'
 
-const TOOLS: readonly { tool: RoamModelTool; label: string; description: string }[] = [
+const TOOLS: readonly {
+  tool: RoamModelTool
+  label: string
+  /** What it does, with the models it can use. */
+  description: (models: string) => string
+  /** The models when Roam does not name them. */
+  some: string
+  none: string
+}[] = [
   {
     tool: 'images',
     label: 'Make images',
-    description: 'Agents can create and edit images with an image model you have.',
+    description: (models) => `Agents can create and edit images with ${models}.`,
+    some: 'an image model you have',
+    none: 'None of your providers has an image model.',
   },
   {
     tool: 'classifiers',
     label: 'Sort and check text',
-    description: 'Agents can ask a classifier model to label or check text.',
+    description: (models) => `Agents can label or check text with ${models}.`,
+    some: 'a classifier model you have',
+    none: 'None of your providers has a classifier model.',
   },
 ]
+
+const NAMED = 3
+const NAMES = new Intl.ListFormat('en')
+
+/** A provider such as OpenRouter has dozens, so only the first few are named. */
+function namesOf(models: readonly string[]): string {
+  const more = models.length - NAMED
+  return NAMES.format(more > 0 ? [...models.slice(0, NAMED), `${more} more`] : models)
+}
+
+function detail(models: readonly string[] | undefined, text: (typeof TOOLS)[number]): string {
+  if (models?.length === 0) return text.none
+  return text.description(models ? namesOf(models) : text.some)
+}
 
 export function RoamModelToolsSettings(props: {
   connection: RoamConnection<RoamModelToolsOps>
@@ -93,15 +119,18 @@ export function RoamModelToolsSettings(props: {
           >
             {(current) => (
               <For each={TOOLS}>
-                {({ tool, label, description: detail }) => (
-                  <SettingsRow label={label} description={detail}>
+                {(row) => (
+                  <SettingsRow
+                    label={row.label}
+                    description={detail(current().models?.[row.tool], row)}
+                  >
                     <Switch
-                      aria-label={label}
-                      checked={current().on.includes(tool)}
+                      aria-label={row.label}
+                      checked={current().on.includes(row.tool)}
                       disabled={
                         saving() !== undefined || (!current().editable && !current().inherited)
                       }
-                      onChange={(on: boolean) => void change(tool, on)}
+                      onChange={(on: boolean) => void change(row.tool, on)}
                       children={false}
                     />
                   </SettingsRow>

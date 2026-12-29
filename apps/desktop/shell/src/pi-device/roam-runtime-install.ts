@@ -7,7 +7,8 @@
 // resumes them), are checked against the pin before anything is unpacked, unpack into a staging
 // folder in the layout Roam's own installers build, answer the release probe there, and are renamed
 // into place in one step. The vendor's installer scripts are never run: nothing here touches PATH,
-// the registry, a shell profile or an independent Pi Roam install.
+// the registry, a shell profile or an independent Pi Roam install. roam-fixes.ts lists the few lines
+// that differ from the vendor's release.
 import { createHash, randomBytes } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
@@ -22,6 +23,7 @@ import {
   type DownloadFetch,
 } from '../verified-download'
 import { windowsSystemTool } from '../windows-owner-acl'
+import { applyRoamFixes, roamFixesFor, type RoamFix } from './roam-fixes'
 import {
   probeRoamRelease,
   roamReleaseCommand,
@@ -223,6 +225,7 @@ export function createRoamRuntime(
     platform?: NodeJS.Platform
     arch?: string
     pin?: RoamRuntimePin
+    fixes?: readonly RoamFix[]
     fetch?: DownloadFetch
     run?: Run
     /** How many bytes can still be written in a folder. */
@@ -231,6 +234,7 @@ export function createRoamRuntime(
 ) {
   if (!isAbsolute(options.dataDir)) throw new Error('the Roam data directory must be absolute')
   const pin = options.pin ?? ROAM_RUNTIME_PIN
+  const fixes = options.fixes ?? roamFixesFor(pin.build)
   const platform = releasePlatform(options.platform ?? process.platform)
   const system = platform && roamSystem(platform, options.arch ?? process.arch, pin)
   const pieces = system ? roamPieces(system, pin) : []
@@ -533,6 +537,8 @@ export function createRoamRuntime(
     if (!reinstall) {
       const ready = await installed(target)
       if (ready) {
+        // Also for a release that an earlier Adea installed.
+        await applyRoamFixes(releaseRoot, fixes)
         // An install killed just after it was put in place, or a reinstall killed before it.
         await tidy().catch(() => undefined)
         return ready
@@ -549,6 +555,7 @@ export function createRoamRuntime(
     const staging = join(root, `.new-${randomBytes(4).toString('hex')}`)
     try {
       await assemble(target, staging, signal)
+      await applyRoamFixes(staging, fixes)
       phase('verifying', totalBytes)
       const release = await staged(staging)
       try {
