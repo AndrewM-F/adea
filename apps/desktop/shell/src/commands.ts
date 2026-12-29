@@ -90,6 +90,8 @@ const SIGNED_IN_EXTERNAL_METHODS = new Set([
   'list',
   'view',
   'connect',
+  'connector',
+  'renewConnector',
   'saveWebhook',
   'ping',
   'unlink',

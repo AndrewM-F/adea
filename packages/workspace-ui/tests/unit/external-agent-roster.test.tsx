@@ -42,9 +42,19 @@ const service = {
   ping: async () => {
     throw new Error('unused')
   },
+  connector: async () => {
+    throw new Error('unused')
+  },
+  renewConnector: async () => {
+    throw new Error('unused')
+  },
   remove: async () => {
     throw new Error('unused')
   },
+}
+
+const refused = async () => {
+  throw new Error('external_agent_key_unavailable')
 }
 
 const grok: AgentSummary = {
@@ -251,8 +261,8 @@ describe('connecting while nobody is signed in', () => {
 })
 
 describe('connecting an OpenAI dot', () => {
-  test('gives the plugin URL, the key for the sign-in page and the line to ask the dot', async () => {
-    const { ExternalAgentConnectDialog, DOT_SUBSCRIBE_PROMPT } =
+  test('the dot sets up what it can from one message, or every step is done by hand', async () => {
+    const { ExternalAgentConnectDialog, DOT_SUBSCRIBE_PROMPT, dotSetupPrompt } =
       await import('../../src/external-agent-connect')
     const asked: unknown[] = []
     const dotService = {
@@ -299,15 +309,28 @@ describe('connecting an OpenAI dot', () => {
         root
       )
     )
-    await until(() => document.body.textContent?.includes('Plugin URL') ?? false)
+    await until(() => button('Manual setup') !== undefined)
     expect(asked).toEqual([{ provider: 'openai_dot', label: 'OpenAI dot' }])
-    const values = [...document.querySelectorAll<HTMLInputElement>('input[readonly]')].map(
-      (input) => input.value
-    )
-    expect(values).toEqual([
-      'https://adea.test/api/mcp/external-agents',
-      `xat_${'k'.repeat(43)}`,
-      DOT_SUBSCRIBE_PROMPT,
+    const url = 'https://adea.test/api/mcp/external-agents'
+    const key = `xat_${'k'.repeat(43)}`
+    const prompt = dotSetupPrompt(url)
+    expect(values()).toEqual([prompt, key])
+    expect(prompt).toContain(url)
+    expect(prompt).toContain(DOT_SUBSCRIBE_PROMPT)
+    expect(prompt).not.toContain('xat_')
+    expect(steps()).toEqual([
+      'Send this to your dot',
+      'Sign in with the connection key',
+      'Check the connection',
+    ])
+    button('Manual setup')!.click()
+    await until(() => steps().length === 4, 'the steps by hand')
+    expect(values()).toEqual(['ADEA', url, key, DOT_SUBSCRIBE_PROMPT])
+    expect(steps()).toEqual([
+      'Add ADEA to ChatGPT',
+      'Sign in with the connection key',
+      'Subscribe your dot',
+      'Check the connection',
     ])
     expect(document.body.textContent).toContain('ADEA’s server never sees the message')
 
@@ -366,7 +389,7 @@ describe('connecting an OpenAI dot', () => {
         root
       )
     )
-    await until(() => document.body.textContent?.includes('Plugin URL') ?? false)
+    await until(() => button('Manual setup') !== undefined)
     ;[...document.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === 'Cancel')
       ?.click()
@@ -538,7 +561,9 @@ const values = () =>
 
 /** The titles of the setup's steps, in order. */
 const steps = () =>
-  [...document.querySelectorAll('form ol > li')].map((step) => step.querySelector('p')!.textContent)
+  [...document.querySelectorAll('[role=dialog] ol > li')].map(
+    (step) => step.querySelector('p')!.textContent
+  )
 
 describe('checking a link after its setup', () => {
   const pending = {
@@ -594,6 +619,8 @@ describe('checking a link after its setup', () => {
               calls.ping += 1
               return over.ping?.() ?? Promise.resolve(pending)
             },
+            connector: async () => ({ url: 'https://adea.test/mcp', token: 'xat_key' }),
+            renewConnector: refused,
             remove: async () => pending,
           }}
           provider="grok_bot"
@@ -725,10 +752,230 @@ describe('checking a link after its setup', () => {
     )
   })
 
+  test('the key stays there to copy until the Bot answers, and so does the way back', async () => {
+    let state: 'pending' | 'ready' = 'pending'
+    await checking({ link: async () => ({ ...pending, state }) })
+    expect(values()).toEqual(['xat_key'])
+    expect(button('Change webhook')).toBeDefined()
+    state = 'ready'
+    await pass(3_000)
+    expect(document.body.textContent).toContain('Connected.')
+    expect(values()).toEqual([])
+    expect(button('Change webhook')).toBeUndefined()
+  })
+
   test('a link removed elsewhere stops waiting', async () => {
     await checking({ link: async () => ({ ...pending, state: 'revoked' }) })
     await pass(3_000)
     expect(document.body.textContent).toContain('This agent was unlinked. Connect it again.')
     expect(document.body.textContent).not.toContain('Waiting for the Bot')
+  })
+})
+
+describe('finishing the setup of an agent that still waits', () => {
+  const link = {
+    agentId: grok.id,
+    provider: 'grok_bot' as const,
+    state: 'pending' as 'pending' | 'ready',
+    webhookSet: true,
+    capabilities: {
+      sharedContext: true,
+      progress: false,
+      cancel: false,
+      multipleAgents: true,
+      replyNeedsApproval: true,
+      inbound: 'device_webhook' as const,
+    },
+  }
+  const connector = { url: 'https://adea.test/mcp', token: 'xat_kept' }
+  const finish = async (over: Partial<typeof service> | object) => {
+    const made: unknown[] = []
+    const removed: string[] = []
+    mount(true, [grok, octy], {
+      ...service,
+      link: async () => link,
+      connector: async () => connector,
+      connect: async (input: unknown) => {
+        made.push(input)
+        return {
+          agent: { ...grok, id: 'agent-new' },
+          link: { ...link, agentId: 'agent-new', webhookSet: false },
+          connector: { ...connector, token: 'xat_new' },
+        }
+      },
+      saveWebhook: async () => ({ ...link, agentId: 'agent-new' }),
+      remove: async (agentId: string) => void removed.push(agentId),
+      ...over,
+    })
+    await until(() => named('Finish setup') !== undefined, 'the waiting card')
+    named('Finish setup')!.click()
+    return { made, removed }
+  }
+
+  test('shows the kept key again and links nothing; closing leaves the agent', async () => {
+    const { made, removed } = await finish({})
+    await until(() => values().includes('xat_kept'), 'the key')
+    expect(document.body.textContent).toContain('Waiting for the Bot to answer a check')
+    named('Change webhook')!.click()
+    await until(() => named('Cancel') !== undefined, 'the setup')
+    named('Cancel')!.click()
+    await until(() => document.querySelector('form [name=url]') === null, 'the sheet to close')
+    expect(made).toEqual([])
+    expect(removed).toEqual([])
+  })
+
+  test('without its webhook it opens on the steps', async () => {
+    await finish({ link: async () => ({ ...link, webhookSet: false }) })
+    await until(() => values().includes('xat_kept'), 'the key')
+    expect(steps()).toHaveLength(4)
+  })
+
+  test('one that answered meanwhile reads connected', async () => {
+    await finish({ link: async () => ({ ...link, state: 'ready' }) })
+    await until(() => document.body.textContent!.includes('Connected. The Bot'), 'the answer')
+  })
+
+  test('a key this computer does not hold is replaced by a new one, for the same agent', async () => {
+    let renewals = 0
+    const { made, removed } = await finish({
+      connector: refused,
+      link: async () => ({ ...link, webhookSet: false }),
+      renewConnector: async () => {
+        renewals += 1
+        if (renewals === 1) throw new Error('relay_unavailable')
+        return { ...connector, token: 'xat_new' }
+      },
+    })
+    await until(() => named('Get a new key') !== undefined, 'the offer')
+    expect(renewals).toBe(0)
+    named('Get a new key')!.click()
+    await promisesSettled()
+    await until(() => !named('Get a new key')!.disabled, 'the refusal')
+    named('Get a new key')!.click()
+    await until(() => values().includes('xat_new'), 'the new key')
+    expect(steps()).toHaveLength(4)
+    named('Cancel')!.click()
+    await promisesSettled()
+    expect(made).toEqual([])
+    expect(removed).toEqual([])
+  })
+
+  test('one connected on another computer is finished there', async () => {
+    await finish({ link: refused })
+    await until(() => document.body.textContent!.includes('Finish its setup there.'), 'the reason')
+    expect(named('Get a new key')).toBeUndefined()
+  })
+
+  test('where nothing here can link one, the card offers the chat', async () => {
+    mount(false, [grok])
+    await until(() => named('Open chat') !== undefined)
+    expect(named('Finish setup')).toBeUndefined()
+  })
+})
+
+const openNew = async () => {
+  const removed: string[] = []
+  mount(true, [octy], {
+    ...service,
+    connect: async () => ({
+      agent: grok,
+      link: { agentId: grok.id, provider: 'grok_bot', state: 'pending', webhookSet: false },
+      connector: { url: 'https://adea.test/mcp', token: 'xat_new' },
+    }),
+    remove: async (agentId: string) => void removed.push(agentId),
+  } as never)
+  await until(() => button('Connect') !== undefined, 'the card')
+  button('Connect')!.click()
+  await until(() => values().includes('xat_new'), 'the key')
+  return removed
+}
+
+describe('closing the sheet of a new link', () => {
+  test('takes it back, unless its key was copied: a Bot may be signed in with it', async () => {
+    const removed = await openNew()
+    named('Cancel')!.click()
+    await until(() => removed.length > 0, 'the link to be taken back')
+    expect(removed).toEqual([grok.id])
+    for (const dispose of mounted.splice(0)) dispose()
+    document.body.innerHTML = ''
+
+    const written = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const kept = await openNew()
+    document.querySelector<HTMLButtonElement>('[aria-label="Copy Connection key"]')!.click()
+    named('Cancel')!.click()
+    await promisesSettled()
+    expect(kept).toEqual([])
+    written.mockRestore()
+  })
+})
+
+const section = () => document.querySelector<HTMLElement>('[data-slot=agent-connection-key]')
+
+const field = () => section()!.querySelector<HTMLInputElement>('input')
+
+describe('the connection key in a linked agent’s settings', () => {
+  const connected: AgentSummary = { ...grok, external: { ...grok.external!, state: 'ready' } }
+  const link = { agentId: grok.id, provider: 'grok_bot' as const, state: 'ready', webhookSet: true }
+  const connector = { url: 'https://adea.test/mcp', token: 'xat_kept' }
+  const customize = async (over: object, agent = connected) => {
+    mount(true, [agent], {
+      ...service,
+      link: async () => link,
+      connector: async () => connector,
+      ...over,
+    } as never)
+    const label = `Customize ${agent.name}`
+    const edit = () => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+    await until(() => edit() !== null, 'the card')
+    edit()!.click()
+  }
+
+  test('is there once connected: hidden until asked for, and copied without showing it', async () => {
+    await customize({})
+    await until(() => section() !== null, 'the key')
+    expect(field()!.type).toBe('password')
+    const written = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    section()!.querySelector<HTMLButtonElement>('[aria-label="Copy Connection key"]')!.click()
+    expect(written).toHaveBeenCalledWith('xat_kept')
+    written.mockRestore()
+    expect(field()!.type).toBe('password')
+    section()!.querySelector<HTMLButtonElement>('[aria-label="Show Connection key"]')!.click()
+    await until(() => field()!.type === 'text', 'the key to show')
+    expect(field()!.value).toBe('xat_kept')
+  })
+
+  test('where it is not kept, a new one is asked for only once confirmed', async () => {
+    let renewals = 0
+    await customize({
+      connector: refused,
+      renewConnector: async () => {
+        renewals += 1
+        return { ...connector, token: 'xat_new' }
+      },
+    })
+    await until(() => section() !== null, 'the section')
+    expect(section()!.textContent).toContain('This computer doesn’t have the key.')
+    named('Get a new key')!.click()
+    await until(() => document.querySelector('[role=alertdialog]') !== null, 'the question')
+    expect(document.body.textContent).toContain('is signed out until you sign it in')
+    expect(renewals).toBe(0)
+    const answers = document.querySelectorAll<HTMLButtonElement>('[role=alertdialog] button')
+    ;[...answers].find((entry) => entry.textContent!.includes('Get a new key'))!.click()
+    await until(() => field()?.value === 'xat_new', 'the new key')
+    expect(renewals).toBe(1)
+  })
+
+  test('on another computer it says where the key is', async () => {
+    await customize({ link: refused })
+    await until(() => section() !== null, 'the section')
+    expect(section()!.textContent).toContain('on the computer where this agent was connected')
+    expect(named('Get a new key')).toBeUndefined()
+  })
+
+  test('an agent that lives here has none', async () => {
+    await customize({}, { ...octy, isWorkspaceLead: false })
+    await until(() => document.querySelector('[role=dialog]') !== null, 'the dialog')
+    await promisesSettled()
+    expect(section()).toBeNull()
   })
 })

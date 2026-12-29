@@ -4,8 +4,9 @@ import { createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import type { BunSecretsApi } from '../shell/src/dev-runtime/vault'
 import { fromKeyringText, keyringTextSecrets, toKeyringText } from '../shell/src/keyring-text'
 import {
+  EXTERNAL_AGENT_ACCOUNTS,
   EXTERNAL_AGENT_KEYS_ACCOUNT,
-  externalAgentKeysInOneItem,
+  externalAgentKeysInItems,
 } from '../shell/src/local-agent/external-agent-secrets'
 
 /** gnome-keyring over a keyring with no password: what its plain-text file gives back. */
@@ -28,10 +29,10 @@ describe('values in a Linux keyring without a password', () => {
   test('a Grok Bot webhook saved after the reply key is kept, and found after a restart', async () => {
     const { api, items } = plainTextKeyring()
     const open = async () =>
-      externalAgentKeysInOneItem(
+      externalAgentKeysInItems(
         await createSecretsKeychainPort({
           secrets: keyringTextSecrets(api),
-          accounts: [EXTERNAL_AGENT_KEYS_ACCOUNT],
+          accounts: EXTERNAL_AGENT_ACCOUNTS,
           wait: async () => {},
         })
       )

@@ -82,8 +82,10 @@ export function externalAgentService(
     AgentHqApiClient,
     | 'archiveAgent'
     | 'connectExternalAgent'
+    | 'externalAgentConnector'
     | 'externalAgentLink'
     | 'pingExternalAgent'
+    | 'renewExternalAgentConnector'
     | 'saveExternalAgentWebhook'
   >,
   workspaceId: string,
@@ -95,6 +97,8 @@ export function externalAgentService(
       (await client.saveExternalAgentWebhook(workspaceId, agentId, webhook)).link,
     link: async (agentId) => (await client.externalAgentLink(workspaceId, agentId)).link,
     ping: async (agentId) => (await client.pingExternalAgent(workspaceId, agentId)).link,
+    connector: (agentId) => client.externalAgentConnector(workspaceId, agentId),
+    renewConnector: (agentId) => client.renewExternalAgentConnector(workspaceId, agentId),
     // Archiving unlinks it too. Only unlinking would leave an "Unlinked" agent in the roster.
     remove: async (agentId) => {
       await client.archiveAgent(workspaceId, agentId)

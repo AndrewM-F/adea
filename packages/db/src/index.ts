@@ -777,6 +777,7 @@ export {
   recordExternalAgentDelivery,
   redeemExternalAgentAuthorizationCode,
   registerExternalAgentOAuthClient,
+  renewExternalAgentConnectionToken,
   revokeExternalAgentConnection,
   rotateExternalAgentRefreshToken,
   saveExternalAgentSubscription,

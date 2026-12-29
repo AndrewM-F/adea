@@ -21,6 +21,7 @@ import {
   recordExternalAgentDelivery,
   redeemExternalAgentAuthorizationCode,
   registerExternalAgentOAuthClient,
+  renewExternalAgentConnectionToken,
   revokeExternalAgentConnection,
   rotateExternalAgentRefreshToken,
   saveExternalAgentSubscription,
@@ -45,6 +46,7 @@ import {
   externalAgentDeliverySettleResponse,
   externalAgentListResponse,
   externalAgentMcpResponse,
+  externalAgentRenewTokenResponse,
   externalAgentRepliesResponse,
   externalAgentRevokeResponse,
   type ExternalAgentStore,
@@ -68,6 +70,8 @@ function externalAgentStore(database: AgentHqDatabase): ExternalAgentStore {
   return {
     create: (principal, input) => createExternalAgentConnection(database, principal, input),
     list: (principal) => listExternalAgentConnections(database, principal),
+    renewToken: (principal, id, tokenDigest) =>
+      renewExternalAgentConnectionToken(database, principal, id, tokenDigest),
     revoke: (principal, id) => revokeExternalAgentConnection(database, principal, id),
     record: (principal, id, input) => recordExternalAgentDelivery(database, principal, id, input),
     settle: (principal, id, key, outcome) =>
@@ -160,6 +164,10 @@ export function externalAgentAccountProgram(
 export const externalAgentHandlers = {
   list: externalAgentListResponse,
   create: externalAgentCreateResponse,
+  renewToken:
+    (connectionId: string): Handler =>
+    (request, store, resolution) =>
+      externalAgentRenewTokenResponse(request, store, resolution, connectionId),
   revoke:
     (connectionId: string): Handler =>
     (request, store, resolution) =>

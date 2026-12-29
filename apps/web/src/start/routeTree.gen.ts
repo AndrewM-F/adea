@@ -112,6 +112,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdTasksRouteImport } from './routes/ap
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies'
 import { Route as ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport } from './routes/api/v1/account/external-agents/$connectionId/subscriptions'
+import { Route as ApiV1AccountExternalAgentsConnectionIdTokenRouteImport } from './routes/api/v1/account/external-agents/$connectionId/token'
 import { Route as ApiV1AccountPushDevicesDeviceIdRouteImport } from './routes/api/v1/account/push/devices/$deviceId'
 import { Route as ApiV1AccountPushNoticesNoticeIdRouteImport } from './routes/api/v1/account/push/notices/$noticeId'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId'
@@ -765,6 +766,12 @@ const ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute =
   ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport.update({
     id: '/subscriptions',
     path: '/subscriptions',
+    getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
+  } as any)
+const ApiV1AccountExternalAgentsConnectionIdTokenRoute =
+  ApiV1AccountExternalAgentsConnectionIdTokenRouteImport.update({
+    id: '/token',
+    path: '/token',
     getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
   } as any)
 const ApiV1AccountPushDevicesDeviceIdRoute =
@@ -1424,6 +1431,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  '/api/v1/account/external-agents/$connectionId/token': typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
   '/api/v1/account/push/devices/$deviceId': typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
   '/api/v1/account/push/notices/$noticeId': typeof ApiV1AccountPushNoticesNoticeIdRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
@@ -1616,6 +1624,7 @@ export interface FileRoutesByTo {
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  '/api/v1/account/external-agents/$connectionId/token': typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
   '/api/v1/account/push/devices/$deviceId': typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
   '/api/v1/account/push/notices/$noticeId': typeof ApiV1AccountPushNoticesNoticeIdRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
@@ -1811,6 +1820,7 @@ export interface FileRoutesById {
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  '/api/v1/account/external-agents/$connectionId/token': typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
   '/api/v1/account/push/devices/$deviceId': typeof ApiV1AccountPushDevicesDeviceIdRouteWithChildren
   '/api/v1/account/push/notices/$noticeId': typeof ApiV1AccountPushNoticesNoticeIdRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
@@ -2006,6 +2016,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
+    | '/api/v1/account/external-agents/$connectionId/token'
     | '/api/v1/account/push/devices/$deviceId'
     | '/api/v1/account/push/notices/$noticeId'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
@@ -2198,6 +2209,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
+    | '/api/v1/account/external-agents/$connectionId/token'
     | '/api/v1/account/push/devices/$deviceId'
     | '/api/v1/account/push/notices/$noticeId'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
@@ -2392,6 +2404,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/external-agents/$connectionId/deliveries'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
+    | '/api/v1/account/external-agents/$connectionId/token'
     | '/api/v1/account/push/devices/$deviceId'
     | '/api/v1/account/push/notices/$noticeId'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
@@ -3296,6 +3309,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
     }
+    '/api/v1/account/external-agents/$connectionId/token': {
+      id: '/api/v1/account/external-agents/$connectionId/token'
+      path: '/token'
+      fullPath: '/api/v1/account/external-agents/$connectionId/token'
+      preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdTokenRouteImport
+      parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
+    }
     '/api/v1/account/push/devices/$deviceId': {
       id: '/api/v1/account/push/devices/$deviceId'
       path: '/$deviceId'
@@ -4097,6 +4117,7 @@ interface ApiV1AccountExternalAgentsConnectionIdRouteChildren {
   ApiV1AccountExternalAgentsConnectionIdDeliveriesRoute: typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
   ApiV1AccountExternalAgentsConnectionIdRepliesRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute: typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
+  ApiV1AccountExternalAgentsConnectionIdTokenRoute: typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
 }
 
 const ApiV1AccountExternalAgentsConnectionIdRouteChildren: ApiV1AccountExternalAgentsConnectionIdRouteChildren =
@@ -4107,6 +4128,8 @@ const ApiV1AccountExternalAgentsConnectionIdRouteChildren: ApiV1AccountExternalA
       ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren,
     ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute:
       ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute,
+    ApiV1AccountExternalAgentsConnectionIdTokenRoute:
+      ApiV1AccountExternalAgentsConnectionIdTokenRoute,
   }
 
 const ApiV1AccountExternalAgentsConnectionIdRouteWithChildren =
