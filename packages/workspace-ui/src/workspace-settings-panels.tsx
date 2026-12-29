@@ -54,7 +54,7 @@ const AutomationsPane = lazy(() =>
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
-const HarnessSignInsPane = lazy(() => import('./harness-sign-ins-pane'))
+const UsageLimitsSection = lazy(() => import('./usage-limits-pane'))
 const RoamAgentMessagesSetting = lazy(() =>
   import('./roam/agent-messages-setting').then((module) => ({
     default: module.RoamAgentMessagesSetting,
@@ -325,7 +325,8 @@ function RoamProviders(
 
 /**
  * Settings › Machines › Providers on This computer: the providers its agents use, in Pi Roam's own
- * store, the harness sign-ins with their plans, and separate accounts. Keys never leave the computer.
+ * store, the harness sign-ins with what is left of their plans, and separate accounts. Keys never
+ * leave the computer.
  */
 export function MachineProvidersBody(props: {
   services?: WorkspacePlatformServices
@@ -353,7 +354,7 @@ export function MachineProvidersBody(props: {
         )}
       </Show>
       <Loading fallback={<LoadingBar label="Loading providers" />}>
-        <HarnessSignInsPane
+        <UsageLimitsSection
           {...(props.services?.connections ? { connections: props.services.connections } : {})}
           {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
         />

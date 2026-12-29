@@ -135,12 +135,6 @@ describe('desktop workspace connections bridge', () => {
       operation: 'dev.connections.setHarnessAccount',
       body: { harnessId: 'pi', profileId: PROFILE_ID, expectedVersion: 3 },
     })
-    await service.signIn({ harnessId: 'codex' })
-    expect(commands[2]).toMatchObject({
-      operation: 'dev.harness.signIn',
-      body: { harnessId: 'codex' },
-      capabilities: ['dev.harness.manage'],
-    })
   })
 
   test('a reply that fails strict decode fails closed as corrupt_state', async () => {

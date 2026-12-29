@@ -61,10 +61,10 @@ function staticClosure(entry: string): Set<string> {
   return seen
 }
 
-const signInPanes = ['harness-sign-ins-pane']
+const usagePanes = ['usage-limits-pane']
 const hostPanes = ['runtime-nodes-pane', 'lead-model-pane']
 const leadChat = ['lead-turn-controls', 'lead-model-request']
-const entries = ['lead-chat', 'harness-sign-ins-pane', 'control-plane-hosts']
+const entries = ['lead-chat', 'usage-limits-pane', 'control-plane-hosts']
 
 function expectDisjoint(entry: string, forbidden: readonly string[]) {
   const closure = staticClosure(entry)
@@ -82,20 +82,20 @@ test('the retired shared Control Plane settings entry stays retired', () => {
 test('Lead chat reaches no settings pane', () => {
   expect([...staticClosure('lead-chat')]).toEqual(expect.arrayContaining(leadChat))
   expectDisjoint('lead-chat', [
-    ...signInPanes,
+    ...usagePanes,
     ...hostPanes,
     'workspace-lead-status',
     'control-plane-hosts',
   ])
 })
 
-test('the sign-ins reach neither the host panes nor Lead chat', () => {
-  expectDisjoint('harness-sign-ins-pane', [...hostPanes, ...leadChat, 'lead-chat'])
+test('the usage limits reach neither the host panes nor Lead chat', () => {
+  expectDisjoint('usage-limits-pane', [...hostPanes, ...leadChat, 'lead-chat'])
 })
 
-test('host and model panes reach neither the sign-ins nor Lead chat', () => {
+test('host and model panes reach neither the usage limits nor Lead chat', () => {
   expect([...staticClosure('control-plane-hosts')]).toEqual(expect.arrayContaining(hostPanes))
-  expectDisjoint('control-plane-hosts', [...signInPanes, 'lead-turn-controls', 'lead-chat'])
+  expectDisjoint('control-plane-hosts', [...usagePanes, 'lead-turn-controls', 'lead-chat'])
 })
 
 test('workspace Machines wires the local session inventory action to the signed runtime provider', () => {
@@ -120,13 +120,13 @@ test('the conversation surface and workspace settings panels load every entry on
   for (const host of ['conversation-surface', 'workspace-settings-panels']) {
     const closure = staticClosure(host)
     expect(entries.filter((entry) => closure.has(entry))).toEqual([])
-    expect(
-      [...closure].filter((module) => [...signInPanes, ...hostPanes].includes(module))
-    ).toEqual([])
+    expect([...closure].filter((module) => [...usagePanes, ...hostPanes].includes(module))).toEqual(
+      []
+    )
   }
   expect(dynamicImports('conversation-surface')).toEqual(expect.arrayContaining(['lead-chat']))
   expect(dynamicImports('workspace-settings-panels')).toEqual(
-    expect.arrayContaining(['harness-sign-ins-pane', 'control-plane-hosts'])
+    expect.arrayContaining(['usage-limits-pane', 'control-plane-hosts'])
   )
 })
 

@@ -218,6 +218,7 @@ describe('the host', () => {
       platform?: NodeJS.Platform
       findCli?: (provider: 'claude' | 'codex') => string | undefined
       runCli?: UsageLimitsInput['runCli']
+      signedIn?: UsageLimitsInput['signedIn']
       now?: () => number
     } = {}
   ) {
@@ -259,6 +260,7 @@ describe('the host', () => {
         // Hermetic: no real `claude` or `codex` is ever looked up or run.
         findCli: options.findCli ?? (() => undefined),
         runCli: async (...args) => (options.runCli ? options.runCli(...args) : -1),
+        signedIn: options.signedIn,
       })
     return {
       home,
@@ -629,11 +631,15 @@ describe('the host', () => {
 
   test('when Claude Code cannot renew, its browser sign-in opens; Codex signs in with its own', async () => {
     const runs: string[][] = []
+    const signedIn: string[] = []
     const { home, host } = setup({
       findCli: (provider) => `/bin/${provider}`,
       runCli: async (argv) => {
         runs.push([...argv])
         return 1
+      },
+      signedIn: async (harnessId) => {
+        signedIn.push(harnessId)
       },
     })
     write(join(home, '.claude', '.credentials.json'), {
@@ -649,6 +655,8 @@ describe('the host', () => {
       ['/bin/claude', 'auth', 'login'],
       ['/bin/codex', 'login'],
     ])
+    // Dev view's launches look at the sign-ins again.
+    expect(signedIn).toEqual(['claude-code', 'codex'])
     await expect(limits.renew('cursor')).rejects.toThrow()
   })
 

@@ -197,12 +197,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   ],
   'machine-providers': [
     [
-      'Providers',
+      'Octy Providers',
       [
         'add provider',
         'api key',
         'sign in',
-        'subscription',
         'claude',
         'chatgpt',
         'openai',
@@ -213,7 +212,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'provider keys',
       ],
     ],
-    ['Usage limits', ['quota', 'rate limit', 'remaining']],
+    [
+      'Usage limits',
+      ['quota', 'rate limit', 'remaining', 'subscription', 'sign in', 'claude code', 'codex'],
+    ],
     [
       'Accounts',
       ['add account', 'second account', 'switch account'],

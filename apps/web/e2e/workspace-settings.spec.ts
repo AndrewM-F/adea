@@ -653,7 +653,7 @@ async function openControlPlaneHarness(
   await page.locator('#harness-root').evaluate(
     (element, [value, connections]) => {
       element.setAttribute('data-control-plane', value!)
-      // The desktop's workspace connections service, which runs harness sign-ins.
+      // The desktop's workspace connections service, which lists harness sign-ins.
       if (connections) element.setAttribute('data-connections', '')
     },
     [mode, options.connections ? 'yes' : ''] as const
@@ -666,22 +666,15 @@ async function openControlPlaneHarness(
   )
 }
 
-test('Sign in runs the harness sign-in and lists the subscription as signed in', async ({
-  page,
-}) => {
-  await openControlPlaneHarness(page, 'scoped', 'providers', {
-    connections: true,
-  })
+test('Usage limits signs in to a signed-out tool and then shows its plan', async ({ page }) => {
+  await openControlPlaneHarness(page, 'scoped', 'providers', { connections: true })
   const panel = settingsPanel(page, 'Providers')
-  const subscription = panel.locator('[data-provider="claude-code"]')
-  await expect(subscription.getByText('Anthropic', { exact: true })).toBeVisible()
-  await subscription.getByRole('button', { name: 'Sign in to Anthropic' }).click()
-  await expect(
-    page
-      .getByRole('region', { name: /^Notifications/ })
-      .getByText('Signed in to Anthropic.', { exact: true })
-  ).toBeVisible()
-  await expect(subscription.getByText('Signed in', { exact: true })).toBeVisible()
+  await expect(panel.getByText('Subscriptions', { exact: true })).toHaveCount(0)
+  const claude = panel.locator('[data-usage-row="claude"]')
+  await expect(claude.getByText('Sign in to Claude Code', { exact: true })).toBeVisible()
+  await claude.getByRole('button', { name: 'Sign in: Claude' }).click()
+  await expect(claude.getByText('Max · 5-hour 80% left', { exact: true })).toBeVisible()
+  await expect(claude.getByRole('switch', { name: 'Show Claude on Home' })).toBeChecked()
 })
 
 test('outside the desktop app providers say they stay on the workspace machine', async ({

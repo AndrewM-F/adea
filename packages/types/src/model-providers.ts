@@ -127,22 +127,6 @@ export function apiKeyProvidersInOrder(): readonly ApiKeyProvider[] {
   })
 }
 
-/**
- * Harness sign-ins Adea runs for the user: each harness's own CLI login. A provider is the
- * company the subscription is with, so the row is named for it; the harness is how it signs in.
- */
-export type SignInProvider = Readonly<{
-  harnessId: 'claude-code' | 'codex'
-  name: string
-  /** What the sign-in covers, in a few words. */
-  plan: string
-}>
-
-export const SIGN_IN_PROVIDERS: readonly SignInProvider[] = Object.freeze([
-  { harnessId: 'claude-code', name: 'Anthropic', plan: 'Claude Pro or Max, through Claude Code' },
-  { harnessId: 'codex', name: 'OpenAI', plan: 'ChatGPT Plus or Pro, through Codex' },
-] satisfies SignInProvider[])
-
 /** A readable name for a provider's model id: `claude-opus-5-5` reads "Claude Opus 5.5". */
 export function modelDisplayName(id: string): string {
   // The provider and a dated snapshot suffix say nothing a person picks by.

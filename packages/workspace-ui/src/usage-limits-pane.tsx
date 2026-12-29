@@ -1,14 +1,14 @@
 /*
- * Settings › Providers › Usage limits: the subscriptions whose plan usage Home's Usage left shows.
+ * Settings › Providers › Usage limits: the subscriptions whose plan usage Home's Usage left shows,
+ * and where a person signs in to Claude Code, Codex or Antigravity with the tool's own browser flow.
  * The desktop shell finds each provider's own sign-in on this machine (Claude Code, Codex, the
  * Cursor app, OpenCode). Codex's and Claude Code's sign-in files are read with no click; the macOS
  * Keychain, Cursor and OpenCode wait for a row's Connect. A row then turns its provider on or off,
  * and Cursor and OpenCode take a pasted key when no sign-in is found. No credential reaches this
  * pane.
  *
- * The sign-ins above it may know a tool is signed in when this host has nothing to read, such as a
- * sign-in an isolated profile may not read. Such a row says Connected, with no limits, never
- * "Not signed in".
+ * Discovery may know a tool is signed in when this host has nothing to read, such as a sign-in an
+ * isolated profile may not read. Such a row says Connected, with no limits, never "Not signed in".
  */
 import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -32,6 +32,7 @@ import {
   type UsageLimitProvider,
   type UsageLimitWindow,
   type UsageLimitsService,
+  type WorkspaceConnectionsService,
 } from './platform'
 import { focusWithAttentionOnMount } from './focus-attention'
 import { ProviderMark } from './provider-mark'
@@ -49,13 +50,15 @@ const MARKS: Record<UsageLimitProvider, string> = {
   kilo: 'kilo',
 }
 
-/** The tool whose sign-in a provider's usage is read with. */
+/**
+ * The tool whose sign-in a provider's usage is read with, where discovery can tell that it is signed
+ * in. Not OpenCode: discovery only knows that it has run, so its row goes by the key alone.
+ */
 const HARNESSES: Partial<Record<UsageLimitProvider, string>> = {
   claude: 'claude-code',
   codex: 'codex',
   antigravity: 'antigravity',
   kilo: 'kilo',
-  opencode: 'opencode',
 }
 
 const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
@@ -82,7 +85,7 @@ export function usageConnectedElsewhere(
   )
 }
 
-/** A row Providers shows as connected while this host found nothing it may read. */
+/** A row whose tool is signed in while this host found nothing it may read. */
 function connectedOnly(
   account: UsageLimitAccount,
   elsewhere: ReadonlySet<UsageLimitProvider> | undefined
@@ -331,6 +334,44 @@ function MachineUsageRows(props: { machine: MergedMachineUsage }) {
   )
 }
 
+/** Usage limits with what discovery knows of each tool's sign-in; a browser has neither. */
+export default function UsageLimitsSection(props: {
+  connections?: WorkspaceConnectionsService
+  usageLimits?: UsageLimitsService
+}) {
+  const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
+  const read = () =>
+    void props.connections?.load().then(
+      (snapshot) => setHarnesses(snapshot.connections.availableHarnesses),
+      () => undefined
+    )
+  onSettled(() => {
+    read()
+    // One may be installed, or signed in to, in a terminal while this page is open.
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
+  })
+  return (
+    <Show
+      when={props.usageLimits}
+      fallback={
+        <SettingsSection title="Usage limits">
+          <EmptyDescription role="status" class="m-4">
+            Manage providers in ADEA Desktop.
+          </EmptyDescription>
+        </SettingsSection>
+      }
+    >
+      {(service) => (
+        <UsageLimitsPane
+          service={service()}
+          connectedElsewhere={usageConnectedElsewhere(harnesses())}
+        />
+      )}
+    </Show>
+  )
+}
+
 export function UsageLimitsPane(props: {
   service: UsageLimitsService
   /** Providers whose tool is signed in (see `usageConnectedElsewhere`). */
@@ -378,6 +419,20 @@ export function UsageLimitsPane(props: {
       .machines?.()
       .then(setMachines)
       .catch(() => undefined)
+    // A tool may be installed, or signed in to, in a terminal while this page is open.
+    const reread = () => {
+      const before = changes
+      void props.service
+        .read()
+        .then((rows) => {
+          if (changes !== before) return
+          setAccounts(rows)
+          setLoadFailed(false)
+        })
+        .catch(() => undefined)
+    }
+    window.addEventListener('focus', reread)
+    return () => window.removeEventListener('focus', reread)
   })
 
   // Each verified account once: this machine's row, else the first machine that shows it.
