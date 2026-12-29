@@ -88,6 +88,7 @@
       { "name": "PI_DEVICE_RELAY", "class_name": "PiDeviceRelay" },
       { "name": "PASSWORD_HASHER", "class_name": "PasswordHasher" },
       { "name": "REQUEST_RUNNER", "class_name": "RequestRunner" },
+      { "name": "EXTERNAL_AGENT_RELAY", "class_name": "ExternalAgentRelay" },
     ],
   },
   // Names the deployed version's RequestRunner object (src/server/request-runner.ts).
@@ -96,6 +97,7 @@
     "PiDeviceRelay": { "type": "durable-object", "storage": "sqlite" },
     "PasswordHasher": { "type": "durable-object", "storage": "sqlite" },
     "RequestRunner": { "type": "durable-object", "storage": "sqlite" },
+    "ExternalAgentRelay": { "type": "durable-object", "storage": "sqlite" },
   },
   // The per-address budget of the unauthenticated guest link routes (#409,
   // src/server/effect/guest-shares.ts): 30 calls a minute, keyed by a digest of the address.

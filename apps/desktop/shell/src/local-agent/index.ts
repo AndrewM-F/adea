@@ -17,7 +17,7 @@ import type { AgentSkillSource } from './agent-profile'
 import { directLeadHost } from './direct-host'
 import type { LocalHostTarget } from './host-session'
 import type { ExternalAgentSecretStore } from './external-agent-secrets'
-import type { ExternalAgentCloud } from './external-agents'
+import type { ExternalAgentCloud, ExternalAgentStreamOpener } from './external-agents'
 import {
   createLocalAgent,
   type AgentSkillsPort,
@@ -90,6 +90,7 @@ function deviceAgentSkills(
 
 /** Tells the window an agent's message joined a conversation: `{ channelId }`. */
 export const LOCAL_CONVERSATION_CHANGED_EVENT = 'local-conversation-changed'
+export const EXTERNAL_AGENT_REPLIES_WAITING_EVENT = 'external-agent-replies-waiting'
 
 /** A long history takes a moment to copy, so the good copy is at most this old. */
 const STORE_COPY_EVERY_MS = 6 * 60 * 60_000
@@ -125,6 +126,10 @@ export function createDeviceLocalAgent(
     roamHistory?: () => RoamHistoryAccess | undefined
     /** Adea as the signed-in person, for agents that live with a provider; undefined signed out. */
     externalAgentCloud?: () => ExternalAgentCloud | undefined
+    /** Opens an authenticated push WebSocket for one external agent link; undefined signed out. */
+    externalAgentStream?: ExternalAgentStreamOpener
+    /** Notifies windows when a signed-in external agent has opened replies/posts waiting. */
+    externalAgentRepliesWaiting?: (workspaceId: string) => void
     /** Where the links' keys are kept; without it no agent can be linked from this machine. */
     externalAgentSecrets?: ExternalAgentSecretStore
     log?: (line: string) => void
@@ -190,6 +195,10 @@ export function createDeviceLocalAgent(
       ? {
           externalAgents: {
             cloud: options.externalAgentCloud,
+            ...(options.externalAgentStream ? { openStream: options.externalAgentStream } : {}),
+            ...(options.externalAgentRepliesWaiting
+              ? { onRepliesWaiting: options.externalAgentRepliesWaiting }
+              : {}),
             secrets: options.externalAgentSecrets,
             ...(options.log ? { log: options.log } : {}),
           },

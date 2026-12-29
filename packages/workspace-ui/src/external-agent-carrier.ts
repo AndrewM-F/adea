@@ -17,9 +17,11 @@ import {
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { groupReadableFrom } from './group-lead-context-source'
 
-const POLL_MS = 3_000
+/** Slow fallback poll when push events are unavailable or a socket is down. */
+export const EXTERNAL_AGENT_CARRIER_FALLBACK_POLL_MS = 60_000
+const RETRY_BASE_MS = 3_000
 /** With nothing linked from this machine the workspace is looked at again rarely. */
-const IDLE_POLL_MS = 30_000
+const IDLE_POLL_MS = 60_000
 const CHANNELS_REFRESH_MS = 30_000
 /**
  * A pass looks at this machine every time, but reads a chat from Adea only when a message arrived in
@@ -57,7 +59,8 @@ type CarrierClient = Pick<
   | 'getMessage'
   | 'getGroupStanding'
   | 'deliverExternalAgentGroupMessage'
->
+> &
+  Partial<Pick<AgentHqApiClient, 'onExternalAgentRepliesWaiting'>>
 
 type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
 
@@ -78,6 +81,8 @@ export function messagesToDeliver(
       message.sender.userId === ownerUserId &&
       !message.deleted &&
       !message.threadRootMessageId &&
+      // A user message mirrored from the external agent's own chat must never loop back to its webhook.
+      !message.externalSessionRef?.startsWith('external-agent:') &&
       typeof message.bodyText === 'string' &&
       message.bodyText.trim() !== '' &&
       now - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS &&
@@ -139,6 +144,8 @@ export function startExternalAgentCarrier(
     latestSequence?: (channelId: string) => number | undefined
     /** Changes with every message in the workspace the window hears of; without it each pass reads. */
     activity?: () => unknown
+    /** Subscribes to workspace message activity so outgoing messages wake delivery right away. */
+    subscribeActivity?: (listener: () => void) => () => void
     now?: () => number
   }>
 ): () => void {
@@ -383,22 +390,29 @@ export function startExternalAgentCarrier(
   // Answers Adea would not take: how often, and when each is tried again.
   const refused = new Map<string, { times: number; until: number }>()
 
+  const resolvePostChannel = async (agentId: string): Promise<string | undefined> => {
+    const chats = await directChannels(agentId)
+    return chats[0]?.id
+  }
+
   const postHeld = async () => {
     for (const reply of await client.heldExternalAgentReplies(workspaceId)) {
       if (stopped) return
       const before = refused.get(reply.relayReplyId)
       if (before && before.until > now()) continue
+      const channelId = reply.channelId ?? (await resolvePostChannel(reply.agentId))
+      if (!channelId) continue
       try {
-        await client.postExternalAgentReply(workspaceId, reply)
+        await client.postExternalAgentReply(workspaceId, reply, channelId)
         refused.delete(reply.relayReplyId)
-        options.onPosted?.(reply.channelId)
+        options.onPosted?.(channelId)
       } catch (error) {
         // One answer that cannot be posted never holds back the others: it is kept for a later
         // pass, unless its group no longer takes it.
         const times = (before?.times ?? 0) + 1
         refused.set(reply.relayReplyId, {
           times,
-          until: now() + Math.min(POLL_MS * 2 ** (times - 1), POST_AGAIN_MAX_MS),
+          until: now() + Math.min(RETRY_BASE_MS * 2 ** (times - 1), POST_AGAIN_MAX_MS),
         })
         if (reply.group && refusedForGood(error))
           await client.dropExternalAgentReply(workspaceId, reply.relayReplyId)
@@ -422,20 +436,50 @@ export function startExternalAgentCarrier(
     await postHeld().catch(() => {
       // Kept on this machine and by the relay: posted on the next pass.
     })
-    return POLL_MS
+    return EXTERNAL_AGENT_CARRIER_FALLBACK_POLL_MS
+  }
+
+  let inFlight = false
+  let wakeAgain = false
+
+  const schedule = (delay: number) => {
+    if (stopped) return
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(loop, delay)
   }
 
   const loop = () => {
     if (stopped) return
+    if (inFlight) {
+      wakeAgain = true
+      return
+    }
+    if (timer) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    inFlight = true
     void pass()
-      .catch(() => POLL_MS)
+      .catch(() => EXTERNAL_AGENT_CARRIER_FALLBACK_POLL_MS)
       .then((delay) => {
-        if (!stopped) timer = setTimeout(loop, delay)
+        inFlight = false
+        if (stopped) return
+        if (wakeAgain) {
+          wakeAgain = false
+          loop()
+          return
+        }
+        schedule(delay)
       })
   }
+
+  const stopReplies = client.onExternalAgentRepliesWaiting?.(workspaceId, () => loop())
+  const stopActivity = options.subscribeActivity?.(() => loop())
   loop()
   return () => {
     stopped = true
+    stopReplies?.()
+    stopActivity?.()
     if (timer) clearTimeout(timer)
   }
 }

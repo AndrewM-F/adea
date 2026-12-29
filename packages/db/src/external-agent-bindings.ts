@@ -7,7 +7,7 @@ import {
   type SealedMessageBody,
   type UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, desc, eq, inArray, ne } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne, or } from 'drizzle-orm'
 
 import { externalProjectionFor, requireProfileManager, summary } from './agents'
 import type { AgentHqDatabase } from './connection'
@@ -208,6 +208,7 @@ export async function postExternalAgentReply(
     replyId: string
     id: string
     bodySealed: SealedMessageBody
+    role?: 'assistant' | 'user'
   }>
 ): Promise<ExternalAgentReplyPost> {
   const [binding] = await database
@@ -239,8 +240,10 @@ export async function postExternalAgentReply(
     )
     .limit(1)
   const inGroup = binding?.channelKind === 'group'
+  const role = input.role ?? 'assistant'
   if (!binding || (!inGroup && binding.channelAgentId !== input.agentId))
     throw new ExternalAgentBindingError('not_found')
+  if (inGroup && role === 'user') throw new ExternalAgentBindingError('not_found')
   const idempotencyKey = externalAgentReplyIdempotencyKey(binding.connectionId, input.replyId)
   const repeat = () => repeatedReply(database, workspaceId, channelId, principal, idempotencyKey)
   const earlier = await repeat()
@@ -260,24 +263,47 @@ export async function postExternalAgentReply(
         eq(externalAgentReplies.connectionId, binding.connectionId),
         eq(externalAgentReplies.replyId, input.replyId),
         eq(externalAgentDeliveries.purpose, 'message'),
-        eq(externalAgentDeliveries.conversationRef, conversationRef)
+        inGroup
+          ? eq(externalAgentDeliveries.conversationRef, conversationRef)
+          : or(
+              eq(externalAgentDeliveries.conversationRef, conversationRef),
+              eq(externalAgentDeliveries.deliveryKey, 'link:post')
+            )
       )
     )
     .limit(1)
   if (!receipt) throw new ExternalAgentBindingError('not_found')
   try {
-    const reply = {
-      id: input.id,
-      bodySealed: input.bodySealed,
-      idempotencyKey,
-      sender: { kind: 'agent' as const, agentId: input.agentId },
-    }
     const message = inGroup
       ? await postGroupReply(database, workspaceId, channelId, principal, {
           deliveryKey: receipt.deliveryKey,
-          reply,
+          reply: {
+            id: input.id,
+            bodySealed: input.bodySealed,
+            idempotencyKey,
+            sender: { kind: 'agent' as const, agentId: input.agentId },
+          },
         })
-      : await createMessage(database, workspaceId, channelId, principal, reply)
+      : await createMessage(
+          database,
+          workspaceId,
+          channelId,
+          principal,
+          role === 'user'
+            ? {
+                id: input.id,
+                bodySealed: input.bodySealed,
+                idempotencyKey,
+                sender: { kind: 'user' as const, userId: principal.userId },
+                externalSessionRef: `external-agent:${binding.connectionId}`,
+              }
+            : {
+                id: input.id,
+                bodySealed: input.bodySealed,
+                idempotencyKey,
+                sender: { kind: 'agent' as const, agentId: input.agentId },
+              }
+        )
     return { message, created: true }
   } catch (error) {
     // Two posts of one reply raced: the other one wrote it, with its own seal of the same text.

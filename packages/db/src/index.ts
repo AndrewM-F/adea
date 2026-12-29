@@ -782,6 +782,8 @@ export {
   rotateExternalAgentRefreshToken,
   saveExternalAgentSubscription,
   settleExternalAgentDelivery,
+  ownedExternalAgentConnection,
+  storeExternalAgentPost,
   storeExternalAgentReply,
   type ExternalAgentBearerLink,
   type ExternalAgentIssuedTokens,

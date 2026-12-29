@@ -12,6 +12,7 @@
 import {
   EXTERNAL_AGENT_LABEL_MAX_CHARS,
   EXTERNAL_AGENT_REPLY_ID,
+  isExternalAgentPostRole,
 } from '@adea-ai/api-client/external-agents'
 import type { ExternalAgentReplyPost } from '@adea-ai/db'
 import {
@@ -44,6 +45,7 @@ export type ExternalAgentBindingStore = Readonly<{
       replyId: string
       id: string
       bodySealed: SealedMessageBody
+      role?: 'assistant' | 'user'
     }>
   ): Promise<ExternalAgentReplyPost>
 }>
@@ -204,12 +206,13 @@ export async function externalAgentReplyResponse(
   }
   if (
     !isRecord(body) ||
-    !onlyKeys(body, ['agentId', 'replyId', 'id', 'bodySealed']) ||
+    !onlyKeys(body, ['agentId', 'replyId', 'id', 'bodySealed', 'role']) ||
     !isConversationUuid(body.agentId) ||
     typeof body.replyId !== 'string' ||
     !EXTERNAL_AGENT_REPLY_ID.test(body.replyId) ||
     !isConversationUuid(body.id) ||
     !isSealedMessageBody(body.bodySealed) ||
+    (body.role !== undefined && !isExternalAgentPostRole(body.role)) ||
     // A reply is a message body the desktop sealed for the message id it chose.
     body.bodySealed.field !== 'body' ||
     body.bodySealed.messageId !== body.id
@@ -221,6 +224,7 @@ export async function externalAgentReplyResponse(
       replyId: body.replyId,
       id: body.id,
       bodySealed: body.bodySealed,
+      ...(body.role ? { role: body.role } : {}),
     })
     return answer(resolution, request, posted.created ? 201 : 200, { message: posted.message })
   } catch (error) {

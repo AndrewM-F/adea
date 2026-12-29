@@ -109,13 +109,45 @@ export type ApiExternalAgentReply = Readonly<{
   createdAt: string
 }>
 
-/** The plaintext inside a sealed reply. */
+/** Who spoke in a link-level external agent post: the agent itself, or a mirrored person message. */
+export type ExternalAgentPostRole = 'assistant' | 'user'
+
+export function isExternalAgentPostRole(value: unknown): value is ExternalAgentPostRole {
+  return value === 'assistant' || value === 'user'
+}
+
+/** The plaintext inside a sealed reply or link post. */
 export type ExternalAgentReplyPlaintext = Readonly<{
   schemaVersion: 'external-agent-reply/v1'
   text: string
   replyId: string
   receivedAt: string
+  /** Present on link posts (`post` tool); absent on claim-based `reply` (defaults to `assistant`). */
+  role?: ExternalAgentPostRole
 }>
+
+/** Sentinel delivery key and conversation ref for link-level posts that carry no claim. */
+export const EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY = 'link:post'
+export const EXTERNAL_AGENT_LINK_POST_CONVERSATION_REF = `conv_${'0'.repeat(64)}`
+
+/**
+ * Marker stored on `externalSessionRef` for a user message mirrored from an external agent chat,
+ * so no desktop forwards it back to the agent's webhook and causes a loop.
+ */
+export const EXTERNAL_AGENT_MIRROR_SESSION_REF_PREFIX = 'external-agent:'
+export const externalAgentMirrorSessionRef = (connectionId: string) =>
+  `${EXTERNAL_AGENT_MIRROR_SESSION_REF_PREFIX}${connectionId}`
+export const isExternalAgentMirroredMessage = (
+  message: Readonly<{ externalSessionRef?: string }>
+): boolean =>
+  Boolean(message.externalSessionRef?.startsWith(EXTERNAL_AGENT_MIRROR_SESSION_REF_PREFIX))
+
+/** Push WebSocket path for a link's sealed replies/posts. */
+export const externalAgentReplyStreamPath = (connectionId: string) =>
+  `/api/v1/account/external-agents/${encodeURIComponent(connectionId)}/replies/stream`
+
+/** Small push nudge frame sent from the per-link Durable Object to connected desktops. */
+export const EXTERNAL_AGENT_NUDGE_FRAME = JSON.stringify({ type: 'replies_waiting' })
 
 export const EXTERNAL_AGENT_LABEL_MAX_CHARS = 80
 export const EXTERNAL_AGENT_REPLY_MAX_CHARS = 32_000
@@ -248,7 +280,9 @@ export async function openExternalAgentReply(
     (parsed as Record<string, unknown>).schemaVersion !== 'external-agent-reply/v1' ||
     typeof (parsed as Record<string, unknown>).text !== 'string' ||
     (parsed as Record<string, unknown>).replyId !== input.reply.replyId ||
-    typeof (parsed as Record<string, unknown>).receivedAt !== 'string'
+    typeof (parsed as Record<string, unknown>).receivedAt !== 'string' ||
+    ((parsed as Record<string, unknown>).role !== undefined &&
+      !isExternalAgentPostRole((parsed as Record<string, unknown>).role))
   )
     throw new Error('EXTERNAL_AGENT_REPLY_INVALID')
   return parsed as ExternalAgentReplyPlaintext
@@ -281,6 +315,49 @@ export const EXTERNAL_AGENT_REPLY_TOOL = Object.freeze({
       }),
     }),
     required: Object.freeze(['claim', 'text', 'reply_id']),
+    additionalProperties: false,
+  }),
+  annotations: Object.freeze({
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  }),
+})
+
+/**
+ * The MCP tool the provider's agent calls to post directly into its linked ADEA chat without a
+ * reply claim, keeping both chats in sync.
+ */
+export const EXTERNAL_AGENT_POST_TOOL = Object.freeze({
+  name: 'post',
+  title: 'Post in ADEA',
+  description:
+    'Post a message directly into your linked ADEA chat without needing a reply claim. Use ' +
+    'role "assistant" for your own message, or role "user" to mirror a message the person sent ' +
+    'you outside ADEA so both chats stay in sync (mirrored user messages are never forwarded back ' +
+    'to your webhook). Pass a unique message_id (repeat the same message_id when retrying).',
+  inputSchema: Object.freeze({
+    type: 'object',
+    properties: Object.freeze({
+      role: Object.freeze({
+        type: 'string',
+        enum: Object.freeze(['assistant', 'user']),
+        description:
+          '"assistant" for your own message, or "user" to mirror a message the person typed in your chat.',
+      }),
+      text: Object.freeze({
+        type: 'string',
+        description: 'The message text, in Markdown.',
+        maxLength: EXTERNAL_AGENT_REPLY_MAX_CHARS,
+      }),
+      message_id: Object.freeze({
+        type: 'string',
+        description:
+          'A unique id for this message: letters, digits, dot, dash, colon or underscore.',
+      }),
+    }),
+    required: Object.freeze(['role', 'text', 'message_id']),
     additionalProperties: false,
   }),
   annotations: Object.freeze({

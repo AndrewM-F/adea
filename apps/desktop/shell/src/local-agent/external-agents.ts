@@ -16,7 +16,9 @@ import {
   EXTERNAL_AGENT_CAPABILITIES,
   EXTERNAL_AGENT_CLAIM_LIFETIME_MS,
   EXTERNAL_AGENT_EVENT_MAX_BYTES,
+  EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
   externalAgentConversationRef,
+  type ExternalAgentPostRole,
   mcpEventHeaders,
   newExternalAgentClaim,
   newExternalAgentRecipientKeyPair,
@@ -74,6 +76,27 @@ export type ExternalAgentGroup = Readonly<{
   addressed: readonly string[]
 }>
 
+/** Slow fallback collection interval when push WebSockets are down or unavailable. */
+const EXTERNAL_AGENT_FALLBACK_POLL_MS = 60_000
+const STREAM_RECONNECT_INITIAL_MS = 1_000
+const STREAM_RECONNECT_MAX_MS = 60_000
+const STREAM_REVOKED_CLOSE_CODE = 4403
+
+/** Minimal WebSocket surface the shell's push stream client needs (easy to fake in tests). */
+export type ExternalAgentStreamSocket = {
+  addEventListener(type: 'open', listener: () => void): void
+  addEventListener(type: 'message', listener: (event: Readonly<{ data: unknown }>) => void): void
+  addEventListener(type: 'close', listener: (event: Readonly<{ code?: number }>) => void): void
+  addEventListener(type: 'error', listener: () => void): void
+  removeEventListener?(type: string, listener: (...args: never[]) => void): void
+  close(code?: number, reason?: string): void
+}
+
+/** Opens an authenticated push WebSocket for one external agent link, or undefined when signed out. */
+export type ExternalAgentStreamOpener = (
+  connectionId: string
+) => ExternalAgentStreamSocket | undefined
+
 export type ExternalAgentRelayOptions = Readonly<{
   /** The link and delivery rows: this machine's own links, or a signed-in workspace's. */
   store: ExternalAgentTables
@@ -130,6 +153,19 @@ export type ExternalAgentRelayOptions = Readonly<{
     replyId: string,
     held?: Readonly<{ relayReplyId: string; late: boolean }>
   ) => Promise<void> | void
+  /**
+   * Adds a link-level post (`post` MCP tool, no delivery claim) to the agent's direct chat.
+   * With `holdReplies`, `held` names the relay's id to acknowledge once it is in the chat.
+   */
+  appendPost?: (
+    link: StoredExternalLink,
+    text: string,
+    replyId: string,
+    role: ExternalAgentPostRole,
+    held?: Readonly<{ relayReplyId: string }>
+  ) => Promise<void> | void
+  /** Opens a per-link push WebSocket for immediate `replies_waiting` nudges. */
+  openStream?: ExternalAgentStreamOpener
   fetchImpl?: typeof fetch
   now?: () => Date
   /** Told when a chat changed (a delivery moved on, or an answer landed). */
@@ -622,6 +658,34 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     const awaitingAcknowledgement = new Set(store.pendingReplyAcknowledgements(link.connectionId))
     for (const reply of listed.body.replies as ApiExternalAgentReply[]) {
       if (awaitingAcknowledgement.has(reply.id)) continue
+      if (reply.deliveryKey === EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY) {
+        let opened: Awaited<ReturnType<typeof openExternalAgentReply>>
+        try {
+          opened = await openExternalAgentReply({
+            privateKey,
+            connectionId: link.connectionId,
+            reply,
+          })
+        } catch {
+          log(`external agent: a post for ${link.connectionId} did not open; dropped`)
+          store.rememberReplyAcknowledgement(link.connectionId, reply.id)
+          continue
+        }
+        const role: ExternalAgentPostRole = opened.role ?? 'assistant'
+        if (options.appendPost) {
+          await options.appendPost(
+            link,
+            opened.text,
+            opened.replyId,
+            role,
+            options.holdReplies ? { relayReplyId: reply.id } : undefined
+          )
+          if (!options.holdReplies) store.rememberReplyAcknowledgement(link.connectionId, reply.id)
+        } else {
+          store.rememberReplyAcknowledgement(link.connectionId, reply.id)
+        }
+        continue
+      }
       const delivery = store.externalDelivery(reply.deliveryKey)
       if (!delivery || delivery.connectionId !== link.connectionId) {
         // Not one of this machine's: another of the person's machines handed it out.
@@ -687,7 +751,162 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const keepConnector = (connectionId: string, connector: ExternalAgentConnector) =>
     keepSecret(connectorAccount(connectionId), JSON.stringify(connector)).catch(() => undefined)
 
+  type StreamEntry = {
+    socket?: ExternalAgentStreamSocket
+    detach?: () => void
+    open: boolean
+    attempts: number
+    reconnectTimer?: ReturnType<typeof setTimeout>
+    revoked?: boolean
+  }
+  const streams = new Map<string, StreamEntry>()
+  const collecting = new Map<string, { promise: Promise<void>; again: boolean }>()
+  let running = false
+
+  function closeStream(connectionId: string) {
+    const entry = streams.get(connectionId)
+    if (!entry) return
+    streams.delete(connectionId)
+    if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer)
+    entry.detach?.()
+    if (entry.socket) {
+      try {
+        entry.socket.close(1000, 'stopped')
+      } catch {
+        // Already closed.
+      }
+    }
+  }
+
+  function collectForConnection(connectionId: string): Promise<void> {
+    const existing = collecting.get(connectionId)
+    if (existing) {
+      existing.again = true
+      return existing.promise
+    }
+    const state = { promise: Promise.resolve(), again: false }
+    state.promise = (async () => {
+      try {
+        do {
+          state.again = false
+          const cloud = options.cloud()
+          const link = store
+            .externalLinks()
+            .find((item) => item.connectionId === connectionId && item.state !== 'revoked')
+          if (!cloud || !link) return
+          collectedAt.set(connectionId, now().getTime())
+          await collect(link, cloud).catch((error: unknown) =>
+            log(`external agent: collecting replies failed: ${String(error)}`)
+          )
+          await flushReplyAcknowledgements(connectionId, cloud)
+        } while (state.again)
+      } finally {
+        collecting.delete(connectionId)
+      }
+    })()
+    collecting.set(connectionId, state)
+    return state.promise
+  }
+
+  function scheduleReconnect(connectionId: string, entry: StreamEntry) {
+    if (!running || entry.revoked || streams.get(connectionId) !== entry) return
+    if (entry.reconnectTimer) return
+    const delay = Math.min(
+      STREAM_RECONNECT_INITIAL_MS * 2 ** entry.attempts,
+      STREAM_RECONNECT_MAX_MS
+    )
+    entry.attempts = Math.min(entry.attempts + 1, 10)
+    entry.reconnectTimer = setTimeout(() => {
+      entry.reconnectTimer = undefined
+      if (!running || entry.revoked || streams.get(connectionId) !== entry) return
+      connectStream(connectionId, entry)
+    }, delay)
+    ;(entry.reconnectTimer as { unref?: () => void }).unref?.()
+  }
+
+  function connectStream(connectionId: string, entry: StreamEntry) {
+    if (!running || entry.revoked || !options.openStream || entry.socket) return
+    let socket: ExternalAgentStreamSocket | undefined
+    try {
+      socket = options.openStream(connectionId)
+    } catch {
+      socket = undefined
+    }
+    if (!socket) {
+      scheduleReconnect(connectionId, entry)
+      return
+    }
+    entry.socket = socket
+    entry.open = false
+    const onOpen = () => {
+      if (streams.get(connectionId) !== entry || entry.socket !== socket) return
+      entry.open = true
+      entry.attempts = 0
+      // Catch-up read on every connect or reconnect.
+      void collectForConnection(connectionId)
+    }
+    const onMessage = (event: Readonly<{ data: unknown }>) => {
+      if (streams.get(connectionId) !== entry || entry.socket !== socket) return
+      if (typeof event.data !== 'string') return
+      try {
+        const parsed = JSON.parse(event.data) as { type?: unknown }
+        if (parsed?.type === 'replies_waiting') void collectForConnection(connectionId)
+      } catch {
+        // Ignore non-JSON frames such as pong.
+      }
+    }
+    const handleDrop = (code?: number) => {
+      if (streams.get(connectionId) !== entry || entry.socket !== socket) return
+      entry.detach?.()
+      entry.detach = undefined
+      entry.socket = undefined
+      entry.open = false
+      if (code === STREAM_REVOKED_CLOSE_CODE) {
+        entry.revoked = true
+        return
+      }
+      scheduleReconnect(connectionId, entry)
+    }
+    const onClose = (event: Readonly<{ code?: number }>) => handleDrop(event?.code)
+    const onError = () => {
+      try {
+        socket.close()
+      } catch {
+        // Already closed.
+      }
+      handleDrop()
+    }
+    socket.addEventListener('open', onOpen)
+    socket.addEventListener('message', onMessage)
+    socket.addEventListener('close', onClose)
+    socket.addEventListener('error', onError)
+    entry.detach = () => {
+      socket.removeEventListener?.('open', onOpen)
+      socket.removeEventListener?.('message', onMessage as (...args: never[]) => void)
+      socket.removeEventListener?.('close', onClose as (...args: never[]) => void)
+      socket.removeEventListener?.('error', onError)
+    }
+  }
+
+  function syncStreams() {
+    if (!options.openStream) return
+    const active = new Set<string>()
+    for (const link of store.externalLinks()) {
+      if (link.state === 'revoked') continue
+      active.add(link.connectionId)
+      if (!streams.has(link.connectionId)) {
+        const entry: StreamEntry = { open: false, attempts: 0 }
+        streams.set(link.connectionId, entry)
+        connectStream(link.connectionId, entry)
+      }
+    }
+    for (const connectionId of streams.keys()) {
+      if (!active.has(connectionId)) closeStream(connectionId)
+    }
+  }
+
   function revokeLocally(link: StoredExternalLink) {
+    closeStream(link.connectionId)
     store.updateExternalLink(link.agentId, { state: 'revoked' }, iso())
     for (const delivery of store.openExternalDeliveries())
       if (delivery.connectionId === link.connectionId) settleLocal(delivery, { state: 'cancelled' })
@@ -753,13 +972,20 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
             due - Date.parse(delivery.updatedAt)
           )
         )
+    if (running) syncStreams()
     for (const link of store.externalLinks()) {
       if (link.state === 'revoked') continue
       const waited = waiting.get(link.connectionId)
-      if (
-        waited !== undefined &&
-        since(collectedAt.get(link.connectionId), due) >= collectEveryMs(waited)
-      ) {
+      const elapsed = since(collectedAt.get(link.connectionId), due)
+      const streamActive = streams.get(link.connectionId)?.open === true
+      // When a push stream is available, fall back to a slow 60 s poll for every active link
+      // (covers link-level posts even when no delivery is waiting, and recovers if the socket is down).
+      // Without a stream opener, keep the delivery cadence when waiting and 60 s otherwise.
+      const interval =
+        options.openStream || waited === undefined
+          ? EXTERNAL_AGENT_FALLBACK_POLL_MS
+          : collectEveryMs(waited)
+      if ((!streamActive || elapsed >= EXTERNAL_AGENT_FALLBACK_POLL_MS) && elapsed >= interval) {
         collectedAt.set(link.connectionId, due)
         await collect(link, cloud).catch((error: unknown) =>
           log(`external agent: collecting replies failed: ${String(error)}`)
@@ -1060,9 +1286,18 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       if (cloud) await flushReplyAcknowledgements(delivery.connectionId, cloud)
     },
 
+    /** With `holdReplies`: a held link-level post is in the chat now; let the relay drop it. */
+    async acknowledgePost(connectionId: string, relayReplyId: string) {
+      store.rememberReplyAcknowledgement(connectionId, relayReplyId)
+      const cloud = options.cloud()
+      if (cloud) await flushReplyAcknowledgements(connectionId, cloud)
+    },
+
     tick,
     sendNow,
-    start(intervalMs = 3_000) {
+    start(intervalMs = EXTERNAL_AGENT_FALLBACK_POLL_MS) {
+      running = true
+      syncStreams()
       // A failed pass is tried again at the next one. Without a keyring the sign-in cannot be read,
       // and that must not end the shell.
       let lastProblem: string | undefined
@@ -1081,6 +1316,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       ;(timer as { unref?: () => void }).unref?.()
     },
     stop() {
+      running = false
+      for (const connectionId of streams.keys()) closeStream(connectionId)
       if (timer) clearInterval(timer)
       timer = undefined
     },

@@ -544,6 +544,100 @@ export async function storeExternalAgentReply(
   })
 }
 
+/** Maximum unacknowledged link-level posts (`post` tool) held while the desktop is offline. */
+const EXTERNAL_AGENT_POSTS_UNACKED_MAX = 200
+/** Sentinel delivery key and conversation ref for link-level posts (matches @adea-ai/api-client). */
+const EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY = 'link:post'
+const EXTERNAL_AGENT_LINK_POST_CONVERSATION_REF = `conv_${'0'.repeat(64)}`
+
+/** Looks up a non-revoked connection owned by `principal`, for push WebSocket auth. */
+export async function ownedExternalAgentConnection(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  connectionId: string
+): Promise<ExternalAgentConnectionRecord | undefined> {
+  const connection = await ownedConnection(database, principal, connectionId)
+  if (!connection || connection.state === 'revoked') return undefined
+  return connection
+}
+
+/**
+ * Stores one link-level post (`post` MCP tool) sealed to the link's device key. Uses a single
+ * sentinel delivery row per connection (`link:post`) so no schema migration is required and
+ * existing reply listing, idempotency, and acknowledgement paths work unchanged.
+ */
+export async function storeExternalAgentPost(
+  database: AgentHqDatabase,
+  input: Readonly<{
+    connectionId: string
+    replyId: string
+    sealed: ExternalAgentSeal
+    claimDigest: string
+  }>
+): Promise<'stored' | 'duplicate' | { refused: ExternalAgentReplyRefusal }> {
+  return database.transaction(async (transaction) => {
+    const [connection] = await transaction
+      .select({ state: externalAgentConnections.state })
+      .from(externalAgentConnections)
+      .where(eq(externalAgentConnections.id, input.connectionId))
+      .for('update')
+    if (!connection) return { refused: 'connection_unknown' }
+    if (connection.state === 'revoked') return { refused: 'connection_revoked' }
+    await transaction
+      .insert(externalAgentDeliveries)
+      .values({
+        connectionId: input.connectionId,
+        deliveryKey: EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
+        purpose: 'message',
+        conversationRef: EXTERNAL_AGENT_LINK_POST_CONVERSATION_REF,
+        claimDigest: input.claimDigest,
+        state: 'answered',
+        answerDueAt: new Date(0),
+        claimExpiresAt: new Date(0),
+      })
+      .onConflictDoNothing()
+    const [delivery] = await transaction
+      .select({ id: externalAgentDeliveries.id })
+      .from(externalAgentDeliveries)
+      .where(
+        and(
+          eq(externalAgentDeliveries.connectionId, input.connectionId),
+          eq(externalAgentDeliveries.deliveryKey, EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY)
+        )
+      )
+      .limit(1)
+    if (!delivery) return { refused: 'connection_unknown' }
+    const [existing] = await transaction
+      .select({ deliveryId: externalAgentReplies.deliveryId })
+      .from(externalAgentReplies)
+      .where(
+        and(
+          eq(externalAgentReplies.connectionId, input.connectionId),
+          eq(externalAgentReplies.replyId, input.replyId)
+        )
+      )
+    if (existing)
+      return existing.deliveryId === delivery.id ? 'duplicate' : { refused: 'reply_id_conflict' }
+    const unacked = await transaction.$count(
+      externalAgentReplies,
+      and(
+        eq(externalAgentReplies.connectionId, input.connectionId),
+        eq(externalAgentReplies.deliveryId, delivery.id),
+        isNotNull(externalAgentReplies.sealed)
+      )
+    )
+    if (unacked >= EXTERNAL_AGENT_POSTS_UNACKED_MAX) return { refused: 'reply_limit' }
+    await transaction.insert(externalAgentReplies).values({
+      connectionId: input.connectionId,
+      deliveryId: delivery.id,
+      replyId: input.replyId,
+      sealed: input.sealed,
+      late: false,
+    })
+    return 'stored'
+  })
+}
+
 /** Replies waiting for the person's device on one link, oldest first. */
 export async function listExternalAgentReplies(
   database: AgentHqDatabase,
