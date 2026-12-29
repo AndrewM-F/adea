@@ -27,9 +27,14 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { cn } from '@adea-ai/ui/lib/utils'
-import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Pencil, Play } from '@lucide/solid'
+import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Pencil, Play, Trash2 } from '@lucide/solid'
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js'
 
+import {
+  AutomationDeleteDialog,
+  canDeleteAutomation,
+  deleteAutomation,
+} from './automation-delete-dialog'
 import { AutomationPayerDialog } from './automation-payer-dialog'
 import { askPayer, showRunToast, type PayerGate } from './automation-run-toast'
 import { runAutomationNow } from './automation-run-now'
@@ -160,6 +165,7 @@ export function AgentAutomations(props: {
   const [openId, setOpenId] = createSignal<string>()
   const [runs, setRuns] = createSignal<readonly AutomationRun[]>()
   const [editing, setEditing] = createSignal<Editing>()
+  const [deleting, setDeleting] = createSignal<Automation>()
   const [showProblems, setShowProblems] = createSignal(false)
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
@@ -226,6 +232,7 @@ export function AgentAutomations(props: {
       setAllRuns([])
       setRuns(undefined)
       setEditing(undefined)
+      setDeleting(undefined)
       setInputs(undefined)
       setWorker(undefined)
       setCheckouts([])
@@ -352,6 +359,22 @@ export function AgentAutomations(props: {
       )
     )
     if (changed) replace(changed)
+  }
+  /** The dialog's answer; a refusal reads the list again, so it shows what the host has. */
+  const answerDelete = async (confirmed: boolean) => {
+    const automation = deleting()
+    const workspaceId = props.workspaceId
+    const askedScope = scope()
+    setDeleting(undefined)
+    if (!confirmed || !automation || !workspaceId || !askedScope) return
+    const { automationId } = automation
+    const gone = await act(`delete:${automationId}`, () =>
+      deleteAutomation(props.service, workspaceId, automation)
+    )
+    if (scope() !== askedScope) return
+    if (!gone) return void readList(askedScope, workspaceId)
+    setAutomations((list) => list?.filter((entry) => entry.automationId !== automationId))
+    if (openId() === automationId) show(undefined)
   }
   /** The row's switch: a proposal opens its preview first; nothing is enabled unseen. */
   const flip = (automation: Automation, on: boolean) => {
@@ -643,6 +666,9 @@ export function AgentAutomations(props: {
       onCancelInputs={() => setInputs(undefined)}
       onEnable={(on) => void setEnabled(automation(), on)}
       onEdit={() => edit(automation())}
+      {...(canDeleteAutomation(props.service, automation())
+        ? { onDelete: () => setDeleting(automation()) }
+        : {})}
       onNotNow={() => show(undefined)}
     />
   )
@@ -680,6 +706,7 @@ export function AgentAutomations(props: {
         request={payerGate()?.request}
         onAnswer={(ok) => payerGate()?.answer(ok)}
       />
+      <AutomationDeleteDialog automation={deleting()} onAnswer={(ok) => void answerDelete(ok)} />
       <Show
         when={scope()}
         fallback={
@@ -882,6 +909,8 @@ function AutomationDetail(props: {
   onCancelInputs: () => void
   onEnable: (on: boolean) => void
   onEdit: () => void
+  /** Only for the person's own automations, where the host can delete them. */
+  onDelete?: () => void
   onNotNow: () => void
 }) {
   const automation = () => props.automation
@@ -966,6 +995,19 @@ function AutomationDetail(props: {
           >
             <Pencil aria-hidden="true" />
           </ActionButton>
+          <Show when={props.onDelete}>
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip="Delete automation"
+              aria-label="Delete automation"
+              disabled={busy()}
+              onClick={() => props.onDelete?.()}
+            >
+              <Trash2 aria-hidden="true" />
+            </ActionButton>
+          </Show>
         </div>
       </div>
 

@@ -386,6 +386,42 @@ describe('automations on this machine’s Pi host', () => {
   })
 })
 
+describe('deleting an automation (adea#529)', () => {
+  test('names the automation and the version shown, with the approver scope only', async () => {
+    const { host, calls } = harness()
+    await host.call(WORKSPACE, 'delete', { workflowId: WORKFLOW, expectedVersion: 2, force: true })
+    const call = calls.at(-1)!
+    expect([call.path, call.scopes, call.body.operation]).toEqual([
+      '/v1/automations/delete',
+      ['user-workflow:approve'],
+      'automation.delete',
+    ])
+    expect(call.body.payload).toEqual({ workflowId: WORKFLOW, expectedVersion: 2 })
+  })
+
+  test('a malformed ask never leaves, and an older host reads as outdated', async () => {
+    const asked = harness()
+    for (const input of [
+      { workflowId: WORKFLOW },
+      { workflowId: WORKFLOW, expectedVersion: 0 },
+      { workflowId: RUN, expectedVersion: 1 },
+    ])
+      expect(await refusal(asked.host.call(WORKSPACE, 'delete', input))).toBe('invalid_request')
+    expect(asked.calls).toEqual([])
+    const older = harness({
+      answer: (call) =>
+        call.path === '/v1/automations/delete'
+          ? { status: 404, body: { message: 'Cannot POST' } }
+          : { status: 200, body: { requestId: call.body.requestId, data: { workflows: [] } } },
+    })
+    expect(
+      await refusal(
+        older.host.call(WORKSPACE, 'delete', { workflowId: WORKFLOW, expectedVersion: 1 })
+      )
+    ).toBe('automations_outdated')
+  })
+})
+
 describe('background work on this machine’s Pi host (adea#442)', () => {
   const LEAD = '3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c'
   const OTHER = '4a3b2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d'

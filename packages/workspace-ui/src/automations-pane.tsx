@@ -76,6 +76,11 @@ import {
   automationTrust,
   type AutomationDraft,
 } from './automations-model'
+import {
+  AutomationDeleteDialog,
+  canDeleteAutomation,
+  deleteAutomation,
+} from './automation-delete-dialog'
 import { AutomationPayerDialog } from './automation-payer-dialog'
 import { runAutomationNow } from './automation-run-now'
 import { askPayer, showRunToast, type PayerGate } from './automation-run-toast'
@@ -124,6 +129,11 @@ export function AutomationsPane(props: {
   const [runForm, setRunForm] = createSignal<RunForm>()
   const [historyFor, setHistoryFor] = createSignal<string>()
   const [runs, setRuns] = createSignal<readonly AutomationRun[]>()
+  const [deleting, setDeleting] = createSignal<{
+    automation: Automation
+    workspaceId: string
+    service: AutomationsService
+  }>()
   const [webhookSetup, setWebhookSetup] = createSignal<AutomationWebhookSetup>()
   const [worker, setWorker] = createSignal<AutomationStepWorker>()
   const [checkouts, setCheckouts] = createSignal<readonly AutomationCheckout[]>()
@@ -317,6 +327,26 @@ export function AutomationsPane(props: {
       setWebhookSetup(undefined)
   }
 
+  /** The dialog's answer; a refusal reads the list again, so the row shows what the host has. */
+  const answerDelete = async (confirmed: boolean) => {
+    const request = deleting()
+    setDeleting(undefined)
+    if (!confirmed || !request) return
+    const { automation, workspaceId, service } = request
+    const current = () => !closed && props.workspaceId === workspaceId && props.service === service
+    if (!current()) return
+    const { automationId } = automation
+    const gone = await act(`delete:${automationId}`, () =>
+      deleteAutomation(service, workspaceId, automation)
+    )
+    if (!current()) return
+    if (!gone) return void refresh()
+    setAutomations((list) => list?.filter((entry) => entry.automationId !== automationId))
+    if (historyFor() === automationId) setHistoryFor(undefined)
+    if (runForm()?.automation.automationId === automationId) setRunForm(undefined)
+    if (webhookSetup()?.automation.automationId === automationId) setWebhookSetup(undefined)
+  }
+
   const chooseCheckout = async (worktreeId: string | null) => {
     const next = await act('worker', () =>
       props.service.setStepWorker(props.workspaceId, worktreeId)
@@ -387,6 +417,10 @@ export function AutomationsPane(props: {
       <AutomationPayerDialog
         request={payerGate()?.request}
         onAnswer={(ok) => payerGate()?.answer(ok)}
+      />
+      <AutomationDeleteDialog
+        automation={deleting()?.automation}
+        onAnswer={(ok) => void answerDelete(ok)}
       />
       <div
         ref={(element) => (root = element)}
@@ -613,6 +647,26 @@ export function AutomationsPane(props: {
                                   >
                                     History
                                   </Button>
+                                  <Show when={canDeleteAutomation(props.service, automation())}>
+                                    <Button
+                                      aria-label={`Delete ${automation().spec.name}`}
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={busy() !== undefined}
+                                      onClick={() =>
+                                        setDeleting({
+                                          automation: automation(),
+                                          workspaceId: props.workspaceId,
+                                          service: props.service,
+                                        })
+                                      }
+                                    >
+                                      <Show when={busy() === `delete:${automation().automationId}`}>
+                                        <Spinner size="inline" label={false} />
+                                      </Show>
+                                      Delete
+                                    </Button>
+                                  </Show>
                                 </div>
                               </div>
                               <Show

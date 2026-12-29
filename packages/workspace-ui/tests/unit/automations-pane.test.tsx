@@ -6,6 +6,8 @@ GlobalRegistrator.register()
 const { recordedTitles, clearRecordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('@solidjs/web')
+const { createSignal } = await import('solid-js')
+const { deleteAutomation } = await import('../../src/automation-delete-dialog')
 const { AutomationsPane } = await import('../../src/automations-pane')
 const model = await import('../../src/automations-model')
 const { canonicalJson } = await import('../../src/marketplace-catalog')
@@ -144,11 +146,11 @@ async function confirmPayer() {
   await settle()
 }
 
-function mount(automationsService: Service) {
+function mount(automationsService: Service, workspace: () => string = () => WORKSPACE) {
   const container = document.createElement('div')
   document.body.append(container)
   dispose = render(
-    () => <AutomationsPane service={automationsService} workspaceId={WORKSPACE} />,
+    () => <AutomationsPane service={automationsService} workspaceId={workspace()} />,
     container
   )
   const button = (text: string, scope: ParentNode = container) =>
@@ -1068,6 +1070,122 @@ test('each automation’s buttons are named with the automation', async () => {
     'Edit Morning triage',
     'History: Morning triage',
   ])
+})
+
+test('Delete asks first, then removes the automation at the version shown (adea#529)', async () => {
+  const calls: string[] = []
+  const { container, button } = mount(
+    service({
+      remove: async (_workspace, automationId, version) => {
+        calls.push(`remove:${automationId}:${version}`)
+      },
+    })
+  )
+  await settle()
+  button('Delete').click()
+  await settle()
+  expect(document.body.textContent).toContain(`Delete ${automation().spec.name}?`)
+  inBody('Cancel').click()
+  await settle()
+  expect(calls).toEqual([])
+  button('Delete').click()
+  await settle()
+  inBody('Delete automation').click()
+  await settle()
+  expect(calls).toEqual([`remove:${automation().automationId}:2`])
+  expect(container.querySelector('[data-automation-id]')).toBeNull()
+  expect(container.textContent).toContain('No automations yet')
+})
+
+test('a delete confirmation from a previous workspace cannot delete in the next workspace', async () => {
+  const calls: string[] = []
+  const [workspace, setWorkspace] = createSignal(WORKSPACE)
+  const { button } = mount(
+    service({
+      remove: async (id) => {
+        calls.push(id)
+      },
+    }),
+    workspace
+  )
+  await settle()
+  button('Delete').click()
+  await settle()
+  setWorkspace('1b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e')
+  await settle()
+  // If the still-visible confirmation is answered, it must never retarget.
+  ;[...document.body.querySelectorAll('button')]
+    .find((entry) => entry.textContent?.trim() === 'Delete automation')
+    ?.click()
+  await settle()
+  expect(calls).toEqual([])
+})
+
+test('a missing delete capability is a refusal, never a locally reported deletion', async () => {
+  await expect(deleteAutomation(service(), WORKSPACE, automation())).rejects.toThrow(
+    'automations_outdated'
+  )
+})
+
+test('a built-in delete is refused even if the service method exists', async () => {
+  const calls: string[] = []
+  await expect(
+    deleteAutomation(
+      service({
+        remove: async (id) => {
+          calls.push(id)
+        },
+      }),
+      WORKSPACE,
+      automation({ builtIn: true })
+    )
+  ).rejects.toThrow('AUTOMATION_BUILT_IN')
+  expect(calls).toEqual([])
+})
+
+test('a refused delete says why and reads the list again; one already gone just goes', async () => {
+  let refusal = 'AUTOMATION_RUNS_ACTIVE'
+  let reads = 0
+  const { container, button } = mount(
+    service({
+      list: async () => {
+        reads += 1
+        return [automation()]
+      },
+      remove: async () => {
+        throw new Error(refusal)
+      },
+    })
+  )
+  await settle()
+  const confirm = async () => {
+    button('Delete').click()
+    await settle()
+    inBody('Delete automation').click()
+    await settle()
+  }
+  await confirm()
+  expect(reads).toBe(2)
+  expect(container.querySelector('[data-automation-id]')).not.toBeNull()
+  expect(model.automationErrorMessage(new Error(refusal))).toBe(
+    'It is still running. Cancel the run or let it finish, then delete it.'
+  )
+  refusal = 'AUTOMATION_NOT_FOUND'
+  await confirm()
+  expect(container.querySelector('[data-automation-id]')).toBeNull()
+})
+
+test('a built-in automation, and a shell that cannot delete, show no Delete', async () => {
+  const builtIn = mount(
+    service({ list: async () => [automation({ builtIn: true })], remove: async () => {} })
+  )
+  await settle()
+  expect(builtIn.button('Edit')).toBeDefined()
+  expect(builtIn.button('Delete')).toBeUndefined()
+  dispose?.()
+  const older = mount(service())
+  await settle()
+  expect(older.button('Delete')).toBeUndefined()
 })
 
 test('a list that could not be read says so and can be read again', async () => {

@@ -419,18 +419,26 @@ export function runIsActive(run: AutomationRun): boolean {
   return run.state === 'queued' || run.state === 'running'
 }
 
-/** The sentence for a refusal code the shell passes on; never the host's own text. */
-export function automationErrorMessage(error: unknown): string {
+/** The refusal code the shell passed on. */
+export function automationErrorCode(error: unknown): string {
   // TODO(#445): hosts before the Control Plane rename answer `USER_WORKFLOW_*`, and shells before
   // it `user_workflows_*`; both read as the renamed code. Drop the mapping after one release.
-  const code = (error instanceof Error ? error.message : '')
+  return (error instanceof Error ? error.message : '')
     .replace(/^USER_WORKFLOW_/, 'AUTOMATION_')
     .replace(/^user_workflows_/, 'automations_')
-  switch (code) {
+}
+
+/** The sentence for a refusal code the shell passes on; never the host's own text. */
+export function automationErrorMessage(error: unknown): string {
+  switch (automationErrorCode(error)) {
     case 'AUTOMATION_VERSION_CONFLICT':
-      return 'Someone saved a newer version. Reopen the automation to edit that one.'
+      return 'Someone saved a newer version. Reopen the automation to change that one.'
     case 'AUTOMATION_NOT_FOUND':
       return 'That automation no longer exists.'
+    case 'AUTOMATION_BUILT_IN':
+      return 'A built-in automation can be turned off, not deleted.'
+    case 'AUTOMATION_RUNS_ACTIVE':
+      return 'It is still running. Cancel the run or let it finish, then delete it.'
     case 'AUTOMATION_LIMIT_REACHED':
       return 'This workspace already has the 100 automations it can keep.'
     case 'AUTOMATION_INPUT_INVALID':
