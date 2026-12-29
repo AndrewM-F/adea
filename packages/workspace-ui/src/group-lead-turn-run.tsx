@@ -28,6 +28,7 @@ export function GroupLeadTurnRun(props: {
   /** When the turn was asked: one asked long ago waits for the person and does not read as preparing. */
   askedAt?: string
   agentLabel: string
+  agentAvatar?: string
   onTimelineChange: () => void
 }) {
   // Read beside the controls rather than through a Loading boundary: the section says itself that
@@ -97,6 +98,7 @@ export function GroupLeadTurnRun(props: {
               sent={props.sent}
               sentAt={() => props.askedAt}
               onTimelineChange={props.onTimelineChange}
+              agentAvatar={props.agentAvatar}
             />
           </Loading>
         )}

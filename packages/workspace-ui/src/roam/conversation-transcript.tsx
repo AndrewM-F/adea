@@ -7,9 +7,11 @@ import type {
   RoamConversationTarget,
 } from '@adea-ai/types/roam/conversation'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createMemo, Show } from 'solid-js'
 
+import { AgentAvatarMark } from '../agent-avatars'
 import { settingsSectionHash } from '../settings-section'
 import { createRoamTranscript, entryOfEvent } from './conversation-events'
 import type { RoamConversationState } from './conversation-store'
@@ -68,6 +70,7 @@ export function RoamTranscript(props: {
         resetKey={`${props.target.session}:${props.target.conversation}`}
         running={props.state.status === 'live' && props.state.live?.working === true}
         detail={detail()}
+        agentMark={() => <AgentAvatarMark src={OCTY_FACE_SRC} class="size-5" />}
         hasOlder={props.state.before !== undefined}
         loadingOlder={props.state.older === 'loading'}
         historyFailed={props.state.older === 'failed'}

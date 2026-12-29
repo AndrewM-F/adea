@@ -44,6 +44,8 @@ export type LeadTurnTranscriptProps = Readonly<{
   showAnswer?: boolean
   /** Hold long replies behind "Show more": the threads panel is narrow. */
   clampProse?: boolean
+  /** The agent's own icon beside the working line; absent, the bot icon. */
+  agentMark?: LeadTurnEventTranscriptProps['agentMark']
 }>
 
 const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string>> = {
@@ -164,6 +166,7 @@ export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
             inline={props.inline}
             showAnswer={props.showAnswer}
             clampProse={props.clampProse}
+            agentMark={props.agentMark}
           />
         )}
       </Match>

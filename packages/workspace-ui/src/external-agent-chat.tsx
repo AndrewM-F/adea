@@ -5,11 +5,20 @@ import type { AgentHqApiClient, ApiExternalAgentDeliveryStatus } from '@adea-ai/
 import type { AgentSummary } from '@adea-ai/types'
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 
-import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 
-const POLL_MS = 3_000
-/** Reads that may fail, or find a new message not handed over yet, before the wait is given up. */
-const PATIENCE = 10
+import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
+import type { ExternalAgentWaiting } from './external-agent-waiting'
+
+/**
+ * How soon this computer's own record is read again: often while most answers come, rarely once the
+ * wait is long. A read that failed may have gone to Adea's server (a browser has no such record), so
+ * it is never repeated at the fast pace.
+ */
+const pollMs = (waitedMs: number, answered: boolean) =>
+  waitedMs >= 10 * 60_000 ? 15_000 : answered && waitedMs < 2 * 60_000 ? 1_000 : 3_000
+/** How long reads may fail, or find a new message not handed over yet, before the wait is given up. */
+const PATIENCE_MS = 30_000
 
 export function ExternalAgentChatStatus(props: {
   client: AgentHqApiClient
@@ -18,9 +27,13 @@ export function ExternalAgentChatStatus(props: {
   agent: AgentSummary & { external: NonNullable<AgentSummary['external']> }
   /** Changes on every send, so a new message is followed at once. */
   sentKey: unknown
-  onTimelineChange: () => void
+  /** Reads the timeline again; settles once it is on show. */
+  onTimelineChange: () => unknown
+  /** The answer awaited now, for the row at the end of the conversation. */
+  onWaitingChange?: (waiting: ExternalAgentWaiting | undefined) => void
 }) {
   const [latest, setLatest] = createSignal<ApiExternalAgentDeliveryStatus>()
+  const [waiting, setWaiting] = createSignal(false)
   let timer: ReturnType<typeof setTimeout> | undefined
   /** Counts what is followed: a read for an earlier chat or send, or after closing, says nothing. */
   let following = 0
@@ -44,13 +57,19 @@ export function ExternalAgentChatStatus(props: {
   ) => {
     if (timer) clearTimeout(timer)
     const mine = (following += 1)
-    let patience = PATIENCE
+    const from = Date.now()
     let open = false
+    const show = (phase: ExternalAgentWaiting['phase'] | undefined, messageId?: string) => {
+      setWaiting(phase !== undefined)
+      untrack(() => props.onWaitingChange?.(phase && { channelId, messageId, phase }))
+    }
+    if (sentAfter !== undefined) show('sending')
     const read = async () => {
       const answer = await client
         .channelExternalDeliveries(workspaceId, channelId)
         .catch(() => undefined)
       if (mine !== following) return
+      let landed: unknown
       // A read that failed changes nothing on show; the next one answers.
       if (answer) {
         newest = answer.deliveries[0]
@@ -59,7 +78,7 @@ export function ExternalAgentChatStatus(props: {
           .join()
         // The first read of a chat counts an answer too: it may have landed while another chat was
         // open, after the timeline on show was read.
-        if (seen !== (answered ?? '')) untrack(() => props.onTimelineChange())
+        if (seen !== (answered ?? '')) landed = untrack(() => props.onTimelineChange())
         answered = seen
       }
       // A signed-in workspace hands a message over a moment after it is posted.
@@ -67,8 +86,19 @@ export function ExternalAgentChatStatus(props: {
       setLatest(awaited ? undefined : newest)
       if (answer)
         open = answer.deliveries.some(({ state }) => state === 'queued' || state === 'sent')
-      if (open || ((!answer || awaited) && patience-- > 0))
-        timer = setTimeout(() => void read(), POLL_MS)
+      const trying = (!answer || awaited) && Date.now() - from < PATIENCE_MS
+      if (awaited && trying) show('sending')
+      else if (newest?.messageId && (newest.state === 'queued' || newest.state === 'sent'))
+        show(newest.state, newest.messageId)
+      // The wait ends on screen when the answer is there to take its place.
+      else
+        void Promise.resolve(landed)
+          .catch(() => undefined)
+          .then(() => {
+            if (mine === following) show(undefined)
+          })
+      if (open || trying)
+        timer = setTimeout(() => void read(), pollMs(Date.now() - from, answer !== undefined))
     }
     void read()
   }
@@ -86,6 +116,8 @@ export function ExternalAgentChatStatus(props: {
         answered = undefined
         newest = undefined
         setLatest(undefined)
+        setWaiting(false)
+        untrack(() => props.onWaitingChange?.(undefined))
       }
       // The agent was read again, and nothing this follows changed.
       if (sameChat && previous.sentKey === next.sentKey && previous.client === next.client) return
@@ -104,7 +136,8 @@ export function ExternalAgentChatStatus(props: {
         <Show when={props.agent.external.state === 'revoked'}> · Unlinked</Show>
       </span>
       <Show when={externalDeliveryText(latest())}>
-        {(text) => <span class="truncate">{text()}</span>}
+        {/* The row at the end of the conversation shows a wait; its changing lines are not read out. */}
+        {(text) => <span class={cn({ truncate: !waiting(), 'sr-only': waiting() })}>{text()}</span>}
       </Show>
     </div>
   )

@@ -99,10 +99,17 @@ import {
 } from './machine-picker'
 import { machineSelection } from './machine-selection'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { agentAvatarSrc } from './agent-avatars'
+import type { ExternalAgentWaiting } from './external-agent-waiting'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
 
 const ExternalAgentChatStatus = lazy(() =>
   import('./external-agent-chat').then((module) => ({ default: module.ExternalAgentChatStatus }))
+)
+const ExternalAgentWaitingRow = lazy(() =>
+  import('./external-agent-waiting').then((module) => ({
+    default: module.ExternalAgentWaitingRow,
+  }))
 )
 const LeadTurnControls = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnControls }))
@@ -511,6 +518,7 @@ export function ConversationSurface(props: {
   const [leadReceipt, setLeadReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
   // Bumped by every message posted to an agent that lives with a provider, so its status follows it.
   const [externalSent, setExternalSent] = createSignal(0)
+  const [externalWaiting, setExternalWaiting] = createSignal<ExternalAgentWaiting>()
   // The lead turn the controls show, so a follow-up typed while it runs joins its run (#386).
   const [shownLeadTurn, setShownLeadTurn] = createSignal<ApiLeadTurnStatus | null>(null)
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
@@ -993,6 +1001,22 @@ export function ConversationSurface(props: {
       ? props.agents.find(({ id }) => id === props.channel?.agentId)
       : undefined
   )
+  // The answer awaited from an agent that lives with a provider. The event stream can bring it
+  // before its delivery reads answered, and then it is no longer awaited.
+  const awaitedExternal = createMemo(() => {
+    const waiting = externalWaiting()
+    const agent = directAgent()
+    if (!waiting || waiting.channelId !== openChannelId()) return undefined
+    if (!agent?.external || agent.external.state === 'revoked') return undefined
+    const { messageId, phase } = waiting
+    const answered = rootMessages().some(
+      ({ replyToMessageId, sender }) =>
+        messageId !== undefined && sender.kind === 'agent' && replyToMessageId === messageId
+    )
+    if (answered) return undefined
+    const asked = messageId ?? newestUserMessageId()
+    return { agent, phase, since: rootMessages().find(({ id }) => id === asked)?.createdAt }
+  })
   /**
    * Voice mode in an Agent conversation: the first Agent reply to the spoken message, never one to
    * an earlier message still being answered, read aloud by the composer. Undefined when none
@@ -1751,7 +1775,8 @@ export function ConversationSurface(props: {
                           }
                         }
                         sentKey={externalSent()}
-                        onTimelineChange={() => void messageQuery.refetch()}
+                        onTimelineChange={() => messageQuery.refetch()}
+                        onWaitingChange={setExternalWaiting}
                       />
                     </Loading>
                   )}
@@ -2221,6 +2246,20 @@ export function ConversationSurface(props: {
                 </Heading>
               </div>
             </Show>
+            <Show when={awaitedExternal()}>
+              {(awaited) => (
+                <div aria-live="off" class={CHAT_INPUT_FRAME_CLASS}>
+                  <Loading fallback={null}>
+                    <ExternalAgentWaitingRow
+                      name={awaited().agent.name}
+                      avatar={agentAvatarSrc(awaited().agent)}
+                      phase={awaited().phase}
+                      since={awaited().since}
+                    />
+                  </Loading>
+                </div>
+              )}
+            </Show>
             {/* The turn under way is the end of the conversation: its state, payer, approvals and work
                 scroll with the messages instead of growing over them beside the composer. Its clocks
                 and progress are not messages, so the log does not announce them. */}
@@ -2253,6 +2292,7 @@ export function ConversationSurface(props: {
                         onSendRefused={sendRefused}
                         onSendAgain={sendAgain}
                         onTurnChange={setShownLeadTurn}
+                        agentAvatar={agentAvatarSrc(directAgent())}
                       />
                     </Loading>
                   )}

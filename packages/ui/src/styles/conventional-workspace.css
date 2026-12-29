@@ -1791,3 +1791,59 @@
     animation: none;
   }
 }
+
+/* The icon of an agent busy with an answer breathes, and a ring leaves it. Only transform and
+   opacity move, so a wait of minutes costs no painting. */
+.workspace-agent-progress {
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+  animation: agent-progress-breathe 2s ease-in-out infinite;
+}
+.workspace-agent-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--primary);
+  border-radius: 9999px;
+  opacity: 0;
+  pointer-events: none;
+  animation: agent-progress-ring 2s ease-out infinite;
+}
+.workspace-agent-progress__line {
+  display: inline-block;
+  max-inline-size: 100%;
+  animation: agent-progress-line 240ms ease-out;
+}
+.workspace-agent-progress--still,
+.workspace-agent-progress--still::after {
+  animation: none;
+}
+@keyframes agent-progress-breathe {
+  50% {
+    transform: scale(0.9);
+  }
+}
+@keyframes agent-progress-ring {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes agent-progress-line {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-agent-progress,
+  .workspace-agent-progress::after,
+  .workspace-agent-progress__line {
+    animation: none;
+  }
+}

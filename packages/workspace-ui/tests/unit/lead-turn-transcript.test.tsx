@@ -122,10 +122,7 @@ async function drawn(host: HTMLElement): Promise<HTMLElement> {
   throw new Error('the lead turn transcript never drew')
 }
 
-const working = (host: HTMLElement) =>
-  [...host.querySelectorAll('[data-slot="trace-line"]')].some((line) =>
-    line.textContent?.includes('Working')
-  )
+const working = (host: HTMLElement) => host.querySelector('[data-slot="agent-progress"]') !== null
 
 describe('LeadTurnTranscript', () => {
   test('a loading turn shows a skeleton and does not draw a transcript', () => {
