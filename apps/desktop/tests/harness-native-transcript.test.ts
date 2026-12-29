@@ -756,6 +756,106 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
     20_000
   )
 
+  test('OpenCode asks the person something: it is answerable from outside its terminal too', async () => {
+    const harness = fixture('opencode', { version: '1.19.6' })
+    const run = await harness.launch({ attachTerminal: true })
+    const args = harness.terminals[0]!.args
+    const encoder = new TextEncoder()
+    const streams = new Set<ReadableStreamDefaultController<Uint8Array>>()
+    const send = (type: string, properties: unknown) => {
+      for (const stream of streams)
+        stream.enqueue(encoder.encode(`data: ${JSON.stringify({ type, properties })}\n\n`))
+    }
+    const asked = (id: string, question: string) => ({
+      id,
+      sessionID: 'ses_1',
+      questions: [
+        {
+          question,
+          header: 'Database',
+          options: [
+            { label: 'Postgres', description: 'A server' },
+            { label: 'SQLite', description: 'A file' },
+          ],
+        },
+      ],
+    })
+    // Asked before the host's stream opened, so it is read from the server.
+    let held = [asked('que_1', 'Which database?')]
+    const replies: unknown[] = []
+    const server = Bun.serve({
+      port: Number(args[args.indexOf('--port') + 1]),
+      hostname: '127.0.0.1',
+      async fetch(request) {
+        const path = new URL(request.url).pathname
+        if (path === '/event')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) => {
+                streams.add(controller)
+                controller.enqueue(encoder.encode('data: {"type":"server.connected"}\n\n'))
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } }
+          )
+        if (path === '/question') return Response.json(held)
+        const answered = /^\/question\/(\w+)\/reply$/.exec(path)?.[1]
+        if (answered && request.method === 'POST') {
+          const reply = (await request.json()) as { answers: string[][] }
+          replies.push({ id: answered, ...reply })
+          held = held.filter((entry) => entry.id !== answered)
+          send('question.replied', { sessionID: 'ses_1', requestID: answered, ...reply })
+          return Response.json(true)
+        }
+        return Response.json([])
+      },
+    })
+    const current = async () => (await harness.runs()).find((entry) => entry.id === run.id)!
+    const outcomes = async () =>
+      (await harness.history())
+        .map((event) => event.kind)
+        .filter((kind) => kind.startsWith('question.'))
+    try {
+      await until(async () => (await current()).pendingQuestion !== undefined, 8_000)
+      expect((await current()).pendingQuestion?.prompt).toBe('Which database?')
+      const request = (await harness.history()).find((event) => event.kind === 'question.requested')
+      await harness.execute('dev.session.answerHarnessQuestion', {
+        harnessRunId: run.id,
+        questionRequestId: (request!.payload as { requestId: string }).requestId,
+        answers: [{ questionId: 'q0', optionIds: ['o1'] }],
+      })
+      expect((await current()).state).toBe('working')
+      await until(async () => replies.length === 1)
+      expect(replies).toEqual([{ id: 'que_1', answers: [['SQLite']] }])
+
+      // Dismissed in the terminal: nothing waits here any more, and OpenCode is told nothing.
+      send('question.asked', asked('que_2', 'Which port?'))
+      await until(async () => (await current()).pendingQuestion?.prompt === 'Which port?')
+      send('question.rejected', { sessionID: 'ses_1', requestID: 'que_2' })
+      await until(async () => (await current()).pendingQuestion === undefined)
+
+      // Gone with its turn, unsaid.
+      held = [asked('que_3', 'Which name?')]
+      send('question.asked', held[0])
+      await until(async () => (await current()).pendingQuestion?.prompt === 'Which name?')
+      held = []
+      send('session.idle', { sessionID: 'ses_1' })
+      await until(async () => (await current()).pendingQuestion === undefined)
+      expect(replies).toHaveLength(1)
+      expect(await outcomes()).toEqual([
+        'question.requested',
+        'question.resolved',
+        'question.requested',
+        'question.expired',
+        'question.requested',
+        'question.expired',
+      ])
+    } finally {
+      harness.quit(run)
+      server.stop(true)
+    }
+  }, 20_000)
+
   test('Codex with no app-server up keeps reading its screen: no reference is recorded', async () => {
     const codexHome = mkdtempSync(join(tmpdir(), 'adea-codex-home-'))
     dirs.push(codexHome)

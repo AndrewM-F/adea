@@ -20,14 +20,18 @@
 // sent anywhere else, and Adea only reads: it never starts or answers a turn here (chat types
 // into the TUI). The exceptions are a steer the person sends (adea#451), Codex's own
 // `turn/steer`, and a stop (adea#446), Codex's own `turn/interrupt`: both are bound to the turn id
-// this follower saw running, never keystrokes in the TUI. OpenCode's own permission reply and
-// `abort` are the same. What the servers say becomes the same ACP-shaped updates the log readers
-// produce (native-transcript.ts), recorded as canonical events with `source: 'native'`.
+// this follower saw running, never keystrokes in the TUI. OpenCode's own permission reply, question
+// reply and `abort` are the same. What the servers say becomes the same ACP-shaped updates the log
+// readers produce (native-transcript.ts), recorded as canonical events with `source: 'native'`.
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import type {
+  RuntimeQuestion,
+  RuntimeQuestionAnswer,
+} from '../../../../../../packages/types/src/dev-runtime-interactions'
 import type { NativeTranscriptItem } from './native-transcript'
 import { connectLocalWebSocket, type LocalWebSocket } from './ws-unix'
 import { isRecord } from '../../is-record'
@@ -870,11 +874,95 @@ export function openCodePermission(asked: Json): OpenCodePermission | undefined 
   }
 }
 
-/** A followed OpenCode TUI, which can be stopped and its permission requests answered from outside. */
+/** Questions OpenCode's TUI asks the person, as a structured harness's `question_request` update. */
+type OpenCodeQuestions = Readonly<{
+  sessionUpdate: 'question_request'
+  requestId: string
+  questions: readonly RuntimeQuestion[]
+}>
+
+const QUESTIONS_MAX = 32
+const words = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.trim() !== '' && value.length <= max
+
+/**
+ * `question.asked` (or an entry of `GET /question`) as the person's questions. Asked whole or not at
+ * all: one that can't be shown here is left to the TUI. An option's id is its place in the list.
+ */
+export function openCodeQuestions(asked: Json): OpenCodeQuestions | undefined {
+  const requestId = text(asked['id'])
+  const listed = asked['questions']
+  if (!requestId || !ID.test(requestId) || !Array.isArray(listed)) return undefined
+  if (listed.length < 1 || listed.length > QUESTIONS_MAX) return undefined
+  const questions: RuntimeQuestion[] = []
+  for (const entry of listed) {
+    const prompt = isRecord(entry) ? entry['question'] : undefined
+    const offered = isRecord(entry) ? entry['options'] : undefined
+    if (!words(prompt, 4096) || !Array.isArray(offered) || offered.length > QUESTIONS_MAX)
+      return undefined
+    const multiple = entry['multiple'] === true
+    // The TUI takes the person's own words unless the question says not to.
+    const own = entry['custom'] !== false
+    const base = {
+      id: `q${questions.length}`,
+      prompt,
+      // Its TUI sends a lone choice only with an answer. Of several, any may be left open.
+      required: listed.length === 1 && !multiple,
+    }
+    if (offered.length === 0) {
+      if (!own) return undefined
+      questions.push({ ...base, kind: 'text' })
+      continue
+    }
+    const options = offered.flatMap((option, position) => {
+      const label = isRecord(option) ? option['label'] : undefined
+      if (!words(label, 512)) return []
+      const description = option['description']
+      return [
+        {
+          id: `o${position}`,
+          label,
+          ...(words(description, 2048) ? { description } : {}),
+        },
+      ]
+    })
+    if (options.length < offered.length) return undefined
+    questions.push({
+      ...base,
+      kind: 'choice',
+      multiple,
+      options,
+      ...(own ? { allowText: true as const } : {}),
+    })
+  }
+  return { sessionUpdate: 'question_request', requestId, questions }
+}
+
+/** The answers as OpenCode takes them: for each question, in order, the chosen labels or the text. */
+export function openCodeAnswers(
+  questions: readonly RuntimeQuestion[],
+  answers: readonly RuntimeQuestionAnswer[]
+): string[][] {
+  return questions.map((question) => {
+    const given = answers.find(({ questionId }) => questionId === question.id)
+    if (!given || 'skipped' in given) return []
+    if ('text' in given) return [given.text]
+    return question.kind === 'choice'
+      ? question.options.filter(({ id }) => given.optionIds.includes(id)).map(({ label }) => label)
+      : []
+  })
+}
+
+/** A followed OpenCode TUI, which can be stopped and what it asks the person answered from outside. */
 export type OpenCodeServerFollower = NativeSessionFollower &
   Readonly<{
     /** Answers one held request, for this one time. False when the server no longer holds it. */
     answerPermission(requestId: string, decision: 'allow' | 'reject'): Readonly<{ ok: boolean }>
+    /** Answers the questions of one held request, on the same terms. */
+    answerQuestions(
+      requestId: string,
+      answers: readonly RuntimeQuestionAnswer[]
+    ): Readonly<{ ok: boolean }>
     /**
      * Stops the running turn (`/session/<id>/abort`); the TUI stays. In its terminal Ctrl-C would
      * close it, and Esc has to be pressed twice. Whether the server took it.
@@ -902,6 +990,9 @@ export function followOpenCodeServer(
       onPermission?: (update: OpenCodePermission) => void
       /** A request was answered, in the TUI or from here, or went away with its turn. */
       onPermissionClosed?: (requestId: string) => void
+      /** The TUI asks the person something, and stops asking, on the same terms. */
+      onQuestions?: (update: OpenCodeQuestions) => void
+      onQuestionsClosed?: (requestId: string) => void
     }>
 ): OpenCodeServerFollower {
   const retryMs = input.retryMs ?? 1_000
@@ -911,6 +1002,7 @@ export function followOpenCodeServer(
   const base = `http://127.0.0.1:${input.port}`
   /** The requests the server holds, as last heard. */
   const asked = new Set<string>()
+  const askedQuestions = new Map<string, readonly RuntimeQuestion[]>()
   const headers = { authorization: openCodeAuthorization(input.password) }
   let sessionId = input.sessionId
   let found = false
@@ -989,37 +1081,53 @@ export function followOpenCodeServer(
       input.onPermissionClosed?.(requestId)
   }
 
+  const askQuestions = (properties: Json) => {
+    const request = openCodeQuestions(properties)
+    if (!request || askedQuestions.has(request.requestId)) return
+    askedQuestions.set(request.requestId, request.questions)
+    input.onQuestions?.(request)
+  }
+  const questionsClosed = (requestId: unknown) => {
+    if (typeof requestId === 'string' && askedQuestions.delete(requestId))
+      input.onQuestionsClosed?.(requestId)
+  }
+
   /** The requests asked or answered while the stream was away. */
-  const catchUpPermissions = async (signal: AbortSignal) => {
+  const catchUpAsked = async (
+    kind: 'permission' | 'question',
+    known: Iterable<string>,
+    signal: AbortSignal
+  ) => {
+    const [open, close] =
+      kind === 'permission' ? [ask, closed] : ([askQuestions, questionsClosed] as const)
+    // One asked while the server answers is not in its answer, and still waits.
+    const before = [...known]
     try {
-      const response = await doFetch(`${base}/permission`, {
+      const response = await doFetch(`${base}/${kind}`, {
         headers,
         signal: within(signal),
       })
       const held: unknown = response.ok ? await response.json() : undefined
       if (!Array.isArray(held)) return
       const ids = new Set(held.map((entry) => (isRecord(entry) ? entry['id'] : undefined)))
-      for (const id of asked) if (!ids.has(id)) closed(id)
-      for (const entry of held) if (isRecord(entry)) ask(entry)
+      for (const id of before) if (!ids.has(id)) close(id)
+      for (const entry of held) if (isRecord(entry)) open(entry)
     } catch {
       // The live events still name the next one.
     }
   }
 
-  const reply = async (requestId: string, decision: 'allow' | 'reject') => {
+  const reply = async (request: string, body: Json) => {
     for (let attempt = 0; attempt < ANSWER_ATTEMPTS; attempt += 1) {
       if (stopped) break
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, retryMs * attempt))
       try {
-        const response = await doFetch(
-          `${base}/permission/${encodeURIComponent(requestId)}/reply`,
-          {
-            method: 'POST',
-            headers: { ...headers, 'content-type': 'application/json' },
-            body: JSON.stringify({ reply: decision === 'allow' ? 'once' : 'reject' }),
-            signal: AbortSignal.timeout(answerMs),
-          }
-        )
+        const response = await doFetch(`${base}/${request}/reply`, {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(answerMs),
+        })
         await response.body?.cancel()
         // Not found: it was answered in the TUI meanwhile, and that answer stands.
         if (response.ok || response.status === 404) return
@@ -1045,8 +1153,15 @@ export function followOpenCodeServer(
     }
     if (event['type'] === 'permission.asked') return ask(properties)
     if (event['type'] === 'permission.replied') return closed(properties['requestID'])
+    if (event['type'] === 'question.asked') return askQuestions(properties)
+    // Dismissed in the TUI, or stopped with its turn, a question is rejected.
+    if (event['type'] === 'question.replied' || event['type'] === 'question.rejected')
+      return questionsClosed(properties['requestID'])
     // A turn stopped in the TUI takes its request with it, unsaid.
-    if (event['type'] === 'session.idle' && asked.size > 0) void catchUpPermissions(signal)
+    if (event['type'] === 'session.idle') {
+      if (asked.size > 0) void catchUpAsked('permission', asked, signal)
+      if (askedQuestions.size > 0) void catchUpAsked('question', askedQuestions.keys(), signal)
+    }
     emit(mapper.event(event['type'], properties))
   }
 
@@ -1066,7 +1181,8 @@ export function followOpenCodeServer(
           delay = retryMs
           // Events missed while away (or before the stream opened) come from the session itself.
           await catchUp(signal)
-          if (input.onPermission) void catchUpPermissions(signal)
+          if (input.onPermission) void catchUpAsked('permission', asked, signal)
+          if (input.onQuestions) void catchUpAsked('question', askedQuestions.keys(), signal)
           const decoder = new TextDecoder()
           let buffer = ''
           for await (const chunk of response.body) {
@@ -1100,7 +1216,17 @@ export function followOpenCodeServer(
   return {
     answerPermission(requestId, decision) {
       if (stopped || !asked.delete(requestId)) return { ok: false }
-      void reply(requestId, decision)
+      void reply(`permission/${encodeURIComponent(requestId)}`, {
+        reply: decision === 'allow' ? 'once' : 'reject',
+      })
+      return { ok: true }
+    },
+    answerQuestions(requestId, answers) {
+      const questions = askedQuestions.get(requestId)
+      if (stopped || !questions || !askedQuestions.delete(requestId)) return { ok: false }
+      void reply(`question/${encodeURIComponent(requestId)}`, {
+        answers: openCodeAnswers(questions, answers),
+      })
       return { ok: true }
     },
     async interrupt() {

@@ -4540,8 +4540,14 @@ A structured harness on the ACP lane asks the client before it runs a tool
   it recorded before the driver hands them on. An answer never settles a
   permission request, and only a person can give one: Octy is refused, as for
   approvals. A question nobody answered is recorded `question.expired` and the
-  harness is told so. A harness without a structured question, or one running in
-  a terminal, is answered in the terminal.
+  harness is told so. A harness without a structured question is answered in
+  its terminal.
+- OpenCode in its terminal asks for a permission or an answer through its own
+  local server too (`native-session.ts`). The host holds such a request on the
+  same terms, so the person answers it in the terminal or from any device, and
+  the first answer stands. It has no time limit, and one that expires is left
+  to the terminal: the host never answers for the person. Questions this
+  contract cannot show whole stay in the terminal only.
 
 `packages/types/tests/dev-runtime-interactions.test.ts` pins the schema and
 wire boundary; `apps/desktop/tests/dev-runtime-interactions.test.ts` pins host

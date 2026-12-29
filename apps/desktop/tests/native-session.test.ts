@@ -11,7 +11,9 @@ import {
   codexControlSocket,
   createCodexThreadMapper,
   createOpenCodeSessionMapper,
+  openCodeAnswers,
   openCodePermission,
+  openCodeQuestions,
   followCodexAppServer,
   followOpenCodeServer,
   loopbackPort,
@@ -789,5 +791,54 @@ describe('OpenCode server', () => {
       'external_directory with {"patterns":["/etc/*"]}'
     )
     expect(openCodePermission({ id: '../x', permission: 'bash' })).toBeUndefined()
+  })
+
+  test('questions are read whole or left to the TUI, and answered by their labels', () => {
+    const option = (label: string, description = '') => ({ label, description })
+    const read = (...questions: unknown[]) => openCodeQuestions({ id: 'que_1', questions })
+    const several = read(
+      { question: 'Which database?', options: [option('Postgres', 'A server'), option('SQLite')] },
+      { question: 'Which extras?', multiple: true, custom: false, options: [option('Auth')] },
+      { question: 'What name?', options: [] }
+    )!
+    expect(several.questions).toEqual([
+      {
+        id: 'q0',
+        kind: 'choice',
+        prompt: 'Which database?',
+        required: false,
+        multiple: false,
+        options: [
+          { id: 'o0', label: 'Postgres', description: 'A server' },
+          { id: 'o1', label: 'SQLite' },
+        ],
+        allowText: true,
+      },
+      {
+        id: 'q1',
+        kind: 'choice',
+        prompt: 'Which extras?',
+        required: false,
+        multiple: true,
+        options: [{ id: 'o0', label: 'Auth' }],
+      },
+      { id: 'q2', kind: 'text', prompt: 'What name?', required: false },
+    ])
+    expect(
+      openCodeAnswers(several.questions, [
+        { questionId: 'q2', text: 'My app' },
+        { questionId: 'q0', optionIds: ['o1'] },
+        { questionId: 'q1', skipped: true },
+      ])
+    ).toEqual([['SQLite'], [], ['My app']])
+    // A lone choice is only ever answered.
+    const lone = { question: 'Which?', options: [option('One'), option('Two')] }
+    expect(read(lone)?.questions[0]?.required).toBe(true)
+
+    expect(read()).toBeUndefined()
+    expect(read(lone, { question: ' ', options: [option('One')] })).toBeUndefined()
+    expect(read({ question: 'Which?', options: [option('One'), option('')] })).toBeUndefined()
+    expect(read({ question: 'Which?', options: [], custom: false })).toBeUndefined()
+    expect(openCodeQuestions({ id: '../x', questions: [lone] })).toBeUndefined()
   })
 })
