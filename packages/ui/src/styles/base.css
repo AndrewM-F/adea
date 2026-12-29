@@ -297,8 +297,9 @@
 }
 
 /* Focus the app moved on the person's behalf (workspace-ui focus-attention.ts): the accent focus
-   ring, shown whether or not the browser matches :focus-visible for that move. */
-[data-focus-attention]:focus {
+   ring, shown whether or not the browser matches :focus-visible for that move. A text field always
+   matches it, and draws its own ring or its control's, so it takes no second one here. */
+[data-focus-attention]:focus:not(input, textarea) {
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
   border-color: var(--color-ring);
