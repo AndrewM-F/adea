@@ -28,7 +28,7 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
-    "@adea-ai/app-framework": "0.84.43",
+    "@adea-ai/app-framework": "0.85.0",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/runtime-gateway-protocol": "1.22.2",
@@ -39,6 +39,6 @@
     "skills": "1.9.0"
   },
   "devDependencies": {
-    "@adea-ai/app-framework-release-tools": "0.21.10"
+    "@adea-ai/app-framework-release-tools": "0.22.0"
   }
 }
