@@ -595,7 +595,8 @@ test('the shell runs Roam in the personal workspace until the sign-out, as its e
   expect(events).toContain('stop')
   const entry = readFileSync(join(import.meta.dir, '../shell/src/bun/index.ts'), 'utf8')
   expect(entry).toContain('...roamRight(identity, roamBegun(dataDir, shellLog))')
-  expect(entry).toContain("if (write.change === 'cleared') void roamOwner?.apply()")
+  // Sign-out also stops the account's terminals, so the clear is a block that still applies Roam.
+  expect(entry).toMatch(/if \(write\.change === 'cleared'\) \{\s*void roamOwner\?\.apply\(\)/)
 })
 
 test("Roam runs for the computer's own workspace and a personal one, never for a shared one", () => {
