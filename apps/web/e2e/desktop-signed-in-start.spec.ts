@@ -385,7 +385,14 @@ test("signing out returns to this computer's own Home and keeps none of the acco
   await page.evaluate(() => {
     window.location.hash = '#settings/account'
   })
-  await page.getByRole('button', { name: 'Sign out' }).first().click()
+  const signOut = page.getByRole('button', { name: 'Sign out' }).first()
+  const warning = page.getByRole('alertdialog', { name: 'Sign out?' })
+  await signOut.click()
+  await warning.getByRole('button', { name: 'Cancel' }).click()
+  await expect(warning).toHaveCount(0)
+  expect(await page.evaluate(() => window.signedInStart.scope())).toBe('cloud')
+  await signOut.click()
+  await warning.getByRole('button', { name: 'Sign out' }).click()
   await expect(workspace).toHaveAccessibleName(/current: Home/)
   expect(await page.evaluate(() => window.signedInStart.scope())).toBe('local')
   // The views closed by signing out save what they held as they close; none of it may stay.

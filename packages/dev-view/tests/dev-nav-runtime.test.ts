@@ -25,6 +25,7 @@ import {
   listDevLocations,
   listDevPeers,
   listDevProjectFolders,
+  listDevTerminals,
   listDevWorktrees,
   readDevDiffSummaries,
 } from '../src/sidebar/dev-nav-runtime'
@@ -109,6 +110,40 @@ describe('Dev sidebar runtime reads', () => {
     expect(await listDevWorktrees(service, scope)).toBeUndefined()
     expect(await listDevHarnessRuns(service, scope)).toBeUndefined()
     expect(await readDevDiffSummaries(service, scope, ['wt'])).toBeUndefined()
+  })
+
+  test('terminals keep only id, session, worktree, state and reported agent status', async () => {
+    const service = runtime(() => ({
+      items: [
+        {
+          id: 't1',
+          runtimeSessionId: 's1',
+          worktreeId: 'w1',
+          state: 'running',
+          agentStatus: { state: 'working', app: 'pi', message: 'busy', extra: 1 },
+          scope: {},
+          extra: true,
+        },
+        { id: 't2', runtimeSessionId: 's2', state: 'running' },
+        { id: 7, runtimeSessionId: 's3', state: 'running' },
+      ],
+    }))
+    expect(await listDevTerminals(service, scope)).toEqual([
+      {
+        id: 't1',
+        runtimeSessionId: 's1',
+        state: 'running',
+        worktreeId: 'w1',
+        agentStatus: { state: 'working', app: 'pi', message: 'busy' },
+      },
+      { id: 't2', runtimeSessionId: 's2', state: 'running' },
+    ])
+    expect(
+      await listDevTerminals(
+        runtime(() => new Error('refused')),
+        scope
+      )
+    ).toBeUndefined()
   })
 
   test('a run held by a question alone waits for a reply, not an approval', async () => {

@@ -2187,6 +2187,12 @@ A session may own several terminals through splits.
 `dev.terminal.list` enumerates every terminal a session or worktree owns,
 including split leaves and terminals re-created after a restart.
 
+Switching workspaces keeps each scope's live Adea terminals in Herdr Core so they come back when
+that workspace is opened again; Resources counts the live ones outside the active scope
+(`otherWorkspaceTerminals`). Signing out, signing in as another account, or an ended or removed account ends
+every other-scope Adea terminal when the shell returns to its device-local scope: those shells
+are not reachable without that account and workspace, so they are not left running.
+
 The desktop workspace projection preserves the session's optional primary
 `terminalId` and canonical session generation. A terminal pane resolves its
 explicit primary or split-leaf terminal ID through `dev.terminal.list`, filtered
@@ -3048,9 +3054,15 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   a session. Worktree records carry no timestamps, so list order stands in for
   recency within a project; the checkout leads.
 - **Status** is observed, never a session field: `leafActivity` over the
-  `dev.harness.runs` of the leaf's live sessions gives needs you, running or
-  idle; an idle leaf whose `taskId` names a cloud task in `in_review` is in
-  review. **Diff counts** come from one `dev.worktree.diffSummary` batch for
+  `dev.harness.runs` of the leaf's live sessions and the agent state reported
+  by their live terminals (`dev.terminal.list`, OSC 7501) gives needs you,
+  running or idle; a terminal reporting `working` counts on its own even when
+  Adea did not launch it as a harness run, and overrules a lagging
+  `awaiting_input` run. A leaf carries `runningCount` when more than one agent
+  is working in it, and the collapsed project summary counts each running
+  agent, so one session with two running terminals shows "2 running"; an idle
+  leaf whose `taskId` names a cloud task in `in_review` is in review. **Diff
+  counts** come from one `dev.worktree.diffSummary` batch for
   the worktree rows on screen (expanded projects only, checkout and
   session-derived rows excluded, at most 50 ids). A `git.statusInvalidated` for one
   visible worktree re-reads only that id (debounced 500 ms) and merges the count
@@ -3125,8 +3137,9 @@ is `buildDevNavSource` in `sidebar/dev-nav-model.ts`:
   60s while the document is visible and again when it becomes visible) to the
   cloud account summary's mentions and unread channels.
 
-Runtime reads are bounded and fail closed: one scope-wide worktree list and
-one harness-run read (each at most 4 pages of 500) per refresh — on mount,
+Runtime reads are bounded and fail closed: one scope-wide worktree list, one
+harness-run read, one terminal-list read and one location read (each at most 4
+pages of 500) per refresh — on mount,
 scope or projection change, when the document becomes visible, and on a 30s
 poll while visible — and one diff batch whenever the visible worktree set
 changes or after a refresh; a `git.statusInvalidated` that names a visible

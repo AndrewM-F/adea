@@ -642,12 +642,18 @@ keyring.
   `superseded` at once, and so is every other use of it. After the five minutes, or once the new
   credential has itself been refreshed, the retry is refused too. An app or a server from before
   the key has no retry. A sign-out ends it.
-- Sign-out clears the saved sign-in first, then asks Adea to end the session and waits at most five
-  seconds for the answer, so an unreachable service never holds it up. The window then selects
-  the device-local scope (`desktop_identity_use_device_local`): keeping the scope, as a start does,
-  would leave Home on the workspace of the account that just left. A start that finds nobody
-  signed in (the saved sign-in was refused for good, or there was none) moves to that scope too,
-  unless a guest workspace holds it or the window is already in use; the next start moves it then.
+- Sign-out warns first, in a confirmation dialog that says the account's running sessions and
+  terminals on this computer will stop and local files stay. It then clears the saved sign-in
+  first, and asks Adea to end the session and waits at most five seconds for the answer, so an
+  unreachable service never holds it up. The window then selects the device-local scope
+  (`desktop_identity_use_device_local`): keeping the scope, as a start does, would leave Home on
+  the workspace of the account that just left. Returning to the signed-out device-local scope ends
+  the Adea terminals of every other scope (workspace switches keep them; see dev-runtime.md,
+  "Terminal"), and a sign-in as a different account (told by its personal workspace, never by the saved
+  session, which every sign-in replaces) ends the earlier account's terminals; an ended or removed account takes the same return without a dialog. A start that
+  finds nobody signed in (the saved sign-in was refused for good, or there was none) moves to that
+  scope too, and ends terminals left in other scopes, unless a guest workspace holds it or the
+  window is already in use; the next start moves it then.
 - Resetting the account password ends every desktop session of the account and its unused
   authorization codes, together with the web sessions. Each desktop is refused as `revoked`.
 - Sign-out and user-session revocation do **not** delete or revoke the separate

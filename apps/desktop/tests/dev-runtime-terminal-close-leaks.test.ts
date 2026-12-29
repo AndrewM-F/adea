@@ -542,4 +542,39 @@ describe('Closing a pane or tab ends what runs in it', () => {
       await app.dispose()
     }
   }, 60_000)
+
+  test('signing out ends every other scope’s terminal and leaves this scope’s own shells', async () => {
+    const app = await boot()
+    try {
+      const project = await addProject(app, 'app')
+      const session = await newSession(app, project.projectId, project.primary)
+      const own = await openShell(app, session, project.primary)
+      const foreignScope: Scope = {
+        ...SCOPE,
+        workspaceId: '00000000-0000-4000-8000-0000000000f2',
+      }
+      const foreign = await coreTerminal(app, {
+        scope: foreignScope,
+        runtimeSessionId: randomUUID(),
+        argv: ['/bin/sh', '-c', 'exec sleep 600'],
+        keep: true,
+      })
+      const foreignPid = await livePid(app, foreign)
+      expect(app.host.terminal?.otherScopeTerminals()).toBe(1)
+
+      expect(await app.host.terminal?.endOtherScopeTerminals('sign-out')).toBe(1)
+
+      await waitFor(
+        () => (app.coreRecord(foreign) === undefined ? true : undefined),
+        'the signed-out scope terminal to be removed from Core'
+      )
+      await outlastShellRecovery(app.core.host)
+      expect(app.coreRecord(foreign)).toBeUndefined()
+      expect(processAlive(foreignPid)).toBe(false)
+      expect(processAlive(own.pid)).toBe(true)
+      expect(app.host.terminal?.otherScopeTerminals()).toBe(0)
+    } finally {
+      await app.dispose()
+    }
+  }, 60_000)
 })

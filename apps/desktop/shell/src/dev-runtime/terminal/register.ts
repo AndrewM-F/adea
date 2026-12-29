@@ -318,6 +318,12 @@ export type TerminalRuntimeRegistration = {
    * stay up across a workspace switch; Resources shows the count so they are not invisible.
    */
   otherScopeTerminals(): number
+  /**
+   * Ends every Adea terminal Core holds for another account or workspace and removes it from
+   * Core. A workspace switch keeps them; signing out, another sign-in, or an ended account ends
+   * them so their shells cannot outlive the scope that could reach them. Answers how many ended.
+   */
+  endOtherScopeTerminals(reason: string): Promise<number>
   /** The program PIDs of every live Adea terminal on this device, whatever its scope. */
   livePids(): readonly number[]
   /**
@@ -2523,6 +2529,22 @@ export function registerTerminalRuntime(
   /** How long a stop waits for Core to answer. */
   const CORE_WAIT_MS = 5_000
 
+  async function endOtherScopeTerminals(reason: string): Promise<number> {
+    // Just after a start Core may still be connecting; without it nothing can be ended.
+    if (input.core.state().status !== 'ready')
+      await Promise.race([
+        input.core.ready.catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, CORE_WAIT_MS)),
+      ])
+    if (input.core.state().status !== 'ready') return 0
+    const ended = await backend.endOtherScopeTerminals()
+    if (ended > 0) {
+      integration()?.prune?.(backend.heldTerminalIds())
+      input.log?.(`dev terminal: ended ${ended} from other scopes (${reason})`)
+    }
+    return ended
+  }
+
   async function stopHarnessTerminal(
     terminalId: string,
     generation: number,
@@ -2556,8 +2578,8 @@ export function registerTerminalRuntime(
 
   let disposed = false
   // Once Core answers at start, wrapper keys of terminals Core no longer holds (in any scope) are
-  // removed. Terminals themselves are never ended here: a quit, a restart or a workspace switch
-  // keeps every session's shells running.
+  // removed. A launch never ends terminals itself: a quit, a restart or a workspace switch keeps
+  // every session's shells running. Sign-out and account changes call endOtherScopeTerminals.
   void input.core.ready
     .then(() => {
       if (!disposed) integration()?.prune?.(backend.heldTerminalIds())
@@ -2573,6 +2595,7 @@ export function registerTerminalRuntime(
     endTerminals,
     stopHarnessTerminal,
     otherScopeTerminals: () => backend.otherScopeLiveCount(),
+    endOtherScopeTerminals,
     livePids: () => backend.livePids(),
     spawnHarnessTerminal,
     rewatchHarness,

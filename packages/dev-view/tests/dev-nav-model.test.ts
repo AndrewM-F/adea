@@ -17,7 +17,7 @@ import {
   type DevNavWorktreeRecord,
 } from '../src/sidebar/dev-nav-model'
 import { locationFolderLabel, locationMachineName } from '../src/locations/location-label'
-import { stabilizeNavTree } from '@adea-ai/workspace-nav/model'
+import { projectCollapsedSummary, stabilizeNavTree } from '@adea-ai/workspace-nav/model'
 import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 const WORKSPACE = 'workspace-active'
@@ -316,6 +316,34 @@ describe('Dev NavTree builder: leaves', () => {
     )
     expect(detail['wt-input']).toBe('The agent is waiting for your approval')
     expect(detail['wt-run']).toBeUndefined()
+  })
+
+  test('two working terminals in one session count two running on the project summary', () => {
+    const source = buildDevNavSource(
+      input({
+        bindings: [
+          binding('p', [{ id: 's-two', title: 'Two Pi', worktreeId: 'wt-two', state: 'active' }]),
+        ],
+        worktrees: [worktree('wt-two', 'p', 'primary', { headRef: 'main' })],
+        terminals: [
+          {
+            id: 't-own',
+            runtimeSessionId: 's-two',
+            state: 'running',
+            agentStatus: { state: 'working', app: 'pi' },
+          },
+          {
+            id: 't-manual',
+            runtimeSessionId: 's-two',
+            state: 'running',
+            agentStatus: { state: 'working', app: 'pi' },
+          },
+        ],
+      })
+    )
+    const project = activeProjects(source)[0]!
+    expect(project.leaves[0]).toMatchObject({ status: 'running', runningCount: 2 })
+    expect(projectCollapsedSummary(project)).toBe('2 running')
   })
 
   test('fixture sessions describe their harness through badges', () => {

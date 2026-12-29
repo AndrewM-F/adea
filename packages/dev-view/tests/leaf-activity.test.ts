@@ -74,6 +74,46 @@ describe('leafActivity', () => {
     expect(leafActivity([beside, { ...older, state: 'awaiting_input' }], sessions)).toBe('idle')
   })
 
+  test('a terminal agent working on its own counts, beside the session’s launched run', () => {
+    const terminals = [
+      {
+        id: 'terminal-own',
+        runtimeSessionId: 'session-a',
+        state: 'running',
+        agentStatus: { state: 'working', app: 'pi' },
+      },
+      {
+        id: 'terminal-manual',
+        runtimeSessionId: 'session-a',
+        state: 'running',
+        agentStatus: { state: 'working', app: 'pi' },
+      },
+    ]
+    const own = {
+      ...run('session-a', 'working'),
+      id: 'run-own',
+      terminalId: 'terminal-own',
+      startedAt: '2026-12-29T00:00:00.000Z',
+    }
+    expect(leafActivityDetail([own], sessions, terminals)).toEqual({
+      activity: 'running',
+      running: 2,
+    })
+    // A terminal that reports working with no run of its own still counts as one agent.
+    expect(leafActivityDetail([], [{ id: 'session-a' }], [terminals[1]!])).toEqual({
+      activity: 'running',
+      running: 1,
+    })
+    // A terminal agent that reports working is not idle while its run lags on awaiting input.
+    expect(
+      leafActivityDetail(
+        [{ ...run('session-a', 'awaiting_input'), terminalId: 'terminal-own' }],
+        [{ id: 'session-a', hasActivity: true }],
+        [terminals[0]!, terminals[1]!]
+      )
+    ).toEqual({ activity: 'running', running: 2 })
+  })
+
   test('a completed, failed, cancelled or archived session never needs you', () => {
     for (const state of ['completed', 'failed', 'cancelled', 'archived'])
       expect(leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a', state }])).toBe(
@@ -90,11 +130,13 @@ describe('leafActivity', () => {
     const fresh = [{ id: 'session-a', state: 'active', hasActivity: false }]
     expect(leafActivityDetail([run('session-a', 'awaiting_input')], fresh)).toEqual({
       activity: 'idle',
+      running: 0,
     })
     // An approval always needs the person, from the first moment.
     expect(leafActivityDetail([run('session-a', 'awaiting_approval')], fresh)).toEqual({
       activity: 'needs_you',
       need: 'approval',
+      running: 0,
     })
     // Once the session has had activity, the agent waiting means it is the person's turn.
     expect(
@@ -102,7 +144,7 @@ describe('leafActivity', () => {
         [run('session-a', 'awaiting_input')],
         [{ id: 'session-a', state: 'active', hasActivity: true }]
       )
-    ).toEqual({ activity: 'needs_you', need: 'reply' })
+    ).toEqual({ activity: 'needs_you', need: 'reply', running: 0 })
     // A host that does not track activity keeps the old reading.
     expect(leafActivity([run('session-a', 'awaiting_input')], [{ id: 'session-a' }])).toBe(
       'needs_you'

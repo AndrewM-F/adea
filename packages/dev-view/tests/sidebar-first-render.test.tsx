@@ -19,6 +19,7 @@ const { forgetGitButlerStates, knownWorktreeMode, rememberGitButlerState } =
 const { markNeedsYouSeen, needsYouSeen, reportNeedsYou, resetNeedsYou } =
   await import('../src/layout/needs-you')
 const { pause, sidebarChunksLoaded } = await import('./until')
+const { workspaceStore } = await import('@adea-ai/state')
 await sidebarChunksLoaded()
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
@@ -245,6 +246,82 @@ describe('the Dev sidebar before its reads answer', () => {
     const { runtime } = fakeRuntime()
     renderSidebar(runtime, { sessionTabs: false })
     expect(groupBy()).not.toBeNull()
+  })
+})
+
+const ok = (command: DevCommand, value: unknown) =>
+  ({
+    schemaVersion: 1,
+    operation: command.operation,
+    requestId: '',
+    ok: true,
+    value,
+  }) as DevReply
+
+describe("a project's collapsed running count", () => {
+  test('counts two working terminal agents in one session, not just the session row', async () => {
+    setDevSessionLayout('vertical')
+    rememberGitButlerState(SCOPE, { ...STATE, worktrees: false })
+    const { runtime } = fakeRuntime()
+    const execute = (command: DevCommand): Promise<DevReply> => {
+      if (command.operation === 'dev.harness.runs')
+        return Promise.resolve(
+          ok(command, {
+            items: [
+              {
+                id: 'run-1',
+                runtimeSessionId: 'session-1',
+                terminalId: 'term-own',
+                state: 'working',
+                version: 1,
+              },
+            ],
+          })
+        )
+      if (command.operation === 'dev.terminal.list')
+        return Promise.resolve(
+          ok(command, {
+            items: [
+              {
+                id: 'term-own',
+                runtimeSessionId: 'session-1',
+                worktreeId: 'wt-main',
+                state: 'running',
+                agentStatus: { state: 'working', app: 'pi' },
+              },
+              {
+                id: 'term-manual',
+                runtimeSessionId: 'session-1',
+                worktreeId: 'wt-main',
+                state: 'running',
+                agentStatus: { state: 'working', app: 'pi' },
+              },
+            ],
+          })
+        )
+      return runtime.execute(command)
+    }
+    workspaceStore.getState().toggleProjectCollapsed(PROJECT)
+    renderSidebar(
+      { execute },
+      {
+        sessionTabs: false,
+        sessions: [
+          {
+            id: 'session-1',
+            title: 'Pi',
+            worktreeId: 'wt-main',
+            state: 'active',
+            generation: 1,
+            hasActivity: true,
+          },
+        ],
+      }
+    )
+    await settle()
+    const summary = document.querySelector('[data-meta="summary"]')
+    expect(summary?.textContent).toContain('2 running')
+    workspaceStore.getState().toggleProjectCollapsed(PROJECT)
   })
 })
 

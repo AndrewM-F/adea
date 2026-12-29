@@ -192,6 +192,13 @@ export type TerminalBackend = {
    * shells) and come back when that workspace is opened again; this only counts them.
    */
   otherScopeLiveCount(): number
+  /**
+   * Ends every Adea terminal Core holds for another scope and removes it from Core: signing out
+   * or switching accounts does not leave another account's or workspace's shells running, where
+   * the device-local surface can never reach them. Answers how many terminals were ended. One
+   * that cannot be ended never stops the rest.
+   */
+  endOtherScopeTerminals(): Promise<number>
   /** The program PIDs of every live Adea terminal Core holds, whatever its scope. */
   livePids(): readonly number[]
   /** The Adea terminal ids Core holds for any scope, live or finished. */
@@ -896,6 +903,19 @@ export function createTerminalBackend(input: {
         if (record.state === 'live' && isAdeaTerminal(record) && !ownLabels(record.labels))
           count += 1
       return count
+    },
+    async endOtherScopeTerminals() {
+      let ended = 0
+      for (const record of core.terminals().values()) {
+        if (!isAdeaTerminal(record) || ownLabels(record.labels)) continue
+        try {
+          await endRecord(record)
+          ended += 1
+        } catch {
+          // One terminal that cannot be ended never stops the rest.
+        }
+      }
+      return ended
     },
     livePids: () =>
       [...core.terminals().values()].flatMap((record) =>

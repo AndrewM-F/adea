@@ -11,6 +11,13 @@ import { ATTENTION_STATES, RUNNING_STATES } from './activity-model'
 
 export type LeafActivity = 'needs_you' | 'running' | 'idle'
 
+export type LeafActivityDetail = Readonly<{
+  activity: LeafActivity
+  need?: LeafNeed
+  /** How many agents are working in this leaf's sessions right now. */
+  running: number
+}>
+
 /** Session states with nothing left to do: none of their runs asks for the person. */
 const ENDED_SESSION_STATES: ReadonlySet<string> = new Set([
   'completed',
@@ -28,6 +35,14 @@ type LeafRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
   Partial<Pick<HarnessRun, 'id' | 'startedAt' | 'terminalId' | 'alongside'>>
 
 type LeafSession = Pick<RuntimeSession, 'id'> & Readonly<{ state?: string; hasActivity?: boolean }>
+
+/** A live terminal and what the program in it last reported over OSC 7501 (`dev.terminal.list`). */
+export type LeafTerminal = Readonly<{
+  id: string
+  runtimeSessionId: string
+  state: string
+  agentStatus?: Readonly<{ state: string; kind?: string; message?: string; app?: string }>
+}>
 
 /**
  * The agent a run belongs to: a newer run supersedes an older one of the same agent only. An agent
@@ -54,16 +69,23 @@ export type LeafNeed = 'reply' | 'approval'
  */
 export function leafActivity(
   runs: readonly LeafRun[],
-  sessions: readonly LeafSession[]
+  sessions: readonly LeafSession[],
+  terminals: readonly LeafTerminal[] = []
 ): LeafActivity {
-  return leafActivityDetail(runs, sessions).activity
+  return leafActivityDetail(runs, sessions, terminals).activity
 }
 
-/** `leafActivity`, with what a leaf that needs the person is waiting for. */
+/**
+ * `leafActivity`, with what a leaf that needs the person is waiting for and how many agents are
+ * working. A terminal program that reports `working` (OSC 7501) counts even when Adea did not
+ * launch it as a harness run, and a bound terminal reporting `working` overrules a stale
+ * `awaiting_input` run.
+ */
 export function leafActivityDetail(
   runs: readonly LeafRun[],
-  sessions: readonly LeafSession[]
-): Readonly<{ activity: LeafActivity; need?: LeafNeed }> {
+  sessions: readonly LeafSession[],
+  terminals: readonly LeafTerminal[] = []
+): LeafActivityDetail {
   const live = sessions.filter(
     (session) => session.state === undefined || !ENDED_SESSION_STATES.has(session.state)
   )
@@ -79,16 +101,35 @@ export function leafActivityDetail(
     if (!seen || (run.startedAt && seen.startedAt && run.startedAt > seen.startedAt))
       newest.set(agent, run)
   }
-  let running = false
+  const openTerminals = terminals.filter(
+    (terminal) => open.has(terminal.runtimeSessionId) && terminal.state === 'running'
+  )
+  const terminalById = new Map(openTerminals.map((terminal) => [terminal.id, terminal]))
+  const terminalWorking = (terminalId: string | undefined) =>
+    terminalId !== undefined && terminalById.get(terminalId)?.agentStatus?.state === 'working'
+  const runningAgents = new Set<string>()
+  for (const latest of newest.values()) {
+    if (!LIVE_STATES.has(latest.state)) continue
+    const key = latest.terminalId ? `terminal:${latest.terminalId}` : `run:${agentOf(latest)}`
+    if (
+      RUNNING_STATES.has(latest.state) ||
+      (latest.state === 'awaiting_input' && terminalWorking(latest.terminalId))
+    )
+      runningAgents.add(key)
+  }
+  for (const terminal of openTerminals)
+    if (terminal.agentStatus?.state === 'working') runningAgents.add(`terminal:${terminal.id}`)
+  const running = runningAgents.size
   let need: LeafNeed | undefined
   for (const run of runs) {
     const latest = newest.get(agentOf(run))
     if (!latest || !LIVE_STATES.has(latest.state)) continue
-    if (run.state === 'awaiting_approval') return { activity: 'needs_you', need: 'approval' }
+    if (run.state === 'awaiting_approval')
+      return { activity: 'needs_you', need: 'approval', running }
     if (ATTENTION_STATES.has(run.state)) {
-      if (!fresh.has(run.runtimeSessionId)) need = 'reply'
-    } else if (RUNNING_STATES.has(run.state)) running = true
+      if (!fresh.has(run.runtimeSessionId) && !terminalWorking(latest.terminalId)) need = 'reply'
+    }
   }
-  if (need) return { activity: 'needs_you', need }
-  return { activity: running ? 'running' : 'idle' }
+  if (need) return { activity: 'needs_you', need, running }
+  return { activity: running > 0 ? 'running' : 'idle', running }
 }

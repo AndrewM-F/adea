@@ -70,6 +70,11 @@ export type NavLeaf = Readonly<{
   secondaryLine?: string
   status: LeafStatus
   /**
+   * How many agents are working in this leaf while its status is `running` (for example two Pi
+   * terminals in one session). Absent means one. The collapsed project summary adds these.
+   */
+  runningCount?: number
+  /**
    * What the status means for this leaf, said on hover: for `needs_you`, what the person is
    * asked for (a reply, an approval, a sign-in). Absent shows the status label alone.
    */
@@ -222,7 +227,7 @@ export function projectSummary(project: Pick<NavProject, 'leaves'>): ProjectSumm
   let idle = 0
   for (const leaf of project.leaves) {
     if (leaf.status === 'needs_you' && !leaf.needsYouSeen) needsYou += 1
-    else if (leaf.status === 'running') running += 1
+    else if (leaf.status === 'running') running += Math.max(1, leaf.runningCount ?? 1)
     else if (leaf.status === 'in_review') inReview += 1
     else idle += 1
   }

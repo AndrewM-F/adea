@@ -96,6 +96,15 @@ describe('summaries', () => {
     expect(projectCollapsedSummary(idle)).toBeUndefined()
   })
 
+  test('a leaf with two working agents counts two running, not one', () => {
+    const two = project({
+      id: 'two',
+      leaves: [leaf({ id: 'session', status: 'running', runningCount: 2 })],
+    })
+    expect(projectSummary(two).running).toBe(2)
+    expect(projectCollapsedSummary(two)).toBe('2 running')
+  })
+
   // Dec 11: the sidebar said "1 needs you" while no tab showed a dot; a wait the person has seen
   // (focused its pane) shows no dot on its tab, so it is not counted either.
   test('a seen wait keeps its status but is neither dotted nor counted', () => {

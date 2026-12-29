@@ -18,9 +18,10 @@
  *   checked out; `managed` and `external` records are worktree leaves. A
  *   session bound to a worktree the list did not report still gets a leaf, so
  *   a failed or refused list never hides a live session.
- * - Leaf status is observed on the harness runs of the leaf's sessions
- *   (`leafActivity`); an idle leaf linked to a cloud task in review is
- *   `in_review`. Diff counts come from `dev.worktree.diffSummary`.
+ * - Leaf status is observed on the harness runs and live terminal agent reports of the
+ *   leaf's sessions (`leafActivity`); a session with several working terminals carries
+ *   `runningCount`, and an idle leaf linked to a cloud task in review is `in_review`.
+ *   Diff counts come from `dev.worktree.diffSummary`.
  * - With the Worktrees switch OFF (GitButler mode, `sourceControl.worktrees: false`) every session
  *   of a local repository runs in its main checkout: the project lists one row per live session
  *   with its GitButler branch as a second line, and the checkout's actions sit on the project row. Worktree
@@ -62,7 +63,7 @@ import {
   navHostOf,
   resolveHostDisplay,
 } from '../machines/host-display'
-import { leafActivityDetail, type LeafNeed } from '../resources/leaf-activity'
+import { leafActivityDetail, type LeafNeed, type LeafTerminal } from '../resources/leaf-activity'
 import type { DevSessionBadgeState } from './badges'
 import {
   instanceRow,
@@ -177,6 +178,9 @@ export type DevNavRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'> &
     /** The harness the run is in, as the host names it (`Claude Code`, `Pi`). */
     harnessName?: string
   }>
+
+/** A live terminal and what its program last reported (`dev.terminal.list`). */
+export type DevNavTerminal = LeafTerminal & Readonly<{ worktreeId?: string }>
 
 export type DevNavMachineConnection = 'connected' | 'connecting' | 'needs_login' | 'unreachable'
 
@@ -359,6 +363,8 @@ export type DevNavInput = Readonly<{
   bindings: readonly DevNavBinding[]
   worktrees: readonly DevNavWorktreeRecord[]
   runs: readonly DevNavRun[]
+  /** Live terminals and their reported agent state, when the host supplied them. */
+  terminals?: readonly DevNavTerminal[]
   diffs?: ReadonlyMap<string, Readonly<{ added: number; removed: number }>>
   /** Cloud task lifecycle by task id, for linked worktrees in review. */
   taskStates?: ReadonlyMap<string, TaskLifecycleState>
@@ -533,13 +539,19 @@ function leafStatus(
   runs: readonly DevNavRun[],
   sessions: readonly DevNavSession[],
   taskId: string | undefined,
-  taskStates: DevNavInput['taskStates']
-): Pick<NavLeaf, 'status' | 'statusDetail'> {
+  taskStates: DevNavInput['taskStates'],
+  terminals: readonly DevNavTerminal[] = []
+): Pick<NavLeaf, 'status' | 'statusDetail' | 'runningCount'> {
   const grouped = runsBySession(runs)
   const own = sessions.flatMap((session) => grouped.get(session.id) ?? [])
-  const { activity, need } = leafActivityDetail(own, sessions)
+  const { activity, need, running } = leafActivityDetail(own, sessions, terminals)
+  const count = running > 1 ? { runningCount: running } : {}
   if (activity !== 'idle')
-    return need ? { status: activity, statusDetail: leafNeedDetail[need] } : { status: activity }
+    return {
+      status: activity,
+      ...(need ? { statusDetail: leafNeedDetail[need] } : {}),
+      ...count,
+    }
   if (taskId && taskStates?.get(taskId) === 'in_review') return { status: 'in_review' }
   // Every session of the row is asleep: opening it wakes its agent (adea#394).
   if (sessions.length > 0 && sessions.every((session) => session.sleep !== undefined))
@@ -656,7 +668,7 @@ function bindingLeaves(
         ...(record.title ? { title: record.title } : folderTitle ? { title: folderTitle } : {}),
         ...(branchRef ? { branchRef } : {}),
         ...(record.unusable && !checkout ? { secondaryLine: 'Folder missing' } : {}),
-        ...leafStatus(input.runs, sessions, record.taskId, input.taskStates),
+        ...leafStatus(input.runs, sessions, record.taskId, input.taskStates, input.terminals),
         ...(diff ? { diff: { added: diff.added, removed: diff.removed } } : {}),
         lastActivityAt: orderTimestamp(index),
         ...hosts.local(projectId, record.repoId),
@@ -679,7 +691,7 @@ function bindingLeaves(
       kind: 'worktree',
       projectId: rowId,
       title: session.title || 'Sandbox',
-      ...leafStatus(input.runs, [session], undefined, input.taskStates),
+      ...leafStatus(input.runs, [session], undefined, input.taskStates, input.terminals),
       lastActivityAt: orderTimestamp(records.length + offset),
       ...localHostOf(input),
       // Listed under their own heading, never under Worktrees: a sandbox is not a worktree
@@ -707,7 +719,7 @@ function bindingLeaves(
       projectId: rowId,
       worktreeId,
       title: sessions.at(-1)?.title ?? 'Session',
-      ...leafStatus(input.runs, sessions, undefined, input.taskStates),
+      ...leafStatus(input.runs, sessions, undefined, input.taskStates, input.terminals),
       lastActivityAt: orderTimestamp(index++),
       ...localHostOf(input),
     })
@@ -766,7 +778,7 @@ function checkoutSessionLeaves(
       projectId: rowId,
       title: session.title || 'Session',
       ...(branch ? { secondaryLine: displayBranch(branch) } : {}),
-      ...leafStatus(input.runs, [session], undefined, input.taskStates),
+      ...leafStatus(input.runs, [session], undefined, input.taskStates, input.terminals),
       lastActivityAt: orderTimestamp(index),
       ...localHostOf(input),
     })
