@@ -96,6 +96,38 @@ export function claimSurfacePaste(
   return { action: pasteNeedsConfirmation(text) ? 'confirm' : 'paste', text }
 }
 
+/**
+ * Native paste is the default action of keydown. A slow clipboard owner can outlast
+ * any timer. Resolve a missing event at the next input boundary, before that input
+ * reaches xterm. Never discard a later paste on the assumption that it was late.
+ */
+export function createCtrlVPasteFallback(options: { sendRawCtrlV: () => void }) {
+  let pending = false
+
+  function finish(): void {
+    if (!pending) return
+    pending = false
+    options.sendRawCtrlV()
+  }
+
+  return {
+    arm(): void {
+      finish()
+      pending = true
+    },
+    onPaste(hasText: boolean): boolean {
+      if (!pending) return false
+      pending = false
+      if (!hasText) options.sendRawCtrlV()
+      return !hasText
+    },
+    finish,
+    cancel(): void {
+      pending = false
+    },
+  }
+}
+
 export function editorChangeDraft(state: EditorState, draft: string): EditorState {
   return { ...state, draft: draft.slice(0, MAX_DRAFT) }
 }

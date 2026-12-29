@@ -9,7 +9,7 @@
 // copy mirrors it, so unmodified control keys always reach the PTY byte for
 // byte. IME composition keydowns (isComposing / keyCode 229) are never
 // intercepted, so composition confirm/cancel keys are untouched.
-import { matchShortcut } from '../shortcuts'
+import { matchShortcut, shortcutPlatform } from '../shortcuts'
 import type { EditorMode } from './editor'
 
 /** The minimal key facts the routing decision needs (DOM-event shaped). */
@@ -49,6 +49,27 @@ const isCopyShortcut = (event: PaneKeyEvent) =>
  */
 const isInsertCopy = (event: PaneKeyEvent) =>
   event.key === 'Insert' && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+
+/**
+ * Plain Ctrl+V off a Mac lets the browser's paste event run instead of xterm encoding raw 0x16:
+ * Omarchy's Super+V (and Linux/Windows Ctrl+V) sends it to non-terminal windows like Adea. On
+ * macOS Cmd+V already fires paste, so Ctrl+V stays raw 0x16 for media paste, readline and Vim.
+ */
+export function isSurfacePasteKey(
+  event: PaneKeyEvent,
+  mode: EditorMode = 'compose',
+  rawProgram = false
+): boolean {
+  if (mode === 'raw' || rawProgram) return false
+  if (isImeComposing(event) || shortcutPlatform() === 'mac') return false
+  return (
+    event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === 'v'
+  )
+}
 
 /**
  * Routes one surface keydown. `'none'` hands the key to the terminal

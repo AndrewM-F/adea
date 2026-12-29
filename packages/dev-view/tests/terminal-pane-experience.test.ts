@@ -12,7 +12,7 @@ import {
   osc52ClipboardText,
 } from '../src/terminal/clipboard'
 import { shellKindOf } from '../src/terminal/shell-fallback'
-import { isImeComposing, routePaneKey } from '../src/terminal/pane-keys'
+import { isImeComposing, isSurfacePasteKey, routePaneKey } from '../src/terminal/pane-keys'
 import { terminalConnectionErrorMessage } from '../src/terminal/connection-errors'
 import {
   createSearchState,
@@ -225,6 +225,31 @@ describe('surface key routing (TUI pass-through, IME-safe)', () => {
       expect(routePaneKey(key({ key: 'f', metaKey: true }), mode)).toBe('search')
     }
     setShortcutPlatform(undefined)
+  })
+
+  test('plain Ctrl+V yields to native paste off macOS and stays raw on macOS', () => {
+    try {
+      setShortcutPlatform('linux')
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true }))).toBe(true)
+      expect(isSurfacePasteKey(key({ key: 'V', ctrlKey: true }))).toBe(true)
+      const paste = key({ key: 'v', ctrlKey: true })
+      expect(isSurfacePasteKey(paste, 'raw')).toBe(false)
+      expect(isSurfacePasteKey(paste, 'compose', true)).toBe(false)
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, shiftKey: true }))).toBe(false)
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, altKey: true }))).toBe(false)
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, metaKey: true }))).toBe(false)
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, isComposing: true }))).toBe(false)
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true, keyCode: 229 }))).toBe(false)
+
+      setShortcutPlatform('windows')
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true }))).toBe(true)
+
+      setShortcutPlatform('mac')
+      expect(isSurfacePasteKey(key({ key: 'v', ctrlKey: true }))).toBe(false)
+      expect(isSurfacePasteKey(key({ key: 'v', metaKey: true }))).toBe(false)
+    } finally {
+      setShortcutPlatform(undefined)
+    }
   })
 })
 
