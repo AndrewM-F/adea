@@ -12,7 +12,7 @@ import {
 } from '../tooling/host-effect.ts'
 
 const image =
-  'mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe'
+  'mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199'
 const root = resolvePath(import.meta.dirname, '../..')
 
 /** How long a command may run, how long it gets to leave, and the signal that interrupts it. */
@@ -199,7 +199,7 @@ export const startBrowserServerEffect = (
           await readFile(resolvePath(root, 'node_modules/@playwright/test/package.json'), 'utf8')
         ) as { version?: string }
     )
-    if (installed.version !== '1.66.0')
+    if (installed.version !== '1.66.1')
       return yield* Effect.fail(
         new HostOperationFailure(
           new Error(`Playwright image version does not match ${installed.version}`)
