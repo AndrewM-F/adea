@@ -1194,13 +1194,13 @@ describe('Antigravity usage limits (agy usage --json)', () => {
       windows: [
         {
           id: 'gemini-5h',
-          label: 'Gemini 5-hour',
+          label: '5-hour',
           usedPercent: 46,
           resetsAt: '2026-12-10T20:07:52.000Z',
         },
         {
           id: 'gemini-weekly',
-          label: 'Gemini Week',
+          label: 'Week',
           usedPercent: 16,
           resetsAt: '2026-12-17T06:01:02.000Z',
         },
@@ -1208,11 +1208,13 @@ describe('Antigravity usage limits (agy usage --json)', () => {
           id: '3p-5h',
           label: 'Claude/GPT 5-hour',
           usedPercent: 25,
+          modelFamily: 'claude/gpt',
         },
         {
           id: '3p-weekly',
           label: 'Claude/GPT Week',
           usedPercent: 0,
+          modelFamily: 'claude/gpt',
         },
       ],
     })
