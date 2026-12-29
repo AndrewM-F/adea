@@ -91,7 +91,7 @@ test('builds each platform with the renderer installer qualification expects', (
   expect(() => desktopRendererFor('freebsd')).toThrow('Unsupported desktop platform')
   const shell = readFileSync(resolve(root, 'apps/desktop/shell/src/bun/index.ts'), 'utf8')
   expect(shell).not.toContain("renderer: 'cef'")
-  expect(shell.match(/renderer: desktopRendererFor\(process\.platform\)/g)).toHaveLength(4)
+  expect(shell.match(/renderer: desktopRendererFor\(process\.platform\)/g)).toHaveLength(5)
   // The release script qualifies each platform with the renderer it builds.
   const release = readFileSync(resolve(root, 'scripts/release/desktop-release.sh'), 'utf8')
   expect(release).toContain('macos-arm64) renderer=native')
