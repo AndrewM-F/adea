@@ -530,6 +530,16 @@ const button = (label: string) =>
 
 const pass = (ms = 0) => jest.advanceTimersByTimeAsync(ms)
 
+/** What the sheet gives to copy, in order. */
+const values = () =>
+  [...document.querySelectorAll<HTMLInputElement>('input[readonly], textarea[readonly]')].map(
+    (field) => field.value
+  )
+
+/** The titles of the setup's steps, in order. */
+const steps = () =>
+  [...document.querySelectorAll('form ol > li')].map((step) => step.querySelector('p')!.textContent)
+
 describe('checking a link after its setup', () => {
   const pending = {
     agentId: 'agent-grok',
@@ -596,10 +606,10 @@ describe('checking a link after its setup', () => {
     )
     mounted.push(dispose)
     await pass()
-    const save = async () => {
+    const save = async (key = 'routine-key') => {
       const form = document.querySelector('form')!
       form.querySelector<HTMLInputElement>('[name=url]')!.value = 'https://grok.test/hook'
-      form.querySelector<HTMLInputElement>('[name=key]')!.value = 'routine-key'
+      form.querySelector<HTMLInputElement>('[name=key]')!.value = key
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await pass()
     }
@@ -656,6 +666,63 @@ describe('checking a link after its setup', () => {
     await pass()
     await save()
     expect(calls.saved).toHaveLength(2)
+  })
+
+  test('the Bot sets itself up from one message, or every step is done by hand', async () => {
+    const { grokSetupPrompt, GROK_ROUTINE_PROMPT } =
+      await import('../../src/external-agent-connect')
+    await checking({ link: async () => ({ ...pending, checkFailure: 'WEBHOOK_REFUSED' }) })
+    // The refused check brings the setup back.
+    await pass(3_000)
+    button('Change webhook')!.click()
+    await pass()
+    const prompt = grokSetupPrompt('https://adea.test/mcp')
+    expect(values()).toEqual([prompt, 'xat_key'])
+    expect(prompt).toContain('https://adea.test/mcp')
+    expect(prompt).toContain('Create a routine named ADEA with a webhook trigger')
+    expect(prompt).not.toContain('xat_')
+    expect(steps()).toEqual([
+      'Send this to your Bot',
+      'Give it the connection key',
+      'Paste the routine’s webhook',
+      'Check the connection',
+    ])
+    const url = document.querySelector<HTMLInputElement>('form [name=url]')!
+    url.value = 'https://grok.test/hook'
+    button('Manual setup')!.click()
+    await pass()
+    expect(values()).toEqual([
+      'ADEA',
+      'https://adea.test/mcp',
+      'Authorization',
+      'Bearer xat_key',
+      GROK_ROUTINE_PROMPT,
+    ])
+    expect(steps()).toEqual([
+      'Add ADEA to Grok',
+      'Create the routine',
+      'Paste the routine’s webhook',
+      'Check the connection',
+    ])
+    // What was pasted stays when the way is switched.
+    expect(document.querySelector<HTMLInputElement>('form [name=url]')!.value).toBe(
+      'https://grok.test/hook'
+    )
+  })
+
+  test('the routine key can be pasted as the whole header Grok copies', async () => {
+    const { calls, save } = await checking({
+      link: async () => ({ ...pending, checkFailure: 'WEBHOOK_REFUSED' }),
+    })
+    for (const pasted of ['Authorization: Bearer routine-key', ' Bearer routine-key ']) {
+      await pass(3_000)
+      button('Change webhook')!.click()
+      await pass()
+      await save(pasted)
+    }
+    expect(calls.saved).toEqual(
+      Array.from({ length: 3 }, () => ({ url: 'https://grok.test/hook', key: 'routine-key' }))
+    )
   })
 
   test('a link removed elsewhere stops waiting', async () => {
