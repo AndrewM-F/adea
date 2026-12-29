@@ -8,6 +8,7 @@ const {
   default: UsageLimitsSection,
   UsageLimitsPane,
   usageConnectedElsewhere,
+  usageLimitOtherModels,
   usageLimitSummary,
 } = await import('../../src/usage-limits-pane')
 type Account = import('../../src/platform').UsageLimitAccount
@@ -68,6 +69,56 @@ test('the summary names the plan and what each window has left, or why there is 
       })
     )
   ).toBe('Pro · Week 70% left · Sign-in expired')
+})
+
+test('Antigravity shows its 5-hour and week first, and Claude/GPT on a second line', async () => {
+  const antigravity = account({
+    provider: 'antigravity',
+    label: 'Antigravity',
+    source: 'Antigravity CLI',
+    connected: true,
+    state: 'ok',
+    windows: [
+      { id: 'gemini-5h', label: '5-hour', usedPercent: 10 },
+      { id: 'gemini-weekly', label: 'Week', usedPercent: 60 },
+      { id: '3p-5h', label: 'Claude/GPT 5-hour', usedPercent: 100, modelFamily: 'claude/gpt' },
+      { id: '3p-weekly', label: 'Claude/GPT Week', usedPercent: 30, modelFamily: 'claude/gpt' },
+    ],
+  })
+  // Used-up Claude/GPT limits stop those models, not Antigravity's own.
+  expect(usageLimitSummary(antigravity)).toBe('5-hour 90% left · Week 40% left')
+  expect(usageLimitOtherModels(antigravity)).toBe(
+    'Claude/GPT 5-hour 0% left · Claude/GPT Week 70% left'
+  )
+  expect(usageLimitOtherModels({ ...antigravity, state: 'off' })).toBeUndefined()
+  // Alone, they are the row's first line and are not said twice.
+  const alone = { ...antigravity, windows: antigravity.windows.slice(2) }
+  expect(usageLimitSummary(alone)).toBe('Claude/GPT 5-hour 0% left · Claude/GPT Week 70% left')
+  expect(usageLimitOtherModels(alone)).toBeUndefined()
+  // Claude's own Opus week stays on Claude's one line.
+  expect(
+    usageLimitOtherModels(
+      account({
+        state: 'ok',
+        windows: [
+          { id: '5h', label: '5-hour', usedPercent: 1 },
+          { id: 'week-opus', label: 'Opus week', usedPercent: 2, modelFamily: 'opus' },
+        ],
+      })
+    )
+  ).toBeUndefined()
+  dispose = render(
+    () => (
+      <UsageLimitsPane
+        service={{ read: async () => [antigravity], connect: async () => [antigravity] }}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(document.querySelector('[data-slot="usage-limit-other-models"]')?.textContent).toBe(
+    'Claude/GPT 5-hour 0% left · Claude/GPT Week 70% left'
+  )
 })
 
 test('the row bar shows the same tightest window Home shows, and the line leads with it', async () => {

@@ -569,7 +569,8 @@ export function parseOpenCodeUsage(body: unknown, now: number): UsageLimitWindow
 
 function antigravityGroupPrefix(name: string): string {
   const trimmed = name.trim()
-  if (/^gemini\b/i.test(trimmed)) return 'Gemini'
+  // Antigravity's own models: their limits are the account's, named as every other provider's.
+  if (/^gemini\b/i.test(trimmed)) return ''
   if (/claude.*gpt|gpt.*claude/i.test(trimmed)) return 'Claude/GPT'
   return trimmed.replace(/\s+models$/i, '')
 }
@@ -637,6 +638,8 @@ export function parseAntigravityUsage(body: unknown): Reading {
         label,
         usedPercent,
         ...(resetsAt ? { resetsAt } : {}),
+        // The other makers' models are metered apart from Antigravity's own.
+        ...(prefix ? { modelFamily: prefix.toLowerCase() } : {}),
       })
     }
   }

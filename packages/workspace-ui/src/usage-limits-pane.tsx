@@ -99,6 +99,32 @@ function leadingTightest(windows: readonly UsageLimitWindow[]): UsageLimitWindow
   return tightest ? [tightest, ...windows.filter((window) => window !== tightest)] : [...windows]
 }
 
+const windowsLeft = (windows: readonly UsageLimitWindow[]) =>
+  windows.map((window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`)
+
+/**
+ * Antigravity meters the other makers' models (Claude and GPT) apart from its own, so those have a
+ * line of their own under the account's 5-hour and week limits.
+ */
+const onOwnLine = (account: UsageLimitAccount, window: UsageLimitWindow) =>
+  account.provider === 'antigravity' && window.modelFamily !== undefined
+
+/** The windows of the row's first line. Antigravity's keep their order: 5-hour, then week. */
+function summaryWindows(account: UsageLimitAccount): readonly UsageLimitWindow[] {
+  if (account.provider !== 'antigravity') return leadingTightest(account.windows)
+  const own = account.windows.filter((window) => !onOwnLine(account, window))
+  return own.length > 0 ? own : account.windows
+}
+
+/** The row's second line of limits, for the models metered apart from the account's own. */
+export function usageLimitOtherModels(account: UsageLimitAccount): string | undefined {
+  if (account.sameAccountAs || (account.state !== 'ok' && !account.stale)) return undefined
+  const others = account.windows.filter((window) => onOwnLine(account, window))
+  // Alone, they are the first line already.
+  if (others.length === 0 || others.length === account.windows.length) return undefined
+  return windowsLeft(others).join(' · ')
+}
+
 /**
  * A window the provider reports as used up, still before its reset: the account is limited until
  * the last such reset (adea#403). Without a reset it is limited for an unknown time. A window that
@@ -157,9 +183,7 @@ export function usageLimitSummary(
     return `${plan}${[
       ...(usageLimitReached(account, now) ? ['Limit reached'] : []),
       ...(balancePart ? [balancePart] : []),
-      ...leadingTightest(account.windows).map(
-        (window) => `${window.label} ${Math.round(100 - window.usedPercent)}% left`
-      ),
+      ...windowsLeft(summaryWindows(account)),
       ...(account.stale && account.message ? [account.message] : []),
     ].join(' · ')}`
   }
@@ -273,6 +297,16 @@ function UsageRowSummary(props: {
         >
           {usageLimitSummary(props.account, props.connectedElsewhere)}
         </span>
+        <Show when={usageLimitOtherModels(props.account)}>
+          {(others) => (
+            <span
+              class="text-sm text-pretty text-muted-foreground contain-inline-size"
+              data-slot="usage-limit-other-models"
+            >
+              {others()}
+            </span>
+          )}
+        </Show>
         <Show when={usageLimitDetail(props.account)}>
           {(detail) => (
             <span
