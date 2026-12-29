@@ -218,14 +218,37 @@ describe('Settings navigation follows the open page', () => {
     expect(nav.scrollTop).toBe(28)
   })
 
-  test('in the strip of a narrow window, the open section is scrolled in sideways', async () => {
-    const { nav, tab, mountSearch } = settingsDialog(['account', 'voice'], 'voice')
-    nav.getBoundingClientRect = () => new DOMRect(17, 40, 356, 48)
-    tab('voice').getBoundingClientRect = () => new DOMRect(354, 48, 82, 32)
+  test('in a narrow window, focus goes to the dropdown of the group a link opened', async () => {
+    const { dialog, nav, mountSearch } = settingsDialog([], '')
+    nav.parentElement!.dataset.navigationLayout = 'menus'
+    const [first, second] = ['Machines', 'Workspaces'].map((group) => {
+      const button = document.createElement('button')
+      button.textContent = group
+      nav.append(button)
+      return button
+    })
+    /** Marks the group that holds the open section and names the section in it. */
+    const open = (group: HTMLButtonElement, section: string) => {
+      for (const button of [first!, second!]) button.removeAttribute('aria-current')
+      group.setAttribute('aria-current', 'true')
+      const name = document.createElement('span')
+      name.id = `settings-trigger-${section}`
+      group.replaceChildren(name)
+    }
+    open(first!, 'machines')
+    first!.focus()
     mountSearch()
     await nextFrame()
-    expect(nav.scrollLeft).toBe(71)
-    expect(nav.scrollTop).toBe(0)
+    open(second!, 'workspaces')
+    await nextFrame()
+    await nextFrame()
+    expect(document.activeElement).toBe(second!)
+    // Another section of the same group, opened by a button that went with its page.
+    dialog.focus()
+    open(second!, 'workspace-general')
+    await nextFrame()
+    await nextFrame()
+    expect(document.activeElement).toBe(second!)
   })
 
   test('focus goes from the old section to the one a link opened', async () => {

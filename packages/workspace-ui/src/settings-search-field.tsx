@@ -30,7 +30,7 @@ function placeField(root: HTMLElement, field: HTMLElement, searching: boolean) {
   const nav = root.querySelector<HTMLElement>(':scope > [data-slot="settings-navigation"]')
   const panels = root.querySelector<HTMLElement>(':scope > [data-slot="settings-layout-panels"]')
   if (!nav || !panels) return
-  const rail = root.dataset.navigationLayout !== 'strip'
+  const rail = root.dataset.navigationLayout !== 'menus'
   root.style.setProperty('display', 'grid')
   root.style.setProperty('grid-template-columns', rail ? 'auto minmax(0, 1fr)' : 'minmax(0, 1fr)')
   root.style.setProperty(
@@ -66,15 +66,20 @@ const delta = (start: number, end: number, min: number, max: number) => {
   return start < first || end - start > last - first ? start - first : Math.max(0, end - last)
 }
 
-/** Scrolls the section list, on whichever axis it scrolls, until the whole selected row shows. */
+/** The open section's entry: its row in the list or, in a narrow window, its group's dropdown. */
+const openEntry = (nav: HTMLElement) =>
+  nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [aria-current]')
+
+/** Scrolls the section list until the whole selected row shows. */
 function revealSelected(nav: HTMLElement) {
-  const selected = nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+  const selected = openEntry(nav)
   if (!selected) return
   const list = nav.getBoundingClientRect()
   const row = selected.getBoundingClientRect()
-  nav.scrollLeft += delta(row.left, row.right, list.left, list.right)
   nav.scrollTop += delta(row.top, row.bottom, list.top, list.bottom)
 }
+
+type OpenSection = Readonly<{ entry: HTMLElement; name: string | undefined }>
 
 /**
  * Keeps the section list on the open page. The framework scrolls to the selected section before the
@@ -83,9 +88,14 @@ function revealSelected(nav: HTMLElement) {
  * a link or a button leaves focus on the old section (or on nothing, when the button went with its
  * page): it moves to the open one, and stays put anywhere else.
  */
-function followSelected(nav: HTMLElement, previous: HTMLElement | undefined) {
-  const selected = nav.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-  if (!selected || selected === previous) return previous
+function followSelected(nav: HTMLElement, previous: OpenSection | undefined) {
+  const entry = openEntry(nav)
+  if (!entry) return previous
+  // A dropdown is the entry of every section in its group; the id on the open one's name tells
+  // them apart.
+  const name = entry.querySelector('[id]')?.id
+  if (entry === previous?.entry && name === previous.name) return previous
+  const selected = { entry, name }
   revealSelected(nav)
   if (!previous) return selected
   const focused = document.activeElement
@@ -93,9 +103,10 @@ function followSelected(nav: HTMLElement, previous: HTMLElement | undefined) {
     !focused ||
     focused === document.body ||
     focused === nav.closest('[role="dialog"]') ||
-    (focused !== selected && nav.contains(focused))
+    // Only from the old section: an arrow key may already have moved focus on to the next one.
+    (focused !== entry && focused === previous.entry)
   )
-    selected.focus()
+    entry.focus()
   return selected
 }
 
@@ -208,7 +219,7 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
   const [searching, setSearching] = createSignal(false)
   let root: HTMLElement | undefined
   let field: HTMLDivElement | undefined
-  let selected: HTMLElement | undefined
+  let selected: OpenSection | undefined
   // The rows widen when the app's font arrives or the text size changes, which moves the selected
   // one out of view after it was scrolled to.
   let list: HTMLElement | undefined
@@ -234,6 +245,9 @@ export function SettingsNavigationSearch(props: { onPick(entry: SettingsSearchEn
       selected = undefined
     }
     place()
+    // The list and the dropdowns replace each other as the window's width changes; that is not a
+    // new section, so focus stays put.
+    if (nav !== list) selected = undefined
     selected = followSelected(nav, selected)
     if (nav !== list) {
       list = nav

@@ -14,13 +14,16 @@ export function focusWasDropped(): boolean {
   return !active || active === document.body || active.getAttribute('role') === 'dialog'
 }
 
-/** Puts focus on `section`'s entry in the open Settings dialog's section list. */
+/**
+ * Puts focus on `section`'s entry in the open Settings dialog's section list. In a narrow window
+ * the entry is inside its group's closed dropdown, so the open group's button takes it.
+ */
 export function focusSettingsSection(section: string): void {
-  document
-    .querySelector<HTMLElement>(
-      `[data-slot="settings-navigation"] [role="tab"][data-key="${section}"]`
-    )
-    ?.focus()
+  const nav = document.querySelector('[data-slot="settings-navigation"]')
+  const entry =
+    nav?.querySelector<HTMLElement>(`[role="tab"][data-key="${section}"]`) ??
+    nav?.querySelector<HTMLElement>('[aria-current]')
+  entry?.focus()
 }
 
 const control = (root: Element) =>

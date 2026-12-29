@@ -3718,7 +3718,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await switchTheme(page, 'dark')
   await expect(page).toHaveScreenshot('workspace-settings-dark.png', { animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
-  // Crossing below 48rem closes the shared navigation; that path must not
+  // Crossing below 48rem swaps the rail for one dropdown per group; that path must not
   // dismiss the dialog the test is capturing.
   await expect(reloadedSettings).toBeVisible()
   await expect(page).toHaveScreenshot('workspace-settings-narrow.png', { animations: 'disabled' })
@@ -4076,18 +4076,15 @@ test('history back closes Settings that a link opened', async ({ page }) => {
 })
 
 for (const { width, fontSize } of [
-  { width: 320, fontSize: '100%' },
   { width: 768, fontSize: '100%' },
   { width: 1440, fontSize: '100%' },
-  { width: 320, fontSize: '200%' },
 ]) {
   test(`settings tabs keep shared keyboard focus at ${width}px and ${fontSize}`, async ({
     page,
   }) => {
-    // The shared settings layout is a vertical rail from 48rem of viewport width up and a
-    // horizontal strip of tabs below it, with the arrow keys following the axis shown.
-    const rail = width >= 768
-    const next = rail ? 'ArrowDown' : 'ArrowRight'
+    // The shared settings layout is a vertical rail from 48rem of viewport width up; below it each
+    // group is a dropdown, which the next tests cover.
+    const next = 'ArrowDown'
     await page.setViewportSize({ width, height: 900 })
     await mockWorkspace(page)
     await page.goto('/#settings/account')
@@ -4104,7 +4101,7 @@ for (const { width, fontSize } of [
     const agentsTab = tablist.getByRole('tab', { name: 'Agents', exact: true })
     const archived = tablist.getByRole('tab', { name: 'Archived sessions', exact: true })
     await expect(tablist).toHaveAttribute('data-slot', 'settings-navigation')
-    await expect(tablist).toHaveAttribute('aria-orientation', rail ? 'vertical' : 'horizontal')
+    await expect(tablist).toHaveAttribute('aria-orientation', 'vertical')
 
     await account.focus()
 
@@ -4177,21 +4174,9 @@ for (const { width, fontSize } of [
     // Archived sessions closes the list.
     await page.keyboard.press('End')
     await expect(archived).toBeFocused()
-    // Font metrics shift fractional line heights at the narrow widths, so the
-    // scrolled-in tab can sit a sub-pixel outside the viewport; require the
-    // focus target to be visible, not pixel-exact.
-    if (rail) await expect(archived).toBeInViewport({ ratio: 0.99 })
-    else {
-      // At 200% on a phone one tab can be wider than the whole strip, so the
-      // strip shows as much of the focused tab as it can hold.
-      const [tabBox, stripBox] = await Promise.all([archived.boundingBox(), tablist.boundingBox()])
-      if (!tabBox || !stripBox)
-        throw new Error('The Archived sessions tab and its strip must be laid out')
-      const shown =
-        Math.min(tabBox.x + tabBox.width, stripBox.x + stripBox.width) -
-        Math.max(tabBox.x, stripBox.x)
-      expect(shown).toBeGreaterThanOrEqual(Math.min(tabBox.width, stripBox.width) * 0.99)
-    }
+    // Fractional line heights can leave the scrolled-in tab a sub-pixel outside the viewport;
+    // require the focus target to be visible, not pixel-exact.
+    await expect(archived).toBeInViewport({ ratio: 0.99 })
     // The selected panel opens at its top: its heading is in view.
     await expect(
       settings
@@ -4204,6 +4189,85 @@ for (const { width, fontSize } of [
     await expect(account).toBeFocused()
     await expect(account).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/account$/)
+  })
+}
+
+for (const fontSize of ['100%', '200%']) {
+  test(`settings groups are dropdowns at 320px and ${fontSize}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 })
+    await mockWorkspace(page)
+    await page.goto('/#settings/account')
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await expect(settings).toBeVisible()
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size
+    }, fontSize)
+
+    const navigation = settings.getByRole('navigation', { name: 'Settings sections' })
+    const group = (label: string) =>
+      navigation.getByRole('button', { name: new RegExp(`^${label}`) })
+    await expect(settings.getByRole('tablist', { name: 'Settings sections' })).toHaveCount(0)
+    await expect(group('Account & app')).toHaveAttribute('aria-current', 'page')
+    // The row wraps and never scrolls sideways. Very large text stacks it past its height cap, where
+    // it scrolls down and leaves room for the section.
+    if (fontSize === '100%')
+      for (const label of [
+        'Machines',
+        'Workspaces',
+        'Agents & input',
+        'Appearance',
+        'Data & access',
+      ])
+        await expect(group(label)).toBeInViewport({ ratio: 0.99 })
+    expect(await navigation.evaluate((nav) => nav.scrollWidth <= nav.clientWidth)).toBe(true)
+
+    // Each group lists its own sections, and choosing one opens its route and names it on the button.
+    for (const [label, sections, choice, href] of [
+      [
+        'Machines',
+        [
+          'Your machines',
+          'Execution',
+          'Harnesses',
+          'Providers',
+          'Octy',
+          'Connections',
+          'Permissions & capabilities',
+        ],
+        'Connections',
+        /#settings\/machine-connections$/,
+      ],
+      [
+        'Workspaces',
+        ['Your workspaces', 'General', 'Machines', 'Overrides', 'Memory'],
+        'Memory',
+        /#settings\/workspace-memory$/,
+      ],
+      ['Appearance', ['Top bar', 'Global', 'Terminal', 'Code'], 'Global', /#settings\/appearance$/],
+    ] as const) {
+      await group(label).click()
+      const menu = page.getByRole('menu', { name: label, exact: true })
+      await expect(menu.getByRole('menuitemradio')).toHaveText([...sections])
+      await menu.getByRole('menuitemradio', { name: choice, exact: true }).click()
+      await expect(menu).toBeHidden()
+      await expect(page).toHaveURL(href)
+      await expect(group(label)).toHaveText(new RegExp(`${choice}$`))
+      await expect(group(label)).toHaveAttribute('aria-current', 'true')
+      await expect(group(label)).toBeFocused()
+    }
+
+    // The keyboard opens a group and picks its last section.
+    await group('Data & access').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menu', { name: 'Data & access', exact: true })).toBeVisible()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/#settings\/archived-sessions$/)
+    await expect(
+      settings
+        .getByRole('tabpanel', { name: 'Archived sessions' })
+        .getByRole('heading', { name: 'Archived sessions', exact: true })
+    ).toBeInViewport({ ratio: 0.99 })
   })
 }
 

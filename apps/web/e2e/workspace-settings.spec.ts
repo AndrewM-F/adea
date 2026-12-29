@@ -743,7 +743,9 @@ test('opening another workspace settings section resets its panel scroll positio
     element.scrollTop = 100
   })
   await expect.poll(() => scrollport.evaluate((element) => element.scrollTop)).toBe(100)
-  await dialog.getByRole('tab', { name: 'General', exact: true }).click()
+  // This width shows each group of sections as a dropdown.
+  await dialog.getByRole('button', { name: 'Workspaces', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: 'General', exact: true }).click()
   await expect(settingsPanel(page, 'General')).toBeVisible()
   await expect.poll(() => scrollport.evaluate((element) => element.scrollTop)).toBe(0)
   // The panel opens at its top with the workspace box first; the generic line that
