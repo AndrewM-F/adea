@@ -252,12 +252,21 @@ async function instructionsOf(intent: RelayLeadIntent, content: RelayLeadContent
 
 const dispatchIdOf = (intentId: string) => `dispatch_${hash(intentId).slice(0, 32)}`
 
-const bindingOf = (intentId: string) => ({
-  executionId: stableId('exe', intentId),
-  attemptId: stableId('att', intentId),
-  selectionRef: `msel_${hash(`selection:${intentId}`).slice(0, 32)}`,
-  selectionRevision: 1,
-})
+/** The turn's names, with the model the person picked under its own name: ADEA's server refuses a
+ * preparation that names another than the one asked for. */
+const bindingOf = ({ intentId, requestedModelSelections }: RelayLeadIntent) => {
+  const { selectionRef, selectionRevision } = record(record(requestedModelSelections).lead)
+  return {
+    executionId: stableId('exe', intentId),
+    attemptId: stableId('att', intentId),
+    ...(typeof selectionRef === 'string' && typeof selectionRevision === 'number'
+      ? { selectionRef, selectionRevision }
+      : {
+          selectionRef: `msel_${hash(`selection:${intentId}`).slice(0, 32)}`,
+          selectionRevision: 1,
+        }),
+  }
+}
 
 async function call(roam: RoamSession, op: string, input: unknown): Promise<unknown> {
   const answer = await roam.call(op, input, AbortSignal.timeout(CALL_MS))
@@ -329,7 +338,7 @@ async function readySession(
 
 const receiptOf = (kept: Kept) => {
   const { intentId } = kept.intent
-  const { executionId, attemptId } = bindingOf(intentId)
+  const { executionId, attemptId } = bindingOf(kept.intent)
   const dispatchId = dispatchIdOf(intentId)
   return {
     schemaVersion: 'pi-lead-dispatch/v1',
@@ -889,7 +898,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
     const fundingOf = (kept: Kept, until: string, paid: boolean) => ({
       schemaVersion: 'model-funding-display/v1',
       workspaceId: scope.workspaceId,
-      ...bindingOf(kept.intent.intentId),
+      ...bindingOf(kept.intent),
       state: 'ready',
       provider: 'pi-roam',
       providerModel: 'pi-roam',
@@ -1021,7 +1030,7 @@ export function createRoamTurns(options: RoamTurnsOptions) {
           schemaVersion: 'pi-lead-preparation/v1',
           preparationRef: `prep_${hash(intentId).slice(0, 32)}`,
           intentId,
-          ...bindingOf(intentId),
+          ...bindingOf(kept.intent),
           funding: fundingOf(kept, until, paid),
           expiresAt: until,
           replayed: kept.preparedUntil !== undefined,
