@@ -11,10 +11,10 @@ import sys
 from time import monotonic, sleep, time
 
 from hosted_desktop_release import (
-    REPOSITORIES, Candidate, RateLimited, Refused, admission, api_client, env_number,
-    github_action_credential, identifier, require, require_preview_policy,
+    REPOSITORIES, WORKFLOW, Candidate, RateLimited, Refused, admission, api_client, env_number,
+    github_action_credential, identifier, prior_dispatch, require, require_preview_policy,
 )
-from hosted_release_intake import wait_for_initial_run
+from hosted_release_intake import verified_inventory, wait_for_initial_run
 from hosted_release_intake_cli import CHILD_ENV, read_record
 
 WAIT_JOB = 'desktop-github-dispatch'
@@ -58,7 +58,8 @@ def retry_delay(value, retry):
 
 
 def wait_for_release_build(candidate, dispatch, proof, gitlab, github, *, guard=None,
-                           clock=monotonic, pause=sleep, heartbeat=None):
+                           clock=monotonic, pause=sleep, heartbeat=None,
+                           current_job=None, now=None):
     require(set(dispatch) == {'githubRunId'} and identifier(dispatch['githubRunId']),
             'invalid protected GitHub dispatch receipt')
     job_id = proof.get('jobId')
@@ -101,17 +102,31 @@ def wait_for_release_build(candidate, dispatch, proof, gitlab, github, *, guard=
                 pause(step)
                 delay -= step
 
+    verify_admission()
+    previous = prior_dispatch(candidate, current_job, job_id, gitlab) if current_job is not None else None
+    if previous is not None:
+        require(previous == dispatch['githubRunId'], 'dispatch receipt changed')
+
     def rerun(path):
+        require(previous is None, 'recovery is read-only')
         verify_admission()
         # A failed or lost response is never retried: the request may already have been accepted.
         github('POST', path, expected=201)
         print('GitHub lost a hosted runner. Started the only second attempt.', flush=True)
 
-    verify_admission()
     attempt = wait_for_initial_run(
         candidate, dispatch['githubRunId'], read,
         deadline=deadline, guard=guard, clock=clock, pause=pause,
         heartbeat=heartbeat, rerun=rerun)
+    if previous is not None:
+        listing = read(f'/repos/{candidate.repository}/actions/workflows/{WORKFLOW}/runs'
+                       f'?event=workflow_dispatch&head_sha={candidate.source}&per_page=2')
+        rows = listing.get('workflow_runs') if isinstance(listing, dict) else None
+        require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+                and type(listing.get('total_count')) is int and listing['total_count'] == 1
+                and identifier(rows[0].get('id')) and rows[0]['id'] == previous,
+                'original hosted run missing or ambiguous')
+        verified_inventory(candidate, previous, attempt, read, now=now)
     verify_admission()
     # An exit status is only a dependency gate. Intake independently re-verifies the candidate.
     return attempt
@@ -139,6 +154,7 @@ def main(argv=None):
         # It never receives a signing key.
         github_token = github_action_credential(os.environ, 'DESKTOP_GITHUB_DISPATCH_TOKEN')
         require(bool(gitlab_token) and bool(github_token), 'missing scoped desktop wait credentials')
+        current = env_number(os.environ, 'CI_JOB_ID')
         os.environ.clear()
         os.environ.update(CHILD_ENV)
         dispatch = read_record(opts.dispatch, 4096)
@@ -149,7 +165,8 @@ def main(argv=None):
             'Accept': 'application/vnd.github+json',
             'X-GitHub-Api-Version': '2026-03-10',
         })
-        attempt = wait_for_release_build(candidate, dispatch, proof, gitlab, github, heartbeat=report_waiting)
+        attempt = wait_for_release_build(candidate, dispatch, proof, gitlab, github,
+                                         heartbeat=report_waiting, current_job=current)
     except Refused as error:
         print(f'Hosted desktop build wait refused: {error}', file=sys.stderr)
         return 1
