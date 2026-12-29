@@ -424,7 +424,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       state.chats = [...state.chats, chat('three')]
       state.messages.three = [message(3, person, 'In a new chat')]
       state.latest.three = 3
-      await jest.advanceTimersByTimeAsync(3_000)
+      await jest.advanceTimersByTimeAsync(60_000)
       stop()
       expect(state.delivered).toEqual(['two:msg-2', 'three:msg-3'])
     })
@@ -437,7 +437,7 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       state.reads.length = 0
       state.latest['chat-7'] = 4
       state.messages['chat-7'] = [message(4, person, 'New')]
-      await jest.advanceTimersByTimeAsync(3_000)
+      await jest.advanceTimersByTimeAsync(60_000)
       expect(state.delivered).toEqual(['chat-7:msg-4'])
       expect(state.reads.length).toBeLessThanOrEqual(2)
       // Even a message the window never heard of is found once each chat had its turn, one a minute.
@@ -471,8 +471,14 @@ describe('messages a signed-in desktop hands to its external agent', () => {
         asked[key] += 1
         return answer()
       }
+      const listeners = new Set<() => void>()
+      let lastActivity: unknown = options.activity?.(0) ?? 0
       const stop = startExternalAgentCarrier({
         activity: () => options.activity?.(at - NOW) ?? 0,
+        subscribeActivity: (listener) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
         agents: () => [linkedAgent],
         channels: () => options.channels ?? [direct],
         client: groupClient({
@@ -489,6 +495,11 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       })
       try {
         for (; at - NOW < ms; at += 3_000) {
+          const nextActivity = options.activity?.(at - NOW) ?? 0
+          if (nextActivity !== lastActivity) {
+            lastActivity = nextActivity
+            for (const listener of listeners) listener()
+          }
           for (let step = 0; step < 30; step += 1) await Promise.resolve()
           jest.advanceTimersByTime(3_000)
         }
@@ -520,16 +531,107 @@ describe('messages a signed-in desktop hands to its external agent', () => {
       expect(asked.posts).toBeLessThan(20)
     })
 
-    test('a message not opened yet is read again soon, then more rarely', async () => {
+    test('a message not opened yet is read again on the next fallback pass', async () => {
       let reads = 0
-      const asked = await carried(30_000, {
+      const asked = await carried(120_000, {
         listMessages: async () => {
           reads += 1
           return { messages: [message(1, person, undefined)] }
         },
       })
       expect(asked.messages).toBe(0)
-      expect(reads).toBe(2)
+      expect(reads).toBeGreaterThanOrEqual(2)
+    })
+  })
+
+  describe('push wake and two-way link posts', () => {
+    test('mirrored user messages from external agent are never re-delivered to the webhook', () => {
+      const mirrored: OpenedMessage = {
+        ...message(1, person, 'Typed in Grok Bot'),
+        externalSessionRef: 'external-agent:11111111-2222-3333-4444-555555555555',
+      }
+      const normal = message(2, person, 'Typed in ADEA')
+      expect(messagesToDeliver([mirrored, normal], new Map(), NOW, 'usr').map((m) => m.id)).toEqual(
+        ['msg-2']
+      )
+    })
+
+    test('shell push event wakes postHeld immediately and posts link posts in order without duplicates', async () => {
+      let firePush: (() => void) | undefined
+      const held: Array<{
+        relayReplyId: string
+        agentId: string
+        replyId: string
+        text: string
+        role: 'assistant' | 'user'
+        post: true
+      }> = []
+      const posted: Array<{ replyId: string; role?: string; channelId?: string }> = []
+      const direct = {
+        id: 'chn-direct',
+        kind: 'direct_agent',
+        agentId: 'agt',
+        lifecycleState: 'active',
+        workspaceId: 'wrk',
+      } as never
+      const stop = startExternalAgentCarrier({
+        workspaceId: 'wrk',
+        agents: () => [linkedAgent],
+        channels: () => [direct],
+        client: groupClient({
+          heldExternalAgentReplies: async () => [...held],
+          onExternalAgentRepliesWaiting: (_workspaceId: string, listener: () => void) => {
+            firePush = listener
+            return () => {
+              firePush = undefined
+            }
+          },
+          postExternalAgentReply: async (
+            _workspaceId: string,
+            reply: { relayReplyId: string; replyId: string; role?: string },
+            channelId?: string
+          ) => {
+            posted.push({ replyId: reply.replyId, role: reply.role, channelId })
+            const idx = held.findIndex((h) => h.relayReplyId === reply.relayReplyId)
+            if (idx >= 0) held.splice(idx, 1)
+            return {} as never
+          },
+        }),
+      })
+      try {
+        await Promise.resolve()
+        await Promise.resolve()
+        expect(posted).toEqual([])
+        expect(firePush).toBeDefined()
+
+        // Push two link posts (mirrored user message + assistant reply) — delivered immediately without waiting 60s.
+        held.push(
+          {
+            relayReplyId: 'rpl-1',
+            agentId: 'agt',
+            replyId: 'post-user-1',
+            text: 'Hello from Grok Bot',
+            role: 'user',
+            post: true,
+          },
+          {
+            relayReplyId: 'rpl-2',
+            agentId: 'agt',
+            replyId: 'post-asst-1',
+            text: 'Answer from Grok Bot',
+            role: 'assistant',
+            post: true,
+          }
+        )
+        firePush!()
+        for (let i = 0; i < 20; i += 1) await Promise.resolve()
+        expect(posted).toEqual([
+          { replyId: 'post-user-1', role: 'user', channelId: 'chn-direct' },
+          { replyId: 'post-asst-1', role: 'assistant', channelId: 'chn-direct' },
+        ])
+      } finally {
+        stop()
+      }
     })
   })
 })

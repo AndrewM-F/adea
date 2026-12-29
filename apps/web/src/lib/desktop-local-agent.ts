@@ -56,6 +56,21 @@ function createDesktopSignedInExternalAgents(): SignedInExternalAgentPort {
       invoke('external_agent_invoke', { method, args: [...args] }) as ReturnType<
         SignedInExternalAgentPort['call']
       >,
+    onRepliesWaiting(listener) {
+      let stopped = false
+      let dispose: (() => void) | undefined
+      void listen<{ workspaceId: string }>('external-agent-replies-waiting', ({ payload }) => {
+        if (!stopped && typeof payload?.workspaceId === 'string') listener(payload.workspaceId)
+      }).then(
+        (stop) => (stopped ? stop() : (dispose = stop)),
+        // A shell without the event: the carrier's fallback poll collects held replies.
+        () => undefined
+      )
+      return () => {
+        stopped = true
+        dispose?.()
+      }
+    },
   }
 }
 

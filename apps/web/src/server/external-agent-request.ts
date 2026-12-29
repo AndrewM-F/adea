@@ -24,11 +24,14 @@ import {
   EXTERNAL_AGENT_EVENT,
   EXTERNAL_AGENT_EVENT_NAME,
   EXTERNAL_AGENT_LABEL_MAX_CHARS,
+  EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
+  EXTERNAL_AGENT_POST_TOOL,
   EXTERNAL_AGENT_REPLY_ID,
   EXTERNAL_AGENT_REPLY_MAX_CHARS,
   EXTERNAL_AGENT_REPLY_TOOL,
   EXTERNAL_AGENT_SUBSCRIPTION_TTL_MS,
   EXTERNAL_AGENT_TOKEN,
+  isExternalAgentPostRole,
   isExternalAgentProvider,
   isExternalAgentRecipientKey,
   isSha256Hex,
@@ -122,6 +125,14 @@ export type ExternalAgentStore = Readonly<{
     target: ExternalAgentReplyTarget,
     input: Readonly<{ replyId: string; sealed: ExternalAgentSeal }>
   ): Promise<'stored' | 'duplicate' | { refused: ExternalAgentReplyRefusal }>
+  storePost?(
+    input: Readonly<{
+      connectionId: string
+      replyId: string
+      sealed: ExternalAgentSeal
+      claimDigest: string
+    }>
+  ): Promise<'stored' | 'duplicate' | { refused: ExternalAgentReplyRefusal }>
   callbackVerified(
     input: Readonly<{ connectionId: string; callbackDigest: string; since: Date }>
   ): Promise<boolean>
@@ -143,7 +154,13 @@ export type ExternalAgentStore = Readonly<{
 /** What the MCP endpoint needs of the store. */
 export type ExternalAgentMcpStore = Pick<
   ExternalAgentStore,
-  'link' | 'target' | 'store' | 'callbackVerified' | 'saveSubscription' | 'deleteSubscription'
+  | 'link'
+  | 'target'
+  | 'store'
+  | 'storePost'
+  | 'callbackVerified'
+  | 'saveSubscription'
+  | 'deleteSubscription'
 >
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -494,8 +511,10 @@ const MCP_SERVER_INFO = { name: 'adea', title: 'ADEA', version: '1.0.0' }
 const MCP_INSTRUCTIONS =
   'ADEA is a chat app. When a message from ADEA reaches you, it comes with a claim (xac_...). ' +
   'Answer it by calling the reply tool with that claim, your full answer, and a unique reply_id. ' +
-  'Each claim belongs to one ADEA chat; never reuse it for another conversation. Agents reached ' +
-  `by events subscribe to ${EXTERNAL_AGENT_EVENT_NAME}.`
+  'You can also call the post tool at any time without a claim to post directly into your linked ' +
+  'ADEA chat (role "assistant" for your own message, or role "user" to mirror a message the person ' +
+  'sent you outside ADEA). Each claim belongs to one ADEA chat; never reuse it for another ' +
+  `conversation. Agents reached by events subscribe to ${EXTERNAL_AGENT_EVENT_NAME}.`
 /** A callback that answered a challenge is trusted again for this long. */
 const CALLBACK_VERIFIED_FOR_MS = 24 * 60 * 60 * 1000
 const CALLBACK_TIMEOUT_MS = 10_000
@@ -782,7 +801,8 @@ export async function externalAgentMcpResponse(
   request: Request,
   store: ExternalAgentMcpStore,
   now: () => Date = () => new Date(),
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  nudge?: (connectionId: string) => Promise<void> | void
 ): Promise<Response> {
   const bearer = BEARER.exec(request.headers.get('authorization') ?? '')?.[1]
   if (!bearer || !(EXTERNAL_AGENT_TOKEN.test(bearer) || EXTERNAL_AGENT_ACCESS_TOKEN.test(bearer)))
@@ -863,7 +883,7 @@ export async function externalAgentMcpResponse(
     case 'ping':
       return respond({})
     case 'tools/list':
-      return respond({ tools: [EXTERNAL_AGENT_REPLY_TOOL] }, true)
+      return respond({ tools: [EXTERNAL_AGENT_REPLY_TOOL, EXTERNAL_AGENT_POST_TOOL] }, true)
     case 'events/list':
       return respond({ events: link.provider === 'openai_dot' ? [EXTERNAL_AGENT_EVENT] : [] })
     case 'events/subscribe':
@@ -878,9 +898,75 @@ export async function externalAgentMcpResponse(
       return respond({})
     }
     case 'tools/call': {
+      const args = isRecord(params.arguments) ? params.arguments : {}
+      if (params.name === EXTERNAL_AGENT_POST_TOOL.name) {
+        if (link.state === 'revoked')
+          return respond(
+            toolText(REFUSAL_TEXT.connection_revoked, true, { refused: 'connection_revoked' })
+          )
+        const role = args.role
+        const text = typeof args.text === 'string' ? args.text : ''
+        const messageId = typeof args.message_id === 'string' ? args.message_id.trim() : ''
+        if (!isExternalAgentPostRole(role))
+          return respond(
+            toolText('role must be "assistant" or "user".', true, { refused: 'role_invalid' })
+          )
+        if (!text.trim() || text.length > EXTERNAL_AGENT_REPLY_MAX_CHARS)
+          return respond(
+            toolText(
+              `The message must be 1 to ${EXTERNAL_AGENT_REPLY_MAX_CHARS} characters.`,
+              true,
+              { refused: 'text_invalid' }
+            )
+          )
+        if (!EXTERNAL_AGENT_REPLY_ID.test(messageId))
+          return respond(
+            toolText(
+              'message_id must be 1 to 128 letters, digits, dot, dash, colon or underscore.',
+              true,
+              { refused: 'message_id_invalid' }
+            )
+          )
+        if (!store.storePost) return rpcError(id, -32603, 'Post storage is not configured')
+        const at = now()
+        const sealed = await sealExternalAgentReply({
+          recipientKey: link.recipientKey,
+          connectionId: link.id,
+          deliveryKey: EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
+          reply: {
+            schemaVersion: 'external-agent-reply/v1',
+            text,
+            replyId: messageId,
+            receivedAt: at.toISOString(),
+            role,
+          },
+        })
+        const stored = await store.storePost({
+          connectionId: link.id,
+          replyId: messageId,
+          sealed,
+          claimDigest: await sha256Hex(`link-post:${link.id}`),
+        })
+        if (typeof stored !== 'string') {
+          if (stored.refused === 'connection_unknown') return unauthorized(request)
+          return respond(toolText(REFUSAL_TEXT[stored.refused], true, { refused: stored.refused }))
+        }
+        if (stored === 'stored' && nudge) {
+          try {
+            await nudge(link.id)
+          } catch {
+            // Post is already durably stored; desktop fallback poll collects it.
+          }
+        }
+        return respond(
+          toolText(stored === 'duplicate' ? 'Already posted to ADEA.' : 'Posted to ADEA.', false, {
+            outcome: stored === 'duplicate' ? 'already_posted' : 'posted',
+            role,
+          })
+        )
+      }
       if (params.name !== EXTERNAL_AGENT_REPLY_TOOL.name)
         return rpcError(id, -32602, 'Unknown tool')
-      const args = isRecord(params.arguments) ? params.arguments : {}
       const claim = typeof args.claim === 'string' ? args.claim.trim() : ''
       const text = typeof args.text === 'string' ? args.text : ''
       const replyId = typeof args.reply_id === 'string' ? args.reply_id.trim() : ''
@@ -927,6 +1013,13 @@ export async function externalAgentMcpResponse(
       if (typeof stored !== 'string') {
         if (stored.refused === 'connection_unknown') return unauthorized(request)
         return respond(toolText(REFUSAL_TEXT[stored.refused], true, { refused: stored.refused }))
+      }
+      if (stored === 'stored' && nudge) {
+        try {
+          await nudge(target.connectionId)
+        } catch {
+          // Reply is already durably stored; desktop fallback poll collects it.
+        }
       }
       return respond(
         toolText(

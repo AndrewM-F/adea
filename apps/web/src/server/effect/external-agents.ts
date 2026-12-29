@@ -26,12 +26,16 @@ import {
   rotateExternalAgentRefreshToken,
   saveExternalAgentSubscription,
   settleExternalAgentDelivery,
+  ownedExternalAgentConnection,
+  storeExternalAgentPost,
   storeExternalAgentReply,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../database'
 import { desktopTrustedOrigins, rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
+import { nudgeExternalAgentRelay, revokeExternalAgentRelay } from '../external-agent-relay'
+import { workerBindings } from '../worker-bindings'
 import {
   externalAgentAuthorizeResponse,
   type ExternalAgentOAuthStore,
@@ -84,6 +88,7 @@ function externalAgentStore(database: AgentHqDatabase): ExternalAgentStore {
     link: (digest, now) => externalAgentLinkForBearer(database, digest, now),
     target: (input) => externalAgentReplyTarget(database, input),
     store: (target, input) => storeExternalAgentReply(database, target, input),
+    storePost: (input) => storeExternalAgentPost(database, input),
     callbackVerified: (input) => externalAgentCallbackVerified(database, input),
     saveSubscription: (input) => saveExternalAgentSubscription(database, input),
     deleteSubscription: (input) => deleteExternalAgentSubscription(database, input),
@@ -170,8 +175,12 @@ export const externalAgentHandlers = {
       externalAgentRenewTokenResponse(request, store, resolution, connectionId),
   revoke:
     (connectionId: string): Handler =>
-    (request, store, resolution) =>
-      externalAgentRevokeResponse(request, store, resolution, connectionId),
+    async (request, store, resolution) => {
+      const response = await externalAgentRevokeResponse(request, store, resolution, connectionId)
+      if (response.status === 200)
+        await revokeExternalAgentRelay(workerBindings()?.EXTERNAL_AGENT_RELAY, connectionId)
+      return response
+    },
   deliver:
     (connectionId: string): Handler =>
     (request, store, resolution) =>
@@ -223,12 +232,56 @@ export function externalAgentOAuthProgram(
   )
 }
 
+/** GET /api/v1/account/external-agents/:connectionId/replies/stream: desktop push WebSocket. */
+export function externalAgentStreamProgram(
+  request: Request,
+  connectionId: string
+): ExternalAgentProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* principalOf(request)
+      const database = yield* RequestDatabase
+      const connection = yield* database.use((db) =>
+        ownedExternalAgentConnection(db, resolution.principal, connectionId)
+      )
+      if (!connection) {
+        return Response.json(
+          { code: 'not_found', message: 'Not found' },
+          { status: 404, headers: { 'cache-control': 'private, no-store' } }
+        )
+      }
+      const namespace = workerBindings()?.EXTERNAL_AGENT_RELAY
+      if (!namespace) {
+        return Response.json(
+          { code: 'stream_unavailable', message: 'Push stream is not available' },
+          { status: 503, headers: { 'cache-control': 'private, no-store' } }
+        )
+      }
+      const stub = namespace.get(namespace.idFromName(connection.id) as never)
+      return yield* settledStep(() =>
+        stub.fetch(
+          new Request('https://external-agent-relay/connect', {
+            method: 'GET',
+            headers: { upgrade: 'websocket' },
+          })
+        )
+      )
+    })
+  )
+}
+
 /** POST /api/mcp/external-agents: no session; the connector token is checked by the handler. */
 export function externalAgentMcpProgram(request: Request): ExternalAgentProgram {
   return provideRequestDatabase(
     Effect.gen(function* () {
       const database = yield* RequestDatabase
-      return yield* database.use((db) => externalAgentMcpResponse(request, externalAgentStore(db)))
+      const namespace = workerBindings()?.EXTERNAL_AGENT_RELAY
+      return yield* database.use((db) =>
+        externalAgentMcpResponse(request, externalAgentStore(db), undefined, undefined, (id) =>
+          nudgeExternalAgentRelay(namespace, id)
+        )
+      )
     })
   )
 }

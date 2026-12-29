@@ -59,6 +59,7 @@ import {
 // its separate startup limit, and Start's own import then finds the module already evaluated.
 import './router'
 
+export { ExternalAgentRelay } from './external-agent-relay-object'
 export { PasswordHasher } from './password-hasher-object'
 export { PiDeviceRelay } from './pi-device-relay-object'
 export { SimAuthorityEntrypoint as SimAuthority } from './sim-authority-entrypoint'
@@ -142,6 +143,21 @@ async function handleRequest(request: Request, opts: ServerEntryOptions): Promis
       ),
       { request, mapping: (error: never): Response => error }
     )
+  }
+  // A desktop's push-nudge WebSocket for an external agent link (#387): verified via the same
+  // account principal gate as /replies, then handed to the link's Durable Object. Bypasses document
+  // policy and response finalization because it returns a 101 WebSocket upgrade.
+  if (request.method === 'GET' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+    const { matchExternalAgentStreamPath } = await import('../server/external-agent-relay')
+    const connectionId = matchExternalAgentStreamPath(new URL(request.url).pathname)
+    if (connectionId) {
+      const { externalAgentRouteMapping, externalAgentStreamProgram } =
+        await import('../server/effect/external-agents')
+      return runWriteRequest(externalAgentStreamProgram(request, connectionId), {
+        request,
+        mapping: externalAgentRouteMapping(request),
+      })
+    }
   }
   const appLinks = appLinkAssociation(request, runtimeEnvironment())
   if (appLinks) return appLinks

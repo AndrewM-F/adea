@@ -279,7 +279,11 @@ import {
   developerLaunchHandoff,
   requestDeveloperStart,
 } from '../developer-handoff'
-import { createDeviceLocalAgent, LOCAL_CONVERSATION_CHANGED_EVENT } from '../local-agent'
+import {
+  createDeviceLocalAgent,
+  EXTERNAL_AGENT_REPLIES_WAITING_EVENT,
+  LOCAL_CONVERSATION_CHANGED_EVENT,
+} from '../local-agent'
 import { createExternalAgentSecrets } from '../local-agent/external-agent-secrets'
 import {
   createMessagingTokenStore,
@@ -1377,6 +1381,25 @@ function signedInCloud() {
     return { status: response.status, body: await response.json().catch(() => null) }
   }
 }
+/** Authenticated push WebSocket to octy.ink for one external agent link, or undefined signed out. */
+function signedInExternalAgentStream(connectionId: string) {
+  const session = loadDesktopSession()
+  if (!session) return undefined
+  const wsOrigin = CLOUD_ORIGIN.replace(/^http/i, 'ws')
+  const url = `${wsOrigin}/api/v1/account/external-agents/${encodeURIComponent(connectionId)}/replies/stream`
+  // Bun's WebSocket constructor accepts custom headers as a second argument.
+  return new (WebSocket as unknown as new (
+    url: string,
+    init: Readonly<{ headers: Record<string, string> }>
+  ) => import('../local-agent/external-agents').ExternalAgentStreamSocket)(url, {
+    headers: {
+      authorization: `Desktop ${session.credential}`,
+      origin: SHELL_ORIGIN,
+      'x-adea-client': 'desktop',
+      'x-adea-desktop-session': session.sessionId,
+    },
+  })
+}
 const phoneActivity = createPhoneActivityDestination({
   session: () => loadDesktopSession()?.sessionId,
   cloud: () => {
@@ -1663,6 +1686,9 @@ function createLegacyLocalAgent() {
     authorizeProjects: createLocalProjectAuthorization(identity, workspacePaused),
     // Agents that live with a provider (#387) reach Adea's relay as the signed-in person.
     externalAgentCloud: signedInCloud,
+    externalAgentStream: signedInExternalAgentStream,
+    externalAgentRepliesWaiting: (workspaceId) =>
+      gateway.publish(EXTERNAL_AGENT_REPLIES_WAITING_EVENT, { workspaceId }),
     ...(externalAgentSecrets ? { externalAgentSecrets } : {}),
     log: shellLog,
     activity: (event, waiting) =>

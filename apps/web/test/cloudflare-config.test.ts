@@ -227,10 +227,15 @@ describe('cloudflare.config.ts preview isolation', () => {
       worker: 'octy-web',
       exportName: 'RequestRunner',
     })
+    expect(production.worker.env.EXTERNAL_AGENT_RELAY).toMatchObject({
+      worker: 'octy-web',
+      exportName: 'ExternalAgentRelay',
+    })
     expect(Object.keys(production.worker.exports ?? {})).toEqual([
       'PiDeviceRelay',
       'PasswordHasher',
       'RequestRunner',
+      'ExternalAgentRelay',
     ])
     const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
     const wrangler = JSON.parse(
@@ -244,12 +249,14 @@ describe('cloudflare.config.ts preview isolation', () => {
       { name: 'PI_DEVICE_RELAY', class_name: 'PiDeviceRelay' },
       { name: 'PASSWORD_HASHER', class_name: 'PasswordHasher' },
       { name: 'REQUEST_RUNNER', class_name: 'RequestRunner' },
+      { name: 'EXTERNAL_AGENT_RELAY', class_name: 'ExternalAgentRelay' },
     ])
     expect(wrangler.exports).toEqual(production.worker.exports)
     expect(wrangler.exports).toEqual({
       PiDeviceRelay: { type: 'durable-object', storage: 'sqlite' },
       PasswordHasher: { type: 'durable-object', storage: 'sqlite' },
       RequestRunner: { type: 'durable-object', storage: 'sqlite' },
+      ExternalAgentRelay: { type: 'durable-object', storage: 'sqlite' },
     })
     expect(wrangler.migrations).toBeUndefined()
   })
@@ -344,6 +351,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'CONTROL_PLANE_SIGNING_KEY',
       'CONTROL_PLANE_SIGNING_KEY_ID',
       'DATABASE_URL',
+      'EXTERNAL_AGENT_RELAY',
       'GUEST_SHARE_LIMITER',
       'HYPERDRIVE',
       'PASSWORD_HASHER',

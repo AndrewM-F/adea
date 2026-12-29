@@ -207,6 +207,28 @@ function memoryStore() {
         late: delivery.answerDueAt < now,
       }
     },
+    async storePost(input) {
+      const link = links.find((item) => item.id === input.connectionId)
+      if (!link) return { refused: 'connection_unknown' }
+      if (link.state === 'revoked') return { refused: 'connection_revoked' }
+      const existing = replies.find(
+        (item) => item.connectionId === input.connectionId && item.replyId === input.replyId
+      )
+      if (existing)
+        return existing.deliveryKey === 'link:post' ? 'duplicate' : { refused: 'reply_id_conflict' }
+      replies.push({
+        id: `rpl_${replies.length + 1}`,
+        connectionId: input.connectionId,
+        deliveryKey: 'link:post',
+        purpose: 'message',
+        conversationRef: `conv_${'0'.repeat(64)}`,
+        replyId: input.replyId,
+        sealed: input.sealed,
+        late: false,
+        createdAt: new Date(),
+      })
+      return 'stored'
+    },
     async store(target, input) {
       if (
         replies.some(
@@ -361,8 +383,9 @@ test('the MCP endpoint needs the connector token and offers one reply tool', asy
       memory.store
     )
   ).json()) as { result: { tools: { name: string; inputSchema: { required: string[] } }[] } }
-  expect(listed.result.tools.map((tool) => tool.name)).toEqual(['reply'])
+  expect(listed.result.tools.map((tool) => tool.name)).toEqual(['reply', 'post'])
   expect(listed.result.tools[0]!.inputSchema.required).toEqual(['claim', 'text', 'reply_id'])
+  expect(listed.result.tools[1]!.inputSchema.required).toEqual(['role', 'text', 'message_id'])
 })
 
 test('a reply with its claim is sealed to the device, deduped, and makes a ping ready', async () => {
@@ -674,7 +697,7 @@ test('MCP 2.0 discovery exposes the authenticated dot event and reply without a 
     resultType: 'complete',
     ttlMs: 0,
     cacheScope: 'private',
-    tools: [{ name: 'reply' }],
+    tools: [{ name: 'reply' }, { name: 'post' }],
   })
 })
 
@@ -1264,4 +1287,138 @@ test('a connector signs in with OAuth: discovery, registration, the key page, PK
     refresh_token: tokens.refresh_token,
   })
   expect(reused.status).toBe(400)
+})
+
+test('reply and post trigger the push nudge on stored entries and skip duplicates', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory)
+  const nudged: string[] = []
+  const nudge = (connectionId: string) => {
+    nudged.push(connectionId)
+  }
+
+  // Claim-based reply nudges once; duplicate does not nudge again.
+  const claim = await deliver(memory, link.connection.id, 'msg-nudge-1', 'message')
+  const replyArgs = { claim, text: 'Answered via push', reply_id: 'r-nudge-1' }
+  const firstReply = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: { name: 'reply', arguments: replyArgs },
+    }),
+    memory.store,
+    undefined,
+    undefined,
+    nudge
+  )
+  expect(firstReply.status).toBe(200)
+  expect(nudged).toEqual([link.connection.id])
+
+  const dupReply = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'reply', arguments: replyArgs },
+    }),
+    memory.store,
+    undefined,
+    undefined,
+    nudge
+  )
+  expect(dupReply.status).toBe(200)
+  expect(nudged).toEqual([link.connection.id])
+
+  // Link-based post works without any claim for both assistant and mirrored user roles.
+  const postUser = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: {
+          name: 'post',
+          arguments: { role: 'user', text: 'Typed in Grok Bot', message_id: 'p-user-1' },
+        },
+      }),
+      memory.store,
+      undefined,
+      undefined,
+      nudge
+    )
+  ).json()) as { result: { structuredContent: { outcome: string; role: string } } }
+  expect(postUser.result.structuredContent).toEqual({ outcome: 'posted', role: 'user' })
+
+  const postAssistant = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, {
+        jsonrpc: '2.0',
+        id: 13,
+        method: 'tools/call',
+        params: {
+          name: 'post',
+          arguments: { role: 'assistant', text: 'Proactive update', message_id: 'p-asst-1' },
+        },
+      }),
+      memory.store,
+      undefined,
+      undefined,
+      nudge
+    )
+  ).json()) as { result: { structuredContent: { outcome: string; role: string } } }
+  expect(postAssistant.result.structuredContent).toEqual({ outcome: 'posted', role: 'assistant' })
+  expect(nudged).toEqual([link.connection.id, link.connection.id, link.connection.id])
+
+  // Both posts open cleanly with their sealed role intact.
+  const listed = (await (
+    await externalAgentRepliesResponse(
+      new Request('https://adea.test/r'),
+      memory.store,
+      owner,
+      link.connection.id
+    )
+  ).json()) as {
+    replies: { deliveryKey: string; replyId: string; sealed: { enc: string; ciphertext: string } }[]
+  }
+  const posts = listed.replies.filter((r) => r.deliveryKey === 'link:post')
+  expect(posts).toHaveLength(2)
+  const openedUser = await openExternalAgentReply({
+    privateKey: link.device.privateKey,
+    connectionId: link.connection.id,
+    reply: posts[0]!,
+  })
+  const openedAssistant = await openExternalAgentReply({
+    privateKey: link.device.privateKey,
+    connectionId: link.connection.id,
+    reply: posts[1]!,
+  })
+  expect(openedUser).toMatchObject({ role: 'user', text: 'Typed in Grok Bot', replyId: 'p-user-1' })
+  expect(openedAssistant).toMatchObject({
+    role: 'assistant',
+    text: 'Proactive update',
+    replyId: 'p-asst-1',
+  })
+
+  // Invalid role is refused without nudging.
+  const badRole = (await (
+    await externalAgentMcpResponse(
+      mcp(link.token, {
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'tools/call',
+        params: {
+          name: 'post',
+          arguments: { role: 'system', text: 'Nope', message_id: 'p-bad-1' },
+        },
+      }),
+      memory.store,
+      undefined,
+      undefined,
+      nudge
+    )
+  ).json()) as { result: { isError: boolean; structuredContent: { refused: string } } }
+  expect(badRole.result.isError).toBe(true)
+  expect(badRole.result.structuredContent.refused).toBe('role_invalid')
+  expect(nudged).toHaveLength(3)
 })

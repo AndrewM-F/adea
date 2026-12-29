@@ -41,18 +41,23 @@ export type HeldExternalReply = Readonly<{
   /** The relay's id for the sealed answer; acknowledged once the answer is in the chat. */
   relayReplyId: string
   agentId: string
-  channelId: string
-  /** The message it answers. */
-  messageId: string
-  /** The agent's own id for its answer: the chat keeps one message per id. */
+  /** Present on claim-based replies; omitted on link-level posts. */
+  channelId?: string
+  /** The message it answers; omitted on link-level posts. */
+  messageId?: string
+  /** The agent's own id for its answer/post: the chat keeps one message per id. */
   replyId: string
   text: string
+  /** Present on link-level posts (`assistant` or mirrored `user`). */
+  role?: 'assistant' | 'user'
+  /** True for link-level posts (`post` tool). */
+  post?: boolean
   /** Answers a group's turn, which may have ended since. */
   group?: boolean
 }>
 
 type HeldEntry = HeldExternalReply &
-  Readonly<{ workspaceId: string; deliveryKey: string; late: boolean }>
+  Readonly<{ workspaceId: string; connectionId: string; deliveryKey: string; late: boolean }>
 
 /** Most text one handed-over message (with its history) may hold in memory. */
 const TEXT_MAX = 64 * 1024
@@ -68,6 +73,8 @@ export function createSignedInExternalAgents(
   options: Readonly<{
     tables: ExternalAgentTables
     cloud: () => ExternalAgentCloud | undefined
+    openStream?: ExternalAgentRelayOptions['openStream']
+    onRepliesWaiting?: (workspaceId: string) => void
     secrets: ExternalAgentRelayOptions['secrets']
     log?: (line: string) => void
     fetchImpl?: typeof fetch
@@ -99,6 +106,7 @@ export function createSignedInExternalAgents(
   const relay = createExternalAgentRelay({
     store: tables,
     cloud: options.cloud,
+    ...(options.openStream ? { openStream: options.openStream } : {}),
     secrets: options.secrets,
     holdReplies: true,
     ...(options.log ? { log: options.log } : {}),
@@ -157,6 +165,7 @@ export function createSignedInExternalAgents(
       held.set(kept.relayReplyId, {
         relayReplyId: kept.relayReplyId,
         workspaceId,
+        connectionId: delivery.connectionId,
         deliveryKey: delivery.deliveryKey,
         late: kept.late,
         agentId: delivery.agentId,
@@ -166,6 +175,24 @@ export function createSignedInExternalAgents(
         text,
         ...(delivery.deliveryKey === delivery.messageId ? {} : { group: true }),
       })
+      options.onRepliesWaiting?.(workspaceId)
+    },
+    appendPost: (link, text, replyId, role, kept) => {
+      const workspaceId = link.workspaceId
+      if (!kept || !workspaceId || tables.externalLink(link.agentId)?.state === 'revoked') return
+      held.set(kept.relayReplyId, {
+        relayReplyId: kept.relayReplyId,
+        workspaceId,
+        connectionId: link.connectionId,
+        deliveryKey: '',
+        late: false,
+        agentId: link.agentId,
+        replyId,
+        text,
+        role,
+        post: true,
+      })
+      options.onRepliesWaiting?.(workspaceId)
     },
     onChange: () => prune(),
   })
@@ -307,18 +334,30 @@ export function createSignedInExternalAgents(
       return owner && workspaceOf(owner.agentId) === workspaceId ? deliveries : []
     },
 
-    /** Answers opened here that the window has yet to post. */
+    /** Answers and link posts opened here that the window has yet to post. */
     held(workspaceId: string): HeldExternalReply[] {
       return [...held.values()]
         .filter((entry) => entry.workspaceId === workspaceId)
-        .map(({ workspaceId: _workspace, deliveryKey: _key, late: _late, ...reply }) => reply)
+        .map(
+          ({
+            workspaceId: _workspace,
+            connectionId: _connection,
+            deliveryKey: _key,
+            late: _late,
+            ...reply
+          }) => reply
+        )
     },
 
-    /** The window posted a held answer: its delivery reads answered and the relay drops it. */
+    /** The window posted a held answer or link post: the relay drops it. */
     async acknowledge(workspaceId: string, relayReplyId: string) {
       const entry = held.get(relayReplyId)
       if (!entry || entry.workspaceId !== workspaceId) return
       held.delete(relayReplyId)
+      if (entry.post) {
+        await relay.acknowledgePost(entry.connectionId, relayReplyId)
+        return
+      }
       texts.delete(entry.deliveryKey)
       await relay.acknowledge(entry.deliveryKey, relayReplyId, entry.late)
     },
@@ -328,6 +367,10 @@ export function createSignedInExternalAgents(
       const entry = held.get(relayReplyId)
       if (!entry || entry.workspaceId !== workspaceId) return
       held.delete(relayReplyId)
+      if (entry.post) {
+        await relay.acknowledgePost(entry.connectionId, relayReplyId)
+        return
+      }
       texts.delete(entry.deliveryKey)
       const stamp = (options.now?.() ?? new Date()).toISOString()
       if (tables.externalDelivery(entry.deliveryKey)?.state !== 'answered')

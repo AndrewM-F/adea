@@ -202,6 +202,12 @@ export function productionEnv() {
     // Serves requests off the Worker's 10 ms CPU limit (src/server/request-runner.ts), production
     // only. Stores only its daily request count. Mirrored in wrangler.jsonc.
     REQUEST_RUNNER: bindings.durableObject({ worker: 'octy-web', exportName: 'RequestRunner' }),
+    // Per-link push nudge relay for external agents (src/server/external-agent-relay.ts),
+    // production only. Holds hibernatable desktop WebSockets; stores nothing. Mirrored in wrangler.jsonc.
+    EXTERNAL_AGENT_RELAY: bindings.durableObject({
+      worker: 'octy-web',
+      exportName: 'ExternalAgentRelay',
+    }),
     // The deployed version's id, which names its RequestRunner object, so a deploy serves from new
     // code at once. Mirrored in wrangler.jsonc.
     CF_VERSION_METADATA: bindings.versionMetadata(),
@@ -223,6 +229,7 @@ export const productionExports = {
   PiDeviceRelay: exports.durableObject({ storage: 'sqlite' }),
   PasswordHasher: exports.durableObject({ storage: 'sqlite' }),
   RequestRunner: exports.durableObject({ storage: 'sqlite' }),
+  ExternalAgentRelay: exports.durableObject({ storage: 'sqlite' }),
 }
 
 export default defineConfig(({ isPreview, mode }) => {

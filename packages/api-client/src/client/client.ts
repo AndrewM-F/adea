@@ -1851,24 +1851,40 @@ export class AgentHqApiClient {
   }
 
   /**
-   * Posts a held answer in its chat as the agent, sealed here under the workspace's content key,
+   * Calls `listener` immediately when this machine opens a reply or link post for `workspaceId`.
+   * Returns a no-op unsubscribe when the host has no push event bridge.
+   */
+  onExternalAgentRepliesWaiting(workspaceId: string, listener: () => void): () => void {
+    const port = this.signedInExternal(workspaceId)
+    if (!port?.onRepliesWaiting) return () => undefined
+    return port.onRepliesWaiting((eventWorkspaceId) => {
+      if (eventWorkspaceId === workspaceId) listener()
+    })
+  }
+
+  /**
+   * Posts a held answer or link post in its chat, sealed here under the workspace's content key,
    * then lets this machine drop it. A repeat of the same reply id is the same message.
    */
   async postExternalAgentReply(
     workspaceId: string,
-    reply: ApiHeldExternalAgentReply
+    reply: ApiHeldExternalAgentReply,
+    channelIdOverride?: string
   ): Promise<ApiMessageResponse> {
+    const channelId = channelIdOverride ?? reply.channelId
+    if (!channelId) throw new Error('EXTERNAL_AGENT_CHANNEL_REQUIRED')
     const content = this.machineContent.get(workspaceId)
     if (!content) throw new MachineNotConnectedError()
-    const sealKey = `${workspaceId}\u0000${reply.channelId}\u0000external-reply:${reply.replyId}`
+    const sealKey = `${workspaceId}\u0000${channelId}\u0000external-reply:${reply.replyId}`
     const sealed = await this.sealOnce(content, sealKey, 'body', reply.text)
     const response = await this.postJson<ApiMessageResponse>(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(reply.channelId)}/external-replies`,
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/external-replies`,
       {
         agentId: reply.agentId,
         replyId: reply.replyId,
         id: sealed.messageId,
         bodySealed: sealed.bodySealed,
+        ...(reply.role ? { role: reply.role } : {}),
       }
     )
     this.pendingSeals.delete(sealKey)

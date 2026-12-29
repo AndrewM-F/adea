@@ -243,7 +243,11 @@ export type LocalAgentOptions = Readonly<{
    * Agents that live with a provider (#387): Adea's relay as the signed-in person, and the OS
    * credential store for each link's keys. Absent, no external agent can be linked here.
    */
-  externalAgents?: Pick<ExternalAgentRelayOptions, 'cloud' | 'secrets' | 'log' | 'fetchImpl'>
+  externalAgents?: Pick<
+    ExternalAgentRelayOptions,
+    'cloud' | 'openStream' | 'secrets' | 'log' | 'fetchImpl'
+  > &
+    Readonly<{ onRepliesWaiting?: (workspaceId: string) => void }>
   /**
    * Background updates (adea#439): a turn that needs input, finished or failed, and a task Octy
    * started that is ready for review. Each carries a stable source id; delivery decides whether it

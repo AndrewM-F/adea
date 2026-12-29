@@ -305,10 +305,16 @@ export type ApiExternalAgentDeliveryStatus = Readonly<{
 export type ApiHeldExternalAgentReply = Readonly<{
   relayReplyId: string
   agentId: string
-  channelId: string
-  messageId: string
+  /** Present on claim-based replies; omitted on link-level posts (carrier resolves the agent's direct chat). */
+  channelId?: string
+  /** The message this reply answers; omitted on link-level posts. */
+  messageId?: string
   replyId: string
   text: string
+  /** Present on link-level posts (`assistant` or mirrored `user`); absent on replies (`assistant`). */
+  role?: 'assistant' | 'user'
+  /** True for link-level posts (`post` tool). */
+  post?: boolean
   /** Answers a group's turn (#388), which may have ended since. */
   group?: boolean
 }>

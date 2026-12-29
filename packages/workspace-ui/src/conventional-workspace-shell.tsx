@@ -523,6 +523,14 @@ export function ConventionalWorkspaceShell(props: {
 
   // Every message the window hears of moves this cue, so the carrier reads chats only then.
   const messageActivity = useChannelActivityQuery(() => controller.workspaceId)
+  const carrierActivityListeners = new Set<() => void>()
+  createEffect(
+    () => messageActivity.dataUpdatedAt,
+    () => {
+      for (const listener of carrierActivityListeners) listener()
+    },
+    { defer: true }
+  )
   // Agents that live with a provider, linked from this desktop in a signed-in workspace: this
   // window delivers their messages and posts their answers while the workspace is open here.
   createEffect(
@@ -545,6 +553,10 @@ export function ConventionalWorkspaceShell(props: {
                     ?.latestTopLevelSequence
               ),
             activity: () => untrack(() => messageActivity.dataUpdatedAt),
+            subscribeActivity: (listener) => {
+              carrierActivityListeners.add(listener)
+              return () => carrierActivityListeners.delete(listener)
+            },
           })
       )
     }

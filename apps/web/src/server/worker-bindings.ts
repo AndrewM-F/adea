@@ -9,6 +9,7 @@
  * Bun-run unit tests, where that package's default entry throws. The compiled
  * client-boundary guard keeps these modules out of browser bundles instead.
  */
+import type { ExternalAgentRelayNamespace } from './external-agent-relay'
 import type { PasswordHasherNamespace } from './password-hasher'
 import type { RelayNamespace } from './pi-device-relay'
 import type { RequestRunnerNamespace } from './request-runner'
@@ -24,6 +25,8 @@ export interface WorkerBindings {
   AUTH_HYPERDRIVE?: Pick<Hyperdrive, 'connectionString'>
   /** One relay object per Control Plane workspace (`server/pi-device-relay`). */
   PI_DEVICE_RELAY?: RelayNamespace
+  /** One push-nudge relay object per external agent link (`server/external-agent-relay`). */
+  EXTERNAL_AGENT_RELAY?: ExternalAgentRelayNamespace
   /** Better Auth's scrypt, off the request's CPU budget (`server/password-hasher`). */
   PASSWORD_HASHER?: PasswordHasherNamespace
   /** The objects that serve requests, off the Worker's CPU budget (`server/request-runner`). */

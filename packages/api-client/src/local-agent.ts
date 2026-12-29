@@ -228,4 +228,6 @@ export type SignedInExternalAgentPort = Readonly<{
   ) => Promise<
     Readonly<{ ok: true; value: unknown }> | Readonly<{ ok: false; status: number; code: string }>
   >
+  /** Fires when this machine opened a reply or link post waiting for the window to post. */
+  onRepliesWaiting?: (listener: (workspaceId: string) => void) => () => void
 }>
