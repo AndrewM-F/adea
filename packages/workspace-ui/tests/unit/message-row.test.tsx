@@ -76,6 +76,14 @@ test("the user's own message is a bubble in a user turn", () => {
   expect(article.querySelector('time')?.getAttribute('datetime')).toBe('2026-01-01T09:30:00Z')
 })
 
+test("the time ends the row under the user's own message, after the hidden actions", () => {
+  const root = mount({ message: message({ editedAt: '2026-01-01T09:40:00Z' }) })
+  const footer = root.querySelector('[data-slot="message-footer"]')!
+  expect(footer.lastElementChild?.tagName).toBe('TIME')
+  expect(footer.firstElementChild?.getAttribute('data-slot')).toBe('message-actions')
+  expect(footer.querySelectorAll('time')).toHaveLength(1)
+})
+
 test("an Agent's and the system's messages are articles without a bubble", () => {
   const root = mount({
     message: message({ sender: { kind: 'agent', agentId: 'agent-1' }, bodyText: 'Done' }),
