@@ -333,10 +333,9 @@ describe('root bookmark authority', () => {
       expect(carry(otherScope)).toBeUndefined()
       // Another folder at the same path was never approved.
       const third = { ...otherScope, workspaceId: '00000000-0000-4000-8000-000000000098' } as const
-      rmSync(root, { recursive: true })
-      writeFileSync(join(dataDir, 'inode-holder'), '')
+      // The old one is kept aside: a freed inode can go straight to the new folder.
+      renameSync(root, join(dataDir, 'worktrees-before'))
       mkdirSync(root)
-      writeFileSync(join(root, 'touched'), '')
       expect(roots.carry({ scope: third, canonicalRoot: root, label: 'Worktrees' })).toBeUndefined()
       expect(approvedRoot.state).toBe('active')
     } finally {
