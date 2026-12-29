@@ -8,6 +8,7 @@
 // closed is found again by its labels, and is visible only to the scope that
 // created it. Nothing here is a second source of truth for process state.
 import { forHost } from '../../flatpak-host'
+import type { CarriedSessions } from '../carried-sessions'
 import type { Scope } from '../../../../../../packages/types/src/dev-runtime'
 import {
   CoreError,
@@ -236,8 +237,13 @@ function forCore(machine: string | undefined, env: Record<string, string>): Reco
   return Object.fromEntries(Object.entries(env).map(([name, value]) => [name, forHost(value)]))
 }
 
-export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): TerminalBackend {
-  const { core, scope } = input
+export function createTerminalBackend(input: {
+  core: CoreHost
+  scope: Scope
+  /** Sessions carried from one scope to another at sign-in, their terminals still running. */
+  carried?: readonly CarriedSessions[]
+}): TerminalBackend {
+  const { core, scope, carried = [] } = input
   const generations = new Map<string, number>()
   const exitObservers = new Set<(exit: TerminalExit) => void>()
   const statusObservers = new Set<(notice: TerminalStatusNotice) => void>()
@@ -257,12 +263,38 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   /** The terminals of this scope the mirror listed at its last change. */
   const listed = new Set<string>()
 
-  function inScope(labels: Readonly<Record<string, string>>): boolean {
-    return (
-      labels[LABEL.account] === scope.accountId &&
-      labels[LABEL.workspace] === scope.workspaceId &&
-      labels[LABEL.node] === scope.runtimeNodeId
+  const labelledFor = (labels: Readonly<Record<string, string>>, of: Scope): boolean =>
+    labels[LABEL.account] === of.accountId &&
+    labels[LABEL.workspace] === of.workspaceId &&
+    labels[LABEL.node] === of.runtimeNodeId
+
+  /** The carry that took this terminal's session out of the scope its labels still name. */
+  function carriedFrom(labels: Readonly<Record<string, string>>): CarriedSessions | undefined {
+    const sessionId = labels[LABEL.session]
+    if (!sessionId) return undefined
+    return carried.find(
+      (move) => labelledFor(labels, move.from) && move.sessions.includes(sessionId)
     )
+  }
+
+  /** The labels a carried terminal gets: its new scope, and its checkout's id there. */
+  function labelsAfter(move: CarriedSessions, labels: Readonly<Record<string, string>>) {
+    const worktreeId = labels[LABEL.worktree]
+    return {
+      [LABEL.account]: move.to.accountId,
+      [LABEL.workspace]: move.to.workspaceId,
+      [LABEL.node]: move.to.runtimeNodeId,
+      ...(worktreeId ? { [LABEL.worktree]: move.ids[worktreeId] ?? worktreeId } : {}),
+    }
+  }
+
+  /** A terminal's labels as this scope reads them; undefined for another scope's terminal. */
+  function ownLabels(
+    labels: Readonly<Record<string, string>>
+  ): Readonly<Record<string, string>> | undefined {
+    const move = carriedFrom(labels)
+    const now = move ? { ...labels, ...labelsAfter(move, labels) } : labels
+    return labelledFor(now, scope) ? now : undefined
   }
 
   /** A terminal some Adea scope created: its 32-hex name and the scope labels. */
@@ -307,8 +339,8 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
 
   function adopt(record: CoreTerminal): AdeaTerminal | undefined {
     const name = record.name ?? ''
-    if (!NAME_PATTERN.test(name) || !inScope(record.labels)) return undefined
-    const labels = record.labels
+    const labels = NAME_PATTERN.test(name) ? ownLabels(record.labels) : undefined
+    if (!labels) return undefined
     const runtimeSessionId = labels[LABEL.session]
     const worktreeId = labels[LABEL.worktree]
     const processRecordId = labels[LABEL.process]
@@ -327,9 +359,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       worktreeId,
       processRecordId,
       ...(profile ? { shellProfileId: profile } : {}),
-      core: record,
+      core: labels === record.labels ? record : { ...record, labels },
     }
   }
+
+  /** Carried terminals already asked to take their new labels, by Core's address. */
+  const relabelled = new Set<string>()
 
   function labelRequest(terminal: AdeaTerminal, labels: Record<string, string>): void {
     // The mirror is rebuilt while the host is still synchronizing a new connection, before
@@ -364,6 +399,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       const terminal = adopt(record)
       if (!terminal) continue
       held.add(terminal.terminalId)
+      const move = carriedFrom(record.labels)
+      // Core merges labels. A write that is lost is repeated by the next start, until one lands.
+      if (move && !relabelled.has(record.address) && core.state().status === 'ready') {
+        relabelled.add(record.address)
+        labelRequest(terminal, labelsAfter(move, record.labels))
+      }
       const pid = record.pid
       if (record.state !== 'live' || pid == null) continue
       const stored = Number(record.labels[LABEL.pid])
@@ -384,6 +425,13 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     for (const terminalId of held) listed.add(terminalId)
   }
   const stopMirror = core.onTerminals(observeProcesses)
+  // The mirror can be complete before Core takes a request, with no change after it.
+  const stopState =
+    carried.length > 0
+      ? core.onState((state) => {
+          if (state.status === 'ready') observeProcesses()
+        })
+      : undefined
   observeProcesses()
   const stopEvents = core.onEvent((event) => {
     if (event.type === 'foreground') {
@@ -845,7 +893,8 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     otherScopeLiveCount: () => {
       let count = 0
       for (const record of core.terminals().values())
-        if (record.state === 'live' && isAdeaTerminal(record) && !inScope(record.labels)) count += 1
+        if (record.state === 'live' && isAdeaTerminal(record) && !ownLabels(record.labels))
+          count += 1
       return count
     },
     livePids: () =>
@@ -860,6 +909,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     },
     dispose() {
       stopMirror()
+      stopState?.()
       stopEvents()
       stopDisplay()
       for (const set of viewers.values()) for (const viewer of set) viewer.stream.detach()

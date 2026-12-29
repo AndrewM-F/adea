@@ -59,6 +59,7 @@ import {
   devScopeCredential,
   type DesktopDevScopeSelector,
 } from '../lib/desktop-dev-scope'
+import { settleCarriedProjects } from '../lib/desktop-carry-over'
 import { localContentAuthority } from '../lib/desktop-local-content'
 import { createDesktopThisMachineModels, routeDesktopWorkspace } from '../lib/desktop-local-agent'
 import { createDesktopAppPackages } from '../lib/desktop-app-packages'
@@ -345,6 +346,8 @@ export function DesktopWorkspaceEntry(props: {
   // after the selection settles.
   const devScope = createDesktopDevScopeSelector({
     credential: () => devScopeCredential(liveSession(session()), temporaryCredential),
+    onAccountWorkspace: (workspaceId, selected) =>
+      settleCarriedProjects({ workspaceId, client: () => runtime.createClient(selected) }),
   })
   // The Home that lives only on this device keeps the look the person gave it on the device.
   const localized = <T extends WorkspaceSummary>(workspaces: readonly T[]): readonly T[] =>

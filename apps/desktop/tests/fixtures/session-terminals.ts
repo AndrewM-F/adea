@@ -8,6 +8,7 @@ import { join } from 'node:path'
 
 import type { DevCommand, DevReply, Scope } from '../../../../packages/types/src/dev-runtime'
 import { createOwnerApprovalVerifier } from '../../shell/src/dev-runtime/authority'
+import type { CarriedSessions } from '../../shell/src/dev-runtime/carry-over'
 import { createChannelAuthority } from '../../shell/src/dev-runtime/channel/authority'
 import {
   createDesktopIdentityAuthority,
@@ -29,6 +30,9 @@ export const SCOPE: Scope = {
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
 
+/** A second workspace of the same person on the same computer. */
+export const OTHER_WORKSPACE = '00000000-0000-4000-8000-000000000022'
+
 const SESSION = {
   credential: 'c'.repeat(43),
   sessionId: 'sess-archive-terminals-0000-1',
@@ -39,7 +43,7 @@ const INSTALLATION_ID = '00000000-0000-4000-8000-0000000000c2'
 
 const verifier: DesktopIdentityVerifier = {
   async verifySession() {
-    return [SCOPE.workspaceId]
+    return [SCOPE.workspaceId, OTHER_WORKSPACE]
   },
   async verifyNodeEligibility() {
     return
@@ -122,7 +126,10 @@ export async function boot(options: Readonly<{ agent?: string }> = {}) {
 
   let current: CoreHost = core.host
   /** One app run: a host over the data folder, on its own connection to the same Core. */
-  async function launch(coreHost: CoreHost) {
+  async function launch(
+    coreHost: CoreHost,
+    as: Readonly<{ scope?: Scope; carried?: readonly CarriedSessions[] }> = {}
+  ) {
     current = coreHost
     const identity = createDesktopIdentityAuthority({
       dataDir,
@@ -142,7 +149,7 @@ export async function boot(options: Readonly<{ agent?: string }> = {}) {
       invoke: async () => ({ ok: true, value: null }),
       shellOrigin: SHELL_ORIGIN,
     })
-    await identity.bind({ session: SESSION, claimed: SCOPE })
+    await identity.bind({ session: SESSION, claimed: as.scope ?? SCOPE })
     const host = createDevRuntimeHost({
       authority,
       gateway,
@@ -155,6 +162,7 @@ export async function boot(options: Readonly<{ agent?: string }> = {}) {
       runLsof: () => Promise.resolve(''),
       resolveDns: () => Promise.resolve([]),
       core: coreHost,
+      ...(as.carried ? { carried: as.carried } : {}),
       shellDetection: testShellDetection(shell.path),
     })
     const execute = channelExecutor(authority)

@@ -192,10 +192,41 @@ the eligibility authority.
 `desktop_identity_scope` therefore always answers with the active scope, and
 `identityKind()` reports `guest` or `cloud` — surfaces read that to keep
 sign-in an optional entry point for features that genuinely require an account
-(remote linking, mobile companion), not a first-run wall. Data migration
-between the guest scope and a cloud workspace is deliberately out of scope
-until a remote feature ships; today a bind starts authoring NEW work under the
-cloud scope and existing guest-keyed data stays device-local.
+(remote linking, mobile companion), not a first-run wall.
+
+#### Signed-out work follows a sign-in
+
+Projects and sessions made signed out belong to the person, so signing in moves
+them into the account's own workspace (`dev-runtime/carry-over.ts`). The
+destination is always the workspace the account server names as the person's
+personal one, also while a shared workspace is open: signed-out work is never
+put where others can see it. A temporary workspace credential, a paired cloud
+binding and a client-only app carry nothing.
+
+- **When.** While the host is composed for a scope: the one before it is
+  retired by then, and nothing else writes the records. Selecting the workspace
+  that is already active composes the host again when signed-out work waits, so
+  an account that was signed in before this existed gets its work too.
+- **What.** Project bindings, sessions with their history, archive and groups,
+  folder permissions, repositories, worktrees and leases, project folders,
+  synced folders, project actions, runs and their events, waiting messages,
+  saved credentials and session browser sign-ins. Only `workspaceId` changes;
+  the local account and node stay, and so do all ids, checkouts and running
+  terminals. Herdr Core's labels are rewritten when the new host adopts a
+  terminal. Signed-out Home chats, tasks and workspace memory stay signed out,
+  and a project whose Home chat or tasks hold something stays listed there too.
+- **Same folder twice.** When the account's workspace already has the folder,
+  its project, repository and checkout ids win and the sessions join them.
+- **Safety.** All stores are read before the first write; one that cannot be
+  read stops the carry with nothing changed. The plan is saved first
+  (`identity/carried-over.json`), each step can be repeated, and an interrupted
+  carry is finished by the next start with the same plan, signed in or out. A
+  carry that failed is tried again at the next start.
+- **The window's part.** `desktop_identity_carried` tells the client which
+  stored layouts, drafts and notes to rename and which projects the account's
+  service does not have yet. The client creates those under the same ids and
+  answers `desktop_identity_carried_settle`. It waits at most ten seconds
+  before it opens the workspace; what is left is asked for again next time.
 
 Legacy Pi host PID files do not prove process ownership and never authorize a signal.
 Before a host starts, the shell checks the exact SQLite store for open handles. A confirmed
@@ -358,10 +389,12 @@ session is refused `unauthenticated`.
   the caller's own channel is revoked, the reply to that authenticated call
   carries a fresh single-use launch bootstrap (`rehandshake`) that the
   injected bridge consumes inside its closure to re-handshake; the renderer
-  never receives it. Re-selecting the active workspace changes nothing.
+  never receives it. Re-selecting the active workspace changes nothing, unless
+  signed-out work waits for it.
 - **Partitions.** Each workspace scope has its own register partition. The
-  previous device-local guest partition is never read, migrated, or deleted by
-  a selection; it stays on disk for the owner.
+  previous device-local guest partition is untouched by a selection, except that
+  its projects and sessions move into the signed-in person's personal workspace
+  (see "Signed-out work follows a sign-in").
 - **Failures.** Refusals reach the client as `<code>: <message>`; the active
   scope is unchanged. The web client selects before the store switches
   workspaces (`onAuthorizeWorkspace`) and on bootstrap and never blocks the
@@ -783,6 +816,11 @@ be removed before sending.
   refusals (non-member, offline-unverified, expired cache, malformed
   credential, paired binding elsewhere), the bridge re-handshake after a
   switch, per-workspace partitions, and the untouched guest partition.
+- `apps/desktop/tests/carry-over.test.ts`: signed-out projects and sessions in
+  the account after a sign-in with their agent still running, a folder both
+  have, an interrupted carry, and a store that cannot be read.
+- `apps/web/test/desktop-carry-over.test.ts`: the carried projects are created
+  in the account once, and never keep the workspace from opening.
 - `apps/web/test/desktop-dev-scope.test.ts`: the client selects before it
   reads the shell scope and keeps Dev unavailable on refusal or mismatch.
 - `apps/desktop/tests/app-windows.test.ts`: pop-out targets and addresses, one window per target,

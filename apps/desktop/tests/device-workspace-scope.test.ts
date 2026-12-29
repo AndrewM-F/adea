@@ -98,7 +98,7 @@ function tempDir(): string {
 
 describe('the personal workspace of the signed-in account', () => {
   const desktop: WorkspaceMembershipCredential = { kind: 'desktop', session: SESSION }
-  function signedIn() {
+  function signedIn(carryWaits?: (signedOut: Scope) => boolean) {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
     const state = {
       session: SESSION as typeof SESSION | null,
@@ -115,6 +115,7 @@ describe('the personal workspace of the signed-in account', () => {
         return state.session
       },
       dataDir: tempDir(),
+      ...(carryWaits ? { carryWaits } : {}),
       now: () => state.at,
       verifier: {
         ...cloud.verifier,
@@ -245,6 +246,22 @@ describe('the personal workspace of the signed-in account', () => {
     state.personal = false
     await select(WORKSPACE_A)
     expect(identity.personalWorkspace()).toBe(false)
+  })
+
+  test('selecting it again starts the host again only while signed-out work waits for it', async () => {
+    let waits = false
+    const { identity, select } = signedIn((signedOut) => {
+      expect(signedOut).toEqual(identity.signedOutScope())
+      return waits
+    })
+    const reasons: string[] = []
+    identity.onBindingChanged((reason) => void reasons.push(reason))
+    await select(WORKSPACE_A)
+    await select(WORKSPACE_A)
+    expect(reasons).toEqual(['selected'])
+    waits = true
+    await select(WORKSPACE_A)
+    expect(reasons).toEqual(['selected', 'selected'])
   })
 
   test('is never the workspace of a temporary credential', async () => {

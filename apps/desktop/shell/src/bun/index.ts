@@ -157,6 +157,7 @@ import {
   type SocketData,
 } from '../dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../dev-runtime'
+import { createCarryOver } from '../dev-runtime/carry-over'
 import { createClientOnlyDevRuntime } from '../dev-runtime/client-only'
 import { createRemoteChildReader } from '../dev-runtime/project-session/remote-child-reader'
 import { harnessFamilySpecs } from '../dev-runtime/discovery/families'
@@ -1154,6 +1155,8 @@ const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
   verifier: identityVerifier,
   readSession: loadDesktopSession,
+  carryWaits: (signedOut) =>
+    !clientOnly && identity.personalWorkspaceId() !== undefined && carryOver.pending(signedOut),
 })
 shellLog(`desktop shell: starting with the ${identity.identityKind()} identity`)
 const roamHost = roamQualification
@@ -1673,6 +1676,12 @@ function createLegacyLocalAgent() {
 }
 const localAgent: ReturnType<typeof createDeviceLocalAgent> | undefined =
   agentOwner === 'roam' ? undefined : createLegacyLocalAgent()
+/** Projects and sessions made signed out move to the account's own workspace at sign-in. */
+const carryOver = createCarryOver({
+  dataDir: DATA_DIR,
+  log: (line) => shellLog(`desktop shell: ${line}`),
+  ...(localAgent ? { home: localAgent.homeProjects } : {}),
+})
 // Restart the connector from durable opt-ins. A locked vault cannot block desktop startup.
 try {
   localAgent?.messaging?.start()
@@ -2040,6 +2049,7 @@ const authority = createChannelAuthority({
 // own channel was revoked (see identity-commands.ts).
 const identityCommands = createIdentityCommandSurface({
   identity,
+  carryOver,
   issueRehandshake: () => gateway.bootstrapToken(),
   workspaceCleanup: () => {
     if (!workspaceCleanup) throw new Error('workspace_cleanup_unavailable')
@@ -2310,7 +2320,12 @@ function composeHost(scope = identity.currentScope()): {
           identity,
           direct: directMachines,
         })
+      // The host of the scope before is retired by now, so nothing else writes these records.
+      const personal = identity.personalWorkspaceId()
+      const signedOut = identity.signedOutScope()
+      carryOver.run(signedOut, personal ? { ...signedOut, workspaceId: personal } : undefined)
       return createDevRuntimeHost({
+        carried: carryOver.sessions(),
         authority: registered.authority,
         gateway: registered.gateway,
         // Launch, input ownership and foreground lines a device run reads (adea#402, adea#404).

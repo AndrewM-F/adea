@@ -16,6 +16,7 @@ import type { BridgeResult } from '../../commands'
 import { DevAuthorityError } from '../authority'
 import type { KeyringProblem } from '../vault'
 import type { WorkspaceCleanup } from '../../workspace-cleanup'
+import type { CarryOver } from '../carry-over'
 import { ChannelRejection } from './rejection'
 import type {
   DesktopIdentityAuthority,
@@ -34,6 +35,8 @@ export const IDENTITY_COMMANDS = [
   'desktop_identity_select_workspace',
   'desktop_identity_use_device_local',
   'desktop_identity_unbind',
+  'desktop_identity_carried',
+  'desktop_identity_carried_settle',
   'desktop_identity_workspace_cleanup_prepare',
   'desktop_identity_workspace_cleanup_commit',
   'desktop_identity_workspace_cleanup_cancel',
@@ -131,6 +134,8 @@ export function createIdentityCommandSurface(input: {
   workspaceCleanup?: () => WorkspaceCleanup
   /** The current host composition's outcome. Absent means a shell that always composes. */
   runtimeStatus?: () => DevRuntimeStatus
+  /** Signed-out work that followed a sign-in. Absent means a shell that carries nothing. */
+  carryOver?: Pick<CarryOver, 'waiting' | 'settle'>
 }): IdentityCommandSurface {
   const { identity } = input
   // Bumped by every effective scope change; a call that observes a bump
@@ -205,6 +210,20 @@ export function createIdentityCommandSurface(input: {
     desktop_identity_use_device_local: () => identity.useDeviceLocal(),
     desktop_identity_unbind: () => {
       identity.unbind('owner sign-out')
+      return null
+    },
+    // What the window does for projects that followed a sign-in: names only the workspace in use.
+    desktop_identity_carried: () =>
+      input.carryOver?.waiting(identity.currentScope().workspaceId) ?? { moves: [], projects: [] },
+    desktop_identity_carried_settle: (args) => {
+      const { workspaceId, projectIds } = args ?? {}
+      if (
+        workspaceId !== identity.currentScope().workspaceId ||
+        !Array.isArray(projectIds) ||
+        !projectIds.every((id) => typeof id === 'string')
+      )
+        throw new Error('invalid carried projects')
+      input.carryOver?.settle(workspaceId as string, projectIds)
       return null
     },
   }

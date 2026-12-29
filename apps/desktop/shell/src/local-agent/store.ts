@@ -1115,6 +1115,18 @@ export function openLocalAgentStore(path: string) {
            deleted = ? WHERE workspace_id = ? AND id = ?`
       ).run(JSON.stringify(project), Number(deleted), project.workspaceId, project.id)
     },
+    /** Whether a project's chats hold a message, or a task is filed under it. */
+    projectInUse(workspaceId: string, projectId: string): boolean {
+      return (
+        one(
+          `SELECT 1 FROM project_channel_bindings AS binding
+             JOIN messages ON messages.channel_id = binding.channel_id
+            WHERE binding.workspace_id = ? AND binding.project_id = ? LIMIT 1`,
+          workspaceId,
+          projectId
+        ) !== null || this.listTasks(workspaceId).some((task) => task.projectId === projectId)
+      )
+    },
 
     // ---- tasks ----------------------------------------------------------------------------
     listTasks(workspaceId: string): TaskSummary[] {

@@ -36,6 +36,7 @@ import {
   type Supervisor,
   type SupervisionAdapter,
 } from '../supervision/supervisor'
+import type { CarriedSessions } from './carried-sessions'
 import { INTERNAL_DISPATCH_MARKER, type ChannelAuthority } from './channel/authority'
 import type { ChannelGateway } from './channel/server'
 import type { DesktopIdentityAuthority } from './channel/identity'
@@ -394,6 +395,8 @@ export type CreateDevRuntimeHostInput = {
   runtimeRoot: string
   /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
   core?: CoreHost
+  /** Sessions carried between scopes at sign-in (`carry-over.ts`): their terminals follow. */
+  carried?: readonly CarriedSessions[]
   /** Whether to register SSH machines. A headless direct host only serves its own machine. */
   sshMachines?: boolean
   /** Test seam: where terminal shells are looked for (see terminal/shells.ts). */
@@ -1439,6 +1442,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           gateway: input.gateway,
           core: input.core,
           scope: input.scope,
+          ...(input.carried ? { carried: input.carried } : {}),
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
           // A Sandbox session's terminals are panes in its guest (adea#329), never host shells.

@@ -202,6 +202,8 @@ export type DesktopIdentityAuthority = Readonly<{
   sharedWorkspace(): boolean
   /** The id of the signed-in person's personal workspace, also while another one is active. */
   personalWorkspaceId(): string | undefined
+  /** The scope this computer works in while nobody is signed in. */
+  signedOutScope(): Scope
   /**
    * Asks the account server about the active device workspace again with the saved sign-in, when
    * its membership lapses within `withinMs` or already has. The active scope never changes. An
@@ -606,6 +608,9 @@ export function createDesktopIdentityAuthority(options: {
   verifier: DesktopIdentityVerifier
   /** The signed-in session eligibility is re-proven with (see DesktopSessionLoader). */
   readSession: DesktopSessionLoader
+  /** Whether signed-out work waits for this account (`carry-over.ts`): selecting its workspace
+   *  again then composes the host again, which carries it over. */
+  carryWaits?: (guest: Scope) => boolean
   now?: () => number
 }): DesktopIdentityAuthority {
   if (!options.verifier) {
@@ -808,6 +813,7 @@ export function createDesktopIdentityAuthority(options: {
       return liveMemberships().find((each) => each.principal === principal && each.personal)
         ?.workspaceId
     },
+    signedOutScope: () => localScope,
     async renewMembership(withinMs) {
       const active = activeIdentity()
       if (active.kind !== 'device') return
@@ -998,8 +1004,12 @@ export function createDesktopIdentityAuthority(options: {
       ])
       const next = activeIdentity()
       // An effective scope change drops every channel minted under the
-      // previous scope; re-selecting the active workspace is a no-op.
-      if (!sameScope(previous, next.scope)) notify('selected')
+      // previous scope; re-selecting the active workspace is a no-op, unless signed-out work waits.
+      if (
+        !sameScope(previous, next.scope) ||
+        (next.kind === 'device' && options.carryWaits?.(localScope))
+      )
+        notify('selected')
       return { scope: next.scope, kind: next.kind }
     },
     useDeviceLocal() {

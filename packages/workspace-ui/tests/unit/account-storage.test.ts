@@ -14,6 +14,7 @@ import {
   accountStorageClaimed,
   deleteAccountDatabases,
   isAccountDatabase,
+  moveDevScopeStorage,
   pruneForeignDevScopes,
   reconcileAccountStorage,
   resetAccountStorageForTests,
@@ -470,5 +471,46 @@ describe('the storage key inventory', () => {
       }
     }
     expect(unclassified).toEqual([])
+  })
+})
+
+describe('what this device keeps for projects that follow a sign-in', () => {
+  const HOME = '00000000-0000-4000-8000-0000000000a1'
+  const ACCOUNT = '00000000-0000-4000-8000-0000000000a2'
+  const [PROJECT, THEIRS, SESSION] = ['project-1', 'project-2', 'session-1']
+  const layout = (workspace: string, project: string) =>
+    `adea.dev-layout.v2:${DEV_SELF}:${workspace}:node:${project}:${SESSION}`
+  const move = (ids: Record<string, string> = {}) => ({
+    from: { workspaceId: HOME },
+    to: { workspaceId: ACCOUNT },
+    ids,
+  })
+
+  test('goes to the account, under the ids the projects have there', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(layout(HOME, PROJECT), JSON.stringify({ projectId: PROJECT }))
+    storage.setItem(`adea:dev-chat-draft:v1:${DEV_SELF}/${HOME}/node/${SESSION}`, 'draft')
+    storage.setItem(
+      'adea.dev.last-selection.v1',
+      JSON.stringify({ [HOME]: { projectId: PROJECT } })
+    )
+    storage.setItem('theme', HOME)
+    moveDevScopeStorage(move({ [PROJECT]: THEIRS }), storage)
+    expect(Object.fromEntries(storage.items)).toEqual({
+      [layout(ACCOUNT, THEIRS)]: JSON.stringify({ projectId: THEIRS }),
+      [`adea:dev-chat-draft:v1:${DEV_SELF}/${ACCOUNT}/node/${SESSION}`]: 'draft',
+      'adea.dev.last-selection.v1': JSON.stringify({ [ACCOUNT]: { projectId: THEIRS } }),
+      theme: HOME,
+    })
+  })
+
+  test('never replaces what the account keeps for the same session', () => {
+    const storage = new MemoryStorage()
+    storage.setItem(layout(HOME, PROJECT), 'signed out')
+    storage.setItem(layout(ACCOUNT, PROJECT), 'account')
+    storage.setItem('adea.dev.last-selection.v1', 'not json')
+    moveDevScopeStorage(move(), storage)
+    expect(storage.getItem(layout(ACCOUNT, PROJECT))).toBe('account')
+    expect(storage.getItem(layout(HOME, PROJECT))).toBeNull()
   })
 })

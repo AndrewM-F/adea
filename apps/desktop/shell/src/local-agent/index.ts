@@ -204,5 +204,15 @@ export function createDeviceLocalAgent(
       keptStore = undefined
       return kept
     },
+    /** The signed-out Home's projects, for the ones that follow a sign-in (`carry-over.ts`). */
+    homeProjects: {
+      list: (workspaceId: string) => openStore().listProjects(workspaceId),
+      inUse: (workspaceId: string, projectId: string) =>
+        openStore().projectInUse(workspaceId, projectId),
+      leave(workspaceId: string, projectId: string) {
+        const project = openStore().project(workspaceId, projectId)
+        if (project && !project.deleted) openStore().saveProject(project.summary, true)
+      },
+    },
   })
 }
