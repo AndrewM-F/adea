@@ -438,6 +438,19 @@ describe('model tools', () => {
     })
   })
 
+  test('name the models they can use, and say when there is none', async () => {
+    const on = roam(off)
+    await show(() => <RoamModelToolsSettings connection={on.connection} />)
+    expect(text()).toContain('images with an image model you have.')
+    await on.emit({ ...off, models: { images: ['Nano', 'Flux'], classifiers: [] } })
+    expect(text()).toContain('images with Nano and Flux.')
+    expect(text()).toContain('None of your providers has a classifier model.')
+    const five = ['A', 'B', 'C', 'D', 'E']
+    await on.emit({ ...off, models: { images: five, classifiers: ['Jev'] } })
+    expect(text()).toContain('images with A, B, C, and 2 more.')
+    expect(text()).toContain('check text with Jev.')
+  })
+
   test('stay off when paid work is refused, and say so', async () => {
     const on = roam(off, () => {
       throw new RoamError('forbidden', 'workspace_spend_unavailable')

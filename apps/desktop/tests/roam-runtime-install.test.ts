@@ -16,7 +16,12 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, win32 } from 'node:path'
 
-import { createRoamRuntime, type RoamRuntimePin } from '../shell/src/pi-device/roam-runtime-install'
+import { ROAM_FIXES_BUILD, roamFixesFor } from '../shell/src/pi-device/roam-fixes'
+import {
+  createRoamRuntime,
+  ROAM_RUNTIME_PIN,
+  type RoamRuntimePin,
+} from '../shell/src/pi-device/roam-runtime-install'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'roam-install-')))
 const files = new Map<string, Buffer>()
@@ -163,6 +168,31 @@ test('what a killed reinstall left goes at the next start, though the release is
   expect(readdirSync(folder).filter((name) => name !== '.probe')).toEqual([
     `${pin.build}-linux-x64`,
   ])
+})
+
+test('a new release and one that is there already both get the fixes, once', async () => {
+  const { make, release } = setup()
+  const file = `${packages}/pi-roam/dist/pi-roam.js`
+  const read = () => readFileSync(join(release, file), 'utf8')
+  // The start file itself is hashed after an install, so a later fix must be in another file.
+  await make({ fixes: [{ file, from: 'roam', to: 'roam, fixed' }] }).ensure()
+  expect(read()).toBe('roam, fixed')
+  const env = `${packages}/pi-env/bin/pi-env-linux-x64/pi-env`
+  const fixes = [
+    { file: 'gone.js', from: 'a', to: 'b' },
+    { file: env, from: 'other words', to: 'x' },
+    { file: env, from: 'env', to: 'env, fixed' },
+  ]
+  asked.length = 0
+  await make({ fixes }).ensure()
+  expect(asked).toEqual([])
+  expect(readFileSync(join(release, env), 'utf8')).toBe('env, fixed')
+})
+
+// A new pin fails here: see whether that release still needs each fix, then name its build.
+test('the fixes were checked against the pinned release', () => {
+  expect(ROAM_RUNTIME_PIN.build).toBe(ROAM_FIXES_BUILD)
+  expect(roamFixesFor('202701010000')).toEqual([])
 })
 
 test('a disk that ran out while unpacking is called full, and leaves room again', async () => {

@@ -6,6 +6,8 @@ export type RoamModelToolsStatus = Readonly<{
   inherited: boolean
   editable: boolean
   on: readonly RoamModelTool[]
+  /** The names of the models each tool can use here. Absent when Roam did not tell. */
+  models?: Readonly<Record<RoamModelTool, readonly string[]>>
 }>
 
 type InPlace = Readonly<{ workspace?: string }>
