@@ -150,8 +150,17 @@ test('a guest can use a workspace before opening the optional persistence flow',
   const signInButton = settings.getByRole('button', { name: 'Sign in', exact: true })
   await expect(signInButton).toBeVisible()
 
-  // The Appearance › Global tab hands over to the right-pane panel, which holds the mode control.
-  await settings.getByRole('tab', { name: 'Global' }).click()
+  // At phone width each group of sections is a dropdown.
+  const openSection = async (group: string, section: string) => {
+    await settings
+      .getByRole('navigation', { name: 'Settings sections' })
+      .getByRole('button', { name: new RegExp(`^${group}`) })
+      .click()
+    await page.getByRole('menuitemradio', { name: section, exact: true }).click()
+  }
+
+  // Appearance › Global hands over to the right-pane panel, which holds the mode control.
+  await openSection('Appearance', 'Global')
   await expect(settings).toBeHidden()
   await expect(
     page
@@ -163,9 +172,9 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await page.getByRole('menuitem', { name: 'Settings' }).click()
   // The soundtrack moved out of Appearance (it is an input/notification
   // preference): it belongs to the Input & notifications tab now.
-  await settings.getByRole('tab', { name: 'Input & notifications' }).click()
+  await openSection('Agents & input', 'Input & notifications')
   await expect(settings.getByRole('button', { name: /music/i })).toBeVisible()
-  await settings.getByRole('tab', { name: 'Account & app' }).click()
+  await settings.getByRole('button', { name: /^Account & app/ }).click()
   await signInButton.click()
   await expect(page).toHaveURL(/\/auth\/sign-in\?returnTo=%2F$/)
   // Sign-in belongs to Octy now: no guest way back into a browser workspace.

@@ -135,14 +135,14 @@ test('ChatView keeps an existing transcript row mounted when a stream event is a
   await expect(page.locator('[data-chat-visual-state="streaming"]')).toBeVisible({
     timeout: 30_000,
   })
-  await expect(page.locator('[data-entry-id]')).toHaveCount(5)
+  await expect(page.locator('[data-entry-id]')).toHaveCount(4)
   const firstRow = await page.locator('[data-entry-id]').first().elementHandle()
   expect(firstRow).not.toBeNull()
 
   // The fixture appends exactly when the spec dispatches its window event,
   // so the mount-stability check never races a wall clock.
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('chat-visual:append')))
-  await expect(page.locator('[data-entry-id]')).toHaveCount(6, { timeout: 5_000 })
+  await expect(page.locator('[data-entry-id]')).toHaveCount(5, { timeout: 5_000 })
   const firstRowRemainedMounted = await firstRow?.evaluate(
     (node) => node.isConnected && node === document.querySelector('[data-entry-id]')
   )

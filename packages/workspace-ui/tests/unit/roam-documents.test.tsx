@@ -130,7 +130,9 @@ test('a new document opens once it is made', async () => {
   input.dispatchEvent(new window.Event('input', { bubbles: true }) as unknown as globalThis.Event)
   await settle()
   button('Create').click()
-  await settle(50)
+  // The document's view loads on its first use, which can take longer than one wait.
+  for (let turn = 0; turn < 100 && !document.querySelector('[data-roam-document]'); turn += 1)
+    await settle(10)
   expect(fake.asked('documents.make')).toEqual([{ workspace: 'w1', name: 'Notes' }])
   expect(document.querySelector('[data-roam-document]')?.getAttribute('aria-label')).toBe('Notes')
 })

@@ -1522,6 +1522,14 @@ for (const close of ['Escape', 'its Close button'] as const)
 test('renders empty and populated workspace states', async ({ page }) => {
   await page.clock.setFixedTime(snapshotTime)
   await mockWorkspace(page, true)
+  // The agent marks are CSS masks, which no locator can wait for.
+  const marks = Promise.all(
+    ['grok-bot', 'openai-dot'].map((mark) =>
+      page
+        .waitForResponse((response) => response.url().endsWith(`/${mark}-mark.svg`))
+        .then((response) => response.finished())
+    )
+  )
   await page.goto('/')
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
   // New conversation is the one way to start one; there is no separate "Start with an Agent" row.
@@ -1539,6 +1547,7 @@ test('renders empty and populated workspace states', async ({ page }) => {
   await expect(tasksPanel.getByRole('region', { name: 'Machine' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
   await expect(page.getByText('No Agents yet', { exact: true })).toBeVisible()
+  await marks
   await expect(page).toHaveScreenshot('workspace-empty-light.png', { animations: 'disabled' })
 
   await page.unrouteAll({ behavior: 'wait' })
