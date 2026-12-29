@@ -886,7 +886,11 @@ export function ConventionalWorkspaceShell(props: {
       // The rest act on the conversation, which an open dialog covers. The narrow window's sheet
       // shows the list they walk.
       if (targetInOpenDialog && !targetDialog?.querySelector('.workspace-agent-sidebar')) return
-      if (matchShortcut(event, 'agent.search-conversation') && shownConversation() && !editable) {
+      if (
+        matchShortcut(event, 'agent.search-conversation') &&
+        (shownConversation() || roamHost.opened()?.kind === 'session') &&
+        !editable
+      ) {
         event.preventDefault()
         setDialog('conversation-search')
       }
@@ -1267,6 +1271,17 @@ export function ConventionalWorkspaceShell(props: {
                   roamHost.opened() || (newConversation() && chatSurface() === 'conversation')
                     ? null
                     : selectedChannelId()
+                }
+                activeBreadcrumb={
+                  roamHost.opened()
+                    ? {
+                        kind: 'leaf',
+                        id: 'pi-roam',
+                        noun: 'Conversation',
+                        label: { text: 'Pi Roam', mono: false },
+                        current: true,
+                      }
+                    : undefined
                 }
                 roamConversations={
                   roamHost.roam() && {
@@ -1681,6 +1696,7 @@ export function ConventionalWorkspaceShell(props: {
                                 host={roamHost}
                                 workspaceId={controller.workspaceId!}
                                 computer={services()?.roamHost}
+                                onOpenSearch={() => setDialog('conversation-search')}
                               />
                             </RoamVoiceProvider>
                           </ViewActiveProvider>
@@ -1745,7 +1761,14 @@ export function ConventionalWorkspaceShell(props: {
               projects={controller.projects}
               roam={roamHost.roam() as unknown as RoamConnection<RoamSearchOps> | undefined}
               scopeChannelId={
-                dialog() === 'conversation-search' ? controller.selectedChannel?.id : undefined
+                dialog() === 'conversation-search' && !roamHost.opened()
+                  ? controller.selectedChannel?.id
+                  : undefined
+              }
+              scopeRoamSessionId={
+                dialog() === 'conversation-search' && roamHost.opened()?.kind === 'session'
+                  ? (roamHost.opened() as Extract<RoamOpened, { kind: 'session' }>).session
+                  : undefined
               }
               tasks={controller.tasks}
               workspaceId={controller.workspaceId!}

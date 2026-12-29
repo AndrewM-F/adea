@@ -1,4 +1,5 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import type { AgentSummary } from '@adea-ai/types'
 import { Bot } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
@@ -23,10 +24,25 @@ type AvatarAgent = Pick<AgentSummary, 'id' | 'avatarRef' | 'isWorkspaceLead'> &
   Readonly<{ external?: Pick<NonNullable<AgentSummary['external']>, 'provider'> }>
 
 /** The icon of the provider's own agent: a Grok Bot's head, a dot. Never the company's logo. */
+type ExternalAgentProvider = NonNullable<AgentSummary['external']>['provider']
 const EXTERNAL_AGENT_ICONS = {
   grok_bot: '/third-party/grok-bot-avatar.svg',
   openai_dot: '/third-party/openai-dot-avatar.svg',
-} as const satisfies Record<NonNullable<AgentSummary['external']>['provider'], string>
+} as const satisfies Record<ExternalAgentProvider, string>
+
+const EXTERNAL_AGENT_PROVIDER_BY_ICON: Readonly<Record<string, ExternalAgentProvider>> = {
+  '/third-party/grok-bot-avatar.svg': 'grok_bot',
+  '/third-party/grok-bot-mark.svg': 'grok_bot',
+  '/third-party/openai-dot-avatar.svg': 'openai_dot',
+  '/third-party/openai-dot-mark.svg': 'openai_dot',
+}
+
+/** Provider key when `src` is a built-in monochrome external agent icon, so UI renders it themed. */
+export function externalAgentMarkProvider(
+  src: string | undefined
+): ExternalAgentProvider | undefined {
+  return src ? EXTERNAL_AGENT_PROVIDER_BY_ICON[src] : undefined
+}
 
 function browserStorage(): AvatarStorage | undefined {
   try {
@@ -140,17 +156,35 @@ export function AgentAvatarMark(props: { src?: string; class?: string }) {
     },
     { ownedWrite: true }
   )
+  const externalMark = () => externalAgentMarkProvider(props.src)
   return (
-    <Show when={props.src && !failed()} fallback={<Bot aria-hidden="true" class={props.class} />}>
-      <img
-        src={props.src}
-        alt=""
-        class={`rounded-full object-cover ${props.class ?? ''}`}
-        decoding="async"
-        referrerpolicy="no-referrer"
-        data-agent-avatar=""
-        onError={() => setFailed(true)}
-      />
+    <Show
+      when={externalMark()}
+      fallback={
+        <Show
+          when={props.src && !failed()}
+          fallback={<Bot aria-hidden="true" class={props.class} />}
+        >
+          <img
+            src={props.src}
+            alt=""
+            class={`rounded-full object-cover ${props.class ?? ''}`}
+            decoding="async"
+            referrerpolicy="no-referrer"
+            data-agent-avatar=""
+            onError={() => setFailed(true)}
+          />
+        </Show>
+      }
+    >
+      {(provider) => (
+        <span
+          aria-hidden="true"
+          data-agent-avatar=""
+          data-external-agent-mark={provider()}
+          class={cn('inline-block shrink-0 bg-foreground', props.class)}
+        />
+      )}
     </Show>
   )
 }

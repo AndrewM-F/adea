@@ -163,6 +163,12 @@
       "development": "./src/chat/chat-transcript.tsx",
       "import": "./dist/chat/chat-transcript.js"
     },
+    "./chat/chat-history-rail": {
+      "types": "./dist/chat/chat-history-rail.d.ts",
+      "solid": "./src/chat/chat-history-rail.tsx",
+      "development": "./src/chat/chat-history-rail.tsx",
+      "import": "./dist/chat/chat-history-rail.js"
+    },
     "./chat/chat-usage": {
       "types": "./dist/chat/chat-usage.d.ts",
       "solid": "./src/chat/chat-usage.tsx",

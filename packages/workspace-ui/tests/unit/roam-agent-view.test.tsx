@@ -62,6 +62,20 @@ const button = (root: HTMLElement, name: string) =>
   [...root.querySelectorAll('button')].find(
     (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === name
   )
+async function chooseOption(root: HTMLElement, name: string) {
+  await until(() => button(root, 'More options') !== undefined)
+  const trigger = button(root, 'More options')!
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  trigger.click()
+  const item = () =>
+    [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(
+      (each) => each.textContent?.trim() === name
+    )
+  await until(() => item() !== undefined)
+  const target = item()!
+  target.focus()
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+}
 
 const idle = { working: false, parts: [], tools: [], compactions: [] }
 const snapshot = {
@@ -121,6 +135,7 @@ describe('the Roam session view', () => {
     await until(() => watch() !== undefined)
     const opening = () => root.querySelector('[aria-label="Opening this conversation"]')
     expect(opening()).not.toBeNull()
+    expect(opening()?.getAttribute('data-shape')).toBe('chat')
     expect(root.textContent).not.toContain('What should we work on?')
     watch()!.handlers.onEvent({ type: 'waiting' })
     await settle()
@@ -165,9 +180,8 @@ describe('the Roam session view', () => {
     ))
     await until(() => root.textContent?.includes('Hello agent') === true)
     expect(root.textContent).not.toContain('Files of s1')
-    button(root, 'Files')!.click()
+    await chooseOption(root, 'Files')
     await until(() => root.textContent?.includes('Files of s1') === true)
-    expect(button(root, 'Files')!.getAttribute('aria-pressed')).toBe('true')
     button(root, 'Close files')!.click()
     await until(() => root.textContent?.includes('Files of s1') === false)
     expect(root.textContent).toContain('Hello agent')
@@ -187,7 +201,7 @@ describe('the Roam session view', () => {
     ))
     await until(() => root.querySelector('[data-roam-composer] textarea') !== null)
     const panel = () => root.querySelector<HTMLElement>('[data-roam-side-view]')
-    button(root, 'Files')!.click()
+    await chooseOption(root, 'Files')
     await until(() => panel()?.contains(document.activeElement) === true)
     await until(() => panel()!.querySelector('input') !== null)
     // A field in the view keeps its Escape.
@@ -223,17 +237,36 @@ describe('the Roam session view', () => {
     expect(button(root, 'Expand files')).toBeUndefined()
   })
 
-  test('offers the views in the options menu, and the most used ones as buttons', async () => {
+  test('offers search, add people, conversation details, and all views in the options menu', async () => {
     const { roam } = open()
+    let searched = 0
     const views = [namedView('files', 'Files', true), namedView('prompt', 'Prompt', false)]
     const root = show(() => (
-      <RoamAgentView roam={roam} session="s1" conversation="1" title="T" sideViews={views} />
+      <RoamAgentView
+        roam={roam}
+        session="s1"
+        conversation="1"
+        title="Fix the build"
+        onOpenSearch={() => {
+          searched += 1
+        }}
+        sideViews={views}
+      />
     ))
-    expect(await openHeaderOptions()).toEqual(['prompt'])
+    await until(() => button(root, 'Search this conversation') !== undefined)
+    button(root, 'Search this conversation')!.click()
+    expect(searched).toBe(1)
+    expect(button(root, 'Add people or agents')).toBeDefined()
+    button(root, 'Open conversation details')!.click()
+    await until(() => document.querySelector('[data-conversation-details]') !== null)
+    expect(document.querySelector('[data-conversation-details]')?.textContent).toContain('Pi Roam')
+    expect(document.querySelector('[data-conversation-details]')?.textContent).toContain('s1')
+    expect(button(root, 'Files')).toBeUndefined()
     expect(button(root, 'Prompt')).toBeUndefined()
+    expect(await openHeaderOptions()).toEqual(['files', 'prompt'])
     await chooseHeaderOption('prompt')
     await until(() => root.textContent?.includes('Prompt of s1') === true)
-    button(root, 'Files')!.click()
+    await chooseHeaderOption('files')
     await until(() => root.textContent?.includes('Files of s1') === true)
   })
 

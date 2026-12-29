@@ -38,8 +38,8 @@ const Transcript = lazyComponent(
   async () => (await import('@adea-ai/dev-view/chat')).ChatTranscript,
   {
     loading: () => (
-      <div class="p-4">
-        <LoadingSkeleton label="Loading the conversation" shape="lines" count={6} />
+      <div class="px-4 py-6">
+        <LoadingSkeleton label="Loading the conversation" shape="chat" count={2} />
       </div>
     ),
   }
@@ -133,7 +133,12 @@ export function DevChat(props: {
             <Show
               when={failed()}
               fallback={
-                <LoadingSkeleton label="Loading the conversation" shape="lines" count={6} />
+                <LoadingSkeleton
+                  label="Loading the conversation"
+                  shape="chat"
+                  count={2}
+                  class="my-2"
+                />
               }
             >
               {(why) => (

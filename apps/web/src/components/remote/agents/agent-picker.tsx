@@ -14,7 +14,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
-import { agentAvatarSrc } from '@adea-ai/workspace-ui/agent-avatars'
+import { agentAvatarSrc, externalAgentMarkProvider } from '@adea-ai/workspace-ui/agent-avatars'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
 import { loadRemoteAgents, type RemoteAgent } from '../../../lib/remote-chat'
@@ -100,21 +100,41 @@ export function AgentPicker(props: {
 
   const agentRows = (rows: readonly RemoteAgent[]) => (
     <For each={rows}>
-      {(entry) => (
-        <PickerRow
-          media={
-            <Avatar size="md">
-              <AvatarImage src={agentAvatarSrc(entry.agent)} alt="" />
-              <AvatarFallback name={entry.agent.name} />
-            </Avatar>
-          }
-          title={entry.agent.name}
-          detail={agentDetail(entry)}
-          current={isCurrent(entry)}
-          disabled={entry.agent.external?.state === 'pending'}
-          onChoose={() => choose(entry)}
-        />
-      )}
+      {(entry) => {
+        const src = () => agentAvatarSrc(entry.agent)
+        const externalMark = () => externalAgentMarkProvider(src())
+        return (
+          <PickerRow
+            media={
+              <Avatar size="md">
+                <Show
+                  when={externalMark()}
+                  fallback={
+                    <>
+                      <AvatarImage src={src()} alt="" />
+                      <AvatarFallback name={entry.agent.name} />
+                    </>
+                  }
+                >
+                  {(provider) => (
+                    <span class="flex size-full items-center justify-center bg-card text-foreground">
+                      <span
+                        data-external-agent-mark={provider()}
+                        class="inline-block size-5 bg-current"
+                      />
+                    </span>
+                  )}
+                </Show>
+              </Avatar>
+            }
+            title={entry.agent.name}
+            detail={agentDetail(entry)}
+            current={isCurrent(entry)}
+            disabled={entry.agent.external?.state === 'pending'}
+            onChoose={() => choose(entry)}
+          />
+        )
+      }}
     </For>
   )
 

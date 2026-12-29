@@ -19,6 +19,12 @@ import {
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import {
+  CHAT_HISTORY_RAIL_GUTTER,
+  CHAT_HISTORY_RAIL_MIN_ITEMS,
+  ChatHistoryRail,
+  type ChatHistoryRailItem,
+} from '@adea-ai/dev-view/chat/chat-history-rail'
 import { CHAT_INPUT_FRAME_CLASS } from '@adea-ai/dev-view/chat/chat-input'
 import { Download, Info, MailCheck, Search, Share2, UserPlus, Users } from '@lucide/solid'
 import {
@@ -38,6 +44,7 @@ import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 import { Portal, type JSX } from '@solidjs/web'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -47,6 +54,7 @@ import {
   ThreadPanel as SharedThreadPanel,
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { focusDropped, keepFocusWithin } from './keep-focus'
 import { createClientRequestId, leadRequestedChoicesKey } from './request-id'
 import { agentMemoryService } from './agent-memory-service'
@@ -55,9 +63,11 @@ import { octyDefaultPayer } from './octy-payer'
 import { keyedRows } from './keyed-rows'
 import {
   canAddPeopleToConversation,
+  isExternalAgentConversation,
   isWorkspaceLeadConversation,
   messageSubmissionOutcome,
 } from './lead-conversation-model'
+import { conversationHistoryRailItems } from './conversation-history-rail'
 import {
   composerFailureMessage,
   draftWithoutSent,
@@ -99,7 +109,7 @@ import {
   type MachineApprovalReview,
 } from './machine-picker'
 import { machineSelection } from './machine-selection'
-import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { WorkspaceEmpty, WorkspaceError } from './workspace-states'
 import { agentAvatarSrc } from './agent-avatars'
 import type { ExternalAgentWaiting } from './external-agent-waiting'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
@@ -521,8 +531,10 @@ export function ConversationSurface(props: {
     }
   )
   const [leadReceipt, setLeadReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
-  // Bumped by every message posted to an agent that lives with a provider, so its status follows it.
-  const [externalSent, setExternalSent] = createSignal(0)
+  // Updated on every message posted to an agent that lives with a provider, so its status follows it.
+  const [externalSent, setExternalSent] = createSignal<
+    Readonly<{ channelId: string; messageId: string; count: number }> | undefined
+  >()
   const [externalWaiting, setExternalWaiting] = createSignal<ExternalAgentWaiting>()
   // The lead turn the controls show, so a follow-up typed while it runs joins its run (#386).
   const [shownLeadTurn, setShownLeadTurn] = createSignal<ApiLeadTurnStatus | null>(null)
@@ -1009,10 +1021,14 @@ export function ConversationSurface(props: {
   // The answer awaited from an agent that lives with a provider. The event stream can bring it
   // before its delivery reads answered, and then it is no longer awaited.
   const awaitedExternal = createMemo(() => {
-    const waiting = externalWaiting()
     const agent = directAgent()
-    if (!waiting || waiting.channelId !== openChannelId()) return undefined
     if (!agent?.external || agent.external.state === 'revoked') return undefined
+    const optimistic = shownOptimisticMessage()
+    if (optimistic && isExternalAgentConversation(props.channel, agent)) {
+      return { agent, phase: 'sending' as const, since: optimistic.createdAt }
+    }
+    const waiting = externalWaiting()
+    if (!waiting || waiting.channelId !== openChannelId()) return undefined
     const { messageId, phase } = waiting
     const answered = rootMessages().some(
       ({ replyToMessageId, sender }) =>
@@ -1022,6 +1038,10 @@ export function ConversationSurface(props: {
     const asked = messageId ?? newestUserMessageId()
     return { agent, phase, since: rootMessages().find(({ id }) => id === asked)?.createdAt }
   })
+  const openingMessages = () =>
+    (messageQuery.isPending || !pageBelongsToChannel()) &&
+    !messageQuery.isError &&
+    !messages().length
   /**
    * Voice mode in an Agent conversation: the first Agent reply to the spoken message, never one to
    * an earlier message still being answered, read aloud by the composer. Undefined when none
@@ -1524,7 +1544,13 @@ export function ConversationSurface(props: {
         return { clearDraft: false, sent: Boolean(created.message?.id) }
       }
       if (!stillCurrent()) return sentAway()
-      if (submittedAgent?.external) setExternalSent((count) => count + 1)
+      if (submittedAgent?.external && submittedChannelId) {
+        setExternalSent((previous) => ({
+          channelId: submittedChannelId,
+          messageId: created.message.id,
+          count: (previous?.count ?? 0) + 1,
+        }))
+      }
       if (created.leadTurn) {
         unpreparedTurns.sent(created.leadTurn.intentId)
         setLeadReceipt({
@@ -1709,6 +1735,16 @@ export function ConversationSurface(props: {
       previous.dayLabel === next.dayLabel &&
       sameShownMessage(previous.message, next.message)
   )
+  let railCache = new Map<string, ChatHistoryRailItem>()
+  const railItems = createMemo<readonly ChatHistoryRailItem[]>(
+    () => {
+      const next = conversationHistoryRailItems(transcriptWindow.shown(), railCache)
+      railCache = new Map(next.map((item) => [item.key, item]))
+      return next
+    },
+    { equals: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]) }
+  )
+  const railShown = () => railItems().length >= CHAT_HISTORY_RAIL_MIN_ITEMS
   // A screen reader reads out what is added to the transcript. Only a new message is news: a
   // conversation as it opens and older history land silently. Counts those landings.
   let landings = 0
@@ -1748,9 +1784,27 @@ export function ConversationSurface(props: {
       <Show when={directAgent()}>
         {(agent) => (
           <Show
-            when={isWorkspaceLeadConversation(channel(), directAgent()) ? props.client : undefined}
+            when={
+              isWorkspaceLeadConversation(channel(), directAgent()) && !directAgent()?.external
+                ? props.client
+                : undefined
+            }
             keyed
-            fallback={<AgentStatusBadge agent={agent()} />}
+            fallback={
+              <Show
+                when={agent().external && openingMessages()}
+                fallback={
+                  <Show
+                    when={agent().external && awaitedExternal()}
+                    fallback={<AgentStatusBadge agent={agent()} />}
+                  >
+                    <StatusChip role="status" tone="pending" label="Working" />
+                  </Show>
+                }
+              >
+                <StatusChip role="status" tone="pending" label="Opening" />
+              </Show>
+            }
           >
             {(client) => (
               <Loading fallback={null}>
@@ -1966,9 +2020,7 @@ export function ConversationSurface(props: {
                 />
                 <Show
                   when={
-                    isWorkspaceLeadConversation(channel(), directAgent()) &&
-                    props.client &&
-                    directAgent()?.external
+                    isExternalAgentConversation(channel(), directAgent()) && props.client
                       ? { client: props.client, agent: directAgent()! }
                       : undefined
                   }
@@ -1984,7 +2036,14 @@ export function ConversationSurface(props: {
                             external: NonNullable<AgentSummary['external']>
                           }
                         }
-                        sentKey={externalSent()}
+                        sentKey={
+                          externalSent()?.channelId === openChannelId() ? externalSent()!.count : 0
+                        }
+                        sentMessageId={
+                          externalSent()?.channelId === openChannelId()
+                            ? externalSent()!.messageId
+                            : undefined
+                        }
                         onTimelineChange={() => messageQuery.refetch()}
                         onWaitingChange={setExternalWaiting}
                       />
@@ -2056,7 +2115,8 @@ export function ConversationSurface(props: {
                 controls={
                   <Show
                     when={
-                      isWorkspaceLeadConversation(channel(), directAgent()) ||
+                      (isWorkspaceLeadConversation(channel(), directAgent()) &&
+                        !directAgent()?.external) ||
                       (isActiveGroup() && addressing()?.canRunLead() !== false)
                         ? props.client
                         : undefined
@@ -2071,7 +2131,8 @@ export function ConversationSurface(props: {
                         <Show
                           when={
                             props.showWorkspaceMachinePicker &&
-                            isWorkspaceLeadConversation(channel(), directAgent())
+                            isWorkspaceLeadConversation(channel(), directAgent()) &&
+                            !directAgent()?.external
                           }
                         >
                           <WorkspaceMachinePicker workspaceId={props.workspaceId} />
@@ -2092,7 +2153,8 @@ export function ConversationSurface(props: {
                 footer={
                   <Show
                     when={
-                      isWorkspaceLeadConversation(channel(), directAgent())
+                      isWorkspaceLeadConversation(channel(), directAgent()) &&
+                      !directAgent()?.external
                         ? props.client
                         : undefined
                     }
@@ -2115,221 +2177,233 @@ export function ConversationSurface(props: {
           <Show when={props.threadRootMessageId ? threadHost() : undefined}>
             {(host) => <Portal mount={host()}>{threadPanel()}</Portal>}
           </Show>
-          <MessageScroller
-            data-conventional-transcript=""
-            gutter
-            ref={setTranscript}
-            resetKey={openChannelId()}
-            hasOlder={transcriptWindow.hidden() > 0 || olderBefore() !== undefined}
-            loadingOlder={loadingOlder()}
-            onLoadOlder={() => (transcriptWindow.reveal() ? undefined : loadOlder())}
-            initialReadingPosition={
-              cachedTranscript(
-                props.workspaceId,
-                audienceEpoch(),
-                props.currentUserId,
-                openChannelId()
-              )?.readingPosition
-            }
-            onReadingPositionChange={(position) => {
-              // The engine's identity reset re-pins the outgoing transcript to
-              // the bottom and reports that synthesized position before this
-              // component's channel-switch effect has saved the reader's place.
-              // Reports that arrive while the channel prop has already moved on
-              // are internal repositioning, not reader intent — drop them or
-              // the switch-away save captures a bottom pin instead of where
-              // the reader actually was.
-              if (props.channel?.id !== loadedChannelId) return
-              liveReadingPosition = position
-              if (followPending && position.following) {
-                // After the frame: the scroller is mid-pin while it reports.
-                requestAnimationFrame(() => {
-                  if (!followPending) return
-                  followPending = false
-                  if (!liveReadingPosition.following) return
-                  // A row that landed since the report is not pinned yet, so the view is short
-                  // of the end: a trim now reads as scrolling up. The next report trims.
-                  const view = transcript()
-                  if (view && view.scrollHeight - view.scrollTop - view.clientHeight > 2)
-                    followPending = true
-                  else followNewest()
-                })
-              }
-            }}
-            role="log"
-            aria-live={heard() === landing() ? 'polite' : 'off'}
-            aria-label={`${directAgent()?.name ?? channel().title} message history`}
-            onScroll={(event) => {
-              liveReadingPosition = {
-                top: event.currentTarget.scrollTop,
-                following: liveReadingPosition.following,
-              }
-            }}
+          <div
+            class="@container/chat-thread relative flex min-h-0 flex-1 flex-col"
+            data-chat-thread=""
           >
-            <Show
-              when={
-                (messageQuery.isPending || !pageBelongsToChannel()) &&
-                !messageQuery.isError &&
-                !messages().length
+            <MessageScroller
+              data-conventional-transcript=""
+              gutter
+              ref={setTranscript}
+              resetKey={openChannelId()}
+              hasOlder={transcriptWindow.hidden() > 0 || olderBefore() !== undefined}
+              loadingOlder={loadingOlder()}
+              onLoadOlder={() => (transcriptWindow.reveal() ? undefined : loadOlder())}
+              initialReadingPosition={
+                cachedTranscript(
+                  props.workspaceId,
+                  audienceEpoch(),
+                  props.currentUserId,
+                  openChannelId()
+                )?.readingPosition
               }
-            >
-              <WorkspaceSkeleton label="Loading messages" />
-            </Show>
-            <Show when={messageQuery.isError && !messages().length}>
-              <WorkspaceError
-                error={messageQuery.error}
-                retry={() => void messageQuery.refetch()}
-              />
-            </Show>
-            <Show
-              when={
-                !messageQuery.isPending &&
-                !messageQuery.isError &&
-                pageBelongsToChannel() &&
-                !transcriptMessages().length &&
-                olderBefore() === undefined &&
-                !shownOptimisticMessage()
-              }
-              fallback={
-                <>
-                  <For each={transcriptRows()}>
-                    {(entry) => (
-                      <>
-                        <Show when={entry.item().showDayDivider}>
-                          <MessageDayDivider label={entry.item().dayLabel} role="separator" />
-                        </Show>
-                        <MessageRow
-                          agents={agentById()}
-                          artifacts={artifactById()}
-                          currentUserId={rowReader()}
-                          message={entry.item().message}
-                          notSent={notSent().has(entry.item().message.id)}
-                          retry={retryOf(entry.item().message.id)}
-                          highlighted={entry.item().message.id === props.searchTargetMessageId}
-                          onOpenTask={props.onOpenTask}
-                          onOpenThread={props.onThreadChange}
-                          onThreadIntent={prefetchThread}
-                          privateContent={props.privateContent}
-                          rowSizes={rowSizes}
-                          voice={props.voice}
-                          task={
-                            entry.item().message.taskId
-                              ? taskById().get(entry.item().message.taskId!)
-                              : undefined
-                          }
-                          turns={
-                            addressing() &&
-                            (entry.item().message.hasGroupAddressRequest ||
-                              addressing()?.activeMessageIds().has(entry.item().message.id)) ? (
-                              <Loading fallback={null}>
-                                <MessageTurns
-                                  addressing={addressing()!}
-                                  messageId={entry.item().message.id}
-                                  hasRequest={entry.item().message.hasGroupAddressRequest}
-                                />
-                              </Loading>
-                            ) : undefined
-                          }
-                        />
-                      </>
-                    )}
-                  </For>
-                  <Show when={shownOptimisticMessage()}>
-                    {(message) => (
-                      <MessageRow
-                        agents={agentById()}
-                        artifacts={artifactById()}
-                        message={message()}
-                        onOpenTask={props.onOpenTask}
-                        onOpenThread={props.onThreadChange}
-                        onThreadIntent={prefetchThread}
-                        pending
-                        privateContent={props.privateContent}
-                      />
-                    )}
-                  </Show>
-                </>
-              }
-            >
-              {/* A conversation with no message yet reads like a new one: the question alone. */}
-              <div class="flex min-h-full items-center justify-center px-4 py-10">
-                <Heading as="h2" size="title" class="text-center">
-                  What should we work on?
-                </Heading>
-              </div>
-            </Show>
-            <Show when={awaitedExternal()}>
-              {(awaited) => (
-                <div aria-live="off" class={CHAT_INPUT_FRAME_CLASS}>
-                  <Loading fallback={null}>
-                    <ExternalAgentWaitingRow
-                      name={awaited().agent.name}
-                      avatar={agentAvatarSrc(awaited().agent)}
-                      phase={awaited().phase}
-                      since={awaited().since}
-                    />
-                  </Loading>
-                </div>
-              )}
-            </Show>
-            {/* The turn under way is the end of the conversation: its state, payer, approvals and work
-                scroll with the messages instead of growing over them beside the composer. Its clocks
-                and progress are not messages, so the log does not announce them. */}
-            <Show
-              when={
-                isWorkspaceLeadConversation(channel(), directAgent()) && !directAgent()?.external
-              }
+              onReadingPositionChange={(position) => {
+                // The engine's identity reset re-pins the outgoing transcript to
+                // the bottom and reports that synthesized position before this
+                // component's channel-switch effect has saved the reader's place.
+                // Reports that arrive while the channel prop has already moved on
+                // are internal repositioning, not reader intent — drop them or
+                // the switch-away save captures a bottom pin instead of where
+                // the reader actually was.
+                if (props.channel?.id !== loadedChannelId) return
+                liveReadingPosition = position
+                if (followPending && position.following) {
+                  // After the frame: the scroller is mid-pin while it reports.
+                  requestAnimationFrame(() => {
+                    if (!followPending) return
+                    followPending = false
+                    if (!liveReadingPosition.following) return
+                    // A row that landed since the report is not pinned yet, so the view is short
+                    // of the end: a trim now reads as scrolling up. The next report trims.
+                    const view = transcript()
+                    if (view && view.scrollHeight - view.scrollTop - view.clientHeight > 2)
+                      followPending = true
+                    else followNewest()
+                  })
+                }
+              }}
+              role="log"
+              aria-live={heard() === landing() ? 'polite' : 'off'}
+              aria-label={`${directAgent()?.name ?? channel().title} message history`}
+              onScroll={(event) => {
+                liveReadingPosition = {
+                  top: event.currentTarget.scrollTop,
+                  following: liveReadingPosition.following,
+                }
+              }}
             >
               <div
-                data-slot="conversation-turn"
-                aria-live="off"
-                class={cn('flex min-w-0 flex-col gap-2', CHAT_INPUT_FRAME_CLASS)}
+                class={cn('min-h-full', railShown() && CHAT_HISTORY_RAIL_GUTTER)}
+                data-chat-column=""
               >
-                <Show when={props.client} keyed>
-                  {(client) => (
-                    <Loading fallback={null}>
-                      <LeadTurnControls
-                        client={client}
-                        workspaceId={props.workspaceId}
-                        channelId={openChannelId()}
-                        audienceEpoch={audienceEpoch()}
-                        receipt={leadReceipt()}
-                        sent={leadReceipt() !== null}
-                        newestUserMessageId={newestUserMessageId()}
-                        answeredMessageId={answeredMessageId()}
-                        sentAt={(messageId) =>
-                          messages().find(({ id }) => id === messageId)?.createdAt
-                        }
-                        onTimelineChange={() => void messageQuery.refetch()}
-                        onSendRefused={sendRefused}
-                        onSendAgain={sendAgain}
-                        onTurnChange={setShownLeadTurn}
-                        agentAvatar={agentAvatarSrc(directAgent())}
-                      />
-                    </Loading>
+                <Show when={openingMessages()}>
+                  <LoadingSkeleton label="Loading messages" shape="chat" count={2} class="my-4" />
+                </Show>
+                <Show when={messageQuery.isError && !messages().length}>
+                  <WorkspaceError
+                    error={messageQuery.error}
+                    retry={() => void messageQuery.refetch()}
+                  />
+                </Show>
+                <Show
+                  when={
+                    !messageQuery.isPending &&
+                    !messageQuery.isError &&
+                    pageBelongsToChannel() &&
+                    !transcriptMessages().length &&
+                    olderBefore() === undefined &&
+                    !shownOptimisticMessage()
+                  }
+                  fallback={
+                    <>
+                      <For each={transcriptRows()}>
+                        {(entry) => (
+                          <>
+                            <Show when={entry.item().showDayDivider}>
+                              <MessageDayDivider label={entry.item().dayLabel} role="separator" />
+                            </Show>
+                            <MessageRow
+                              agents={agentById()}
+                              artifacts={artifactById()}
+                              currentUserId={rowReader()}
+                              message={entry.item().message}
+                              notSent={notSent().has(entry.item().message.id)}
+                              retry={retryOf(entry.item().message.id)}
+                              highlighted={entry.item().message.id === props.searchTargetMessageId}
+                              onOpenTask={props.onOpenTask}
+                              onOpenThread={props.onThreadChange}
+                              onThreadIntent={prefetchThread}
+                              privateContent={props.privateContent}
+                              rowSizes={rowSizes}
+                              voice={props.voice}
+                              task={
+                                entry.item().message.taskId
+                                  ? taskById().get(entry.item().message.taskId!)
+                                  : undefined
+                              }
+                              turns={
+                                addressing() &&
+                                (entry.item().message.hasGroupAddressRequest ||
+                                  addressing()?.activeMessageIds().has(entry.item().message.id)) ? (
+                                  <Loading fallback={null}>
+                                    <MessageTurns
+                                      addressing={addressing()!}
+                                      messageId={entry.item().message.id}
+                                      hasRequest={entry.item().message.hasGroupAddressRequest}
+                                    />
+                                  </Loading>
+                                ) : undefined
+                              }
+                            />
+                          </>
+                        )}
+                      </For>
+                      <Show when={shownOptimisticMessage()}>
+                        {(message) => (
+                          <MessageRow
+                            agents={agentById()}
+                            artifacts={artifactById()}
+                            message={message()}
+                            onOpenTask={props.onOpenTask}
+                            onOpenThread={props.onThreadChange}
+                            onThreadIntent={prefetchThread}
+                            pending
+                            privateContent={props.privateContent}
+                          />
+                        )}
+                      </Show>
+                    </>
+                  }
+                >
+                  {/* A conversation with no message yet reads like a new one: the question alone. */}
+                  <div class="flex min-h-full items-center justify-center px-4 py-10">
+                    <Heading as="h2" size="title" class="text-center">
+                      What should we work on?
+                    </Heading>
+                  </div>
+                </Show>
+                <Show when={awaitedExternal()}>
+                  {(awaited) => (
+                    <div aria-live="off" class="mx-auto w-full max-w-3xl py-2">
+                      <Loading fallback={null}>
+                        <ExternalAgentWaitingRow
+                          name={awaited().agent.name}
+                          avatar={agentAvatarSrc(awaited().agent)}
+                          phase={awaited().phase}
+                          since={awaited().since}
+                        />
+                      </Loading>
+                    </div>
                   )}
                 </Show>
-                {/* What the agent proposed to remember in this chat, for the person's review. */}
+                {/* The turn under way is the end of the conversation: its state, payer, approvals and work
+                scroll with the messages instead of growing over them beside the composer. Its clocks
+                and progress are not messages, so the log does not announce them. */}
                 <Show
-                  when={props.client && directAgent()?.keepsMemory ? directAgent()!.id : undefined}
-                  keyed
+                  when={
+                    isWorkspaceLeadConversation(channel(), directAgent()) &&
+                    !directAgent()?.external
+                  }
                 >
-                  {/* Keyed on the Agent's id: a re-read list of the same Agents keeps the card. */}
-                  {(agentId) => (
-                    <Loading fallback={null}>
-                      <AgentMemoryReviewCard
-                        service={agentMemoryService(props.client!, () => props.workspaceId)}
-                        agentId={agentId}
-                        agentName={directAgent()?.name ?? ''}
-                        channelId={openChannelId()}
-                        refreshKey={`${shownLeadTurn()?.intentId ?? ''}:${shownLeadTurn()?.state ?? ''}`}
-                      />
-                    </Loading>
-                  )}
+                  <div
+                    data-slot="conversation-turn"
+                    aria-live="off"
+                    class={cn('flex min-w-0 flex-col gap-2', CHAT_INPUT_FRAME_CLASS)}
+                  >
+                    <Show when={props.client} keyed>
+                      {(client) => (
+                        <Loading fallback={null}>
+                          <LeadTurnControls
+                            client={client}
+                            workspaceId={props.workspaceId}
+                            channelId={openChannelId()}
+                            audienceEpoch={audienceEpoch()}
+                            receipt={leadReceipt()}
+                            sent={leadReceipt() !== null}
+                            newestUserMessageId={newestUserMessageId()}
+                            answeredMessageId={answeredMessageId()}
+                            sentAt={(messageId) =>
+                              messages().find(({ id }) => id === messageId)?.createdAt
+                            }
+                            onTimelineChange={() => void messageQuery.refetch()}
+                            onSendRefused={sendRefused}
+                            onSendAgain={sendAgain}
+                            onTurnChange={setShownLeadTurn}
+                            agentAvatar={agentAvatarSrc(directAgent())}
+                          />
+                        </Loading>
+                      )}
+                    </Show>
+                    {/* What the agent proposed to remember in this chat, for the person's review. */}
+                    <Show
+                      when={
+                        props.client && directAgent()?.keepsMemory ? directAgent()!.id : undefined
+                      }
+                      keyed
+                    >
+                      {/* Keyed on the Agent's id: a re-read list of the same Agents keeps the card. */}
+                      {(agentId) => (
+                        <Loading fallback={null}>
+                          <AgentMemoryReviewCard
+                            service={agentMemoryService(props.client!, () => props.workspaceId)}
+                            agentId={agentId}
+                            agentName={directAgent()?.name ?? ''}
+                            channelId={openChannelId()}
+                            refreshKey={`${shownLeadTurn()?.intentId ?? ''}:${shownLeadTurn()?.state ?? ''}`}
+                          />
+                        </Loading>
+                      )}
+                    </Show>
+                  </div>
                 </Show>
               </div>
-            </Show>
-          </MessageScroller>
+            </MessageScroller>
+            <ChatHistoryRail
+              items={railItems}
+              scroller={transcript}
+              class="@max-[26rem]/chat-thread:hidden"
+            />
+          </div>
         </ConversationPane>
       )}
     </Show>

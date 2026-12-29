@@ -18,6 +18,7 @@ const {
   setAgentAvatar,
   uploadedAgentAvatar,
 } = await import('../../src/agent-avatars')
+const { ConversationAvatar } = await import('../../src/conversation-avatar')
 
 const PHOTO = 'data:image/webp;base64,UklGRg=='
 const disposers: Array<() => void> = []
@@ -112,5 +113,28 @@ describe('agent avatars', () => {
     )
     expect(host.querySelectorAll('img[data-agent-avatar]').length).toBe(1)
     expect(host.querySelectorAll('svg').length).toBe(1)
+  })
+
+  test('external agent icons render themed marks instead of white-backed images', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const grokSrc = agentAvatarSrc({ id: 'grok-1', external: { provider: 'grok_bot' } })
+    const dotSrc = agentAvatarSrc({ id: 'dot-1', external: { provider: 'openai_dot' } })
+    disposers.push(
+      render(
+        () => (
+          <>
+            <AgentAvatarMark src={grokSrc} class="size-4" />
+            <AgentAvatarMark src={dotSrc} class="size-4" />
+            <ConversationAvatar kind="agent" avatarRef={grokSrc} />
+            <ConversationAvatar kind="agent" avatarRef={dotSrc} />
+          </>
+        ),
+        host
+      )
+    )
+    expect(host.querySelectorAll('img').length).toBe(0)
+    expect(host.querySelectorAll('[data-external-agent-mark="grok_bot"]').length).toBe(2)
+    expect(host.querySelectorAll('[data-external-agent-mark="openai_dot"]').length).toBe(2)
   })
 })

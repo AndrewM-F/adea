@@ -158,9 +158,12 @@ export function WorkspaceSearchDialog(props: {
   /** Sessions and messages of this workspace's Roam join the results when it is in use. */
   roam?: RoamConnection<RoamSearchOps>
   scopeChannelId?: string
+  /** When set, scopes search to messages inside this Pi Roam session. */
+  scopeRoamSessionId?: string
   tasks: readonly TaskSummary[]
   workspaceId: string
 }) {
+  const scoped = () => Boolean(props.scopeChannelId || props.scopeRoamSessionId)
   const [query, setQuery] = createSignal('')
   const [debouncedQuery, setDebouncedQuery] = createSignal('')
   // The row the person moved to, or none while the first row leads: a slower answer can add rows
@@ -190,7 +193,7 @@ export function WorkspaceSearchDialog(props: {
     props.client,
     () => props.workspaceId,
     debouncedQuery,
-    () => !props.scopeChannelId
+    () => !scoped()
   )
   // Why the search cannot answer is a toast: the results list keeps its place.
   const searching = () => props.open && debouncedQuery().length >= 2
@@ -206,11 +209,12 @@ export function WorkspaceSearchDialog(props: {
         : undefined,
     { key: 'workspace-search-unavailable' }
   )
-  // A conversation's own search stays inside that conversation, which Roam does not hold.
+  // A conversation's own search stays inside that conversation.
   const roamSearch = createRoamSearch(() => ({
     roam: props.scopeChannelId ? undefined : props.roam,
     query: debouncedQuery(),
     workspaceId: props.workspaceId,
+    ...(props.scopeRoamSessionId ? { sessionId: props.scopeRoamSessionId } : {}),
   }))
   createNoticeToast(
     () => props.open && roamSearch.failed() && 'Some sessions could not be searched. Try again.',
@@ -231,6 +235,7 @@ export function WorkspaceSearchDialog(props: {
   )
   // Message bodies are searched here, over the history this client has opened.
   const openedResults = createMemo((): readonly SearchResult[] => {
+    if (props.scopeRoamSessionId) return []
     const workspaceId = props.workspaceId
     const names = conversationNames()
     return searchOpenedMessages(queryClient, workspaceId, debouncedQuery(), {
@@ -259,12 +264,13 @@ export function WorkspaceSearchDialog(props: {
       workspaceId: props.workspaceId,
       privateContent: props.privateContent,
       scopeChannelId: props.scopeChannelId,
+      scopeRoamSessionId: props.scopeRoamSessionId,
       client: props.client,
       term: debouncedQuery(),
     }),
-    ({ workspaceId, privateContent, scopeChannelId, client, term }) => {
+    ({ workspaceId, privateContent, scopeChannelId, scopeRoamSessionId, client, term }) => {
       let active = true
-      if (!privateContent?.search || term.length < 2) {
+      if (!privateContent?.search || scopeRoamSessionId || term.length < 2) {
         setLocalAnswer({ term, results: [] })
         setLocalSearching(false)
         return
@@ -436,7 +442,7 @@ export function WorkspaceSearchDialog(props: {
     // The two palette entries sit at the end of the destinations; they are read from there
     // directly rather than by filtering every destination again.
     const match = fuzzyMatcher(live)
-    const paletteMatches = props.scopeChannelId
+    const paletteMatches = scoped()
       ? []
       : quickResults()
           .slice(-2)
@@ -444,14 +450,14 @@ export function WorkspaceSearchDialog(props: {
             (result) =>
               (result.kind === 'action' || result.kind === 'settings') && match(matchText(result))
           )
-    const commandMatches = props.scopeChannelId
+    const commandMatches = scoped()
       ? []
       : matchQuickResults(
           [...sessionCommands(props.workspaceId), ...appCommands(props.workspaceId)],
           live
         )
     // Settings the query names, each opening its section and flashing its row.
-    const settingMatches: readonly SearchResult[] = props.scopeChannelId
+    const settingMatches: readonly SearchResult[] = scoped()
       ? []
       : searchSettings(live).map((entry) => ({
           id: settingResultId(entry),
@@ -465,7 +471,7 @@ export function WorkspaceSearchDialog(props: {
       const openedIds = new Set(opened.map(({ id }) => id))
       // The Projects, conversations and Agents the query names stay at the top while messages
       // and the server's matches join below them; the server's copy of one is not shown twice.
-      const destinations = props.scopeChannelId
+      const destinations = scoped()
         ? []
         : matchQuickResults(quickResults().slice(0, -2), live, destinationLimitWithMessages)
       return mergeSearchResults(
@@ -479,10 +485,10 @@ export function WorkspaceSearchDialog(props: {
           localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
           typing()
         ),
-        props.scopeChannelId ? [] : stillMatching(remoteResults(), typing() || remote.isFetching)
+        scoped() ? [] : stillMatching(remoteResults(), typing() || remote.isFetching)
       )
     }
-    if (props.scopeChannelId) return []
+    if (scoped()) return []
     const quick = matchQuickResults(quickResults(), live)
     // Before anything is typed the destinations come first.
     return live
@@ -494,7 +500,7 @@ export function WorkspaceSearchDialog(props: {
   const searched = () => {
     const term = query().trim()
     return (
-      term.length >= (props.scopeChannelId ? 2 : 1) &&
+      term.length >= (scoped() ? 2 : 1) &&
       !typing() &&
       !remote.isFetching &&
       !localSearching() &&
@@ -508,7 +514,8 @@ export function WorkspaceSearchDialog(props: {
     resultRows().find((entry) => entry.key === selectedKey()) ?? resultRows()[0]
 
   createEffect(
-    () => [query().trim(), debouncedQuery(), props.scopeChannelId] as const,
+    () =>
+      [query().trim(), debouncedQuery(), props.scopeChannelId, props.scopeRoamSessionId] as const,
     () => {
       setSelectedKey(undefined)
     }
@@ -525,9 +532,9 @@ export function WorkspaceSearchDialog(props: {
       class="max-h-full overflow-y-auto"
       open={props.open}
       onClose={props.onClose}
-      title={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
+      title={scoped() ? 'Search this conversation' : 'Search workspace'}
       description={
-        props.scopeChannelId
+        scoped()
           ? 'Messages in this conversation.'
           : props.roam
             ? 'Projects, conversations, messages, Agents, and Tasks. Not documents or files.'
@@ -538,7 +545,7 @@ export function WorkspaceSearchDialog(props: {
           and remote hits; cmdk only owns selection and keyboard behavior. */}
       <Command
         class="h-auto"
-        label={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
+        label={scoped() ? 'Search this conversation' : 'Search workspace'}
         shouldFilter={false}
         vimBindings={false}
         value={selectedRow()?.key ?? ''}
@@ -553,9 +560,7 @@ export function WorkspaceSearchDialog(props: {
         <CommandInput
           value={query()}
           onValueChange={setQuery}
-          placeholder={
-            props.scopeChannelId ? 'Find a message' : 'Find a Project, conversation, Agent, or Task'
-          }
+          placeholder={scoped() ? 'Find a message' : 'Find a Project, conversation, Agent, or Task'}
           autofocus
         />
         <CommandList class="max-h-72" aria-label="Search results">
@@ -605,15 +610,17 @@ export function WorkspaceSearchDialog(props: {
       </Show>
       <Show when={debouncedQuery().length >= 2}>
         <CommandStatus role="status">
-          {props.roam && !props.scopeChannelId
-            ? "Searches your sessions and messages you've opened on this device."
-            : "Searches messages you've opened on this device."}
+          {props.scopeRoamSessionId
+            ? 'Searches messages in this conversation.'
+            : props.roam && !props.scopeChannelId
+              ? "Searches your sessions and messages you've opened on this device."
+              : "Searches messages you've opened on this device."}
         </CommandStatus>
       </Show>
       {/* Nothing typed is not a miss: an empty scoped search has no results yet. */}
       <Show when={searched() && !results().length}>
         <CommandStatus>
-          {props.scopeChannelId ? 'No message matches' : 'No workspace item matches'} “{query()}”.
+          {scoped() ? 'No message matches' : 'No workspace item matches'} “{query()}”.
         </CommandStatus>
       </Show>
       <CommandHint>↑↓ move · Enter open · Esc close</CommandHint>

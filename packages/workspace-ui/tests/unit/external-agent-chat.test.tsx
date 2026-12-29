@@ -229,3 +229,43 @@ test('a message that failed, or that nothing here delivers, is not waited for', 
   await pass(60_000)
   expect(chat.state.waiting).toBeUndefined()
 })
+
+test('a newly posted message is awaited even if mounted after an earlier answered delivery', async () => {
+  let deliveries: readonly ApiExternalAgentDeliveryStatus[] = [delivery('m1', 'answered')]
+  let waiting: ExternalAgentWaiting | undefined
+  dispose = render(
+    () => (
+      <ExternalAgentChatStatus
+        client={
+          {
+            channelExternalDeliveries: async () => ({ deliveries }),
+          } as never
+        }
+        workspaceId="workspace-1"
+        channelId="channel-1"
+        agent={
+          {
+            id: 'agent-dot',
+            external: {
+              provider: 'openai_dot',
+              state: 'ready',
+              webhookSet: true,
+              sharedContext: true,
+            },
+          } as never
+        }
+        sentKey={1}
+        sentMessageId="m2"
+        onTimelineChange={() => undefined}
+        onWaitingChange={(next) => (waiting = next)}
+      />
+    ),
+    document.body
+  )
+  expect(waiting).toMatchObject({ channelId: 'channel-1', messageId: 'm2', phase: 'sending' })
+  await pass()
+  expect(waiting).toMatchObject({ channelId: 'channel-1', messageId: 'm2', phase: 'sending' })
+  deliveries = [delivery('m2', 'sent'), delivery('m1', 'answered')]
+  await pass(3_000)
+  expect(waiting).toMatchObject({ channelId: 'channel-1', messageId: 'm2', phase: 'sent' })
+})

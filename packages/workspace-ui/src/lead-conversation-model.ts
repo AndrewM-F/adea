@@ -20,6 +20,25 @@ export function isWorkspaceLeadConversation(
   )
 }
 
+/**
+ * Whether a conversation is an active direct chat with an agent that lives with an external
+ * provider (Grok Bot, OpenAI dot). Unlike local lead agents, external agents in cloud workspaces do
+ * not set `runsLeadTurns`, so delivery status and waiting indicators follow this check directly.
+ */
+export function isExternalAgentConversation(
+  channel: ChannelSummary | undefined,
+  agent: AgentSummary | undefined
+): boolean {
+  return Boolean(
+    channel?.kind === 'direct_agent' &&
+    channel.lifecycleState === 'active' &&
+    agent?.lifecycleState === 'active' &&
+    agent.external &&
+    channel.agentId === agent.id &&
+    channel.workspaceId === agent.workspaceId
+  )
+}
+
 export function messageSubmissionOutcome(
   response: ApiMessageResponse,
   stillCurrent: boolean

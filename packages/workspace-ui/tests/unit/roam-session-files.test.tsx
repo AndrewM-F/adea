@@ -38,6 +38,11 @@ const agent = (location: object | null, subagents: object[] = []) => ({
   may: { send: true, stop: true, configure: true, archive: true },
 })
 
+const menuItem = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(
+    (each) => each.textContent?.trim() === name
+  )
+
 /** Opens a session, presses Files, and answers with the folder that was listed. */
 async function open(answer: object | 'refused', conversation = '1') {
   const fake = fakeRoam<RoamAgentOps>(
@@ -63,7 +68,13 @@ async function open(answer: object | 'refused', conversation = '1') {
     )
   )
   expect(fake.watches.some(({ op }) => op.startsWith('files.'))).toBe(false)
-  root.querySelector<HTMLButtonElement>('button[aria-label="Files"]')!.click()
+  const trigger = root.querySelector<HTMLButtonElement>('button[aria-label="More options"]')!
+  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+  trigger.click()
+  await until(() => menuItem('Files') !== undefined)
+  const target = menuItem('Files')!
+  target.focus()
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   await until(() => fake.live('files.list').length > 0)
   return { fake, root, input: fake.live('files.list')[0]!.input }
 }

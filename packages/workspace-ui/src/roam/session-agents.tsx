@@ -1,16 +1,12 @@
 /* The agents of a Roam session: its own, and the subagents it started. Each has a conversation. */
 import type { RoamAgentRow, RoamSessionAgent } from '@adea-ai/types/roam/sessions'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { Bot, Check } from '@lucide/solid'
+import { Check } from '@lucide/solid'
 import { For, Show } from 'solid-js'
 
 const RUN: Readonly<Record<RoamAgentRow['run'], string>> = {
@@ -20,9 +16,11 @@ const RUN: Readonly<Record<RoamAgentRow['run'], string>> = {
   idle: 'Done',
 }
 
-export function RoamAgentsMenu(props: {
+/** Menu items for switching between the main conversation and subagents inside the options menu. */
+export function RoamAgentsMenuItems(props: {
   agent: RoamSessionAgent
   current: string
+  separatorBefore?: boolean
   onOpen: (conversation: string) => void
   onArchive: (conversation: string, archived: boolean) => void
 }) {
@@ -46,47 +44,35 @@ export function RoamAgentsMenu(props: {
   )
   return (
     <Show when={props.agent.subagents.length + props.agent.archivedSubagents.length > 0}>
-      <DropdownMenu placement="bottom-end" gutter={4}>
-        <DropdownMenuTrigger
-          as={ActionButton}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Subagents"
-          tooltip="Subagents"
-          data-roam-agents=""
-        >
-          <Bot aria-hidden="true" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent hideArrow class="max-h-(--available-height) w-72 overflow-y-auto">
-          <DropdownMenuItem onSelect={() => props.onOpen(props.agent.main)}>
-            <span class="min-w-0 flex-1 truncate">Main conversation</span>
-            <Show when={!shown()}>
-              <Check class="size-4" aria-label="Shown now" />
-            </Show>
-          </DropdownMenuItem>
-          <Show when={props.agent.subagents.length > 0}>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Subagents</DropdownMenuLabel>
-              {rows(props.agent.subagents)}
-            </DropdownMenuGroup>
-          </Show>
-          <Show when={props.agent.archivedSubagents.length > 0}>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Archived</DropdownMenuLabel>
-              {rows(props.agent.archivedSubagents)}
-            </DropdownMenuGroup>
-          </Show>
-          <Show when={shown() && props.agent.may.archive}>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => props.onArchive(props.current, !archived())}>
-              {archived() ? 'Restore this subagent' : 'Archive this subagent'}
-            </DropdownMenuItem>
-          </Show>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <Show when={props.separatorBefore}>
+        <DropdownMenuSeparator />
+      </Show>
+      <DropdownMenuItem onSelect={() => props.onOpen(props.agent.main)}>
+        <span class="min-w-0 flex-1 truncate">Main conversation</span>
+        <Show when={!shown()}>
+          <Check class="size-4" aria-label="Shown now" />
+        </Show>
+      </DropdownMenuItem>
+      <Show when={props.agent.subagents.length > 0}>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Subagents</DropdownMenuLabel>
+          {rows(props.agent.subagents)}
+        </DropdownMenuGroup>
+      </Show>
+      <Show when={props.agent.archivedSubagents.length > 0}>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Archived</DropdownMenuLabel>
+          {rows(props.agent.archivedSubagents)}
+        </DropdownMenuGroup>
+      </Show>
+      <Show when={shown() && props.agent.may.archive}>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => props.onArchive(props.current, !archived())}>
+          {archived() ? 'Restore this subagent' : 'Archive this subagent'}
+        </DropdownMenuItem>
+      </Show>
     </Show>
   )
 }

@@ -13,9 +13,9 @@ import {
 import { useQueryClient } from '@tanstack/solid-query'
 import { AgentHqQueryProvider, useWorkspaceEventStream } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { notifyInfo, notifySuccess, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
-import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import {
   ConversationSurface,
   LeadApprovalAuthorityProvider,
@@ -328,15 +328,8 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
             !knowsWith()
           }
         >
-          <div
-            class="flex flex-col gap-2"
-            role="status"
-            aria-busy="true"
-            aria-label="Loading conversation"
-          >
-            <Skeleton class="h-16 w-3/4" />
-            <Skeleton class="h-16 w-2/3 self-end" />
-            <Skeleton class="h-16 w-3/4" />
+          <div class="px-4 py-6">
+            <LoadingSkeleton label="Loading conversation" shape="chat" count={2} />
           </div>
         </Match>
         <Match when={!channel()}>

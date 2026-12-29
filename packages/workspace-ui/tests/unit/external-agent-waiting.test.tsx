@@ -167,3 +167,140 @@ test('a chat shows the wait below the messages until the answer is there', async
   await until(() => document.querySelector('[data-message-id="m2"]') !== null, 'the answer')
   expect(row()).toBeNull()
 })
+
+for (const provider of ['grok_bot', 'openai_dot'] as const) {
+  test(`cloud-workspace ${provider} chat without runsLeadTurns shows progress indicator and history rail`, async () => {
+    const cloudAgent = {
+      id: `agent-${provider}`,
+      name: provider === 'grok_bot' ? 'Grok Bot' : 'OpenAI dot',
+      lifecycleState: 'active',
+      profile: { state: 'available' },
+      workspaceId: 'w-external-waiting',
+      external: { provider, state: 'ready', webhookSet: true, sharedContext: true },
+    } as unknown as AgentSummary
+    const cloudChannel = {
+      ...channel,
+      id: `c-${provider}`,
+      agentId: cloudAgent.id,
+      title: cloudAgent.name,
+    } as unknown as ChannelSummary
+    const stored = [
+      message(1, { channelId: cloudChannel.id, bodyText: 'First question' }),
+      message(2, {
+        channelId: cloudChannel.id,
+        bodyText: 'First answer',
+        replyToMessageId: 'm1',
+        sender: { kind: 'agent', agentId: cloudAgent.id },
+      }),
+      message(3, { channelId: cloudChannel.id, bodyText: 'Second question' }),
+    ]
+    const delivery: ApiExternalAgentDeliveryStatus = {
+      messageId: 'm3',
+      state: 'sent',
+      failureCode: null,
+      late: false,
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    dispose = render(
+      () => (
+        <QueryClientProvider client={queryClient}>
+          <ConversationSurface
+            agents={[cloudAgent]}
+            artifacts={[]}
+            channel={cloudChannel}
+            client={
+              {
+                channelExternalDeliveries: async () => ({ deliveries: [delivery] }),
+                listMessages: async () => ({ messages: [...stored] }),
+              } as never
+            }
+            currentUserId="me"
+            draft=""
+            onDraftChange={noop}
+            onOpenTask={noop}
+            onMarkRead={settled}
+            onMarkThreadRead={settled}
+            onMarkThreadUnread={settled}
+            onThreadDraftChange={noop}
+            onThreadChange={noop}
+            searchTargetMessageId={null}
+            tasks={[]}
+            threadDraft=""
+            threadRootMessageId={null}
+            workspaceId={cloudChannel.workspaceId}
+          />
+        </QueryClientProvider>
+      ),
+      document.body
+    )
+    await until(() => row() !== null, 'external agent progress indicator')
+    expect(row()?.querySelector(`[data-external-agent-mark="${provider}"]`)).not.toBeNull()
+    expect(document.querySelector('header [role="status"]')?.textContent).toBe('Working')
+    const railLines = document.querySelectorAll('[data-chat-history-rail] [data-chat-history-line]')
+    expect(railLines.length).toBe(2)
+  })
+}
+
+test('external agent chat shows centered chat skeleton and Opening status while messages load', async () => {
+  const grokAgent = {
+    id: 'agent-grok-loading',
+    name: 'Grok Bot',
+    lifecycleState: 'active',
+    profile: { state: 'available' },
+    workspaceId: 'w-external-waiting',
+    external: { provider: 'grok_bot', state: 'ready', webhookSet: true, sharedContext: true },
+  } as unknown as AgentSummary
+  const grokChannel = {
+    ...channel,
+    id: 'c-grok-loading',
+    agentId: grokAgent.id,
+    title: grokAgent.name,
+  } as unknown as ChannelSummary
+  let resolveMessages!: (value: { messages: OpenedMessage[] }) => void
+  const pendingMessages = new Promise<{ messages: OpenedMessage[] }>((resolve) => {
+    resolveMessages = resolve
+  })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  dispose = render(
+    () => (
+      <QueryClientProvider client={queryClient}>
+        <ConversationSurface
+          agents={[grokAgent]}
+          artifacts={[]}
+          channel={grokChannel}
+          client={
+            {
+              channelExternalDeliveries: async () => ({ deliveries: [] }),
+              listMessages: () => pendingMessages,
+            } as never
+          }
+          currentUserId="me"
+          draft=""
+          onDraftChange={noop}
+          onOpenTask={noop}
+          onMarkRead={settled}
+          onMarkThreadRead={settled}
+          onMarkThreadUnread={settled}
+          onThreadDraftChange={noop}
+          onThreadChange={noop}
+          searchTargetMessageId={null}
+          tasks={[]}
+          threadDraft=""
+          threadRootMessageId={null}
+          workspaceId={grokChannel.workspaceId}
+        />
+      </QueryClientProvider>
+    ),
+    document.body
+  )
+  const skeleton = document.querySelector<HTMLElement>(
+    '[data-slot="loading-skeleton"][data-shape="chat"]'
+  )
+  expect(skeleton).not.toBeNull()
+  expect(document.querySelector('header [role="status"]')?.textContent).toBe('Opening')
+  resolveMessages({ messages: [] })
+  await until(
+    () => document.querySelector('[data-slot="loading-skeleton"]') === null,
+    'skeleton cleared'
+  )
+})

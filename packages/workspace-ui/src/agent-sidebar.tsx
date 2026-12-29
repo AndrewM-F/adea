@@ -959,6 +959,8 @@ type Props = Readonly<{
   onRenameChannel: (channel: ChannelSummary, title: string) => Promise<void>
   onSelectChannel: (channelId: string) => void
   onToggleMobile: (open: boolean) => void
+  /** Top-bar breadcrumb when the open conversation is hosted outside the channel list (e.g. Pi Roam). */
+  activeBreadcrumb?: WorkspaceBreadcrumb
   status?: JSX.Element
   workspaceReady?: boolean
 }>
@@ -1023,17 +1025,18 @@ export function AgentSidebar(props: Props) {
       ...props.navigation.directAgentChannels,
       ...props.navigation.groupChannels,
     ].find((candidate) => candidate.id === id)
-    return channel
-      ? [
-          {
-            kind: 'leaf',
-            id: channel.id,
-            noun: 'Conversation',
-            label: { text: conversationLabel(channel), mono: false },
-            current: true,
-          },
-        ]
-      : []
+    if (channel) {
+      return [
+        {
+          kind: 'leaf',
+          id: channel.id,
+          noun: 'Conversation',
+          label: { text: conversationLabel(channel), mono: false },
+          current: true,
+        },
+      ]
+    }
+    return props.activeBreadcrumb ? [props.activeBreadcrumb] : []
   })
   onSettled(() => props.host.registerBreadcrumbs?.(breadcrumbs))
 
