@@ -561,6 +561,54 @@ function archiveRecord(
 /** The store is small, and a session made since the copy is lost with a damaged store. */
 const STORE_COPY_EVERY_MS = 60 * 60_000
 
+/** One scope's project and session store, and how it is read. Opening it writes nothing. */
+export function authorityStore(input: Readonly<{ dataDir: string; scope: Scope }>) {
+  const storeFile = authorityStoreFile(input.dataDir, input.scope)
+  const store = createDurableSqliteStore<AuthorityRecord>({
+    file: storeFile,
+    schemaVersion: AUTHORITY_SCHEMA_VERSION,
+    readableSchemaVersions: AUTHORITY_SCHEMA_VERSIONS_READ,
+    label: 'project/session authority',
+    scope: input.scope,
+  })
+  const emptyRecord = (): AuthorityRecord => ({
+    scope: input.scope,
+    projects: [],
+    sessions: [],
+    archiveRecords: [],
+    sessionCreates: [],
+  })
+  const read = () => {
+    const loaded = store.load()
+    const storedRow = loaded.records[0]
+    const rowsFormat = storedRow !== undefined && loaded.schemaVersion === AUTHORITY_SCHEMA_VERSION
+    // One damaged session row must not hide every project and session. It stays in the store unread.
+    const rows = rowsFormat
+      ? store.loadItems((id, value) => isReadableSession(value) && value.id === id)
+      : undefined
+    const unreadable: ReadonlySet<string> = new Set(rows?.unreadable)
+    const record: AuthorityRecord = storedRow
+      ? {
+          ...storedRow,
+          sessions: rows
+            ? rows.items.map((item) => item.value as AnyRuntimeSession)
+            : storedRow.sessions,
+        }
+      : emptyRecord()
+    // The row of a version-3 store holds no sessions; sessions found there are not this format.
+    if (rowsFormat && storedRow.sessions.length > 0)
+      throw new DevAuthorityError('corrupt_state', 'authority row holds sessions beside its rows')
+    validateStoredRecord(record, unreadable)
+    if (!sameScope(record.scope, input.scope))
+      throw new DevAuthorityError(
+        'corrupt_state',
+        'authority store belongs to another account/workspace/runtime node'
+      )
+    return { record, rowsFormat, storedRow, unreadable }
+  }
+  return { storeFile, store, emptyRecord, read }
+}
+
 export function registerProjectSessionRuntime(input: {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
   authority: ChannelAuthority
@@ -709,49 +757,7 @@ export function registerProjectSessionRuntime(input: {
    */
   onProjectBound?: (project: Project) => void | Promise<unknown>
 }): ProjectSessionRuntime {
-  const storeFile = authorityStoreFile(input.dataDir, input.scope)
-  const store = createDurableSqliteStore<AuthorityRecord>({
-    file: storeFile,
-    schemaVersion: AUTHORITY_SCHEMA_VERSION,
-    readableSchemaVersions: AUTHORITY_SCHEMA_VERSIONS_READ,
-    label: 'project/session authority',
-    scope: input.scope,
-  })
-  const emptyRecord = (): AuthorityRecord => ({
-    scope: input.scope,
-    projects: [],
-    sessions: [],
-    archiveRecords: [],
-    sessionCreates: [],
-  })
-  const read = () => {
-    const loaded = store.load()
-    const storedRow = loaded.records[0]
-    const rowsFormat = storedRow !== undefined && loaded.schemaVersion === AUTHORITY_SCHEMA_VERSION
-    // One damaged session row must not hide every project and session. It stays in the store unread.
-    const rows = rowsFormat
-      ? store.loadItems((id, value) => isReadableSession(value) && value.id === id)
-      : undefined
-    const unreadable: ReadonlySet<string> = new Set(rows?.unreadable)
-    const record: AuthorityRecord = storedRow
-      ? {
-          ...storedRow,
-          sessions: rows
-            ? rows.items.map((item) => item.value as AnyRuntimeSession)
-            : storedRow.sessions,
-        }
-      : emptyRecord()
-    // The row of a version-3 store holds no sessions; sessions found there are not this format.
-    if (rowsFormat && storedRow.sessions.length > 0)
-      throw new DevAuthorityError('corrupt_state', 'authority row holds sessions beside its rows')
-    validateStoredRecord(record, unreadable)
-    if (!sameScope(record.scope, input.scope))
-      throw new DevAuthorityError(
-        'corrupt_state',
-        'authority store belongs to another account/workspace/runtime node'
-      )
-    return { record, rowsFormat, storedRow, unreadable }
-  }
+  const { storeFile, store, emptyRecord, read } = authorityStore(input)
   const opened = readOrBringBack(storeFile, read)
   const { rowsFormat, storedRow, unreadable } = opened
   let { record } = opened

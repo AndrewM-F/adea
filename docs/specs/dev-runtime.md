@@ -2809,8 +2809,9 @@ open, uses a format-version guard, and binds its single row to the
 `(accountId, workspaceId, runtimeNodeId)` scope key before returning records.
 For a device workspace scope the `workspaceId` is the selected cloud workspace
 (the account and runtime node stay the local ones), so each cloud workspace
-owns its own partition; the earlier device-local guest partition is left on
-disk, never read, migrated, or deleted by a selection. Each scope has an
+owns its own partition. The device-local guest partition is only read and emptied
+when its projects and sessions follow a sign-in into the person's personal
+workspace (`desktop-auth.md`, "Signed-out work follows a sign-in"). Each scope has an
 independent database and ledger, so switching workspaces never makes one scope
 open or overwrite another scope's file. The one sanctioned cross-scope read is the
 counts-only `dev.summary.workspaces` operation (see "Cross-workspace run

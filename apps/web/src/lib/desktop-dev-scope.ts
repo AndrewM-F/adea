@@ -70,6 +70,8 @@ const superseded = (workspaceId: string): DevScopeSelection => ({
 export function createDesktopDevScopeSelector(options: {
   credential: () => DevScopeCredential | undefined
   invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
+  /** Runs once the shell works in a signed-in workspace, before Dev reads anything there. */
+  onAccountWorkspace?: (workspaceId: string, session: DesktopSession) => Promise<void>
 }): DesktopDevScopeSelector {
   const invoke = options.invoke ?? bridgeInvoke
   let latest: { workspaceId: string; selection: Promise<DevScopeSelection> } | undefined
@@ -108,21 +110,25 @@ export function createDesktopDevScopeSelector(options: {
           'desktop_identity_select_workspace',
           { workspaceId, credential }
         ).then(
-          (value) =>
-            request !== generation
-              ? superseded(workspaceId)
-              : value.scope.workspaceId === workspaceId
-                ? { ok: true as const, workspaceId, scope: value.scope, kind: value.kind }
-                : fallBackToDevice(
-                    workspaceId,
-                    {
-                      ok: false as const,
-                      workspaceId,
-                      code: 'identity_mismatch',
-                      message: 'the shell selected a different workspace scope',
-                    },
-                    request
-                  ),
+          async (value) => {
+            if (request !== generation) return superseded(workspaceId)
+            if (value.scope.workspaceId !== workspaceId)
+              return fallBackToDevice(
+                workspaceId,
+                {
+                  ok: false as const,
+                  workspaceId,
+                  code: 'identity_mismatch',
+                  message: 'the shell selected a different workspace scope',
+                },
+                request
+              )
+            if (credential.kind === 'desktop')
+              await options.onAccountWorkspace?.(workspaceId, credential.session)
+            return request === generation
+              ? { ok: true as const, workspaceId, scope: value.scope, kind: value.kind }
+              : superseded(workspaceId)
+          },
           (error: unknown) => fallBackToDevice(workspaceId, refusalOf(workspaceId, error), request)
         )
       : fallBackToDevice(

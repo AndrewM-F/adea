@@ -286,6 +286,52 @@ export function pruneForeignDevScopes(
   })
 }
 
+const LAST_SELECTION_KEY = 'adea.dev.last-selection.v1'
+
+/**
+ * Gives what this device keeps for one Dev runtime workspace (layouts, drafts, notes) to another:
+ * projects made signed out follow the sign-in. `ids` names the ids that changed. What the other
+ * workspace already keeps for the same thing stays.
+ */
+export function moveDevScopeStorage(
+  move: Readonly<{
+    from: Readonly<{ workspaceId: string }>
+    to: Readonly<{ workspaceId: string }>
+    ids: Readonly<Record<string, string>>
+  }>,
+  storage: KeyStore | undefined = localStore()
+): void {
+  if (!storage) return
+  const renamed = [...Object.entries(move.ids), [move.from.workspaceId, move.to.workspaceId]]
+  const rename = (text: string) =>
+    renamed.reduce((value, [from, to]) => value.replaceAll(from!, to!), text)
+  for (const key of keysOf(storage)) {
+    if (!key.includes(move.from.workspaceId)) continue
+    if (!DEV_SCOPE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) continue
+    const value = read(storage, key)
+    const target = rename(key)
+    if (value !== null && read(storage, target) === null) write(storage, target, rename(value))
+    if (read(storage, target) === null) continue
+    try {
+      storage.removeItem(key)
+    } catch {
+      // The copy is what counts; the old key is only left over.
+    }
+  }
+  // The project and session shown last, so the workspace opens where the person was.
+  const selection = read(storage, LAST_SELECTION_KEY)
+  try {
+    const shown = JSON.parse(selection ?? '{}') as Record<string, unknown>
+    const { [move.from.workspaceId]: last, ...others } = shown
+    if (last === undefined) return
+    delete others[move.to.workspaceId]
+    const next = { ...others, [move.to.workspaceId]: JSON.parse(rename(JSON.stringify(last))) }
+    write(storage, LAST_SELECTION_KEY, JSON.stringify(next))
+  } catch {
+    // Not readable: the workspace opens on its first session.
+  }
+}
+
 /** Relay sessions, queued relay commands, and the uploaded Home background. */
 const ACCOUNT_DATABASES: readonly string[] = [
   'adea-relay-session',

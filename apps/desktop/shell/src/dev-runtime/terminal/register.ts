@@ -21,6 +21,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import type { CoreHost } from '../../herdr-core'
+import type { CarriedSessions } from '../carried-sessions'
 import type { ChannelAuthority, ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway, StreamProvider } from '../channel/server'
 import type { VaultSecret } from '../vault'
@@ -100,6 +101,8 @@ export type RegisterTerminalRuntimeInput = {
   core: CoreHost
   /** The local device lane's scope; the shell IS the runtime node here. */
   scope: Scope
+  /** Sessions carried between scopes at sign-in (`carry-over.ts`): their terminals follow. */
+  carried?: readonly CarriedSessions[]
   /** Owner-only runtime root (credential launch pipes live beneath it). */
   runtimeRoot: string
   /**
@@ -553,7 +556,11 @@ export function registerTerminalRuntime(
       const timer = setInterval(tick, intervalMs)
       return () => clearInterval(timer)
     })
-  const backend: TerminalBackend = createTerminalBackend({ core: input.core, scope: input.scope })
+  const backend: TerminalBackend = createTerminalBackend({
+    core: input.core,
+    scope: input.scope,
+    ...(input.carried ? { carried: input.carried } : {}),
+  })
   const shellDetection = input.shellDetection ?? nodeShellDetectionDeps()
   /** The platform the terminals' shells run on: Windows shells take other arguments and paths. */
   const shellPlatform = shellDetection.platform ?? process.platform
