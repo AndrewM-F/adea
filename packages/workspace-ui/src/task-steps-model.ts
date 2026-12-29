@@ -52,7 +52,7 @@ export function planSteps(events: readonly RuntimeEvent[]): readonly TaskStep[] 
 
 export type TaskStepChild = Readonly<{
   delegationId: string
-  role: string
+  name: string
   state: string
   /** What Octy asked the child to do, when its handoff has been read. */
   handoff?: string
@@ -69,8 +69,8 @@ function childStatus(state: string): TaskStepStatus {
 export function childSteps(children: readonly TaskStepChild[]): readonly TaskStep[] {
   return children.map((child) => ({
     id: child.delegationId,
-    title: child.handoff ?? child.role,
-    ...(child.handoff ? { detail: child.role } : {}),
+    title: child.handoff ?? child.name,
+    ...(child.handoff ? { detail: child.name } : {}),
     status: childStatus(child.state),
   }))
 }

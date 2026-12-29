@@ -10,7 +10,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { createMemo, createSignal, Show } from 'solid-js'
 
-import { leadChildStateLabel } from './lead-child-jobs-state'
+import { leadChildName, leadChildStateLabel } from './lead-child-jobs-state'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 
@@ -29,13 +29,13 @@ export function isLongHandoff(text: string): boolean {
  * What the lead asked the job to do, as a small quote held to four lines: the job's own run and
  * result below it are what the subtask is for.
  */
-function Handoff(props: { role: string; text: string }) {
+function Handoff(props: { name: string; text: string }) {
   const [open, setOpen] = createSignal(false)
   const long = () => isLongHandoff(props.text)
   return (
     <figure class="workspace-subtask__handoff" aria-label="Handoff from Octy">
       <figcaption class="truncate text-xs text-muted-foreground">
-        Octy asked {props.role}
+        Octy asked {props.name}
       </figcaption>
       <blockquote
         class={`m-0 text-xs wrap-anywhere whitespace-pre-line ${long() && !open() ? 'line-clamp-4' : ''}`}
@@ -72,11 +72,11 @@ function newRequestId(): string {
  * A failed reply in plain words. The relay client's refusal is matched by its code, not its class,
  * so Agent view's static graph stays clear of the relay lead client.
  */
-function replyErrorMessage(role: string, error: unknown): string {
+function replyErrorMessage(name: string, error: unknown): string {
   if (error instanceof MachineNotConnectedError) return 'Connect one of your machines to reply.'
   const code = (error as { code?: unknown } | undefined)?.code
   if (code === 'PI_CHILD_NOT_RUNNING')
-    return `${role} has finished, so it can't take a reply. Ask Octy in the conversation instead.`
+    return `${name} has finished, so it can't take a reply. Ask Octy in the conversation instead.`
   if (code === 'RELAY_CHILD_MESSAGE_FORBIDDEN')
     return 'Only the person who started this turn can reply to its agents.'
   return 'Your reply could not be sent. Try again.'
@@ -102,7 +102,7 @@ export function AgentSubtask(props: {
   cancel: Readonly<{ available: true }> | Readonly<{ available: false; reason: string }>
   onCancel: () => void
 }) {
-  const role = () => props.child.role
+  const name = () => leadChildName(props.child)
   // A memo, so a poll that re-reads the same child keeps its stream.
   const runtimeSessionId = createMemo(() => props.child.runtimeSessionId)
   const messageId = createMemo(() => props.messageId)
@@ -139,14 +139,14 @@ export function AgentSubtask(props: {
       // What was typed while it was sent is the next reply.
       if (draft().trim() === text) setDraft('')
     } catch (failure) {
-      setError(replyErrorMessage(role(), failure))
+      setError(replyErrorMessage(name(), failure))
     }
   }
   return (
-    <section aria-label={`Subtask: ${role()}`} class="workspace-subtask">
+    <section aria-label={`Subtask: ${name()}`} class="workspace-subtask">
       <div class="workspace-subtask__sub">
-        <span class="min-w-0 truncate text-sm font-medium" title={role()}>
-          {role()}
+        <span class="min-w-0 truncate text-sm font-medium" title={name()}>
+          {name()}
         </span>
         <Badge variant="outline">{leadChildStateLabel(props.child.state)}</Badge>
         <span class="workspace-subtask__actions">
@@ -155,7 +155,7 @@ export function AgentSubtask(props: {
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={`Open in Dev: ${role()}`}
+                aria-label={`Open in Dev: ${name()}`}
                 onClick={() => props.onOpenSession?.(sessionId())}
               >
                 Open in Dev
@@ -166,7 +166,7 @@ export function AgentSubtask(props: {
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Cancel job: ${role()}`}
+              aria-label={`Cancel job: ${name()}`}
               onClick={() => props.onCancel()}
             >
               Cancel job
@@ -175,14 +175,14 @@ export function AgentSubtask(props: {
         </span>
       </div>
       <Show when={props.handoff}>
-        {(objective) => <Handoff role={role()} text={objective()} />}
+        {(objective) => <Handoff name={name()} text={objective()} />}
       </Show>
       <div class="workspace-subtask__log">
         <Show
           when={runtimeSessionId()}
           fallback={
             <p class="m-0 px-4 py-3 text-sm wrap-anywhere text-muted-foreground" role="status">
-              {role()} hasn't started yet.
+              {name()} hasn't started yet.
             </p>
           }
         >
@@ -197,16 +197,16 @@ export function AgentSubtask(props: {
       {/* A reply being written when the job ends keeps its box: sending it says where to ask. */}
       <Show when={replyable() || draft().trim()}>
         <ChatInput
-          label={`Reply to ${role()}`}
+          label={`Reply to ${name()}`}
           value={draft()}
           onValueChange={(value) => {
             setDraft(value)
             setError(null)
           }}
           onSubmit={send}
-          placeholder={`Reply to ${role()}…`}
+          placeholder={`Reply to ${name()}…`}
           submitLabel="Reply"
-          inputLabel={`Reply to ${role()}`}
+          inputLabel={`Reply to ${name()}`}
         />
       </Show>
     </section>

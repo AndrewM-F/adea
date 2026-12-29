@@ -150,7 +150,7 @@ export function LeadChildJobs(props: {
       if (showing && live && document.visibilityState !== 'hidden') void refresh(input)
     }
   )
-  const cancel = async (delegationId: string, role: string) => {
+  const cancel = async (delegationId: string, name: string) => {
     // `pending()` lags a write until the next flush; a second press before then is caught by
     // the updater, which sees the set the first press wrote.
     let claimed = false
@@ -172,9 +172,9 @@ export function LeadChildJobs(props: {
         delegationId
       )
       const notify = response.childCancel.availability === 'unavailable' ? notifyError : notifyInfo
-      notify(leadChildCancelMessage(role, response.childCancel), { key })
+      notify(leadChildCancelMessage(name, response.childCancel), { key })
     } catch {
-      notifyError(leadChildCancelMessage(role, 'request_failed'), { key })
+      notifyError(leadChildCancelMessage(name, 'request_failed'), { key })
     } finally {
       setPending((current) => {
         const next = new Set(current)
@@ -214,7 +214,7 @@ export function LeadChildJobs(props: {
         available={available()}
         pending={pending()}
         onRefresh={() => void refresh()}
-        onCancel={(delegationId, role) => void cancel(delegationId, role)}
+        onCancel={(delegationId, name) => void cancel(delegationId, name)}
         {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
       />
     </Show>
@@ -232,13 +232,13 @@ function LeadChildJobsBlock(props: {
   available: Extract<LeadChildJobsRead, { availability: 'available' }> | undefined
   pending: ReadonlySet<string>
   onRefresh: () => void
-  onCancel: (delegationId: string, role: string) => void
+  onCancel: (delegationId: string, name: string) => void
   onOpenSession?: (runtimeSessionId: string) => void
 }) {
   const available = () => props.available
   const pending = () => props.pending
   const refresh = () => props.onRefresh()
-  const cancel = (delegationId: string, role: string) => props.onCancel(delegationId, role)
+  const cancel = (delegationId: string, name: string) => props.onCancel(delegationId, name)
   // Cancel job goes once it has been asked for.
   let section!: HTMLElement
   onSettled(() => keepFocus(section, () => section.querySelector('button')))
@@ -282,8 +282,8 @@ function LeadChildJobsBlock(props: {
                 {(row) => (
                   <li class="flex min-h-7 flex-wrap items-center gap-2">
                     <TaskStatusRing kind={childTaskStatus(row().state)} size="sm" />
-                    <span class="max-w-full truncate text-sm" title={row().role}>
-                      {row().role}
+                    <span class="max-w-full truncate text-sm" title={row().name}>
+                      {row().name}
                     </span>
                     <span class={cn('text-xs', TASK_STATUS_TEXT[childTaskStatus(row().state)])}>
                       {leadChildStateLabel(row().state)}
@@ -293,7 +293,7 @@ function LeadChildJobsBlock(props: {
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`Open in Dev: ${row().role}`}
+                          aria-label={`Open in Dev: ${row().name}`}
                           onClick={() => props.onOpenSession?.(runtimeSessionId())}
                         >
                           Open in Dev
@@ -304,8 +304,8 @@ function LeadChildJobsBlock(props: {
                       <Button
                         size="sm"
                         variant="ghost"
-                        aria-label={`Cancel job: ${row().role}`}
-                        onClick={() => void cancel(row().delegationId, row().role)}
+                        aria-label={`Cancel job: ${row().name}`}
+                        onClick={() => void cancel(row().delegationId, row().name)}
                       >
                         Cancel job
                       </Button>
