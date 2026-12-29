@@ -166,7 +166,7 @@ window opacity and editable shortcuts.
 
 ## Install
 
-Adea is in early alpha: expect rough edges.
+The desktop app is in Alpha: expect rough edges. The phone apps are in Developer Preview.
 
 [Download Adea Desktop](https://adea.dev/download/) for macOS on Apple silicon or Intel (`.dmg`),
 Linux on x64 or ARM64 (`.deb` or AppImage) or Windows on x64. The download page lists what each Linux
