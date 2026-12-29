@@ -123,7 +123,11 @@ test('workspace and machine-local conversations share a section, with Octy on th
   )
   expect(document.querySelector('h2[aria-label="Pi Roam"]')).toBeNull()
   expect(section?.querySelectorAll('button[aria-label^="New"]').length).toBe(1)
-  expect(row('Local plan').querySelector('img')?.getAttribute('src')).toBe(OCTY_FACE_SRC)
+  // The face is drawn once its picture code has loaded.
+  await until(
+    () => row('Local plan').querySelector('img')?.getAttribute('src') === OCTY_FACE_SRC,
+    'Octy on the local row'
+  )
   const local = row('Local plan') as HTMLButtonElement
   local.click()
   await until(() => row('Local plan').getAttribute('aria-current') === 'page', 'the selection')

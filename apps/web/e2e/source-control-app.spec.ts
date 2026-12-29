@@ -1154,7 +1154,7 @@ test.describe('source control app', () => {
     expect(sameList).toBe(true)
   })
 
-  test('an error toast paints above the Git providers dialog and leaves on its own', async ({
+  test('an error toast paints above the Git providers dialog and stays until it is closed', async ({
     page,
   }) => {
     test.setTimeout(120_000)
@@ -1201,9 +1201,13 @@ test.describe('source control app', () => {
       })
     const [toastZ, dialogZ] = await Promise.all([layerZ(), dialogLayerZ()])
     expect(toastZ).toBeGreaterThan(dialogZ)
-    // Errors are not dismiss-only: the toast leaves on its own timer.
-    // It has 10 s to do so, which the page's clock jumps instead of waiting out.
-    await page.clock.fastForward(10_000)
+    // An error has no timer of its own, so a minute later it is still there.
+    await page.clock.fastForward(60_000)
+    await expect(toast).toBeVisible()
+    // The open dialog holds the page behind it, the toast included; closed, the toast can go too.
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await toast.getByRole('button', { name: 'Dismiss notification' }).click()
     await expect(toast).toBeHidden()
   })
 

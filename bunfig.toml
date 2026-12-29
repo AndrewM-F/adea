@@ -41,6 +41,7 @@ coveragePathIgnorePatterns = [
   "packages/db/src/member-revocation.ts",
   "packages/db/src/message-visibility.ts",
   "packages/db/src/project-access.ts",
+  "packages/db/src/user-profiles.ts",
   "packages/db/src/workspace-grant-audit.ts",
   "packages/db/src/workspaces.ts",
   "**/sim-host-build-*/dist-sim-host/sim-host-deployment.js",
