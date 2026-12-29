@@ -165,6 +165,15 @@ export function wingetPassed(receipt: ReturnType<typeof wingetReceipt>): boolean
 }
 
 /**
+ * Whether the install, launch, upgrade and uninstall checks held on whatever Windows ran them. The
+ * hosted runner is a Server, so its receipts never pass; this is what its job can still report.
+ */
+export function smokePassed({ scoop, winget }: Observed): boolean {
+  const { authenticode: _unsigned, ...checks } = winget
+  return [...Object.values(scoop), ...Object.values(checks)].every((held) => held === true)
+}
+
+/**
  * Picks the newest unexpired artifact named exactly for tag from a GitHub artifacts listing. A run
  * of a fork's pull request lists its artifacts here too, so only the mirror's own commits count.
  */
@@ -390,6 +399,13 @@ export async function main(argv: readonly string[]): Promise<number> {
     writeFileSync(join(receipts, 'scoop.json'), JSON.stringify(scoop, null, 2) + '\n')
     writeFileSync(join(receipts, 'winget.json'), JSON.stringify(winget, null, 2) + '\n')
     console.log(JSON.stringify({ scoop, winget }, null, 2))
+    if (clientVersion(seen.windows) === undefined) {
+      const held = smokePassed(seen)
+      console.log(
+        `${held ? 'Every check held' : 'A check failed'} on ${seen.host}. It is not a Windows client, so these receipts open no channel.`
+      )
+      return held ? 0 : 1
+    }
     return scoop.passed && wingetPassed(winget) ? 0 : 1
   }
   console.error(
