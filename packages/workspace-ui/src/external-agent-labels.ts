@@ -4,14 +4,12 @@ import type {
   ApiExternalAgentLink,
 } from '@adea-ai/api-client'
 
+import { EXTERNAL_AGENT_DEFAULT_NAMES } from '@adea-ai/types'
+
 import type { ExternalAgentService } from './external-agent-connect'
 
 /** The provider an external agent lives with, as the person knows it (#387). */
-export const EXTERNAL_PROVIDER_LABELS: Readonly<Record<ApiExternalAgentLink['provider'], string>> =
-  {
-    grok_bot: 'Grok Bot',
-    openai_dot: 'OpenAI dot',
-  }
+export const EXTERNAL_PROVIDER_LABELS = EXTERNAL_AGENT_DEFAULT_NAMES
 
 /** Every provider an agent can live with, and for those that cannot be linked yet, the reason. */
 export const EXTERNAL_PROVIDERS: readonly Readonly<{

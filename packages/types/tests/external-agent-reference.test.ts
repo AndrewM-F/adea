@@ -4,6 +4,7 @@ import {
   externalAgentConversationRef,
   externalAgentGroupConversationRef,
   externalAgentGroupDeliveryKey,
+  reportedAgentName,
   sha256Hex,
 } from '../src/external-agent-reference'
 
@@ -29,4 +30,22 @@ test("a group is a conversation of its own for each agent, apart from the agent'
   )
   expect(await externalAgentConversationRef('workspace-a', 'group-b')).not.toBe(first)
   expect(externalAgentGroupDeliveryKey('message-e', 'agent-c')).toBe('group:message-e:agent-c')
+})
+
+test('reads the name an agent gives in its answer to a check, and nothing that is not one', () => {
+  for (const [answer, name] of [
+    ['Name: Scout', 'Scout'],
+    ['  **Name:** "Alfred the 2nd" ', 'Alfred the 2nd'],
+    ['Connected.\nname: Zoë  Ops', 'Zoë Ops'],
+    ['Name: Sc\u202eout\u0007', 'Scout'],
+    ['pong', undefined],
+    ['Name: none', undefined],
+    ['Name: None.', undefined],
+    ['Name:', undefined],
+    ['Name: Grok Bot', undefined],
+    ['Name: <your name>', undefined],
+    [`Name: ${'x'.repeat(81)}`, undefined],
+    ['Name: xac_secret', undefined],
+  ] as const)
+    expect(reportedAgentName(answer)).toBe(name)
 })

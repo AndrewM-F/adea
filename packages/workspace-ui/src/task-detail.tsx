@@ -6,6 +6,7 @@ import {
   type TaskSummary,
 } from '@adea-ai/types'
 
+import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { describeExecutionAttempt } from './execution-location-copy'
 import {
   captureDialogBackgroundState,
@@ -669,7 +670,11 @@ export function TaskPanel(props: CreateProps | EditProps) {
     ...agentRows().map((entry) => ({
       value: entry.item().id,
       label: entry.item().name,
-      Icon: () => <Bot aria-hidden="true" />,
+      Icon: () => (
+        <Show when={entry.item().external} fallback={<Bot aria-hidden="true" />}>
+          <AgentAvatarMark src={agentAvatarSrc(entry.item())} class="size-4 shrink-0" />
+        </Show>
+      ),
     })),
   ])
 

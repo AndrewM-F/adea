@@ -109,6 +109,7 @@ import {
 } from './external-agents'
 import { createSignedInExternalAgents } from './signed-in-external-agents'
 import { isExternalAgentProvider } from '@adea-ai/api-client/external-agents'
+import { EXTERNAL_AGENT_DEFAULT_NAMES } from '@adea-ai/types'
 import { createHomeBackup, type DeviceHomeHistory } from './home-backup'
 import type { RoamHistoryAccess } from '../pi-device/roam-history'
 import {
@@ -595,6 +596,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
             idempotencyKey: null,
           })
           return agentId
+        },
+        nameAgent: ({ agentId, provider }, name) => {
+          const agent = store.agent(agentId)
+          if (agent?.name === EXTERNAL_AGENT_DEFAULT_NAMES[provider])
+            store.updateAgent(agentId, agent.revision, { name }, iso())
         },
         messageText: async (messageId) => {
           const message = store.message(messageId)

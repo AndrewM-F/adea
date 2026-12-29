@@ -979,3 +979,41 @@ describe('the connection key in a linked agent’s settings', () => {
     expect(section()).toBeNull()
   })
 })
+
+describe('the name an agent has with its provider', () => {
+  const ready: AgentSummary = { ...grok, external: { ...grok.external!, state: 'ready' } }
+  const customize = async (reportedName: string | null) => {
+    const link = { agentId: grok.id, provider: 'grok_bot', state: 'ready', webhookSet: true }
+    const calls: string[] = []
+    const root = mount(true, [ready], {
+      ...service,
+      ping: async () => {
+        calls.push('ping')
+        return link
+      },
+      link: async () => {
+        calls.push('link')
+        return { ...link, reportedName }
+      },
+    })
+    await until(() => cards(root).length > 0)
+    root.querySelector<HTMLButtonElement>('[aria-label="Customize Research Bot"]')!.click()
+    await until(() => named('Use its Grok Bot name') !== undefined, 'the button')
+    // The connection key's section reads the link too, when the dialog opens.
+    await until(() => calls.length === 1, 'the key section to read the link')
+    calls.length = 0
+    named('Use its Grok Bot name')!.click()
+    await until(() => calls.length === 2, 'the answer to be read')
+    await until(() => named('Use its Grok Bot name') !== undefined, 'the button to come back')
+    expect(calls).toEqual(['ping', 'link'])
+    return document.querySelector<HTMLInputElement>('input[name="name"]')!.value
+  }
+
+  test('Customize puts it in the Name field, to be saved', async () => {
+    expect(await customize('Scout')).toBe('Scout')
+  })
+
+  test('an agent that gives none keeps the name typed here', async () => {
+    expect(await customize(null)).toBe('Research Bot')
+  })
+})

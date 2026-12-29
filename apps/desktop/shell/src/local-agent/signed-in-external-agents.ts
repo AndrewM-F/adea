@@ -13,6 +13,8 @@ import {
   type ExternalAgentProvider,
 } from '@adea-ai/api-client/external-agents'
 
+import { EXTERNAL_AGENT_DEFAULT_NAMES } from '@adea-ai/types'
+
 import {
   createExternalAgentRelay,
   ExternalAgentRefusal,
@@ -119,6 +121,16 @@ export function createSignedInExternalAgents(
       if (created.status !== 201 || typeof agent.id !== 'string')
         throw new ExternalAgentRefusal(503, 'relay_unavailable')
       return agent.id
+    },
+    nameAgent: async (link, name) => {
+      const cloud = options.cloud()
+      if (!cloud || !link.workspaceId) return
+      const path = `${workspacePath(link.workspaceId)}/agents/${encodeURIComponent(link.agentId)}`
+      const { body } = await cloud('GET', path)
+      const agent = isRecord(body) && isRecord(body.agent) ? body.agent : {}
+      if (agent.name !== EXTERNAL_AGENT_DEFAULT_NAMES[link.provider]) return
+      // Refused when the person changed the agent meanwhile: what they saved stands.
+      await cloud('PATCH', `${path}/presentation`, { expectedRevision: agent.revision, name })
     },
     onSetUp: async (link) => {
       const cloud = options.cloud()

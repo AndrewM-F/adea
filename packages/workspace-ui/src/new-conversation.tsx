@@ -39,6 +39,7 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
@@ -462,7 +463,11 @@ export function NewConversationSurface(props: {
               <ComposerPill
                 label="Talking to"
                 title="Who you’re talking to"
-                icon={<Bot aria-hidden="true" />}
+                icon={
+                  <Show when={agent()?.external} fallback={<Bot aria-hidden="true" />}>
+                    <AgentAvatarMark src={agentAvatarSrc(agent())} class="size-4 shrink-0" />
+                  </Show>
+                }
                 value={agent() ? name() : 'No Agent'}
               >
                 <MenuSearch

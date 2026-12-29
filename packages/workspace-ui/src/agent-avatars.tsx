@@ -9,7 +9,8 @@ import { isProfilePhoto } from './local-profile'
 /**
  * Uploaded Agent images. Local first, like the profile photo: each is a small square data URL
  * kept on this device and never sent to the account server. Without an upload the lead Agent
- * shows Octy and every other Agent shows the bot icon.
+ * shows Octy, an Agent that lives with a provider shows that provider's icon, and every other Agent
+ * shows the bot icon.
  */
 export const AGENT_AVATARS_STORAGE_KEY = 'adea:agent-avatars:v1'
 const AGENT_AVATARS_MAX = 200
@@ -18,7 +19,14 @@ const AGENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 export type AgentAvatars = Readonly<Record<string, string>>
 
 type AvatarStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
-type AvatarAgent = Pick<AgentSummary, 'id' | 'avatarRef' | 'isWorkspaceLead'>
+type AvatarAgent = Pick<AgentSummary, 'id' | 'avatarRef' | 'isWorkspaceLead'> &
+  Readonly<{ external?: Pick<NonNullable<AgentSummary['external']>, 'provider'> }>
+
+/** The icon of the provider's own agent: a Grok Bot's head, a dot. Never the company's logo. */
+const EXTERNAL_AGENT_ICONS = {
+  grok_bot: '/third-party/grok-bot-avatar.svg',
+  openai_dot: '/third-party/openai-dot-avatar.svg',
+} as const satisfies Record<NonNullable<AgentSummary['external']>['provider'], string>
 
 function browserStorage(): AvatarStorage | undefined {
   try {
@@ -97,16 +105,27 @@ export function setAgentAvatar(agentId: string, photo: string): boolean {
   return writeAgentAvatars(normalized)
 }
 
+/** The icon of the provider an Agent lives with; undefined for ADEA's own Agents. */
+export function externalAgentIcon(agent: Pick<AvatarAgent, 'external'> | undefined) {
+  return agent?.external && EXTERNAL_AGENT_ICONS[agent.external.provider]
+}
+
 /**
- * The image an Agent shows everywhere, tracked: its upload, else its stored reference, else Octy
- * for the lead. Undefined means the bot icon.
+ * The image an Agent shows everywhere, tracked: its own (`agentOwnImage`), else the icon of the
+ * provider it lives with. Undefined means the bot icon.
  */
 export function agentAvatarSrc(agent: AvatarAgent | undefined): string | undefined {
+  return agentOwnImage(agent) ?? externalAgentIcon(agent)
+}
+
+/** The image given to an Agent itself: its upload, else its stored reference, else Octy for the lead. */
+export function agentOwnImage(agent: AvatarAgent | undefined): string | undefined {
   if (!agent) return undefined
   return (
     uploadedAgentAvatar(agent.id) ||
     agent.avatarRef ||
-    (agent.isWorkspaceLead === true ? OCTY_FACE_SRC : undefined)
+    (agent.isWorkspaceLead === true ? OCTY_FACE_SRC : undefined) ||
+    undefined
   )
 }
 

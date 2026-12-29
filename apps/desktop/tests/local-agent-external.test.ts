@@ -396,6 +396,32 @@ describe('connecting an agent that lives with a provider', () => {
     expect(externalAgentKeysInItems(items).get('a:reply-key')).toBe('r'.repeat(40))
   })
 
+  test('an agent still under its default name takes the one it answers with; a name given here stays', async () => {
+    const check = async (label: string, answer: string) => {
+      const context = setup()
+      const { agent } = (
+        await context.call('POST', '/external-agents', { provider: 'grok_bot', label })
+      ).body
+      await context.call('POST', `/external-agents/${agent.id}/webhook`, {
+        url: 'https://grok.test/routines/abc/webhook',
+        key: 'routine-key',
+      })
+      await context.settle()
+      const link = async () => (await context.call('GET', `/external-agents/${agent.id}`)).body.link
+      expect((await link()).reportedName).toBeUndefined()
+      await context.answer(context.hook.received[0]!.body.claim, answer, 'r-ping')
+      await context.settle()
+      const { reportedName, state } = await link()
+      expect(state).toBe('ready')
+      const { name } = (await context.call('GET', `/agents/${agent.id}`)).body.agent
+      return { name, reportedName }
+    }
+    expect(await check('Grok Bot', 'Name: Scout')).toEqual({ name: 'Scout', reportedName: 'Scout' })
+    expect(await check('My Bot', 'Name: Scout')).toEqual({ name: 'My Bot', reportedName: 'Scout' })
+    expect(await check('Grok Bot', 'Name: none')).toEqual({ name: 'Grok Bot', reportedName: null })
+    expect(await check('Grok Bot', 'pong')).toEqual({ name: 'Grok Bot', reportedName: null })
+  })
+
   test('unlinking drops the connection key', async () => {
     const context = setup()
     const created = await linkedGrok(context)
@@ -851,12 +877,14 @@ describe('an OpenAI dot', () => {
 describe('a link made from this machine in a signed-in workspace', () => {
   const CLOUD_WORKSPACE = '5d2c1d7a-0a7b-4c1e-9f1e-3a8b2f6c1d00'
   const CLOUD_AGENT = '7a1e2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b'
+  const CLOUD_AGENT_PATH = `/api/v1/workspaces/${CLOUD_WORKSPACE}/agents/${CLOUD_AGENT}`
   const CHANNEL = '9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
 
   /** The same relay, plus Adea's workspace routes the desktop binds and sets up through. */
   function signedInSetup() {
     const context = setup()
     const calls: { method: string; path: string; body: unknown }[] = []
+    const cloudAgent = { id: CLOUD_AGENT, name: 'Research Bot', revision: 3 }
     const local = createDeviceLocalAgent({
       dataDir: dirs[dirs.length - 1]!,
       storePath: ':memory:',
@@ -868,6 +896,8 @@ describe('a link made from this machine in a signed-in workspace', () => {
         calls.push({ method, path, body })
         if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
           return { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+        if (method === 'GET' && path === CLOUD_AGENT_PATH)
+          return { status: 200, body: { agent: cloudAgent } }
         if (path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`))
           return { status: 200, body: { agent: { id: CLOUD_AGENT } } }
         return fakeCloud(method, path, body)
@@ -876,8 +906,38 @@ describe('a link made from this machine in a signed-in workspace', () => {
     const fakeCloud = context.relayCloud
     const agents = local.signedInExternalAgents!
     stops.push(() => agents.stop())
-    return { ...context, agents, calls }
+    return { ...context, agents, calls, cloudAgent }
   }
+
+  test('names the agent in the workspace only while it has its default name', async () => {
+    for (const named of ['Grok Bot', 'Research Bot']) {
+      const context = signedInSetup()
+      context.cloudAgent.name = named
+      await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: named })
+      await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+        url: 'https://grok.test/routines/abc/webhook',
+        key: 'routine-key',
+      })
+      await context.agents.tick()
+      await context.answer(context.hook.received[0]!.body.claim, 'Name: Scout', 'r-ping')
+      await context.agents.tick()
+      expect(context.agents.view(CLOUD_WORKSPACE, CLOUD_AGENT)).toMatchObject({
+        state: 'ready',
+        reportedName: 'Scout',
+      })
+      expect(context.calls.filter(({ method }) => method === 'PATCH')).toEqual(
+        named === 'Grok Bot'
+          ? [
+              {
+                method: 'PATCH',
+                path: `${CLOUD_AGENT_PATH}/presentation`,
+                body: { expectedRevision: 3, name: 'Scout' },
+              },
+            ]
+          : []
+      )
+    }
+  })
 
   test('binds the agent in the workspace, delivers the text the window hands over, and holds the answer until it is posted', async () => {
     const context = signedInSetup()

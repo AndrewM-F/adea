@@ -41,6 +41,7 @@ import {
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
+import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import {
   addPeopleDescription,
   agentCode,
@@ -71,6 +72,7 @@ import {
   type GroupFailure,
   type GroupStandingView,
   type RosterDraft,
+  type AgentChoice,
 } from './group-audience-model'
 import { focusDropped } from './keep-focus'
 import { keyedRows } from './keyed-rows'
@@ -117,6 +119,7 @@ export type GroupGrantActions = Readonly<{
 }>
 
 type MemberRowView = Readonly<{
+  agent?: AgentChoice
   /** The short id an Agent row shows beside its kind. */
   code?: string
   key: string
@@ -131,7 +134,17 @@ type MemberRowView = Readonly<{
 const tagText = { adding: 'Adding', new: 'New', removing: 'Removing' } as const
 
 /** A round initial for a person, a rounded square with a bot for an Agent. Decorative: the row names them. */
-function MemberAvatar(props: { kind: 'agent' | 'user'; label: string; size?: 'xs' | 'md' }) {
+function MemberAvatar(props: {
+  /** Set for an Agent that lives with a provider, which shows its picture instead of the bot. */
+  agent?: Readonly<{ agentId?: string; external?: AgentSummary['external'] }>
+  kind: 'agent' | 'user'
+  label: string
+  size?: 'xs' | 'md'
+}) {
+  const picture = () => {
+    const { agentId, external } = props.agent ?? {}
+    return agentId && external ? agentAvatarSrc({ id: agentId, external }) : undefined
+  }
   return (
     <Avatar size={props.size ?? 'md'} aria-hidden="true">
       <Show
@@ -139,7 +152,9 @@ function MemberAvatar(props: { kind: 'agent' | 'user'; label: string; size?: 'xs
         fallback={<AvatarFallback content={initialsFrom(props.label.split(' · ')[0] ?? '')} />}
       >
         <span class="bg-primary-subtle text-primary flex size-full items-center justify-center">
-          <Bot aria-hidden="true" class="size-3/5" />
+          <Show when={picture()} fallback={<Bot aria-hidden="true" class="size-3/5" />}>
+            {(src) => <AgentAvatarMark src={src()} class="size-full" />}
+          </Show>
         </span>
       </Show>
     </Avatar>
@@ -215,7 +230,11 @@ function MemberPicker(props: {
   const row = (
     kind: 'agent' | 'user',
     item: Accessor<
-      Readonly<{ choice: { agentId?: string; key: string }; detail: string; label: string }>
+      Readonly<{
+        choice: { agentId?: string; external?: AgentSummary['external']; key: string }
+        detail: string
+        label: string
+      }>
     >
   ) => (
     <li
@@ -225,7 +244,7 @@ function MemberPicker(props: {
       data-choice-key={item().choice.key}
       data-choice-selected={chosen().has(item().choice.key) ? '' : undefined}
     >
-      <MemberAvatar kind={kind} label={item().label} />
+      <MemberAvatar agent={item().choice} kind={kind} label={item().label} />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
         <Checkbox
           class="items-center"
@@ -272,7 +291,12 @@ function MemberPicker(props: {
               class="bg-primary-subtle inline-flex h-7 max-w-full items-center gap-1.5 rounded-full ps-1 text-xs font-medium"
               data-member-token={token().choice.key}
             >
-              <MemberAvatar kind={token().kind} label={token().label} size="xs" />
+              <MemberAvatar
+                agent={token().kind === 'agent' ? (token().choice as AgentChoice) : undefined}
+                kind={token().kind}
+                label={token().label}
+                size="xs"
+              />
               <span class="truncate">{token().label}</span>
               <ActionButton
                 type="button"
@@ -653,6 +677,7 @@ export function GroupManageDialog(props: {
       const access = standingDetail(standing()?.get(key))
       const kind = participant.kind === 'user' ? roleOf(participant.userId) : 'Agent'
       return {
+        agent: choices().agents.find((choice) => choice.key === key),
         code: participant.kind === 'agent' ? agentCode(participant.agentId) : undefined,
         key,
         kind: participant.kind,
@@ -669,6 +694,7 @@ export function GroupManageDialog(props: {
         const human = choices().humans.find((choice) => choice.key === key)
         const agent = choices().agents.find((choice) => choice.key === key)
         return {
+          agent,
           code: agent ? agentCode(agent.agentId) : undefined,
           key,
           kind: human ? 'user' : 'agent',
@@ -933,7 +959,7 @@ export function GroupManageDialog(props: {
                           : 'current'
                     }
                   >
-                    <MemberAvatar kind={row().kind} label={row().label} />
+                    <MemberAvatar agent={row().agent} kind={row().kind} label={row().label} />
                     <span class="flex min-w-0 flex-1 flex-col">
                       <span class="truncate text-sm font-medium">{row().label}</span>
                       <SubLine code={row().code} text={row().sub} />

@@ -998,10 +998,10 @@
   opacity: 0.3;
 }
 .conventional-agent-grid [data-external-agent-mark='grok_bot'] {
-  mask: url('/third-party/grok-mark.svg') center / contain no-repeat;
+  mask: url('/third-party/grok-bot-mark.svg') center / contain no-repeat;
 }
 .conventional-agent-grid [data-external-agent-mark='openai_dot'] {
-  mask: url('/third-party/openai-mark.svg') center / contain no-repeat;
+  mask: url('/third-party/openai-dot-mark.svg') center / contain no-repeat;
 }
 /* A dashed card and muted mark distinguish unlinked providers without dimming their text. */
 .conventional-agent-grid > [data-provider-card] {

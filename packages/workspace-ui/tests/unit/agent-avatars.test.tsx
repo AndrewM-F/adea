@@ -41,6 +41,17 @@ describe('agent avatars', () => {
     expect(agentAvatarSrc(undefined)).toBeUndefined()
   })
 
+  test('an Agent that lives with a provider shows its icon until it has a picture', () => {
+    const grok = { id: 'agent-1', external: { provider: 'grok_bot' as const } }
+    expect(agentAvatarSrc(grok)).toBe('/third-party/grok-bot-avatar.svg')
+    expect(agentAvatarSrc({ id: 'dot', external: { provider: 'openai_dot' } })).toBe(
+      '/third-party/openai-dot-avatar.svg'
+    )
+    setAgentAvatar('agent-1', PHOTO)
+    flush()
+    expect(agentAvatarSrc(grok)).toBe(PHOTO)
+  })
+
   test('an upload wins over the stored reference and the default, and removing it restores them', () => {
     setAgentAvatar('lead', PHOTO)
     setAgentAvatar('agent-1', PHOTO)
