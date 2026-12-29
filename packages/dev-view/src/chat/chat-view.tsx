@@ -1200,7 +1200,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       : undefined)
   createNoticeToast(
     () => (transcriptGap() ? 'Transcript has a gap. Reconnect to recover it.' : undefined),
-    { key: `chat-transcript-gap-${noticeKey}`, tone: 'error' }
+    { key: `chat-transcript-gap-${noticeKey}`, tone: 'error', persistent: false }
   )
   createConditionToast(
     () => {
