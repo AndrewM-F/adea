@@ -2,433 +2,146 @@
 // docs/specs/dev-runtime-operations.json. Do not edit by hand.
 // Browser-safe operation metadata; request DSL and reply schema names stay in the server registry.
 
+import type { DevCapability, DevOperation } from './dev-runtime'
+
 export * from './dev-runtime-operation-metadata/index'
 
-const resource0 = { kind: 'worktree', idField: 'worktreeId' } as const
-const resource1 = { kind: 'browser_lane', idField: 'browserLaneId' } as const
-const resource2 = { kind: 'cleanup_policy', idField: 'cleanupPolicyId' } as const
-const resource3 = { kind: 'computeruse_lane', idField: 'computerUseLaneId' } as const
-const resource4 = { kind: 'device_session', idField: 'deviceSessionId' } as const
-const resource5 = { kind: 'device_inventory', idField: 'inventoryId' } as const
-const resource6 = { kind: 'workspace_root', idField: 'worktreeId' } as const
-const resource7 = { kind: 'repository', idField: 'repoId' } as const
-const resource8 = { kind: 'pull_request', idField: 'pullRequestId' } as const
-const resource9 = { kind: 'acp_connection', idField: 'acpConnectionId' } as const
-const resource10 = { kind: 'runtime_session', idField: 'runtimeSessionId' } as const
-const resource11 = { kind: 'project', idField: 'projectId' } as const
-const resource12 = { kind: 'foreign_process', idField: 'foreignProcessId' } as const
-const resource13 = { kind: 'janitor_plan', idField: 'planId' } as const
-const resource14 = { kind: 'process', idField: 'processRecordId' } as const
-const resource15 = { kind: 'terminal', idField: 'terminalId' } as const
-const capabilities0 = ['dev.worktree.manage'] as const
-const capabilities1 = ['dev.worktree.read'] as const
-const capabilities2 = ['dev.browser.control'] as const
-const capabilities3 = ['dev.browser.read'] as const
-const capabilities4 = ['dev.browser.cookies'] as const
-const capabilities5 = [] as const
-const capabilities6 = ['dev.cleanup.approve'] as const
-const capabilities7 = ['dev.resources.read'] as const
-const capabilities8 = ['dev.computeruse.read'] as const
-const capabilities9 = ['dev.computeruse.control'] as const
-const capabilities10 = ['dev.harness.read', 'dev.repo.read'] as const
-const capabilities11 = ['dev.repo.manage'] as const
-const capabilities12 = ['dev.harness.manage'] as const
-const capabilities13 = ['dev.resources.configure'] as const
-const capabilities14 = ['dev.device.read'] as const
-const capabilities15 = ['dev.device.control'] as const
-const capabilities16 = ['dev.files.write'] as const
-const capabilities17 = ['dev.files.read'] as const
-const capabilities18 = ['dev.git.write'] as const
-const capabilities19 = ['dev.git.read'] as const
-const capabilities20 = ['dev.github.read'] as const
-const capabilities21 = ['dev.github.write'] as const
-const capabilities22 = ['dev.gitlab.read'] as const
-const capabilities23 = ['dev.gitlab.write'] as const
-const capabilities24 = ['dev.harness.read'] as const
-const capabilities25 = ['dev.machine.manage'] as const
-const capabilities26 = ['dev.machine.read'] as const
-const capabilities27 = ['dev.machine.write'] as const
-const capabilities28 = ['dev.memory.propose'] as const
-const capabilities29 = ['dev.session.read'] as const
-const capabilities30 = ['dev.session.manage'] as const
-const capabilities31 = ['dev.files.read', 'dev.git.read'] as const
-const capabilities32 = ['dev.project.manage'] as const
-const capabilities33 = ['dev.project.read'] as const
-const capabilities34 = ['dev.project.manage', 'dev.repo.manage'] as const
-const capabilities35 = ['dev.files.read', 'dev.project.read'] as const
-const capabilities36 = ['dev.repo.read'] as const
-const capabilities37 = ['dev.resources.stopForeign'] as const
-const capabilities38 = ['dev.resources.janitor'] as const
-const capabilities39 = ['dev.resources.stop'] as const
-const capabilities40 = ['dev.summary.read'] as const
-const capabilities41 = ['dev.repo.read', 'dev.worktree.manage'] as const
-const capabilities42 = ['dev.repo.read', 'dev.worktree.read'] as const
-const capabilities43 = ['dev.cleanup.approve', 'dev.worktree.manage'] as const
-const capabilities44 = ['dev.git.read', 'dev.worktree.read'] as const
-const capabilities45 = ['dev.terminal.attach'] as const
-const capabilities46 = ['dev.terminal.manage'] as const
-const capabilities47 = ['dev.terminal.input'] as const
+type OperationMetadata = Readonly<{
+  capabilities: readonly DevCapability[]
+  resource: Readonly<{ kind: string; idField: string }> | null
+}>
 
-export const devOperationMetadata = {
-  'dev.action.approve': { capabilities: capabilities0, resource: resource0 },
-  'dev.action.cancel': { capabilities: capabilities0, resource: resource0 },
-  'dev.action.configure': { capabilities: capabilities0, resource: resource0 },
-  'dev.action.list': { capabilities: capabilities1, resource: resource0 },
-  'dev.action.run': { capabilities: capabilities0, resource: resource0 },
-  'dev.action.runs': { capabilities: capabilities1, resource: resource0 },
-  'dev.browser.annotate': { capabilities: capabilities2, resource: resource1 },
-  'dev.browser.attach': { capabilities: capabilities3, resource: resource1 },
-  'dev.browser.capture': { capabilities: capabilities3, resource: resource1 },
-  'dev.browser.cookieImportCommit': { capabilities: capabilities4, resource: resource1 },
-  'dev.browser.cookieImportPlan': { capabilities: capabilities4, resource: resource1 },
-  'dev.browser.cookieSourceDomains': { capabilities: capabilities4, resource: null },
-  'dev.browser.cookieSources': { capabilities: capabilities4, resource: null },
-  'dev.browser.diagnostics': { capabilities: capabilities3, resource: resource1 },
-  'dev.browser.input': { capabilities: capabilities2, resource: resource1 },
-  'dev.browser.inspect': { capabilities: capabilities3, resource: resource1 },
-  'dev.browser.laneClose': { capabilities: capabilities2, resource: resource1 },
-  'dev.browser.laneCreate': { capabilities: capabilities2, resource: null },
-  'dev.browser.lanes': { capabilities: capabilities3, resource: null },
-  'dev.browser.navigate': { capabilities: capabilities2, resource: resource1 },
-  'dev.browser.profilePolicies': { capabilities: capabilities3, resource: null },
-  'dev.browser.profileReset': { capabilities: capabilities4, resource: resource1 },
-  'dev.browser.release': { capabilities: capabilities2, resource: resource1 },
-  'dev.browser.screenshot': { capabilities: capabilities3, resource: resource1 },
-  'dev.browser.takeover': { capabilities: capabilities2, resource: resource1 },
-  'dev.browser.targets': { capabilities: capabilities3, resource: resource1 },
-  'dev.browser.viewport': { capabilities: capabilities2, resource: resource1 },
-  'dev.capability.snapshot': { capabilities: capabilities5, resource: null },
-  'dev.cleanupPolicy.approve': { capabilities: capabilities6, resource: resource2 },
-  'dev.cleanupPolicy.createDraft': { capabilities: capabilities6, resource: null },
-  'dev.cleanupPolicy.disable': { capabilities: capabilities6, resource: resource2 },
-  'dev.cleanupPolicy.evaluate': { capabilities: capabilities6, resource: resource2 },
-  'dev.cleanupPolicy.list': { capabilities: capabilities7, resource: null },
-  'dev.computeruse.attach': { capabilities: capabilities8, resource: resource3 },
-  'dev.computeruse.capabilities': { capabilities: capabilities8, resource: null },
-  'dev.computeruse.consent': { capabilities: capabilities9, resource: resource3 },
-  'dev.computeruse.input': { capabilities: capabilities9, resource: resource3 },
-  'dev.computeruse.laneClose': { capabilities: capabilities9, resource: resource3 },
-  'dev.computeruse.laneCreate': { capabilities: capabilities9, resource: null },
-  'dev.computeruse.lanes': { capabilities: capabilities8, resource: null },
-  'dev.computeruse.release': { capabilities: capabilities9, resource: resource3 },
-  'dev.computeruse.takeover': { capabilities: capabilities9, resource: resource3 },
-  'dev.connections.get': { capabilities: capabilities10, resource: null },
-  'dev.connections.setGitHosting': { capabilities: capabilities11, resource: null },
-  'dev.connections.setHarnessAccount': { capabilities: capabilities12, resource: null },
-  'dev.design.save': { capabilities: capabilities13, resource: null },
-  'dev.design.state': { capabilities: capabilities7, resource: null },
-  'dev.device.attach': { capabilities: capabilities14, resource: resource4 },
-  'dev.device.input': { capabilities: capabilities15, resource: resource4 },
-  'dev.device.capabilities': { capabilities: capabilities14, resource: null },
-  'dev.device.list': { capabilities: capabilities14, resource: null },
-  'dev.device.screenshot': { capabilities: capabilities14, resource: resource4 },
-  'dev.device.sessions': { capabilities: capabilities14, resource: null },
-  'dev.device.start': { capabilities: capabilities15, resource: resource5 },
-  'dev.device.stop': { capabilities: capabilities15, resource: resource4 },
-  'dev.files.copy': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.copyTreeCommit': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.copyTreePlan': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.create': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.delete': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.deleteTreeCommit': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.deleteTreePlan': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.find': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.list': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.openExternal': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.read': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.readStream': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.rename': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.renameOverwriteCommit': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.renameOverwritePlan': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.search': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.stat': { capabilities: capabilities17, resource: resource6 },
-  'dev.files.write': { capabilities: capabilities16, resource: resource6 },
-  'dev.files.writeStream': { capabilities: capabilities16, resource: resource6 },
-  'dev.git.checkpoint': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.checkpointPrune': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.commit': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.diff': { capabilities: capabilities19, resource: resource0 },
-  'dev.git.discardCommit': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.discardPlan': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.fetch': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.history': { capabilities: capabilities19, resource: resource0 },
-  'dev.git.hunkStagingCommit': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.hunkStagingPlan': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.pushCommit': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.pushPlan': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.restoreCommit': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.restorePlan': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.stage': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.status': { capabilities: capabilities19, resource: resource0 },
-  'dev.git.unstage': { capabilities: capabilities18, resource: resource0 },
-  'dev.git.watch': { capabilities: capabilities19, resource: resource0 },
-  'dev.gitbutler.cancelInstall': { capabilities: capabilities13, resource: null },
-  'dev.gitbutler.install': { capabilities: capabilities13, resource: null },
-  'dev.gitbutler.openApp': { capabilities: capabilities13, resource: null },
-  'dev.gitbutler.setPreferences': { capabilities: capabilities13, resource: null },
-  'dev.gitbutler.status': { capabilities: capabilities7, resource: null },
-  'dev.github.account': { capabilities: capabilities20, resource: null },
-  'dev.github.assignableUsers': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.autoMergeCommit': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.autoMergePlan': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.branches': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.checkLog': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.checks': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.comment': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.commits': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.compare': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.createPullRequest': { capabilities: capabilities21, resource: resource7 },
-  'dev.github.files': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.issues': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.labels': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.mergeCommit': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.mergePlan': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.metadataUpdate': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.milestones': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.pullRequest': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.pullRequestSummaries': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.pullRequestSummary': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.pullRequests': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.pushCommit': { capabilities: capabilities21, resource: resource7 },
-  'dev.github.pushPlan': { capabilities: capabilities21, resource: resource7 },
-  'dev.github.repositories': { capabilities: capabilities20, resource: null },
-  'dev.github.repository': { capabilities: capabilities20, resource: resource7 },
-  'dev.github.rerunFailedJobs': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.submitReview': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.syncBranchCommit': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.syncBranchPlan': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.threadReply': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.threadResolve': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.timeline': { capabilities: capabilities20, resource: resource8 },
-  'dev.github.updateBranchCommit': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.updateBranchPlan': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.updateCommit': { capabilities: capabilities21, resource: resource8 },
-  'dev.github.updatePlan': { capabilities: capabilities21, resource: resource8 },
-  'dev.gitlab.account': { capabilities: capabilities22, resource: null },
-  'dev.gitlab.assignableUsers': { capabilities: capabilities22, resource: resource7 },
-  'dev.gitlab.autoMergeCommit': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.autoMergePlan': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.branches': { capabilities: capabilities22, resource: resource7 },
-  'dev.gitlab.checkLog': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.checks': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.comment': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.commits': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.compare': { capabilities: capabilities22, resource: resource7 },
-  'dev.gitlab.createPullRequest': { capabilities: capabilities23, resource: resource7 },
-  'dev.gitlab.files': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.labels': { capabilities: capabilities22, resource: resource7 },
-  'dev.gitlab.mergeCommit': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.mergePlan': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.metadataUpdate': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.pullRequest': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.pullRequestSummaries': { capabilities: capabilities22, resource: resource7 },
-  'dev.gitlab.pullRequestSummary': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.repositories': { capabilities: capabilities22, resource: null },
-  'dev.gitlab.repository': { capabilities: capabilities22, resource: resource7 },
-  'dev.gitlab.rerunFailedJobs': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.submitReview': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.syncBranchCommit': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.syncBranchPlan': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.threadReply': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.threadResolve': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.timeline': { capabilities: capabilities22, resource: resource8 },
-  'dev.gitlab.updateCommit': { capabilities: capabilities23, resource: resource8 },
-  'dev.gitlab.updatePlan': { capabilities: capabilities23, resource: resource8 },
-  'dev.harness.accountProfiles.create': { capabilities: capabilities12, resource: null },
-  'dev.harness.signIn': { capabilities: capabilities12, resource: null },
-  'dev.harness.updateCheck': { capabilities: capabilities12, resource: null },
-  'dev.harness.update': { capabilities: capabilities12, resource: null },
-  'dev.harness.accountProfiles.delete': { capabilities: capabilities12, resource: null },
-  'dev.harness.accountProfiles.list': { capabilities: capabilities24, resource: null },
-  'dev.harness.acpClose': { capabilities: capabilities12, resource: resource9 },
-  'dev.harness.acpConnect': { capabilities: capabilities12, resource: resource10 },
-  'dev.harness.acpConnections': { capabilities: capabilities24, resource: null },
-  'dev.harness.deviceDefault': { capabilities: capabilities24, resource: null },
-  'dev.harness.deviceDefaultUpdate': { capabilities: capabilities12, resource: null },
-  'dev.harness.install': { capabilities: capabilities12, resource: null },
-  'dev.harness.installStatus': { capabilities: capabilities24, resource: null },
-  'dev.harness.inventory': { capabilities: capabilities24, resource: null },
-  'dev.harness.inventoryRefresh': { capabilities: capabilities12, resource: null },
-  'dev.harness.launchDefaults': { capabilities: capabilities24, resource: null },
-  'dev.harness.launchDefaultsUpdate': { capabilities: capabilities12, resource: null },
-  'dev.harness.preferenceReset': { capabilities: capabilities12, resource: null },
-  'dev.harness.preferenceUpdate': { capabilities: capabilities12, resource: null },
-  'dev.harness.preferences': { capabilities: capabilities24, resource: null },
-  'dev.harness.runStatus': { capabilities: capabilities12, resource: resource10 },
-  'dev.harness.runs': { capabilities: capabilities24, resource: null },
-  'dev.machine.add': { capabilities: capabilities25, resource: null },
-  'dev.machine.askpassAnswer': { capabilities: capabilities25, resource: null },
-  'dev.machine.askpassList': { capabilities: capabilities26, resource: null },
-  'dev.machine.describe': { capabilities: capabilities25, resource: null },
-  'dev.machine.directCheck': { capabilities: capabilities26, resource: null },
-  'dev.machine.directList': { capabilities: capabilities26, resource: null },
-  'dev.machine.directPair': { capabilities: capabilities25, resource: null },
-  'dev.machine.directRemove': { capabilities: capabilities25, resource: null },
-  'dev.machine.directUse': { capabilities: capabilities25, resource: null },
-  'dev.machine.grantList': { capabilities: capabilities26, resource: null },
-  'dev.machine.grantRevoke': { capabilities: capabilities25, resource: null },
-  'dev.machine.adeaSetup': { capabilities: capabilities25, resource: null },
-  'dev.machine.adeaService': { capabilities: capabilities25, resource: null },
-  'dev.machine.grantSet': { capabilities: capabilities25, resource: null },
-  'dev.machine.octyGet': { capabilities: capabilities26, resource: null },
-  'dev.machine.octySet': { capabilities: capabilities25, resource: null },
-  'dev.machine.linkList': { capabilities: capabilities26, resource: null },
-  'dev.machine.nearby': { capabilities: capabilities25, resource: null },
-  'dev.machine.fileList': { capabilities: capabilities26, resource: null },
-  'dev.machine.fileRead': { capabilities: capabilities26, resource: null },
-  'dev.machine.fileWrite': { capabilities: capabilities27, resource: null },
-  'dev.machine.gitDiff': { capabilities: capabilities26, resource: null },
-  'dev.machine.gitStatus': { capabilities: capabilities26, resource: null },
-  'dev.machine.rootAdd': { capabilities: capabilities25, resource: null },
-  'dev.machine.rootRemove': { capabilities: capabilities25, resource: null },
-  'dev.machine.roots': { capabilities: capabilities26, resource: null },
-  'dev.machine.harnesses': { capabilities: capabilities26, resource: null },
-  'dev.machine.harnessLaunch': { capabilities: capabilities25, resource: null },
-  'dev.machine.terminalCreate': { capabilities: capabilities25, resource: null },
-  'dev.machine.list': { capabilities: capabilities26, resource: null },
-  'dev.machine.reconnect': { capabilities: capabilities25, resource: null },
-  'dev.machine.remove': { capabilities: capabilities25, resource: null },
-  'dev.machine.rename': { capabilities: capabilities25, resource: null },
-  'dev.machine.scanHostKeys': { capabilities: capabilities25, resource: null },
-  'dev.machine.sshHosts': { capabilities: capabilities25, resource: null },
-  'dev.machine.trustHostKey': { capabilities: capabilities25, resource: null },
-  'dev.machine.trustKnownHost': { capabilities: capabilities25, resource: null },
-  'dev.memory.propose': { capabilities: capabilities28, resource: resource10 },
-  'dev.peer.exec': { capabilities: capabilities25, resource: null },
-  'dev.peer.list': { capabilities: capabilities26, resource: null },
-  'dev.peer.placementPlan': { capabilities: capabilities25, resource: null },
-  'dev.peer.placementStart': { capabilities: capabilities25, resource: null },
-  'dev.peer.previewOpen': { capabilities: capabilities25, resource: null },
-  'dev.peer.previewClose': { capabilities: capabilities25, resource: null },
-  'dev.peer.projects': { capabilities: capabilities26, resource: null },
-  'dev.peer.sessions': { capabilities: capabilities26, resource: null },
-  'dev.peer.worktrees': { capabilities: capabilities26, resource: null },
-  'dev.prerequisites.cancel': { capabilities: capabilities25, resource: null },
-  'dev.prerequisites.defer': { capabilities: capabilities25, resource: null },
-  'dev.prerequisites.install': { capabilities: capabilities25, resource: null },
-  'dev.prerequisites.status': { capabilities: capabilities26, resource: null },
-  'dev.sandbox.status': { capabilities: capabilities29, resource: null },
-  'dev.sandbox.restart': { capabilities: capabilities30, resource: null },
-  'dev.sandbox.gitIndex': { capabilities: capabilities18, resource: null },
-  'dev.sandbox.saveFile': { capabilities: capabilities16, resource: null },
-  'dev.sandbox.guest': { capabilities: capabilities31, resource: null },
-  'dev.project.archive': { capabilities: capabilities32, resource: resource11 },
-  'dev.project.authorizeRoot': { capabilities: capabilities32, resource: null },
-  'dev.project.bookmarks': { capabilities: capabilities33, resource: null },
-  'dev.project.browse': { capabilities: capabilities33, resource: null },
-  'dev.project.clone': { capabilities: capabilities34, resource: null },
-  'dev.project.createNew': { capabilities: capabilities34, resource: null },
-  'dev.project.create': { capabilities: capabilities32, resource: null },
-  'dev.project.get': { capabilities: capabilities33, resource: resource11 },
-  'dev.project.import': { capabilities: capabilities32, resource: null },
-  'dev.project.folderAdd': { capabilities: capabilities32, resource: null },
-  'dev.project.folderList': { capabilities: capabilities33, resource: null },
-  'dev.project.folderRemove': { capabilities: capabilities32, resource: null },
-  'dev.project.list': { capabilities: capabilities33, resource: null },
-  'dev.project.scan': { capabilities: capabilities35, resource: null },
-  'dev.project.unbind': { capabilities: capabilities32, resource: resource11 },
-  'dev.project.update': { capabilities: capabilities32, resource: resource11 },
-  'dev.repo.adopt': { capabilities: capabilities11, resource: resource7 },
-  'dev.repo.authorize': { capabilities: capabilities11, resource: resource7 },
-  'dev.repo.credentialRefs': { capabilities: capabilities36, resource: null },
-  'dev.repo.initialize': { capabilities: capabilities11, resource: resource7 },
-  'dev.repo.inspect': { capabilities: capabilities36, resource: resource7 },
-  'dev.repo.list': { capabilities: capabilities36, resource: null },
-  'dev.repo.refresh': { capabilities: capabilities11, resource: resource7 },
-  'dev.repo.remove': { capabilities: capabilities11, resource: resource7 },
-  'dev.resources.foreignStopCommit': { capabilities: capabilities37, resource: resource12 },
-  'dev.resources.foreignStopPlan': { capabilities: capabilities37, resource: resource12 },
-  'dev.resources.janitorCommit': { capabilities: capabilities38, resource: resource13 },
-  'dev.resources.janitorMeasure': { capabilities: capabilities7, resource: null },
-  'dev.resources.janitorPlan': { capabilities: capabilities38, resource: null },
-  'dev.resources.janitorScan': { capabilities: capabilities7, resource: null },
-  'dev.resources.metrics': { capabilities: capabilities7, resource: null },
-  'dev.resources.ports': { capabilities: capabilities7, resource: null },
-  'dev.resources.preferences': { capabilities: capabilities7, resource: null },
-  'dev.resources.preferencesUpdate': { capabilities: capabilities13, resource: null },
-  'dev.resources.processes': { capabilities: capabilities7, resource: null },
-  'dev.resources.restartCommit': { capabilities: capabilities39, resource: resource14 },
-  'dev.resources.restartPlan': { capabilities: capabilities39, resource: resource14 },
-  'dev.resources.retainedData': { capabilities: capabilities7, resource: null },
-  'dev.resources.snapshot': { capabilities: capabilities7, resource: null },
-  'dev.resources.stopCommit': { capabilities: capabilities39, resource: resource14 },
-  'dev.resources.stopPlan': { capabilities: capabilities39, resource: resource14 },
-  'dev.resources.usage': { capabilities: capabilities7, resource: null },
-  'dev.resources.worktreeStorage': { capabilities: capabilities7, resource: null },
-  'dev.session.answerHarnessApproval': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.answerHarnessQuestion': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.archive': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.attachmentOpen': { capabilities: capabilities29, resource: resource10 },
-  'dev.session.attachmentRemove': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.attachmentUpload': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.cancelHarness': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.create': { capabilities: capabilities30, resource: null },
-  'dev.session.attachRemote': { capabilities: capabilities29, resource: null },
-  'dev.session.delete': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.events': { capabilities: capabilities29, resource: resource10 },
-  'dev.session.history': { capabilities: capabilities29, resource: resource10 },
-  'dev.session.followUps': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.get': { capabilities: capabilities29, resource: resource10 },
-  'dev.session.launchDefault': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.launchHarness': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.list': { capabilities: capabilities29, resource: null },
-  'dev.session.rename': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.restoreCheckpoint': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.sleep': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.resumeHarness': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.steer': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.transferInput': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.unarchive': { capabilities: capabilities30, resource: resource10 },
-  'dev.session.wake': { capabilities: capabilities30, resource: resource10 },
-  'dev.sessionGroup.list': { capabilities: capabilities29, resource: null },
-  'dev.sessionGroup.put': { capabilities: capabilities30, resource: null },
-  'dev.sessionGroup.delete': { capabilities: capabilities30, resource: null },
-  'dev.skills.installed': { capabilities: capabilities24, resource: null },
-  'dev.skills.inventory': { capabilities: capabilities24, resource: null },
-  'dev.skills.search': { capabilities: capabilities24, resource: null },
-  'dev.skills.preview': { capabilities: capabilities24, resource: null },
-  'dev.skills.plan': { capabilities: capabilities12, resource: null },
-  'dev.skills.apply': { capabilities: capabilities12, resource: null },
-  'dev.skills.cancel': { capabilities: capabilities24, resource: null },
-  'dev.summary.workspaces': { capabilities: capabilities40, resource: null },
-  'dev.sync.list': { capabilities: capabilities26, resource: null },
-  'dev.sync.now': { capabilities: capabilities25, resource: null },
-  'dev.sync.set': { capabilities: capabilities25, resource: null },
-  'dev.taskFolder.archive': { capabilities: capabilities0, resource: null },
-  'dev.taskFolder.create': { capabilities: capabilities41, resource: null },
-  'dev.taskFolder.list': { capabilities: capabilities1, resource: null },
-  'dev.taskFolder.plan': { capabilities: capabilities42, resource: null },
-  'dev.taskFolder.remove': { capabilities: capabilities43, resource: null },
-  'dev.taskFolder.removePreview': { capabilities: capabilities43, resource: null },
-  'dev.taskFolder.review': { capabilities: capabilities44, resource: null },
-  'dev.terminal.attach': { capabilities: capabilities45, resource: resource15 },
-  'dev.terminal.create': { capabilities: capabilities46, resource: null },
-  'dev.terminal.detach': { capabilities: capabilities45, resource: resource15 },
-  'dev.terminal.input': { capabilities: capabilities47, resource: resource15 },
-  'dev.terminal.list': { capabilities: capabilities45, resource: null },
-  'dev.terminal.resize': { capabilities: capabilities46, resource: resource15 },
-  'dev.terminal.pathComplete': { capabilities: capabilities47, resource: resource15 },
-  'dev.terminal.search': { capabilities: capabilities45, resource: resource15 },
-  'dev.terminal.shellProfiles': { capabilities: capabilities45, resource: null },
-  'dev.terminal.signal': { capabilities: capabilities46, resource: resource15 },
-  'dev.terminal.terminate': { capabilities: capabilities46, resource: resource15 },
-  'dev.usage.report': { capabilities: capabilities7, resource: null },
-  'dev.usage.setEnabled': { capabilities: capabilities13, resource: null },
-  'dev.usage.status': { capabilities: capabilities7, resource: null },
-  'dev.worktree.archive': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.cleanupCommit': { capabilities: capabilities43, resource: resource0 },
-  'dev.worktree.cleanupJobs': { capabilities: capabilities7, resource: resource0 },
-  'dev.worktree.cleanupPlan': { capabilities: capabilities43, resource: resource0 },
-  'dev.worktree.cleanupResume': { capabilities: capabilities43, resource: resource0 },
-  'dev.worktree.create': { capabilities: capabilities0, resource: null },
-  'dev.worktree.diffSummary': { capabilities: capabilities44, resource: null },
-  'dev.worktree.lease': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.list': { capabilities: capabilities1, resource: null },
-  'dev.worktree.mergeCommit': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.mergePlan': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.prepare': { capabilities: capabilities0, resource: null },
-  'dev.worktree.releaseLease': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.rename': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.retryBootstrap': { capabilities: capabilities0, resource: resource0 },
-  'dev.worktree.unarchive': { capabilities: capabilities0, resource: resource0 },
-} as const
+// Every leading "dev." is left out. A line: capabilities|resource kind|id field.
+const bindings = `worktree.manage|worktree|worktreeId
+worktree.read|worktree|worktreeId
+browser.control|browser_lane|browserLaneId
+browser.read|browser_lane|browserLaneId
+browser.cookies|browser_lane|browserLaneId
+browser.cookies
+browser.control
+browser.read
+
+cleanup.approve|cleanup_policy|cleanupPolicyId
+cleanup.approve
+resources.read
+computeruse.read|computeruse_lane|computerUseLaneId
+computeruse.read
+computeruse.control|computeruse_lane|computerUseLaneId
+computeruse.control
+harness.read repo.read
+repo.manage
+harness.manage
+resources.configure
+device.read|device_session|deviceSessionId
+device.control|device_session|deviceSessionId
+device.read
+device.control|device_inventory|inventoryId
+files.write|workspace_root|worktreeId
+files.read|workspace_root|worktreeId
+git.write|worktree|worktreeId
+git.read|worktree|worktreeId
+github.read
+github.read|repository|repoId
+github.write|pull_request|pullRequestId
+github.read|pull_request|pullRequestId
+github.write|repository|repoId
+gitlab.read
+gitlab.read|repository|repoId
+gitlab.write|pull_request|pullRequestId
+gitlab.read|pull_request|pullRequestId
+gitlab.write|repository|repoId
+harness.read
+harness.manage|acp_connection|acpConnectionId
+harness.manage|runtime_session|runtimeSessionId
+machine.manage
+machine.read
+machine.write
+memory.propose|runtime_session|runtimeSessionId
+session.read
+session.manage
+git.write
+files.write
+files.read git.read
+project.manage|project|projectId
+project.manage
+project.read
+project.manage repo.manage
+project.read|project|projectId
+files.read project.read
+repo.manage|repository|repoId
+repo.read
+repo.read|repository|repoId
+resources.stopForeign|foreign_process|foreignProcessId
+resources.janitor|janitor_plan|planId
+resources.janitor
+resources.stop|process|processRecordId
+session.manage|runtime_session|runtimeSessionId
+session.read|runtime_session|runtimeSessionId
+summary.read
+worktree.manage
+repo.read worktree.manage
+worktree.read
+repo.read worktree.read
+cleanup.approve worktree.manage
+git.read worktree.read
+terminal.attach|terminal|terminalId
+terminal.manage
+terminal.input|terminal|terminalId
+terminal.attach
+terminal.manage|terminal|terminalId
+cleanup.approve worktree.manage|worktree|worktreeId
+resources.read|worktree|worktreeId`
+
+// A line: a namespace, then its operations. A number is the binding of the names after it.
+const operations = `action 0 approve cancel configure 1 list 0 run 1 runs
+browser 2 annotate 3 attach capture 4 cookieImportCommit cookieImportPlan 5 cookieSourceDomains cookieSources 3 diagnostics 2 input 3 inspect 2 laneClose 6 laneCreate 7 lanes 2 navigate 7 profilePolicies 4 profileReset 2 release 3 screenshot 2 takeover 3 targets 2 viewport
+capability 8 snapshot
+cleanupPolicy 9 approve 10 createDraft 9 disable evaluate 11 list
+computeruse 12 attach 13 capabilities 14 consent input laneClose 15 laneCreate 13 lanes 14 release takeover
+connections 16 get 17 setGitHosting 18 setHarnessAccount
+design 19 save 11 state
+device 20 attach 21 input 22 capabilities list 20 screenshot 22 sessions 23 start 21 stop
+files 24 copy copyTreeCommit copyTreePlan create delete deleteTreeCommit deleteTreePlan 25 find list openExternal read readStream 24 rename renameOverwriteCommit renameOverwritePlan 25 search stat 24 write writeStream
+git 26 checkpoint checkpointPrune commit 27 diff 26 discardCommit discardPlan fetch 27 history 26 hunkStagingCommit hunkStagingPlan pushCommit pushPlan restoreCommit restorePlan stage 27 status 26 unstage 27 watch
+gitbutler 19 cancelInstall install openApp setPreferences 11 status
+github 28 account 29 assignableUsers 30 autoMergeCommit autoMergePlan 29 branches 31 checkLog checks 30 comment 31 commits 29 compare 32 createPullRequest 31 files 29 issues labels 30 mergeCommit mergePlan metadataUpdate 29 milestones 31 pullRequest 29 pullRequestSummaries 31 pullRequestSummary 29 pullRequests 32 pushCommit pushPlan 28 repositories 29 repository 30 rerunFailedJobs submitReview syncBranchCommit syncBranchPlan threadReply threadResolve 31 timeline 30 updateBranchCommit updateBranchPlan updateCommit updatePlan
+gitlab 33 account 34 assignableUsers 35 autoMergeCommit autoMergePlan 34 branches 36 checkLog checks 35 comment 36 commits 34 compare 37 createPullRequest 36 files 34 labels 35 mergeCommit mergePlan metadataUpdate 36 pullRequest 34 pullRequestSummaries 36 pullRequestSummary 33 repositories 34 repository 35 rerunFailedJobs submitReview syncBranchCommit syncBranchPlan threadReply threadResolve 36 timeline 35 updateCommit updatePlan
+harness 18 accountProfiles.create signIn updateCheck update accountProfiles.delete 38 accountProfiles.list 39 acpClose 40 acpConnect 38 acpConnections deviceDefault 18 deviceDefaultUpdate install 38 installStatus inventory 18 inventoryRefresh 38 launchDefaults 18 launchDefaultsUpdate preferenceReset preferenceUpdate 38 preferences 40 runStatus 38 runs
+machine 41 add askpassAnswer 42 askpassList 41 describe 42 directCheck directList 41 directPair directRemove directUse 42 grantList 41 grantRevoke adeaSetup adeaService grantSet 42 octyGet 41 octySet 42 linkList 41 nearby 42 fileList fileRead 43 fileWrite 42 gitDiff gitStatus 41 rootAdd rootRemove 42 roots harnesses 41 harnessLaunch terminalCreate 42 list 41 reconnect remove rename scanHostKeys sshHosts trustHostKey trustKnownHost
+memory 44 propose
+peer 41 exec 42 list 41 placementPlan placementStart previewOpen previewClose 42 projects sessions worktrees
+prerequisites 41 cancel defer install 42 status
+sandbox 45 status 46 restart 47 gitIndex 48 saveFile 49 guest
+project 50 archive 51 authorizeRoot 52 bookmarks browse 53 clone createNew 51 create 54 get 51 import folderAdd 52 folderList 51 folderRemove 52 list 55 scan 50 unbind update
+repo 56 adopt authorize 57 credentialRefs 56 initialize 58 inspect 57 list 56 refresh remove
+resources 59 foreignStopCommit foreignStopPlan 60 janitorCommit 11 janitorMeasure 61 janitorPlan 11 janitorScan metrics ports preferences 19 preferencesUpdate 11 processes 62 restartCommit restartPlan 11 retainedData snapshot 62 stopCommit stopPlan 11 usage worktreeStorage
+session 63 answerHarnessApproval answerHarnessQuestion archive 64 attachmentOpen 63 attachmentRemove attachmentUpload cancelHarness 46 create 45 attachRemote 63 delete 64 events history 63 followUps 64 get 63 launchDefault launchHarness 45 list 63 rename restoreCheckpoint sleep resumeHarness steer transferInput unarchive wake
+sessionGroup 45 list 46 put delete
+skills 38 installed inventory search preview 18 plan apply 38 cancel
+summary 65 workspaces
+sync 42 list 41 now set
+taskFolder 66 archive 67 create 68 list 69 plan 70 remove removePreview 71 review
+terminal 72 attach 73 create 72 detach 74 input 75 list 76 resize 74 pathComplete 72 search 75 shellProfiles 76 signal terminate
+usage 11 report 19 setEnabled 11 status
+worktree 0 archive 77 cleanupCommit 78 cleanupJobs 77 cleanupPlan cleanupResume 66 create 71 diffSummary 0 lease 68 list 0 mergeCommit mergePlan 66 prepare 0 releaseLease rename retryBootstrap unarchive`
+
+function readTables(): Readonly<Record<DevOperation, OperationMetadata>> {
+  const entries = bindings.split('\n').map((line): OperationMetadata => {
+    const [names, kind, idField] = line.split('|')
+    return {
+      capabilities: names ? names.split(' ').map((name) => `dev.${name}` as DevCapability) : [],
+      resource: kind ? { kind, idField } : null,
+    }
+  })
+  const metadata = {} as Record<string, OperationMetadata>
+  for (const line of operations.split('\n')) {
+    const [namespace, ...words] = line.split(' ')
+    let entry = entries[0]
+    for (const word of words)
+      if (/^\d/.test(word)) entry = entries[Number(word)]
+      else metadata[`dev.${namespace}.${word}`] = entry
+  }
+  return metadata as Record<DevOperation, OperationMetadata>
+}
+
+export const devOperationMetadata = /* @__PURE__ */ readTables()
