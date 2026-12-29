@@ -397,6 +397,21 @@ test('an older shell is asked by the old command after refusing the new one', as
   ])
 })
 
+test('a delete names the automation and the version shown (adea#529)', async () => {
+  const asked: unknown[] = []
+  ;(globalThis as { window?: unknown }).window = {
+    __adeaDesktop: {
+      invoke: async (_cmd: string, args?: Record<string, unknown>) => {
+        asked.push([args?.operation, args?.input])
+        return { workflowId: stored.workflowId, deletedAt: stored.updatedAt }
+      },
+      listen: async () => () => undefined,
+    },
+  }
+  expect(await desktopAutomationsService.remove!('w', stored.workflowId, 2)).toBeUndefined()
+  expect(asked).toEqual([['delete', { workflowId: stored.workflowId, expectedVersion: 2 }]])
+})
+
 test('background work (adea#442): the agent and revision go to the shell; the hold is decoded strictly', async () => {
   const asked: unknown[] = []
   let answer: unknown = {

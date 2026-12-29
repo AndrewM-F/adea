@@ -698,6 +698,41 @@ test('a brief skipped for want of a connected app says so', () => {
 
 // ---- Keyboard and names ---------------------------------------------------------------------------
 
+test('an open automation is deleted after asking; the list takes its place (adea#529)', async () => {
+  const calls: string[] = []
+  const view = mount(
+    service({
+      remove: async (_workspace, automationId, version) => {
+        calls.push(`remove:${automationId}:${version}`)
+      },
+    })
+  )
+  await settle()
+  view.container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  view.container.querySelector<HTMLButtonElement>('[aria-label="Delete automation"]')!.click()
+  await settle()
+  expect(calls).toEqual([])
+  ;[...document.body.querySelectorAll('button')]
+    .find((entry) => entry.textContent?.trim() === 'Delete automation')!
+    .click()
+  await settle()
+  expect(calls).toEqual([`remove:${ID}:2`])
+  expect(view.container.querySelector('[data-agent-automation-detail]')).toBeNull()
+  expect(view.container.querySelector('[data-automation-row]')).toBeNull()
+})
+
+test('a built-in automation has no Delete', async () => {
+  const view = mount(
+    service({ list: async () => [automation({ builtIn: true })], remove: async () => {} })
+  )
+  await settle()
+  view.container.querySelector<HTMLButtonElement>('[data-automation-row]')!.click()
+  await settle()
+  expect(view.container.querySelector('[aria-label="Edit automation"]')).not.toBeNull()
+  expect(view.container.querySelector('[aria-label="Delete automation"]')).toBeNull()
+})
+
 test('the keyboard follows from the list to an automation, its editor and back', async () => {
   const { container, button } = mount(service())
   await settle()

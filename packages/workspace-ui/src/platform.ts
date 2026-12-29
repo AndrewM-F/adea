@@ -1304,6 +1304,12 @@ export type AutomationsService = Readonly<{
     version: number,
     grant: 'unattended' | 'revoked'
   ): Promise<Automation>
+  /**
+   * Deletes one of the person's own automations at the version shown (adea#529); it never runs
+   * again. Absent on a shell from before it; a host from before it refuses with
+   * `automations_outdated`.
+   */
+  remove?(workspaceId: string, automationId: string, expectedVersion: number): Promise<void>
   run(
     workspaceId: string,
     automationId: string,

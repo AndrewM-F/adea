@@ -297,6 +297,25 @@ const backgroundAgent = (input: Record<string, unknown>) =>
     : undefined
 
 /**
+ * Deleting one of the person's own automations (adea#529): only the window asks, so it takes the
+ * approver scope, which no agent holds. Older hosts answer 404 (`automations_outdated`).
+ */
+const DELETE_ROUTE: Route = {
+  path: '/v1/automations/delete',
+  operation: 'automation.delete',
+  scope: 'user-workflow:approve',
+  kind: 'command',
+  shape: (input) => {
+    const expectedVersion = version(input.expectedVersion)
+    return typeof input.workflowId === 'string' &&
+      AUTOMATION_ID.test(input.workflowId) &&
+      expectedVersion
+      ? { workflowId: input.workflowId, expectedVersion }
+      : undefined
+  },
+}
+
+/**
  * Background work (adea#442): one agent's hold on unattended starts. Served only under the
  * `automations` prefix, by hosts that have it; older hosts answer 404 (`automations_outdated`).
  * Resuming reopens unattended admission, so the change takes the approver scope.
@@ -419,7 +438,12 @@ export function createAutomationsHost(options: {
         )
         return send(host, backgroundRoute, { ...shaped, agentId })
       }
-      const route = Object.hasOwn(ROUTES, operation) ? ROUTES[operation] : undefined
+      const route =
+        operation === 'delete'
+          ? DELETE_ROUTE
+          : Object.hasOwn(ROUTES, operation)
+            ? ROUTES[operation]
+            : undefined
       const fields = route && isRecord(input) ? route.shape(input) : undefined
       if (!route || !fields) throw new AutomationRefusal('invalid_request')
       if (route === ROUTES.webhook && fields.enabled === true) {

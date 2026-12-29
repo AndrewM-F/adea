@@ -409,6 +409,9 @@ export const desktopAutomationsService: AutomationsService = Object.freeze({
     decodeAutomation(
       one(await call(workspaceId, 'approve', { workflowId: automationId, version, grant }))
     ),
+  remove: async (workspaceId, automationId, expectedVersion) => {
+    await call(workspaceId, 'delete', { workflowId: automationId, expectedVersion })
+  },
   run: async (workspaceId, automationId, version, inputs) =>
     decodeAutomationRun(
       (
