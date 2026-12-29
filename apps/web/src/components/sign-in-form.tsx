@@ -22,6 +22,9 @@ type AuthView = 'form' | 'check-email'
 const LOAD_FAILURE_MESSAGE = 'Couldn’t load sign-in. Check your connection.'
 const LINK_EXPIRED_MESSAGE = 'That link no longer works. Sign in to continue.'
 const CHECK_EMAIL_MESSAGE = 'Check your inbox for a verification link.'
+// Shown after every sign-up alike, so it does not tell anyone which addresses have an account.
+const CHECK_SIGN_UP_EMAIL_MESSAGE =
+  'Check your inbox for a link. If this email already has an account, sign in or reset your password.'
 const RESEND_PENDING_LABEL = 'Requesting a verification link'
 const RESEND_NOTICE_KEY = 'sign-in-resend'
 const RESEND_GENERIC_MESSAGE = 'Check your inbox for a verification link.'
@@ -365,7 +368,7 @@ export function SignInForm(props: {
               Check your email
             </Heading>
             <p class="text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-              {CHECK_EMAIL_MESSAGE}
+              {mode() === 'sign-up' ? CHECK_SIGN_UP_EMAIL_MESSAGE : CHECK_EMAIL_MESSAGE}
             </p>
           </div>
           <div class="flex flex-wrap gap-2">

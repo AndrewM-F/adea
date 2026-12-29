@@ -6,6 +6,7 @@ import {
   createServerAuthDelivery,
   type AuthMessageKind,
   type AuthMessageTransport,
+  type AuthTransportMessage,
 } from '../../src/server'
 import { createUnconfiguredDelivery, type AuthDeliveryMessage } from '../../src/delivery'
 
@@ -15,7 +16,7 @@ const token = 'synthetic-token-0123456789abcdef'
 const email = 'person@example.test'
 
 function recordingTransport(failWith?: Error) {
-  const sent: Array<{ kind: AuthMessageKind; message: AuthDeliveryMessage }> = []
+  const sent: Array<{ kind: AuthMessageKind; message: AuthTransportMessage }> = []
   const transport: AuthMessageTransport = {
     async send(kind, payload) {
       if (failWith) throw failWith
@@ -66,6 +67,21 @@ describe('server-injected authentication delivery', () => {
     )
 
     expect(sent.map((entry) => entry.kind)).toEqual(['password-reset'])
+  })
+
+  test('an existing-account notice links to the app and carries no token', async () => {
+    const { sent, transport } = recordingTransport()
+    const delivery = createServerAuthDelivery({ baseUrl, transport })
+
+    await delivery.sendExistingAccountNotice({ email })
+
+    expect(sent).toEqual([
+      { kind: 'existing-account', message: { email, url: `${baseUrl}/auth/reset-password` } },
+    ])
+    await expect(
+      rejectionOf(delivery.sendExistingAccountNotice({ email: 'a@b.test\nbcc: c@d.test' }))
+    ).resolves.toBeInstanceOf(AuthDeliveryRejectedError)
+    expect(sent).toHaveLength(1)
   })
 
   test('accepts loopback HTTP for local development only', async () => {

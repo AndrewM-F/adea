@@ -115,11 +115,15 @@ export function createBetterAuthOptions({
     ...(limitedBy
       ? {
           // Better Auth turns its limits on by NODE_ENV, which a Worker does not have at runtime.
-          // Its own rules allow three sign-ins or sign-ups in ten seconds and three emails a minute.
+          // Its own rules allow three sign-ins in ten seconds and three emails a minute.
           rateLimit: {
             enabled: true,
             // Every page reads the session, and people behind one address share a limit.
-            customRules: { '/get-session': false as const },
+            // Every sign-up sends an email, also one with a taken address.
+            customRules: {
+              '/get-session': false as const,
+              '/sign-up/email': { max: 5, window: 60 },
+            },
           },
         }
       : {}),
@@ -162,6 +166,10 @@ export function createBetterAuthOptions({
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
+      // Better Auth answers a sign-up with a taken address as if it had made an account, so nobody
+      // can learn from it who has one. The page then says to check the inbox: this is what arrives.
+      onExistingUserSignUp: ({ user }: { user: { email: string } }) =>
+        delivery.sendExistingAccountNotice({ email: user.email }),
       ...(passwordHasher
         ? { password: { hash: passwordHasher.hash, verify: passwordHasher.verify } }
         : {}),

@@ -655,6 +655,40 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
     expect(sends.slice(baseline)).toEqual([address, address])
   }, 60_000)
 
+  test('a sign-up with a taken address answers like a new one and only mails its owner', async () => {
+    const recorder = createRecordingAuthDelivery()
+    const signUp = async (address: string, chosen: string) => {
+      const response = await handleAuthRequest(
+        'POST',
+        request('sign-up/email', { body: { email: address, name: 'Taken', password: chosen } }),
+        'sign-up/email',
+        environment,
+        { delivery: recorder.delivery }
+      )
+      const body = (await response.json()) as { user: Record<string, unknown> }
+      const { createdAt: _created, id: _id, updatedAt: _updated, ...user } = body.user
+      return { ...body, cookie: sessionCookie(response), status: response.status, user }
+    }
+
+    const first = await signUp('taken-address@example.test', password)
+    const again = await signUp('taken-address@example.test', nextPassword)
+    expect(first.status).toBe(200)
+    expect(again).toEqual(first)
+    expect(recorder.sent.map((entry) => entry.kind)).toEqual(['verification', 'existing-account'])
+
+    // The sign-up did not replace the password: this one belongs to nobody.
+    const signIn = await handleAuthRequest(
+      'POST',
+      request('sign-in/email', {
+        body: { email: 'taken-address@example.test', password: nextPassword },
+      }),
+      'sign-in/email',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    expect(signIn.status).toBe(401)
+  }, 60_000)
+
   test('a hostile origin is refused before the handler and the response is still no-store', async () => {
     const recorder = createRecordingAuthDelivery()
     const response = await handleAuthRequest(
