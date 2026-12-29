@@ -55,6 +55,7 @@ import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
 import { SessionSleepSetting } from './session-sleep-setting'
+import { accountEmail } from './account-profile'
 import { ProfileSettings } from './profile-settings'
 import {
   MachineConnectionsBody,
@@ -547,7 +548,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       <Show when={props.section === 'account'}>
         <Section title="Account">
           <SettingsRow
-            label={props.accountAuthenticated ? props.accountLabel : 'Guest workspace'}
+            label={
+              props.accountAuthenticated ? accountEmail() || props.accountLabel : 'Guest workspace'
+            }
             description={
               props.accountAuthenticated
                 ? 'Saved to your account.'

@@ -117,6 +117,8 @@ test('a signed-in profile photo and username are saved to the account, not this 
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
   const panel = settingsPanel(page, 'Account & app')
+  // The first row names the account by its email; the name below is the person's to choose.
+  await expect(panel.getByText('octy@example.com', { exact: true })).toBeVisible()
   const photoRow = panel.locator('[data-slot="profile-photo-setting"]')
   // A 2x1 PNG: the upload is center-cropped to a square.
   const png = Buffer.from(

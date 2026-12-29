@@ -613,7 +613,13 @@ function connectionsFixture(): WorkspaceConnectionsService {
 
 /** An account profile kept in the page, for the signed-in Settings › Account rows. */
 function accountProfileFixture(): AccountProfileClient {
-  const profile: { name: string | null; photo: string | null; updatedAt: string | null } = {
+  const profile: {
+    email: string
+    name: string | null
+    photo: string | null
+    updatedAt: string | null
+  } = {
+    email: 'octy@example.com',
     name: null,
     photo: null,
     updatedAt: null,

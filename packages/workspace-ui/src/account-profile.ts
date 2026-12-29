@@ -28,15 +28,25 @@ export type LegacyProfileOffer = (legacy: LocalProfile, move: () => Promise<bool
 
 type State = Readonly<{
   binding: AccountProfileBinding | null
+  /** The account answered: until it does, an empty name is unknown rather than unset. */
+  read: boolean
+  email: string
   name: string
   photo: string
 }>
 
-const signedOut: State = Object.freeze({ binding: null, name: '', photo: '' })
+const signedOut: State = Object.freeze({
+  binding: null,
+  read: false,
+  email: '',
+  name: '',
+  photo: '',
+})
 const [state, setState] = createSignal<State>(signedOut)
 let generation = 0
 
 const fromAccount = (profile: ApiAccountProfile | undefined) => ({
+  email: profile?.email ?? '',
   name: normalizeProfileName(profile?.name ?? ''),
   photo: isProfilePhoto(profile?.photo) ? profile.photo : '',
 })
@@ -44,6 +54,11 @@ const fromAccount = (profile: ApiAccountProfile | undefined) => ({
 /** The photo to show for the signed-in person, or undefined for the default icon. */
 export function accountPhoto(): string | undefined {
   return state().photo || undefined
+}
+
+/** The confirmed email of the signed-in account; empty when unknown, or signed out. */
+export function accountEmail(): string {
+  return state().email
 }
 
 /** The name the signed-in person chose; empty when none, or signed out. */
@@ -61,7 +76,7 @@ function current(binding: AccountProfileBinding, token: number) {
 }
 
 function apply(binding: AccountProfileBinding, token: number, profile: ApiAccountProfile) {
-  if (current(binding, token)) setState({ binding, ...fromAccount(profile) })
+  if (current(binding, token)) setState({ binding, read: true, ...fromAccount(profile) })
 }
 
 /**
@@ -89,7 +104,7 @@ export function bindAccountProfile(
   }
   // The same account through a new client (another workspace) keeps showing its photo meanwhile.
   const kept = previous?.principalId === next.principalId ? state() : signedOut
-  setState({ binding: next, name: kept.name, photo: kept.photo })
+  setState({ ...kept, binding: next, read: false })
   return next.client.getAccountProfile().then(
     ({ profile }) => {
       if (!current(next, token)) return
@@ -120,6 +135,20 @@ export function bindAccountProfile(
     // Unreachable account service: the default icon, nothing cached.
     () => undefined
   )
+}
+
+/** Reads the profile again when the read at sign-in failed, so a saved name is not shown as unset. */
+export async function retryAccountProfile(): Promise<void> {
+  const { binding, read } = state()
+  if (!binding || read) return
+  const token = generation
+  try {
+    const { profile } = await binding.client.getAccountProfile()
+    // A save that finished meanwhile already answered with a newer profile.
+    if (!state().read) apply(binding, token, profile)
+  } catch {
+    // Still unreachable: the next visit to Settings asks again.
+  }
 }
 
 async function uploadPhoto(binding: AccountProfileBinding, token: number, photo: string) {

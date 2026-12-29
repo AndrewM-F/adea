@@ -411,9 +411,11 @@ export type ApiReadStateResponse = Readonly<{
 export type ApiAccountSummaryResponse = AccountSummary
 /**
  * The signed-in account's own profile: the name and photo shown for it on every machine. The photo
- * is a small `data:image/...;base64,` URL. Nulls were never set.
+ * is a small `data:image/...;base64,` URL. Nulls were never set. `email` is the confirmed address it
+ * signs in with; missing when there is none, or from a server that does not send it yet.
  */
 export type ApiAccountProfile = Readonly<{
+  email?: string
   name: string | null
   photo: string | null
   updatedAt: string | null

@@ -3,7 +3,7 @@ import { Avatar, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { UserRound } from '@lucide/solid'
-import { createSignal, onCleanup, Show } from 'solid-js'
+import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 
 import {
@@ -11,6 +11,7 @@ import {
   accountProfileAvailable,
   accountProfileName,
   removeAccountPhoto,
+  retryAccountProfile,
   saveAccountPhoto,
   saveAccountProfileName,
 } from './account-profile'
@@ -27,6 +28,7 @@ export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<str
   const [nameFailed, setNameFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [nameDraft, setNameDraft] = createSignal<string>()
+  onSettled(() => void retryAccountProfile())
   createNoticeToast(() => photoFailed() && 'Couldn’t use that image', {
     key: 'profile-photo-error',
   })

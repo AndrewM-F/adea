@@ -17,6 +17,7 @@ type Stored = { name: string | null; photo: string | null; updatedAt: Date | nul
 const fixtures = {
   principal: true,
   temporary: false,
+  email: undefined as string | undefined,
   disabled: false,
   stored: { name: null, photo: null, updatedAt: null } as Stored,
   saves: [] as unknown[],
@@ -29,6 +30,7 @@ mock.module(
       fixtures.principal
         ? {
             clearTemporaryCredential: false,
+            ...(fixtures.email ? { email: fixtures.email } : {}),
             principal: { kind: 'user' as const, userId: 'user-one' },
             sessionRotated: false,
             temporary: fixtures.temporary,
@@ -87,6 +89,7 @@ beforeAll(async () => {
 afterEach(() => {
   fixtures.principal = true
   fixtures.temporary = false
+  fixtures.email = undefined
   fixtures.disabled = false
   fixtures.stored = { name: null, photo: null, updatedAt: null }
   fixtures.saves.length = 0
@@ -132,6 +135,15 @@ describe('GET /api/v1/account/profile', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({
       profile: { name: null, photo: null, updatedAt: null },
+    })
+  })
+
+  test('names the email the account signs in with, also after a save', async () => {
+    fixtures.email = 'octy@example.com'
+    expect((await (await get()).json()).profile.email).toBe('octy@example.com')
+    expect((await (await post({ name: 'Octy' })).json()).profile).toMatchObject({
+      email: 'octy@example.com',
+      name: 'Octy',
     })
   })
 

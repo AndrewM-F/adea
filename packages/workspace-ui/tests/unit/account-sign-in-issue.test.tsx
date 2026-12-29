@@ -6,6 +6,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { AgentHqQueryProvider } = await import('@adea-ai/data/provider')
+const { bindAccountProfile } = await import('../../src/account-profile')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
 
 afterAll(async () => {
@@ -58,4 +59,23 @@ test('Settings › Account says why the last sign-in did not finish while signed
   )
   // Signed in, the issue is history: the row says the workspace is saved.
   expect(accountRow({ authenticated: true, issue })).toContain('Saved to your account.')
+})
+
+test('Settings › Account names the signed-in email, or the account name while it is unknown', async () => {
+  expect(accountRow({ authenticated: true })).toContain('Ada')
+  const profile = { email: 'ada@example.com', name: null, photo: null, updatedAt: null }
+  const answer = async () => ({ profile })
+  await bindAccountProfile({
+    principalId: 'user-1',
+    client: {
+      getAccountProfile: answer,
+      updateAccountProfile: answer,
+      uploadAccountProfilePhoto: answer,
+    },
+  })
+  const text = accountRow({ authenticated: true })
+  expect(text).toContain('ada@example.com')
+  expect(text).not.toContain('Ada')
+  await bindAccountProfile(null)
+  expect(accountRow({ authenticated: false })).toContain('Guest workspace')
 })
