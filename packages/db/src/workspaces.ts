@@ -24,12 +24,12 @@ import {
   runtimeNodes,
   tasks,
   projectMembers,
-  userProfiles,
   users,
   workspaceDeletions,
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { personName } from './user-profiles'
 
 export type WorkspaceRole = 'admin' | 'member' | 'owner'
 
@@ -59,10 +59,10 @@ function mayUpdateWorkspace(role: WorkspaceRole): boolean {
 
 const PERSONAL_WORKSPACE_NAME = 'Home'
 
-/** What the owner of a workspace is called: the name in their profile, else their account's. */
+/** What the owner of a workspace is called (`personName`). */
 const workspaceOwnerName = sql<
   string | null
->`(select coalesce(${userProfiles.displayName}, ${users.displayName}) from ${users} left join ${userProfiles} on ${userProfiles.userId} = ${users.id} where ${users.id} = ${workspaces.ownerUserId})`
+>`(select ${personName(users)} from ${users} where ${users.id} = ${workspaces.ownerUserId})`
 
 /**
  * Everyone's personal workspace starts out called Home. A member of somebody else's sees whose it

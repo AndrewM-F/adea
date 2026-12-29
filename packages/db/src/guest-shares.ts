@@ -36,6 +36,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { personName } from './user-profiles'
 import { lockWorkspaceMembership } from './workspaces'
 
 /**
@@ -733,8 +734,8 @@ async function guestSharePolicyRecord(
       id: events.id,
       kind: events.kind,
       shareId: events.shareId,
-      ownerName: owners.displayName,
-      actorName: actors.displayName,
+      ownerName: personName(owners),
+      actorName: personName(actors),
       createdAt: events.createdAt,
     })
     .from(events)

@@ -41,6 +41,7 @@ import {
 } from '../../src/schema'
 import { searchWorkspaceForUser } from '../../src/search'
 import { createTask, getTaskForUser, listTasksForUser, updateTask } from '../../src/tasks'
+import { saveUserProfile } from '../../src/user-profiles'
 import {
   acceptWorkspaceInvitation,
   createWorkspaceInvitation,
@@ -88,6 +89,42 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
         owner,
       })
     ).workspace
+
+  test('other people see the name typed in Settings, else the one from sign-up', async () => {
+    const owner = await user('Sam Carter')
+    const joiner = await user('Robin')
+    const workspace = await workspaceFor(owner, 'Names HQ')
+    const project = await createProject(connection.db, workspace.id, owner, {
+      iconKey: 'names',
+      name: 'Names',
+    })
+    const { token } = await createWorkspaceInvitation(connection.db, workspace.id, owner, {
+      email: 'robin@example.com',
+      role: 'member',
+    })
+    const seen = async () => [
+      (await listWorkspaceMembersForUser(connection.db, workspace.id, owner))[0]?.displayName,
+      (await readWorkspaceRosterForMember(connection.db, workspace.id, owner)).members[0]
+        ?.displayName,
+      (
+        await setProjectMember(connection.db, workspace.id, project.id, owner, {
+          role: 'editor',
+          userId: owner.userId,
+        })
+      ).displayName,
+      (await listProjectMembersForUser(connection.db, workspace.id, project.id, owner))[0]
+        ?.displayName,
+      (
+        await previewWorkspaceInvitation(connection.db, joiner, {
+          email: 'robin@example.com',
+          token,
+        })
+      ).ownerName,
+    ]
+    expect(await seen()).toEqual(Array(5).fill('Sam Carter'))
+    await saveUserProfile(connection.db, owner, { name: 'Sam' })
+    expect(await seen()).toEqual(Array(5).fill('Sam'))
+  })
 
   // adea#292: the members route reads the roster and the asking principal's membership in one
   // statement. It must answer what the two reads it replaces answer.

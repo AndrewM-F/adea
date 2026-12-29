@@ -1,11 +1,29 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
+import type { AnyPgColumn } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase } from './connection'
 import { userProfiles, users } from './schema'
 
-/** The account's own profile: the name and photo its person chose. Null fields were never set. */
+/**
+ * What a person is called everywhere the app names them: the name they typed in Settings, else the
+ * one they signed up with. `person` is `users`, or an alias of it. A correlated read of one row by
+ * its primary key, so a query needs no join for it and never loads a photo.
+ */
+export function personName(
+  person: Readonly<{ displayName: AnyPgColumn; id: AnyPgColumn }>
+): SQL<string | null> {
+  return sql<
+    string | null
+  >`coalesce((select person_profile.display_name from ${userProfiles} as person_profile where person_profile.user_id = ${person.id}), ${person.displayName})`
+}
+
+/**
+ * The account's own profile: the name and photo its person chose, null when never set, and
+ * `displayName`, what they are called: the chosen name, else the one from sign-up.
+ */
 export type UserProfileRecord = Readonly<{
+  displayName: string | null
   name: string | null
   photo: string | null
   updatedAt: Date | null
@@ -17,7 +35,12 @@ export type UserProfilePatch = Readonly<{
   photo?: string | null
 }>
 
-const emptyProfile: UserProfileRecord = Object.freeze({ name: null, photo: null, updatedAt: null })
+const emptyProfile: UserProfileRecord = Object.freeze({
+  displayName: null,
+  name: null,
+  photo: null,
+  updatedAt: null,
+})
 
 /** The principal's profile, or the empty profile. A disabled (deleted) account has none. */
 export async function readUserProfile(
@@ -26,13 +49,14 @@ export async function readUserProfile(
 ): Promise<UserProfileRecord> {
   const [row] = await database
     .select({
+      displayName: personName(users),
       name: userProfiles.displayName,
       photo: userProfiles.photo,
       updatedAt: userProfiles.updatedAt,
     })
-    .from(userProfiles)
-    .innerJoin(users, eq(users.id, userProfiles.userId))
-    .where(and(eq(userProfiles.userId, principal.userId), isNull(users.disabledAt)))
+    .from(users)
+    .leftJoin(userProfiles, eq(userProfiles.userId, users.id))
+    .where(and(eq(users.id, principal.userId), isNull(users.disabledAt)))
     .limit(1)
   return row ? Object.freeze({ ...row }) : emptyProfile
 }
@@ -48,7 +72,7 @@ export async function saveUserProfile(
 ): Promise<UserProfileRecord | null> {
   return database.transaction(async (transaction) => {
     const [user] = await transaction
-      .select({ id: users.id })
+      .select({ displayName: users.displayName, id: users.id })
       .from(users)
       .where(and(eq(users.id, principal.userId), isNull(users.disabledAt)))
       .limit(1)
@@ -74,6 +98,6 @@ export async function saveUserProfile(
         photo: userProfiles.photo,
         updatedAt: userProfiles.updatedAt,
       })
-    return row ? Object.freeze({ ...row }) : null
+    return row ? Object.freeze({ ...row, displayName: row.name ?? user.displayName }) : null
   })
 }

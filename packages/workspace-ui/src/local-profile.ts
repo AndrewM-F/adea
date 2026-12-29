@@ -1,5 +1,5 @@
 /**
- * Profile photo helpers, and the copy of the photo and username that earlier versions kept on this
+ * Profile photo helpers, and the copy of the photo and name that earlier versions kept on this
  * device (Settings › Account). The profile now belongs to the account (`account-profile.ts`): this
  * device's copy is only read once, to offer moving it to the account on sign-in, and then deleted.
  * Signed out, nothing here is shown.

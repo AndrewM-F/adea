@@ -110,7 +110,7 @@ test('every settings section survives missing desktop services and repeated navi
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
 })
 
-test('a signed-in profile photo and username are saved to the account, not this device', async ({
+test('a signed-in profile photo and name are saved to the account, not this device', async ({
   page,
 }) => {
   await openSettingsHarness(page, false, false, false, false, true)
@@ -132,9 +132,10 @@ test('a signed-in profile photo and username are saved to the account, not this 
   const preview = photoRow.locator('[data-slot="avatar-image"]')
   await expect(preview).toHaveAttribute('src', /^data:image\/(?:webp|jpeg);base64,/)
   await expect(photoRow.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
-  const username = panel.getByRole('textbox', { name: 'Username', exact: true })
-  await username.fill('octy')
-  await username.press('Enter')
+  const name = panel.getByRole('textbox', { name: 'Name', exact: true })
+  await expect(name).toHaveValue('Sam Carter')
+  await name.fill('octy')
+  await name.press('Enter')
   const root = page.locator('#harness-root')
   await expect(root).toHaveAttribute('data-account-profile', /"name":"octy"/)
   await expect(root).toHaveAttribute('data-account-profile', /"photo":"data:image\//)
@@ -145,14 +146,14 @@ test('a signed-in profile photo and username are saved to the account, not this 
   await expect(root).toHaveAttribute('data-account-profile', /"photo":null/)
 })
 
-test('signed out, Account & app shows no profile photo or username', async ({ page }) => {
+test('signed out, Account & app shows no profile photo or name', async ({ page }) => {
   await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
   const panel = settingsPanel(page, 'Account & app')
   await expect(panel.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
   await expect(panel.locator('[data-slot="profile-photo-setting"]')).toHaveCount(0)
-  await expect(panel.getByRole('textbox', { name: 'Username', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('textbox', { name: 'Name', exact: true })).toHaveCount(0)
 })
 
 test('the app icon choice sits in Account & app and saves from there', async ({ page }) => {

@@ -118,7 +118,11 @@ import {
   type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
-import { accountPhoto, bindAccountProfile } from '@adea-ai/workspace-ui/account-profile'
+import {
+  accountPhoto,
+  accountProfileName,
+  bindAccountProfile,
+} from '@adea-ai/workspace-ui/account-profile'
 import {
   pruneForeignDevScopes,
   reconcileAccountStorage,
@@ -846,7 +850,7 @@ const ANONYMOUS_BROWSER_OWNER_ID = 'anonymous-browser'
 const LEGACY_PROFILE_NOTICE = 'account-profile-move'
 
 /**
- * After sign-in, when an earlier version kept a photo or username on this device and the account
+ * After sign-in, when an earlier version kept a photo or name on this device and the account
  * has neither: offers once to move it to the account. The device's copy is already deleted.
  */
 function offerLegacyProfile(
@@ -855,9 +859,7 @@ function offerLegacyProfile(
 ) {
   notify(
     'info',
-    legacy.photo
-      ? 'Move your profile photo to your account?'
-      : 'Move your username to your account?',
+    legacy.photo ? 'Move your profile photo to your account?' : 'Move your name to your account?',
     {
       key: LEGACY_PROFILE_NOTICE,
       description: 'It was saved on this device only.',
@@ -2039,10 +2041,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
 
   // The Dev sidebar renders the same projects from the same cloud queries,
   // joined with the desktop runtime's local bindings (ADR 0011).
+  // The profile's name follows a rename in Settings at once; the label is from the last start.
+  const accountName = () =>
+    (props.account.authenticated && accountProfileName()) || props.account.label
   // The signed-in label is the owner of a new workspace. Guests and unknown identities
   // get no owner, so the creation draft keeps its generic wording.
   const creationOwner = () =>
-    props.account.authenticated ? { ownerLabel: props.account.label } : undefined
+    props.account.authenticated ? { ownerLabel: accountName() } : undefined
   const projectShare = createProjectShare()
   const devNavHost = createDevWorkspaceNavHost({
     client: props.client,
@@ -2395,7 +2400,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         return homePending()
       },
       get userName() {
-        return props.account.authenticated ? homeFirstName(props.account.label) : undefined
+        return props.account.authenticated ? homeFirstName(accountName()) : undefined
       },
       get storageScope() {
         return props.activeWorkspace?.id
@@ -3385,7 +3390,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             <WorkspaceSettingsSection
               section={section}
               accountAuthenticated={props.account.authenticated && !props.account.ended}
-              accountLabel={props.account.label}
+              accountLabel={accountName()}
               {...(props.account.issue ? { accountIssue: props.account.issue } : {})}
               busy={props.account.busy}
               client={props.client}

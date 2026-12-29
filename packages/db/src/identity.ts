@@ -31,6 +31,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from './schema'
+import { personName } from './user-profiles'
 
 /**
  * Reads the principal's membership of a workspace in the statement that finds the principal: what
@@ -70,12 +71,13 @@ export type NewUserIdentity = Readonly<{
   profile?: Readonly<{ displayName?: string }>
 }>
 
+/** What the account is called (`personName`); null when it has no name, or is disabled. */
 export async function getUserDisplayName(
   database: AgentHqDatabase,
   principal: UserPrincipalRef
 ): Promise<string | null> {
   const [user] = await database
-    .select({ displayName: users.displayName })
+    .select({ displayName: personName(users) })
     .from(users)
     .where(and(eq(users.id, principal.userId), isNull(users.disabledAt)))
     .limit(1)

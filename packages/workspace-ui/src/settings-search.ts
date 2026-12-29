@@ -64,7 +64,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['File openers', ['open files', 'extension', 'external app', 'open with', 'file type']],
     ['Add a file type', ['extension', 'open with', 'file opener']],
     ['Photo', ['avatar', 'picture'], { title: 'Profile photo', on: 'account' }],
-    ['Username', ['display name', 'profile'], { on: 'account' }],
+    ['Name', ['username', 'display name', 'profile'], { on: 'account' }],
     ['Delete this account', ['delete account', 'close account'], { on: 'account' }],
   ],
   appearance: [

@@ -4,7 +4,7 @@ import axe from 'axe-core'
 import { resolve } from 'node:path'
 
 import { expect, test } from './helpers/app-harness-test'
-import { approveBrowser, signedInSession } from './helpers/approved-browser'
+import { approveBrowser, signPageIn } from './helpers/approved-browser'
 
 declare global {
   interface Window {
@@ -164,9 +164,7 @@ async function mockWorkspace(page: Page) {
     route.fulfill(json({ artifacts: [], catalogId: 'c', releaseId: 'c', state: 'ready' }))
   )
   await page.route(`${base}/events**`, (route) => route.abort())
-  await page.route('**/api/auth/get-session', (route) =>
-    route.fulfill(json(signedInSession(userId)))
-  )
+  await signPageIn(page, userId)
   // The app keeps Home's document for offline use; the e2e Worker has no sign-in to serve it with.
   await page.route('**/home', (route) => route.fulfill({ contentType: 'text/html', body: '' }))
   await page.route('**/api/auth/list-sessions', (route) => route.fulfill(json([])))

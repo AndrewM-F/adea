@@ -15,6 +15,7 @@ import { isEntityId } from './entity-id'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { appendWorkspaceEvent } from './transactions'
 import { users, workspaceInvitations, workspaceMemberships, workspaces } from './schema'
+import { personName } from './user-profiles'
 import { statementParameters } from './statement-parameters'
 import { lockWorkspaceMembership, type WorkspaceMembershipRecord } from './workspaces'
 
@@ -138,7 +139,7 @@ export async function listWorkspaceMembersForUser(
   const rows = await database
     .select({
       createdAt: workspaceMemberships.createdAt,
-      displayName: users.displayName,
+      displayName: personName(users),
       role: workspaceMemberships.role,
       userId: workspaceMemberships.userId,
     })
@@ -190,7 +191,7 @@ export async function readWorkspaceRosterForMember(
     .select({
       createdAt: workspaceMemberships.createdAt,
       deletionRequestedAt: workspaces.deletionRequestedAt,
-      displayName: users.displayName,
+      displayName: personName(users),
       role: workspaceMemberships.role,
       userId: workspaceMemberships.userId,
     })
@@ -424,7 +425,7 @@ export async function previewWorkspaceInvitation(
   // A used token is no longer a way in: without current membership it is as dead as an unknown one.
   if (invitation.acceptedAt && !membership) throw new Error('Invitation unavailable')
   const [workspace] = await database
-    .select({ name: workspaces.name, ownerName: users.displayName })
+    .select({ name: workspaces.name, ownerName: personName(users) })
     .from(workspaces)
     .leftJoin(users, eq(users.id, workspaces.ownerUserId))
     .where(and(eq(workspaces.id, invitation.workspaceId), isNull(workspaces.deletedAt)))
