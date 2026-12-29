@@ -204,6 +204,12 @@ const ExternalAgentConnectDialog = lazy(
   { dismiss: (props) => props.onClose() }
 )
 
+const AgentConnectionKeySection = lazy(() =>
+  import('./external-agent-key').then((module) => ({
+    default: module.AgentConnectionKeySection,
+  }))
+)
+
 /** A linked agent's corner status: short label, tone, and the full state as its detail. */
 const EXTERNAL_STATES = {
   pending: { label: 'Waiting', tone: 'warning', detail: 'Waiting for its first answer' },
@@ -343,8 +349,11 @@ function AgentRosterCard(props: {
   onMessage: (agent: AgentSummary) => void
   onNewConversation: (agent: AgentSummary, topic: NewConversationRequest) => Promise<void>
   onCustomize: (agent: AgentSummary) => void
+  /** Opens the setup of a linked agent that still waits; absent where nothing here can link one. */
+  onFinishSetup?: ((agent: AgentSummary) => void) | undefined
 }) {
   const agent = () => props.agent()
+  const unfinished = () => agent().external?.state === 'pending' && props.onFinishSetup
   const [naming, setNaming] = createSignal(false)
   const [starting, setStarting] = createSignal(false)
   const [startError, setStartError] = createSignal<string | null>(null)
@@ -449,15 +458,32 @@ function AgentRosterCard(props: {
                   </Button>
                 }
               >
-                <Button
-                  type="button"
-                  variant="outline"
-                  class="max-w-full flex-1"
-                  onClick={() => props.onMessage(agent())}
+                <Show
+                  when={unfinished()}
+                  fallback={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      class="max-w-full flex-1"
+                      onClick={() => props.onMessage(agent())}
+                    >
+                      <MessageCircle aria-hidden="true" />
+                      <span class="truncate">Open chat</span>
+                    </Button>
+                  }
                 >
-                  <MessageCircle aria-hidden="true" />
-                  <span class="truncate">Open chat</span>
-                </Button>
+                  {(finish) => (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      class="max-w-full flex-1"
+                      onClick={() => finish()(agent())}
+                    >
+                      <Link2 aria-hidden="true" />
+                      <span class="truncate">Finish setup</span>
+                    </Button>
+                  )}
+                </Show>
               </Show>
               <Show when={!draft()}>
                 <ActionButton
@@ -560,7 +586,10 @@ const LINKABLE_PROVIDERS = EXTERNAL_PROVIDERS.flatMap(({ provider, name, detail 
 
 export function AgentRoster(props: Props) {
   const [creating, setCreating] = createSignal(false)
-  const [connectProvider, setConnectProvider] = createSignal<ExternalProvider | undefined>()
+  /** What the connect sheet is open on: a provider's card, or a linked agent that still waits. */
+  const [connecting, setConnecting] = createSignal<
+    Readonly<{ provider: ExternalProvider; waiting?: AgentSummary }> | undefined
+  >()
   const [importing, setImporting] = createSignal(false)
   const models = untrack(() => props.models)
   const modelSetup = models && useModelSetup(models.client, () => models.workspaceId)
@@ -608,7 +637,7 @@ export function AgentRoster(props: Props) {
     )
     return LINKABLE_PROVIDERS.filter((entry) => !linked.has(entry.provider))
   })
-  const openConnect = (provider: ExternalProvider) => setConnectProvider(provider)
+  const openConnect = (provider: ExternalProvider) => setConnecting({ provider })
   // The workspace's named model profiles, read each time a form that picks one opens: what was
   // read before may miss a change, or say no Agent uses a profile that was just picked.
   const [modelProfileList, setModelProfileList] = createSignal<ModelProfileList>({
@@ -663,6 +692,12 @@ export function AgentRoster(props: Props) {
       blocked={agentSetupBlocked(modelSetup)}
       onMessage={(current) => void props.onMessage(current.id)}
       onNewConversation={(current, topic) => props.onNewConversation(current.id, topic)}
+      onFinishSetup={
+        props.externalAgents &&
+        ((current) =>
+          current.external &&
+          setConnecting({ provider: current.external.provider, waiting: current }))
+      }
       onCustomize={(current) => {
         setError(null)
         readModelProfiles()
@@ -709,15 +744,16 @@ export function AgentRoster(props: Props) {
           </Loading>
         )}
       </Show>
-      <Show when={connectProvider() && props.externalAgents}>
+      <Show when={connecting() && props.externalAgents}>
         {(service) => (
           <Loading fallback={null}>
             <ExternalAgentConnectDialog
               open
               service={service()}
-              provider={connectProvider()!}
+              provider={connecting()!.provider}
+              waiting={connecting()!.waiting}
               onClose={() => {
-                setConnectProvider(undefined)
+                setConnecting(undefined)
                 props.onExternalAgentsChanged?.()
               }}
               onConnected={() => props.onExternalAgentsChanged?.()}
@@ -802,6 +838,8 @@ export function AgentRoster(props: Props) {
             profile={props.profile}
             {...(props.rules ? { rules: props.rules } : {})}
             {...(props.messaging ? { messaging: props.messaging } : {})}
+            {...(props.externalAgents ? { externalAgents: props.externalAgents } : {})}
+            onExternalAgentsChanged={() => props.onExternalAgentsChanged?.()}
           />
         )}
       </Show>
@@ -877,6 +915,9 @@ function AgentCustomizationForm(props: {
   rules?: OctyRulesService
   messaging?: MessagingConnectionsService
   readImage?: (file: Blob) => Promise<string>
+  /** Where a linked agent's connection key is read and renewed; absent where nothing is linked. */
+  externalAgents?: ExternalAgentService
+  onExternalAgentsChanged?: () => void
 }) {
   const draft = () => props.agent.lifecycleState === 'draft'
   const [exporting, setExporting] = createSignal(false)
@@ -1089,6 +1130,19 @@ function AgentCustomizationForm(props: {
             manage={props.manage}
           />
         </div>
+        <Show when={props.agent.external && props.agent.external.state !== 'revoked'}>
+          <Show when={props.externalAgents}>
+            {(service) => (
+              <Loading fallback={null}>
+                <AgentConnectionKeySection
+                  agent={props.agent}
+                  service={service()}
+                  onRenewed={() => props.onExternalAgentsChanged?.()}
+                />
+              </Loading>
+            )}
+          </Show>
+        </Show>
         {/* Sections in the canvas order: Profile, Skills, Rules, Memory, Notifications, Channels;
             Export setup is the footer's. */}
         <Show when={props.agent.profileSettings && props.profile}>

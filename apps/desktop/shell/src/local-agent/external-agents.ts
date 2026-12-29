@@ -208,8 +208,12 @@ const since = (at: number | undefined, now: number) =>
 
 const replyKeyAccount = (connectionId: string) => `${connectionId}:reply-key`
 const webhookAccount = (connectionId: string) => `${connectionId}:webhook`
+const connectorAccount = (connectionId: string) => `${connectionId}:connector`
 
 type Webhook = Readonly<{ url: string; key: string }>
+
+/** What the person pastes into the provider: Adea's MCP server and the link's connection key. */
+export type ExternalAgentConnector = Readonly<{ url: string; token: string }>
 
 /** A webhook a Grok routine shows: an https URL and its bearer key. */
 export function isExternalAgentWebhook(value: unknown): value is Webhook {
@@ -655,6 +659,10 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     }
   }
 
+  /** Keeps a link's connection key. The link works without it: it only cannot be shown again. */
+  const keepConnector = (connectionId: string, connector: ExternalAgentConnector) =>
+    keepSecret(connectorAccount(connectionId), JSON.stringify(connector)).catch(() => undefined)
+
   function revokeLocally(link: StoredExternalLink) {
     store.updateExternalLink(link.agentId, { state: 'revoked' }, iso())
     for (const delivery of store.openExternalDeliveries())
@@ -665,6 +673,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     )
     secrets.delete(replyKeyAccount(link.connectionId))
     secrets.delete(webhookAccount(link.connectionId))
+    secrets.delete(connectorAccount(link.connectionId))
   }
 
   /** Links being made right now, by connection. */
@@ -797,7 +806,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
     /**
      * Links a provider's agent: a key pair for its replies (the private half to the keychain), the
-     * link on Adea, and an agent here to chat with. The connector token is answered once.
+     * link on Adea, and an agent here to chat with. Adea answers the connection key once, so it is
+     * kept here (in the keychain) for as long as the link lives: see `connector`.
      */
     async connect(
       input: Readonly<{ provider: ExternalAgentProvider; label: string; workspaceId?: string }>
@@ -885,8 +895,46 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       } finally {
         connecting.delete(connectionId)
       }
+      await keepConnector(connectionId, { url: answer.mcpUrl, token: answer.token })
       const link = store.externalLink(agentId)!
       return { agentId, token: answer.token, mcpUrl: answer.mcpUrl, link: view(link) }
+    },
+
+    /**
+     * A link's connection key, to sign its agent in: the first time, or again when the provider
+     * signed it out. Refused where this machine does not hold it.
+     */
+    connector(agentId: string): ExternalAgentConnector {
+      const link = linkOrRefuse(agentId)
+      const raw = secrets.get(connectorAccount(link.connectionId))
+      try {
+        const kept: unknown = raw ? JSON.parse(raw) : undefined
+        if (isRecord(kept) && typeof kept.url === 'string' && typeof kept.token === 'string')
+          return { url: kept.url, token: kept.token }
+      } catch {
+        // Damaged: as good as not kept.
+      }
+      throw new ExternalAgentRefusal(404, 'external_agent_key_unavailable')
+    },
+
+    /**
+     * A new connection key, for a link whose key nobody has any more. The old one stops working and
+     * signs the agent out, so the link waits for it again.
+     */
+    async renewConnector(agentId: string): Promise<ExternalAgentConnector> {
+      const { connectionId } = linkOrRefuse(agentId)
+      const answer = await cloudOrRefuse()(
+        'POST',
+        `/api/v1/account/external-agents/${connectionId}/token`
+      ).catch(() => undefined)
+      if (answer?.status !== 200 || !isRecord(answer.body))
+        throw new ExternalAgentRefusal(503, 'relay_unavailable')
+      const { token, mcpUrl } = answer.body as ApiExternalAgentConnectionCreated
+      const connector = { url: mcpUrl, token }
+      store.updateExternalLink(agentId, { state: 'pending' }, iso())
+      changed(undefined)
+      await keepConnector(connectionId, connector)
+      return connector
     },
 
     /** Saves the Grok routine's webhook (to the keychain) and checks the link with a ping. */

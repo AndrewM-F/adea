@@ -70,6 +70,11 @@ export type ExternalAgentStore = Readonly<{
     }>
   ): Promise<ExternalAgentConnectionRecord>
   list(principal: UserPrincipalRef): Promise<ExternalAgentConnectionRecord[]>
+  renewToken(
+    principal: UserPrincipalRef,
+    connectionId: string,
+    tokenDigest: string
+  ): Promise<ExternalAgentConnectionRecord | undefined>
   revoke(
     principal: UserPrincipalRef,
     connectionId: string
@@ -281,6 +286,28 @@ export async function externalAgentCreateResponse(
       })
     throw error
   }
+}
+
+/**
+ * POST /api/v1/account/external-agents/:connectionId/token: a new connector token for a link whose
+ * token the person no longer has. The old one stops working and signs its agent out.
+ */
+export async function externalAgentRenewTokenResponse(
+  request: Request,
+  store: ExternalAgentStore,
+  resolution: WorkspacePrincipalResolution,
+  connectionId: string
+): Promise<Response> {
+  if (!UUID.test(connectionId)) return missing(resolution, request)
+  const token = newExternalAgentToken()
+  const row = await store.renewToken(resolution.principal, connectionId, await sha256Hex(token))
+  if (!row) return missing(resolution, request)
+  const renewed: ApiExternalAgentConnectionCreated = {
+    connection: connectionView(row),
+    token,
+    mcpUrl: externalAgentMcpUrl(request),
+  }
+  return answer(resolution, request, 200, renewed)
 }
 
 /** DELETE /api/v1/account/external-agents/:connectionId */

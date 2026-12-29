@@ -283,7 +283,7 @@ export type ApiExternalAgentLink = Readonly<{
     inbound: 'device_webhook' | 'mcp_events'
   }>
 }>
-/** Shown once: what the person pastes into the provider's custom connector. */
+/** What the person pastes into the provider's custom connector. */
 export type ApiExternalAgentConnected = Readonly<{
   agent: AgentSummary
   link: ApiExternalAgentLink

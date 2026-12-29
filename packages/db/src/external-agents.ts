@@ -235,6 +235,37 @@ export async function revokeExternalAgentConnection(
   })
 }
 
+/**
+ * Gives a link a new connector token: the old one stops working at once and everyone signed in with
+ * it is signed out, so the link waits for its agent again. Its chat, its deliveries and what the
+ * device seals with stay. Undefined when the person has no such link, or revoked it.
+ */
+export async function renewExternalAgentConnectionToken(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  connectionId: string,
+  tokenDigest: string
+): Promise<ExternalAgentConnectionRecord | undefined> {
+  return database.transaction(async (transaction) => {
+    const [row] = await transaction
+      .update(externalAgentConnections)
+      .set({ tokenDigest, state: 'pending', readyAt: null })
+      .where(
+        and(
+          eq(externalAgentConnections.id, connectionId),
+          eq(externalAgentConnections.userId, principal.userId),
+          ne(externalAgentConnections.state, 'revoked')
+        )
+      )
+      .returning(connectionColumns)
+    if (row)
+      await transaction
+        .delete(externalAgentOAuthGrants)
+        .where(eq(externalAgentOAuthGrants.connectionId, connectionId))
+    return row
+  })
+}
+
 /** Revokes every link one person still has, inside the caller's transaction (account deletion). */
 export async function revokeOwnerExternalAgentConnections(
   transaction: AgentHqTransaction,

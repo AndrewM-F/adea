@@ -25,8 +25,9 @@ import {
 } from '../shell/src/desktop-auth-store'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import {
+  EXTERNAL_AGENT_ACCOUNTS,
   EXTERNAL_AGENT_KEYS_ACCOUNT,
-  externalAgentKeysInOneItem,
+  externalAgentKeysInItems,
 } from '../shell/src/local-agent/external-agent-secrets'
 import {
   createExternalAgentRelay,
@@ -121,6 +122,15 @@ function fakeRelay() {
       relay.deliveries.get(key)!.state = input.state
       return { status: 200, body: { delivery: {} } }
     }
+    if (method === 'POST' && path === `${prefix}/token`)
+      return {
+        status: 200,
+        body: {
+          connection: { id: CONNECTION, state: 'pending' },
+          token: `xat_${'n'.repeat(43)}`,
+          mcpUrl: 'https://adea.test/api/mcp/external-agents',
+        },
+      }
     if (method === 'GET' && path === `${prefix}/subscriptions`)
       return { status: 200, body: { subscriptions: relay.subscriptions } }
     if (method === 'GET' && path === `${prefix}/replies`)
@@ -280,7 +290,7 @@ async function linkedGrok(
 }
 
 describe('connecting an agent that lives with a provider', () => {
-  test('links a Grok Bot, shows its connector once, and reads ready only after a real round trip', async () => {
+  test('links a Grok Bot, and reads ready only after a real round trip', async () => {
     const context = setup()
     const created = await linkedGrok(context)
     expect(created.connector).toEqual({
@@ -325,11 +335,74 @@ describe('connecting an agent that lives with a provider', () => {
       'pending'
     )
 
+    // The key can be read again, from the keychain.
+    const connector = () => context.call('GET', `/external-agents/${agentId}/connector`)
+    expect((await connector()).body.connector).toEqual(created.connector)
+
     await context.answer(ping.body.claim, 'pong', 'r-ping')
     await context.settle()
     expect((await context.call('GET', `/external-agents/${agentId}`)).body.link.state).toBe('ready')
+    // And once it answered: the provider may sign it out one day.
+    expect((await connector()).body.connector).toEqual(created.connector)
     expect(context.relay.replies).toHaveLength(0)
     expect(context.relay.acknowledged).toHaveLength(1)
+  })
+
+  test('a keychain with no room for the connection key still links the agent', async () => {
+    const context = setup()
+    const { set } = context.externalAgentSecrets
+    context.externalAgentSecrets.set = (account, value) => {
+      if (account.endsWith(':connector')) throw new Error('no room')
+      set.call(context.externalAgentSecrets, account, value)
+    }
+    const created = await linkedGrok(context)
+    expect(created.connector.token).toStartWith('xat_')
+    expect(
+      (await context.call('GET', `/external-agents/${created.agent.id}/connector`)).status
+    ).toBe(404)
+  })
+
+  test('a new key replaces the kept one, and the link waits for its agent again', async () => {
+    const context = setup()
+    const { agent } = await linkedGrok(context)
+    const path = `/external-agents/${agent.id}/connector`
+    await context.call('POST', `/external-agents/${agent.id}/webhook`, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await context.settle()
+    await context.answer(context.hook.received[0]!.body.claim, 'pong', 'r-ping')
+    await context.settle()
+    const state = async () =>
+      (await context.call('GET', `/external-agents/${agent.id}`)).body.link.state
+    expect(await state()).toBe('ready')
+    context.relay.down = true
+    expect((await context.call('POST', path)).body.code).toBe('relay_unavailable')
+    expect(await state()).toBe('ready')
+    context.relay.down = false
+    const renewed = (await context.call('POST', path)).body.connector
+    expect(renewed.token).toBe(`xat_${'n'.repeat(43)}`)
+    expect((await context.call('GET', path)).body.connector).toEqual(renewed)
+    expect(await state()).toBe('pending')
+  })
+
+  test('connection keys never take the room a link needs to work', () => {
+    const items = createMemoryKeychainPort()
+    const secrets = externalAgentKeysInItems(items, 60)
+    secrets.set('a:connector', 'k'.repeat(40))
+    expect(() => secrets.set('b:connector', 'k'.repeat(40))).toThrow('no room')
+    secrets.set('a:reply-key', 'r'.repeat(40))
+    expect(externalAgentKeysInItems(items).get('a:connector')).toBe('k'.repeat(40))
+    expect(externalAgentKeysInItems(items).get('a:reply-key')).toBe('r'.repeat(40))
+  })
+
+  test('unlinking drops the connection key', async () => {
+    const context = setup()
+    const created = await linkedGrok(context)
+    const account = `${CONNECTION}:connector`
+    expect(context.externalAgentSecrets.get(account)).toBeDefined()
+    await context.call('DELETE', `/external-agents/${created.agent.id}`)
+    expect(context.externalAgentSecrets.get(account)).toBeUndefined()
   })
 
   test('connecting again after the answer was lost asks for the same link, not a second one', async () => {
@@ -821,6 +894,9 @@ describe('a link made from this machine in a signed-in workspace', () => {
     // Another workspace never sees the link.
     expect(context.agents.list('another-workspace')).toEqual([])
     expect(() => context.agents.ping('another-workspace', CLOUD_AGENT)).toThrow()
+    expect(() => context.agents.connector('another-workspace', CLOUD_AGENT)).toThrow()
+    await expect(context.agents.renewConnector('another-workspace', CLOUD_AGENT)).rejects.toThrow()
+    expect(context.agents.connector(CLOUD_WORKSPACE, CLOUD_AGENT).token).toBe(made.token)
 
     await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
       url: 'https://grok.test/routines/abc/webhook',
@@ -1332,13 +1408,14 @@ describe('where a link keeps its keys', () => {
       })
       const { agents, linked } = await connect(keychain, provider)
       expect((await linked).agentId).toBe('agt_bound')
-      expect(items.size).toBe(1)
+      // Its reply key and its connection key; then the webhook.
+      expect(items.size).toBe(2)
       if (provider !== 'grok_bot') continue
       await agents.saveWebhook('wrk_cloud', 'agt_bound', {
         url: 'https://code.grok.com/webhooks/routines/1',
         key: 'k'.repeat(64),
       })
-      expect(items.size).toBe(2)
+      expect(items.size).toBe(3)
     }
   })
 
@@ -1351,17 +1428,17 @@ describe('where a link keeps its keys', () => {
           set: async ({ name, value }) => void items.set(name, value),
           delete: async ({ name }) => items.delete(name),
         },
-        accounts: [EXTERNAL_AGENT_KEYS_ACCOUNT],
+        accounts: EXTERNAL_AGENT_ACCOUNTS,
       })
     const port = await open()
     await (
-      await connect(externalAgentKeysInOneItem(port))
+      await connect(externalAgentKeysInItems(port))
     ).linked
     await port.flushed()
     const [account, key] = Object.entries(
       JSON.parse(items.get(EXTERNAL_AGENT_KEYS_ACCOUNT)!) as Record<string, string>
     )[0]!
-    expect(externalAgentKeysInOneItem(await open()).get(account)).toBe(key)
+    expect(externalAgentKeysInItems(await open()).get(account)).toBe(key)
   })
 
   test('a keyring that refuses the write after it was sent takes the link back too', async () => {
@@ -1372,16 +1449,16 @@ describe('where a link keeps its keys', () => {
           throw new Error('Cannot create an item in a locked collection')
         },
       },
-      accounts: [EXTERNAL_AGENT_KEYS_ACCOUNT],
+      accounts: EXTERNAL_AGENT_ACCOUNTS,
     })
-    const { linked, relay, agents } = await connect(externalAgentKeysInOneItem(port))
+    const { linked, relay, agents } = await connect(externalAgentKeysInItems(port))
     await expect(linked).rejects.toMatchObject({ code: 'credential_store_unavailable' })
     expect(relay.revoked).toBe(true)
     expect(agents.list('wrk_cloud')).toEqual([])
   })
 
   test('a store that refuses the key takes the link back and says why', async () => {
-    const full = externalAgentKeysInOneItem(createMemoryKeychainPort(), 10)
+    const full = externalAgentKeysInItems(createMemoryKeychainPort(), 10)
     const { linked, relay, lines, agents } = await connect(full)
     await expect(linked).rejects.toMatchObject({ code: 'credential_store_unavailable' })
     expect(relay.revoked).toBe(true)

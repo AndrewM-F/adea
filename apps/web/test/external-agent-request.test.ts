@@ -30,6 +30,7 @@ import {
   externalAgentDeliveryResponse,
   externalAgentDeliverySettleResponse,
   externalAgentMcpResponse,
+  externalAgentRenewTokenResponse,
   externalAgentRepliesResponse,
   externalAgentRevokeResponse,
   type ExternalAgentStore,
@@ -83,6 +84,12 @@ function memoryStore() {
     },
     async list(principal) {
       return links.filter((link) => link.userId === principal.userId)
+    },
+    async renewToken(principal, linkId, tokenDigest) {
+      const link = owned(principal.userId, linkId)
+      if (!link || link.state === 'revoked') return undefined
+      Object.assign(link, { tokenDigest, state: 'pending', readyAt: null })
+      return link
     },
     async revoke(principal, linkId) {
       const link = owned(principal.userId, linkId)
@@ -447,6 +454,33 @@ test('a reply with its claim is sealed to the device, deduped, and makes a ping 
       refused: 'reply_id_invalid',
     }
   )
+})
+
+test('a new key takes the place of the old one, for the link’s owner only', async () => {
+  const memory = memoryStore()
+  const made = await connect(memory)
+  const renew = (by: WorkspacePrincipalResolution, id = made.connection.id) =>
+    externalAgentRenewTokenResponse(json('/token', {}), memory.store, by, id)
+  expect((await renew(stranger)).status).toBe(404)
+  expect((await renew(owner, 'not-a-link')).status).toBe(404)
+  const response = await renew(owner)
+  expect(response.status).toBe(200)
+  const renewed = (await response.json()) as typeof made
+  expect(renewed).toMatchObject({
+    connection: { id: made.connection.id, state: 'pending' },
+    mcpUrl: made.mcpUrl,
+  })
+  expect(renewed.token).toMatch(/^xat_/)
+  expect(renewed.token).not.toBe(made.token)
+  const listTools = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+  expect((await externalAgentMcpResponse(mcp(made.token, listTools), memory.store)).status).toBe(
+    401
+  )
+  expect((await externalAgentMcpResponse(mcp(renewed.token, listTools), memory.store)).status).toBe(
+    200
+  )
+  await externalAgentRevokeResponse(json('/r', {}), memory.store, owner, made.connection.id)
+  expect((await renew(owner)).status).toBe(404)
 })
 
 test('a claim from another link never matches, and a revoked link refuses its replies', async () => {

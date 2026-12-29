@@ -3518,6 +3518,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
       }
       if (segments.length === 2 && method === 'DELETE')
         return ok(200, { link: await external.revoke(agentId) })
+      if (action === 'connector' && segments.length === 3 && method === 'GET')
+        return ok(200, { connector: external.connector(agentId) })
+      if (action === 'connector' && segments.length === 3 && method === 'POST')
+        return ok(200, { connector: await external.renewConnector(agentId) })
       if (action === 'webhook' && segments.length === 3 && method === 'POST') {
         const webhook = { url: input.url, key: input.key }
         if (!isExternalAgentWebhook(webhook)) return ok(400, { code: 'invalid_webhook' })

@@ -1766,7 +1766,7 @@ export class AgentHqApiClient {
     )
   }
 
-  /** Links a provider's agent (a Grok Bot) from this machine; its connector token is shown once. */
+  /** Links a provider's agent (a Grok Bot) from this machine; see `externalAgentConnector` for its key. */
   async connectExternalAgent(
     workspaceId: string,
     input: Readonly<{ provider: ApiExternalAgentLink['provider']; label: string }>
@@ -1885,6 +1885,36 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}`
     )
+  }
+
+  /**
+   * A link's connection key, to sign its agent in (again); refused where this machine does not hold
+   * it.
+   */
+  async externalAgentConnector(
+    workspaceId: string,
+    agentId: string
+  ): Promise<ApiExternalAgentConnected['connector']> {
+    if (this.signedInExternal(workspaceId))
+      return this.externalCall(workspaceId, 'connector', agentId)
+    const { connector } = await this.request<Pick<ApiExternalAgentConnected, 'connector'>>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}/connector`
+    )
+    return connector
+  }
+
+  /** A new connection key for a link: the old one stops working and signs its agent out. */
+  async renewExternalAgentConnector(
+    workspaceId: string,
+    agentId: string
+  ): Promise<ApiExternalAgentConnected['connector']> {
+    if (this.signedInExternal(workspaceId))
+      return this.externalCall(workspaceId, 'renewConnector', agentId)
+    const { connector } = await this.postJson<Pick<ApiExternalAgentConnected, 'connector'>>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/external-agents/${encodeURIComponent(agentId)}/connector`,
+      {}
+    )
+    return connector
   }
 
   /** Saves the Grok routine's webhook on this machine and checks the link with a ping. */

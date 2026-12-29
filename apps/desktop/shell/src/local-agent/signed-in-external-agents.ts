@@ -229,6 +229,14 @@ export function createSignedInExternalAgents(
       linkIn(workspaceId, agentId)
       return relay.saveWebhook(agentId, webhook)
     },
+    connector(workspaceId: string, agentId: string) {
+      linkIn(workspaceId, agentId)
+      return relay.connector(agentId)
+    },
+    async renewConnector(workspaceId: string, agentId: string) {
+      linkIn(workspaceId, agentId)
+      return relay.renewConnector(agentId)
+    },
     ping(workspaceId: string, agentId: string) {
       linkIn(workspaceId, agentId)
       return relay.ping(agentId)

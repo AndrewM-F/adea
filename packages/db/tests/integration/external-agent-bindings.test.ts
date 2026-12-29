@@ -26,9 +26,13 @@ import {
   createExternalAgentConnection,
   externalAgentCallbackVerified,
   ExternalAgentDeliveryConflictError,
+  externalAgentLinkForBearer,
   externalAgentReplyTarget,
+  issueExternalAgentOAuthTokens,
   listExternalAgentReplies,
   recordExternalAgentDelivery,
+  registerExternalAgentOAuthClient,
+  renewExternalAgentConnectionToken,
   revokeExternalAgentConnection,
   saveExternalAgentSubscription,
   settleExternalAgentDelivery,
@@ -42,6 +46,8 @@ import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/work
 import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
+
+const digest = () => randomBytes(32).toString('hex')
 
 const refusal = async (work: Promise<unknown>) => {
   try {
@@ -78,10 +84,51 @@ describe.skipIf(!connectionUrl)('external agent bindings (#387)', () => {
   const link = (owner: UserPrincipalRef, provider: 'grok_bot' | 'openai_dot' = 'grok_bot') =>
     createExternalAgentConnection(connection.db, owner, {
       provider,
-      tokenDigest: randomBytes(32).toString('hex'),
+      tokenDigest: digest(),
       recipientKey: randomBytes(32).toString('base64url'),
       label: 'Grok',
     })
+
+  test('a new connection key signs the agent out and leaves it waiting, with its agent', async () => {
+    const owner = await person('owner')
+    const workspaceId = await workspaceOf(owner)
+    const linked = await link(owner)
+    const agent = await bindExternalAgent(connection.db, workspaceId, owner, {
+      connectionId: linked.id,
+      name: 'Grok',
+    })
+    const { clientId } = await registerExternalAgentOAuthClient(connection.db, {
+      clientId: `xcl_${randomBytes(20).toString('hex')}`,
+      clientName: 'Grok',
+      redirectUris: ['https://grok.test/callback'],
+    })
+    const [access, first, second] = [digest(), digest(), digest()]
+    await issueExternalAgentOAuthTokens(connection.db, {
+      connectionId: linked.id,
+      clientId,
+      accessDigest: access,
+      accessExpiresAt: new Date(Date.now() + 60_000),
+      refreshDigest: digest(),
+      refreshExpiresAt: new Date(Date.now() + 60_000),
+    })
+    const signsIn = async (token: string) =>
+      (await externalAgentLinkForBearer(connection.db, token, new Date())) !== undefined
+    const renew = (by: UserPrincipalRef, token: string) =>
+      renewExternalAgentConnectionToken(connection.db, by, linked.id, token)
+    expect(await signsIn(access)).toBe(true)
+    expect(await renew(await person('stranger'), first)).toBeUndefined()
+    expect(await signsIn(access)).toBe(true)
+    expect(await renew(owner, first)).toMatchObject({ id: linked.id, state: 'pending' })
+    expect(await signsIn(access)).toBe(false)
+    expect(await signsIn(first)).toBe(true)
+    await renew(owner, second)
+    expect(await signsIn(first)).toBe(false)
+    expect(
+      (await getAgentForUser(connection.db, workspaceId, agent.id, owner))?.external?.state
+    ).toBe('pending')
+    await revokeExternalAgentConnection(connection.db, owner, linked.id)
+    expect(await renew(owner, first)).toBeUndefined()
+  })
 
   test('binds a link once, pinned to the device lead profile, and projects it', async () => {
     const owner = await person('owner')
