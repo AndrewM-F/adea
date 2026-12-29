@@ -24,6 +24,7 @@ import { PUBLIC_ENV_NAMES } from './start/client-policy.ts'
 import { lucideIconData } from './start/lucide-icon-data.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { compressDesktopDevChunks } from './start/compress-desktop-dev-chunks.ts'
+import { desktopPreloadDependencies } from './start/desktop-preload-dependencies.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 import { themeStylesheets } from './start/theme-stylesheets.ts'
 
@@ -244,6 +245,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
     plugins: [
+      desktopPreloadDependencies(),
       desktopRouteTree(),
       // SPA mode prerenders the static shell the shell's local server serves;
       // the router hydrates it client-side with no server runtime.
