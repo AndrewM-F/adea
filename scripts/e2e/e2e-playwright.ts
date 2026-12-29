@@ -54,6 +54,7 @@ const measuredSeconds: Record<string, number> = {
   'desktop-first-run-chat.spec.ts': 1,
   'desktop-first-run-entry.spec.ts': 2,
   'desktop-first-run-fit.spec.ts': 6,
+  'desktop-first-start-offline.spec.ts': 25,
   'desktop-menus-fit.spec.ts': 22,
   'desktop-palette-flow.spec.ts': 5,
   'desktop-real-runtime-keyring.spec.ts': 20,

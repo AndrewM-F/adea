@@ -10,11 +10,32 @@
 //
 // The native folder panel answers from ADEA_HEADLESS_FOLDER_PICK (a path), or reports a cancelled
 // pick when it is unset.
+//
+// With ADEA_HEADLESS_FETCH_LOG (a file), each `fetch` the shell makes to anything but itself is
+// written there and refused, as the Windows installer check does at the app's first start.
 import { plugin } from 'bun'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 
 const noop = () => undefined
+
+const fetchLog = process.env.ADEA_HEADLESS_FETCH_LOG
+if (fetchLog) {
+  const own = `http://127.0.0.1:${process.env.ADEA_SHELL_PORT}`
+  const shipped = globalThis.fetch
+  const refuse = (line: string): never => {
+    appendFileSync(fetchLog, `${line}\n`)
+    throw new Error('the headless shell refuses external fetch')
+  }
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (new URL(request.url).origin === own) return shipped(input, init)
+      return refuse(`${request.method} ${request.url}`)
+    },
+    { preconnect: (url: string | URL) => refuse(`PRECONNECT ${url}`) }
+  )
+}
 
 plugin({
   name: 'electrobun-headless',
