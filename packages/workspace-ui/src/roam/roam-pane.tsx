@@ -13,6 +13,8 @@ export function RoamPane(props: {
   workspaceId: string
   /** This computer's Pi Roam. */
   computer?: (action: RoamHostAction) => Promise<RoamHostStatus>
+  /** Opens conversation search scoped to the open Pi Roam session. */
+  onOpenSearch?: () => void
 }) {
   const { opened, open, roam, sessions, needsYou } = untrack(() => props.host)
   const session = createMemo(() => {
@@ -83,6 +85,8 @@ export function RoamPane(props: {
                   session={id()}
                   conversation={conversation()}
                   title={row()?.name ?? ''}
+                  sessionRow={row()}
+                  onOpenSearch={props.onOpenSearch}
                   needsYou={needsYou().has(id())}
                   entry={target().entry}
                   side={target().side}

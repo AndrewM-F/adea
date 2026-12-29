@@ -27,6 +27,8 @@ export function ExternalAgentChatStatus(props: {
   agent: AgentSummary & { external: NonNullable<AgentSummary['external']> }
   /** Changes on every send, so a new message is followed at once. */
   sentKey: unknown
+  /** The newest message just posted in this chat, when known. */
+  sentMessageId?: string
   /** Reads the timeline again; settles once it is on show. */
   onTimelineChange: () => unknown
   /** The answer awaited now, for the row at the end of the conversation. */
@@ -53,7 +55,9 @@ export function ExternalAgentChatStatus(props: {
       channelId,
     }: { client: AgentHqApiClient } & Record<'workspaceId' | 'channelId', string>,
     // The newest message handed over before the one just sent, whose state is not the new one's.
-    sentAfter: string | null | undefined
+    sentAfter: string | null | undefined,
+    // The exact message id just posted, when known, so an earlier answered delivery never masks it.
+    sentMessageId: string | undefined
   ) => {
     if (timer) clearTimeout(timer)
     const mine = (following += 1)
@@ -63,7 +67,7 @@ export function ExternalAgentChatStatus(props: {
       setWaiting(phase !== undefined)
       untrack(() => props.onWaitingChange?.(phase && { channelId, messageId, phase }))
     }
-    if (sentAfter !== undefined) show('sending')
+    if (sentAfter !== undefined || sentMessageId !== undefined) show('sending', sentMessageId)
     const read = async () => {
       const answer = await client
         .channelExternalDeliveries(workspaceId, channelId)
@@ -81,15 +85,23 @@ export function ExternalAgentChatStatus(props: {
         if (seen !== (answered ?? '')) landed = untrack(() => props.onTimelineChange())
         answered = seen
       }
+      const matchedSent =
+        sentMessageId !== undefined
+          ? answer?.deliveries.find((delivery) => delivery.messageId === sentMessageId)
+          : undefined
       // A signed-in workspace hands a message over a moment after it is posted.
-      const awaited = sentAfter !== undefined && (newest?.messageId ?? null) === sentAfter
-      setLatest(awaited ? undefined : newest)
+      const awaited =
+        sentMessageId !== undefined
+          ? matchedSent === undefined
+          : sentAfter !== undefined && (newest?.messageId ?? null) === sentAfter
+      const tracked = matchedSent ?? newest
+      setLatest(awaited ? undefined : tracked)
       if (answer)
         open = answer.deliveries.some(({ state }) => state === 'queued' || state === 'sent')
       const trying = (!answer || awaited) && Date.now() - from < PATIENCE_MS
-      if (awaited && trying) show('sending')
-      else if (newest?.messageId && (newest.state === 'queued' || newest.state === 'sent'))
-        show(newest.state, newest.messageId)
+      if (awaited && trying) show('sending', sentMessageId)
+      else if (tracked?.messageId && (tracked.state === 'queued' || tracked.state === 'sent'))
+        show(tracked.state, tracked.messageId)
       // The wait ends on screen when the answer is there to take its place.
       else
         void Promise.resolve(landed)
@@ -108,6 +120,7 @@ export function ExternalAgentChatStatus(props: {
       workspaceId: props.workspaceId,
       channelId: props.channelId,
       sentKey: props.sentKey,
+      sentMessageId: props.sentMessageId,
     }),
     (next, previous) => {
       const sameChat =
@@ -120,9 +133,22 @@ export function ExternalAgentChatStatus(props: {
         untrack(() => props.onWaitingChange?.(undefined))
       }
       // The agent was read again, and nothing this follows changed.
-      if (sameChat && previous.sentKey === next.sentKey && previous.client === next.client) return
-      const sent = sameChat && previous.sentKey !== next.sentKey
-      follow(next, sent ? (newest?.messageId ?? null) : undefined)
+      if (
+        sameChat &&
+        previous.sentKey === next.sentKey &&
+        previous.sentMessageId === next.sentMessageId &&
+        previous.client === next.client
+      )
+        return
+      const sent =
+        (sameChat &&
+          (previous.sentKey !== next.sentKey || previous.sentMessageId !== next.sentMessageId)) ||
+        (!sameChat && next.sentMessageId !== undefined)
+      follow(
+        next,
+        sent ? (newest?.messageId ?? null) : undefined,
+        sent ? next.sentMessageId : undefined
+      )
     }
   )
 

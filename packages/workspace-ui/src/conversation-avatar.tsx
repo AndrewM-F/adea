@@ -1,6 +1,7 @@
 import { Bot, CircleUserRound } from '@lucide/solid'
 import { children as resolveChildren, createSignal, Show } from 'solid-js'
 import { ConversationAvatar as SharedConversationAvatar } from '@adea-ai/ui/components/conversation'
+import { externalAgentMarkProvider } from './agent-avatars'
 import { staticIcon } from './static-icon'
 
 // A transcript draws one per message; each is built once and copied.
@@ -24,21 +25,36 @@ function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'system' | '
     { ownedWrite: true }
   )
 
+  const externalMark = () => externalAgentMarkProvider(props.avatarRef)
+
   return (
     <Show
-      when={props.avatarRef && !imageFailed()}
-      fallback={props.kind === 'user' ? userGlyph() : agentGlyph()}
+      when={externalMark()}
+      fallback={
+        <Show
+          when={props.avatarRef && !imageFailed()}
+          fallback={props.kind === 'user' ? userGlyph() : agentGlyph()}
+        >
+          <img
+            src={props.avatarRef}
+            alt=""
+            class="size-full rounded-full object-cover"
+            loading="lazy"
+            decoding="async"
+            fetchpriority="low"
+            referrerpolicy="no-referrer"
+            onError={() => setImageFailed(true)}
+          />
+        </Show>
+      }
     >
-      <img
-        src={props.avatarRef}
-        alt=""
-        class="size-full rounded-full object-cover"
-        loading="lazy"
-        decoding="async"
-        fetchpriority="low"
-        referrerpolicy="no-referrer"
-        onError={() => setImageFailed(true)}
-      />
+      {(provider) => (
+        <span
+          aria-hidden="true"
+          data-external-agent-mark={provider()}
+          class="inline-block size-5 bg-foreground"
+        />
+      )}
     </Show>
   )
 }

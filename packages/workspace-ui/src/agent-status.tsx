@@ -3,6 +3,7 @@ import type { AgentSummary } from '@adea-ai/types'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import type { StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { agentProfileStateNotice } from './agent-profile-state'
+import { EXTERNAL_PROVIDER_LABELS } from './external-agent-labels'
 
 const TONES: Record<string, StatusTone> = {
   ready: 'success',
@@ -29,10 +30,30 @@ export function agentLifecycleLabel(state: AgentSummary['lifecycleState']): stri
  * shown at all rather than as permanent "unknown" chips.
  */
 export function agentStatusModel(agent: AgentSummary) {
-  const { lifecycleState, profile } = agent
+  const { external, lifecycleState, profile } = agent
   const archived = lifecycleState === 'archived'
   const configurationError = lifecycleState === 'configuration_error'
   const draft = lifecycleState === 'draft'
+  if (external && !archived) {
+    const provider = EXTERNAL_PROVIDER_LABELS[external.provider]
+    const externalState =
+      external.state === 'ready'
+        ? { label: 'Connected', short: 'Connected', tone: 'ready' as const, detail: 'Connected' }
+        : external.state === 'pending'
+          ? {
+              label: 'Waiting',
+              short: 'Waiting',
+              tone: 'warning' as const,
+              detail: 'Waiting for its first answer',
+            }
+          : { label: 'Unlinked', short: 'Unlinked', tone: 'muted' as const, detail: 'Unlinked' }
+    return Object.freeze({
+      configuration: Object.freeze({
+        ...externalState,
+        detail: `${provider}: ${externalState.detail}`,
+      }),
+    })
+  }
   const configuration = archived
     ? { label: 'Archived', short: 'Archived', tone: 'muted' as const }
     : draft

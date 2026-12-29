@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { Ellipsis, type LucideIcon } from '@lucide/solid'
+import { Check, Ellipsis, type LucideIcon } from '@lucide/solid'
 import { Dynamic, type JSX } from '@solidjs/web'
 import { For, Show } from 'solid-js'
 
@@ -18,14 +18,19 @@ export type ConversationHeaderOption = Readonly<{
   id: string
   label: string
   icon: LucideIcon
+  active?: boolean
   disabled?: boolean
   onSelect: () => void
 }>
 
 /** The options of a conversation that are not used often enough for a button of their own. */
-export function ConversationOptions(props: { options: readonly ConversationHeaderOption[] }) {
+export function ConversationOptions(props: {
+  options: readonly ConversationHeaderOption[]
+  extra?: JSX.Element
+  hasExtra?: boolean
+}) {
   return (
-    <Show when={props.options.length > 0}>
+    <Show when={props.options.length > 0 || props.hasExtra}>
       <DropdownMenu placement="bottom-end" gutter={4}>
         <DropdownMenuTrigger
           as={ActionButton}
@@ -39,7 +44,7 @@ export function ConversationOptions(props: { options: readonly ConversationHeade
         >
           <Ellipsis aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent hideArrow>
+        <DropdownMenuContent hideArrow class="max-h-(--available-height) w-72 overflow-y-auto">
           <For each={props.options} keyed={(option) => option.id}>
             {(option) => (
               <DropdownMenuItem
@@ -48,10 +53,14 @@ export function ConversationOptions(props: { options: readonly ConversationHeade
                 onSelect={() => option().onSelect()}
               >
                 <Dynamic component={option().icon} aria-hidden="true" />
-                {option().label}
+                <span class="min-w-0 flex-1 truncate">{option().label}</span>
+                <Show when={option().active}>
+                  <Check class="size-4" aria-hidden="true" />
+                </Show>
               </DropdownMenuItem>
             )}
           </For>
+          {props.extra}
         </DropdownMenuContent>
       </DropdownMenu>
     </Show>
@@ -75,6 +84,8 @@ export function ConversationHeader(props: {
   people?: JSX.Element
   actions?: JSX.Element
   options?: readonly ConversationHeaderOption[]
+  extraOptions?: JSX.Element
+  hasExtraOptions?: boolean
   /** Rows under the bar, such as a group's roster. */
   children?: JSX.Element
   class?: string
@@ -127,7 +138,11 @@ export function ConversationHeader(props: {
         </div>
         <div class="flex shrink-0 items-center gap-1">
           {props.actions}
-          <ConversationOptions options={props.options ?? []} />
+          <ConversationOptions
+            options={props.options ?? []}
+            extra={props.extraOptions}
+            hasExtra={props.hasExtraOptions}
+          />
         </div>
       </div>
       {props.children}

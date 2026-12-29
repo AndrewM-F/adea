@@ -211,6 +211,7 @@ function Session(props: { roam: RoamConnection<RemoteRoamOps>; session: string; 
             session={props.session}
             conversation={shown().main}
             title={shown().name}
+            sessionRow={shown()}
             away={props.away}
           />
         )}

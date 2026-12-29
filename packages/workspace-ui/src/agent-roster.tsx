@@ -34,7 +34,13 @@ import type { AgentModelProfilesService } from './agent-model-profile-dialog'
 import { AgentProfileSection, type AgentProfileService } from './agent-profile-section'
 import { AgentRulesSection } from './agent-rules-section'
 import type { OctyRulesService } from './octy-rules-model'
-import { agentAvatarSrc, agentOwnImage, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
+import {
+  agentAvatarSrc,
+  agentOwnImage,
+  externalAgentMarkProvider,
+  setAgentAvatar,
+  uploadedAgentAvatar,
+} from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
 import {
@@ -224,14 +230,28 @@ function AgentAvatar(props: {
   preview?: string
 }) {
   const src = () => (props.preview === undefined ? agentAvatarSrc(props.agent) : props.preview)
+  const externalMark = () => externalAgentMarkProvider(src())
   return (
     <Avatar size="lg" aria-hidden="true">
-      <Show when={src()} keyed>
-        {(image) => <AvatarImage src={image} alt="" />}
+      <Show
+        when={externalMark()}
+        fallback={
+          <>
+            <Show when={src()} keyed>
+              {(image) => <AvatarImage src={image} alt="" />}
+            </Show>
+            <span class="flex size-full items-center justify-center bg-muted text-muted-foreground [&_svg]:size-5">
+              <Bot />
+            </span>
+          </>
+        }
+      >
+        {(provider) => (
+          <span class="flex size-full items-center justify-center bg-card text-foreground">
+            <span data-external-agent-mark={provider()} class="inline-block size-6 bg-current" />
+          </span>
+        )}
       </Show>
-      <span class="flex size-full items-center justify-center bg-muted text-muted-foreground [&_svg]:size-5">
-        <Bot />
-      </span>
     </Avatar>
   )
 }
