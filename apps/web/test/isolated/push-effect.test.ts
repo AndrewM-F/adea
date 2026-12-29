@@ -83,6 +83,7 @@ mock.module('@adea-ai/db', () => ({
     return fixtures.deliveries
   }),
   holdPushes: record('hold', () => undefined),
+  pushGlanceTargets: async () => [],
   forgetPushAddresses: record('forget', () => undefined),
 }))
 

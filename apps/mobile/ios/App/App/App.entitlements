@@ -9,5 +9,9 @@
 		<string>applinks:$(OCTY_HOST)</string>
 		<string>webcredentials:$(OCTY_HOST)</string>
 	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(OCTY_APP_ID)</string>
+	</array>
 </dict>
 </plist>

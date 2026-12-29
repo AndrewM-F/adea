@@ -1,13 +1,6 @@
 import { AppearancePanel } from '@adea-ai/app-framework/appearance-surface'
-import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 
-import { THEME_STYLESHEETS } from '../../../lib/theme-stylesheets'
-
-/** Themes, colours, typefaces and text sizes for this browser. */
+/** Themes, colours, typefaces and text sizes for this browser. The shell provides the theme. */
 export default function AppearanceSettings() {
-  return (
-    <ThemeProvider {...THEME_STYLESHEETS}>
-      <AppearancePanel />
-    </ThemeProvider>
-  )
+  return <AppearancePanel />
 }

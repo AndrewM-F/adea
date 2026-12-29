@@ -32,6 +32,7 @@ import {
   workspaceRouteCommandEffect,
   workspaceRouteCommandStep,
 } from './effect/workspace-route'
+import { refreshGlancesAfterResponse } from './push/notify'
 import { workspaceJsonResponse } from './workspace-response'
 
 export type ChannelMessagePostParams = Readonly<{
@@ -331,6 +332,7 @@ export function postChannelMessage(
               },
               { hostMediated: hostMediatedChannel }
             )
+            refreshGlancesAfterResponse(resolution.principal.userId)
             return workspaceJsonResponse(payload, resolution, request, { status: 201 })
           })
         }

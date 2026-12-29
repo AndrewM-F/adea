@@ -175,7 +175,43 @@ function webRequest(keys: NonNullable<PushKeys['web']>, push: PushDelivery, send
   )
 }
 
-function iosRequest(keys: NonNullable<PushKeys['ios']>, push: PushDelivery, send: Send) {
+type ApplePush = Readonly<{ headers: Record<string, string>; body: Record<string, unknown> }>
+
+function appleNotice(push: PushDelivery): ApplePush {
+  const decision = isPushDecision(push.kind)
+  return {
+    headers: {
+      'apns-push-type': 'alert',
+      'apns-priority': decision ? '10' : '5',
+      'apns-collapse-id': push.noticeId,
+    },
+    body: {
+      aps: {
+        alert: { title: APP_NAME, body: PUSH_NOTICE_BODIES[push.kind] },
+        'interruption-level': decision ? 'time-sensitive' : 'active',
+        ...(decision ? { sound: 'default' } : {}),
+      },
+      noticeId: push.noticeId,
+    },
+  }
+}
+
+/** Shows nothing: it wakes the app, which asks for the counts with its own sign-in. */
+const APPLE_GLANCE: ApplePush = {
+  headers: {
+    'apns-push-type': 'background',
+    'apns-priority': '5',
+    'apns-collapse-id': 'octy-glance',
+  },
+  body: { aps: { 'content-available': 1 }, glance: '1' },
+}
+
+function iosRequest(
+  keys: NonNullable<PushKeys['ios']>,
+  { address, channel: build }: PushAddress,
+  push: ApplePush,
+  send: Send
+) {
   // Apple refuses tokens older than an hour, and new ones more often than every 20 minutes.
   return reused(`ios:${keys.keyId}`, send.now, 45 * 60_000, async () =>
     new SignJWT({})
@@ -184,30 +220,20 @@ function iosRequest(keys: NonNullable<PushKeys['ios']>, push: PushDelivery, send
       .setIssuedAt(Math.floor(send.now / 1000))
       .sign(await importPKCS8(keys.key, 'ES256'))
   ).then((token) => {
-    const channel = push.channel ?? 'production'
+    const channel = build ?? 'production'
     // A development build is signed for Apple's test service.
     const origin =
       channel === 'dev' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com'
-    const decision = isPushDecision(push.kind)
-    return send.fetch(`${origin}/3/device/${encodeURIComponent(push.address)}`, {
+    return send.fetch(`${origin}/3/device/${encodeURIComponent(address)}`, {
       method: 'POST',
       headers: {
         authorization: `bearer ${token}`,
         'apns-topic': IOS_APP_IDS[channel],
-        'apns-push-type': 'alert',
-        'apns-priority': decision ? '10' : '5',
         'apns-expiration': String(Math.floor(send.now / 1000) + TTL_SECONDS),
-        'apns-collapse-id': push.noticeId,
         'content-type': 'application/json',
+        ...push.headers,
       },
-      body: JSON.stringify({
-        aps: {
-          alert: { title: APP_NAME, body: PUSH_NOTICE_BODIES[push.kind] },
-          'interruption-level': decision ? 'time-sensitive' : 'active',
-          ...(decision ? { sound: 'default' } : {}),
-        },
-        noticeId: push.noticeId,
-      }),
+      body: JSON.stringify(push.body),
       redirect: 'error',
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     })
@@ -246,49 +272,45 @@ async function androidToken(keys: NonNullable<PushKeys['android']>, send: Send):
   })
 }
 
+function googleNotice(push: PushDelivery): Record<string, unknown> {
+  const decision = isPushDecision(push.kind)
+  return {
+    notification: { title: APP_NAME, body: PUSH_NOTICE_BODIES[push.kind] },
+    data: { noticeId: push.noticeId },
+    android: {
+      priority: decision ? 'HIGH' : 'NORMAL',
+      ttl: `${TTL_SECONDS}s`,
+      collapse_key: push.noticeId,
+      notification: {
+        channel_id: decision ? 'octy-decisions' : 'octy-updates',
+        tag: push.noticeId,
+      },
+    },
+  }
+}
+
+const GOOGLE_GLANCE = {
+  data: { glance: '1' },
+  android: { priority: 'NORMAL', ttl: `${TTL_SECONDS}s`, collapse_key: 'octy-glance' },
+}
+
 async function androidRequest(
   keys: NonNullable<PushKeys['android']>,
-  push: PushDelivery,
+  { address }: PushAddress,
+  message: Record<string, unknown>,
   send: Send
 ) {
   const token = await androidToken(keys, send)
-  const decision = isPushDecision(push.kind)
   return send.fetch(
     `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(keys.projectId)}/messages:send`,
     {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        message: {
-          token: push.address,
-          notification: { title: APP_NAME, body: PUSH_NOTICE_BODIES[push.kind] },
-          data: { noticeId: push.noticeId },
-          android: {
-            priority: decision ? 'HIGH' : 'NORMAL',
-            ttl: `${TTL_SECONDS}s`,
-            collapse_key: push.noticeId,
-            notification: {
-              channel_id: decision ? 'octy-decisions' : 'octy-updates',
-              tag: push.noticeId,
-            },
-          },
-        },
-      }),
+      body: JSON.stringify({ message: { token: address, ...message } }),
       redirect: 'error',
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     }
   )
-}
-
-/** One request to the device's own service; undefined when this deployment has no keys for it. */
-function request(
-  keys: PushKeys,
-  push: PushDelivery,
-  send: Send
-): Promise<Response | undefined> | undefined {
-  if (push.platform === 'web') return keys.web && webRequest(keys.web, push, send)
-  if (push.platform === 'ios') return keys.ios && iosRequest(keys.ios, push, send)
-  return keys.android && androidRequest(keys.android, push, send)
 }
 
 /**
@@ -318,21 +340,46 @@ function retryAfterMs(answer: Response, now: number): number | undefined {
   return Number.isFinite(ms) ? Math.max(0, ms) : undefined
 }
 
-/** `request`; a sign-in service that is busy counts as the push service being busy. */
-const requestOrBusy = async (keys: PushKeys, push: PushDelivery, send: Send) => {
-  try {
-    return await request(keys, push, send)
-  } catch (error) {
+/** The answer; a sign-in service that is busy counts as the push service being busy. */
+const orBusy = (request: Promise<Response | undefined>) =>
+  request.catch((error: unknown) => {
     if (error === SERVICE_BUSY) return new Response(null, { status: 503 })
     throw error
-  }
-}
+  })
 
 /** Sends one push, a few times to a busy service. It never throws or reports the address. */
 export async function sendPush(
   keys: PushKeys,
   push: PushDelivery,
   options: Partial<Send> = {}
+): Promise<PushOutcome> {
+  return attempt(push, options, async (send) => {
+    if (push.platform === 'web') return keys.web && webRequest(keys.web, push, send)
+    if (push.platform === 'ios')
+      return keys.ios && iosRequest(keys.ios, push, appleNotice(push), send)
+    return keys.android && androidRequest(keys.android, push, googleNotice(push), send)
+  })
+}
+
+/** Tells a phone that its counts of work may have changed. It carries nothing and shows nothing. */
+export async function sendGlance(
+  keys: PushKeys,
+  phone: PushAddress,
+  options: Partial<Send> = {}
+): Promise<PushOutcome> {
+  return attempt(phone, options, async (send) => {
+    if (phone.platform === 'ios') return keys.ios && iosRequest(keys.ios, phone, APPLE_GLANCE, send)
+    return phone.platform === 'android' && keys.android
+      ? androidRequest(keys.android, phone, GOOGLE_GLANCE, send)
+      : undefined
+  })
+}
+
+/** Asks a few times while the service is busy; no answer means it has no key here. */
+async function attempt(
+  address: PushAddress,
+  options: Partial<Send>,
+  request: (send: Send) => Promise<Response | undefined>
 ): Promise<PushOutcome> {
   const ask = options.fetch ?? ((input, init) => fetch(input, init))
   const send: Send = {
@@ -341,13 +388,13 @@ export async function sendPush(
     now: options.now ?? Date.now(),
     wait: options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
   }
-  if (push.platform === 'web' && !isWebPushEndpoint(push.address)) return 'gone'
+  if (address.platform === 'web' && !isWebPushEndpoint(address.address)) return 'gone'
   const started = Date.now()
   try {
     for (const pause of [...BUSY_WAITS_MS, undefined]) {
-      const answer = await requestOrBusy(keys, push, send)
+      const answer = await orBusy(request(send))
       if (!answer) return 'failed'
-      const outcome = await outcomeOf(push, answer)
+      const outcome = await outcomeOf(address, answer)
       if (outcome !== 'busy' || pause === undefined) return outcome
       const wait = Math.max(pause, retryAfterMs(answer, send.now) ?? 0)
       if (wait > BUSY_WAIT_LIMIT_MS || Date.now() - started + wait > LAST_SEND_MS) return 'busy'

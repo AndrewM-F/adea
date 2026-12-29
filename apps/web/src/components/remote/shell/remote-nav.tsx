@@ -87,9 +87,9 @@ export function RemoteBottomNav(props: NavProps) {
 /** Tablets: icons. From 1024px: labels, with the conversations below them. */
 export function RemoteRail(props: NavProps) {
   return (
-    <div class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-4 overflow-y-auto border-e px-2 py-3 md:flex lg:w-64 lg:px-3">
+    <div class="border-sidebar-border bg-sidebar text-sidebar-foreground sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-1 overflow-y-auto border-e px-2 pt-safe pb-safe md:flex lg:w-64 lg:px-3">
       {/* A short window with large text has the links closer together, so none falls off its end. */}
-      <nav aria-label="Octy" class="flex min-h-0 flex-col gap-1 lg:shrink-0">
+      <nav aria-label="Octy" class="flex min-h-0 flex-col gap-1 py-3 lg:shrink-0">
         <Link
           to="/home"
           aria-label="Octy"
@@ -107,7 +107,7 @@ export function RemoteRail(props: NavProps) {
           activeClass="bg-primary-subtle text-foreground [&_svg]:text-primary"
         />
       </nav>
-      <section aria-label="Conversations" class="flex min-h-40 flex-1 flex-col max-lg:hidden">
+      <section aria-label="Conversations" class="flex min-h-40 flex-1 flex-col pb-3 max-lg:hidden">
         <ConversationList />
       </section>
     </div>

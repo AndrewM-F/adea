@@ -5,10 +5,12 @@ import {
   holdPushes,
   leadTurnPushTargets,
   prunePush,
+  pushGlanceTargets,
   recordPushNotice,
   takeHeldPushSummaries,
   type AgentHqDatabase,
   type LeadTurnPushFact,
+  type PushAddress,
   type PushDelivery,
   type PushNoticeInput,
 } from '@adea-ai/db'
@@ -19,7 +21,14 @@ import { provideRequestDatabase } from '../database'
 import { runEffectRequestStep } from '../effect/boundary'
 import { requestDatabaseOpener } from '../effect/database'
 import { runtimeEnvironment } from '../effect/runtime-config'
-import { pushKeys, pushPlatformsOf, sendPush } from './send'
+import {
+  pushKeys,
+  pushPlatformsOf,
+  sendGlance,
+  sendPush,
+  type PushKeys,
+  type PushOutcome,
+} from './send'
 
 /**
  * Tells people about their work on the phones and browsers that asked (adea#431). A failure here
@@ -38,20 +47,23 @@ const withDatabase = <Value>(task: (database: AgentHqDatabase) => Promise<Value>
     )
   )
 
-async function deliver(
+/** Sends notices; the ones a busy service did not take are kept for later. */
+const deliver = async (database: AgentHqDatabase, deliveries: readonly PushDelivery[]) =>
+  holdPushes(database, await sendAll(database, deliveries, sendPush))
+
+/** Sends to each address, forgets the dead ones and returns what a busy service did not take. */
+async function sendAll<Push extends PushAddress>(
   database: AgentHqDatabase,
-  deliveries: readonly PushDelivery[]
-): Promise<void> {
+  deliveries: readonly Push[],
+  send: (keys: PushKeys, push: Push) => Promise<PushOutcome>
+): Promise<readonly Push[]> {
   const keys = pushKeys(runtimeEnvironment())
-  const outcomes = await Promise.all(deliveries.map((push) => sendPush(keys, push)))
+  const outcomes = await Promise.all(deliveries.map((push) => send(keys, push)))
   await forgetPushAddresses(
     database,
     deliveries.filter((_, index) => outcomes[index] === 'gone')
   )
-  await holdPushes(
-    database,
-    deliveries.filter((_, index) => outcomes[index] === 'busy')
-  )
+  return deliveries.filter((_, index) => outcomes[index] === 'busy')
 }
 
 /** Records each fact once and sends it to the devices that asked; `recorded` hears how many. */
@@ -64,10 +76,29 @@ async function notifyPeople(
   for (const notice of notices) deliveries.push(...(await recordPushNotice(database, notice)))
   recorded?.(deliveries.length)
   await deliver(database, deliveries)
+  await refreshGlances(
+    database,
+    notices.map(({ userId }) => userId)
+  )
 }
 
-/** Nothing is read or written for notifications while no push service has its keys. */
-const configured = () => pushPlatformsOf(pushKeys(runtimeEnvironment())).length > 0
+/** Has the phones that count these people's work on screen ask for it again (adea#498). */
+async function refreshGlances(database: AgentHqDatabase, userIds: readonly string[]) {
+  if (!reachesPhones()) return
+  const phones = await pushGlanceTargets(database, userIds)
+  if (phones.length) await sendAll(database, phones, sendGlance)
+}
+
+/** The services with keys. Nothing is read or written for notifications while there are none. */
+const services = () => pushPlatformsOf(pushKeys(runtimeEnvironment()))
+const configured = () => services().length > 0
+const reachesPhones = () => services().some((platform) => platform !== 'web')
+
+/** A person's work started: no notice, but the count on their phones changed. */
+export function refreshGlancesAfterResponse(userId: string): void {
+  if (!reachesPhones()) return
+  runAfterResponse(() => withDatabase((database) => refreshGlances(database, [userId])))
+}
 
 export function notifyAfterResponse(notices: readonly PushNoticeInput[]): void {
   if (!notices.length || !configured()) return

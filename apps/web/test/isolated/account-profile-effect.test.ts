@@ -52,6 +52,7 @@ mock.module('@adea-ai/db', () => ({
   accountConversationInbox: async () => ({ conversations: [], nextCursor: null }),
   findAccountAgent: async () => null,
   findAccountConversation: async () => null,
+  accountGlance: async () => ({ needsYou: 0, working: 0 }),
   accountWorkspaceSummaries: async () => [],
   readUserProfile: async (database: unknown, principal: { userId: string }) => {
     expect(database).toBe(sentinelDatabase)

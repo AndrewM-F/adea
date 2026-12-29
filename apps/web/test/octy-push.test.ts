@@ -6,6 +6,7 @@ import { PUSH_NOTICE_BODIES } from '@adea-ai/types/push'
 
 import { shellIdentity } from '../../mobile/src/channels'
 import { pushNoticeDestination } from '../src/lib/push/notice-destination'
+import { glanceSupported } from '../src/lib/native/glance'
 import { pushSupport, staleNoticeCopy } from '../src/lib/push/client'
 import { pushActivityInput, pushDeviceInput } from '../src/server/push/input'
 import {
@@ -13,6 +14,7 @@ import {
   pushKeys,
   pushPlatformsOf,
   resetPushTokensForTests,
+  sendGlance,
   sendPush,
 } from '../src/server/push/send'
 import { noticesToShow, pendingAnswer } from '../src/service-worker/notices'
@@ -159,6 +161,25 @@ describe('sending', () => {
       expect(body).toContain(noticeId)
       expect(body).not.toContain(workspaceId)
     }
+
+    // Asking for the counts again carries no count, sentence or id, and shows nothing.
+    net.sent.length = 0
+    expect(await sendGlance(keys, ios, net)).toBe('sent')
+    expect(await sendGlance(keys, android, net)).toBe('sent')
+    expect(await sendGlance(keys, { platform: 'web', address: web, channel: null }, net)).toBe(
+      'failed'
+    )
+    expect(net.sent).toHaveLength(2)
+    expect(header(net.sent[0]!, 'apns-push-type')).toBe('background')
+    expect(JSON.parse(String(net.sent[0]!.init.body))).toEqual({
+      aps: { 'content-available': 1 },
+      glance: '1',
+    })
+    expect(JSON.parse(String(net.sent[1]!.init.body)).message).toEqual({
+      token: 'token:1',
+      data: { glance: '1' },
+      android: { priority: 'NORMAL', ttl: '86400s', collapse_key: 'octy-glance' },
+    })
   })
 
   test('reaches each iPhone build under its own app id', async () => {
@@ -285,6 +306,12 @@ test('knows where notifications can work', () => {
   expect(pushSupport({ ...iphone, standalone: true })).toBe('web')
   expect(pushSupport({ ...browser, userAgent: 'x OctyShell/1 (production; push)' })).toBe('native')
   expect(pushSupport({ ...browser, userAgent: 'x OctyShell/1 (production)' })).toBe('unsupported')
+})
+
+test('only an app that carries the home screen plugin is asked to draw', () => {
+  expect(glanceSupported('x OctyShell/2 (production)')).toBe(true)
+  expect(glanceSupported('x OctyShell/1 (production; push)')).toBe(false)
+  expect(glanceSupported('Mozilla/5.0 (Linux; Android 16)')).toBe(false)
 })
 
 describe('what the background worker shows', () => {

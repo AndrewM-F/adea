@@ -650,6 +650,9 @@ export type AccountWorkspaceSummary = Readonly<{
 
 export type AccountSummary = Readonly<{ workspaces: readonly AccountWorkspaceSummary[] }>
 
+/** What a phone's home screen widget and ongoing notification show: two counts and no content. */
+export type AccountGlance = Readonly<{ needsYou: number; working: number }>
+
 export type WorkspaceSearchResult = Readonly<{
   channelId?: string
   id: string

@@ -51,3 +51,9 @@ async function signedIn(): Promise<boolean> {
   const { createAuthClientAdapter } = await import('@adea-ai/auth/client')
   return (await createAuthClientAdapter().readSession()) !== null
 }
+
+/** Any read tells whether the server is back; this one is the smallest every page needs. */
+export const tryServer = () =>
+  void remoteClient()
+    .listWorkspaces()
+    .catch(() => undefined)

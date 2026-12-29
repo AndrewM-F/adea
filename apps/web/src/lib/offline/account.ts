@@ -8,6 +8,7 @@ import { DOCUMENTS_CACHE } from '../../service-worker/shell'
 import { usesLessData } from '../data-use'
 import { forgetPushDevice } from '../push/client'
 import { remoteUserId } from '../remote-client'
+import { clearGlance } from '../native/glance'
 import { nativeShell } from '../native/shell'
 import { offlineStore } from './current'
 import { readSignedIn, type SignedIn } from './session'
@@ -74,8 +75,14 @@ export async function confirmOfflineAccount(): Promise<SignedIn | null | undefin
     else window.location.replace('/home')
     return new Promise(() => undefined)
   }
-  if (signedIn === null) return null
-  if (found === 'replaced') removeOctyKeys()
+  if (signedIn === null) {
+    void clearGlance()
+    return null
+  }
+  if (found === 'replaced') {
+    removeOctyKeys()
+    await clearGlance()
+  }
   await claimBrowser(signedIn.owner)
   if (found === 'replaced' || found === 'new') announceAccountChange()
   if (found === 'replaced') {
@@ -107,6 +114,7 @@ export async function clearOfflineAccount(): Promise<void> {
   leaving = true
   const caches = globalThis.caches
   await Promise.allSettled([
+    clearGlance(),
     forgetPushDevice(),
     offlineStore().purge(),
     caches

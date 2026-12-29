@@ -374,6 +374,35 @@ async function insertNotice(
   return notice?.id
 }
 
+/**
+ * The phones of these people that keep a count of their work on screen (adea#498). They are told
+ * only to ask for it again, so quiet hours and the sending limit, which spare a person noise, do not
+ * apply.
+ */
+export async function pushGlanceTargets(
+  database: AgentHqDatabase,
+  userIds: readonly string[],
+  now: Date = new Date()
+): Promise<readonly PushAddress[]> {
+  if (!userIds.length) return []
+  return database
+    .select({
+      platform: pushDevices.platform,
+      address: pushDevices.address,
+      channel: pushDevices.channel,
+    })
+    .from(pushDevices)
+    .innerJoin(users, and(eq(users.id, pushDevices.userId), isNull(users.disabledAt)))
+    .where(
+      and(
+        inArray(pushDevices.userId, [...new Set(userIds)]),
+        ne(pushDevices.platform, 'web'),
+        gt(pushDevices.lastSeenAt, new Date(now.getTime() - PUSH_DEVICE_LIFETIME_MS)),
+        sql`${pushDevices.preferences} @> '{"progress": true}'::jsonb`
+      )
+    )
+}
+
 /** Something a lead turn's machine reported that its person may want to know. */
 export type LeadTurnPushFact = Readonly<{
   kind: PushNoticeKind

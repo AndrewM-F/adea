@@ -65,6 +65,8 @@ export type PushPreferences = Readonly<{
   finished: boolean
   errors: boolean
   replies: boolean
+  /** Phones only: the quiet notification and widget that count work, kept current while Octy is closed. */
+  progress: boolean
   quietHours: QuietHours
 }>
 
@@ -74,6 +76,7 @@ export const defaultPushPreferences: PushPreferences = Object.freeze({
   finished: true,
   errors: true,
   replies: true,
+  progress: false,
   quietHours: defaultNotificationPreferences.quietHours,
 })
 
@@ -90,6 +93,7 @@ export function normalizePushPreferences(value: unknown): PushPreferences {
     finished: read('finished'),
     errors: read('errors'),
     replies: read('replies'),
+    progress: read('progress'),
     quietHours: normalizeQuietHours(candidate.quietHours),
   })
 }

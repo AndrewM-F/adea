@@ -1,8 +1,9 @@
-import { createEffect, onSettled } from 'solid-js'
+import { createEffect, onSettled, untrack } from 'solid-js'
 import { useLocation, useNavigate, useRouter } from '@tanstack/solid-router'
 import { dismissNotice, notifyInfo, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 
+import { refreshGlance } from '../../../lib/native/glance'
 import { onOpened, onReceivedInForeground, onTokenChange } from '../../../lib/native/push'
 import { deepLinkPath } from '../../../lib/native/shell'
 import {
@@ -14,7 +15,7 @@ import {
 } from '../../../lib/offline/account'
 import { offlineStore, outboxChanges } from '../../../lib/offline/current'
 import { onReconnect } from '../../../lib/offline/refetch'
-import { offlineStatus, savedAtLabel } from '../../../lib/offline/status'
+import { isOffline, offlineStatus, savedAtLabel } from '../../../lib/offline/status'
 import { noteNoticeArrived } from '../../../lib/push/arrived'
 import {
   adoptPushAddress,
@@ -22,18 +23,13 @@ import {
   renewPushDevice,
   staleNoticeCopy,
 } from '../../../lib/push/client'
-import { remoteClient } from '../../../lib/remote-client'
+import { tryServer } from '../../../lib/remote-client'
 import { conversationAt } from '../../../lib/remote-navigation'
+import { taskCounts } from '../../../lib/remote-tasks'
 import { useRemoteShell } from '../shell/remote-shell-context'
 
 const OFFLINE_TOAST = 'octy-offline'
 const UNSENT_TOAST = 'octy-unsent'
-
-/** Any read tells whether the server is back; this one is the smallest every page needs. */
-const tryServer = () =>
-  void remoteClient()
-    .listWorkspaces()
-    .catch(() => undefined)
 
 /** Coming back to Octy asks who is signed in no more often than this. */
 const ACCOUNT_CHECK_MS = 60_000
@@ -189,21 +185,22 @@ export function RemoteBackground() {
     }
   })
 
+  // The phone's widget and ongoing notification follow what this page just learned.
+  createEffect(taskCounts, (counts) => {
+    if (counts !== undefined) void refreshGlance()
+  })
+
   onReconnect(() => void settleAccount().then(pointToUnsent))
 
-  createEffect(offlineStatus, ({ offline, savedAt }) => {
+  // Said once: it covers the page's own controls, and StaleLine stays for as long as this lasts.
+  createEffect(isOffline, (offline) => {
     if (!offline) return dismissNotice(OFFLINE_TOAST)
+    const { savedAt } = untrack(offlineStatus)
     notifyWarning("You're offline", {
       key: OFFLINE_TOAST,
-      persistent: true,
       ...(savedAt === undefined
         ? {}
         : { description: `Showing what we had at ${savedAtLabel(savedAt)}.` }),
-      action: () => (
-        <Button variant="outline" size="sm" onClick={tryServer}>
-          Retry
-        </Button>
-      ),
     })
   })
 

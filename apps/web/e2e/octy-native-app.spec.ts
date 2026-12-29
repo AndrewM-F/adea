@@ -110,6 +110,28 @@ test.describe('in the app', () => {
     await expect(title(page)).toHaveText('Connections')
   })
 
+  test('follows the phone from light to dark while it stays open', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await mockAccount(page)
+    await simulateApp(page)
+    await open(page, '/home')
+    await expect(title(page)).toHaveText('Home')
+    const dark = () => page.evaluate(() => document.documentElement.classList.contains('dark'))
+    expect(await dark()).toBe(false)
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect.poll(dark).toBe(true)
+  })
+
+  test('keeps sign-in clear of the clock and the home bar', async ({ page }) => {
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, bottom: 34 } })
+    await page.goto('/auth/sign-in')
+    const eyebrow = await page.locator('.auth-eyebrow').boundingBox()
+    expect(eyebrow?.y).toBeGreaterThanOrEqual(59 + 16)
+    const panel = page.locator('.auth-panel')
+    expect(await panel.evaluate((element) => getComputedStyle(element).paddingBottom)).toBe('58px')
+  })
+
   test('back closes the drawer, then goes back, and leaves from Home', async ({ page }) => {
     await mockAccount(page)
     await simulateApp(page)
@@ -146,6 +168,32 @@ test.describe('in a phone browser', () => {
     userAgent:
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
     viewport: { width: 390, height: 844 },
+  })
+
+  test('offline stays under the top bar, clear of the page, until the server is back', async ({
+    page,
+    consoleGuard,
+  }) => {
+    consoleGuard.expect({
+      why: 'the test takes the server away',
+      offline: true,
+    })
+    await mockAccount(page)
+    await page.route('**/api/workspaces', (route) => route.abort('internetdisconnected'))
+    await open(page, '/tasks')
+    const retry = page.getByRole('button', { name: 'Retry' })
+    const heading = await title(page).boundingBox()
+    const line = await retry.boundingBox()
+    expect(line!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height)
+    const notice = page
+      .getByRole('region', { name: 'Notifications' })
+      .getByText("You're offline", { exact: true })
+    await expect(notice).toBeVisible()
+    await expect(notice).toBeHidden({ timeout: 15_000 })
+    await expect(retry).toBeVisible()
+    await mockAccount(page)
+    await retry.click()
+    await expect(retry).toBeHidden()
   })
 
   test('Settings says how to install Octy', async ({ page }) => {

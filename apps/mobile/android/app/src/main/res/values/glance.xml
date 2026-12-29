@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home screen widget and the notification that stays; see Glance.java. -->
+<resources>
+    <color name="glance_background">#FFFFFF</color>
+    <color name="glance_text">#1C1B1F</color>
+    <color name="glance_muted">#5F5D66</color>
+    <color name="glance_accent">#7847B5</color>
+    <dimen name="glance_radius">20dp</dimen>
+
+    <string name="glance_description">Tasks that work and tasks that need you</string>
+    <string name="glance_progress">Work in progress</string>
+    <string name="glance_label_working">Working</string>
+    <string name="glance_label_needs_you">Needs you</string>
+    <string name="glance_signed_out">Open Octy to see your tasks</string>
+    <string name="glance_sample_age">As of 9:41 AM</string>
+    <!-- 2:41 PM, or Dec 24, 2026 for another day -->
+    <string name="glance_as_of">As of %1$s</string>
+    <string name="glance_stale">Not updated since %1$s</string>
+    <!-- 1 task needs you, 2 tasks working -->
+    <string name="glance_both">%1$s, %2$s</string>
+    <plurals name="glance_working">
+        <item quantity="one">%d task working</item>
+        <item quantity="other">%d tasks working</item>
+    </plurals>
+    <plurals name="glance_needs_you">
+        <item quantity="one">%d task needs you</item>
+        <item quantity="other">%d tasks need you</item>
+    </plurals>
+</resources>

@@ -22,7 +22,11 @@ export function visibleViewport(
   }
 }
 
+/** How long a tap has to land before the page takes back the room it gave the keyboard. */
+const FOCUS_SETTLE_MS = 300
+
 const EDITABLE = 'input, textarea, [contenteditable=""], [contenteditable="true"]'
+const editing = () => document.activeElement?.matches(EDITABLE) ?? false
 
 /**
  * Follows the visible viewport: writes its height to `--octy-viewport` for pages that fill the
@@ -32,6 +36,7 @@ export function watchVisibleViewport(report: (keyboardOpen: boolean) => void): (
   const root = document.documentElement
   let tallest = window.innerHeight
   let width = window.innerWidth
+  let settling: ReturnType<typeof setTimeout> | undefined
   const update = () => {
     // Rotation changes both sides; the old height says nothing about the new one.
     if (window.innerWidth !== width) {
@@ -46,20 +51,28 @@ export function watchVisibleViewport(report: (keyboardOpen: boolean) => void): (
         visual: window.visualViewport?.height,
         scale: window.visualViewport?.scale,
       },
-      document.activeElement?.matches(EDITABLE) ?? false
+      editing()
     )
     root.style.setProperty('--octy-viewport', `${visible.height}px`)
     report(visible.keyboardOpen)
+  }
+  // A tap on a button takes the focus from the field before it clicks. Laying the page out again in
+  // between moves the button, and the tap is lost, so leaving a field waits; entering one does not.
+  const focusMoved = () => {
+    clearTimeout(settling)
+    if (editing()) update()
+    else settling = setTimeout(update, FOCUS_SETTLE_MS)
   }
   update()
   const events = new AbortController()
   const { signal } = events
   window.addEventListener('resize', update, { signal })
   window.visualViewport?.addEventListener('resize', update, { signal })
-  document.addEventListener('focusin', update, { signal })
-  document.addEventListener('focusout', update, { signal })
+  document.addEventListener('focusin', focusMoved, { signal })
+  document.addEventListener('focusout', focusMoved, { signal })
   return () => {
     events.abort()
+    clearTimeout(settling)
     root.style.removeProperty('--octy-viewport')
   }
 }

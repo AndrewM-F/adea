@@ -75,6 +75,7 @@ import { Route as ApiOauthExternalAgentsTokenRouteImport } from './routes/api/oa
 import { Route as ApiV1AccountAgentsRouteImport } from './routes/api/v1/account/agents'
 import { Route as ApiV1AccountConversationsRouteImport } from './routes/api/v1/account/conversations'
 import { Route as ApiV1AccountExternalAgentsRouteImport } from './routes/api/v1/account/external-agents'
+import { Route as ApiV1AccountGlanceRouteImport } from './routes/api/v1/account/glance'
 import { Route as ApiV1AccountProfileRouteImport } from './routes/api/v1/account/profile'
 import { Route as ApiV1AccountPushRouteImport } from './routes/api/v1/account/push'
 import { Route as ApiV1AccountSummaryRouteImport } from './routes/api/v1/account/summary'
@@ -549,6 +550,11 @@ const ApiV1AccountExternalAgentsRoute =
     path: '/api/v1/account/external-agents',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1AccountGlanceRoute = ApiV1AccountGlanceRouteImport.update({
+  id: '/api/v1/account/glance',
+  path: '/api/v1/account/glance',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1AccountProfileRoute = ApiV1AccountProfileRouteImport.update({
   id: '/api/v1/account/profile',
   path: '/api/v1/account/profile',
@@ -1381,6 +1387,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
+  '/api/v1/account/glance': typeof ApiV1AccountGlanceRoute
   '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
   '/api/v1/account/push': typeof ApiV1AccountPushRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
@@ -1572,6 +1579,7 @@ export interface FileRoutesByTo {
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
+  '/api/v1/account/glance': typeof ApiV1AccountGlanceRoute
   '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
   '/api/v1/account/push': typeof ApiV1AccountPushRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
@@ -1766,6 +1774,7 @@ export interface FileRoutesById {
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/external-agents': typeof ApiV1AccountExternalAgentsRouteWithChildren
+  '/api/v1/account/glance': typeof ApiV1AccountGlanceRoute
   '/api/v1/account/profile': typeof ApiV1AccountProfileRouteWithChildren
   '/api/v1/account/push': typeof ApiV1AccountPushRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
@@ -1960,6 +1969,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
+    | '/api/v1/account/glance'
     | '/api/v1/account/profile'
     | '/api/v1/account/push'
     | '/api/v1/account/summary'
@@ -2151,6 +2161,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
+    | '/api/v1/account/glance'
     | '/api/v1/account/profile'
     | '/api/v1/account/push'
     | '/api/v1/account/summary'
@@ -2344,6 +2355,7 @@ export interface FileRouteTypes {
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/external-agents'
+    | '/api/v1/account/glance'
     | '/api/v1/account/profile'
     | '/api/v1/account/push'
     | '/api/v1/account/summary'
@@ -2507,6 +2519,7 @@ export interface RootRouteChildren {
   ApiV1AccountAgentsRoute: typeof ApiV1AccountAgentsRouteWithChildren
   ApiV1AccountConversationsRoute: typeof ApiV1AccountConversationsRouteWithChildren
   ApiV1AccountExternalAgentsRoute: typeof ApiV1AccountExternalAgentsRouteWithChildren
+  ApiV1AccountGlanceRoute: typeof ApiV1AccountGlanceRoute
   ApiV1AccountProfileRoute: typeof ApiV1AccountProfileRouteWithChildren
   ApiV1AccountPushRoute: typeof ApiV1AccountPushRouteWithChildren
   ApiV1AccountSummaryRoute: typeof ApiV1AccountSummaryRoute
@@ -3022,6 +3035,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/account/external-agents'
       fullPath: '/api/v1/account/external-agents'
       preLoaderRoute: typeof ApiV1AccountExternalAgentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/account/glance': {
+      id: '/api/v1/account/glance'
+      path: '/api/v1/account/glance'
+      fullPath: '/api/v1/account/glance'
+      preLoaderRoute: typeof ApiV1AccountGlanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/account/profile': {
@@ -4619,6 +4639,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1AccountAgentsRoute: ApiV1AccountAgentsRouteWithChildren,
   ApiV1AccountConversationsRoute: ApiV1AccountConversationsRouteWithChildren,
   ApiV1AccountExternalAgentsRoute: ApiV1AccountExternalAgentsRouteWithChildren,
+  ApiV1AccountGlanceRoute: ApiV1AccountGlanceRoute,
   ApiV1AccountProfileRoute: ApiV1AccountProfileRouteWithChildren,
   ApiV1AccountPushRoute: ApiV1AccountPushRouteWithChildren,
   ApiV1AccountSummaryRoute: ApiV1AccountSummaryRoute,
