@@ -283,6 +283,15 @@ export function useTasksWaiting(): () => boolean {
   return () => (store.state().data?.items ?? []).some(({ status }) => status === 'needs_input')
 }
 
+/** The working and waiting tasks as one value, so an effect runs only when a count changed. */
+export function taskCounts(): string | undefined {
+  const items = store.state().data?.items
+  if (!items) return undefined
+  const count = (status: TaskOverviewItem['status']) =>
+    items.filter((item) => item.status === status).length
+  return `${count('working')} ${count('needs_input')}`
+}
+
 /** Whether the last read of the tasks found the session over. Reads nothing itself. */
 export const remoteTasksSignedOut = () => store.state().error instanceof RemoteSignedOutError
 

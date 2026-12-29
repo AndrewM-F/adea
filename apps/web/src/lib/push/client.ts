@@ -7,6 +7,7 @@ import {
   type PushPreferencesChange,
 } from '@adea-ai/types/push'
 
+import { setGlanceProgress } from '../native/glance'
 import * as native from '../native/push'
 import { nativeShell } from '../native/shell'
 import type { SignedIn } from '../offline/session'
@@ -121,7 +122,10 @@ async function sendRegistration(
     timeZone,
     preferences: device.preferences,
   }
-  if (asked === forgotten) await writePushDeviceRecord(record)
+  if (asked === forgotten) {
+    await writePushDeviceRecord(record)
+    await setGlanceProgress(device.preferences.progress)
+  }
   return device
 }
 
@@ -258,6 +262,7 @@ export async function forgetPushDevice(): Promise<void> {
   const record = await readPushDeviceRecord().catch(() => undefined)
   // The address goes even when the server cannot be told; its next push then finds nobody.
   await Promise.allSettled([
+    setGlanceProgress(false),
     record &&
       remoteClient().relayJson(path(`/devices/${encodeURIComponent(record.deviceId)}`), {
         method: 'DELETE',

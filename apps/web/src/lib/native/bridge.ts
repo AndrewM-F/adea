@@ -1,3 +1,4 @@
+import type { GlancePlugin } from './glance'
 import type { PushPlugin } from './push'
 import { backAction, deepLinkPath, nativeShell } from './shell'
 
@@ -20,11 +21,14 @@ type HapticsPlugin = { impact(options: { style: 'LIGHT' }): Promise<void> }
 // Loaded only inside the app: a browser never fetches the bridge.
 // Capacitor registers a plugin once. The holder object matters: a plugin answers any property,
 // `then` included, so a promise must never settle with the plugin itself.
-let loading: Promise<{ app: AppPlugin; haptics: HapticsPlugin; push: PushPlugin }> | undefined
+let loading:
+  | Promise<{ app: AppPlugin; glance: GlancePlugin; haptics: HapticsPlugin; push: PushPlugin }>
+  | undefined
 /** The app's plugins. Call only when `nativeShell()` says this app supports them. */
 export const plugins = () =>
   (loading ??= import('@capacitor/core').then(({ registerPlugin }) => ({
     app: registerPlugin<AppPlugin>('App'),
+    glance: registerPlugin<GlancePlugin>('Glance'),
     haptics: registerPlugin<HapticsPlugin>('Haptics'),
     push: registerPlugin<PushPlugin>('PushNotifications'),
   })))

@@ -17,7 +17,9 @@
   grid-template-columns: minmax(0, 1fr);
   min-height: 100svh;
   place-items: center;
-  padding: 1.5rem;
+  /* Never under a phone's notch, clock or home bar. */
+  padding: max(1.5rem, env(safe-area-inset-top, 0px)) max(1.5rem, env(safe-area-inset-right, 0px))
+    max(1.5rem, env(safe-area-inset-bottom, 0px)) max(1.5rem, env(safe-area-inset-left, 0px));
   background:
     linear-gradient(90deg, var(--auth-grid-line) 1px, transparent 1px) 0 0 / 4rem 4rem,
     var(--auth-background);
@@ -94,6 +96,8 @@
 
   .auth-panel {
     min-height: 100svh;
+    padding-block: calc(1.5rem + env(safe-area-inset-top, 0px))
+      calc(1.5rem + env(safe-area-inset-bottom, 0px));
     border: 0;
     border-radius: 0;
   }

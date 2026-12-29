@@ -41,11 +41,21 @@
 	<string>Record a voice message for your agents.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos to send to your agents.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>OctyAppGroup</key>
+	<string>group.$(OCTY_APP_ID)</string>
+	<key>OctyScheme</key>
+	<string>$(OCTY_SCHEME)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>

@@ -22,6 +22,7 @@ import {
   openPushNotice,
   pendingPushNotices,
   prunePush,
+  pushGlanceTargets,
   PUSH_WINDOW_LIMIT,
   PUSH_WINDOW_MS,
   readPushDevice,
@@ -167,6 +168,35 @@ describe.skipIf(!connectionUrl)('push devices and notices', () => {
       await (place === 'project' ? leave.leaveProject() : leave.leaveConversation())
       expect(await record(principal, 'after', 'reply', NOON, link)).toEqual([])
     })
+
+  test('only phones that keep a count on screen are told to ask again', async () => {
+    const { principal } = await user()
+    const phone = (preferences: Partial<PushPreferences>, now = NOON) =>
+      registerPushDevice(
+        connection.db,
+        principal,
+        {
+          platform: 'android',
+          address: address(),
+          channel: null,
+          sessionId: 'sign-in',
+          preferences: { ...defaultPushPreferences, ...preferences },
+          timeZone: 'UTC',
+        },
+        now
+      )
+    const targets = async () =>
+      (await pushGlanceTargets(connection.db, [principal.userId, principal.userId], NOON)).length
+    await device(principal, { progress: true })
+    await phone({})
+    await phone({ progress: true }, at(-PUSH_DEVICE_LIFETIME_MS - 1))
+    expect(await targets()).toBe(0)
+    await phone({ progress: true })
+    expect(await targets()).toBe(1)
+    // The sign-in ended, from here or from another device.
+    await removeSessionPushDevices(connection.db, 'sign-in')
+    expect(await targets()).toBe(0)
+  })
 
   test('one fact is sent once to every device, however often it is seen', async () => {
     const { principal } = await user()

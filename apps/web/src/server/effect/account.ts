@@ -11,6 +11,7 @@ import { RequestAuthority, requestPrincipalEffect } from './request-authority'
 import {
   accountAgentDirectory,
   accountConversationInbox,
+  accountGlance,
   accountWorkspaceSummaries,
   findAccountAgent,
   findAccountConversation,
@@ -179,6 +180,21 @@ export function accountSummaryProgram(request: Request): AccountProgram {
         return workspaceJsonResponse(payload, resolution, request, {
           headers: { 'cache-control': 'private, no-store' },
         })
+      })
+    })
+  )
+}
+
+/** GET /api/v1/account/glance: how much works and waits, for a phone's widget (adea#498). */
+export function accountGlanceProgram(request: Request): AccountProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* accountPrincipal(request)
+      const database = yield* RequestDatabase
+      const glance = yield* database.use((db) => accountGlance(db, resolution.principal))
+      return workspaceJsonResponse(glance, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
       })
     })
   )

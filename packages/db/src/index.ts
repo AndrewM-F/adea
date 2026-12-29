@@ -53,6 +53,7 @@ export {
   RuntimeNodeReceiptError,
 } from './runtime-node-retention-receipt'
 
+export { accountGlance } from './account-glance'
 export { accountWorkspaceSummaries } from './account-summary'
 export { accountAgentDirectory, findAccountAgent } from './account-directory'
 export { accountConversationInbox, findAccountConversation } from './account-inbox'
@@ -242,6 +243,7 @@ export {
   openPushNotice,
   pendingPushNotices,
   prunePush,
+  pushGlanceTargets,
   readPushDevice,
   recordPushNotice,
   registerPushDevice,

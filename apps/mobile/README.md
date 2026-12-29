@@ -31,8 +31,9 @@ and rewrites the plugin paths Capacitor generates so no versioned Bun cache path
 ## What the app may do
 
 - It opens one origin. Plugins answer that origin only, and any other link opens in the browser.
-- Plugins: `app` (links, Android's back button), `haptics` and `push-notifications`. Camera, files, microphone and sharing
-  use the web's own controls, with the permission texts declared here.
+- Plugins: `app` (links, Android's back button), `haptics`, `push-notifications` and the app's own
+  `Glance` (the widget and work in progress). Camera, files, microphone and sharing use the web's own
+  controls, with the permission texts declared here.
 - Sign-in is Octy's own page on that origin, so there is no OAuth redirect to protect. The session is
   an HttpOnly cookie in the app's private storage, and Android backups are off.
 - Links open Octy's own pages only (`deepLinkPath` in `apps/web/src/lib/native/shell.ts`).
@@ -44,6 +45,28 @@ A notification carries a notice id and fixed text, never a path or a message (`n
 configuration use the sandbox, `preview` and `production` builds in Release use production. Android
 uses Firebase: put `google-services.json` in `android/app` (not committed) before `sync`. Without it
 the build works and notifications are off.
+
+## Widget and work in progress
+
+Both apps have a home screen widget with two counts, the tasks that need the person and the tasks that
+work, and the time they were read. Counts older than an hour say "Not updated since". While
+Settings › Notifications › Work in progress is on, Android also keeps a notification with the same
+counts and iOS a Live Activity, for as long as there is work.
+
+No push carries a count. The app asks `GET /api/v1/account/glance` with the web view's own session
+cookie, so a sign-in that ended anywhere answers 401 and empties every surface. It asks:
+
+- when the web client sees a count change (`apps/web/src/lib/native/glance.ts`);
+- when a push without content says the counts may have changed (`sendGlance`);
+- on Android, about every half hour while a widget or the notification is on screen.
+
+The iOS widget has no sign-in, so it shows what the app wrote to the shared app group last
+(`group.<app id>`, which the provisioning profiles of the app and of `<app id>.widget` must hold). iOS
+starts a Live Activity only while Octy is open. A push can update and end it, when the system lets the
+app run.
+
+`GlanceTest` covers the Android side on an emulator or a phone: `./gradlew connectedDebugAndroidTest` in
+`android/`. The iOS side has no test; check it on a real iPhone.
 
 ## Versions
 

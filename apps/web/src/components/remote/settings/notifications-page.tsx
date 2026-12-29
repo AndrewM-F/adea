@@ -26,6 +26,7 @@ import {
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
+import { glanceSupported } from '../../../lib/native/glance'
 import { nativeShell } from '../../../lib/native/shell'
 import { confirmOfflineAccount } from '../../../lib/offline/account'
 import { onReconnect } from '../../../lib/offline/refetch'
@@ -47,6 +48,12 @@ const ROWS: readonly Readonly<{ key: Choice; label: string; detail: string }>[] 
   { key: 'errors', label: 'Failures', detail: 'A task hit an error' },
   { key: 'replies', label: 'Replies', detail: 'An answer arrived in a conversation' },
 ]
+/** In the app only: a browser has no notification that stays. */
+const PROGRESS_ROW = {
+  key: 'progress',
+  label: 'Work in progress',
+  detail: 'Stays on your lock screen while tasks run',
+} as const satisfies (typeof ROWS)[number]
 
 const place = () => (nativeShell() ? 'this phone' : 'this browser')
 
@@ -200,7 +207,7 @@ export function NotificationsPage() {
               <>
                 <RemoteSection title={`On ${place()}`}>
                   <ItemGroup listLabel="Notifications">
-                    <For each={ROWS}>
+                    <For each={glanceSupported() ? [...ROWS, PROGRESS_ROW] : ROWS}>
                       {(row) => (
                         <ItemGroupEntry
                           size="lg"

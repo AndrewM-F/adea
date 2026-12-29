@@ -21,6 +21,7 @@ android {
         versionCode channel['OCTY_BUILD'].toInteger()
         versionName channel['OCTY_VERSION']
         resValue 'string', 'app_name', channel['OCTY_APP_NAME']
+        resValue 'string', 'octy_scheme', channel['OCTY_SCHEME']
         manifestPlaceholders = [octyScheme: channel['OCTY_SCHEME'], octyHost: channel['OCTY_HOST'], octyCleartext: channel['OCTY_CLEARTEXT']]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -55,8 +56,11 @@ dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core:$androidxCoreVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // The push plugin's own library, which OctyMessagingService extends.
+    implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

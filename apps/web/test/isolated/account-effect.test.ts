@@ -56,6 +56,10 @@ const record = (name: string) => {
 }
 
 mock.module('@adea-ai/db', () => ({
+  accountGlance: async () => {
+    record('accountGlance')
+    return { needsYou: 1, working: 2 }
+  },
   accountAgentDirectory: async (database: unknown) => {
     record('accountAgentDirectory')
     return {
@@ -109,6 +113,9 @@ beforeAll(async () => {
     (await import('../../src/start/routes/api/v1/account/conversations/$conversationId')) as unknown as {
       Route: Route
     }
+  ).Route
+  routes.glance = (
+    (await import('../../src/start/routes/api/v1/account/glance')) as unknown as { Route: Route }
   ).Route
   routes.summary = (
     (await import('../../src/start/routes/api/v1/account/summary')) as unknown as { Route: Route }
@@ -347,4 +354,14 @@ describe('account summary route', () => {
     expect(unauth.status).toBe(401)
     expect(fixtures.queryCalls).toEqual(['accountWorkspaceSummaries'])
   })
+})
+
+test('the glance answers two counts, and 401 once the sign-in ended', async () => {
+  const ok = await call(routes.glance!, get('/api/v1/account/glance'))
+  expect(ok.status).toBe(200)
+  expect(ok.headers.get('cache-control')).toBe('private, no-store')
+  expect(await ok.json()).toEqual({ needsYou: 1, working: 2 })
+  fixtures.principal = false
+  expect((await call(routes.glance!, get('/api/v1/account/glance'))).status).toBe(401)
+  expect(fixtures.queryCalls).toEqual(['accountGlance'])
 })

@@ -1,5 +1,6 @@
 package dev.adea.octy;
 
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebView;
@@ -10,6 +11,13 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(GlancePlugin.class);
+        // Android starts the app again with its old intent after a text size change or from the recent
+        // apps. The link in it was already followed, so only a new launch may open one.
+        Intent launch = getIntent();
+        boolean again = savedInstanceState != null
+            || (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (again && launch.getData() != null) setIntent(new Intent(launch).setData(null));
         super.onCreate(savedInstanceState);
         // Octy's pages answer the back button themselves. Sign-in and the offline page do not, so
         // without this the button would do nothing there. The last callback added is asked first.

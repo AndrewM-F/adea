@@ -265,6 +265,11 @@ and access again. The Adea cloud keeps (`packages/db/src/schema/push.ts`):
 - For each notification: its kind, the ids it leads to, and when. It opens for a day and is
   deleted a week later, so the same event seen late sends nothing.
 
+The app's home screen widget, and "Work in progress" when you turn it on, show two counts: how many
+tasks work and how many need you. The phone asks Adea for them with your sign-in and keeps only the
+two numbers and their time, until you sign out. While "Work in progress" is on, Apple or Google may
+also pass on an empty push that has the phone ask again.
+
 While you are signed in, the desktop app tells the Adea cloud that work on that computer needs you
 or ended: only the kind and a hash that stops a second notification, no name, path or text
 (`apps/desktop/shell/src/notifications/phone-activity-destination.ts`). It does so whatever that

@@ -5,6 +5,7 @@ import { type JSX } from '@solidjs/web'
 import type { PromptLinkResult } from '@adea-ai/types/prompt-link'
 
 import { X } from '@lucide/solid'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
@@ -38,6 +39,7 @@ import { NEW_ROAM_SESSION, roamSessionAt } from '../../lib/remote-roam-conversat
 import { readRemoteProfile } from '../../lib/remote-profile'
 import { useTasksWaiting } from '../../lib/remote-tasks'
 import { watchVisibleViewport } from '../../lib/remote-viewport'
+import { THEME_STYLESHEETS } from '../../lib/theme-stylesheets'
 import { onReconnect } from '../../lib/offline/refetch'
 import { RemoteBackground } from './offline/remote-background'
 import { StaleLine } from './offline/stale-line'
@@ -73,7 +75,7 @@ const RAIL_QUERY = '(min-width: 1024px)'
  * lists the conversations. The pages, routes and state are the same in all three, in a browser and
  * in the installed app.
  */
-export function RemoteShell(props: { children: JSX.Element }) {
+function ShellFrame(props: { children: JSX.Element }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [promptLink, setPromptLink] = createSignal<PromptLinkResult>()
@@ -255,5 +257,14 @@ export function RemoteShell(props: { children: JSX.Element }) {
         />
       </div>
     </RemoteShellContext>
+  )
+}
+
+/** The frame with its theme, so an app left open follows the device from light to dark. */
+export function RemoteShell(props: { children: JSX.Element }) {
+  return (
+    <ThemeProvider {...THEME_STYLESHEETS}>
+      <ShellFrame>{props.children}</ShellFrame>
+    </ThemeProvider>
   )
 }
