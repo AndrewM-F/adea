@@ -1,7 +1,6 @@
 import type { ApplicationSettingsSection } from '@adea-ai/app-framework/app-settings'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { settingsPageContributions, type SettingsPageContribution } from '@adea-ai/app-sdk/registry'
 import { Show } from 'solid-js'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
@@ -58,31 +57,18 @@ export function workspaceSettingsSections(options: {
 }): ApplicationSettingsSection[] {
   const describe = (section: WorkspaceScopedSettingsSection) =>
     workspaceSectionDescription(workspaceScopedSettingsSections[section], options.workspaceName())
+  const machineApprovals = () => {
+    const count = options.machineApprovalCount?.()
+    if (!count) return undefined
+    return count === 1 ? '1 pending machine approval' : `${count} pending machine approvals`
+  }
   return orderSettingsPages(options.pages ?? settingsPageContributions()).map((page) => {
     const base = {
       id: page.key,
       label: page.label,
       group: page.group,
-      icon:
-        page.key === 'machines' && options.machineApprovalCount ? (
-          <span class="inline-flex items-center gap-1">
-            <Dynamic component={page.icon} aria-hidden="true" />
-            <Show when={options.machineApprovalCount?.()}>
-              {(count) => (
-                <span class="inline-flex items-center" data-slot="machine-approvals">
-                  <DotBadge />
-                  <span class="visually-hidden">
-                    {count() === 1
-                      ? '1 pending machine approval'
-                      : `${count()} pending machine approvals`}
-                  </span>
-                </span>
-              )}
-            </Show>
-          </span>
-        ) : (
-          <Dynamic component={page.icon} aria-hidden="true" />
-        ),
+      icon: <Dynamic component={page.icon} aria-hidden="true" />,
+      attention: page.key === 'machines' ? machineApprovals : undefined,
     }
     if (page.key === 'voice')
       return {

@@ -227,30 +227,18 @@ describe('workspace settings sections', () => {
 
 test('the Machines navigation dot follows the waiting approval count', () => {
   const [count, setCount] = createSignal(0)
-  const root = document.createElement('div')
-  document.body.append(root)
-  const dispose = render(
-    () =>
-      defineSections({
-        workspaceName: () => 'Desk',
-        machineApprovalCount: count,
-        render: () => null,
-      }).find((section) => section.id === 'machines')?.icon,
-    root
-  )
-  try {
-    expect(root.querySelector('[data-slot="machine-approvals"]')).toBeNull()
-    setCount(2)
-    flush()
-    const mark = root.querySelector('[data-slot="machine-approvals"]')
-    // The dot, never a number; the count is said in words.
-    expect(mark?.querySelector('[data-slot="dot-badge"]')?.textContent).toBe('')
-    expect(mark?.querySelector('.visually-hidden')?.textContent).toBe('2 pending machine approvals')
-    setCount(0)
-    flush()
-    expect(root.querySelector('[data-slot="machine-approvals"]')).toBeNull()
-  } finally {
-    dispose()
-    root.remove()
-  }
+  const sections = defineSections({
+    workspaceName: () => 'Desk',
+    machineApprovalCount: count,
+    render: () => null,
+  })
+  const attention = (id: string) => sections.find((section) => section.id === id)?.attention?.()
+  expect(attention('machines')).toBeUndefined()
+  setCount(1)
+  flush()
+  expect(attention('machines')).toBe('1 pending machine approval')
+  setCount(2)
+  flush()
+  expect(attention('machines')).toBe('2 pending machine approvals')
+  expect(attention('account')).toBeUndefined()
 })
