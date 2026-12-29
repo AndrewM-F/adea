@@ -155,6 +155,7 @@
         "./chat": "client",
         "./chat/model": "client",
         "./chat/composer": "client",
+        "./chat/chat-history-rail": "client",
         "./chat/chat-input": "client",
         "./history/event-reveal": "client",
         "./chat/chat-transcript": "client",
