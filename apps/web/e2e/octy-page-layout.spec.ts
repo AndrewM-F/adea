@@ -476,6 +476,31 @@ for (const textSize of ['100%', '150%', '200%'])
     })
   })
 
+// A message sent before the page knows its agent would be posted for nobody to answer.
+test('a conversation opens once it knows who answers in it', async ({ page, consoleGuard }) => {
+  consoleGuard.expect(ABORTED_EVENTS)
+  await mockWorkspace(page)
+  await open(page, '/settings', 'Settings')
+  const known = Promise.withResolvers<void>()
+  await page.route(`**/api/v1/workspaces/${workspace.id}/agents`, async (route) => {
+    await known.promise
+    await route.fulfill(json([]))
+  })
+  await page.evaluate(
+    (path) => window.remoteOpen?.(path),
+    `/agents/${workspace.id}/${conversation.id}`
+  )
+  await expect(
+    page.getByRole('heading', { level: 1, name: conversation.title }).first()
+  ).toBeAttached()
+  const send = page.getByRole('button', { name: 'Send message' })
+  // Everything else about the conversation has been read by then.
+  await expect(send.waitFor({ timeout: 3000 })).rejects.toThrow('Timeout')
+  await expect(page.getByRole('status', { name: 'Loading conversation' })).toBeVisible()
+  known.resolve()
+  await expect(send).toBeVisible()
+})
+
 test('the choice to use less data stays on this device', async ({ page, consoleGuard }) => {
   consoleGuard.expect(ABORTED_EVENTS)
   await mockWorkspace(page)

@@ -155,6 +155,9 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
     () => props.workspaceId,
     () => channel() !== undefined
   )
+  /** Whether it is known who answers here: a message sent before that is posted for nobody to answer,
+   * so its page waits. Without a network nothing is sent. */
+  const knowsWith = () => settledData(agents) !== undefined || isOffline()
   /** Who the conversation is with, or what it is called when it is with more than one. */
   const title = () => {
     const current = channel()
@@ -302,6 +305,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
           when={
             workspace.error ||
             channels.isLoadingError ||
+            (agents.isLoadingError && !isOffline()) ||
             (isOffline() && !channel() && (channels.isSuccess || channels.failureCount > 0))
           }
         >
@@ -317,7 +321,12 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
           />
         </Match>
         <Match
-          when={!ready() || channels.isPending || (!channel() && looked() !== props.channelId)}
+          when={
+            !ready() ||
+            channels.isPending ||
+            (!channel() && looked() !== props.channelId) ||
+            !knowsWith()
+          }
         >
           <div
             class="flex flex-col gap-2"
