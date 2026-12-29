@@ -11,3 +11,10 @@ const placeholder = page.window === undefined
 if (placeholder) page.window = globalThis
 await import('@tanstack/solid-query')
 if (placeholder) delete page.window
+
+// Solid caches the template from the first render across files. A cloned image can
+// still resolve its src against that first window, even after it was unregistered.
+// On about:blank Happy DOM dispatches error synchronously for root-relative assets.
+const { GlobalRegistrator } = await import('@happy-dom/global-registrator')
+const register = GlobalRegistrator.register.bind(GlobalRegistrator)
+GlobalRegistrator.register = (options) => register({ url: 'http://localhost/', ...options })

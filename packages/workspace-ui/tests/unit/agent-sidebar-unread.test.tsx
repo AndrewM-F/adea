@@ -129,6 +129,7 @@ test('workspace and machine-local conversations share a section, with Octy on th
     'Octy on the local row'
   )
   const local = row('Local plan') as HTMLButtonElement
+  expect(local.querySelector('img[data-agent-avatar]')?.getAttribute('alt')).toBe('')
   local.click()
   await until(() => row('Local plan').getAttribute('aria-current') === 'page', 'the selection')
   expect(opened()).toEqual({ kind: 'session', session: 'local' })
