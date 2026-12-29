@@ -48,7 +48,7 @@ import {
   type WorkStep,
   type WorkTitle,
 } from './model/work-log'
-import { workStep } from './model/work-view'
+import { callEnding, workStep } from './model/work-view'
 import type { ChatCall, ChatCallData } from './presentation'
 
 const isTerminalPhase = (phase: ChatCall['phase']) =>
@@ -65,8 +65,11 @@ function callStatus(call: ChatCall, live: boolean): ToolStatus | undefined {
   switch (call.phase) {
     case 'completed':
       return 'success'
-    case 'failed':
-      return 'error'
+    case 'failed': {
+      // A code that is a plain answer ended as it should; one that can't be read claims nothing.
+      const ending = callEnding(call)
+      return ending === undefined ? 'error' : ending.type === 'answer' ? 'success' : undefined
+    }
     case 'cancelled':
       return 'cancelled'
     case 'requested':
@@ -80,7 +83,7 @@ function callMeta(call: ChatCall, live: boolean, duration = true): string | unde
   const parts: string[] = []
   if (!isTerminalPhase(call.phase) && !live) parts.push('not finished')
   else if (call.phase === 'requested') parts.push('requested')
-  else if (call.phase === 'failed') parts.push('failed')
+  else if (call.phase === 'failed') parts.push(callEnding(call)?.words ?? 'failed')
   if (duration && isTerminalPhase(call.phase) && call.durationMs !== undefined)
     parts.push(formatDuration(call.durationMs / 1000) ?? '')
   const words = parts.filter(Boolean).join(' · ')
@@ -261,7 +264,8 @@ function callBodyKind(call: ChatCall, step: WorkStep): CallBodyKind | undefined 
   const text = callOutputText(output)
   if (step.status === 'failed' && facts.kind !== 'command')
     return looksLikeStack(text) ? { type: 'stack', text: text! } : undefined
-  if (isSearch(facts) && step.status === 'completed') {
+  // A search that ended with a code found nothing: its output only says so.
+  if (isSearch(facts) && step.status === 'completed' && call.phase !== 'failed') {
     const results = callOutputSearchResults(output)
     if (results) return { type: 'matches', results }
   }
@@ -293,6 +297,8 @@ function CallBody(props: { call: ChatCall; step: WorkStep; body: CallBodyKind })
   const terminalStatus = (): TerminalStatus | undefined => {
     if (props.step.status === 'running') return { state: 'running' }
     if (props.step.status === 'cancelled') return { state: 'cancelled' }
+    // The line already says what the code means.
+    if (callEnding(props.call)) return undefined
     const code = callExitCode(output())
     return code === undefined ? undefined : { state: 'exited', code }
   }

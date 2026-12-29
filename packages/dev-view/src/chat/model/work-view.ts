@@ -7,7 +7,8 @@
 //
 // - At every detail: the person's prompt, the final answer (the prose after the turn's last step),
 //   approvals, questions, notices, plans, tasks, test results, changed files, failures and failed
-//   calls. A reader acts on these, so no setting hides them.
+//   calls. A reader acts on these, so no setting hides them. A command whose exit code is a plain
+//   answer (`rg` found nothing) is an ordinary step; one whose code can't be read keeps its line.
 // - `minimal`: the work before the answer (calls, reasoning, interim prose) folds into one "Worked
 //   for 2m 14s" line, closed; while the turn runs the line reads "Working for 12s" with the latest
 //   step. A failed call keeps a line of its own, closed. Opening the fold shows the turn at
@@ -21,8 +22,11 @@
 // A finished turn's edits also add a change summary ("Changed 3 files +40 -12") at `minimal` and
 // `standard`, unless the producer already reported the turn's changed files.
 import type { OutputDetail } from '../chat-preferences'
+import type { ChatCall } from '../presentation'
+import type { ChatTerminalResult } from './results'
 import type { ChatTurnEntry } from './turns'
 import type { WorkEntry as SummaryEntry } from '@adea-ai/ui/components/composites/work-summary'
+import { commandEnds, exitMeaning, type ExitMeaning } from './command-exit'
 import {
   classifyToolCall,
   summarizeChanges,
@@ -89,6 +93,26 @@ function callStatus(phase: string, live: boolean): WorkStepStatus {
   }
 }
 
+/**
+ * What a command the harness marked as failed really said, when its exit code tells. Nothing for a
+ * call that did not fail, and for a real failure.
+ */
+export function callEnding(call: ChatCall): ExitMeaning | undefined {
+  return call.phase === 'failed' && call.ends !== undefined && call.exit !== undefined
+    ? exitMeaning(call.ends, call.exit)
+    : undefined
+}
+
+/** The same for a terminal result, whose command and code are its own fields. */
+export function terminalEnding(result: ChatTerminalResult): ExitMeaning | undefined {
+  return result.status === 'failed' &&
+    result.command !== undefined &&
+    result.exitCode !== undefined &&
+    result.exitCode !== 0
+    ? exitMeaning(commandEnds(result.command), { code: result.exitCode })
+    : undefined
+}
+
 function itemStatus(state: string | undefined, live: boolean): WorkStepStatus {
   if (state === 'completed' || state === 'resolved') return 'completed'
   if (state === 'failed') return 'failed'
@@ -112,7 +136,7 @@ export function workStep(entry: ChatTurnEntry, live: boolean): WorkStep | undefi
           ...(call.input?.type === 'inline' ? { input: call.input.text } : {}),
           family: call.family,
         }),
-        status: callStatus(call.phase, live),
+        status: callEnding(call) ? 'completed' : callStatus(call.phase, live),
       }
     }
     case 'activity': {
@@ -130,7 +154,7 @@ export function workStep(entry: ChatTurnEntry, live: boolean): WorkStep | undefi
       const result = entry.result
       if (result.type !== 'terminal') return undefined
       const status: WorkStepStatus =
-        result.status === 'succeeded'
+        result.status === 'succeeded' || terminalEnding(result)
           ? 'completed'
           : result.status === 'failed'
             ? 'failed'
@@ -167,13 +191,14 @@ export function workStep(entry: ChatTurnEntry, live: boolean): WorkStep | undefi
 /** A column entry every detail shows: a structured result other than output, or a failed call. */
 export function alwaysShown(entry: ChatTurnEntry): boolean {
   if (entry.type === 'result') return entry.result.type !== 'terminal'
-  if (entry.type === 'call') return entry.call.phase === 'failed'
+  if (entry.type === 'call')
+    return entry.call.phase === 'failed' && callEnding(entry.call)?.type !== 'answer'
   if (entry.type === 'activity') return entry.item.state === 'failed'
   return false
 }
 
 const failedCall = (entry: ChatTurnEntry) =>
-  (entry.type === 'call' && entry.call.phase === 'failed') ||
+  (entry.type === 'call' && entry.call.phase === 'failed' && !callEnding(entry.call)) ||
   (entry.type === 'activity' && entry.item.state === 'failed')
 
 const failedResult = (entry: ChatTurnEntry) =>

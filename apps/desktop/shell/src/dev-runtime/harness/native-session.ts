@@ -185,8 +185,14 @@ function codexToolInput(item: Json): unknown {
 
 function codexToolOutput(item: Json): unknown {
   switch (item['type']) {
-    case 'commandExecution':
-      return typeof item['aggregatedOutput'] === 'string' ? item['aggregatedOutput'] : undefined
+    case 'commandExecution': {
+      const output = item['aggregatedOutput']
+      const printed = typeof output === 'string' ? output : undefined
+      // The code says why a command is marked as failed: `rg` ends with 1 when nothing matched.
+      return typeof item['exitCode'] === 'number' && item['exitCode'] !== 0
+        ? { exit_code: item['exitCode'], aggregated_output: printed ?? '' }
+        : printed
+    }
     case 'mcpToolCall':
       return isRecord(item['error'])
         ? (text(item['error']['message']) ?? item['error'])

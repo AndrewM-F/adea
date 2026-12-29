@@ -108,6 +108,24 @@ describe('Codex app-server', () => {
     ])
   })
 
+  test('a command that ended with a code other than 0 says which', () => {
+    const items = createCodexThreadMapper().notification('item/completed', {
+      item: {
+        type: 'commandExecution',
+        id: 'c1',
+        command: "/bin/bash -lc 'rg foo'",
+        status: 'failed',
+        aggregatedOutput: '',
+        exitCode: 1,
+      },
+    })
+    expect(updates(items).at(-1)).toMatchObject({
+      toolCallId: 'c1',
+      status: 'failed',
+      rawOutput: { exit_code: 1, aggregated_output: '' },
+    })
+  })
+
   test('history catches up; file changes, failures, interrupts and errors map', () => {
     const mapper = createCodexThreadMapper()
     const items = mapper.history({

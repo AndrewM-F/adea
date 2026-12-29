@@ -6,8 +6,10 @@ import type {
   RuntimeSession,
   RuntimeVisibleSummary,
 } from '@adea-ai/types/dev-runtime'
+import { commandEnds, exitReport, type CommandEnd, type ExitReport } from './model/command-exit'
 import { projectActivityResult, type ChatResult } from './model/results'
 import { stripTerminalControls } from './model/terminal-style'
+import { classifyToolCall } from './model/work-log'
 import {
   decodeConversationCheckpoint,
   decodeRuntimeAssistantPayload,
@@ -88,6 +90,10 @@ export type ChatCall = Readonly<{
   input?: ChatCallData
   output?: ChatCallData
   durationMs?: number
+  /** The commands that can have given a command line its exit code, read before the line is cut. */
+  ends?: readonly CommandEnd[]
+  /** The exit code a failed call's output reports, read before the output is cut. */
+  exit?: ExitReport
 }>
 
 /** A bounded, renderable row in the canonical transcript. */
@@ -539,6 +545,23 @@ function callData(data: RuntimeCallData | undefined): ChatCallData | undefined {
   return { type: 'inline', text: safe.text, truncated: safe.truncated || scrubbed.truncated }
 }
 
+/** The commands that can have ended a command call. */
+function endsOf(payload: RuntimeCallPayload): readonly CommandEnd[] | undefined {
+  if (payload.input?.type !== 'inline') return undefined
+  const { command } = classifyToolCall({
+    ...(payload.name !== undefined ? { name: payload.name } : {}),
+    input: payload.input.value,
+    family: 'tool',
+  })
+  return command === undefined ? undefined : commandEnds(command)
+}
+
+function exitOf(payload: RuntimeCallPayload): ExitReport | undefined {
+  if (payload.phase !== 'failed' || payload.output?.type !== 'inline') return undefined
+  // As JSON, so text that itself starts like JSON stays the text it is.
+  return exitReport(JSON.stringify(payload.output.value))
+}
+
 function callFromEvent(event: RuntimeEvent): ChatCall | undefined {
   if (!isRuntimeCallEventKind(event.kind)) return undefined
   if (
@@ -555,8 +578,11 @@ function callFromEvent(event: RuntimeEvent): ChatCall | undefined {
   const payload = event.payload as RuntimeCallPayload
   const input = callData(payload.input)
   const output = callData(payload.output)
+  const family = event.kind === 'subagent.observed' ? 'subagent' : 'tool'
+  const ends = family === 'tool' ? endsOf(payload) : undefined
+  const exit = family === 'tool' ? exitOf(payload) : undefined
   return {
-    family: event.kind === 'subagent.observed' ? 'subagent' : 'tool',
+    family,
     callId: payload.callId,
     ...(payload.parentCallId !== undefined ? { parentCallId: payload.parentCallId } : {}),
     phase: payload.phase,
@@ -564,6 +590,8 @@ function callFromEvent(event: RuntimeEvent): ChatCall | undefined {
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),
     ...(payload.durationMs !== undefined ? { durationMs: payload.durationMs } : {}),
+    ...(ends !== undefined ? { ends } : {}),
+    ...(exit !== undefined ? { exit } : {}),
   }
 }
 
