@@ -124,6 +124,7 @@ import {
   userSessionWriteLine,
   type UserSessionWrite,
 } from '../desktop-session-writes'
+import { createTerminalAccount } from '../dev-runtime/terminal/terminal-account'
 import {
   createIdentityCommandSurface,
   localDataProblem,
@@ -2836,6 +2837,36 @@ try {
 } catch {
   loggedSessionId = undefined
 }
+/** Which account this computer's terminals belong to, so only another account's sign-in ends them. */
+const terminalAccount = createTerminalAccount(identity.personalWorkspaceId())
+/**
+ * Ends every Adea terminal in a scope other than the active one. A workspace switch keeps those
+ * shells alive for the return to that workspace; signing out, switching accounts, or an ended or
+ * removed account leaves them unreachable, so they are stopped instead.
+ */
+function endOtherScopeTerminals(reason: string): void {
+  const terminal = host?.terminal
+  if (!terminal) return
+  void terminal.endOtherScopeTerminals(reason).then(
+    (ended) => {
+      if (ended > 0)
+        shellLog(
+          `desktop shell: ended ${ended} terminal${ended === 1 ? '' : 's'} from other accounts or workspaces (${reason})`
+        )
+    },
+    () => undefined
+  )
+}
+/** Whether the shell has returned to its signed-out device-local identity. */
+function signedOutDeviceLocal(): boolean {
+  if (identity.identityKind() !== 'guest') return false
+  try {
+    return loadDesktopSession() === null
+  } catch {
+    // A credential store that cannot be read is not proof of a sign-out.
+    return false
+  }
+}
 onUserSessionWritten = (write) => {
   let sessionId: string | null | undefined = null
   if (write.change === 'saved') {
@@ -2852,7 +2883,11 @@ onUserSessionWritten = (write) => {
   // Signing out stops that account's chat connections now, not at the next check.
   localAgent?.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
-  if (write.change === 'cleared') void roamOwner?.apply()
+  if (write.change === 'cleared') {
+    void roamOwner?.apply()
+    terminalAccount.signedOut()
+    endOtherScopeTerminals('sign-out')
+  }
 }
 // A quit by signal (logout, Activity Monitor, `kill`) reaches the packaged shell as `before-quit`:
 // Electrobun hears SIGINT and SIGTERM natively, and `quitOnHangup` passes SIGHUP on. The signal
@@ -3114,10 +3149,19 @@ identity.onBindingChanged((reason) => {
   localAgent?.messaging?.refresh()
   if (piDevice) void piDevice.reconcile()
   void roamOwner?.apply()
+  // A workspace switch keeps other scopes' shells (they return when that workspace is opened
+  // again). Signing out, switching accounts, or an ended/removed account does not: end them on
+  // the recomposed host, whose scope is the one that stays.
+  if (reason === 'unbound' || signedOutDeviceLocal()) {
+    terminalAccount.signedOut()
+    endOtherScopeTerminals(reason === 'unbound' ? 'sign-out' : 'signed out')
+  } else if (terminalAccount.became(identity.personalWorkspaceId()))
+    endOtherScopeTerminals('account switch')
 })
 queueBootSteps()
 void roamOwner?.apply()
 void host
+if (signedOutDeviceLocal()) endOtherScopeTerminals('signed out')
 
 /**
  * The one-time launch bootstrap rides only the app window's own document

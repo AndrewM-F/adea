@@ -43,6 +43,7 @@ import {
   type DevNavPeerSession,
   type DevNavProjectFolder,
   type DevNavRun,
+  type DevNavTerminal,
   type DevNavWorktreeRecord,
 } from './dev-nav-model'
 
@@ -200,6 +201,56 @@ export async function listDevHarnessRuns(
         ]
       : []
   )
+}
+
+function terminalAgentStatus(value: unknown): DevNavTerminal['agentStatus'] {
+  if (!isRecord(value) || typeof value.state !== 'string') return undefined
+  const text = (key: string) =>
+    typeof value[key] === 'string' && (value[key] as string).length > 0
+      ? (value[key] as string)
+      : undefined
+  const kind = text('kind')
+  const message = text('message')
+  const app = text('app')
+  return {
+    state: value.state,
+    ...(kind ? { kind } : {}),
+    ...(message ? { message } : {}),
+    ...(app ? { app } : {}),
+  }
+}
+
+/**
+ * The scope's live terminals and what their programs last reported (`dev.terminal.list`). Leaf
+ * status and the project summary count a terminal agent working on its own, not only when a
+ * harness run was launched for it. Undefined when terminals cannot be read, so a failed read
+ * keeps what the sidebar last observed.
+ */
+export async function listDevTerminals(
+  runtime: Execute,
+  scope: Scope
+): Promise<DevNavTerminal[] | undefined> {
+  const items = await readPages(runtime, devOperationMetadataFor_dev_terminal_list, scope, {})
+  if (!items) return undefined
+  return items.flatMap((item) => {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== 'string' ||
+      typeof item.runtimeSessionId !== 'string' ||
+      typeof item.state !== 'string'
+    )
+      return []
+    const agentStatus = terminalAgentStatus(item.agentStatus)
+    return [
+      {
+        id: item.id,
+        runtimeSessionId: item.runtimeSessionId,
+        state: item.state,
+        ...(typeof item.worktreeId === 'string' ? { worktreeId: item.worktreeId } : {}),
+        ...(agentStatus ? { agentStatus } : {}),
+      },
+    ]
+  })
 }
 
 /**

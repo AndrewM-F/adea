@@ -144,6 +144,15 @@ import { DesktopWindowCapture } from './desktop-window-capture'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
 import { onStartupShift, shiftHeldAtStart } from '../lib/startup-shift'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { LoadingBar } from '@adea-ai/ui/components/ui/progress'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
@@ -275,6 +284,7 @@ export function DesktopWorkspaceEntry(props: {
   )
   const [appVersion, setAppVersion] = createSignal('0.0.0')
   const [updatesOpen, setUpdatesOpen] = createSignal(false)
+  const [signOutOpen, setSignOutOpen] = createSignal(false)
   // Set when Settings › Delete account finds the account gone and this app signs out.
   const [accountGoneNotice, setAccountGoneNotice] = createSignal(false)
   // Seed the update-pending badge from the shell's own updater state once per
@@ -829,6 +839,16 @@ export function DesktopWorkspaceEntry(props: {
     await openWorkspace(undefined, false, true)
   }
 
+  /** Warn before signing out: the shell ends the account's running sessions and terminals. */
+  async function requestSignOut(): Promise<void> {
+    setSignOutOpen(true)
+  }
+
+  async function confirmSignOut(): Promise<void> {
+    setSignOutOpen(false)
+    await signOut()
+  }
+
   /**
    * The cloud no longer resolves `ended` (the account was deleted, or its sign-in ended). Sign out
    * only while this app still holds that session, and keep this computer's workspace.
@@ -1031,7 +1051,7 @@ export function DesktopWorkspaceEntry(props: {
                 onBeginSignIn={beginSignIn}
                 signInIssue={signInIssue()?.message}
                 sessionEnded={sessionEnded()}
-                onSignOut={signOut}
+                onSignOut={requestSignOut}
                 onSessionEnded={signOutEndedSession}
                 onUpdatesOpenChange={setUpdatesOpen}
                 updatesOpen={updatesOpen()}
@@ -1058,6 +1078,27 @@ export function DesktopWorkspaceEntry(props: {
           </Show>
         )}
       </Show>
+      <AlertDialog open={signOutOpen()} onOpenChange={setSignOutOpen}>
+        <Show when={signOutOpen()}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Sign out?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Running sessions and terminals on this computer will stop. Your files and local data
+                stay on this computer.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel as={Button} type="button" variant="outline">
+                Cancel
+              </AlertDialogCancel>
+              <Button type="button" variant="destructive" onClick={() => void confirmSignOut()}>
+                Sign out
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </Show>
+      </AlertDialog>
     </>
   )
 }

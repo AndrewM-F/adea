@@ -105,6 +105,7 @@ import {
   type DevNavPeerTarget,
   type DevNavProjectFolder,
   type DevNavRun,
+  type DevNavTerminal,
   type DevNavWorkspaceInput,
   type DevNavWorktreeRecord,
 } from './dev-nav-model'
@@ -113,6 +114,7 @@ import {
   listDevLocations,
   listDevPeers,
   listDevProjectFolders,
+  listDevTerminals,
   listDevWorktrees,
   readDevDiffSummaries,
   readDevMachineStates,
@@ -317,7 +319,7 @@ function newWorktreeAriaKeys(): string | undefined {
   return shortcutAria('dev.new-worktree')
 }
 
-/** Leaf status follows harness runs; the poll stops while the window is hidden. */
+/** Leaf status follows harness runs and terminal agent reports; the poll stops while hidden. */
 const DEV_NAV_POLL_MS = 30_000
 /** The Add project palette names an account or paired machine's source with this prefix. */
 const PEER_SOURCE_PREFIX = 'peer:'
@@ -793,6 +795,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   })
   const [runs, setRuns] = createSignal<readonly DevNavRun[]>([], { equals: samePlainRows })
   const [runsRead, setRunsRead] = createSignal(false)
+  const [navTerminals, setNavTerminals] = createSignal<readonly DevNavTerminal[]>([], {
+    equals: samePlainRows,
+  })
   const [listedLocations, setLocations] = createSignal<readonly DevNavLocation[]>([], {
     equals: samePlainRows,
   })
@@ -1076,6 +1081,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       bindings: props.bindings,
       worktrees: withWorktreesKept(worktrees(), keepingWorktrees()),
       runs: effectiveRuns(),
+      terminals: props.fixture ? [] : navTerminals(),
       diffs: diffs(),
       taskStates: props.host?.taskStates,
       locations: props.fixture ? [] : usedLocations(),
@@ -1551,13 +1557,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const peersLanded = refreshPeers(scope)
     if (withPeers) await peersLanded
     const current = refreshRead.begin()
-    const [nextWorktrees, nextRuns, nextLocations, nextFolders, nextGroups] = await Promise.all([
-      listDevWorktrees(props.runtime, scope),
-      listDevHarnessRuns(props.runtime, scope),
-      listDevLocations(props.runtime, scope),
-      listDevProjectFolders(props.runtime, scope),
-      loadGroupsClient().then((client) => client.listSessionGroups(props.runtime, scope)),
-    ])
+    const [nextWorktrees, nextRuns, nextTerminals, nextLocations, nextFolders, nextGroups] =
+      await Promise.all([
+        listDevWorktrees(props.runtime, scope),
+        listDevHarnessRuns(props.runtime, scope),
+        listDevTerminals(props.runtime, scope),
+        listDevLocations(props.runtime, scope),
+        listDevProjectFolders(props.runtime, scope),
+        loadGroupsClient().then((client) => client.listSessionGroups(props.runtime, scope)),
+      ])
     if (!current()) return
     if (nextGroups) setSessionGroups(nextGroups)
     if (nextWorktrees) setWorktrees(nextWorktrees)
@@ -1566,6 +1574,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       setRuns(nextRuns)
       setRunsRead(true)
     }
+    if (nextTerminals) setNavTerminals(nextTerminals)
     if (nextLocations) setLocations(nextLocations)
     if (nextFolders) setProjectFolders(nextFolders)
     setDiffTick((tick) => tick + 1)
@@ -1594,6 +1603,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!untrack(production)) {
       setWorktrees([])
       setRuns([])
+      setNavTerminals([])
       setLocations([])
       setProjectFolders([])
       setPeers([])
