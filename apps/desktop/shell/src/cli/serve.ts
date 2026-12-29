@@ -496,6 +496,7 @@ export function startServe(options: ServeOptions): ServeHandle {
           signedInRoam: {
             // It starts by itself once a key is saved.
             begin: () => {},
+            starting: () => ['installing', 'starting'].includes(roam.status().state),
             // Whoever else may read its answers is on its keyring.
             shared: () => undefined,
             paid: () => false,

@@ -2265,6 +2265,38 @@ describe('Pi device manager', () => {
     instance.stop()
   })
 
+  test('takes no commands while Pi Roam starts, for a minute at most', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let starting = true
+    let at = Date.parse('2027-01-15T08:00:00.000Z')
+    const { instance, relayInputs } = manager({
+      credentialStore: store,
+      now: () => at,
+      signedInRoam: {
+        begin: () => {},
+        starting: () => starting,
+        shared: () => false,
+        paid: () => false,
+        turns: () => ({ open: () => ({ lead: {} }) }) as never,
+        started: () => {},
+      },
+    })
+    await instance.reconcile()
+    const ready = () => relayInputs[0]!.hostReady()
+    expect(ready()).toBe(false)
+    starting = false
+    expect(ready()).toBe(true)
+    // It starts again later on, and does not get there.
+    starting = true
+    expect(ready()).toBe(false)
+    at += 59_000
+    expect(ready()).toBe(false)
+    at += 1_000
+    expect(ready()).toBe(true)
+    instance.stop()
+  })
+
   test('Start replaces a host that stopped being ready, and leaves a serving one alone', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)

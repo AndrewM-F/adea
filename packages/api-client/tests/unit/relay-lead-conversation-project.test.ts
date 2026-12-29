@@ -218,6 +218,45 @@ test('an intent first queued for an offline machine keeps its shape when the mac
   expect(device.delivered.at(-1)).toEqual(intent)
 })
 
+test('a turn queued for a machine that was offline from the start names its conversation', async () => {
+  const conversationRef = `conv_${'b'.repeat(64)}`
+  const beside = { conversationProjectId: project, conversationRef }
+  const state = { features: { leadIntentConversationSession: true }, offline: true }
+  const device = machine(state)
+  const queuedBodies: unknown[] = []
+  const lead = createRelayLeadClient({
+    call: device.call,
+    workspaceId,
+    now,
+    queued: {
+      call: async (request: { body?: unknown }) => {
+        queuedBodies.push(request.body)
+        return {
+          state: 'queued',
+          commandId: 'cmd_1',
+          expiresAt: '2027-01-15T08:04:00.000Z',
+          collect: async () => null,
+          withdraw: async () => true,
+        }
+      },
+      resume: async () => null,
+    } as never,
+  })
+  await expect(lead.deliverIntent(intent, beside)).rejects.toMatchObject({
+    code: 'RELAY_DEVICE_OFFLINE',
+  })
+  await lead.queuePrepare(intent, '2027-01-15T08:00:00.000Z', beside)
+  const queued = { ...intent, conversationRef }
+  expect((queuedBodies[0] as { intent: unknown }).intent).toEqual(queued)
+
+  // After a reload the live delivery repeats what was queued.
+  device.stored.set(intentId, JSON.stringify(queued))
+  state.offline = false
+  const reloaded = createRelayLeadClient({ call: device.call, workspaceId, now })
+  await reloaded.deliverIntent(intent, beside)
+  expect(device.delivered).toEqual([queued])
+})
+
 test('a conflict never sends the project to a machine that does not advertise it', async () => {
   const device = machine({})
   device.stored.set(intentId, JSON.stringify({ ...intent, conversationProjectId: project }))
