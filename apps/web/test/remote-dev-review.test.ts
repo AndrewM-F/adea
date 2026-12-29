@@ -292,26 +292,35 @@ const run = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, index) => from + index)
 
 test('a conversation left for a while comes back without a hole in it', async () => {
-  // The machine's pages of ten, newest first, each with the cursor of the one before it.
+  // The machine's pages of ten, newest first, each with the cursor of the one before it. As there,
+  // a cursor only goes on in pages of the size it was made for.
   let last = 12
-  const read = async (cursor?: string) => {
-    const end = cursor ? Number(cursor) - 1 : last
+  const limits: unknown[] = []
+  const read = async (cursor?: string, limit?: number) => {
+    limits.push(limit)
+    const [before, size] = cursor?.split(':') ?? []
+    if (size && size !== String(limit)) throw new Error('invalid cursor')
+    const end = before ? Number(before) - 1 : last
     const start = Math.max(1, end - 9)
     const items = Array.from({ length: end - start + 1 }, (_, index) => event(start + index))
-    return { items, ...(start > 1 ? { nextCursor: String(start) } : {}) } as never
+    return { items, ...(start > 1 ? { nextCursor: `${start}:${limit}` } : {}) } as never
   }
   const first = await catchUpRemoteEvents([], read)
   expect(seqs(first.events)).toEqual(run(3, 12))
-  expect(first.restarted).toEqual({ older: '3' })
+  expect(first.restarted).toEqual({ older: '3:200' })
   last = 40
   const later = await catchUpRemoteEvents(first.events, read)
   expect(seqs(later.events)).toEqual(run(3, 40))
   expect(later.restarted).toBeUndefined()
+  // Mostly nothing is new: one small page says so.
+  limits.length = 0
+  expect((await catchUpRemoteEvents(later.events, read)).events).toBe(later.events)
+  expect(limits).toEqual([20])
   // Too far behind to read it all: the newest part, and the rest behind Load older.
   last = 400
   const far = await catchUpRemoteEvents(later.events, read)
   expect(seqs(far.events)).toEqual(run(351, 400))
-  expect(far.restarted).toEqual({ older: '351' })
+  expect(far.restarted).toEqual({ older: '351:200' })
 })
 
 const startOnce = () =>

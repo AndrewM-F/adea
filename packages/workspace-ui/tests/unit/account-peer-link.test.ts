@@ -20,6 +20,7 @@ const keyring = {
 const session = {
   pinned: async () => true,
   approval: async () => ({ state: 'approved', keyring }),
+  keptKeyring: async () => null,
   identity: async () => ({ keyId: 'own-key', fingerprint: 'own' }),
   sealCommand: async () => ({
     envelope: { sealed: true },
@@ -31,7 +32,12 @@ const session = {
 } as unknown as MachineRelaySession
 
 /** A window's relay route to one online machine, whose relay answers each request with `post`. */
-function link(post: () => Promise<Response>, nodes?: () => Promise<unknown>) {
+function link(
+  post: () => Promise<Response>,
+  nodes?: () => Promise<unknown>,
+  own = session,
+  onPath?: (path: string) => void
+) {
   const sent: unknown[] = []
   const client = {
     listRuntimeNodes:
@@ -49,12 +55,13 @@ function link(post: () => Promise<Response>, nodes?: () => Promise<unknown>) {
     relayJson: async () => ({
       machines: [{ deviceId: studio, online: true, lastSeenAt: '2026-12-25T00:00:00.000Z' }],
     }),
-    relayEnvelope: async (_path: string, envelope: unknown) => {
+    relayEnvelope: async (path: string, envelope: unknown) => {
+      onPath?.(path)
       sent.push(envelope)
       return post()
     },
   } as unknown as AgentHqApiClient
-  return { sent, opened: createAccountPeerLink({ client, workspaceId: 'ws', session }) }
+  return { sent, opened: createAccountPeerLink({ client, workspaceId: 'ws', session: own }) }
 }
 
 const create: PeerDevRequest = { v: 1, operation: 'dev.session.create', body: { projectId: 'p' } }
@@ -110,6 +117,50 @@ test('a list of machines that could not be read is not a machine that ended cont
   const answer = await (await opened).send('account:studio', create)
   expect(answer).toEqual({ kind: 'refused', reason: 'unreachable', code: 'RELAY_UNAVAILABLE' })
   expect(sent).toHaveLength(0)
+})
+
+test('a call reads the keyring only when the relay says there is a newer one', async () => {
+  let reads = 0
+  let scope: 'content' | undefined
+  const kept = () => ({
+    ...keyring,
+    entries: keyring.entries.map((entry) =>
+      entry.kind === 'session' && scope ? { ...entry, scope } : entry
+    ),
+  })
+  const paths: string[] = []
+  let answers: Response[] = []
+  const { opened } = link(
+    async () => answers.shift() ?? Response.json({ status: 200, body: {} }),
+    undefined,
+    {
+      ...session,
+      approval: async () => {
+        reads += 1
+        return { state: 'approved', keyring: kept() }
+      },
+      keptKeyring: async () => kept(),
+    } as unknown as MachineRelaySession,
+    (path) => paths.push(path)
+  )
+  const peers = await opened
+  await peers.machines()
+  reads = 0
+  expect(await peers.send('account:studio', list)).toMatchObject({ kind: 'answered' })
+  expect(reads).toBe(0)
+  expect(paths.at(-1)).toContain('keyring=3')
+
+  // A revocation since: refused unsent, read again, and sealed anew.
+  answers = [Response.json({ code: 'RELAY_KEYRING_STALE' }, { status: 409 })]
+  expect(await peers.send('account:studio', list)).toMatchObject({ kind: 'answered' })
+  expect(reads).toBe(1)
+  expect(paths.at(-1)).not.toContain('keyring=')
+
+  // A session that may only read history sends nothing under a kept keyring either.
+  scope = 'content'
+  const sent = paths.length
+  expect(await peers.send('account:studio', list)).toMatchObject({ kind: 'refused' })
+  expect(paths).toHaveLength(sent)
 })
 
 afterEach(() => {

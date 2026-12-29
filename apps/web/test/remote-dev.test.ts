@@ -74,6 +74,34 @@ describe('sessions', () => {
     const rows = remoteDevSessions([session('s')], [terminal('t', 's', { state: 'exited' })])
     expect(rows[0]!.terminal).toBeUndefined()
   })
+
+  test('what a harness asked the machine shows too, when its terminal says nothing of it', () => {
+    const ask = { requestedAt: '2026-12-29T10:00:00.000Z' }
+    const rows = remoteDevSessions(
+      [session('busy'), session('allow'), session('question')],
+      [
+        terminal('t-busy', 'busy', { agentStatus: { state: 'working' } }),
+        terminal('t-allow', 'allow'),
+      ],
+      [],
+      [
+        { runtimeSessionId: 'question', pendingQuestion: { prompt: 'Which port?', ...ask } },
+        { runtimeSessionId: 'allow', pendingApprovals: [pending('npm test', ask.requestedAt)] },
+        // Its own request shows elsewhere: a run that holds none asks for nothing here.
+        { runtimeSessionId: 'busy' },
+      ]
+    )
+    expect(rows.at(-1)!.id).toBe('busy')
+    expect(rows.at(-1)!.need).toBeUndefined()
+    expect(rows.find((row) => row.id === 'allow')).toMatchObject({
+      need: 'permission',
+      needMessage: 'Run npm test',
+    })
+    expect(rows.find((row) => row.id === 'question')).toMatchObject({
+      need: 'question',
+      needMessage: 'Which port?',
+    })
+  })
 })
 
 test('a read older than a minute is stale', () => {

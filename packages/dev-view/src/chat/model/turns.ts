@@ -1215,7 +1215,8 @@ export type ChatTurnFold = Readonly<{
 /**
  * `buildChatTurns`, made incremental across frames.
  *
- * The window is cut at each prompt into the turns it will draw, and turns that share an
+ * The window is cut at each prompt into the turns it will draw (a launch prompt and the harness's
+ * record of it are one), and turns that share an
  * identity (`linkKeys`) are grouped: an approval answered two turns later, a call or a command
  * whose events arrive in a later turn, a run end and the session end that tells it. Each group
  * is folded on its own by the same fold `buildChatTurns` runs, and a group whose items are the
@@ -1234,8 +1235,16 @@ export function createChatTurnFold(): ChatTurnFold {
       // Cut the window into turns: a prompt starts one, and rows before the first prompt
       // form the lead turn (which draws nothing when they are all hidden).
       const starts: number[] = []
-      for (let index = 0; index < items.length; index += 1)
-        if (index === 0 || items[index]!.kind === 'turn.user_input') starts.push(index)
+      // The prompt nothing has answered yet: the harness's own record of it draws no turn.
+      let unanswered: ChatTranscriptItem | undefined
+      for (let index = 0; index < items.length; index += 1) {
+        const item = items[index]!
+        const prompt = item.kind === 'turn.user_input'
+        const echo = prompt && unanswered !== undefined && echoesLaunchPrompt(unanswered, item)
+        if (index === 0 || (prompt && !echo)) starts.push(index)
+        if (prompt) unanswered = echo ? unanswered : item
+        else if (!isHiddenChatEventKind(item.kind)) unanswered = undefined
+      }
       const spans = starts.length
       const end = (span: number) => (span + 1 < spans ? starts[span + 1]! : items.length)
 

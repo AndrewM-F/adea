@@ -20,7 +20,8 @@
 // sent anywhere else, and Adea only reads: it never starts or answers a turn here (chat types
 // into the TUI). The exceptions are a steer the person sends (adea#451), Codex's own
 // `turn/steer`, and a stop (adea#446), Codex's own `turn/interrupt`: both are bound to the turn id
-// this follower saw running, never keystrokes in the TUI. What the servers say becomes the same ACP-shaped updates the log readers
+// this follower saw running, never keystrokes in the TUI. OpenCode's own permission reply and
+// `abort` are the same. What the servers say becomes the same ACP-shaped updates the log readers
 // produce (native-transcript.ts), recorded as canonical events with `source: 'native'`.
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -39,7 +40,7 @@ const text = (value: unknown): string | undefined =>
 /** An id safe to key events by: no control characters or spaces, bounded. */
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
 
-export type NativeSessionFollower = Readonly<{ stop(): Promise<void> }>
+type NativeSessionFollower = Readonly<{ stop(): Promise<void> }>
 
 /** What Codex answered to a `turn/steer` (adea#451). */
 type CodexSteerResult =
@@ -816,6 +817,68 @@ export function openCodeAuthorization(password: string, username = 'opencode'): 
  * server, finds the session (the one the run reopened, or the first top-level session created in
  * the run's folder), catches up on it and then reports each event as it happens.
  */
+/** A permission OpenCode's TUI asks for, as a structured harness's `permission_request` update. */
+type OpenCodePermission = Readonly<{
+  sessionUpdate: 'permission_request'
+  requestId: string
+  toolCall: Json
+}>
+
+/** The tool kinds an approval's prompt has plain words for, by OpenCode's permission name. */
+const OPENCODE_KINDS: Readonly<Record<string, string>> = {
+  bash: 'execute',
+  edit: 'edit',
+  read: 'read',
+  webfetch: 'fetch',
+}
+
+/** `permission.asked` (or an entry of `GET /permission`) in an approval's words. */
+export function openCodePermission(asked: Json): OpenCodePermission | undefined {
+  const id = text(asked['id'])
+  const name = text(asked['permission'])
+  if (!id || !ID.test(id) || !name) return undefined
+  const metadata = isRecord(asked['metadata']) ? asked['metadata'] : {}
+  const patterns = Array.isArray(asked['patterns'])
+    ? asked['patterns'].filter((pattern): pattern is string => typeof pattern === 'string')
+    : []
+  const kind = OPENCODE_KINDS[name]
+  const filepath = text(metadata['filepath'])
+  const paths = filepath ? [filepath] : patterns
+  const rawInput =
+    kind === 'execute'
+      ? { command: text(metadata['command']) ?? patterns.join(' ; ') }
+      : kind === 'fetch'
+        ? { url: text(metadata['url']) ?? patterns[0] }
+        : patterns.length > 0
+          ? { patterns }
+          : {}
+  return {
+    sessionUpdate: 'permission_request',
+    requestId: id,
+    toolCall: {
+      ...(kind ? { kind } : {}),
+      title: name,
+      ...(kind === 'edit' || kind === 'read' ? { locations: paths.map((path) => ({ path })) } : {}),
+      rawInput,
+    },
+  }
+}
+
+/** A followed OpenCode TUI, which can be stopped and its permission requests answered from outside. */
+export type OpenCodeServerFollower = NativeSessionFollower &
+  Readonly<{
+    /** Answers one held request, for this one time. False when the server no longer holds it. */
+    answerPermission(requestId: string, decision: 'allow' | 'reject'): Readonly<{ ok: boolean }>
+    /**
+     * Stops the running turn (`/session/<id>/abort`); the TUI stays. In its terminal Ctrl-C would
+     * close it, and Esc has to be pressed twice. Whether the server took it.
+     */
+    interrupt(): Promise<boolean>
+  }>
+
+/** How often an answer the server did not take is sent again. */
+const ANSWER_ATTEMPTS = 4
+
 export function followOpenCodeServer(
   input: FollowCallbacks &
     Readonly<{
@@ -826,12 +889,22 @@ export function followOpenCodeServer(
       /** When the run started (ms): an older session in the folder is another one's. */
       since?: number
       retryMs?: number
+      /** How long the server may take to answer a request before it is made again. */
+      answerMs?: number
       fetch?: typeof fetch
+      /** The TUI asks the person for a permission. Its server is this run's alone. */
+      onPermission?: (update: OpenCodePermission) => void
+      /** A request was answered, in the TUI or from here, or went away with its turn. */
+      onPermissionClosed?: (requestId: string) => void
     }>
-): NativeSessionFollower {
+): OpenCodeServerFollower {
   const retryMs = input.retryMs ?? 1_000
   const doFetch = input.fetch ?? fetch
+  const answerMs = input.answerMs ?? 5_000
+  const within = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(answerMs)])
   const base = `http://127.0.0.1:${input.port}`
+  /** The requests the server holds, as last heard. */
+  const asked = new Set<string>()
   const headers = { authorization: openCodeAuthorization(input.password) }
   let sessionId = input.sessionId
   let found = false
@@ -860,7 +933,7 @@ export function followOpenCodeServer(
   /** The TUI's session when it was made before the stream opened: the newest one since the run. */
   const findSession = async (signal: AbortSignal) => {
     try {
-      const response = await doFetch(`${base}/session`, { headers, signal })
+      const response = await doFetch(`${base}/session`, { headers, signal: within(signal) })
       if (!response.ok) return
       const sessions: unknown = await response.json()
       if (!Array.isArray(sessions) || sessionId) return
@@ -889,13 +962,64 @@ export function followOpenCodeServer(
     try {
       const response = await doFetch(`${base}/session/${encodeURIComponent(sessionId)}/message`, {
         headers,
-        signal,
+        signal: within(signal),
       })
       if (!response.ok) return
       const messages: unknown = await response.json()
       if (Array.isArray(messages)) emit(mapper.history(messages))
     } catch {
       // The live events still follow.
+    }
+  }
+
+  const ask = (properties: Json) => {
+    const request = openCodePermission(properties)
+    if (!request || asked.has(request.requestId)) return
+    asked.add(request.requestId)
+    input.onPermission?.(request)
+  }
+  const closed = (requestId: unknown) => {
+    if (typeof requestId === 'string' && asked.delete(requestId))
+      input.onPermissionClosed?.(requestId)
+  }
+
+  /** The requests asked or answered while the stream was away. */
+  const catchUpPermissions = async (signal: AbortSignal) => {
+    try {
+      const response = await doFetch(`${base}/permission`, {
+        headers,
+        signal: within(signal),
+      })
+      const held: unknown = response.ok ? await response.json() : undefined
+      if (!Array.isArray(held)) return
+      const ids = new Set(held.map((entry) => (isRecord(entry) ? entry['id'] : undefined)))
+      for (const id of asked) if (!ids.has(id)) closed(id)
+      for (const entry of held) if (isRecord(entry)) ask(entry)
+    } catch {
+      // The live events still name the next one.
+    }
+  }
+
+  const reply = async (requestId: string, decision: 'allow' | 'reject') => {
+    for (let attempt = 0; attempt < ANSWER_ATTEMPTS; attempt += 1) {
+      if (stopped) break
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, retryMs * attempt))
+      try {
+        const response = await doFetch(
+          `${base}/permission/${encodeURIComponent(requestId)}/reply`,
+          {
+            method: 'POST',
+            headers: { ...headers, 'content-type': 'application/json' },
+            body: JSON.stringify({ reply: decision === 'allow' ? 'once' : 'reject' }),
+            signal: AbortSignal.timeout(answerMs),
+          }
+        )
+        await response.body?.cancel()
+        // Not found: it was answered in the TUI meanwhile, and that answer stands.
+        if (response.ok || response.status === 404) return
+      } catch {
+        // The server may be busy; the TUI still asks, so the answer is sent again.
+      }
     }
   }
 
@@ -913,6 +1037,10 @@ export function followOpenCodeServer(
       if (isOurs(info)) adopt(info['id'] as string, signal)
       return
     }
+    if (event['type'] === 'permission.asked') return ask(properties)
+    if (event['type'] === 'permission.replied') return closed(properties['requestID'])
+    // A turn stopped in the TUI takes its request with it, unsaid.
+    if (event['type'] === 'session.idle' && asked.size > 0) void catchUpPermissions(signal)
     emit(mapper.event(event['type'], properties))
   }
 
@@ -920,14 +1048,19 @@ export function followOpenCodeServer(
     let delay = retryMs
     for (;;) {
       if (stopped) return
-      abort = new AbortController()
+      const attempt = new AbortController()
+      abort = attempt
       const signal = abort.signal
+      // OpenCode never answers a request that reached it while it was still starting.
+      const unanswered = setTimeout(() => attempt.abort(), answerMs)
       try {
         const response = await doFetch(`${base}/event`, { headers, signal })
+        clearTimeout(unanswered)
         if (response.ok && response.body) {
           delay = retryMs
           // Events missed while away (or before the stream opened) come from the session itself.
           await catchUp(signal)
+          if (input.onPermission) void catchUpPermissions(signal)
           const decoder = new TextDecoder()
           let buffer = ''
           for await (const chunk of response.body) {
@@ -948,6 +1081,8 @@ export function followOpenCodeServer(
         }
       } catch {
         // Not up yet, or gone for now.
+      } finally {
+        clearTimeout(unanswered)
       }
       if (stopped) return
       await new Promise((resolve) => setTimeout(resolve, delay))
@@ -957,6 +1092,25 @@ export function followOpenCodeServer(
 
   void run()
   return {
+    answerPermission(requestId, decision) {
+      if (stopped || !asked.delete(requestId)) return { ok: false }
+      void reply(requestId, decision)
+      return { ok: true }
+    },
+    async interrupt() {
+      if (!sessionId) return true
+      try {
+        const response = await doFetch(`${base}/session/${encodeURIComponent(sessionId)}/abort`, {
+          method: 'POST',
+          headers,
+          signal: AbortSignal.timeout(answerMs),
+        })
+        await response.body?.cancel()
+        return response.ok
+      } catch {
+        return false
+      }
+    },
     async stop() {
       stopped = true
       abort?.abort()

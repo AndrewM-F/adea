@@ -22,6 +22,9 @@
 //   (`dev.session.answerHarnessQuestion`) are checked against the questions the host recorded, and
 //   only a request held here can be answered, so an answer can never allow a tool or reach another
 //   request. Expired, the harness is told nobody answered.
+// - A harness in its terminal shows the same request there (`terminal`): the person may answer in
+//   either place. It is held for as long as the terminal asks, and a request that expires or cannot
+//   be recorded is left to the terminal, so the host never says no for the person.
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, sep } from 'node:path'
 
@@ -238,8 +241,15 @@ type Pending = {
     | Readonly<{ kind: 'approval'; effectDigest: string }>
     | Readonly<{ kind: 'question'; request: RuntimeQuestionRequest }>
   requestedAt: string
-  timer: ReturnType<typeof setTimeout>
+  /** Absent for a request its terminal shows too: that one waits as long as the terminal does. */
+  timer?: ReturnType<typeof setTimeout>
+  terminal?: TerminalRequest
 }
+
+/** A request the harness also asks in its own terminal, and how an answer from here reaches it. */
+type TerminalRequest = Readonly<{
+  answer(decision: 'allow' | 'reject'): Readonly<{ ok: boolean }>
+}>
 
 export type HarnessApprovals = Readonly<{
   /**
@@ -252,6 +262,7 @@ export type HarnessApprovals = Readonly<{
     connection: Readonly<{ id: string; generation: number }>
     update: unknown
     worktreeRoot?: string
+    terminal?: TerminalRequest
   }): 'held' | 'refused'
   /** Answers a held request after validating it; throws the typed refusal otherwise. */
   answer(input: {
@@ -340,7 +351,9 @@ export function createHarnessApprovals(input: {
     requestId: entry.driverRequestId,
   })
   const tellHarness = (entry: Pending, decision: 'allow' | 'reject') =>
-    input.lane.answerPermission({ ...heldAs(entry), decision })
+    entry.terminal
+      ? entry.terminal.answer(decision)
+      : input.lane.answerPermission({ ...heldAs(entry), decision })
 
   function settle(entry: Pending): void {
     const key = keyOf(entry.harnessRunId, entry.requestId)
@@ -387,7 +400,7 @@ export function createHarnessApprovals(input: {
     if (pending.get(key) !== entry) return
     settle(entry)
     if (entry.asks.kind === 'question') input.lane.answerQuestion(heldAs(entry))
-    else tellHarness(entry, 'reject')
+    else if (!entry.terminal) tellHarness(entry, 'reject')
     recordExpired(entry, entry.asks.kind)
     input.onChanged?.({
       harnessRunId: entry.harnessRunId,
@@ -405,13 +418,14 @@ export function createHarnessApprovals(input: {
     // The driver hands a request on once; a replay of one already held or settled changes nothing.
     if (pending.has(key)) return 'held'
     const refuseToHarness = (): 'refused' => {
-      input.lane.answerPermission({
-        acpConnectionId: connection.id,
-        expectedGeneration: connection.generation,
-        runtimeSessionId: params.session.id,
-        requestId: driverRequestId,
-        decision: 'reject',
-      })
+      if (!params.terminal)
+        input.lane.answerPermission({
+          acpConnectionId: connection.id,
+          expectedGeneration: connection.generation,
+          runtimeSessionId: params.session.id,
+          requestId: driverRequestId,
+          decision: 'reject',
+        })
       return 'refused'
     }
     if (settled.has(key)) return refuseToHarness()
@@ -464,7 +478,7 @@ export function createHarnessApprovals(input: {
   function hold(
     params: Pick<
       Parameters<HarnessApprovals['open']>[0],
-      'session' | 'harnessRunId' | 'connection'
+      'session' | 'harnessRunId' | 'connection' | 'terminal'
     >,
     request: Pick<
       Pending,
@@ -478,9 +492,11 @@ export function createHarnessApprovals(input: {
       acpConnectionId: params.connection.id,
       connectionGeneration: params.connection.generation,
       ...request,
-      timer: setTimeout(() => expire(entry), timeoutMs),
+      ...(params.terminal
+        ? { terminal: params.terminal }
+        : { timer: setTimeout(() => expire(entry), timeoutMs) }),
     }
-    ;(entry.timer as { unref?: () => void }).unref?.()
+    ;(entry.timer as { unref?: () => void } | undefined)?.unref?.()
     const { kind } = request.asks
     const held = [...pending.values()]
       .filter((other) => other.harnessRunId === params.harnessRunId)

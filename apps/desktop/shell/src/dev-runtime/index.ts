@@ -1433,6 +1433,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             }
           },
           assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
+          interruptAgent: (terminalId, generation) =>
+            harness?.interruptTerminalAgent(terminalId, generation),
           authority: input.authority,
           gateway: input.gateway,
           core: input.core,

@@ -701,8 +701,9 @@ test('leaving Chat during catch-up stops older pages but keeps session approvals
     )
     newest = 20
     refresh()
-    await waitFor(() => cursors.length === 9, 'active catch-up did not finish')
-    expect(cursors.slice(2)).toEqual([undefined, undefined, undefined, '20', '19', '18', '17'])
+    await waitFor(() => cursors.length === 10, 'active catch-up did not finish')
+    // The small first page falls short, so the reading starts anew in full pages.
+    expect(cursors.slice(4)).toEqual([undefined, undefined, '20', '19', '18', '17'])
   } finally {
     pending.resolve()
     stop()

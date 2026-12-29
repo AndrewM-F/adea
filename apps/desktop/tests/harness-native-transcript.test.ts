@@ -240,8 +240,23 @@ function fixture(
     } as DevCommand)) as { items: RuntimeEvent[] }
     return page.items
   }
+  const runs = async (): Promise<readonly HarnessRun[]> => {
+    const page = await providers.get('dev.harness.runs')!({
+      schemaVersion: 1,
+      operation: 'dev.harness.runs',
+      requestId: randomUUID(),
+      nonce: 'fixture',
+      issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+      scope,
+      capabilities: [],
+      body: { runtimeSessionId: session.id, limit: 20 },
+    } as DevCommand)
+    return (page as { items: readonly HarnessRun[] }).items
+  }
   return {
     launch,
+    runs,
     quit,
     cancel,
     terminals,
@@ -619,6 +634,127 @@ describe("a terminal run's transcript comes from the harness's own log", () => {
       server.stop(true)
     }
   })
+
+  test.each(['quits', 'is lost'] as const)(
+    'OpenCode asks for a permission: it is answerable from outside its terminal, until OpenCode %s',
+    async (end) => {
+      const harness = fixture('opencode', { version: '1.19.6' })
+      const run = await harness.launch({ attachTerminal: true })
+      const args = harness.terminals[0]!.args
+      const encoder = new TextEncoder()
+      const streams = new Set<ReadableStreamDefaultController<Uint8Array>>()
+      const send = (type: string, properties: unknown) => {
+        for (const stream of streams)
+          stream.enqueue(encoder.encode(`data: ${JSON.stringify({ type, properties })}\n\n`))
+      }
+      const asked = (id: string, command: string) => ({
+        id,
+        sessionID: 'ses_1',
+        permission: 'bash',
+        patterns: [command],
+        metadata: { command },
+        always: [],
+      })
+      // Asked before the host's stream opened, so it is read from the server.
+      let held = [asked('per_1', 'npm test')]
+      const replies: string[] = []
+      const server = Bun.serve({
+        port: Number(args[args.indexOf('--port') + 1]),
+        hostname: '127.0.0.1',
+        async fetch(request) {
+          const path = new URL(request.url).pathname
+          if (path === '/event')
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start: (controller) => {
+                  streams.add(controller)
+                  controller.enqueue(encoder.encode('data: {"type":"server.connected"}\n\n'))
+                },
+              }),
+              { headers: { 'content-type': 'text/event-stream' } }
+            )
+          if (path === '/permission') return Response.json(held)
+          const answered = /^\/permission\/(\w+)\/reply$/.exec(path)?.[1]
+          if (answered && request.method === 'POST') {
+            const { reply } = (await request.json()) as { reply: string }
+            replies.push(`${answered}:${reply}`)
+            // A busy server refuses the first try.
+            if (replies.length === 1) return new Response('', { status: 503 })
+            held = held.filter((entry) => entry.id !== answered)
+            send('permission.replied', { sessionID: 'ses_1', requestID: answered, reply })
+            return Response.json(true)
+          }
+          return Response.json([])
+        },
+      })
+      const current = async () => (await harness.runs()).find((entry) => entry.id === run.id)!
+      const answer = async (decision: 'approved' | 'denied') => {
+        const [pending] = (await current()).pendingApprovals!
+        await harness.execute('dev.session.answerHarnessApproval', {
+          harnessRunId: run.id,
+          approvalRequestId: pending!.requestId,
+          effectDigest: pending!.effectDigest,
+          decision,
+        })
+      }
+      try {
+        await until(async () => (await current()).state === 'awaiting_approval', 8_000)
+        expect((await current()).pendingApprovals?.map((entry) => entry.prompt)).toEqual([
+          'Run npm test',
+        ])
+        await answer('approved')
+        expect((await current()).state).toBe('working')
+        await until(async () => replies.length === 2, 5_000)
+        expect(replies).toEqual(['per_1:once', 'per_1:once'])
+
+        // Answered in the terminal: nothing waits here any more, and the harness is told nothing.
+        send('permission.asked', asked('per_2', 'npm run build'))
+        await until(async () => (await current()).state === 'awaiting_approval')
+        send('permission.replied', { sessionID: 'ses_1', requestID: 'per_2', reply: 'once' })
+        await until(async () => (await current()).state === 'working')
+        expect(replies).toHaveLength(2)
+
+        send('permission.asked', asked('per_3', 'rm -rf build'))
+        await until(async () => (await current()).state === 'awaiting_approval')
+        await answer('denied')
+        await until(async () => replies.length === 3)
+        expect(replies.at(-1)).toBe('per_3:reject')
+        expect(
+          (await harness.history())
+            .map((event) => event.kind)
+            .filter((kind) => kind.startsWith('approval.'))
+        ).toEqual([
+          'approval.requested',
+          'approval.resolved',
+          'approval.requested',
+          'approval.expired',
+          'approval.requested',
+          'approval.resolved',
+        ])
+
+        // It ends while a request waits: nothing is left to answer.
+        send('permission.asked', asked('per_4', 'npm publish'))
+        await until(async () => (await current()).state === 'awaiting_approval')
+        const last = async (of: Pick<typeof harness, 'history'>) =>
+          (await of.history()).filter((event) => event.kind.startsWith('approval.')).at(-1)?.kind
+        if (end === 'quits') {
+          harness.quit(run)
+          await until(async () => (await last(harness)) === 'approval.expired')
+          expect((await current()).pendingApprovals ?? []).toEqual([])
+        } else {
+          const restarted = fixture('opencode', {
+            acp: false,
+            restartOf: { ...harness, running: new Set() },
+          })
+          await until(async () => (await last(restarted)) === 'approval.expired')
+        }
+      } finally {
+        harness.quit(run)
+        server.stop(true)
+      }
+    },
+    20_000
+  )
 
   test('Codex with no app-server up keeps reading its screen: no reference is recorded', async () => {
     const codexHome = mkdtempSync(join(tmpdir(), 'adea-codex-home-'))

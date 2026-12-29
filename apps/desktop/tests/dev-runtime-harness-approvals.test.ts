@@ -316,6 +316,40 @@ describe('harness approval authority', () => {
     expect(() => s.approvals.answer(answerOf(pending!))).toThrow()
   })
 
+  test('a request its terminal shows too waits as long as the terminal does, and is never refused for the person', async () => {
+    const s = setup({ timeoutMs: 10 })
+    const answers: string[] = []
+    const openInTerminal = (requestId: string, session = baseSession) =>
+      s.approvals.open({
+        session,
+        harnessRunId: 'run-1',
+        connection,
+        update: { sessionUpdate: 'permission_request', requestId, toolCall },
+        terminal: {
+          answer: (decision) => {
+            answers.push(`${requestId}:${decision}`)
+            return { ok: true }
+          },
+        },
+      })
+    expect(openInTerminal('per_1')).toBe('held')
+    expect(openInTerminal('per_2')).toBe('held')
+    expect(openInTerminal('per_3')).toBe('held')
+    await Bun.sleep(40)
+    const pending = s.approvals.pendingFor('run-1')
+    expect(pending).toHaveLength(3)
+    s.approvals.answer(answerOf(pending[0]!))
+    // Answered in the terminal, then the run stopped: neither says anything to the harness.
+    s.approvals.withdraw({ harnessRunId: 'run-1', connection, requestId: 'per_2' })
+    s.approvals.expireRun('run-1')
+    // Nor does a request that cannot be recorded.
+    expect(openInTerminal('per_4', { ...baseSession, generation: 9 })).toBe('refused')
+    expect(answers).toEqual(['per_1:allow'])
+    expect(s.told).toEqual([])
+    expect(s.approvals.pendingFor('run-1')).toEqual([])
+    expect(s.kinds().filter((kind) => kind === 'approval.expired')).toHaveLength(2)
+  })
+
   test('with more requests than a run lists, the one that expires first stays listed', () => {
     const { approvals } = setup()
     for (let index = 1; index <= 9; index += 1)

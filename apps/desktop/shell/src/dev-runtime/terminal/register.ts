@@ -85,6 +85,8 @@ export type RegisterTerminalRuntimeInput = {
   log?: (line: string) => void
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
   resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
+  /** Stops the agent in a terminal its own way (HarnessRuntimeRegistration's words). */
+  interruptAgent?: (terminalId: string, generation: number) => Promise<boolean> | undefined
   /**
    * Told when a session's terminal receives a submitted line of text (scanSubmittedText): a
    * person's line or a prompt the Chat UI typed in. Typing never submitted, and Enter alone or
@@ -1248,11 +1250,16 @@ export function registerTerminalRuntime(
       return currentRecord(command)
     },
     // Core has no per-signal delivery: an interrupt presses the program's stop
-    // key; terminate and kill both end the program with Core's escalation
+    // key, unless its agent is stopped another way; terminate and kill both end the program with Core's escalation
     // (hangup, then terminate, then kill).
     'dev.terminal.signal': async (command) => {
       const body = devOperationDecoders['dev.terminal.signal'].request(command.body)
-      requireEntry(command)
+      const entry = requireEntry(command)
+      if (body.signal === 'interrupt') {
+        const stopped = await input.interruptAgent?.(entry.terminalId, entry.generation)
+        if (stopped === false) throw devError('unavailable', 'the agent did not answer the stop')
+        if (stopped) return currentRecord(command)
+      }
       try {
         if (body.signal === 'interrupt') await backend.interrupt(body.terminalId as string)
         else await backend.kill(body.terminalId as string)

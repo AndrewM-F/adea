@@ -1,6 +1,7 @@
 // What the person typed for another machine's session, while the relay is slow or drops.
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import type { FollowUpQueueSnapshot } from '@adea-ai/types/dev-runtime-follow-ups'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 
@@ -64,6 +65,9 @@ async function waitFor<T>(read: () => T | null | undefined | false, message: str
   }
 }
 
+let history: readonly RuntimeEvent[] = []
+afterEach(() => (history = []))
+
 async function typeInto(field: HTMLTextAreaElement, text: string) {
   field.value = text
   field.dispatchEvent(new Event('input', { bubbles: true }))
@@ -76,10 +80,10 @@ const promptField = () =>
   document.querySelector<HTMLTextAreaElement>('textarea[name="new-session-prompt"]')
 
 function readsQueue() {
-  const history = spyOn(remoteReview, 'readRemoteHistory').mockImplementation(async () => ({
-    items: [],
+  const historyRead = spyOn(remoteReview, 'readRemoteHistory').mockImplementation(async () => ({
+    items: history,
   }))
-  restores.push(() => history.mockRestore())
+  restores.push(() => historyRead.mockRestore())
   const read = spyOn(remoteDev, 'readRemoteFollowUps').mockImplementation(async () => snapshot(1))
   restores.push(() => read.mockRestore())
 }
@@ -100,6 +104,7 @@ async function mount(id = `session-${++sessions}`) {
         draft={draft()}
         onDraft={setDraft}
         onOpenTerminal={() => undefined}
+        onAnswered={() => undefined}
       />
     )
   }, host)
@@ -112,6 +117,70 @@ async function mount(id = `session-${++sessions}`) {
   }
   return { field, type, send }
 }
+
+const asked = (kind: RuntimeEvent['kind'], payload: unknown): RuntimeEvent =>
+  ({
+    schemaVersion: 1,
+    eventId: `e-${kind}`,
+    runtimeSessionId: 'session-asked',
+    harnessRunId: 'run-1',
+    generation: 3,
+    seq: '1',
+    occurredAt: '2026-12-29T10:00:00.000Z',
+    receivedAt: '2026-12-29T10:00:00.000Z',
+    source: 'host',
+    sourceEventId: kind,
+    confidence: 'authoritative',
+    classification: 'workspace_private',
+    kind,
+    payload,
+  }) as RuntimeEvent
+
+test('an approval in the conversation is answered there, and a refusal is said', async () => {
+  const digest = `sha256:${'a'.repeat(64)}`
+  history = [
+    asked('approval.requested', {
+      schemaVersion: 1,
+      requestId: 'per_1',
+      prompt: 'Run npm test',
+      effectDigest: digest,
+      eligibility: { eligible: true, command: 'dev.harness.approval-answer' },
+    }),
+  ]
+  const told: unknown[] = []
+  const answer = spyOn(remoteDev, 'answerRemoteApproval').mockImplementation(
+    async (_workspace, _machine, session, approval, decision) => {
+      told.push([session.id, approval, decision])
+      throw new remoteDev.RemoteDevError('late', { code: 'already_completed' })
+    }
+  )
+  restores.push(() => answer.mockRestore())
+  await mount('session-asked')
+  const approve = await waitFor(
+    () =>
+      [...document.querySelectorAll('button')].find((each) => each.textContent === 'Approve') as
+        | HTMLButtonElement
+        | undefined,
+    'the approval did not show'
+  )
+  expect(approve.disabled).toBe(false)
+  approve.click()
+  await settle()
+  expect(told).toEqual([
+    [
+      'session-asked',
+      {
+        harnessRunId: 'run-1',
+        requestId: 'per_1',
+        generation: 3,
+        prompt: 'Run npm test',
+        effectDigest: digest,
+        requestedAt: '2026-12-29T10:00:00.000Z',
+      },
+      'approved',
+    ],
+  ])
+})
 
 test('a message typed while the last one is on its way is kept', async () => {
   const sent: string[] = []

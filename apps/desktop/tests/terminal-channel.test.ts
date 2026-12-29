@@ -99,6 +99,7 @@ async function makeHarness(
     shell?: (paths: { dir: string; flag: string; log: string }) => string
     now?: () => number
     scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
+    interruptAgent?: (terminalId: string, generation: number) => Promise<boolean> | undefined
     onSessionInput?: (runtimeSessionId: string, terminalId: string) => void
     /** The login shell's file name, which says its kind. */
     shellName?: string
@@ -158,6 +159,7 @@ async function makeHarness(
     ...(options.harnessShellReadyTimeoutMs !== undefined
       ? { harnessShellReadyTimeoutMs: options.harnessShellReadyTimeoutMs }
       : {}),
+    ...(options.interruptAgent ? { interruptAgent: options.interruptAgent } : {}),
     ...(options.onSessionInput ? { onSessionInput: options.onSessionInput } : {}),
     ...(options.resolveSessionGeneration
       ? { resolveSessionGeneration: options.resolveSessionGeneration }
@@ -683,6 +685,35 @@ describe('terminal runtime over the m10 gate', () => {
       const entry = [...harness.core.host.terminals().values()].find((e) => e.name === name)
       return entry?.state === 'finished' || entry?.pid === undefined ? true : undefined
     }, 'the program to end')
+  })
+
+  test('an agent with its own stop is stopped that way, not by a key that would close it', async () => {
+    let answer = true
+    const stopped: unknown[] = []
+    const harness = await makeHarness({
+      shell: ({ log }) =>
+        `trap 'echo interrupted >> "${log}"' INT\necho ready > "${log}.ready"\nwhile :; do sleep 0.05; done`,
+      interruptAgent: (terminalId, generation) => {
+        stopped.push([terminalId, generation])
+        return Promise.resolve(answer)
+      },
+    })
+    const terminalId = await harness.createTerminal()
+    await until(() => existsSync(`${harness.log}.ready`), 'the program to install its trap')
+    const stop = () =>
+      harness.execute('dev.terminal.signal', {
+        terminalId,
+        expectedGeneration: 1,
+        signal: 'interrupt',
+      })
+    expect((await stop()).ok).toBe(true)
+    expect(stopped).toEqual([[terminalId, 1]])
+    // Not answered: said so, and still no key pressed.
+    answer = false
+    expect((await stop()).ok).toBe(false)
+    expect(existsSync(harness.log) ? readFileSync(harness.log, 'utf8') : '').not.toContain(
+      'interrupted'
+    )
   })
 
   test('create fails closed for unauthorized worktrees and foreign scopes', async () => {

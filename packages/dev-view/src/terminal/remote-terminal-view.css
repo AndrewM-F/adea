@@ -26,3 +26,19 @@
 .dev-remote-terminal .xterm .xterm-viewport {
   background-color: var(--terminal-background, transparent);
 }
+
+/* xterm makes a row 14.1 px high where 14 whole pixels do not fill the screen's (a phone's pixel
+   ratio is 2.625 or 2.75), and its columns are rarely whole pixels wide, so light lines showed
+   between the cells of a program that paints its own background. Each run of cells paints one pixel
+   further, under the run beside it and the row below it. */
+.dev-remote-terminal .xterm-rows > div {
+  overflow: clip !important;
+  overflow-clip-margin: 1px;
+}
+
+.dev-remote-terminal .xterm-rows > div > span {
+  box-sizing: content-box;
+  margin-right: -1px;
+  padding-right: 1px;
+  padding-bottom: 1px;
+}
