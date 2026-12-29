@@ -12,7 +12,7 @@ include:
     ref: 19c146aae7824b16e5cbf8c41b7f1d118c8c3463
     file: templates/release.yml
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
-    ref: 7942d5e5819adb0ba6d1dfc446d55850332dea1c
+    ref: fcaa48465833785bed08aa03541a72d416d4533e
     file: templates/desktop-github-preview.yml
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     ref: ef5cc9fb432a9df1bd1682b886f26ff8474364a1
