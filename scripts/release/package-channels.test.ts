@@ -740,7 +740,9 @@ test('preflight stages the Adea Flatpak recipe pinned to the exact Linux payload
   const manifest = JSON.parse(readFileSync(join(out, 'flatpak', 'dev.adea.desktop.json'), 'utf8'))
   expect(manifest['app-id']).toBe('dev.adea.desktop')
   expect(manifest.command).toBe('adea')
-  expect(manifest['finish-args']).toContain('--socket=wayland')
+  // Its terminals, Git and agents are the person's own, so it works on the computer itself.
+  expect(manifest['finish-args']).toContain('--filesystem=host')
+  expect(manifest['finish-args']).toContain('--talk-name=org.freedesktop.Flatpak')
   expect(manifest['finish-args']).toContain('--env=ADEA_LINUX_PACKAGE_FORMAT=flatpak')
   const app = manifest.modules.at(-1)
   expect(app.name).toBe('adea')
@@ -753,7 +755,7 @@ test('preflight stages the Adea Flatpak recipe pinned to the exact Linux payload
   expect(app['build-commands']).toContain(
     'install -Dm644 dev.adea.desktop.metainfo.xml /app/share/metainfo/dev.adea.desktop.metainfo.xml'
   )
-  for (const file of ['adea-flatpak', 'private-xwayland.c', 'dev.adea.desktop.desktop'])
+  for (const file of ['adea-flatpak', 'adea-host-spawn.c', 'dev.adea.desktop.desktop'])
     expect(existsSync(join(out, 'flatpak', file))).toBe(true)
   expect(readFileSync(join(out, 'flatpak', 'dev.adea.desktop.metainfo.xml'), 'utf8')).toContain(
     '<release version="1.2.3" type="development"/>'

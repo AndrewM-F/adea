@@ -165,7 +165,7 @@
       "uninstall": "flatpak uninstall dev.adea.desktop",
       "updates": "manager",
       "waitingOn": [
-        "maintained build dependencies, host agent CLIs and qualification on supported desktop environments",
+        "qualification of the built package on supported desktop environments",
         "Flathub submission and verified app id"
       ]
     },
