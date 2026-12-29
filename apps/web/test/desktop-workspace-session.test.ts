@@ -1,5 +1,6 @@
 import { workspaceStore } from '@adea-ai/state'
 import { describe, expect, test } from 'bun:test'
+import { createMemo, createRoot, createSignal, flush, onCleanup } from 'solid-js'
 
 import type { ApiWorkspaceBootstrapResponse } from '@adea-ai/api-client'
 import type { DesktopSession } from '@adea-ai/auth/desktop'
@@ -7,6 +8,7 @@ import type { DesktopSession } from '@adea-ai/auth/desktop'
 import {
   bootstrapDesktopWorkspace,
   createWorkspaceRequestGuard,
+  flushWorkspaceTakedown,
   deviceLocalWorkspace,
   prepareDeviceLocalWorkspace,
   loadTemporaryWorkspaceCredential,
@@ -504,4 +506,69 @@ test('opening the workspace already shown again keeps what is typed in it', () =
     'show other-workspace',
   ])
   store.switchWorkspace(null)
+})
+
+describe('flushWorkspaceTakedown', () => {
+  test('a cleanup error is reported and never stops the sign-out that closed the view', () => {
+    const raised = new Error('a view cleanup threw')
+    const reported: unknown[] = []
+    let session: DesktopSession | undefined = {} as DesktopSession
+    transitionDesktopWorkspaceIdentity({
+      currentSession: { sessionId: 'one' } as DesktopSession,
+      nextSession: undefined,
+      workspaceIds: [],
+      invalidateWorkspace: () => undefined,
+      retireWorkspace: () =>
+        flushWorkspaceTakedown(
+          () => {
+            throw raised
+          },
+          (error) => reported.push(error)
+        ),
+      setSession: (next) => {
+        session = next
+      },
+    })
+    expect(session).toBeUndefined()
+    expect(reported).toEqual([raised])
+  })
+
+  test('a takedown with no error reports nothing', () => {
+    const reported: unknown[] = []
+    let flushed = 0
+    flushWorkspaceTakedown(
+      () => {
+        flushed += 1
+      },
+      (error) => reported.push(error)
+    )
+    expect({ flushed, reported }).toEqual({ flushed: 1, reported: [] })
+  })
+
+  test('the next workspace opens after a view that threw while closing', () => {
+    const reported: unknown[] = []
+    const [workspaceId, setWorkspaceId] = createSignal<string | null>('account')
+    const { dispose, view } = createRoot((disposeRoot) => ({
+      dispose: disposeRoot,
+      view: createMemo(() => {
+        const id = workspaceId()
+        if (id === 'account')
+          onCleanup(() => {
+            throw new Error('a view cleanup threw')
+          })
+        return id
+      }),
+    }))
+    expect(view()).toBe('account')
+
+    setWorkspaceId(null)
+    flushWorkspaceTakedown(flush, (error) => reported.push(error))
+    expect(reported).toHaveLength(1)
+    expect(view()).toBeNull()
+
+    setWorkspaceId('local')
+    flush()
+    expect(view()).toBe('local')
+    dispose()
+  })
 })

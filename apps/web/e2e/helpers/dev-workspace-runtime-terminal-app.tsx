@@ -538,7 +538,7 @@ function mount() {
               }),
             }
           : {})}
-        {...(scenario === 'explicit' || scenario === 'restore-split-focus'
+        {...(['explicit', 'restore-split-focus', 'layout-lost'].includes(scenario)
           ? {
               storage: {
                 getItem: (key: string) => storage.get(key) ?? null,

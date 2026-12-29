@@ -2670,48 +2670,29 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
 
   /**
    * Gives every terminal still running in the session a pane, as far as the panes go: a layout that
-   * could not be read names none of them.
+   * is missing (signing out deletes the account's) or could not be read names none of them, and an
+   * agent waiting in one was out of reach. Not while the session's first terminal is starting: its
+   * launch places that one.
    */
   const showRunningTerminals = async (scope: Scope, runtimeSessionId: string) => {
-    const { readSessionLiveTerminals } = await loadSessionRunTerminal()
+    const { placeRunningTerminals, readSessionLiveTerminals } = await loadSessionRunTerminal()
     const terminalIds = await readSessionLiveTerminals({
       execute: (command) => props.runtime.execute(command),
       scope,
       runtimeSessionId,
     })
+    if (terminalIds.length === 0) return
     if (selectedSession() !== runtimeSessionId || layoutSessionId() !== runtimeSessionId) return
-    updateLayout((state) => {
-      const primaryTerminalId = selectedSessionRecord()?.terminalId
-      let next = state
-      for (const terminalId of terminalIds) {
-        const leaves = listLeaves(next.center)
-        const shown = leaves.some(
-          (leaf) =>
-            leaf.pane === 'terminal' && (leaf.resourceId ?? primaryTerminalId) === terminalId
-        )
-        if (shown) continue
-        const leaf: PaneLeaf = {
-          kind: 'leaf',
-          id: `dev-terminal-${++nextPaneId}`,
-          pane: 'terminal',
-          resourceId: terminalId,
-        }
-        const empty = leaves.find(
-          (candidate) =>
-            isTerminalPlaceholderLeaf(candidate) ||
-            (candidate.pane === 'terminal' && !candidate.resourceId && !primaryTerminalId)
-        )
-        if (empty) next = replacePane(next, empty.id, leaf)
-        else if (!splitPaneDisabled(leaves.length, selectedProject()))
-          next = splitPaneFrom(next, {
-            leaf,
-            askedFrom: next.focusedLeafId,
-            splitId: `dev-split-${nextPaneId}`,
-            centerWidth: centerWidth(),
-          })
-      }
-      return next
-    })
+    if (firstTerminalStarting(runtimeSessionId) || launchesInFlight().has(runtimeSessionId)) return
+    updateLayout((state) =>
+      placeRunningTerminals(state, {
+        terminalIds,
+        primaryTerminalId: selectedSessionRecord()?.terminalId,
+        hasRoom: (leafCount) => !splitPaneDisabled(leafCount, selectedProject()),
+        nextId: () => ++nextPaneId,
+        centerWidth: centerWidth(),
+      })
+    )
   }
 
   let restoredPreferenceRevision = 0
@@ -2741,7 +2722,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         notifyInfo(notice, { key: 'dev-layout-unreadable' })
         setAnnouncement(notice)
         if (scope) void showRunningTerminals(scope, saved.runtimeSessionId)
-      }
+      } else if (loadState === 'empty' && scope && !untrack(fixtureMode))
+        void showRunningTerminals(scope, saved.runtimeSessionId)
       const restored = normalizeLayout(createLayoutState<PaneLeaf>(saved.center))
       nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(restored))
       // The files open in the session leaving the screen wait for it to come back.

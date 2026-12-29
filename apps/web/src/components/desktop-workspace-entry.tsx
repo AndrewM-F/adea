@@ -116,6 +116,7 @@ import {
   createStartupRestoreHandoff,
   openRestoredWithRetry,
   openSignedInWorkspace,
+  flushWorkspaceTakedown,
   showDesktopWorkspace,
   waitForReconnect,
   watchStartupWorkspaceActivity,
@@ -382,7 +383,7 @@ export function DesktopWorkspaceEntry(props: {
       next,
       takeDown: () => {
         setWorkspaceState(null)
-        flush()
+        flushWorkspaceTakedown(flush)
       },
       switchWorkspace: (id) => workspaceStore.getState().switchWorkspace(id),
       show: setWorkspaceState,
@@ -461,7 +462,7 @@ export function DesktopWorkspaceEntry(props: {
         setWorkspaceState(null)
         // Dispose the retired principal-bound view before the replacement session
         // is visible to the client factory.
-        flush()
+        flushWorkspaceTakedown(flush)
       },
       setSession,
     })

@@ -24,6 +24,23 @@ export type DesktopWorkspaceBootstrap = Readonly<{
   workspaces: ApiWorkspaceBootstrapResponse['workspaces']
 }>
 
+/**
+ * Applies the removal of the open workspace's view. Solid finishes the removal and then throws the
+ * first error a cleanup in that view raised. The view is gone either way, so the error is reported
+ * and the next workspace still opens: a sign-out stopped here left a window with nothing to press.
+ */
+export function flushWorkspaceTakedown(
+  flush: () => void,
+  report: (error: unknown) => void = (error) =>
+    console.error('desktop workspace: closing the open workspace raised an error', error)
+): void {
+  try {
+    flush()
+  } catch (error) {
+    report(error)
+  }
+}
+
 /** Retires principal-bound workspace state before a replacement session is visible. */
 export function transitionDesktopWorkspaceIdentity({
   currentSession,

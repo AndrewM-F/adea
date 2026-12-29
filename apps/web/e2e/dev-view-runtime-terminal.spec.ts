@@ -144,6 +144,22 @@ test('stored explicit terminal leaves win; only the first unbound leaf uses the 
   ])
 })
 
+// Dec 28 feedback: signing out deletes the saved layouts, and the session then opened with one empty
+// pane while its agents ran on, unreachable, under a sidebar that said they waited for a reply.
+test('a session whose saved layout is gone shows every terminal it still runs', async ({
+  page,
+}) => {
+  await openHarness(page, 'layout-lost')
+  for (const terminalId of ['33333333', '55555555'])
+    await expect(
+      page.locator('.xterm-rows').filter({ hasText: `selected terminal ${terminalId}` })
+    ).toHaveCount(1, { timeout: 30_000 })
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
+  expect(
+    (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.create')
+  ).toEqual([])
+})
+
 test('split pane opens a new terminal beside the focused one, never an empty pane', async ({
   page,
 }) => {

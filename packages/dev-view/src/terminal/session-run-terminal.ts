@@ -12,6 +12,7 @@ import {
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
+import { listLeaves, replacePane, splitPaneFrom, type DevLayoutState } from '../layout/operations'
 import { chatUiShowsAgent } from '../session-surface'
 import { cliAgentForHarness, type CliAgent } from './agents'
 import { isTerminalPlaceholderLeaf } from './terminal-close'
@@ -103,6 +104,60 @@ export async function readSessionLiveTerminals(options: {
   } catch {
     return []
   }
+}
+
+/**
+ * The layout with a pane for every running terminal of the session, as far as `hasRoom` allows. One
+ * already shown stays where it is. An empty pane is filled first, as is the session's own pane when
+ * its primary terminal has ended and so has nothing to show.
+ */
+export function placeRunningTerminals(
+  state: DevLayoutState,
+  input: Readonly<{
+    terminalIds: readonly string[]
+    primaryTerminalId: string | undefined
+    hasRoom(leafCount: number): boolean
+    nextId(): number
+    centerWidth: number
+  }>
+): DevLayoutState {
+  const { terminalIds } = input
+  const primaryTerminalId =
+    input.primaryTerminalId !== undefined && terminalIds.includes(input.primaryTerminalId)
+      ? input.primaryTerminalId
+      : undefined
+  let next = state
+  for (const terminalId of terminalIds) {
+    const leaves = listLeaves(next.center)
+    const shown = leaves.some(
+      (leaf) =>
+        leaf.pane === 'terminal' &&
+        !isTerminalPlaceholderLeaf(leaf) &&
+        (leaf.resourceId ?? primaryTerminalId) === terminalId
+    )
+    if (shown) continue
+    const id = input.nextId()
+    const leaf: PaneLeaf = {
+      kind: 'leaf',
+      id: `dev-terminal-${id}`,
+      pane: 'terminal',
+      resourceId: terminalId,
+    }
+    const empty = leaves.find(
+      (candidate) =>
+        isTerminalPlaceholderLeaf(candidate) ||
+        (candidate.pane === 'terminal' && !candidate.resourceId && !primaryTerminalId)
+    )
+    if (empty) next = replacePane(next, empty.id, leaf)
+    else if (input.hasRoom(leaves.length))
+      next = splitPaneFrom(next, {
+        leaf,
+        askedFrom: next.focusedLeafId,
+        splitId: `dev-split-${id}`,
+        centerWidth: input.centerWidth,
+      })
+  }
+  return next
 }
 
 /**
