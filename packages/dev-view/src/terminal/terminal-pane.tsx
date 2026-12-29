@@ -41,7 +41,12 @@ import {
   type ClipboardOutcome,
 } from './clipboard'
 import { createCellFitWatch, readCellSize } from './cell-fit'
-import { claimSurfacePaste, createEditorState, pasteConfirmationDescription } from './editor'
+import {
+  claimSurfacePaste,
+  createCtrlVPasteFallback,
+  createEditorState,
+  pasteConfirmationDescription,
+} from './editor'
 import {
   createIntegrationState,
   integrationAnnouncement,
@@ -49,7 +54,7 @@ import {
   reduceIntegration,
 } from './integration'
 import { isDevChordInTerminal } from '../keyboard'
-import { isImeComposing, routePaneKey } from './pane-keys'
+import { isImeComposing, isSurfacePasteKey, routePaneKey } from './pane-keys'
 import { attachLazyWebgl, createLazySearch } from './lazy-addons'
 import { createRendererPolicy, surfaceShown } from './renderer-policy'
 import { createAttachGate, createTerminalRepaint, logTerminalPaint } from './terminal-paint'
@@ -1512,12 +1517,25 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   // ── Surface paste (bracketed) with massive-paste confirmation ───────────────
 
+  const ctrlVPaste = createCtrlVPasteFallback({
+    sendRawCtrlV: () => {
+      if (!terminalDisposed) transport.write(ENCODER.encode('\x16'))
+    },
+  })
+
   function onSurfacePaste(event: ClipboardEvent): void {
     // The pane owns every surface paste: claimSurfacePaste stops propagation so
     // xterm's own textarea/element paste listeners never double-paste, bracketed-paste
     // framing is applied by terminal.paste, and massive or control-bearing text confirms first.
     const claimed = claimSurfacePaste(event)
-    if (claimed.action === 'ignore') return
+    if (claimed.action === 'ignore') {
+      if (ctrlVPaste.onPaste(false)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+      return
+    }
+    ctrlVPaste.onPaste(true)
     if (claimed.action === 'confirm') {
       setSurfacePaste(claimed.text)
       return
@@ -1883,6 +1901,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.loadAddon(new WebLinksAddon((_event, uri) => void openWithConsent(uri)))
     terminal.onSelectionChange(() => setHasSelection(terminal.hasSelection()))
     terminal.attachCustomKeyEventHandler((event) => {
+      if (event.type === 'keydown') ctrlVPaste.finish()
       // The pane's own keys (search, copy) come first: off a Mac, Ctrl+Shift+F is both the
       // terminal's search and the Dev view's focus mode, and in a terminal it means search
       // (the Dev view's keyboard controller leaves pane keys to the pane). xterm asks again for
@@ -1896,11 +1915,27 @@ export function TerminalPane(props: TerminalPaneProps) {
       // handled by the workspace as the key bubbles; the terminal must not also encode it for the
       // program or preventDefault it before the window listeners run.
       if (isDevChordInTerminal(event)) return false
+      // Off a Mac, plain Ctrl+V (including Omarchy's Super+V) lets the browser's paste event run
+      // so text pastes cleanly; if the clipboard holds media or no text, ctrlVPaste sends raw 0x16.
+      if (isSurfacePasteKey(event, editor().mode, inTui() && !toolbarAgent())) {
+        if (event.type === 'keydown') ctrlVPaste.arm()
+        return false
+      }
       return !runGridKey(event)
     })
     // Captured before xterm's textarea: the pane owns the paste path.
     element.addEventListener('paste', onSurfacePaste, true)
     cleanups.push(() => element.removeEventListener('paste', onSurfacePaste, true))
+    // Ctrl may already be up when V is released. Capture before xterm handles keyup.
+    const releasePaste = (event: KeyboardEvent) => {
+      if (event.code === 'KeyV' || event.key.toLowerCase() === 'v') ctrlVPaste.finish()
+    }
+    element.addEventListener('keyup', releasePaste, true)
+    element.addEventListener('pointerdown', ctrlVPaste.finish, true)
+    cleanups.push(() => element.removeEventListener('keyup', releasePaste, true))
+    cleanups.push(() => element.removeEventListener('pointerdown', ctrlVPaste.finish, true))
+    terminal.textarea?.addEventListener('blur', ctrlVPaste.cancel)
+    cleanups.push(() => terminal.textarea?.removeEventListener('blur', ctrlVPaste.cancel))
     // Raw typing (and committed IME composition) rides the transport's bounded
     // input queue — generation-stamped, queued across a reconnect, and reported
     // through onInputOverflow instead of dropped. Pane shortcuts were already
@@ -1909,6 +1944,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     // whole. Without this subscription the surface was a local echo: xterm
     // rendered every key and the PTY never received a byte (#595).
     const typedInput = terminal.onData((data) => {
+      ctrlVPaste.finish()
       noteTypedInput(data)
       if (data === '\x03') heldCommands.length = 0
       transport.write(ENCODER.encode(data))
@@ -2073,6 +2109,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
   onCleanup(() => {
     terminalDisposed = true
+    ctrlVPaste.cancel()
     if (fitFrame !== undefined) cancelAnimationFrame(fitFrame)
     if (ptyResizeTimer !== undefined) clearTimeout(ptyResizeTimer)
     if (hiddenFitTimer !== undefined) clearTimeout(hiddenFitTimer)

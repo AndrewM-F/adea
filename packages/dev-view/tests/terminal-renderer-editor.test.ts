@@ -2,11 +2,12 @@
 // (init failure, bounded context-loss recovery) and the bottom editor's
 // massive/control paste confirmation, history navigation, deduplicated
 // history commits, and raw-mode escape hatch.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 
 import { applyObservation, createBlocksState } from '../src/terminal/blocks'
 import {
   claimSurfacePaste,
+  createCtrlVPasteFallback,
   createEditorState,
   editorChangeDraft,
   editorConfirmPaste,
@@ -194,6 +195,50 @@ describe('bottom editor', () => {
     expect(claimSurfacePaste(massive.event)).toEqual({ action: 'confirm', text: massiveText })
     expect(massive.prevented()).toBe(true)
     expect(massive.stopped()).toBe(true)
+  })
+
+  test('a delayed text paste wins once, and an independent paste still works', () => {
+    const writes: string[] = []
+    const fallback = createCtrlVPasteFallback({ sendRawCtrlV: () => writes.push('\x16') })
+    const paste = (text: string) => {
+      if (!fallback.onPaste(Boolean(text)) && text) writes.push(text)
+    }
+    jest.useFakeTimers()
+    try {
+      fallback.arm()
+      jest.advanceTimersByTime(300)
+      expect(writes).toEqual([])
+      paste('first')
+    } finally {
+      jest.useRealTimers()
+    }
+    fallback.finish()
+    paste('menu')
+    expect(writes).toEqual(['first', 'menu'])
+    fallback.arm()
+    expect(fallback.onPaste(false)).toBe(true)
+    fallback.finish()
+    expect(fallback.onPaste(false)).toBe(false)
+    expect(writes).toEqual(['first', 'menu', '\x16'])
+  })
+
+  test('missing paste resolves before typing or repeat, and blur cancels it', () => {
+    const writes: string[] = []
+    const fallback = createCtrlVPasteFallback({ sendRawCtrlV: () => writes.push('\x16') })
+    fallback.arm()
+    fallback.finish()
+    writes.push('x')
+    fallback.finish()
+    expect(writes).toEqual(['\x16', 'x'])
+    fallback.arm()
+    fallback.arm()
+    expect(fallback.onPaste(true)).toBe(false)
+    writes.push('second')
+    fallback.finish()
+    fallback.arm()
+    fallback.cancel()
+    fallback.finish()
+    expect(writes).toEqual(['\x16', 'x', '\x16', 'second'])
   })
 
   test('history navigation stashes the in-progress draft and restores it', () => {

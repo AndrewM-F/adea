@@ -5929,7 +5929,14 @@ substrate) where denial is a typed outcome that degrades the affordance in
 place; the search bar is a real in-pane surface with next/previous stepping
 and a live match count (no window prompts); links open only through the
 consented open path; multiline paste uses bracketed paste, with confirmation
-reserved for massive or control-character pastes; IME composition and TUI raw-mode key routing keep
+reserved for massive or control-character pastes; off macOS, plain `Ctrl+V`
+yields to the browser's paste event so plain text pastes through bracketed
+paste (covering Linux/Windows `Ctrl+V` and Omarchy's `Super+V`), while a
+media-only or empty clipboard still delivers raw `0x16` to the PTY. If no
+paste arrives, releasing V or starting the next input delivers that byte
+before the next key. Blur cancels it. Explicit raw mode and non-agent TUIs
+keep Ctrl+V as a program key regardless of the clipboard. IME
+composition and TUI raw-mode key routing keep
 full-screen applications in control of every key, with the pane intercepting
 only its own explicit shortcuts. Fallback shell selection is typed and
 confirmed: a missing or unusable `$SHELL` offers the host's advertised
