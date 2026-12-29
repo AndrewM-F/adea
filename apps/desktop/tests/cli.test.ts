@@ -674,12 +674,14 @@ describe('revoking an approved session', () => {
     expect(requestRelayRevocation(dataDir, code)).toBe(true)
     const asked: string[] = []
     let answered = 0
+    let outcome: 'refused' | 'not_manager' = 'refused'
+    const logged: string[] = []
     const round = keepRelaySessions({
       dataDir,
-      log: () => {},
+      log: (line) => logged.push(line),
       revoke: async (input) => {
         asked.push(input.senderKeyId)
-        return 'refused'
+        return outcome
       },
       answer: async () => {
         answered += 1
@@ -696,6 +698,12 @@ describe('revoking an approved session', () => {
     expect(asked).toEqual(['browser-key', 'browser-key'])
     expect(answered).toBe(0)
     expect(readRelayRevocations(dataDir)).toEqual([code])
+    // A machine that does not manage the others says what to do, once.
+    logged.length = 0
+    outcome = 'not_manager'
+    expect(await round(input)).toBe('not_manager')
+    expect(await round(input)).toBe('not_manager')
+    expect(logged).toEqual([expect.stringContaining('choose Make manager for this machine')])
   })
 })
 

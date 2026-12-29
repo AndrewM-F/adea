@@ -820,7 +820,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             await sleep(REVOKE_POLL_MS)
           }
           io.err(
-            `adea serve has not revoked ${code} yet; it keeps retrying (see its log). adea sessions shows when it is done.`
+            `adea serve has not revoked ${code} yet; it keeps retrying (its log says why). adea sessions shows when it is done. A phone or browser signed in to your account is stopped at once by signing it out in Settings › Security and privacy on Octy.`
           )
           return 1
         }

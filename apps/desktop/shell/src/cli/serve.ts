@@ -229,6 +229,8 @@ export function keepRelaySessions(
 ): typeof answerRelaySessionApprovals {
   const answer = input.answer ?? answerRelaySessionApprovals
   const revoke = input.revoke ?? revokeRelaySessionKey
+  // Said once for each code: it stays true until someone makes this machine a manager.
+  const unmanaged = new Set<string>()
   const list = async (run: KeyringInput) =>
     writeApprovedRelaySessions(
       input.dataDir,
@@ -244,7 +246,14 @@ export function keepRelaySessions(
       if (entry.revokedAt !== undefined || !requested.has(entry.fingerprint)) continue
       const result = await revoke({ ...run, senderKeyId: entry.senderKeyId })
       if (typeof result === 'string') {
-        input.log(`could not revoke ${entry.fingerprint} (${result}); retrying`)
+        if (result !== 'not_manager')
+          input.log(`could not revoke ${entry.fingerprint} (${result}); retrying`)
+        else if (!unmanaged.has(entry.fingerprint)) {
+          unmanaged.add(entry.fingerprint)
+          input.log(
+            `could not revoke ${entry.fingerprint}: this machine does not manage the workspace's machines. In ADEA on one that does, choose Make manager for this machine in Settings › Your machines, and it is revoked then`
+          )
+        }
         await list(run)
         return result
       }
