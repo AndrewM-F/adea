@@ -1,18 +1,18 @@
 include:
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
-    ref: d1300d07bd2bdf339b3987e1e8692688acfc7b42
+    ref: 7942d5e5819adb0ba6d1dfc446d55850332dea1c
     file:
       - templates/base.yml
       - templates/bun.yml
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
-    ref: ea78fa5652e104097035fc6a34b86e2e8791faa8
+    ref: 7942d5e5819adb0ba6d1dfc446d55850332dea1c
     file: templates/security.yml
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     ref: 19c146aae7824b16e5cbf8c41b7f1d118c8c3463
     file: templates/release.yml
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
-    ref: bc03c161241909ef1af794821063a711f2a6a6eb
+    ref: 7942d5e5819adb0ba6d1dfc446d55850332dea1c
     file: templates/desktop-github-preview.yml
   - project: '$ADEA_FACTORY_CI_TEMPLATES_PROJECT'
     ref: ef5cc9fb432a9df1bd1682b886f26ff8474364a1
@@ -556,7 +556,7 @@ e2e:
     - echo "container cpus=$(nproc) cpu.max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null) memory.max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)"
     - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
     - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
-    - mise install --yes node bun
+    - mkdir -p -- "${MISE_DATA_DIR:?}" || exit 1; flock -x -w 300 -o "$MISE_DATA_DIR/.adea-mise-install.lock" mise install --yes node bun
     - eval "$(mise env -s bash)"
     - !reference [.adea-e2e-selection, script]
     - bun install --frozen-lockfile
@@ -1719,7 +1719,7 @@ linux-package-feeds:
     - dnf -y -q install awscli2 createrepo_c dpkg fakeroot git-core gnupg2 libatomic pacman rpm-build rpm-sign tar unzip xz zstd
     - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
     - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
-    - mise install --yes node bun
+    - mkdir -p -- "${MISE_DATA_DIR:?}" || exit 1; flock -x -w 300 -o "$MISE_DATA_DIR/.adea-mise-install.lock" mise install --yes node bun
     - eval "$(mise env -s bash)"
     - bun install --frozen-lockfile
   script:
