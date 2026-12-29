@@ -18,6 +18,7 @@ import { createSignal, Show } from 'solid-js'
 import { payerName } from './lead-payer'
 import type { PrivateContentResolver } from './platform'
 import { TaskObjective } from './private-task-objective'
+import { ProviderMark } from './provider-mark'
 import type { TaskPayerRequest } from './task-agent-runner'
 
 const AUTH_LABELS = {
@@ -135,9 +136,13 @@ export function TaskPayerDialog(props: {
             >
               <span
                 aria-hidden="true"
-                class="grid size-7 shrink-0 place-items-center rounded-lg bg-primary-subtle text-xs font-bold text-primary"
+                class="grid size-7 shrink-0 place-items-center rounded-lg bg-primary-subtle text-primary"
               >
-                {providerName(request().funding.provider).charAt(0).toUpperCase()}
+                <ProviderMark
+                  providerId={request().funding.provider}
+                  name={providerName(request().funding.provider)}
+                  class="size-4"
+                />
               </span>
               <span class="flex min-w-0 flex-1 flex-col">
                 <span class="truncate font-semibold">

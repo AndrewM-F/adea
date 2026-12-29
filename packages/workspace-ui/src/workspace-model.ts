@@ -5,6 +5,7 @@ import type {
   ChannelSummary,
   ProjectSummary,
 } from '@adea-ai/types'
+import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
 
 type ProjectNavigationItem = Readonly<{
   primaryChannel?: ChannelSummary
@@ -177,15 +178,52 @@ export function agentViewConversations(
   }
 }
 
+/** A row of the Conversations list: one of the workspace's, or one that runs on this machine. */
+export type ListedConversation =
+  | Readonly<{ kind: 'channel'; id: string; channel: ChannelSummary }>
+  | Readonly<{ kind: 'local'; id: string; session: RoamSessionRow }>
+
+/**
+ * Every conversation in one list, whoever it is with and wherever it runs: the workspace lead's
+ * own first, then all one-to-one conversations by last activity, then the groups.
+ */
+export function listedConversations(
+  ordered: ReturnType<typeof agentViewConversations>,
+  sessions: readonly RoamSessionRow[],
+  agents: readonly Pick<AgentSummary, 'id' | 'isWorkspaceLead'>[],
+  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
+): readonly ListedConversation[] {
+  const row = (channel: ChannelSummary) =>
+    ({ kind: 'channel', id: channel.id, channel }) satisfies ListedConversation
+  const lead = new Set(agents.filter((agent) => agent.isWorkspaceLead).map(({ id }) => id))
+  const activity = new Map(
+    readState.map((state) => [state.channelId, Date.parse(state.latestActivityAt ?? '') || 0])
+  )
+  const others = [
+    ...ordered.direct
+      .filter(({ agentId }) => !lead.has(agentId ?? ''))
+      .map((channel) => ({ at: activity.get(channel.id) ?? 0, listed: row(channel) })),
+    ...sessions.map((session) => ({
+      at: Math.max(session.touchedAt, session.madeAt),
+      listed: { kind: 'local', id: session.id, session } satisfies ListedConversation,
+    })),
+  ].toSorted((left, right) => right.at - left.at)
+  return [
+    ...ordered.direct.filter(({ agentId }) => lead.has(agentId ?? '')).map(row),
+    ...others.map(({ listed }) => listed),
+    ...ordered.group.map(row),
+  ]
+}
+
 /**
  * The conversation before or after the open one in the list as it is shown, wrapping at its ends.
  * With none of them open, next starts at the first and previous at the last.
  */
-export function neighbourConversation(
-  shown: readonly ChannelSummary[],
+export function neighbourConversation<T extends Readonly<{ id: string }>>(
+  shown: readonly T[],
   openId: string | null,
   step: 1 | -1
-): ChannelSummary | undefined {
+): T | undefined {
   const at = shown.findIndex(({ id }) => id === openId)
   if (at < 0) return step === 1 ? shown[0] : shown.at(-1)
   return shown[(at + step + shown.length) % shown.length]

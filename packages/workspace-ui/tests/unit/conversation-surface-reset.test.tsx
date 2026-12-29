@@ -36,6 +36,7 @@ afterAll(async () => {
 })
 
 const { promisesSettled, until } = await import('./until')
+const { chooseHeaderOption, headerOption, openHeaderOptions } = await import('./header-options')
 
 const noop = () => undefined
 const settled = async () => undefined
@@ -110,8 +111,6 @@ test('a refetched copy of the open channel does not reset the transcript; a swit
 
 const markThread = () =>
   document.querySelector<HTMLButtonElement>('button[aria-label="Mark thread unread"]')
-const markReadButton = () =>
-  document.querySelector<HTMLButtonElement>('button[aria-label="Mark conversation read"]')
 
 test('Mark read is disabled, Already read, while the conversation is read', async () => {
   const client = { listMessages: async () => ({ messages: [] }) } as never
@@ -146,13 +145,12 @@ test('Mark read is disabled, Already read, while the conversation is read', asyn
     ),
     document.body
   )
-  await until(() => markReadButton() !== null, 'the Mark read button')
-  expect(markReadButton()?.dataset.conversationReadState).toBe('read')
-  expect(markReadButton()?.getAttribute('aria-disabled')).toBe('true')
+  await openHeaderOptions()
+  expect(headerOption('mark-read')?.textContent).toBe('Already read')
+  expect(headerOption('mark-read')?.getAttribute('aria-disabled')).toBe('true')
   setUnread(true)
   await promisesSettled()
-  expect(markReadButton()?.dataset.conversationReadState).toBe('unread')
-  expect(document.querySelector('button[aria-label="Mark conversation unread"]')).toBeNull()
+  expect(headerOption('mark-read')?.textContent).toBe('Mark read')
 })
 
 test('a read mark the server refuses is told, for the conversation and for a thread', async () => {
@@ -203,11 +201,7 @@ test('a read mark the server refuses is told, for the conversation and for a thr
     ),
     document.body
   )
-  await until(
-    () => markReadButton()?.getAttribute('aria-disabled') !== 'true' && markReadButton() !== null,
-    'the Mark read button'
-  )
-  markReadButton()!.click()
+  await chooseHeaderOption('mark-read')
   await until(
     () => recordedTitles().includes('The conversation could not be marked read.'),
     'the read failure'

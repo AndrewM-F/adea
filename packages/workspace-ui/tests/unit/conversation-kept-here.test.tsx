@@ -21,6 +21,7 @@ afterAll(async () => {
 })
 
 const { promisesSettled, until } = await import('./until')
+const { openHeaderOptions } = await import('./header-options')
 
 const noop = () => undefined
 const settled = async () => undefined
@@ -90,7 +91,9 @@ function mountDirect(workspaceId: string, keptHere: boolean) {
 
 test('a workspace on ADEA offers guest links and adding people in a direct conversation', async () => {
   const relayed = mountDirect('w-shared', false)
-  await until(() => headerButton('Share with a guest') !== null, 'the guest links button')
+  await until(() => relayed.length > 0, 'the guest links read')
+  await promisesSettled()
+  expect(await openHeaderOptions()).toContain('share')
   expect(headerButton('Add people or agents')).not.toBeNull()
   expect(relayed).toHaveLength(1)
 })
@@ -108,5 +111,5 @@ test('a conversation kept on this computer never asks ADEA for guest links', asy
   await import('../../src/guest-share-model')
   await promisesSettled()
   expect(relayed).toEqual([])
-  expect(headerButton('Share with a guest')).toBeNull()
+  expect(await openHeaderOptions()).not.toContain('share')
 })

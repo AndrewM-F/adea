@@ -99,11 +99,7 @@ export class Conversations {
     return this.page.getByRole('navigation', { name: 'People in this conversation' })
   }
   conversationAction(
-    name:
-      | 'Search this conversation'
-      | 'Add people or agents'
-      | 'Mark conversation read'
-      | 'Open conversation details'
+    name: 'Search this conversation' | 'Add people or agents' | 'Open conversation details'
   ): Locator {
     return this.page.getByRole('main').getByRole('button', { name, exact: true })
   }

@@ -8,6 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { RoamAgentView } = await import('../../src/roam/agent-view')
 const { fakeRoam, settle } = await import('./roam-fake')
+const { chooseHeaderOption } = await import('./header-options')
 const { until } = await import('./until')
 
 let dispose: (() => void) | undefined
@@ -31,11 +32,11 @@ test('Review and Terminals open beside the conversation and read the session sho
   expect(live('terminals.watch')).toEqual([])
   expect(live('reviews.comments')).toEqual([])
 
-  press('Review')
+  await chooseHeaderOption('review')
   await until(() => made.some(({ op }) => op === 'reviews.stack'), 'the review')
   expect(made.find(({ op }) => op === 'reviews.stack')?.input).toEqual({ session: 's1' })
 
-  press('Terminals')
+  await chooseHeaderOption('terminals')
   await until(() => live('terminals.watch').length === 1, 'the terminals')
   expect(live('terminals.watch')[0]!.input).toEqual({ session: 's1' })
   await until(() => live('reviews.comments').length === 0, 'the review to close')
@@ -66,7 +67,7 @@ test('the changes are read again when a run of the agent ends, and not before', 
     })
     await settle()
   }
-  press('Review')
+  await chooseHeaderOption('review')
   await until(() => reads() === 1, 'the review')
   await say(false)
   await say(true)

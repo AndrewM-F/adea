@@ -76,6 +76,7 @@ import {
   type LeadTurnTranscriptProps,
 } from './lead-turn-transcript'
 import type { OctyRuleProposal } from './octy-rules-model'
+import { ProviderMark } from './provider-mark'
 import { useViewActive } from './view-active'
 import { visibleInterval } from './visible-interval'
 
@@ -1283,16 +1284,20 @@ function EarlierTurnRequests(props: {
   )
 }
 
-/** The provider's initial on a tinted tile, standing in for its logo. */
+/** The provider's company mark on a tinted tile. */
 function ModelMark(props: { provider: string; small?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      class={`grid shrink-0 place-items-center bg-primary-subtle font-bold text-primary ${
-        props.small ? 'size-5 rounded-md text-2xs' : 'size-7 rounded-lg text-xs'
+      class={`grid shrink-0 place-items-center bg-primary-subtle text-primary ${
+        props.small ? 'size-5 rounded-md' : 'size-7 rounded-lg'
       }`}
     >
-      {providerName(props.provider).charAt(0).toUpperCase()}
+      <ProviderMark
+        providerId={props.provider}
+        name={providerName(props.provider)}
+        class={props.small ? 'size-3' : 'size-4'}
+      />
     </span>
   )
 }

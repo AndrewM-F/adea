@@ -482,7 +482,7 @@ function ModelStep(props: {
             models={options()}
             value={picked()}
             onChange={(id) => void choose(id)}
-            providerIcon={iconOf}
+            modelIcon={(model) => iconOf(model.provider)}
             disabledReason={
               options().length === 0
                 ? 'Your providers offer no chat models right now.'

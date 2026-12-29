@@ -2146,7 +2146,7 @@ test('connects a conversation started from New conversation to its canonical vie
   )
   await main.getByRole('textbox', { name: 'Message' }).fill('Connected review')
   await page.keyboard.press('Enter')
-  await expect(main.getByRole('heading', { name: 'Research Agent', exact: true })).toBeVisible()
+  await expect(main.getByRole('heading', { name: 'Connected review', exact: true })).toBeVisible()
   // The open conversation's row carries the sidebar rung.
   const connectedReviewRow = page
     .getByRole('complementary', { name: 'Workspace navigation' })

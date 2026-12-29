@@ -128,9 +128,7 @@ test.describe('several conversations with one Agent', () => {
       await card.getByLabel('Topic for Topic Research Agent').fill(topic)
       await card.getByRole('button', { name: 'Start', exact: true }).click()
       // The new conversation opens by itself; its row can be listed a moment before.
-      await expect(
-        page.getByRole('heading', { level: 1, name: 'Topic Research Agent', exact: true })
-      ).toBeVisible()
+      await expect(page.getByRole('heading', { level: 1, name: topic, exact: true })).toBeVisible()
       await expect(
         conversations.getByRole('button', { name: `Topic Research Agent · ${topic}`, exact: true })
       ).toBeVisible()

@@ -22,6 +22,7 @@ import {
   MessageContent,
   MessageCopyAction,
   MessageFooter,
+  MessageHeader,
   MessageText,
   placeCitationMarkers,
 } from '@adea-ai/ui/components/ui/message'
@@ -192,6 +193,11 @@ export type ChatTranscriptProps = Readonly<{
   clampProse?: boolean
   /** Leave the person's prompts out: the host shows them as messages of their own. */
   hideUser?: boolean
+  /**
+   * The agent this conversation is with, drawn over each reply with its time, as in every other
+   * conversation of Agent view. Absent, a reply is only its words, as in a coding session.
+   */
+  repliesAs?: Readonly<{ name: string; avatar: () => JSX.Element }>
   /**
    * For a conversation of several people: who wrote a prompt, by its event id, and what the host
    * draws under its text, such as pictures. Absent, every prompt is the reader's own.
@@ -642,7 +648,11 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
       <Show when={hasEntries()} fallback={<ChatStart />}>
         {/* Side room so the thread never runs to the pane's edges, and room for the rail. */}
         <div
-          class={cn('px-4 @min-[40rem]/chat-thread:px-8', railShown() && CHAT_HISTORY_RAIL_GUTTER)}
+          class={cn(
+            'px-4 @min-[40rem]/chat-thread:px-8',
+            props.repliesAs && 'pt-5',
+            railShown() && CHAT_HISTORY_RAIL_GUTTER
+          )}
           data-chat-column=""
         >
           {turns()}
@@ -755,6 +765,14 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
   )
   const span = createMemo(() => turnWorkSpan(props.turn(), props.occurredAt))
   const now = useTicking(live)
+  /** When the reply began: its first entry that says so. */
+  const repliedAt = createMemo(() => {
+    for (const entry of props.turn().entries) {
+      const at = props.occurredAt(entry.id)
+      if (at) return at
+    }
+    return undefined
+  })
   const durationMs = () => {
     const value = span()
     if (!value) return undefined
@@ -810,7 +828,11 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
               {user().body ?? user().text ?? user().label}
             </Bubble>
             {details()?.content?.()}
-            <Show when={showTimes() && messageTimeLabel(user().event?.occurredAt)}>
+            <Show
+              when={
+                (showTimes() || props.chat.repliesAs) && messageTimeLabel(user().event?.occurredAt)
+              }
+            >
               {(time) => (
                 <time
                   class="px-1 text-xs text-muted-foreground tabular-nums"
@@ -831,11 +853,25 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
       <Show when={hasReply()}>
         <Message
           role="assistant"
-          label="Assistant"
+          label={props.chat.repliesAs?.name ?? 'Assistant'}
           anchorId={`${props.turn().key}:reply`}
           streaming={live()}
           data-output-detail={props.chat.detail ?? 'detailed'}
         >
+          <Show when={props.chat.repliesAs} keyed>
+            {(agent) => (
+              <MessageHeader
+                avatar={agent.avatar()}
+                time={
+                  <time datetime={repliedAt()} title={messageDateTimeLabel(repliedAt())}>
+                    {messageTimeLabel(repliedAt())}
+                  </time>
+                }
+              >
+                {agent.name}
+              </MessageHeader>
+            )}
+          </Show>
           <MessageContent>
             <WorkBlocks nodes={nodes} context={context} />
             <Show when={live() && !(folded() && props.chat.awaitingApproval)}>

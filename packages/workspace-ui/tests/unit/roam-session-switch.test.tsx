@@ -21,6 +21,7 @@ const { RoamShellLink } = await import('../../src/roam/shell-link')
 const { createRoamRequests, createRoamRuns, createRoamWaiting, requestNeed, sessionRun } =
   await import('../../src/roam/waiting')
 const { fakeRoam, settle } = await import('./roam-fake')
+const { chooseHeaderOption } = await import('./header-options')
 const { until } = await import('./until')
 
 const mounted: (() => void)[] = []
@@ -141,8 +142,7 @@ test('another session never shows the views of the one before', async () => {
   const { roam } = connect()
   const { host } = hostWith(roam, { kind: 'session', session: 's1' })
   const root = show(() => <RoamPane host={host} workspaceId="w1" />)
-  await until(() => button(root, 'Boards, widgets and previews') !== undefined, 'the buttons')
-  button(root, 'Boards, widgets and previews')!.click()
+  await chooseHeaderOption('shared')
   await until(() => root.textContent?.includes('Board of s1') === true, 'the first boards')
   host.open({ kind: 'session', session: 's2' })
   await until(() => root.textContent?.includes('Board of s2') === true, 'the other boards')

@@ -8,6 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { RoamAgentView } = await import('../../src/roam/agent-view')
 const { fakeRoam } = await import('./roam-fake')
+const { chooseHeaderOption } = await import('./header-options')
 const { until } = await import('./until')
 
 let dispose: (() => void) | undefined
@@ -43,10 +44,9 @@ test('a session opens its boards beside the conversation, and asks its agent onl
     () => <RoamAgentView roam={fake.roam} session="s1" conversation="1" title="T" />,
     root
   )
-  await until(() => button('Boards, widgets and previews') !== undefined)
   expect(fake.live('canvas.watchBoards')).toHaveLength(0)
 
-  button('Boards, widgets and previews')!.click()
+  await chooseHeaderOption('shared')
   await until(() => button('Plan') !== undefined)
   expect(fake.live('canvas.watchBoards')[0]?.input).toEqual({ workspace: 's1' })
   button('Plan')!.click()

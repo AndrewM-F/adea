@@ -4,6 +4,7 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { promisesSettled, until } from '../../../dev-view/tests/until'
+import { headerOption, openHeaderOptions } from './header-options'
 import type { ChannelSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
@@ -76,8 +77,6 @@ function open(relayJson: () => Promise<unknown>) {
   )
 }
 
-const share = () => document.querySelector('[data-conversation-guest-share]')
-
 test('a refused read before sign-in does not hide Share with a guest after it', async () => {
   let asked = 0
   open(async () => {
@@ -86,10 +85,11 @@ test('a refused read before sign-in does not hide Share with a guest after it', 
   })
   await until(() => asked > 0, 'the signed-out read', 10_000)
   await promisesSettled()
-  expect(share()).toBeNull()
+  expect(await openHeaderOptions()).not.toContain('share')
   dispose?.()
   dispose = undefined
 
   open(async () => ({ shares: [] }))
-  await until(() => share() !== null, 'Share with a guest', 5_000)
+  await openHeaderOptions()
+  await until(() => headerOption('share') !== undefined, 'Share with a guest', 5_000)
 })

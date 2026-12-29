@@ -1165,14 +1165,21 @@ test.describe('agents', () => {
     })
     await open(page, `/agents/${workspace.id}/chn-launch`)
 
+    // On a phone the notice lies over the menu until it is closed.
+    await page
+      .getByRole('region', { name: 'Notifications' })
+      .getByRole('button', { name: /^(Close|Dismiss)/ })
+      .click()
     const download = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Save a copy' }).click()
+    await page.getByRole('button', { name: 'More options' }).click()
+    await page.getByRole('menuitem', { name: 'Save a copy' }).click()
     const file = await download
     expect(file.suggestedFilename()).toBe('Launch-plan.md')
     const copy = await readFile((await file.path())!, 'utf8')
     expect(copy).toMatch(/^# Launch plan\n\n\*\*Agent\*\* · /)
 
-    await page.getByRole('button', { name: 'Share with a guest' }).click()
+    await page.getByRole('button', { name: 'More options' }).click()
+    await page.getByRole('menuitem', { name: 'Share with a guest' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('button', { name: 'New guest link' }).click()
     await dialog.getByRole('textbox', { name: 'Your name, as the guest sees it' }).fill('Sam')

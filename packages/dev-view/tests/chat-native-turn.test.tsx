@@ -39,6 +39,29 @@ function draw(detail: 'minimal' | 'standard' | 'detailed' = 'detailed') {
   }
 }
 
+test('a conversation with an agent names it over its reply, with both times', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatTranscript
+        events={nativeClaudeTurnEvents}
+        resetKey="native:named"
+        repliesAs={{ name: 'Octy', avatar: () => <i data-face="" /> }}
+        inline
+      />
+    ),
+    host
+  )
+  const reply = host.querySelector('[data-message-role="assistant"], [data-role="assistant"]')
+  expect(reply?.textContent).toStartWith('Octy')
+  expect(reply?.querySelector('[data-face]')).not.toBeNull()
+  expect(reply?.querySelector('time')?.textContent).toMatch(/\d:\d\d/)
+  expect(host.querySelector('[data-chat-message-time]')).not.toBeNull()
+  dispose()
+  host.remove()
+})
+
 describe('a native Claude Code turn', () => {
   test('a Bash call is named by its own description, with the command beside it', () => {
     const facts = classifyToolCall({

@@ -236,8 +236,9 @@ function LeadTurnModelChoicesForClient(props: {
     () => new Map(models().map((model) => [providerName(model.provider), model.provider]))
   )
   // The same marks as the Dev chat picker. The workspace default runs on Pi Durable, so it wears Pi's.
-  const providerIcon = (provider: string) =>
-    provider === 'Workspace' ? (
+  const modelIcon = (provider: string) =>
+    // A line that cannot be picked names a reason, not a company.
+    provider === 'Not ready' || provider === 'Setup' ? undefined : provider === 'Workspace' ? (
       <HarnessMark harnessId="pi" name="Pi Durable" class="size-4" />
     ) : (
       <ProviderMark
@@ -265,7 +266,9 @@ function LeadTurnModelChoicesForClient(props: {
     >
       <ModelSelector
         label="Lead model"
-        providerIcon={providerIcon}
+        modelIcon={(model) => modelIcon(model.provider)}
+        // A pick that cannot run now: the lead itself runs on Pi Durable.
+        providerIcon={() => <HarnessMark harnessId="pi" name="Pi Durable" class="size-4" />}
         models={modelOptions('lead')}
         value={pickedId('lead')}
         searchThreshold={0}

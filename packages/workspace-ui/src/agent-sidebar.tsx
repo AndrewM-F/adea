@@ -1,9 +1,11 @@
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type {
   AgentSummary,
   ChannelReadStateSummary,
   ChannelSummary,
   WorkspaceSummary,
 } from '@adea-ai/types'
+import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
@@ -25,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
   SidebarNavButton,
@@ -75,6 +78,14 @@ import { keyedRows } from './keyed-rows'
 import { newConversationAgents } from './new-conversation-model'
 import { canonicalNotificationHref } from './notifications'
 import { staticIcon } from './static-icon'
+import { keepFocus } from './roam/keep-place'
+import type { RoamHost, RoamOpened } from './roam/session-host'
+import {
+  createRoamRows,
+  roamRowStatus,
+  roamSessionMenu,
+  type RoamRowAction,
+} from './roam/session-rows'
 import { shortcutAria, shortcutTooltip } from '@adea-ai/dev-view/shortcut-tooltip'
 import { SidebarToggleButton } from './sidebar-toggle-button'
 import { useViewActive } from './view-active'
@@ -82,12 +93,29 @@ import type { WorkspaceBreadcrumb } from './workspace-breadcrumbs'
 import {
   agentViewConversations,
   conversationDisplayLabel,
+  DEFAULT_DIRECT_TITLE,
+  listedConversations,
+  type ListedConversation,
   type WorkspaceNavigation,
 } from './workspace-model'
 
 const optionsIcon = staticIcon(Ellipsis)
 const deleteIcon = staticIcon(X)
 const groupIcon = staticIcon(Users)
+
+const RoamRowActionRunner = lazy(() =>
+  import('./roam/session-row-menu').then((module) => ({ default: module.RoamRowActionRunner }))
+)
+const RoamArchiveAction = lazy(() =>
+  import('./roam/archive-action').then((module) => ({ default: module.RoamArchiveAction }))
+)
+
+type RoamConversations = Readonly<{
+  host: RoamHost
+  onOpen: (opened: RoamOpened) => void
+  /** When the default creates a workspace conversation, keep the option to start one locally. */
+  offerLocalStart: boolean
+}>
 
 // The dialogs stay in their own dynamically imported module. A static import
 // here pulled `create-workspace-dialogs` (and the dialog primitives it shares)
@@ -138,6 +166,12 @@ type ConversationActions = Readonly<{
   onRename: (channel: ChannelSummary) => void
 }>
 
+/** What a row offers, in its ⋯ menu, its right-click menu and its × button alike. */
+type RowMenu = Readonly<{
+  items: readonly NavMenuItem[]
+  run: (id: NavMenuItemId) => void
+}>
+
 /** Runs a conversation menu item on `channel`. */
 function runConversationAction(
   id: NavMenuItemId,
@@ -155,7 +189,7 @@ const DELETE_TOOLTIP = 'Delete conversation'
 
 /** A conversation row's real menu and delete button, mounted on first use of the row. */
 function ConversationRowControls(props: {
-  channel: Accessor<ChannelSummary>
+  menu: Accessor<RowMenu>
   deleteLabel: string
   /** A press on the menu's placeholder mounted these controls: open the menu. */
   openMenu: boolean
@@ -163,10 +197,6 @@ function ConversationRowControls(props: {
   menuOpen: boolean
   onMenuOpenChange: (open: boolean) => void
   optionsLabel: string
-  onArchive: (channel: ChannelSummary) => void
-  onCopyLink: (channel: ChannelSummary) => void
-  onMarkUnread: (channel: ChannelSummary) => void
-  onRename: (channel: ChannelSummary) => void
   portalMount?: HTMLElement
   tooltips: boolean
   touchTarget?: 'comfortable'
@@ -202,8 +232,8 @@ function ConversationRowControls(props: {
           class="max-h-(--available-height) overflow-x-hidden overflow-y-auto"
         >
           <NavMenuItems
-            items={CONVERSATION_MENU}
-            onSelect={(id) => runConversationAction(id, props.channel(), props)}
+            items={props.menu().items}
+            onSelect={(id) => props.menu().run(id)}
             Item={DropdownMenuItem}
             Separator={DropdownMenuSeparator}
           />
@@ -217,7 +247,7 @@ function ConversationRowControls(props: {
         tooltip={props.tooltips ? DELETE_TOOLTIP : undefined}
         aria-label={props.deleteLabel}
         data-row-action="delete"
-        onClick={() => props.onArchive(props.channel())}
+        onClick={() => props.menu().run('delete')}
       >
         <X aria-hidden="true" />
       </ActionButton>
@@ -225,15 +255,18 @@ function ConversationRowControls(props: {
   )
 }
 
-function ConversationChannelRow(props: {
-  channel: Accessor<ChannelSummary>
+/** One conversation, whoever it is with: its agent's icon, its name, its mark and its options. */
+function ConversationRow(props: {
+  /** Nothing to do with it, as for someone who may only follow it: no buttons. */
+  menu: Accessor<RowMenu>
   icon: Accessor<JSX.Element>
+  /** Who it is with, said to a screen reader where only the icon shows it. */
+  agent?: Accessor<string | undefined>
+  /** The name on the row. */
   label: Accessor<string>
-  onArchive: (channel: ChannelSummary) => void
-  onCopyLink: (channel: ChannelSummary) => void
-  onMarkUnread: (channel: ChannelSummary) => void
+  /** The name that its buttons say, when that is more than the row's. */
+  fullLabel?: Accessor<string>
   onIntent?: () => void
-  onRename: (channel: ChannelSummary) => void
   onSelect: () => void
   /**
    * A right-click on the row: names the row for the list's context menu, or (in the mobile
@@ -241,7 +274,8 @@ function ConversationChannelRow(props: {
    */
   onContextMenu?: (event: MouseEvent, openRowMenu: () => void) => void
   selected: Accessor<boolean>
-  unread: Accessor<JSX.Element>
+  /** At the row's end while its buttons are away: the unread dot, or what its agent is doing. */
+  mark: Accessor<JSX.Element>
   /** Row menus mount inside the mobile sheet so they stay in its a11y tree. */
   portalMount?: HTMLElement
   /**
@@ -253,10 +287,11 @@ function ConversationChannelRow(props: {
   /** The compact sheet drops the comfortable rung so row labels keep room. */
   touchTarget?: 'comfortable'
 }) {
-  const optionsLabel = () => `Conversation options for ${props.label()}`
+  const fullLabel = () => props.fullLabel?.() ?? props.label()
+  const optionsLabel = () => `Conversation options for ${fullLabel()}`
   // The tooltip says what the button does; the accessible name also says which conversation,
   // since a title like "Octy" alone reads as deleting the agent.
-  const deleteLabel = () => `Delete conversation ${props.label()}`
+  const deleteLabel = () => `Delete conversation ${fullLabel()}`
   const tooltips = () => props.tooltips !== false
   // The menu, tooltips and their poppers mount when the row is first used;
   // until then each action is a look-alike placeholder (see row-actions).
@@ -286,7 +321,7 @@ function ConversationChannelRow(props: {
             tooltip={tooltips()}
             touchTarget={props.touchTarget}
             aria-label={deleteLabel()}
-            onActivate={() => props.onArchive(props.channel())}
+            onActivate={() => props.menu().run('delete')}
           >
             {deleteIcon()}
           </RowActionPlaceholder>
@@ -294,16 +329,12 @@ function ConversationChannelRow(props: {
       }
     >
       <ConversationRowControls
-        channel={props.channel}
+        menu={props.menu}
         deleteLabel={deleteLabel()}
         openMenu={actions.takePress('options')}
         menuOpen={menuOpen()}
         onMenuOpenChange={setMenuOpen}
         optionsLabel={optionsLabel()}
-        onArchive={props.onArchive}
-        onCopyLink={props.onCopyLink}
-        onMarkUnread={props.onMarkUnread}
-        onRename={props.onRename}
         portalMount={props.portalMount}
         tooltips={tooltips()}
         touchTarget={props.touchTarget}
@@ -322,19 +353,24 @@ function ConversationChannelRow(props: {
         })
       }
     >
-      <SidebarNavRow actions={controls}>
+      <SidebarNavRow actions={props.menu().items.length > 0 ? controls : undefined}>
         <SidebarNavItem
           as="button"
           type="button"
           active={props.selected()}
-          trailing={props.unread()}
+          trailing={props.mark()}
           data-conventional-nav-item=""
           onClick={() => props.onSelect()}
           onPointerEnter={() => props.onIntent?.()}
           onFocus={() => props.onIntent?.()}
         >
           {props.icon()}
-          <SidebarNavLabel>{props.label()}</SidebarNavLabel>
+          <SidebarNavLabel>
+            <Show when={props.agent?.()}>
+              {(agent) => <span class="visually-hidden">{`${agent()} · `}</span>}
+            </Show>
+            {props.label()}
+          </SidebarNavLabel>
         </SidebarNavItem>
       </SidebarNavRow>
     </div>
@@ -434,6 +470,7 @@ function NewConversationMenu(props: {
   agents: readonly AgentSummary[]
   disabled?: boolean
   onStart: (agentId: string) => void
+  onStartLocal?: () => void
   portalMount?: HTMLElement
   tooltips?: boolean
   touchTarget?: 'comfortable'
@@ -447,8 +484,14 @@ function NewConversationMenu(props: {
         size="icon-xs"
         class="w-4"
         touchTarget={props.touchTarget}
-        tooltip={props.tooltips === false ? undefined : 'Start with another Agent'}
-        aria-label="Start with another Agent"
+        tooltip={
+          props.tooltips === false
+            ? undefined
+            : props.onStartLocal
+              ? 'Conversation choices'
+              : 'Start with another Agent'
+        }
+        aria-label={props.onStartLocal ? 'Conversation choices' : 'Start with another Agent'}
         disabled={props.disabled}
         data-new-conversation-menu=""
       >
@@ -479,23 +522,45 @@ function NewConversationMenu(props: {
             </DropdownMenuGroup>
           )}
         </MenuSearch>
+        <Show when={props.onStartLocal}>
+          <DropdownMenuGroup>
+            <DropdownMenuItem onSelect={() => props.onStartLocal?.()}>
+              <AgentAvatarMark src={OCTY_FACE_SRC} class="size-4 shrink-0" />
+              Octy on this device
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </Show>
       </DropdownMenuContent>
     </DropdownMenu>
   )
 }
 
+// Made once per row; only its words follow the read state. No numbered badges: the accent dot
+// marks unread and the count is announced as words.
+function unreadMark(words: Accessor<string | undefined>) {
+  return (
+    <Show when={words()}>
+      {(text) => (
+        <span class="conventional-unread-badge">
+          <DotBadge />
+          <span class="visually-hidden">{text()}</span>
+        </span>
+      )}
+    </Show>
+  )
+}
+
 /**
- * The selected workspace's Conversations section: the durable agents' direct
- * conversations, then group conversations. "+" is the one way to start a conversation: it opens a
- * New conversation with the default Agent (the workspace lead), and the chevron beside it starts one
- * with any other active Agent, as New session's chevron picks an execution mode. Presentational: the
- * host owns the data and every action.
+ * One Conversations section for workspace and machine-local chats. The plus starts with the
+ * workspace lead; its chevron offers other agents and, when different from the default, Octy on
+ * this device. The host owns the data and actions.
  */
 function ConversationsSection(props: {
   agents: readonly AgentSummary[]
   createDisabled?: boolean
   directChannels: readonly ChannelSummary[]
   groupChannels: readonly ChannelSummary[]
+  roamConversations?: RoamConversations
   /** An empty New conversation is open: it is listed first, as the current row, until it is sent. */
   newConversationActive?: boolean
   readState: readonly ChannelReadStateSummary[]
@@ -517,9 +582,10 @@ function ConversationsSection(props: {
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
   // Who a conversation can start with, the default (the lead) first.
   const startChoices = createMemo(() => newConversationAgents(props.agents))
-  // The default lane reads as the Agent; a named topic keeps its title, so several
-  // topics with one Agent stay distinguishable in the list.
-  const directLabel = (channel: ChannelSummary) => conversationDisplayLabel(channel, agentById())
+  // Read once: the parent builds the value where it is read, and a menu's work starts where Solid
+  // allows no new computation.
+  const roam = createMemo(() => props.roamConversations)
+  const localStart = () => roam()?.offerLocalStart === true
   const readStateByChannel = createMemo(
     () => new Map(props.readState.map((state) => [state.channelId, state]))
   )
@@ -533,17 +599,19 @@ function ConversationsSection(props: {
       props.readState
     )
   )
-  const leadFirst = () => ordered().direct
-  const groupsByActivity = () => ordered().group
-  const directChannelRows = keyedRows(
-    leadFirst,
-    (channel) => channel.id,
-    (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
+  const local = createRoamRows(
+    () => roam()?.host,
+    (opened) => roam()?.onOpen(opened)
   )
-  const groupChannelRows = keyedRows(
-    groupsByActivity,
-    (channel) => channel.id,
-    (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
+  const [localAction, setLocalAction] = createSignal<RoamRowAction>()
+  const rows = keyedRows(
+    () => listedConversations(ordered(), local.rows(), props.agents, props.readState),
+    (listed) => `${listed.kind}:${listed.id}`,
+    (previous, next) =>
+      previous.kind === 'channel' && next.kind === 'channel'
+        ? previous.channel.version === next.channel.version &&
+          previous.channel.updatedAt === next.channel.updatedAt
+        : previous.kind === 'local' && next.kind === 'local' && previous.session === next.session
   )
   // What a row's unread mark announces, or nothing. Text, not an element: a
   // read-state refresh changes the words beside a dot that is already there.
@@ -566,72 +634,101 @@ function ConversationsSection(props: {
    * Inside the mobile sheet (`portalMount`) the row's own ⋯ menu opens instead, since the context
    * menu portals to the body, outside the sheet's focus trap.
    */
-  let pendingMenuChannel: ChannelSummary | undefined
-  const [menuChannel, setMenuChannel] = createSignal<ChannelSummary>()
-  const rowContextMenu = (channel: ChannelSummary, event: MouseEvent, openRowMenu: () => void) => {
+  let pendingMenu: RowMenu | undefined
+  const [shownMenu, setShownMenu] = createSignal<RowMenu>()
+  const rowContextMenu = (menu: RowMenu, event: MouseEvent, openRowMenu: () => void) => {
+    if (menu.items.length === 0) return
     if (props.portalMount) {
       event.preventDefault()
       openRowMenu()
       return
     }
-    pendingMenuChannel = channel
+    pendingMenu = menu
   }
-  // `label` is a getter so a row renames when the agent list settles.
-  const row = (
-    channel: Accessor<ChannelSummary>,
-    icon: Accessor<JSX.Element>,
-    label: Accessor<string>
-  ) => {
+  const channelRow = (channel: Accessor<ChannelSummary>) => {
+    // The icon follows the kind, not every refreshed copy of the channel.
+    const kind = createMemo(() => channel().kind)
+    const agent = () => agentById().get(channel().agentId ?? '')
+    // The default lane reads as its Agent. A named topic is called by its title: the icon says
+    // whose it is, and so do the words for a screen reader.
+    const named = () => kind() === 'direct_agent' && channel().title !== DEFAULT_DIRECT_TITLE
+    const fullLabel = () => conversationDisplayLabel(channel(), agentById())
     const unread = createMemo(() => unreadLabel(channel().id))
-    // Made once per row; only its words follow the read state. No numbered
-    // badges: the accent dot marks unread and the count is announced as words.
-    const badge = (
-      <Show when={unread()}>
-        {(text) => (
-          <span class="conventional-unread-badge">
-            <DotBadge />
-            <span class="visually-hidden">{text()}</span>
-          </span>
-        )}
-      </Show>
-    )
+    const mark = unreadMark(unread)
+    const menu = (): RowMenu => {
+      const current = channel()
+      return {
+        items: CONVERSATION_MENU,
+        run: (id) => runConversationAction(id, current, props),
+      }
+    }
     return (
-      <ConversationChannelRow
-        channel={channel}
-        icon={icon}
-        label={label}
-        onArchive={props.onArchive}
-        onCopyLink={props.onCopyLink}
-        onMarkUnread={props.onMarkUnread}
-        onRename={props.onRename}
+      <ConversationRow
+        menu={menu}
+        icon={() =>
+          kind() === 'direct_agent' ? (
+            <AgentAvatarMark src={agentAvatarSrc(agent())} class="size-4 shrink-0" />
+          ) : (
+            groupIcon()
+          )
+        }
+        agent={() => (named() ? (agent()?.name ?? 'Agent') : undefined)}
+        label={() => (named() ? channel().title : fullLabel())}
+        fullLabel={fullLabel}
         onIntent={() => props.onIntent?.(channel().id)}
         onSelect={() => props.onSelect(channel().id)}
-        onContextMenu={(event, openRowMenu) => rowContextMenu(channel(), event, openRowMenu)}
+        onContextMenu={(event, openRowMenu) => rowContextMenu(menu(), event, openRowMenu)}
         selected={() => isSelected(channel().id)}
-        unread={() => badge}
+        mark={() => mark}
         portalMount={props.portalMount}
         tooltips={props.tooltips}
         touchTarget={props.touchTarget}
       />
     )
   }
-  const renderLocalChannel = (channel: Accessor<ChannelSummary>) => {
-    // The icon follows the kind, not every refreshed copy of the channel.
-    const kind = createMemo(() => channel().kind)
-    return row(
-      channel,
-      () =>
-        kind() === 'direct_agent' ? (
-          <AgentAvatarMark
-            src={agentAvatarSrc(agentById().get(channel().agentId ?? ''))}
-            class="size-4 shrink-0"
-          />
-        ) : (
-          groupIcon()
-        ),
-      () => (channel().kind === 'direct_agent' ? directLabel(channel()) : channel().title)
+  const localRow = (session: Accessor<RoamSessionRow>) => {
+    const { host } = untrack(() => roam()!)
+    const status = createMemo(() =>
+      roamRowStatus(session().status, host.needsYou().has(session().id))
+    )
+    const unread = unreadMark(() =>
+      !status() && session().status === 'unread' ? 'Unread' : undefined
+    )
+    const mark = (
+      <Show when={status()} fallback={unread}>
+        {(shown) => (
+          <span class="conventional-unread-badge">
+            <StatusChip compact tone={shown().tone} label={shown().label} />
+          </span>
+        )}
+      </Show>
+    )
+    const menu = (): RowMenu => {
+      const current = session()
+      return {
+        items: host.roam() ? roamSessionMenu(current.role) : [],
+        run: (id) => setLocalAction({ id, session: current }),
+      }
+    }
+    return (
+      <ConversationRow
+        menu={menu}
+        icon={() => <AgentAvatarMark src={OCTY_FACE_SRC} class="size-4 shrink-0" />}
+        label={() => session().name}
+        onSelect={() => roam()?.onOpen({ kind: 'session', session: session().id })}
+        onContextMenu={(event, openRowMenu) => rowContextMenu(menu(), event, openRowMenu)}
+        selected={() => local.openId() === session().id}
+        mark={() => mark}
+        portalMount={props.portalMount}
+        tooltips={props.tooltips}
+        touchTarget={props.touchTarget}
+      />
     )
   }
+  const renderRow = (listed: Accessor<ListedConversation>) =>
+    untrack(() => listed().kind) === 'local'
+      ? localRow(() => (listed() as Extract<ListedConversation, { kind: 'local' }>).session)
+      : channelRow(() => (listed() as Extract<ListedConversation, { kind: 'channel' }>).channel)
   return (
     <SidebarNavSection
       label="Conversations"
@@ -657,7 +754,7 @@ function ConversationsSection(props: {
           >
             <Plus aria-hidden="true" />
           </ActionButton>
-          <Show when={startChoices().length > 1}>
+          <Show when={startChoices().length > 1 || localStart()}>
             <NewConversationMenu
               agents={startChoices()}
               disabled={props.createDisabled}
@@ -665,7 +762,19 @@ function ConversationsSection(props: {
               tooltips={props.tooltips}
               touchTarget={props.touchTarget}
               onStart={(agentId) => props.onCreateConversation(agentId)}
+              onStartLocal={localStart() ? () => roam()?.onOpen({ kind: 'new' }) : undefined}
             />
+          </Show>
+          <Show when={roam()}>
+            {(shown) => (
+              <Loading fallback={null}>
+                <RoamArchiveAction
+                  host={shown().host}
+                  tooltips={props.tooltips}
+                  touchTarget={props.touchTarget}
+                />
+              </Loading>
+            )}
           </Show>
         </span>
       }
@@ -675,14 +784,23 @@ function ConversationsSection(props: {
           class="contents"
           data-conversation-menu=""
           onContextMenu={(event: MouseEvent) => {
-            const channel = pendingMenuChannel
-            pendingMenuChannel = undefined
+            const menu = pendingMenu
+            pendingMenu = undefined
             // Outside a conversation there is nothing to offer: no menu, and no browser menu.
-            if (!channel) event.preventDefault()
-            else setMenuChannel(channel)
+            if (!menu) event.preventDefault()
+            else setShownMenu(menu)
           }}
         >
-          <div class="conventional-sidebar__nav-nested">
+          <div ref={keepFocus} class="conventional-sidebar__nav-nested">
+            <Show when={roam()?.host.sessions.ended()}>
+              <SidebarNavItem
+                as="button"
+                type="button"
+                onClick={() => roam()?.host.sessions.retry()}
+              >
+                <SidebarNavLabel>Not connected. Try again</SidebarNavLabel>
+              </SidebarNavItem>
+            </Show>
             <Show when={props.newConversationActive}>
               <SidebarNavRow>
                 <SidebarNavItem
@@ -695,21 +813,25 @@ function ConversationsSection(props: {
                   // Already open: starting again would address it to the default Agent.
                   onClick={() => props.onShowNewConversation()}
                 >
-                  <MessageCircle aria-hidden="true" />
+                  <Show
+                    when={roam()?.host.opened()?.kind === 'new'}
+                    fallback={<MessageCircle aria-hidden="true" />}
+                  >
+                    <AgentAvatarMark src={OCTY_FACE_SRC} class="size-4 shrink-0" />
+                  </Show>
                   <SidebarNavLabel>New conversation</SidebarNavLabel>
                 </SidebarNavItem>
               </SidebarNavRow>
             </Show>
-            <For each={directChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
-            <For each={groupChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
+            <For each={rows()}>{(entry) => renderRow(entry.item)}</For>
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent class="max-h-(--available-height) overflow-x-hidden overflow-y-auto">
-          <Show when={menuChannel()}>
-            {(channel) => (
+          <Show when={shownMenu()}>
+            {(menu) => (
               <NavMenuItems
-                items={CONVERSATION_MENU}
-                onSelect={(id) => runConversationAction(id, channel(), props)}
+                items={menu().items}
+                onSelect={(id) => menu().run(id)}
                 Item={ContextMenuItem}
                 Separator={ContextMenuSeparator}
               />
@@ -717,6 +839,22 @@ function ConversationsSection(props: {
           </Show>
         </ContextMenuContent>
       </ContextMenu>
+      <Show when={localAction()} keyed>
+        {(action) => (
+          <Show when={roam()?.host.roam()}>
+            {(connection) => (
+              <Loading fallback={null}>
+                <RoamRowActionRunner
+                  roam={connection()}
+                  action={action}
+                  onHidden={local.hide}
+                  onDone={() => setLocalAction(undefined)}
+                />
+              </Loading>
+            )}
+          </Show>
+        )}
+      </Show>
     </SidebarNavSection>
   )
 }
@@ -815,9 +953,8 @@ type Props = Readonly<{
   onOpenAgents: () => void
   /** Opens the Synced section; Agent view only, so Virtual view leaves it out. */
   onOpenSynced?: () => void
-  /** Conversations of another kind, listed below the workspace's own. `close` shuts the sheet. */
-  moreConversations?: (close: () => void) => JSX.Element
-  /** One of those is unread, so Mark all read has work. */
+  roamConversations?: RoamConversations
+  /** A machine-local conversation is unread, so Mark all read has work. */
   moreUnread?: boolean
   onRenameChannel: (channel: ChannelSummary, title: string) => Promise<void>
   onSelectChannel: (channelId: string) => void
@@ -999,11 +1136,11 @@ export function AgentSidebar(props: Props) {
   const archiveChannel = (channel: ChannelSummary) => {
     if (pendingDeletes.has(channel.id)) return
     setActionError(null)
-    const keepFocus = neighbourOfFocusedRow()
+    const nextFocus = neighbourOfFocusedRow()
     // Read before the row leaves the list, so the next conversation is the one below it.
     const shown = shownConversations()
     setDeleting((current) => new Set(current).add(channel.id))
-    keepFocus?.focus()
+    nextFocus?.focus()
     const duration = props.deleteUndoMs ?? DELETE_UNDO_MS
     const movedTo = leaveDeleted(channel, shown)
     pendingDeletes.set(channel.id, { channel, toastId: undefined, movedTo })
@@ -1061,6 +1198,17 @@ export function AgentSidebar(props: Props) {
     const closeSheet = () => {
       if (context.mobile) props.onToggleMobile(false)
     }
+    const roamConversations = createMemo(() => {
+      const roam = props.roamConversations
+      if (!roam) return undefined
+      return {
+        ...roam,
+        onOpen: (opened: RoamOpened) => {
+          roam.onOpen(opened)
+          closeSheet()
+        },
+      }
+    })
     return (
       <nav class="workspace-agent-sidebar" aria-label="Conversations">
         <GlobalQuickActions
@@ -1085,6 +1233,7 @@ export function AgentSidebar(props: Props) {
           createDisabled={props.workspaceReady === false}
           directChannels={listed(props.navigation.directAgentChannels)}
           groupChannels={listed(props.navigation.groupChannels)}
+          roamConversations={roamConversations()}
           newConversationActive={props.view === 'agent' && props.newConversationActive}
           readState={props.readState}
           selectedChannelId={highlightedChannelId()}
@@ -1106,7 +1255,6 @@ export function AgentSidebar(props: Props) {
           tooltips={rowTooltips}
           touchTarget={rowTouchTarget}
         />
-        {props.moreConversations?.(closeSheet)}
       </nav>
     )
   }

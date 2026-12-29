@@ -20,8 +20,9 @@ import {
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { CHAT_INPUT_FRAME_CLASS } from '@adea-ai/dev-view/chat/chat-input'
-import { Download, Info, MailCheck, Search, Share2, UserPlus } from '@lucide/solid'
+import { Download, Info, MailCheck, Search, Share2, UserPlus, Users } from '@lucide/solid'
 import {
+  type Accessor,
   createEffect,
   createMemo,
   createSignal,
@@ -162,9 +163,15 @@ import { groupAddressedAgentIds, groupMentionAgents, groupMessageFields } from '
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { PrivateContentResolver } from './platform'
 import { AgentStatusBadge } from './agent-status'
-import { ConversationPeople, peopleForConversation } from './conversation-people'
+import {
+  ConversationHeader,
+  type ConversationHeaderOption,
+  ConversationOptions,
+} from './conversation-header'
+import { AVATAR_GROUP_MIN, ConversationPeople, peopleForConversation } from './conversation-people'
+import { DEFAULT_DIRECT_TITLE } from './workspace-model'
 import { useViewActive } from './view-active'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { deviceDateFormat } from './device-date-format'
 
 /**
@@ -355,8 +362,6 @@ export function ConversationSurface(props: {
   onOpenDetails?: () => void
   /** Opens conversation search; without it the header leaves the button out. */
   onOpenSearch?: () => void
-  /** Shown before the title, such as a back link on a page with no sidebar. */
-  headerLeading?: JSX.Element
   /**
    * The host's own bar already names this conversation (Octy on a phone and on the web): the header
    * keeps its people and actions and leaves out the title, the Agent's status and Mark read, since
@@ -372,7 +377,7 @@ export function ConversationSurface(props: {
   onMarkThreadUnread: (rootId: string) => Promise<void>
   /**
    * Whether this conversation reads as unread (marked unread, or new messages). The header's
-   * Mark read button is disabled, "Already read", when this is false. Left out, it stays enabled.
+   * Mark read option is disabled, "Already read", when this is false. Left out, it stays enabled.
    */
   unread?: boolean
   onThreadDraftChange: (value: string) => void
@@ -1728,6 +1733,211 @@ export function ConversationSurface(props: {
     return () => clearTimeout(timer)
   })
 
+  // The header: the same bar for every agent (conversation-header.tsx).
+  const renderHeader = (channel: Accessor<ChannelSummary>) => {
+    const namedTopic = () => directAgent() && channel().title !== DEFAULT_DIRECT_TITLE
+    const headerTitle = () =>
+      directAgent() && !namedTopic() ? directAgent()!.name : channel().title
+    const headerSubtitle = () => {
+      const agent = directAgent()
+      if (agent) return namedTopic() ? agent.name : 'Direct Conversation'
+      if (channel().kind === 'direct_agent') return 'Direct Conversation'
+      return channel().kind === 'project' ? 'Project conversation' : 'Group conversation'
+    }
+    const headerStatus = () => (
+      <Show when={directAgent()}>
+        {(agent) => (
+          <Show
+            when={isWorkspaceLeadConversation(channel(), directAgent()) ? props.client : undefined}
+            keyed
+            fallback={<AgentStatusBadge agent={agent()} />}
+          >
+            {(client) => (
+              <Loading fallback={null}>
+                <LeadAgentStatus agent={agent()} client={client} workspaceId={props.workspaceId} />
+              </Loading>
+            )}
+          </Show>
+        )}
+      </Show>
+    )
+    // A group's roster has a row of its own, and a one-to-one's agent is the header's picture.
+    const headerPeople = () => (
+      <Show
+        when={
+          !(isActiveGroup() && addressing()) &&
+          (props.titledByHost ||
+            !directAgent() ||
+            conversationPeopleRows().length >= AVATAR_GROUP_MIN)
+        }
+        fallback={props.titledByHost ? <span /> : undefined}
+      >
+        <ConversationPeople people={conversationPeopleRows()} />
+      </Show>
+    )
+    const headerActions = () => (
+      <>
+        <Show when={props.onOpenSearch}>
+          {(openSearch) => (
+            <ActionButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Search this conversation"
+              tooltip={`Search this conversation (${platformModifierKey()}+F)`}
+              tooltipSide="top"
+              onClick={() => openSearch()()}
+            >
+              <Search aria-hidden="true" />
+            </ActionButton>
+          )}
+        </Show>
+        <Show when={canAddPeople()}>
+          <ActionButton
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Add people or agents"
+            tooltip="Add people or agents"
+            tooltipSide="top"
+            data-conversation-add-people=""
+            onClick={() => setAddingPeople(true)}
+          >
+            <UserPlus aria-hidden="true" />
+          </ActionButton>
+        </Show>
+        <Show when={props.onOpenDetails}>
+          {(openDetails) => (
+            <ActionButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Open conversation details"
+              tooltip="Open conversation details"
+              tooltipSide="top"
+              onClick={() => openDetails()()}
+            >
+              <Info aria-hidden="true" />
+            </ActionButton>
+          )}
+        </Show>
+      </>
+    )
+    const headerOptions = createMemo<readonly ConversationHeaderOption[]>(() => {
+      const { onSaveCopy } = props
+      const read = props.unread === false
+      return [
+        ...(guestSharesAvailable() && props.guestShares
+          ? [
+              {
+                id: 'share',
+                label: 'Share with a guest',
+                icon: Share2,
+                onSelect: () => setSharingWithGuest(true),
+              },
+            ]
+          : []),
+        ...(onSaveCopy
+          ? [
+              {
+                id: 'save-copy',
+                label: 'Save a copy',
+                icon: Download,
+                onSelect: () => onSaveCopy(),
+              },
+            ]
+          : []),
+        // Mark unread is in the conversation's menu in the sidebar (and its shortcut).
+        ...(props.titledByHost
+          ? []
+          : [
+              {
+                id: 'mark-read',
+                label: read ? 'Already read' : 'Mark read',
+                icon: MailCheck,
+                disabled: read || latestRootSequence() === 0,
+                onSelect: () =>
+                  void props.onMarkRead(latestRootSequence()).catch(() => {
+                    notifyError('The conversation could not be marked read.', {
+                      key: READ_MARK_NOTICE,
+                    })
+                  }),
+              },
+            ]),
+      ]
+    })
+    const headerRest = () => (
+      <>
+        <Show when={isActiveGroup() ? addressing() : undefined}>
+          {(value) => (
+            <Loading fallback={null}>
+              <GroupRoster addressing={value()} />
+            </Loading>
+          )}
+        </Show>
+        <Show when={sharingWithGuest() ? props.guestShares : undefined}>
+          {(guestShares) => (
+            <Loading fallback={null}>
+              <GuestShareDialog
+                client={props.client}
+                workspaceId={props.workspaceId}
+                channelId={channel().id}
+                title={directAgent() ? directAgent()!.name : channel().title}
+                messages={rootMessages()}
+                agents={agentById()}
+                currentUserId={props.currentUserId}
+                linkOrigin={guestShares().linkOrigin}
+                onUseSuggestion={(text) =>
+                  props.onDraftChange(props.draft.trim() ? `${props.draft}\n\n${text}` : text)
+                }
+                onClose={() => setSharingWithGuest(false)}
+              />
+            </Loading>
+          )}
+        </Show>
+        <Show when={addingPeople() && canAddPeople()}>
+          <Loading fallback={null}>
+            <DirectConversationAddPeople
+              agents={props.agents}
+              channel={channel()}
+              client={props.client}
+              currentUserId={props.currentUserId}
+              onClose={() => setAddingPeople(false)}
+              workspaceId={props.workspaceId}
+            />
+          </Loading>
+        </Show>
+      </>
+    )
+    return (
+      <Show
+        when={props.titledByHost}
+        fallback={
+          <ConversationHeader
+            agent={directAgent()}
+            glyph={directAgent() ? undefined : <Users aria-hidden="true" />}
+            title={headerTitle()}
+            subtitle={headerSubtitle()}
+            status={headerStatus()}
+            people={headerPeople()}
+            actions={headerActions()}
+            options={headerOptions()}
+          >
+            {headerRest()}
+          </ConversationHeader>
+        }
+      >
+        <header class="border-border border-b px-3">
+          <div class="flex min-h-11 items-center justify-between gap-3 py-1">
+            {headerPeople() ?? <span />}
+            <div class="ml-auto flex items-center justify-end gap-1">
+              {headerActions()}
+              <ConversationOptions options={headerOptions()} />
+            </div>
+          </div>
+          {headerRest()}
+        </header>
+      </Show>
+    )
+  }
+
   return (
     <Show
       when={props.channel}
@@ -1898,205 +2108,7 @@ export function ConversationSurface(props: {
               />
             </>
           }
-          header={
-            <header
-              class={
-                props.titledByHost
-                  ? 'border-border border-b px-3'
-                  : '@container border-border bg-card border-b px-5 py-1.5'
-              }
-            >
-              <div
-                class={
-                  props.titledByHost
-                    ? 'flex min-h-11 items-center justify-between gap-3 py-1'
-                    : 'flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1'
-                }
-              >
-                <Show when={!props.titledByHost}>
-                  <div class="flex min-w-56 flex-1 items-center gap-3">
-                    {props.headerLeading}
-                    <div class="min-w-0">
-                      <Text variant="overline" as="p">
-                        <span class="block truncate">
-                          {channel().kind === 'project'
-                            ? 'Project conversation'
-                            : channel().kind === 'direct_agent'
-                              ? 'Direct Conversation'
-                              : 'Group conversation'}
-                        </span>
-                      </Text>
-                      <Heading as="h1" size="section" data-conversation-title>
-                        {directAgent() ? directAgent()!.name : channel().title}
-                      </Heading>
-                    </div>
-                  </div>
-                </Show>
-                <Show when={!(isActiveGroup() && addressing())} fallback={<span />}>
-                  <ConversationPeople people={conversationPeopleRows()} />
-                </Show>
-                <div
-                  class={cn(
-                    'ml-auto flex items-center justify-end gap-1',
-                    !props.titledByHost && 'flex-wrap @2xl:flex-1'
-                  )}
-                >
-                  <Show when={props.titledByHost ? undefined : directAgent()}>
-                    {(agent) => (
-                      <Show
-                        when={
-                          isWorkspaceLeadConversation(channel(), directAgent())
-                            ? props.client
-                            : undefined
-                        }
-                        keyed
-                        fallback={<AgentStatusBadge agent={agent()} />}
-                      >
-                        {(client) => (
-                          <Loading fallback={null}>
-                            <LeadAgentStatus
-                              agent={agent()}
-                              client={client}
-                              workspaceId={props.workspaceId}
-                            />
-                          </Loading>
-                        )}
-                      </Show>
-                    )}
-                  </Show>
-                  <Show when={props.onOpenSearch}>
-                    {(openSearch) => (
-                      <ActionButton
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Search this conversation"
-                        tooltip={`Search this conversation (${platformModifierKey()}+F)`}
-                        tooltipSide="top"
-                        onClick={() => openSearch()()}
-                      >
-                        <Search aria-hidden="true" />
-                      </ActionButton>
-                    )}
-                  </Show>
-                  <Show when={guestSharesAvailable() ? props.guestShares : undefined}>
-                    <ActionButton
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Share with a guest"
-                      tooltip="Share with a guest"
-                      tooltipSide="top"
-                      data-conversation-guest-share=""
-                      onClick={() => setSharingWithGuest(true)}
-                    >
-                      <Share2 aria-hidden="true" />
-                    </ActionButton>
-                  </Show>
-                  <Show when={props.onSaveCopy}>
-                    {(saveCopy) => (
-                      <ActionButton
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Save a copy"
-                        tooltip="Save a copy"
-                        tooltipSide="top"
-                        onClick={() => saveCopy()()}
-                      >
-                        <Download aria-hidden="true" />
-                      </ActionButton>
-                    )}
-                  </Show>
-                  <Show when={canAddPeople()}>
-                    <ActionButton
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Add people or agents"
-                      tooltip="Add people or agents"
-                      tooltipSide="top"
-                      data-conversation-add-people=""
-                      onClick={() => setAddingPeople(true)}
-                    >
-                      <UserPlus aria-hidden="true" />
-                    </ActionButton>
-                  </Show>
-                  {/* Stateful: a conversation already read has nothing to mark. Mark unread is
-                      in the conversation's menu in the sidebar (and its shortcut). */}
-                  <Show when={!props.titledByHost}>
-                    <ActionButton
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Mark conversation read"
-                      tooltip={props.unread === false ? 'Already read' : 'Mark conversation read'}
-                      tooltipSide="top"
-                      data-conversation-read-state={props.unread === false ? 'read' : 'unread'}
-                      disabled={props.unread === false || latestRootSequence() === 0}
-                      onClick={() =>
-                        void props.onMarkRead(latestRootSequence()).catch(() => {
-                          notifyError('The conversation could not be marked read.', {
-                            key: READ_MARK_NOTICE,
-                          })
-                        })
-                      }
-                    >
-                      <MailCheck aria-hidden="true" />
-                    </ActionButton>
-                  </Show>
-                  <Show when={props.onOpenDetails}>
-                    {(openDetails) => (
-                      <ActionButton
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Open conversation details"
-                        tooltip="Open conversation details"
-                        tooltipSide="top"
-                        onClick={() => openDetails()()}
-                      >
-                        <Info aria-hidden="true" />
-                      </ActionButton>
-                    )}
-                  </Show>
-                </div>
-              </div>
-              <Show when={isActiveGroup() ? addressing() : undefined}>
-                {(value) => (
-                  <Loading fallback={null}>
-                    <GroupRoster addressing={value()} />
-                  </Loading>
-                )}
-              </Show>
-              <Show when={sharingWithGuest() ? props.guestShares : undefined}>
-                {(guestShares) => (
-                  <Loading fallback={null}>
-                    <GuestShareDialog
-                      client={props.client}
-                      workspaceId={props.workspaceId}
-                      channelId={channel().id}
-                      title={directAgent() ? directAgent()!.name : channel().title}
-                      messages={rootMessages()}
-                      agents={agentById()}
-                      currentUserId={props.currentUserId}
-                      linkOrigin={guestShares().linkOrigin}
-                      onUseSuggestion={(text) =>
-                        props.onDraftChange(props.draft.trim() ? `${props.draft}\n\n${text}` : text)
-                      }
-                      onClose={() => setSharingWithGuest(false)}
-                    />
-                  </Loading>
-                )}
-              </Show>
-              <Show when={addingPeople() && canAddPeople()}>
-                <Loading fallback={null}>
-                  <DirectConversationAddPeople
-                    agents={props.agents}
-                    channel={channel()}
-                    client={props.client}
-                    currentUserId={props.currentUserId}
-                    onClose={() => setAddingPeople(false)}
-                    workspaceId={props.workspaceId}
-                  />
-                </Loading>
-              </Show>
-            </header>
-          }
+          header={renderHeader(channel)}
           thread={threadColumn()}
         >
           {/* With Tasks open, the thread opens there at the sidebar's width, not as a column. */}
