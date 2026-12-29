@@ -91,7 +91,7 @@ export function GuestLinkSettings(props: { client: Relay; workspaceId: string })
           if (read !== 'hidden' && workspaceId === props.workspaceId) setPolicy(read)
         })
         .catch(() => {
-          toast.error('Guest link settings could not be read.', { persistent: false })
+          toast.error('Guest link settings could not be read.')
         })
     }
   )
@@ -108,7 +108,7 @@ export function GuestLinkSettings(props: { client: Relay; workspaceId: string })
           : 'Every open guest link in this workspace stopped working.',
       })
     } catch {
-      toast.error('Guest links could not be changed. Try again.', { persistent: false })
+      toast.error('Guest links could not be changed. Try again.')
     } finally {
       setSaving(false)
     }

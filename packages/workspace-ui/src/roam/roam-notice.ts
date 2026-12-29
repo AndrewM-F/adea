@@ -20,5 +20,5 @@ export function roamNotice(what: string, error: unknown): void {
     error instanceof RoamError
       ? ((error.reason ? REASONS[error.reason] : undefined) ?? CODES[error.code])
       : undefined
-  toast.error(why ? `${what} ${why}` : what, { persistent: false })
+  toast.error(why ? `${what} ${why}` : what)
 }

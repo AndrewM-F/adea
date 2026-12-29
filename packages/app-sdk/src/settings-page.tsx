@@ -105,10 +105,7 @@ function SecretControl(
       setDraft('')
       props.onSecretChange?.(field.key)
     } catch (error) {
-      failureToast = toast.error(`Not saved: ${errorText(error)}`, {
-        persistent: false,
-        duration: 7000,
-      })
+      failureToast = toast.error(`Not saved: ${errorText(error)}`)
     } finally {
       setBusy(false)
     }

@@ -118,23 +118,8 @@ function defaultStorage(): KeyValueStorage | undefined {
 
 const TOAST_REGION = 'source-control'
 
-/**
- * Error toasts leave on their own: a failed "check again" is one of a stream
- * of retries, so the toast takes a timer above the region's 5 s default —
- * long enough to read, short enough that it does not sit on screen until it
- * is dismissed. Published `toast.error` defaults to persistent (an error the
- * user missed is a failure unreported) and takes the override since
- * @adea-ai/ui 0.113.1, so the funnel states its timer right on the call.
- */
-const ERROR_TOAST_DURATION_MS = 7000
-
 function notifyOf(message: string, tone: 'success' | 'error', region: string | undefined): number {
-  if (tone === 'error')
-    return toast.error(message, {
-      region,
-      persistent: false,
-      duration: ERROR_TOAST_DURATION_MS,
-    })
+  if (tone === 'error') return toast.error(message, { region })
   return toast.success(message, { region })
 }
 

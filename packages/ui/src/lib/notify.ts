@@ -17,14 +17,11 @@ export type NotifyOptions = Readonly<{
    * loop or a repeated failure never stacks copies.
    */
   key?: string
-  /** Keep the toast until it is dismissed. Errors leave on a timer unless this is set. */
+  /** Keep the toast until it is dismissed. An error always is, unless this is `false`. */
   persistent?: boolean
   /** A control inside the toast (Undo, Show). Never the only way to reach what it opens. */
   action?: () => JSX.Element
 }>
-
-/** An error that leaves on its own: long enough to read a sentence, short of a chore to close. */
-export const NOTIFY_ERROR_DURATION_MS = 7000
 
 const shownByKey = new Map<string, number>()
 
@@ -37,16 +34,13 @@ export function notify(tone: NotifyTone, title: string, options: NotifyOptions =
   }
   const common = {
     ...(options.description ? { description: options.description } : {}),
-    ...(options.persistent ? { persistent: true } : {}),
+    ...(options.persistent === undefined ? {} : { persistent: options.persistent }),
     ...(options.action ? { action: options.action } : {}),
   }
   const id =
     tone === 'error'
-      ? toast.error(text, {
-          ...common,
-          persistent: options.persistent ?? false,
-          ...(options.persistent ? {} : { duration: NOTIFY_ERROR_DURATION_MS }),
-        })
+      ? // An error stays until the person closes it. The same one again replaces it.
+        toast.error(text, { ...common, persistent: options.persistent ?? true })
       : tone === 'warning'
         ? toast.warning(text, common)
         : tone === 'success'
@@ -99,7 +93,8 @@ export function createNoticeToast(
       shown = notify((typeof tone === 'function' ? tone() : tone) ?? 'error', current, options)
     else takeDown()
   })
-  // A persistent toast stands for a condition of its component, and nothing takes it down once
-  // that component is gone: a chat's stale-transcript toast stayed over the next session's chat.
+  // A notice marked persistent stands for a condition of its component, so it goes with it: a
+  // chat's stale-transcript toast stayed over the next session's chat. A failure that isn't marked
+  // happened, and stays until the person closes it.
   if (options.persistent) onCleanup(takeDown)
 }

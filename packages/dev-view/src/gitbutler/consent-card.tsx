@@ -132,7 +132,6 @@ function poll(generation: number, delay = GITBUTLER_INSTALL_POLL_MS): void {
         else if (state.install.state === 'failed')
           toast.error('GitButler could not be installed', {
             description: state.install.message,
-            persistent: false,
           })
       },
       () => {
