@@ -27,9 +27,11 @@ SDK, a telemetry beacon or a credential read that this page does not list.
   question has fixed text: no machine, host or ssh wording reaches the OS.
 - Usage limits reads another tool's sign-in only to ask that tool's own provider how much of your
   plan is left. Codex's sign-in file and Claude Code's credentials file (Linux and Windows) are read
-  when Home opens, with no click, since reading them prompts nothing; turn either off in Settings,
-  Providers, Usage limits, and that choice is kept. The macOS Keychain, Cursor and OpenCode sign-ins
-  are read only after you click Connect on that row, and that click is remembered. MiniMax,
+  when Home opens, with no click, since reading them prompts nothing. When Grok Build is installed
+  and signed in, Adea runs its `grok usage --json` then too and reads the answer, never the sign-in.
+  Turn any of them off in Settings, Providers, Usage limits, and that choice is kept. The macOS
+  Keychain and OpenCode sign-ins are read only after you click Connect on that row, and that click
+  is remembered. MiniMax,
   DeepSeek, OpenRouter, Moonshot and Kilo limits also wait for Connect. So do Antigravity's, for
   which Adea runs the installed `agy usage --json` and reads its answer, never Google's sign-in. Adea can
   show that a
@@ -96,8 +98,8 @@ Requests wait for the feature that needs them or for an explicit opt-in:
 
 An isolated profile (`ADEA_PROFILE`, or an `ADEA_DATA_DIR` other than the default install's, as
 acceptance and certification runs use) never looks for or reads the machine's real Claude Code,
-Codex, Cursor, Pi, OpenCode or Kilo sign-ins, even after Connect. It also ignores provider
-environment keys. Only a key or cookie pasted into that profile is used, and it never runs another tool's sign-in. The Adea (Dev) developer app keeps its
+Codex, Grok Build, Pi, OpenCode or Kilo sign-ins, even after Connect. It also ignores provider
+environment keys. Only a key pasted into that profile is used, and it never runs another tool's sign-in. The Adea (Dev) developer app keeps its
 own data directory but is not an isolated profile: it reads them like the default install.
 
 ## Hosts Adea contacts
@@ -136,7 +138,7 @@ when you click it. `install` means an installer you started downloads from it. R
 | `skills.sh`                                 | fetch   | Skills search, only when you search; sends the search words.                                                                                                                                                                  |
 | `api.anthropic.com`                         | fetch   | Usage limits for Claude, when Home opens (after Connect for the macOS Keychain); sends your Claude Code sign-in to Anthropic only.                                                                                            |
 | `chatgpt.com`                               | fetch   | Usage limits for Codex, when Home opens; sends your Codex sign-in to OpenAI only. Codex installer (install).                                                                                                                  |
-| `cursor.com`                                | fetch   | Usage limits for Cursor, after Connect; sends your Cursor sign-in to Cursor only. Cursor's newest build, read from its public installer while Settings, Harnesses is open; off with the switch below. Homepage (link).        |
+| `cursor.com`                                | fetch   | Cursor's newest build, read from its public installer while Settings, Harnesses is open; off with the switch below. Homepage (link).                                                                                          |
 | `opencode.ai`                               | fetch   | Usage limits for OpenCode Go, after Connect; sends your OpenCode key to OpenCode only. Homepage (link).                                                                                                                       |
 | `api.minimax.io`                            | fetch   | After Connect, requests MiniMax Token Plan usage with your MiniMax key.                                                                                                                                                       |
 | `api.deepseek.com`                          | fetch   | After Connect, requests the DeepSeek credit balance with your DeepSeek key.                                                                                                                                                   |
@@ -161,6 +163,7 @@ when you click it. `install` means an installer you started downloads from it. R
 | `platform.openai.com`                       | link    | Where to create an OpenAI key.                                                                                                                                                                                                |
 | `console.anthropic.com`                     | link    | Where to create an Anthropic key.                                                                                                                                                                                             |
 | `aistudio.google.com`                       | link    | Where to create a Gemini key.                                                                                                                                                                                                 |
+| `grok.com`                                  | link    | Where to get Grok Build, from its Usage limits row when it is not installed.                                                                                                                                                  |
 | `console.x.ai`                              | link    | Where to create an xAI key.                                                                                                                                                                                                   |
 | `console.groq.com`                          | link    | Where to create a Groq key.                                                                                                                                                                                                   |
 | `console.mistral.ai`                        | link    | Where to create a Mistral key.                                                                                                                                                                                                |
@@ -213,7 +216,7 @@ setting and so also applies to the GitButler app. Keep leaves it as it is.
 
 | What                                                                                                                                                             | Where in the code                                                                                                    | When                                                                       |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Claude Code, Codex, Cursor, Pi, OpenCode and Kilo sign-ins                                                                                                       | `apps/desktop/shell/src/usage-limits.ts`                                                                             | See Usage limits; never in an isolated profile                             |
+| Claude Code, Codex, Pi, OpenCode and Kilo sign-ins                                                                                                               | `apps/desktop/shell/src/usage-limits.ts`                                                                             | See Usage limits; never in an isolated profile                             |
 | Claude Code, Codex and Gemini CLI sign-ins in the provider-account folders Adea created (whether signed in, and the provider's account ids; never sent anywhere) | `apps/desktop/shell/src/provider-profiles.ts`                                                                        | Settings › Machines › Providers › Accounts, and launching under an account |
 | Browser cookies (Chrome, Firefox, Safari profiles)                                                                                                               | `apps/desktop/shell/src/dev-runtime/browser/cookie-sources.ts`                                                       | Only when you import cookies into the Dev view browser                     |
 | Adea's own sign-in in the system keychain                                                                                                                        | `apps/desktop/shell/src/desktop-auth-store.ts`                                                                       | When you sign in to an Adea account                                        |

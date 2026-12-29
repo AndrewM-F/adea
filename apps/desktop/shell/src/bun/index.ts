@@ -251,6 +251,7 @@ import { createDesktopPreferencesStore } from '../desktop-preferences-store'
 import {
   createPeerUsageSnapshots,
   createUsageLimitsHost,
+  RETIRED_USAGE_KEYS,
   defaultKeychainHas,
   runProviderCli,
   USAGE_LIMIT_PROVIDERS,
@@ -1095,7 +1096,8 @@ async function createLegacyMessagingSecrets() {
 function openUsageLimitKeys() {
   return createPlatformKeychainPort({
     service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
-    accounts: USAGE_LIMIT_PROVIDERS,
+    // The retired ones only so their leftover secrets can be deleted below.
+    accounts: [...USAGE_LIMIT_PROVIDERS, ...RETIRED_USAGE_KEYS],
     keyringProblem: bootCredentialStore.problem,
     onWriteFailure: (problem) =>
       shellLog(`desktop shell: the OS keyring refused a usage key write (${problem})`),
@@ -1693,6 +1695,13 @@ try {
 // isolated run (a named profile or its own data directory) keeps them under its own service, so it
 // never reads, replaces or deletes a key the default install saved.
 const usageLimitKeys = (await openingUsageLimitKeys) ?? accountlessQualificationKeychain()
+for (const retired of RETIRED_USAGE_KEYS) {
+  try {
+    if (usageLimitKeys.get(retired) !== undefined) usageLimitKeys.delete(retired)
+  } catch {
+    // A keyring that is locked now is tried again at the next start.
+  }
+}
 // Separate provider sign-ins a harness can run under (adea#403): each a config home ADEA owns, signed
 // in by the tool's own browser flow. Never the machine's own sign-in, which stays the default.
 const providerProfiles = createProviderProfiles({
@@ -1720,7 +1729,7 @@ const usageLimits = createUsageLimitsHost({
         profile.family === 'gemini' ? [] : [{ ...profile, family: profile.family }]
       ),
   // An isolated profile (a named profile or its own data directory) never reads the real install's
-  // Claude Code, Codex, Cursor or OpenCode sign-ins; only keys pasted into it. The Adea (Dev)
+  // Claude Code, Codex, Grok Build or OpenCode sign-ins; only keys pasted into it. The Adea (Dev)
   // developer app is the developer's own app, so it reads them like the default install.
   hostSignIns: readsHostSignIns(ACTIVE_DESKTOP_PROFILE),
   signedIn: async (harnessId) => host?.harness?.signedIn(harnessId),

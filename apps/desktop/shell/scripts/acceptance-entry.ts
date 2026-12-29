@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '8dc4f717d875197e13b22cd5dd61dad124c27e2f0c28cead1cb07d0c6b1f801b'
+export const SOURCE_SHA256 = '60c85d5e6fc04cd5badb6bd579df142f7cb517531f512de01ae0ecd1eff33430'
 
 function replaceExactlyOnce(source: string, before: string, after: string): string {
   const at = source.indexOf(before)
@@ -65,7 +65,8 @@ export function acceptanceEntryFrom(source: string): string {
     `function openUsageLimitKeys() {
   return createPlatformKeychainPort({
     service: isolatedCredentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
-    accounts: USAGE_LIMIT_PROVIDERS,
+    // The retired ones only so their leftover secrets can be deleted below.
+    accounts: [...USAGE_LIMIT_PROVIDERS, ...RETIRED_USAGE_KEYS],
     keyringProblem: bootCredentialStore.problem,
     onWriteFailure: (problem) =>
       shellLog(\`desktop shell: the OS keyring refused a usage key write (\${problem})\`),

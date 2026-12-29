@@ -1,11 +1,10 @@
 /*
  * Settings › Providers › Usage limits: the subscriptions whose plan usage Home's Usage left shows,
- * and where a person signs in to Claude Code, Codex or Antigravity with the tool's own browser flow.
- * The desktop shell finds each provider's own sign-in on this machine (Claude Code, Codex, the
- * Cursor app, OpenCode). Codex's and Claude Code's sign-in files are read with no click; the macOS
- * Keychain, Cursor and OpenCode wait for a row's Connect. A row then turns its provider on or off,
- * and Cursor and OpenCode take a pasted key when no sign-in is found. No credential reaches this
- * pane.
+ * and where a person signs in to Claude Code, Codex, Antigravity or Grok Build with the tool's own
+ * browser flow. The desktop shell finds each provider's own sign-in on this machine. Those of Codex,
+ * Claude Code (from its file) and Grok Build are used with no click; the macOS Keychain, Antigravity
+ * and OpenCode wait for a row's Connect. A row then turns its provider on or off, and OpenCode takes
+ * a pasted key when no sign-in is found. No credential reaches this pane.
  *
  * Discovery may know a tool is signed in when this host has nothing to read, such as a sign-in an
  * isolated profile may not read. Such a row says Connected, with no limits, never "Not signed in".
@@ -41,7 +40,7 @@ const MARKS: Record<UsageLimitProvider, string> = {
   claude: 'anthropic',
   codex: 'openai',
   antigravity: 'antigravity',
-  cursor: 'cursor',
+  grok: 'grok',
   opencode: 'opencode',
   minimax: 'minimax',
   deepseek: 'deepseek',
@@ -62,7 +61,6 @@ const HARNESSES: Partial<Record<UsageLimitProvider, string>> = {
 }
 
 const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
-  cursor: 'cursor.com session cookie',
   opencode: 'OpenCode API key',
   minimax: 'MiniMax API key',
   deepseek: 'DeepSeek API key',
@@ -664,7 +662,27 @@ export function UsageLimitsPane(props: {
                         when={connectedOnly(account(), props.connectedElsewhere)}
                         fallback={
                           <Show when={!account().acceptsKey && !account().renew}>
-                            <span class="text-sm text-muted-foreground">Not signed in</span>
+                            <Show
+                              when={account().installUrl}
+                              fallback={
+                                <span class="text-sm text-muted-foreground">Not signed in</span>
+                              }
+                            >
+                              {(url) => (
+                                <Button
+                                  as="a"
+                                  href={url()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  size="sm"
+                                  variant="outline"
+                                  aria-label={`Install ${account().label}`}
+                                  title={`Opens the ${account().label} download page in your browser`}
+                                >
+                                  Install
+                                </Button>
+                              )}
+                            </Show>
                           </Show>
                         }
                       >

@@ -9,12 +9,13 @@ import { whileUnreadable } from './fs-faults'
 import { createSecretsKeychainPort } from '../shell/src/desktop-auth-store'
 import {
   claudePlanName,
+  findGrokCli,
   createUsageLimitsHost,
   parseAntigravityUsage,
   parseClaudeUsage,
   parseCodexRateLimits,
   parseCodexUsage,
-  parseCursorUsage,
+  parseGrokUsage,
   parseDeepSeekBalance,
   parseKiloBalance,
   parseMiniMaxUsage,
@@ -172,25 +173,47 @@ describe('provider replies', () => {
     expect(claudePlanName(null, null)).toBeUndefined()
   })
 
-  test('Cursor: the included plan share of the billing cycle', () => {
-    expect(
-      parseCursorUsage({
-        membershipType: 'pro',
-        billingCycleEnd: '2026-12-01T00:00:00.000Z',
-        individualUsage: { plan: { used: 1500, limit: 2000 } },
-      })
-    ).toEqual({
+  test("Grok Build: the plan's one limit, by the week or the month", () => {
+    const reply = {
+      status: 'ok',
+      plan: 'Pro',
+      period: 'weekly',
+      usedPercent: 42.5,
+      resetsAt: '2026-11-20T00:00:00Z',
+      payAsYouGo: { mode: 'disabled' },
+      partialFailure: null,
+    }
+    const resetsAt = '2026-11-20T00:00:00.000Z'
+    expect(parseGrokUsage(reply)).toEqual({
       state: 'ok',
       plan: 'Pro',
-      windows: [
-        {
-          id: 'month',
-          label: 'Month',
-          usedPercent: 75,
-          resetsAt: '2026-12-01T00:00:00.000Z',
-        },
-      ],
+      windows: [{ id: 'week', label: 'Week', kind: 'weekly', usedPercent: 42.5, resetsAt }],
     })
+    expect(parseGrokUsage({ ...reply, period: 'monthly' }).windows).toEqual([
+      { id: 'month', label: 'Month', kind: 'monthly', usedPercent: 42.5, resetsAt },
+    ])
+  })
+
+  test('Grok Build: a figure it does not know is never shown as unused', () => {
+    const unknown = { status: 'ok', plan: 'Pro', period: null, usedPercent: null, resetsAt: null }
+    expect(parseGrokUsage({ ...unknown, partialFailure: null })).toEqual({
+      state: 'ok',
+      plan: 'Pro',
+      windows: [],
+    })
+    expect(parseGrokUsage({ ...unknown, partialFailure: 'plan usage' })).toMatchObject({
+      state: 'error',
+      message: 'Could not read Grok Build usage',
+      windows: [],
+    })
+    expect(parseGrokUsage({ status: 'managedByTeam' })).toEqual({
+      state: 'ok',
+      message: 'Your team manages these limits',
+      windows: [],
+    })
+    expect(parseGrokUsage({ status: 'noBillingData' })).toEqual({ state: 'ok', windows: [] })
+    for (const reply of [undefined, [], {}, { status: 'later' }])
+      expect(parseGrokUsage(reply).state).toBe('error')
   })
 
   test('OpenCode Go: rolling, weekly and monthly windows', () => {
@@ -256,7 +279,6 @@ describe('the host', () => {
             },
           })
         },
-        sqliteItem: () => undefined,
         // Hermetic: no real `claude` or `codex` is ever looked up or run.
         findCli: options.findCli ?? (() => undefined),
         runCli: async (...args) => (options.runCli ? options.runCli(...args) : -1),
@@ -278,7 +300,7 @@ describe('the host', () => {
     await host().connect('codex', false)
     await host().connect('claude', false)
     const saved = readFileSync(path, 'utf8')
-    await whileUnreadable(path, () => expect(host().connect('cursor', true)).rejects.toThrow('EIO'))
+    await whileUnreadable(path, () => expect(host().connect('grok', true)).rejects.toThrow('EIO'))
     expect(readFileSync(path, 'utf8')).toBe(saved)
   })
 
@@ -296,7 +318,7 @@ describe('the host', () => {
       ['claude', 'missing'],
       ['codex', 'missing'],
       ['antigravity', 'missing'],
-      ['cursor', 'missing'],
+      ['grok', 'missing'],
       ['opencode', 'missing'],
       ['minimax', 'missing'],
       ['deepseek', 'missing'],
@@ -307,20 +329,18 @@ describe('the host', () => {
     expect(requests).toHaveLength(0)
   })
 
-  test('a key or cookie database found here is not read until Connect', async () => {
+  test('a key found here is not read until Connect', async () => {
     const { home, host, requests } = setup()
     write(join(home, '.local', 'share', 'opencode', 'auth.json'), {
       opencode: { type: 'api', key: 'oc-key' },
     })
-    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
     const accounts = await host().read()
-    for (const provider of ['cursor', 'opencode'] as const)
-      expect(accounts.find((account) => account.provider === provider)).toMatchObject({
-        detected: true,
-        connected: false,
-        needsConsent: true,
-        state: 'off',
-      })
+    expect(accounts.find((account) => account.provider === 'opencode')).toMatchObject({
+      detected: true,
+      connected: false,
+      needsConsent: true,
+      state: 'off',
+    })
     expect(requests).toHaveLength(0)
   })
 
@@ -657,7 +677,7 @@ describe('the host', () => {
     ])
     // Dev view's launches look at the sign-ins again.
     expect(signedIn).toEqual(['claude-code', 'codex'])
-    await expect(limits.renew('cursor')).rejects.toThrow()
+    await expect(limits.renew('opencode')).rejects.toThrow()
   })
 
   test('an expired Claude token keeps the last reading on Home until Claude Code renews it', async () => {
@@ -963,45 +983,18 @@ describe('the host', () => {
     expect(keys.has('opencode')).toBe(false)
   })
 
-  test('a refused pasted Cursor cookie asks for a new cookie, not for the Cursor app', async () => {
-    const ctx = setup()
-    ctx.keys.set('cursor', 'user_1%3A%3Atoken')
-    ctx.replies.set('cursor.com', { status: 401 })
-    expect((await ctx.host().read()).find((a) => a.provider === 'cursor')).toMatchObject({
-      state: 'expired',
-      message: 'Paste a new cursor.com session cookie',
+  test("removing a pasted key does not start reading the tool's own sign-in", async () => {
+    const { home, host, replies, requests } = setup()
+    replies.set('opencode.ai', { status: 200, body: { usage: { rolling: { percent: 1 } } } })
+    write(join(home, '.local', 'share', 'opencode', 'auth.json'), {
+      opencode: { type: 'api', key: 'own-key' },
     })
-  })
-
-  test("removing a pasted cookie does not start reading the Cursor app's own sign-in", async () => {
-    const { home } = setup()
-    const keys = new Map<string, string>()
-    let appReads = 0
-    const host = createUsageLimitsHost({
-      stateDir: join(home, 'usage'),
-      home,
-      platform: 'linux',
-      env: {},
-      now: () => NOW,
-      findCli: () => undefined,
-      keys: {
-        get: (provider) => keys.get(provider),
-        set: (provider, value) => void keys.set(provider, value),
-        delete: (provider) => void keys.delete(provider),
-      },
-      fetch: async () => ({ status: 200, json: async () => ({}) }),
-      sqliteItem: () => {
-        appReads += 1
-        return jwt({ sub: 'auth0|user_1' })
-      },
-    })
-    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
-    await host.connect('cursor', true, 'user_1%3A%3Apasted')
-    const cursor = (await host.connect('cursor', true, null)).find(
-      (account) => account.provider === 'cursor'
+    await host().connect('opencode', true, 'pasted')
+    const openCode = (await host().connect('opencode', true, null)).find(
+      (account) => account.provider === 'opencode'
     )!
-    expect(appReads).toBe(0)
-    expect(cursor).toMatchObject({ connected: false, needsConsent: true, hasKey: false })
+    expect(openCode).toMatchObject({ connected: false, needsConsent: true, hasKey: false })
+    expect(requests.map(({ headers }) => headers.Authorization)).toEqual(['Bearer pasted'])
   })
 
   test('a choice that cannot be saved is refused, not reported as saved', async () => {
@@ -1010,83 +1003,6 @@ describe('the host', () => {
     write(join(home, 'data'), 'not a folder')
     write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 't' } })
     await expect(host().connect('codex', false)).rejects.toThrow()
-  })
-
-  test('Cursor builds its session cookie from the app token', async () => {
-    const home = tempDir()
-    const seen: Record<string, string>[] = []
-    const token = jwt({ sub: 'auth0|user_123', exp: NOW / 1000 + 3600 })
-    const host = createUsageLimitsHost({
-      stateDir: join(home, 'usage'),
-      home,
-      platform: 'linux',
-      env: {},
-      now: () => NOW,
-      fetch: async (_url, init) => {
-        seen.push(init.headers)
-        return {
-          status: 200,
-          json: async () => ({
-            individualUsage: { plan: { totalPercentUsed: 12 } },
-          }),
-        }
-      },
-      sqliteItem: () => token,
-    })
-    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
-    const cursor = (await host.connect('cursor', true)).find(
-      (account) => account.provider === 'cursor'
-    )!
-    expect(cursor.windows[0]!.usedPercent).toBe(12)
-    expect(seen[0]!.Cookie).toBe(`WorkosCursorSessionToken=user_123%3A%3A${token}`)
-  })
-
-  test('signing in to another Cursor account drops the figures of the one before', async () => {
-    const home = tempDir()
-    const stateDir = join(home, 'usage')
-    let at = NOW
-    let token: string | undefined
-    let used: number | undefined
-    const signIn = (user: string) => {
-      token = jwt({ sub: `auth0|${user}`, exp: NOW / 1000 + 36_000 })
-    }
-    const host = createUsageLimitsHost({
-      stateDir,
-      home,
-      platform: 'linux',
-      env: {},
-      now: () => at,
-      fetch: async () =>
-        used === undefined
-          ? { status: 503, json: async () => ({}) }
-          : {
-              status: 200,
-              json: async () => ({ individualUsage: { plan: { totalPercentUsed: used } } }),
-            },
-      sqliteItem: () => token,
-    })
-    write(join(home, '.config', 'Cursor', 'User', 'globalStorage', 'state.vscdb'), '')
-    const cursor = async () =>
-      (await host.read({ refresh: true })).find((account) => account.provider === 'cursor')!
-    signIn('user_a')
-    used = 100
-    await host.connect('cursor', true)
-    signIn('user_b')
-    used = 3
-    expect((await cursor()).windows.map((window) => window.usedPercent)).toEqual([3])
-
-    // Signed out in between, and the next account cannot be read yet.
-    token = undefined
-    at += 5 * 60_000
-    expect((await cursor()).state).toBe('missing')
-    signIn('user_c')
-    used = undefined
-    at += 5 * 60_000
-    expect(await cursor()).toMatchObject({ state: 'error', windows: [] })
-
-    // The account is kept as a digest only, and is no part of the row.
-    expect(fs.readFileSync(join(stateDir, 'limits-cache.json'), 'utf8')).not.toContain('user_')
-    expect((await cursor()).accountKey).toBeUndefined()
   })
 })
 
@@ -1328,6 +1244,167 @@ describe('Antigravity usage limits (agy usage --json)', () => {
     const account = (await host.read()).find((a) => a.provider === 'antigravity')
     expect(account).toMatchObject({ detected: false, connected: false, state: 'missing' })
     expect(cliCalls).toHaveLength(0)
+  })
+})
+
+describe('Grok Build usage limits (grok usage --json)', () => {
+  const reply = (usedPercent: number) =>
+    JSON.stringify({
+      status: 'ok',
+      plan: 'Pro',
+      period: 'weekly',
+      usedPercent,
+      resetsAt: '2026-11-20T00:00:00Z',
+      payAsYouGo: { mode: 'disabled' },
+      partialFailure: null,
+    })
+  function setup(options: { hostSignIns?: boolean } = {}) {
+    const home = tempDir()
+    const calls: (readonly string[])[] = []
+    const logins: (readonly string[])[] = []
+    const auth = join(home, '.grok', 'auth.json')
+    const state = {
+      cli: '/opt/.grok/bin/grok' as string | undefined,
+      answer: { code: 0, stdout: reply(42), stderr: '' },
+      at: NOW,
+    }
+    const host = createUsageLimitsHost({
+      stateDir: join(home, 'usage'),
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => state.at,
+      hostSignIns: options.hostSignIns ?? true,
+      findCli: (provider) => (provider === 'grok' ? state.cli : undefined),
+      runCli: async (argv) => {
+        logins.push(argv)
+        write(auth, {})
+        return 0
+      },
+      runCliOutput: async (argv) => {
+        calls.push(argv)
+        return state.answer
+      },
+    })
+    const row = async () =>
+      (await host.read({ refresh: true })).find((account) => account.provider === 'grok')!
+    return { auth, calls, logins, state, host, row }
+  }
+
+  test('installed and signed in: read with no click', async () => {
+    const { auth, calls, row } = setup()
+    write(auth, {})
+    expect(await row()).toMatchObject({
+      label: 'Grok Build',
+      connected: true,
+      needsConsent: false,
+      state: 'ok',
+      plan: 'Pro',
+      windows: [{ label: 'Week', usedPercent: 42 }],
+    })
+    expect(calls).toEqual([['/opt/.grok/bin/grok', 'usage', '--json']])
+  })
+
+  test('turned off, it is not run', async () => {
+    const { auth, calls, host, row } = setup()
+    write(auth, {})
+    await host.connect('grok', false)
+    expect(await row()).toMatchObject({ connected: false, state: 'off' })
+    expect(calls).toHaveLength(0)
+  })
+
+  test('signed out: Sign in runs grok login, then the usage shows', async () => {
+    const { calls, host, logins, row } = setup()
+    const before = await row()
+    expect(before).toMatchObject({
+      state: 'missing',
+      message: 'Sign in to Grok Build',
+      renew: 'sign_in',
+    })
+    expect(before.installUrl).toBeUndefined()
+    expect(calls).toHaveLength(0)
+    const after = (await host.renew('grok')).find((account) => account.provider === 'grok')
+    expect(logins).toEqual([['/opt/.grok/bin/grok', 'login']])
+    expect(after).toMatchObject({ connected: true, state: 'ok' })
+  })
+
+  test('not installed: the row says so and links to the download', async () => {
+    const { auth, row, state } = setup()
+    write(auth, {})
+    state.cli = undefined
+    const account = await row()
+    expect(account).toMatchObject({
+      state: 'missing',
+      message: 'Install Grok Build to sign in',
+      installUrl: 'https://grok.com/product/build',
+    })
+    expect(account.renew).toBeUndefined()
+  })
+
+  test('each way the tool cannot answer says what to do', async () => {
+    const { auth, row, state } = setup()
+    write(auth, {})
+    const answers = [
+      [
+        { code: 1, stdout: '', stderr: 'Error: Not signed in. To authenticate, run:' },
+        { state: 'expired', message: 'Sign in to Grok Build', renew: 'sign_in' },
+      ],
+      [
+        {
+          code: 1,
+          stdout: '',
+          stderr: "Error: `grok usage` can't show your plan's usage here yet.",
+        },
+        { state: 'error', message: 'Update Grok Build to see its limits here' },
+      ],
+      [
+        { code: 0, stdout: 'Usage limits are managed by your team.\n', stderr: '' },
+        { state: 'ok', message: 'Your team manages these limits', windows: [] },
+      ],
+      [
+        { code: 0, stdout: 'hello', stderr: '' },
+        { state: 'error', message: 'Unexpected Grok Build usage reply' },
+      ],
+    ] as const
+    for (const [answer, expected] of answers) {
+      state.answer = answer
+      state.at += 60 * 60_000
+      expect(await row()).toMatchObject(expected)
+    }
+  })
+
+  test('figures from before a sign-out are not shown for the next account', async () => {
+    const { auth, row, state } = setup()
+    write(auth, {})
+    expect((await row()).windows).toHaveLength(1)
+    rmSync(auth)
+    expect((await row()).state).toBe('missing')
+    write(auth, {})
+    state.answer = { code: 1, stdout: '', stderr: 'offline' }
+    expect(await row()).toMatchObject({ state: 'error', windows: [] })
+  })
+
+  test('an isolated profile neither looks for nor runs it', async () => {
+    const { auth, calls, row } = setup({ hostSignIns: false })
+    write(auth, {})
+    const account = await row()
+    expect(account).toMatchObject({ detected: false, state: 'missing' })
+    expect(account.installUrl).toBeUndefined()
+    expect(calls).toHaveLength(0)
+  })
+
+  test("another tool named grok is never run, and does not hide Grok Build's own", () => {
+    const at = (paths: Readonly<Record<string, string>>) =>
+      findGrokCli(
+        { HOME: '/home/me', PATH: '/usr/bin' },
+        { isRegularFile: (path) => path in paths, realPath: (path) => paths[path] ?? null }
+      )
+    const other = { '/usr/bin/grok': '/usr/lib/node_modules/@vibe-kit/grok-cli/dist/index.js' }
+    const own = '/home/me/.grok/downloads/agent-host-2.0.31-linux-x86_64'
+    expect(at(other)).toBeUndefined()
+    expect(at({ ...other, '/home/me/.grok/bin/grok': own })).toBe(own)
+    const npm = '/usr/lib/node_modules/@xai-official/grok/bin/grok'
+    expect(at({ '/usr/bin/grok': npm })).toBe(npm)
   })
 })
 
