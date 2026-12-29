@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+mkdir -p /app/lib
 for archive in *.deb; do
   dir=$(mktemp -d)
   member=$(ar t "$archive" | awk '/^data.tar.(xz|zst|gz)$/ { print }')

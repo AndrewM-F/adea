@@ -6,3 +6,4 @@ Exec=adea %U
 Icon=dev.adea.desktop
 Terminal=false
 Categories=Development;
+MimeType=x-scheme-handler/adea;
