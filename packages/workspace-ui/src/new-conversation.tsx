@@ -598,7 +598,7 @@ export function NewConversationSurface(props: {
                       ? toast.success('Prompt link copied', {
                           description: 'Opening it shows the prompt as a draft. Nothing is sent.',
                         })
-                      : toast.error(outcome.message, { persistent: false })
+                      : toast.error(outcome.message)
                   )
                 }
               >

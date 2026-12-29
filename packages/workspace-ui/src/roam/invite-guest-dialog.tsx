@@ -26,7 +26,7 @@ async function copy(url: string) {
     await navigator.clipboard.writeText(url)
     toast.success('Invite link copied', { description: 'Send it to one person. It works once.' })
   } catch {
-    toast.error('The link could not be copied.', { persistent: false })
+    toast.error('The link could not be copied.')
   }
 }
 
@@ -62,7 +62,7 @@ export function InviteGuestDialog(props: {
         invite: invite.id,
       })
       if (link) await copy(link.url)
-      else toast.error('This link has expired. Make a new one.', { persistent: false })
+      else toast.error('This link has expired. Make a new one.')
     })
   const takeBack = (invite: RoamInvite) => {
     const used = invite.used > 0

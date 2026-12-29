@@ -172,8 +172,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
       toast.error(
         error instanceof GuestShareRefused
           ? REFUSALS[error.reason]
-          : 'The guest link could not be made. Try again.',
-        { persistent: false }
+          : 'The guest link could not be made. Try again.'
       )
     } finally {
       setBusy(false)
@@ -186,7 +185,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
         description: 'Send it to one person. It opens in the first browser that uses it.',
       })
     } catch {
-      toast.error('The link could not be copied.', { persistent: false })
+      toast.error('The link could not be copied.')
     }
   }
   const revoke = async (shareId: string) => {
@@ -198,7 +197,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
       })
       await load()
     } catch {
-      toast.error('The link could not be revoked. Try again.', { persistent: false })
+      toast.error('The link could not be revoked. Try again.')
     } finally {
       setBusy(false)
     }
@@ -447,7 +446,7 @@ function GuestShareRow(props: {
       if (decision === 'used' && suggestion.text)
         props.onUseSuggestion(guestSuggestionDraft(suggestion.text))
     } catch {
-      toast.error('That suggestion could not be updated. Try again.', { persistent: false })
+      toast.error('That suggestion could not be updated. Try again.')
     }
   }
   return (

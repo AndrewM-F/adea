@@ -691,7 +691,7 @@ export function PluginsDialog(props: {
       props.open && !pluginsHidden() && catalogState() === 'stale' && status() === 'idle'
         ? 'Registry offline. Showing the last good catalog.'
         : undefined,
-    { key: 'plugins-catalog-stale', tone: 'warning', persistent: true }
+    { key: 'plugins-catalog-stale', tone: 'warning' }
   )
   createNoticeToast(
     () =>

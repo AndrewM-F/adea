@@ -35,7 +35,7 @@ afterAll(() => {
   void mock.module(TOAST_MODULE, () => realToastModule)
 })
 
-const { NOTIFY_ERROR_DURATION_MS, createNoticeToast, dismissNotice, notifyError, notifyInfo } =
+const { createNoticeToast, dismissNotice, notifyError, notifyInfo } =
   await import('../src/lib/notify')
 const { createRoot, createSignal, flush } = await import('solid-js')
 
@@ -44,16 +44,15 @@ beforeEach(() => {
 })
 
 describe('notify', () => {
-  test('an error leaves on a timer unless it is kept', () => {
+  test('an error stays until it is dismissed, unless it is put on a timer', () => {
     notifyError('Could not open')
     expect(calls[0]).toMatchObject({
       kind: 'error',
       title: 'Could not open',
-      options: { persistent: false, duration: NOTIFY_ERROR_DURATION_MS },
+      options: { persistent: true },
     })
-    notifyError('Still offline', { persistent: true })
-    expect(calls[1]!.options).toMatchObject({ persistent: true })
-    expect(calls[1]!.options).not.toHaveProperty('duration')
+    notifyError('Check failed again', { persistent: false })
+    expect(calls[1]!.options).toMatchObject({ persistent: false })
   })
 
   test('a keyed toast replaces the one shown for the same key', () => {
