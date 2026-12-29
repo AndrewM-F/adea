@@ -16,6 +16,7 @@ import {
   pickArtifact,
   previousTag,
   scoopReceipt,
+  smokePassed,
   version,
   wingetPassed,
   wingetReceipt,
@@ -159,8 +160,9 @@ test('only WinGet install accepts package agreements and both commands run unatt
 })
 
 // Exercise the actual observer with a stateful PowerShell double. No OS commands run.
-function rehearsal(failure = '', windows = allGood.windows) {
+function rehearsal(failure = '', windows = allGood.windows, savedPolicy = '') {
   const events: string[] = []
+  const policy: string[] = []
   let phase = 'fresh'
   let removed = false
   const seen = observe(
@@ -176,6 +178,10 @@ function rehearsal(failure = '', windows = allGood.windows) {
       if (script.includes('Win32_OperatingSystem')) {
         expect(script).toContain('$os.ProductType')
         return result('host', JSON.stringify(windows))
+      }
+      if (script.includes('ModRiskFileTypes')) {
+        policy.push(script)
+        return result(policy.length === 1 ? 'allow' : 'restore', savedPolicy)
       }
       if (script.startsWith('winget install ')) {
         if (script.includes("'previous'")) phase = 'previous'
@@ -212,7 +218,7 @@ function rehearsal(failure = '', windows = allGood.windows) {
       throw new Error('Unexpected observer command: ' + script)
     }
   )
-  return { seen, events, receipt: wingetReceipt(plan, seen) }
+  return { seen, events, policy, receipt: wingetReceipt(plan, seen) }
 }
 
 test('the native observer checks ownership and launch at the correct install phases', () => {
@@ -220,6 +226,7 @@ test('the native observer checks ownership and launch at the correct install pha
   expect(wingetPassed(receipt)).toBeTrue()
   expect(events).toEqual([
     'fresh:host',
+    'fresh:allow',
     'fresh:install',
     'fresh:version',
     'fresh:owner',
@@ -239,8 +246,31 @@ test('the native observer checks ownership and launch at the correct install pha
     'upgraded:uninstall',
     'upgraded:registration',
     'upgraded:path',
+    'upgraded:restore',
     'upgraded:signature',
   ])
+})
+
+test('the unsigned Setup may start without a prompt nobody can answer, only during the WinGet run', () => {
+  const fresh = rehearsal()
+  expect(fresh.policy[0]).toContain("'.exe'")
+  expect(fresh.policy[1]).toStartWith('Remove-ItemProperty ')
+  const kept = rehearsal('', allGood.windows, '.bat;.js')
+  expect(kept.policy[1]).toContain("-Value '.bat;.js'")
+  expect(() => rehearsal('fresh:allow')).toThrow('unsigned installer')
+  expect(rehearsal('upgraded:launch').events).toContain('upgraded:restore')
+})
+
+test('a Server run reports whether its checks held, and still makes no passing receipt', () => {
+  const server = { ...allGood.windows, productType: 3, caption: 'Microsoft Windows Server 2025' }
+  const { seen, receipt } = rehearsal('', server)
+  const scoop = { installed: true, shim: true, managerMarker: true, uninstalled: true }
+  expect(smokePassed({ ...seen, scoop })).toBeTrue()
+  expect(wingetPassed(receipt)).toBeFalse()
+  expect(smokePassed({ ...seen, scoop: { ...scoop, shim: false } })).toBeFalse()
+  expect(smokePassed({ ...rehearsal('upgraded:launch', server).seen, scoop })).toBeFalse()
+  // Without an older release no upgrade was seen, so the run does not claim one.
+  expect(smokePassed({ ...seen, scoop, winget: { ...seen.winget, upgrade: null } })).toBeFalse()
 })
 
 test('no WinGet failure can be hidden by a successful fresh install or later cleanup', () => {

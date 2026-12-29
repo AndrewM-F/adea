@@ -32,6 +32,33 @@ export function wingetCommand(action: 'uninstall' | { manifestDir: string }): st
 
 type Run = (script: string) => { ok: boolean; out: string }
 
+const associations = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Associations'
+
+/**
+ * WinGet marks an installer from a local manifest as downloaded from the internet, and Windows then
+ * asks "Open File - Security Warning" before it starts an unsigned one. Nobody can answer that here,
+ * so WinGet waits until the time limit. winget-pkgs' own Tools/SandboxTest.ps1 sets the same policy.
+ * Packages from the public WinGet source are trusted and never ask. Answers how to undo it.
+ */
+function allowUnsignedInstallers(run: Run): () => void {
+  const before = run(
+    `$ErrorActionPreference = 'Stop'
+     $key = '${associations}'
+     if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+     $old = (Get-Item -LiteralPath $key).GetValue('ModRiskFileTypes')
+     Set-ItemProperty -LiteralPath $key -Name ModRiskFileTypes -Value ((@($old, '.exe') | Where-Object { $_ }) -join ';')
+     "$old"`
+  )
+  if (!before.ok) throw new Error('Cannot let WinGet start an unsigned installer')
+  return () => {
+    run(
+      before.out
+        ? `Set-ItemProperty -LiteralPath '${associations}' -Name ModRiskFileTypes -Value ${quote(before.out)} -ErrorAction Stop`
+        : `Remove-ItemProperty -LiteralPath '${associations}' -Name ModRiskFileTypes -ErrorAction Stop`
+    )
+  }
+}
+
 // Distinguish an empty registration list from a failed query or a missing DisplayVersion.
 function installedVersion(run: Run): string | undefined {
   const result = run(
@@ -73,6 +100,58 @@ function launch(run: Run): boolean {
   ).ok
 }
 
+/** Installs, launches, upgrades and uninstalls the Setup.exe with WinGet. */
+function observeWinget(
+  plan: Pick<Plan, 'tag'>,
+  files: ReturnType<typeof writePlan>,
+  previous: (ReturnType<typeof writePlan> & { tag: string }) | undefined,
+  run: Run
+): Omit<Observed['winget'], 'authenticode'> {
+  const want = plan.tag.slice(1)
+  const fresh = run(wingetCommand({ manifestDir: files.wingetDir })).ok
+  const freshInstall = fresh && installedVersion(run) === want
+  let managerOwnsUpdates = freshInstall && ownsUpdates(run)
+  let launched = freshInstall && launch(run)
+  let uninstall = wingetUninstall(run)
+  let upgrade: boolean | null = null
+  let profileRetained: boolean | null = null
+  let upgradeUnattended = false
+  if (previous && uninstall) {
+    const before = run(wingetCommand({ manifestDir: previous.wingetDir })).ok
+    const fromExpectedVersion = before && installedVersion(run) === previous.tag.slice(1)
+    const predecessorOwned = fromExpectedVersion && ownsUpdates(run)
+    const seeded =
+      predecessorOwned &&
+      run(
+        `Set-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Value '${plan.tag}' -ErrorAction Stop`
+      ).ok
+    const after = seeded && run(wingetCommand({ manifestDir: files.wingetDir })).ok
+    upgradeUnattended = before && after
+    upgrade = after && installedVersion(run) === want
+    const targetOwned = upgrade && ownsUpdates(run)
+    managerOwnsUpdates = managerOwnsUpdates && predecessorOwned && targetOwned
+    const relaunched = upgrade && launch(run)
+    launched = launched && relaunched
+    profileRetained =
+      upgrade &&
+      run(
+        `$ErrorActionPreference = 'Stop'
+       if ((Get-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Raw).Trim() -eq '${plan.tag}') { exit 0 } else { exit 1 }`
+      ).ok
+    // Always attempt cleanup, including after a failed launch or profile check.
+    uninstall = wingetUninstall(run)
+  }
+  return {
+    freshInstall,
+    launch: launched,
+    upgrade,
+    profileRetained,
+    managerOwnsUpdates,
+    unattended: fresh && upgradeUnattended,
+    uninstall,
+  }
+}
+
 /** Windows only: the native Scoop and WinGet runs. */
 export function observe(
   plan: Pick<Plan, 'tag' | 'winget'>,
@@ -108,39 +187,12 @@ export function observe(
     'winget --version; if ($LASTEXITCODE -ne 0) { Install-PackageProvider NuGet -Force | Out-Null; Install-Module Microsoft.WinGet.Client -Force -Scope AllUsers; Repair-WinGetPackageManager -AllUsers -Latest }'
   )
   run('winget settings --enable LocalManifestFiles')
-  const want = plan.tag.slice(1)
-  const fresh = run(wingetCommand({ manifestDir: files.wingetDir })).ok
-  const freshInstall = fresh && installedVersion(run) === want
-  let managerOwnsUpdates = freshInstall && ownsUpdates(run)
-  let launched = freshInstall && launch(run)
-  let uninstall = wingetUninstall(run)
-  let upgrade: boolean | null = null
-  let profileRetained: boolean | null = null
-  let upgradeUnattended = false
-  if (previous && uninstall) {
-    const before = run(wingetCommand({ manifestDir: previous.wingetDir })).ok
-    const fromExpectedVersion = before && installedVersion(run) === previous.tag.slice(1)
-    const predecessorOwned = fromExpectedVersion && ownsUpdates(run)
-    const seeded =
-      predecessorOwned &&
-      run(
-        `Set-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Value '${plan.tag}' -ErrorAction Stop`
-      ).ok
-    const after = seeded && run(wingetCommand({ manifestDir: files.wingetDir })).ok
-    upgradeUnattended = before && after
-    upgrade = after && installedVersion(run) === want
-    const targetOwned = upgrade && ownsUpdates(run)
-    managerOwnsUpdates = managerOwnsUpdates && predecessorOwned && targetOwned
-    const relaunched = upgrade && launch(run)
-    launched = launched && relaunched
-    profileRetained =
-      upgrade &&
-      run(
-        `$ErrorActionPreference = 'Stop'
-       if ((Get-Content -LiteralPath "${appRoot}\\qualification-sentinel" -Raw).Trim() -eq '${plan.tag}') { exit 0 } else { exit 1 }`
-      ).ok
-    // Always attempt cleanup, including after a failed launch or profile check.
-    uninstall = wingetUninstall(run)
+  const undo = allowUnsignedInstallers(run)
+  let winget: ReturnType<typeof observeWinget>
+  try {
+    winget = observeWinget(plan, files, previous, run)
+  } finally {
+    undo()
   }
   const signature = run(
     `$f = Join-Path $env:TEMP ${quote(plan.winget.name)}; Invoke-WebRequest -UseBasicParsing -Uri ${quote(`https://adea.dev/releases/adea/${plan.tag}/${plan.winget.name}`)} -OutFile $f; (Get-AuthenticodeSignature $f).Status`
@@ -150,15 +202,6 @@ export function observe(
     host,
     windows,
     scoop: { installed, shim, managerMarker, uninstalled },
-    winget: {
-      freshInstall,
-      launch: launched,
-      upgrade,
-      profileRetained,
-      managerOwnsUpdates,
-      unattended: fresh && upgradeUnattended,
-      uninstall,
-      authenticode,
-    },
+    winget: { ...winget, authenticode },
   }
 }
