@@ -53,6 +53,7 @@
     {
       "description": "patches/@ui-sdk%2Fcore@0.1.0-beta.25.patch stops dismissed toasts from being kept in memory. It can go once a published @ui-sdk/core passes apps/web/e2e/toast-retention.spec.ts without it; beta.26 still fails (checked Dec 28, 2026). Then remove the patch file and its patchedDependencies entry in package.json with the bump. Until then a bump has to carry the patch to the new version.",
       "matchPackageNames": ["@ui-sdk/core", "@ui-sdk/solid"],
+      "minimumReleaseAge": "7 days",
       "prBodyNotes": [
         "`@ui-sdk/core` is patched: run `apps/web/e2e/toast-retention.spec.ts` without the patch, and remove the patch if it passes."
       ]
