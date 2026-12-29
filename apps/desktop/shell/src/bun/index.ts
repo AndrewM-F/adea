@@ -61,6 +61,7 @@ import {
   electrobunGlobalShortcuts,
 } from '../app-window-native'
 import { createWindowEventRate, electrobunWindowEventTimer } from '../window-event-rate'
+import { createLinuxCefFocusForwarder, linuxX11FocusBackend } from '../linux-cef-focus'
 import { createHostCommandRunner, createMacPermissionService } from '../desktop-permissions'
 import { envPath } from '../env-path'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
@@ -207,6 +208,7 @@ import {
   resolveBootCredentialStore,
   UNAVAILABLE_CREDENTIAL_STORE_REASON,
 } from './boot-credential-store'
+import { createAppFocus } from '../app-focus'
 import { appIconToApplyAtStart, createAppIconApplier } from '../app-icon'
 import { createNativeDockIcon } from '../dock-icon-native'
 import { createShellVoice } from '../voice'
@@ -553,9 +555,22 @@ const bootClient = createBootClient({
 })
 // Electrobun activates a BrowserWindow by default. Focus events keep this
 // presentation signal current without polling or querying the OS.
-let desktopWindowFocused = true
+const appFocus = createAppFocus({
+  initial: 'main',
+  onFocus: () => {
+    windowOpacity.setFocused(true)
+    windowEventRate.setFocused(true)
+    // A session waiting on this machine's approval shows as soon as the person is back (adea#292).
+    wakeRelayApprovals()
+  },
+  onLeave: () => {
+    heldWaits.windowLeft()
+    windowOpacity.setFocused(false)
+    windowEventRate.setFocused(false)
+  },
+})
 // Waits not seen while ADEA was in front, told once it is left.
-const heldWaits = createHeldWaits({ windowFocused: () => desktopWindowFocused })
+const heldWaits = createHeldWaits({ windowFocused: appFocus.isFocused })
 /** The Agent conversation each window shows, by window id. */
 const conversationsOnScreen = new Map<string, string>()
 // The ADEA window used last: `main` or a pop-out's id (app-windows.ts). A window capture goes there.
@@ -742,24 +757,37 @@ if (process.platform === 'win32' && desktopRendererFor(process.platform) === 'na
 // notifications and never grants session input ownership.
 // Electrobun's BrowserWindow does not forward `partition` to its view, so the
 // acceptance profile's partition is applied while the window is constructed.
+// Linux CEF (`SetAsChild`): forward outer X11 FocusIn to CEF's child window so Hyprland hover focus works.
+const linuxCefFocus = createLinuxCefFocusForwarder(
+  typeof Reflect.get(BrowserWindow.prototype, 'setTitle') === 'function' &&
+    typeof Reflect.get(BrowserWindow.prototype, 'show') === 'function'
+    ? linuxX11FocusBackend({ renderer: desktopRendererFor(process.platform), log: shellLog })
+    : undefined
+)
 const nativeWindow = constructPartitionedWindow({
   BrowserView,
   partition: nativeAcceptanceProfile?.partition,
   construct: () =>
-    new BrowserWindow({
-      ...createWindowOptions({
-        title: 'ADEA',
-        url: `http://127.0.0.1:${PORT}/`,
-        platform: process.platform,
-        renderer: desktopRendererFor(process.platform),
-        frame: mainWindowFrame(electrobunDisplays(electrobunBun)),
-      }),
-      ...nativeWindowProfileOptions(nativeAcceptanceProfile),
-      ...rendererStorageCarryOverWindowOptions({
-        stateDir: join(DATA_DIR, 'desktop-state'),
-        renderer: desktopRendererFor(process.platform),
-      }),
-    }),
+    linuxCefFocus.construct(
+      'main',
+      'ADEA',
+      (windowIdentity) =>
+        new BrowserWindow({
+          ...createWindowOptions({
+            title: 'ADEA',
+            url: `http://127.0.0.1:${PORT}/`,
+            platform: process.platform,
+            renderer: desktopRendererFor(process.platform),
+            frame: mainWindowFrame(electrobunDisplays(electrobunBun)),
+          }),
+          ...nativeWindowProfileOptions(nativeAcceptanceProfile),
+          ...rendererStorageCarryOverWindowOptions({
+            stateDir: join(DATA_DIR, 'desktop-state'),
+            renderer: desktopRendererFor(process.platform),
+          }),
+          ...windowIdentity,
+        })
+    ),
 })
 if (nativeAcceptanceProfile) {
   const view = nativeWindow.webview
@@ -802,23 +830,20 @@ void windowOpacity.refresh()
 const windowEventRate = createWindowEventRate(electrobunWindowEventTimer(shellLog))
 windowEventRate.setFocused(false)
 nativeWindow.on('focus', () => {
+  if (linuxCefFocus.shouldIgnoreFocus('main')) return
+  linuxCefFocus.onWindowFocus('main')
   lastFocusedAppWindow = 'main'
-  desktopWindowFocused = true
-  windowOpacity.setFocused(true)
-  windowEventRate.setFocused(true)
-  // A session waiting on this machine's approval shows as soon as the person is back (adea#292).
-  wakeRelayApprovals()
+  appFocus.focused('main')
 })
 nativeWindow.on('blur', () => {
-  desktopWindowFocused = false
-  heldWaits.windowLeft()
-  windowOpacity.setFocused(false)
-  windowEventRate.setFocused(false)
+  if (linuxCefFocus.shouldIgnoreBlur('main')) return
+  appFocus.blurred('main')
 })
 // Expose the window to the deep-link receiver so a callback surfaces it.
 desktopShellWindow = nativeWindow
 // The main window closing ends the app's windows: pop-outs close too and reopen at the next start.
 nativeWindow.on('close', () => {
+  linuxCefFocus.dispose()
   if (folderProblem) process.exit(0)
   if (agentOwner === 'roam') requestQualificationQuit()
   appWindows.closeAllForQuit()
@@ -1372,8 +1397,8 @@ const activityDelivery = createActivityDelivery({
   // A conversation run was already checked against what is on screen; an agent's task or turn is
   // in front whenever ADEA is, where its message in the conversation already tells the person. A
   // question of a conversation that is not on screen is held before it comes here (held-waits.ts).
-  foreground: (event) => event.source !== 'run' && desktopWindowFocused,
-  attended: () => desktopWindowFocused,
+  foreground: (event) => event.source !== 'run' && appFocus.isFocused(),
+  attended: appFocus.isFocused,
 })
 // Quiet hours end and the coalescing window passes on the clock: look once a minute, and at the
 // OS permission too. Settled records older than 30 days are forgotten daily.
@@ -1638,7 +1663,7 @@ function createLegacyLocalAgent() {
     activity: (event, waiting) =>
       announceAgentUpdate(event, waiting, {
         held: heldWaits,
-        windowFocused: () => desktopWindowFocused,
+        windowFocused: appFocus.isFocused,
         conversationOnScreen: () => conversationsOnScreen.get(lastFocusedAppWindow),
         deliver: (update) => activityDelivery.deliver(update),
       }),
@@ -1724,35 +1749,42 @@ const appWindows = createAppWindows({
       BrowserView,
       partition: nativeAcceptanceProfile?.partition,
       construct: () =>
-        new BrowserWindow({
-          ...createWindowOptions({
-            title,
-            url,
-            frame,
-            platform: process.platform,
-            renderer: desktopRendererFor(process.platform),
-          }),
-          ...nativeWindowProfileOptions(nativeAcceptanceProfile),
-        }),
+        linuxCefFocus.construct(
+          id,
+          title,
+          (windowIdentity) =>
+            new BrowserWindow({
+              ...createWindowOptions({
+                title,
+                url,
+                frame,
+                platform: process.platform,
+                renderer: desktopRendererFor(process.platform),
+              }),
+              ...nativeWindowProfileOptions(nativeAcceptanceProfile),
+              ...windowIdentity,
+            })
+        ),
     })
     // Appearance › Window Opacity reaches only the windows present when it was applied: give
     // this new native window the current level too (adea#404).
     void windowOpacity.windowOpened()
     // Any ADEA window in front counts as the app being in front (notification suppression).
     window.on('focus', () => {
+      if (linuxCefFocus.shouldIgnoreFocus(id)) return
+      linuxCefFocus.onWindowFocus(id)
       lastFocusedAppWindow = id
-      desktopWindowFocused = true
-      windowOpacity.setFocused(true)
-      windowEventRate.setFocused(true)
-      wakeRelayApprovals()
+      appFocus.focused(id)
     })
     window.on('blur', () => {
-      desktopWindowFocused = false
-      heldWaits.windowLeft()
-      windowOpacity.setFocused(false)
-      windowEventRate.setFocused(false)
+      if (linuxCefFocus.shouldIgnoreBlur(id)) return
+      appFocus.blurred(id)
     })
-    window.on('close', () => appWindows.closed(id))
+    window.on('close', () => {
+      linuxCefFocus.windowClosed(id)
+      appFocus.closed(id)
+      appWindows.closed(id)
+    })
     // Electrobun reports moves and resizes with the new frame where it can; a shell that does not
     // keeps the frame the window opened with.
     const observable = window as unknown as {
@@ -2231,7 +2263,7 @@ function composeHost(scope = identity.currentScope()): {
   const notifications = createHarnessRunNotificationPublisher({
     readRuns: () => composedHost?.harness?.presentedRuns() ?? [],
     focusedSessionId: () => presentedRuntimeSession.current(lastFocusedAppWindow),
-    windowFocused: () => desktopWindowFocused,
+    windowFocused: appFocus.isFocused,
     hold: (intent) =>
       heldWaits.hold(
         intent.runtimeSessionId,
@@ -2300,7 +2332,7 @@ function composeHost(scope = identity.currentScope()): {
         // One provider account on two of the person's machines shows once there (adea#403).
         usageLimitsSnapshot: peerUsageSnapshots,
         askpassNotification: {
-          windowFocused: () => desktopWindowFocused,
+          windowFocused: appFocus.isFocused,
           enabled: () => readNotificationPreferences(DATA_DIR).enabledKinds.has('awaiting_input'),
           request: () =>
             void requestNativeAskpassNotification(desktopNotices, {
@@ -2700,7 +2732,7 @@ function createLegacyPiDevice() {
     isOwnWindow: (sessionFingerprint) => selfRelaySessions.isOwnWindow(sessionFingerprint),
     // The person answers those prompts in the app window, so idle rounds wait longer while it is in
     // the background, and run at once when it is focused again (see the window's focus handler).
-    relayAttended: () => desktopWindowFocused,
+    relayAttended: appFocus.isFocused,
     // This window asked to be approved: rounds keep the active pace until it is.
     relayEager: () => selfRelaySessions.waiting(),
     // Encrypted cloud sync: what the person turned on in Settings › Sync, if anything.
@@ -2808,7 +2840,7 @@ if (process.env.ADEA_CLIENT_DEV_URL) {
       checkout: devCheckout,
       viteUrl: process.env.ADEA_CLIENT_DEV_URL,
       shellPort: PORT,
-      isWindowFocused: () => desktopWindowFocused,
+      isWindowFocused: appFocus.isFocused,
       focusWindow: () => presentDesktopShellWindow(),
       herdrState: () => ({
         status: coreHost?.state().status ?? 'disabled',
