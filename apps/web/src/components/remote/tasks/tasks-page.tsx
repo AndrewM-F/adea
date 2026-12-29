@@ -59,6 +59,12 @@ const BESIDE_QUERY = '(min-width: 1024px)'
 const names = (rows: readonly Readonly<{ name: string }>[]) =>
   rows.map(({ name }) => name).join(', ')
 
+/** A browser leaves a button that is partly in view as it is when the keyboard reaches it. */
+const showFocused = ({ target }: Event) => {
+  if (target instanceof HTMLElement && target.matches(':focus-visible'))
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 /**
  * Tasks (Octy Mobile T1–T8, web): every task in the account's workspaces, whatever conversation is
  * open. A phone shows the list or the open task; from 1024px they sit side by side. The open task
@@ -309,14 +315,19 @@ export function TasksPage() {
             <X aria-hidden="true" />
           </ActionButton>
         </div>
-        <div class="flex gap-2 overflow-x-auto py-2" role="group" aria-label="Filter by status">
+        <div
+          class="-mx-1 flex gap-2 overflow-x-auto px-1 py-2"
+          role="group"
+          aria-label="Filter by status"
+          onFocusIn={showFocused}
+        >
           <For each={TASK_OVERVIEW_FILTERS}>
             {(status) => (
               <Button
                 variant={filter().query.statuses.has(status) ? 'secondary' : 'outline'}
                 size="sm"
                 touchTarget="comfortable"
-                class="shrink-0"
+                class="scroll-mx-1 shrink-0"
                 aria-pressed={filter().query.statuses.has(status) ? 'true' : 'false'}
                 onClick={() => toggleStatus(status)}
               >
@@ -369,7 +380,7 @@ export function TasksPage() {
               <section
                 ref={(element) => (listPane = element)}
                 aria-label="Task list"
-                data-octy-task-list=""
+                data-octy-task-list={searching() ? 'search' : ''}
                 class={cn(
                   'border-border flex min-h-0 min-w-0 flex-1 flex-col lg:max-w-sm lg:border-e',
                   {

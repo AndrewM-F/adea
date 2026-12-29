@@ -390,7 +390,8 @@ html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
 }
 
 /* Tasks: with large text in a short window the toolbar and the field for a new task leave no row
-   its room, so the page scrolls as one instead of the rows between them. */
+   its room, so the page scrolls as one instead of the rows between them. An open search has the
+   statuses below it, and needs more height. */
 [data-octy-task-list] {
   container: octy-task-list / size;
 }
@@ -401,6 +402,17 @@ html[data-window-layers][data-window-inactive] [data-home-ground='color'] {
   }
 
   [data-octy-task-rows] {
+    flex: none;
+    overflow-y: visible;
+  }
+}
+
+@container octy-task-list (height < 24rem) {
+  [data-octy-task-list='search'] [data-octy-task-pane] {
+    overflow-y: auto;
+  }
+
+  [data-octy-task-list='search'] [data-octy-task-rows] {
     flex: none;
     overflow-y: visible;
   }
