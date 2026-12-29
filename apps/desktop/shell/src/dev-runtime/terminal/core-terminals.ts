@@ -7,6 +7,7 @@
 // it survives an app restart: a terminal that kept running while Adea was
 // closed is found again by its labels, and is visible only to the scope that
 // created it. Nothing here is a second source of truth for process state.
+import { forHost } from '../../flatpak-host'
 import type { Scope } from '../../../../../../packages/types/src/dev-runtime'
 import {
   CoreError,
@@ -227,6 +228,12 @@ function byCreation(left: AdeaTerminal, right: AdeaTerminal): number {
     left.core.created_ms - right.core.created_ms ||
     ADDRESS_ORDER.compare(left.core.address, right.core.address)
   )
+}
+
+/** A new terminal's variables: a machine's go as they are, this computer's as it names its paths. */
+function forCore(machine: string | undefined, env: Record<string, string>): Record<string, string> {
+  if (machine) return env
+  return Object.fromEntries(Object.entries(env).map(([name, value]) => [name, forHost(value)]))
 }
 
 export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): TerminalBackend {
@@ -619,13 +626,14 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         ...(spec.binding.shellProfileId ? { [LABEL.profile]: spec.binding.shellProfileId } : {}),
       }
       const record = await core.connection().request<CoreTerminal>('terminal.run', {
-        argv: spec.argv,
+        // Core runs on the computer, beside this app's sandbox where it has one.
+        argv: spec.machine ? spec.argv : spec.argv.map(forHost),
         name: coreNameFor(spec.terminalId),
-        cwd: spec.cwd,
+        cwd: spec.machine ? spec.cwd : forHost(spec.cwd),
         keep: spec.keep,
         labels,
         ...(spec.machine ? { on: spec.machine } : {}),
-        env: {
+        env: forCore(spec.machine, {
           // A machine's shell has its own locale.
           ...(spec.machine ? {} : terminalLocaleEnv()),
           ...terminalAppearanceEnv(),
@@ -640,7 +648,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',
           TERM_PROGRAM: 'Adea',
-        },
+        }),
       })
       generations.set(spec.terminalId, 1)
       sizes.set(spec.terminalId, { cols: spec.cols, rows: spec.rows })

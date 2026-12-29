@@ -1,6 +1,7 @@
 // The command-line tools of the services a workspace commonly works with (Settings › Connections).
 // Finding one means only that its executable is on this machine: it is looked up by a fixed name in
 // the PATH and the usual install folders, never run, and never named by the renderer.
+import { hostFile } from './flatpak-host'
 import { envPath, executableCandidates, splitPathList } from './env-path'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -46,7 +47,7 @@ type Lookup = Readonly<{
 
 function isRegularFile(path: string): boolean {
   try {
-    return statSync(path).isFile()
+    return statSync(hostFile(path)).isFile()
   } catch {
     return false
   }

@@ -70,6 +70,18 @@ export function openUrlFromArgv(argv: readonly string[], scheme: string): string
   )
 }
 
+/** The native launcher passes no arguments on, so a Flatpak's start script names the link here. */
+const LAUNCH_URL_ENV = 'ADEA_LAUNCH_URL'
+
+/** The link this start was asked to open, from its arguments or its start script. */
+export function launchUrl(
+  scheme: string,
+  argv: readonly string[] = process.argv,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string | undefined {
+  return openUrlFromArgv([...argv, env[LAUNCH_URL_ENV] ?? ''], scheme)
+}
+
 /** Quotes one Exec argument per the Desktop Entry spec. */
 function execArg(value: string): string {
   return `"${value.replace(/[\\"`$]/g, (c) => `\\${c}`)}"`

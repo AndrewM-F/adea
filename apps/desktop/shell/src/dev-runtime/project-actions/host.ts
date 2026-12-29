@@ -12,6 +12,7 @@
 // timeout, label or kind), or presenting it from another repository or a replaced checkout, reads
 // as `changed` and the action does not run until it is approved again. Opening or cloning a
 // repository runs nothing: the worktree setup runs only once the owner approved its exact digest.
+import { signalHostProcess } from '../../flatpak-host'
 import {
   closeSync,
   constants,
@@ -575,7 +576,7 @@ export function createProjectActionsHost(options: {
     let killTimer: ReturnType<typeof setTimeout> | undefined
     const signalGroup = (signal: NodeJS.Signals) => {
       try {
-        if (platform !== 'win32' && proc.pid) process.kill(-proc.pid, signal)
+        if (platform !== 'win32' && proc.pid) signalHostProcess(-proc.pid, signal)
         else proc.kill(signal)
       } catch {
         // Already exited.

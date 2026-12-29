@@ -3,6 +3,7 @@
 // Claude Code runs its shell tool) lives on. So the processes under it are read before the stop,
 // and whatever is left of them is ended. A process is named by its pid AND its start time, so a pid
 // the system gave to something else meanwhile is never signalled.
+import { machinePid, signalHostProcess } from '../../flatpak-host'
 import { captureOutput } from '../../supervision/capture'
 
 type ProcessRow = Readonly<{
@@ -66,7 +67,7 @@ function addDescendants(tree: Map<number, number>, rows: readonly ProcessRow[]):
   for (let grew = true; grew;) {
     grew = false
     for (const row of rows) {
-      if (tree.has(row.pid) || row.pid === process.pid || SHARED_DAEMON.test(row.command)) continue
+      if (tree.has(row.pid) || row.pid === machinePid() || SHARED_DAEMON.test(row.command)) continue
       const parent = tree.get(row.parentPid)
       if (parent === undefined || !isSame(byPid.get(row.parentPid), parent)) continue
       tree.set(row.pid, row.startedAt)
@@ -81,7 +82,7 @@ function addDescendants(tree: Map<number, number>, rows: readonly ProcessRow[]):
  */
 export async function processTree(pid: number | null | undefined): Promise<ProcessTree> {
   const tree = new Map<number, number>()
-  if (!pid || !Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) return tree
+  if (!pid || !Number.isSafeInteger(pid) || pid <= 1 || pid === machinePid()) return tree
   const rows = await runningProcesses()
   const root = rows.find((row) => row.pid === pid)
   if (!root) return tree
@@ -133,7 +134,7 @@ export async function endProcessTree(tree: ProcessTree): Promise<boolean> {
       if (now < killAt && asked.has(pid)) continue
       asked.add(pid)
       try {
-        process.kill(pid, now < killAt ? 'SIGTERM' : 'SIGKILL')
+        signalHostProcess(pid, now < killAt ? 'SIGTERM' : 'SIGKILL')
       } catch {
         // Ended since the read.
       }

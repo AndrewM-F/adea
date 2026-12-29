@@ -7,6 +7,7 @@
 // builds; its directories are appended after the app's own, so nothing the app was given is
 // shadowed. Only PATH crosses back; the shell's other output is discarded.
 import { spawn } from 'node:child_process'
+import { fromHost } from '../../flatpak-host'
 
 /** How long the first scan waits. A slower profile's PATH is still added when it answers. */
 const LOGIN_PATH_WAIT_MS = 5_000
@@ -113,7 +114,8 @@ export async function importLoginShellPath(
   read: (env: Environment) => Promise<string | undefined> = readLoginShellPath
 ): Promise<void> {
   const merged = read(env).then((loginPath) => {
-    if (loginPath) env['PATH'] = mergePathLists(env['PATH'], loginPath)
+    if (loginPath)
+      env['PATH'] = mergePathLists(env['PATH'], loginPath.split(':').map(fromHost).join(':'))
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   const waited = new Promise<void>((resolve) => {

@@ -11,6 +11,7 @@
 // Limits follow the Dev Runtime registry: 15 minutes per step, 10 MiB output,
 // one owned process group per step; cancellation and timeout kill only that
 // step's own process.
+import { signalHostProcess } from '../../flatpak-host'
 import { childEnvPath, envHome, windowsSystemEnv } from '../../env-path'
 import { mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -250,7 +251,7 @@ export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
     })
     const signalGroup = (signal: 'SIGTERM' | 'SIGKILL') => {
       try {
-        if (PROCESS_GROUPS) process.kill(-proc.pid, signal)
+        if (PROCESS_GROUPS) signalHostProcess(-proc.pid, signal)
         else proc.kill()
       } catch {
         // Already gone.

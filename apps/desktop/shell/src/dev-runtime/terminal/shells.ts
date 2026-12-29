@@ -10,6 +10,7 @@
 // PowerShell 7 (pwsh.exe), Windows PowerShell (powershell.exe) and cmd.exe
 // (%ComSpec%), found on PATH and in their standard install folders, in that
 // order of preference; a shell named by $SHELL is honoured first.
+import { forHost, fromHost, hostFile, inFlatpak } from '../../flatpak-host'
 import { envValue } from '../../env-path'
 import { createHash } from 'node:crypto'
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
@@ -306,7 +307,8 @@ export function nodeShellDetectionDeps(
     platform,
     accountShell: () => {
       try {
-        return userInfo().shell ?? undefined
+        // A Flatpak's own user list says /bin/sh; SHELL there is the computer's answer.
+        return inFlatpak() ? undefined : (userInfo().shell ?? undefined)
       } catch {
         return undefined
       }
@@ -315,16 +317,17 @@ export function nodeShellDetectionDeps(
     readEtcShells: () => {
       if (platform === 'win32') return undefined
       try {
-        return readFileSync('/etc/shells', 'utf8')
+        return readFileSync(fromHost('/etc/shells'), 'utf8')
       } catch {
         return undefined
       }
     },
     isExecutable: (path) => {
       try {
-        if (!statSync(path).isFile()) return false
+        const file = hostFile(path)
+        if (!statSync(file).isFile()) return false
         // Windows has no execute bit: X_OK only checks that the file exists.
-        accessSync(path, constants.X_OK)
+        accessSync(file, constants.X_OK)
         return true
       } catch {
         if (platform !== 'win32') return false
@@ -336,6 +339,6 @@ export function nodeShellDetectionDeps(
         }
       }
     },
-    realpath: (path) => realpathSync(path),
+    realpath: (path) => forHost(realpathSync(hostFile(path))),
   }
 }

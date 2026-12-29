@@ -3,6 +3,7 @@
 // signal (logout, Activity Monitor, `kill`) must stop them before the shell goes, and must not
 // depend on Bun running 'exit' listeners after `process.exit` from a signal handler: on the M27
 // run a SIGTERM to the shell left Cortana serving on its port, unsignalled.
+import { insideSandbox, signalHostProcess } from './flatpak-host'
 import type { EventEmitter } from 'node:events'
 import { dirname, join } from 'node:path'
 
@@ -32,10 +33,13 @@ export function appLauncherPath(execPath: string): string {
 /** The executable path of `pid` as `ps` reports it, or undefined. */
 function processCommand(pid: number): string | undefined {
   try {
-    const result = Bun.spawnSync(['ps', '-o', 'comm=', '-p', String(pid)], {
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
+    // The launcher runs beside this shell, in the sandbox where there is one.
+    const result = insideSandbox(() =>
+      Bun.spawnSync(['ps', '-o', 'comm=', '-p', String(pid)], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+    )
     if (result.exitCode !== 0) return undefined
     const command = result.stdout.toString().trim()
     return command || undefined
@@ -84,7 +88,8 @@ export function killAfterQuit(
   const left = pids.filter((pid): pid is number => {
     if (pid === undefined || pid <= 1) return false
     try {
-      return process.kill(pid, 0)
+      signalHostProcess(pid, 0)
+      return true
     } catch {
       return false
     }

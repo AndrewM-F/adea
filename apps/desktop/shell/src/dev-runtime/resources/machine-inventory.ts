@@ -12,6 +12,7 @@
 // Attribution and protection are display and policy inputs only. Nothing in
 // this module grants authority to signal a process: the foreign stop path
 // re-proves identity, owner, and protection immediately before every signal.
+import { machinePid } from '../../flatpak-host'
 import { createHash } from 'node:crypto'
 import { statfsSync } from 'node:fs'
 import { cpus, freemem, homedir, totalmem } from 'node:os'
@@ -503,7 +504,7 @@ type HistoryPoint = { at: number; bytes: number }
 
 export function createMachineInventory(input: MachineInventoryInput): MachineInventory {
   const now = input.now ?? Date.now
-  const selfPid = input.selfPid ?? process.pid
+  const selfPid = input.selfPid ?? machinePid()
   const selfUid = input.selfUid ?? process.getuid?.() ?? -1
   const home = input.home ?? homedir()
   const machineStats =

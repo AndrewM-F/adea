@@ -6,6 +6,7 @@
 // `GIT_OPTIONAL_LOCKS=0` so read paths never take the index lock. Time and
 // output budgets are enforced by the runner; the default child limits follow
 // the Dev Runtime limits registry (60 seconds and 10 MiB per git child).
+import { signalHostProcess, hostFile } from '../../flatpak-host'
 import { accessSync, constants, statSync } from 'node:fs'
 import { posix, win32 } from 'node:path'
 import {
@@ -124,10 +125,11 @@ export function gitChildEnv(
  * Windows has no execute bit: any regular file counts there.
  */
 function isRunnableFile(path: string, platform: NodeJS.Platform): boolean {
-  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return false
+  const file = hostFile(path)
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false
   if (platform === 'win32') return true
   try {
-    accessSync(path, constants.X_OK)
+    accessSync(file, constants.X_OK)
     return true
   } catch {
     return false
@@ -314,7 +316,7 @@ export async function runGit(
       const groupAlive = (): boolean => {
         if (!PROCESS_GROUPS) return false
         try {
-          process.kill(-proc.pid, 0)
+          signalHostProcess(-proc.pid, 0)
           return true
         } catch (error) {
           return (error as NodeJS.ErrnoException).code !== 'ESRCH'
@@ -341,7 +343,7 @@ export async function runGit(
       const signal = (name: 'SIGTERM' | 'SIGKILL') => {
         if (PROCESS_GROUPS) {
           try {
-            process.kill(-proc.pid, name)
+            signalHostProcess(-proc.pid, name)
             return
           } catch {
             // The group is gone; fall through for git itself.

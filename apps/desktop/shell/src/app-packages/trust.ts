@@ -11,6 +11,7 @@
 // Policy: an administrator's `policy.json` (/etc/adea on Linux, /Library/Application Support/Adea
 // on macOS, %ProgramData%\Adea on Windows) can limit installs to listed apps and sources, and
 // turn Full access off. A policy file that can't be read limits installs to nothing new.
+import { fromHost } from '../flatpak-host'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -105,7 +106,7 @@ export function appPolicyPath(
 ): string {
   if (platform === 'darwin') return '/Library/Application Support/Adea/policy.json'
   if (platform === 'win32') return join(env.ProgramData ?? 'C:\\ProgramData', 'Adea', 'policy.json')
-  return '/etc/adea/policy.json'
+  return fromHost('/etc/adea/policy.json')
 }
 
 /** A policy list: undefined when absent, null when it isn't a list of strings. */

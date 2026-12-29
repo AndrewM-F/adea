@@ -1,7 +1,8 @@
 // Pi hosts left on a store by builds that never recorded their instance (adea #1961).
 // Inspection is deliberately three-state: an incomplete process listing must not look like an
 // empty store, because a host from an older build may still be attached to its shell.
-import { statSync } from 'node:fs'
+import { inFlatpak, machinePid } from '../flatpak-host'
+import { realpathSync, statSync } from 'node:fs'
 import { readFile, readdir, readlink, stat } from 'node:fs/promises'
 import { basename, join, win32 } from 'node:path'
 
@@ -336,7 +337,7 @@ async function listStoreHolders(
   const command = input.command ?? defaultCommand
   const bundleName = basename(input.bundlePath)
   const excluded = new Set(input.excludePids ?? [])
-  excluded.add(process.pid)
+  excluded.add(machinePid())
 
   let holders: number[]
   try {
@@ -354,6 +355,7 @@ async function listStoreHolders(
     holders = pids
   } catch {
     // Many Linux installs ship without lsof. procfs answers the same question on its own.
+    if (inFlatpak()) return listHostStoreHolders(command, store)
     if ((input.platform ?? process.platform) === 'linux') return listProcStoreHolders(input, store)
     return unavailable('lsof_unavailable')
   }
@@ -489,6 +491,31 @@ async function scanProcess(
 }
 
 /**
+ * The answer from inside Adea's Flatpak, whose /proc lists only Adea: which processes on the
+ * computer have this store open. None is taken for an orphan that could be stopped.
+ */
+async function listHostStoreHolders(
+  command: NonNullable<InspectionInput['command']>,
+  store: string
+): Promise<LegacyStoreInspection> {
+  const pattern = realpathSync(store).replace(/[\\*?[\]]/g, '\\$&')
+  let listed: string
+  try {
+    const script = `find /proc -mindepth 3 -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$1" 2>/dev/null; echo end`
+    listed = (await command(['/bin/sh', '-c', script, 'sh', pattern])).stdout
+  } catch {
+    return unavailable('proc_unavailable')
+  }
+  if (!listed.endsWith('end\n')) return unavailable('proc_unavailable')
+  const pids = new Set([...listed.matchAll(/^\/proc\/(\d+)\//gm)].map((match) => Number(match[1])))
+  if (pids.size === 0) return { status: 'clear' }
+  return {
+    status: 'holders',
+    holders: [...pids].map((pid) => ({ pid, relation: 'unknown' as const, ports: [] })),
+  }
+}
+
+/**
  * The same three-state answer as the lsof listing, from Linux procfs alone: every process whose
  * open file descriptors include this store (matched by device and inode), each holder's parent and
  * command line, and its loopback TCP listeners. An unreadable /proc is unavailable, never clear.
@@ -500,7 +527,7 @@ export async function listProcStoreHolders(
   const procRoot = input.procRoot ?? '/proc'
   const bundleName = basename(input.bundlePath)
   const excluded = new Set(input.excludePids ?? [])
-  excluded.add(process.pid)
+  excluded.add(machinePid())
 
   let scans: ProcScan[]
   try {

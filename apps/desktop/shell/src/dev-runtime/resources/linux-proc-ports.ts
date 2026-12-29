@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { inFlatpak } from '../../flatpak-host'
 import type { DiscoveredLoopbackService } from '../browser/port-inventory'
 import type { CappedCommandRunner } from './capped-command'
 
@@ -54,27 +55,90 @@ export function parseProcNetTcp(
   return byInode
 }
 
-const processIds = (procRoot: string) =>
-  readdirSync(procRoot)
-    .filter((entry) => /^\d+$/.test(entry))
-    .map(Number)
-    .filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+/** What the answers below read about processes. A process that is gone has nothing. */
+type Processes = Readonly<{
+  pids: readonly number[]
+  name(pid: number): string | undefined
+  /** What its open files point at, `socket:[<inode>]` among them. */
+  files(pid: number): readonly string[]
+  folder(pid: number): Buffer | undefined
+}>
+
+function attempt<T>(read: () => T): T | undefined {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+
+function procProcesses(procRoot: string): Processes {
+  const at = (pid: number, name: string) => join(procRoot, String(pid), name)
+  return {
+    pids: readdirSync(procRoot)
+      .filter((entry) => /^\d+$/.test(entry))
+      .map(Number)
+      .filter((pid) => Number.isSafeInteger(pid) && pid > 0),
+    name: (pid) => attempt(() => readFileSync(at(pid, 'comm'), 'utf8').trim()),
+    files: (pid) =>
+      (attempt(() => readdirSync(at(pid, 'fd'))) ?? []).flatMap(
+        (fd) => attempt(() => readlinkSync(join(at(pid, 'fd'), fd))) ?? []
+      ),
+    folder: (pid) => attempt(() => readlinkSync(at(pid, 'cwd'), 'buffer')),
+  }
+}
+
+/**
+ * The same from outside this app's Flatpak, whose own /proc lists only Adea. Each line is a kind,
+ * a process id and a value.
+ */
+const LIST_PROCESSES = `cd /proc && find . -mindepth 2 -maxdepth 2 -path './[0-9]*/cwd' -printf 'd%h %l\\n'
+find . -mindepth 3 -maxdepth 3 -path './[0-9]*/fd/*' -lname 'socket:*' -printf 'f%h %l\\n'
+for name in [0-9]*/comm; do read -r value <"$name" && printf 'n./%s %s\\n' "\${name%/comm}" "$value"; done
+exit 0`
+
+async function hostProcesses(run: CappedCommandRunner): Promise<Processes | undefined> {
+  const listed = await run(['/bin/sh', '-c', `exec 2>/dev/null; ${LIST_PROCESSES}`])
+  return listed.exitCode === 0 && !listed.truncated ? parseHostProcesses(listed.stdout) : undefined
+}
+
+export function parseHostProcesses(output: string): Processes {
+  const names = new Map<number, string>()
+  const folders = new Map<number, string>()
+  const files = new Map<number, string[]>()
+  for (const [, kind, id, value] of output.matchAll(/^([dfn])\.\/(\d+)(?:\/fd)? (.*)$/gm)) {
+    const pid = Number(id)
+    if (kind === 'n') names.set(pid, value!)
+    else if (kind === 'd') folders.set(pid, value!)
+    else files.set(pid, [...(files.get(pid) ?? []), value!])
+  }
+  return {
+    pids: [...names.keys()],
+    name: (pid) => names.get(pid),
+    files: (pid) => files.get(pid) ?? [],
+    folder: (pid) => {
+      const folder = folders.get(pid)
+      // Empty for a process of another user.
+      return folder ? Buffer.from(folder) : undefined
+    },
+  }
+}
 
 /**
  * Reads listening loopback/wildcard TCP services from Linux `/proc` without requiring `lsof`.
  * Returns `undefined` if `/proc/net/tcp` cannot be read.
  */
 function readLinuxProcListeningServices(
+  processes: Processes,
   options: Readonly<{
     /** Only listeners that a connection to 127.0.0.1 reaches. */
     ipv4Reachable?: boolean
-    distinguishProcesses?: boolean
     /** Look only at these processes. */
-    pids?: readonly number[]
-    procRoot?: string
-  }> = {}
+    pids: readonly number[]
+    procRoot: string
+  }>
 ): readonly DiscoveredLoopbackService[] | undefined {
-  const procRoot = options.procRoot ?? '/proc'
+  const { procRoot } = options
   const byInode = new Map<string, number[]>()
   let tcpRaw: string
   try {
@@ -100,46 +164,14 @@ function readLinuxProcListeningServices(
   }
   if (byInode.size === 0) return []
 
-  let pids: readonly number[]
-  try {
-    pids = options.pids ?? processIds(procRoot)
-  } catch {
-    return undefined
-  }
-
   const seen = new Map<string, DiscoveredLoopbackService>()
-  for (const pid of pids) {
-    const entry = String(pid)
-    const fdDir = join(procRoot, entry, 'fd')
-    let fds: string[]
-    try {
-      fds = readdirSync(fdDir)
-    } catch {
-      continue
-    }
-    let processName: string | null | undefined
-    for (const fd of fds) {
-      let target: string
-      try {
-        target = readlinkSync(join(fdDir, fd))
-      } catch {
-        continue
-      }
-      const match = SOCKET_INODE.exec(target)
-      if (!match) continue
-      const ports = byInode.get(match[1]!)
-      if (!ports) continue
-      if (processName === undefined) {
-        try {
-          processName = readFileSync(join(procRoot, entry, 'comm'), 'utf8').trim() || null
-        } catch {
-          processName = null
-        }
-      }
-      for (const port of ports) {
-        const key = options.distinguishProcesses ? `${port}:${pid}` : String(port)
-        if (seen.has(key)) continue
-        seen.set(key, { host: 'localhost', port, processName, pid })
+  for (const pid of options.pids) {
+    for (const target of processes.files(pid)) {
+      const inode = SOCKET_INODE.exec(target)?.[1]
+      for (const port of (inode && byInode.get(inode)) || []) {
+        const key = `${port}:${pid}`
+        if (!seen.has(key))
+          seen.set(key, { host: 'localhost', port, processName: processes.name(pid) || null, pid })
       }
     }
   }
@@ -166,19 +198,21 @@ export function withLinuxProcAnswers(
     const answered = new Set(
       [...result.stdout.matchAll(/^p(\d+)$/gm)].map((match) => Number(match[1]))
     )
-    let pids: number[]
-    try {
-      pids = processIds(procRoot).filter(
-        (pid) => result.spawnFailed || (!answered.has(pid) && namedWithParenthesis(procRoot, pid))
-      )
-    } catch {
-      return result
-    }
+    const processes = inFlatpak()
+      ? await hostProcesses(run)
+      : attempt(() => procProcesses(procRoot))
+    if (!processes) return result
+    const pids = processes.pids.filter(
+      (pid) =>
+        result.spawnFailed ||
+        // A name with a parenthesis is one lsof may have left out.
+        (!answered.has(pid) && /[()]/.test(processes.name(pid) ?? ''))
+    )
     const asked = argv.includes('-p') ? argv[argv.indexOf('-p') + 1] : undefined
     const lines = argv.includes('cwd')
-      ? workingFolders(procRoot, asked?.split(',').map(Number) ?? [], new Set(pids))
+      ? workingFolders(processes, asked?.split(',').map(Number) ?? [], new Set(pids))
       : argv.includes('-sTCP:LISTEN')
-        ? listeners(procRoot, pids)
+        ? listeners(processes, procRoot, pids)
         : undefined
     if (lines === undefined || (lines.length === 0 && !result.spawnFailed)) return result
     return {
@@ -190,20 +224,16 @@ export function withLinuxProcAnswers(
   }
 }
 
-function namedWithParenthesis(procRoot: string, pid: number): boolean {
-  try {
-    return /[()]/.test(readFileSync(join(procRoot, String(pid), 'comm'), 'utf8'))
-  } catch {
-    return false
-  }
-}
-
-function listeners(procRoot: string, pids: readonly number[]): string[] | undefined {
+function listeners(
+  processes: Processes,
+  procRoot: string,
+  pids: readonly number[]
+): string[] | undefined {
   if (pids.length === 0) return []
-  const options = { distinguishProcesses: true, pids, procRoot }
-  const all = readLinuxProcListeningServices(options)
+  const options = { pids, procRoot }
+  const all = readLinuxProcListeningServices(processes, options)
   const reachable = new Set(
-    readLinuxProcListeningServices({ ...options, ipv4Reachable: true })?.map(
+    readLinuxProcListeningServices(processes, { ...options, ipv4Reachable: true })?.map(
       ({ pid, port }) => `${pid}:${port}`
     )
   )
@@ -215,24 +245,20 @@ function listeners(procRoot: string, pids: readonly number[]): string[] | undefi
 
 /** Paths as lsof writes them in the C locale: a byte outside printable ASCII is `\xNN`. */
 function workingFolders(
-  procRoot: string,
+  processes: Processes,
   asked: readonly number[],
   unanswered: ReadonlySet<number>
 ): string[] {
   return asked.flatMap((pid) => {
-    if (!unanswered.has(pid)) return []
-    try {
-      const path = readlinkSync(join(procRoot, String(pid), 'cwd'), 'buffer')
-      const text = [...path]
-        .map((byte) =>
-          byte < 0x20 || byte > 0x7e || byte === 0x5c
-            ? `\\x${byte.toString(16).padStart(2, '0')}`
-            : String.fromCharCode(byte)
-        )
-        .join('')
-      return [`p${pid}\nn${text}\n`]
-    } catch {
-      return []
-    }
+    const path = unanswered.has(pid) ? processes.folder(pid) : undefined
+    if (!path) return []
+    const text = [...path]
+      .map((byte) =>
+        byte < 0x20 || byte > 0x7e || byte === 0x5c
+          ? `\\x${byte.toString(16).padStart(2, '0')}`
+          : String.fromCharCode(byte)
+      )
+      .join('')
+    return [`p${pid}\nn${text}\n`]
   })
 }

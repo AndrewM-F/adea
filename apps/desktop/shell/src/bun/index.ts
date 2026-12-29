@@ -1,5 +1,6 @@
 // First: drops the launcher's CEF preload from what every child process inherits (Linux).
 import '../child-environment'
+import { inFlatpak } from '../flatpak-host'
 import {
   APP_ICON_ROUTE_PREFIX,
   APP_ROUTE_PREFIX,
@@ -217,7 +218,7 @@ import {
 } from '../single-instance'
 import {
   createOpenUrlSource,
-  openUrlFromArgv,
+  launchUrl,
   registerLinuxUrlScheme,
   registerWindowsUrlScheme,
   withOpenUrlSource,
@@ -574,9 +575,9 @@ const AUTH_CALLBACK_SCHEME = new URL(
   desktopAuthCallbackUrl(isDeveloperApp() && !isReleaseDesktopBuild(CLIENT_ROOT))
 ).protocol.slice(0, -1)
 // A launch the desktop started to open the callback (Linux) carries it as an argument.
-const launchOpenUrl = instanceSocket
-  ? openUrlFromArgv(process.argv, AUTH_CALLBACK_SCHEME)
-  : undefined
+const launchOpenUrl = instanceSocket ? launchUrl(AUTH_CALLBACK_SCHEME) : undefined
+// A link opened once must not come back in a program Adea starts.
+delete process.env.ADEA_LAUNCH_URL
 if (instanceSocket && (await activateRunningInstance(instanceSocket, undefined, launchOpenUrl))) {
   shellLog('desktop shell: Adea is already running; showed its window instead of starting again')
   process.exit(0)
@@ -846,7 +847,8 @@ if (process.platform === 'linux' && !instanceSocket) {
 }
 // Linux and Windows: make this app the desktop's handler for its sign-in callback scheme, so a
 // browser that finishes sign-in returns to the app (Electrobun registers schemes on macOS only).
-if (instanceSocket && agentOwner !== 'roam') {
+// A Flatpak's own menu entry is the handler: it starts Adea with the link, which hands it over above.
+if (instanceSocket && agentOwner !== 'roam' && !inFlatpak()) {
   try {
     const launcher = join(
       dirname(process.execPath),

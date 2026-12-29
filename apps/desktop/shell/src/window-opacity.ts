@@ -23,6 +23,7 @@
 // the row is not offered.
 import { envPath } from './env-path'
 import { execFile } from 'node:child_process'
+import { fromHost } from './flatpak-host'
 import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { delimiter, join } from 'node:path'
@@ -169,7 +170,7 @@ function omarchyHasWindowOpacity(env: NodeJS.ProcessEnv, home: string): boolean 
   const roots = [
     env.OMARCHY_PATH,
     join(xdgDir(env.XDG_DATA_HOME, join(home, '.local', 'share')), 'omarchy'),
-    '/usr/share/omarchy',
+    fromHost('/usr/share/omarchy'),
   ].filter((root): root is string => typeof root === 'string' && root.startsWith('/'))
   if (roots.some((root) => existsSync(join(root, 'bin', TRANSPARENCY_COMMAND)))) return true
   return (envPath(env) ?? '')

@@ -23,6 +23,7 @@
 //   the picker opens; macOS's picker exits 0 with no file on Escape, so that is a cancel there.
 //   Elsewhere a picker that exits cleanly without an image answers `empty`, never a silent cancel.
 import { spawn, type ChildProcess } from 'node:child_process'
+import { signalHostProcess } from './flatpak-host'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -134,7 +135,7 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.pid === undefined) return
   try {
     // Detached: the picker leads its own process group, so its helpers stop with it.
-    process.kill(-child.pid, signal)
+    signalHostProcess(-child.pid, signal)
   } catch {
     try {
       child.kill(signal)

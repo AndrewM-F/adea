@@ -18,6 +18,7 @@ import { join } from 'node:path'
 
 import {
   createOpenUrlSource,
+  launchUrl,
   openUrlFromArgv,
   registerLinuxUrlScheme,
   registerWindowsUrlScheme,
@@ -88,6 +89,11 @@ describe('the launch argument', () => {
     )
     expect(openUrlFromArgv(['bun', 'main.js', 'adea-dev://auth/callback'], 'adea')).toBeUndefined()
     expect(openUrlFromArgv(['bun', 'main.js'], 'adea')).toBeUndefined()
+    // A Flatpak's start script names it in the environment.
+    expect(launchUrl('adea', ['bun'], { ADEA_LAUNCH_URL: 'adea://auth/callback' })).toBe(
+      'adea://auth/callback'
+    )
+    expect(launchUrl('adea', ['bun'], {})).toBeUndefined()
   })
 })
 

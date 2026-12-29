@@ -21,6 +21,7 @@
 // target cannot tell a person whether it will do anything.
 import { envPath, withPath } from '../../env-path'
 import { spawn } from 'node:child_process'
+import { hostFile } from '../../flatpak-host'
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
@@ -114,7 +115,7 @@ export function failureDetail(stderr: string): string | undefined {
 
 function isFile(path: string): boolean {
   try {
-    return statSync(path).isFile()
+    return statSync(hostFile(path)).isFile()
   } catch {
     return false
   }

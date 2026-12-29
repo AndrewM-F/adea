@@ -13,8 +13,10 @@
 // else (another platform, a process that is gone or belongs to another user, a libSystem that
 // does not bind) answers undefined, and the caller falls back to RSS for that process.
 import { dlopen, FFIType } from 'bun:ffi'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { inFlatpak } from '../../flatpak-host'
 
 const LIBSYSTEM = '/usr/lib/libSystem.B.dylib'
 /** `RUSAGE_INFO_V0`: the oldest flavor that carries `ri_phys_footprint`. */
@@ -71,10 +73,13 @@ export function macFootprintReader(platform: NodeJS.Platform = process.platform)
  * `smaps_rollup` divides shared pages exactly but walks the whole address space on each read.
  */
 export function linuxFootprintReader(procRoot = '/proc'): FootprintReader {
+  const readStatus = inFlatpak()
+    ? hostStatusReader()
+    : (pid: number) => readFileSync(join(procRoot, String(pid), 'status'), 'utf8')
   return (pid) => {
     let status: string
     try {
-      status = readFileSync(join(procRoot, String(pid), 'status'), 'utf8')
+      status = readStatus(pid)
     } catch {
       return undefined
     }
@@ -84,5 +89,28 @@ export function linuxFootprintReader(procRoot = '/proc'): FootprintReader {
     return anonymous === undefined || shared === undefined
       ? undefined
       : (Number(anonymous) + Number(shared)) * 1024
+  }
+}
+
+/** One inventory asks for every process in a row; all of them come from one listing. */
+const LISTING_MS = 1_000
+
+/** The memory lines of each process on the computer, which a Flatpak's own /proc does not list. */
+function hostStatusReader(): (pid: number) => string {
+  let listing = new Map<number, string>()
+  let listedAt = -Infinity
+  return (pid) => {
+    if (performance.now() - listedAt > LISTING_MS) {
+      const { stdout } = spawnSync(
+        '/bin/sh',
+        ['-c', "grep -sE '^Rss(Anon|Shmem):' /proc/[0-9]*/status"],
+        { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+      )
+      listing = new Map()
+      for (const [, id, line] of (stdout ?? '').matchAll(/^\/proc\/(\d+)\/status:(.*)$/gm))
+        listing.set(Number(id), `${listing.get(Number(id)) ?? ''}${line}\n`)
+      listedAt = performance.now()
+    }
+    return listing.get(pid) ?? ''
   }
 }

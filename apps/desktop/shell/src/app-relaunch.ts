@@ -10,6 +10,7 @@
 // relaunch asks the runner to start a new shell process instead (`restartShell`), which macOS
 // treats as a new launch for the grant.
 import { spawn as spawnProcess } from 'node:child_process'
+import { machinePid } from './flatpak-host'
 
 import { appBundleFromExecutable } from './login-item'
 
@@ -47,7 +48,7 @@ export function createAppRelaunch(input: {
   const bundle = appBundleFromExecutable(input.execPath ?? process.execPath)
   if (!bundle) return undefined
   const spawn = input.spawn ?? detachedSpawn
-  const pid = input.pid ?? process.pid
+  const pid = input.pid ?? machinePid()
   return () => {
     spawn(relaunchArgv(pid, bundle))
     input.quit()

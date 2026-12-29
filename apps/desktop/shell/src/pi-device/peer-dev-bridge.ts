@@ -19,6 +19,7 @@
 // The app removes the file when it stops. No body is ever logged. The app checks the request
 // again on its side (operation list, tier against the caller's access) so the bridge never widens
 // what serve admitted.
+import { machinePid, signalHostProcess } from '../flatpak-host'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -81,7 +82,7 @@ function readBridgeFile(path: string): BridgeFile | undefined {
 /** Whether the process that wrote the file still runs (and is one this user may signal). */
 export function bridgeProcessAlive(pid: number): boolean {
   try {
-    process.kill(pid, 0)
+    signalHostProcess(pid, 0)
     return true
   } catch {
     // ESRCH: gone. EPERM: a process of another user now has that pid, so not the app.
@@ -219,7 +220,7 @@ export function startPeerDevBridge(
   const port = server.port!
   writeFileDurably(
     path,
-    `${JSON.stringify({ v: 2, port, key, pid: process.pid } satisfies BridgeFile)}\n`,
+    `${JSON.stringify({ v: 2, port, key, pid: machinePid() } satisfies BridgeFile)}\n`,
     { mode: 0o600, directoryMode: 0o700 }
   )
   return {

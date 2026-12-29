@@ -19,6 +19,7 @@
 // (install zenity); the GTK dialog never opens on the main thread. Windows keeps the Electrobun
 // dialog.
 import { spawn } from 'node:child_process'
+import { hostFile } from './flatpak-host'
 import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, win32 } from 'node:path'
@@ -141,7 +142,7 @@ export type ExecutableFinder = (name: string) => string | undefined
 
 const executable = (candidate: string) => {
   try {
-    accessSync(candidate, constants.X_OK)
+    accessSync(hostFile(candidate), constants.X_OK)
     return true
   } catch {
     return false

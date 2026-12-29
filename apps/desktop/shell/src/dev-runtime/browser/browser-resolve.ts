@@ -10,6 +10,7 @@
 // that add the person's own flags (`~/.config/chromium-flags.conf`, `CHROMIUM_FLAGS`): their
 // extensions, password store and ozone choice would leak into every lane. The real binaries are
 // listed first, and a script candidate is resolved to the binary it execs, or passed over.
+import { forHost, hostFile } from '../../flatpak-host'
 import { closeSync, existsSync, openSync, readSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
@@ -193,7 +194,7 @@ export function resolveLaneBrowser(deps: BrowserResolveDeps): BrowserResolution 
 function readHead(path: string): string | undefined {
   let fd: number | undefined
   try {
-    fd = openSync(path, 'r')
+    fd = openSync(hostFile(path), 'r')
     // Enough for a launcher script to name the binary it runs.
     const buffer = Buffer.alloc(16 * 1024)
     const read = readSync(fd, buffer, 0, buffer.byteLength, 0)
@@ -211,10 +212,10 @@ export function hostBrowserResolveDeps(): BrowserResolveDeps {
     platform: process.platform,
     env: process.env,
     home: homedir(),
-    exists: (path) => existsSync(path),
+    exists: (path) => existsSync(hostFile(path)),
     realpath: (path) => {
       try {
-        return realpathSync(path)
+        return forHost(realpathSync(hostFile(path)))
       } catch {
         return path
       }
