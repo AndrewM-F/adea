@@ -30,6 +30,7 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { createMemo, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import { focusWithAttentionOnMount } from '../focus-attention'
+import { ProviderMark } from '../provider-mark'
 import { roamProviderErrorText } from './provider-words'
 import { webAddress } from './web-address'
 
@@ -181,7 +182,15 @@ export function RoamProviderDialog(props: {
                       setKey('')
                     }}
                     itemComponent={(item) => (
-                      <ComboboxItem item={item.item}>{item.item.rawValue.name}</ComboboxItem>
+                      <ComboboxItem item={item.item}>
+                        <span class="flex min-w-0 items-center gap-2">
+                          <ProviderMark
+                            providerId={item.item.rawValue.type}
+                            name={item.item.rawValue.name}
+                          />
+                          <span class="truncate">{item.item.rawValue.name}</span>
+                        </span>
+                      </ComboboxItem>
                     )}
                   >
                     <ComboboxControl class="w-full">

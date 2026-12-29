@@ -253,7 +253,10 @@ const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"
 test('a search finds a provider by any part of its name, and drops the one picked before', async () => {
   await dialog({})
   await type('#roam-provider-picker', 'codex')
-  expect(options().map((each) => each.textContent?.trim())).toEqual(['OpenAI Codex'])
+  expect(options().map((each) => each.querySelector('.truncate')?.textContent)).toEqual([
+    'OpenAI Codex',
+  ])
+  expect(options()[0]!.querySelector('[data-provider-mark="openai-codex"]')).not.toBeNull()
   options()[0]!.click()
   await settle()
   expect(button('Sign in with browser')).toBeDefined()

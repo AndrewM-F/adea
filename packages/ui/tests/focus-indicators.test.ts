@@ -17,3 +17,10 @@ test('no stylesheet draws focus with a shadow where only an outline shows', asyn
   }
   expect(found).toEqual([])
 })
+
+test('focus the app moves adds no second ring to a text field', async () => {
+  const css = await Bun.file(join(import.meta.dir, '../src/styles/base.css')).text()
+  expect(css.match(/\[data-focus-attention\]:focus[^{]*/g)?.map((each) => each.trim())).toEqual([
+    '[data-focus-attention]:focus:not(input, textarea)',
+  ])
+})
