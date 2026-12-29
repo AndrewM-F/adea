@@ -248,7 +248,7 @@ export function sidecarPolicy(input: SidecarPolicyInput): SidecarPolicy {
   )
   const allowedDomains = grants.flatMap((grant) => {
     // Any host through the proxy: this computer's services too, never cloud metadata (the runtime
-    // is patched for "*", patches/@anthropic-ai%2Fsandbox-runtime@0.0.83.patch).
+    // is patched for "*", patches/@anthropic-ai%2Fsandbox-runtime@0.0.84.patch).
     if (grant === 'network:*' || grant === 'network:direct') return ['*']
     if (grant.startsWith('network:')) return [grant.slice('network:'.length)]
     if (grant.startsWith('loopback:')) {
