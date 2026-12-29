@@ -1062,13 +1062,25 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   expect(
     savedLayout.value.utility.find((item: { pane: string }) => item.pane === 'browser').size
   ).toBe(486)
-  await page.evaluate((key) => {
-    const value = JSON.parse(localStorage.getItem(key) ?? '{}')
-    value.utility = value.utility.map((item: { pane: string }) =>
-      item.pane === 'browser' ? { ...item, size: 288, lastNonzeroSize: 288 } : item
+  // Resize through the live ruler so the owning layout records the change before reload.
+  // A direct storage write can be replaced by the current owner's visibility-change flush.
+  const paneBeforeResize = (await rightUtilities.boundingBox())!
+  const resizeBounds = (await rightBorderHandle.boundingBox())!
+  const resizeX = resizeBounds.x + resizeBounds.width / 2
+  const resizeY = resizeBounds.y + resizeBounds.height / 2
+  await page.mouse.move(resizeX, resizeY)
+  await page.mouse.down()
+  await page.mouse.move(resizeX + paneBeforeResize.width - 288, resizeY, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(288)
+  await expect
+    .poll(() =>
+      page.evaluate((key) => {
+        const value = JSON.parse(localStorage.getItem(key) ?? '{}')
+        return value.utility?.find((item: { pane: string }) => item.pane === 'browser')?.size
+      }, savedLayout.key)
     )
-    localStorage.setItem(key, JSON.stringify(value))
-  }, savedLayout.key)
+    .toBe(288)
   await page.reload()
   await expect(rightUtilities).toBeVisible()
   await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(288)
