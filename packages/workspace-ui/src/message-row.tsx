@@ -479,6 +479,50 @@ export function MessageRow(props: {
       </Show>
     </>
   )
+  const edited = () => (
+    <Show when={props.message.editedAt}>
+      <span>edited</span>
+    </Show>
+  )
+  const actions = () => (
+    <MessageActions>
+      <Show when={!props.message.deleted && readableText(props.message)}>
+        {(text) => <MessageCopyAction text={text()} />}
+      </Show>
+      <Show
+        when={
+          props.voice &&
+          props.message.sender.kind === 'agent' &&
+          !props.message.deleted &&
+          !props.pending &&
+          readableText(props.message)
+        }
+      >
+        {(text) => <ReadAloudButton client={props.voice} text={() => text()} />}
+      </Show>
+      <Show when={canOpenThread()}>
+        <MessageAction
+          label="Thread"
+          onClick={() => props.onOpenThread?.(props.message.id)}
+          onPointerEnter={() => props.onThreadIntent?.(props.message.id)}
+          onFocus={() => props.onThreadIntent?.(props.message.id)}
+        >
+          {threadIcon()}
+        </MessageAction>
+      </Show>
+      <Show when={props.onEdit && !props.message.deleted}>
+        <MessageAction label="Edit" onClick={() => props.onEdit?.()}>
+          <Pencil />
+        </MessageAction>
+      </Show>
+      <Show when={props.onDelete && !props.message.deleted}>
+        <MessageAction label="Delete" onClick={() => props.onDelete?.()}>
+          <Trash2 />
+        </MessageAction>
+      </Show>
+      <Show when={!own()}>{retryButton()}</Show>
+    </MessageActions>
+  )
 
   return (
     <div
@@ -544,50 +588,23 @@ export function MessageRow(props: {
           {extras()}
         </Show>
         <MessageFooter class={own() ? 'justify-end' : undefined}>
-          <Show when={own()}>{time()}</Show>
-          <Show when={props.message.editedAt}>
-            <span>edited</span>
+          <Show
+            when={own()}
+            fallback={
+              <>
+                {edited()}
+                <Show when={props.pending}>
+                  <Spinner size="inline" label="Sending" />
+                </Show>
+                {actions()}
+              </>
+            }
+          >
+            {/* The time ends the row, so it keeps the bubble's edge while the actions are hidden. */}
+            {actions()}
+            {edited()}
+            {time()}
           </Show>
-          <Show when={!own() && props.pending}>
-            <Spinner size="inline" label="Sending" />
-          </Show>
-          <MessageActions>
-            <Show when={!props.message.deleted && readableText(props.message)}>
-              {(text) => <MessageCopyAction text={text()} />}
-            </Show>
-            <Show
-              when={
-                props.voice &&
-                props.message.sender.kind === 'agent' &&
-                !props.message.deleted &&
-                !props.pending &&
-                readableText(props.message)
-              }
-            >
-              {(text) => <ReadAloudButton client={props.voice} text={() => text()} />}
-            </Show>
-            <Show when={canOpenThread()}>
-              <MessageAction
-                label="Thread"
-                onClick={() => props.onOpenThread?.(props.message.id)}
-                onPointerEnter={() => props.onThreadIntent?.(props.message.id)}
-                onFocus={() => props.onThreadIntent?.(props.message.id)}
-              >
-                {threadIcon()}
-              </MessageAction>
-            </Show>
-            <Show when={props.onEdit && !props.message.deleted}>
-              <MessageAction label="Edit" onClick={() => props.onEdit?.()}>
-                <Pencil />
-              </MessageAction>
-            </Show>
-            <Show when={props.onDelete && !props.message.deleted}>
-              <MessageAction label="Delete" onClick={() => props.onDelete?.()}>
-                <Trash2 />
-              </MessageAction>
-            </Show>
-            <Show when={!own()}>{retryButton()}</Show>
-          </MessageActions>
         </MessageFooter>
       </Message>
     </div>
