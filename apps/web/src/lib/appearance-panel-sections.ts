@@ -27,6 +27,19 @@ export function appearancePanelTabForEvent(event: Event): AppearancePanelTab | u
   return trigger ? appearancePanelTabForTrigger(trigger.id) : undefined
 }
 
+/**
+ * The tab for a section picked from a narrow window's Settings dropdowns. Picking there is always a
+ * choice; in the wide list the arrow keys select each section they pass, so a selection alone is not.
+ */
+export function appearancePanelTabForMenuChoice(
+  section: string,
+  root: ParentNode = document
+): AppearancePanelTab | undefined {
+  return root.querySelector('[role="dialog"] [data-navigation-layout="menus"]')
+    ? appearancePanelTabForSection(section)
+    : undefined
+}
+
 /** The tab for a `#settings/<section>` link. */
 export function appearancePanelTabForHash(hash: string): AppearancePanelTab | undefined {
   const prefix = '#settings/'

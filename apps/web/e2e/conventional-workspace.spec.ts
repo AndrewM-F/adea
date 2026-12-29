@@ -4252,7 +4252,7 @@ for (const fontSize of ['100%', '200%']) {
         'Memory',
         /#settings\/workspace-memory$/,
       ],
-      ['Appearance', ['Top bar', 'Global', 'Terminal', 'Code'], 'Global', /#settings\/appearance$/],
+      ['Appearance', ['Top bar', 'Global', 'Terminal', 'Code'], 'Top bar', /#settings\/top-bar$/],
     ] as const) {
       await group(label).click()
       const menu = page.getByRole('menu', { name: label, exact: true })
@@ -4277,6 +4277,41 @@ for (const fontSize of ['100%', '200%']) {
         .getByRole('tabpanel', { name: 'Archived sessions' })
         .getByRole('heading', { name: 'Archived sessions', exact: true })
     ).toBeInViewport({ ratio: 0.99 })
+  })
+}
+
+for (const choice of ['Global', 'Terminal', 'Code']) {
+  test(`${choice} in the narrow Settings dropdown opens the Appearance panel`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockWorkspace(page)
+    await page.goto('/#settings/account')
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+    const navigation = settings.getByRole('navigation', { name: 'Settings sections' })
+    const panel = page.getByRole('dialog', { name: 'Appearance', exact: true })
+    // The pointer and the keyboard both hand over.
+    await navigation.getByRole('button', { name: 'Appearance', exact: true }).click()
+    await page.getByRole('menuitemradio', { name: choice, exact: true }).click()
+    await expect(settings).toBeHidden()
+    await expect(panel.getByRole('tab', { name: choice, exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await expect.poll(() => panel.evaluate((e) => e.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+
+    // Settings comes back on the section it was on, not on the one that only hands over.
+    await page.goto('/#settings/account')
+    await expect(navigation.getByRole('button', { name: 'Account & app' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    await navigation.getByRole('button', { name: 'Appearance', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await page.getByRole('menuitemradio', { name: choice, exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await expect(settings).toBeHidden()
+    await expect(panel.getByRole('tab', { name: choice, exact: true })).toBeVisible()
   })
 }
 
