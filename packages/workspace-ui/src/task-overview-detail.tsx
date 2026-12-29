@@ -363,7 +363,7 @@ export function TaskOverviewDetail(props: {
       events: progress.events(),
       children: childRows().map(({ row }) => ({
         delegationId: row.delegationId,
-        role: row.role,
+        name: row.name,
         state: row.state,
         ...(() => {
           const handoff = childHandoff(progress.events(), row.delegationId)
@@ -936,11 +936,11 @@ export function TaskOverviewDetail(props: {
                             />
                             <span class="min-w-0 flex-1 truncate text-left text-sm">
                               {childHandoff(progress.events(), entry().row.delegationId) ??
-                                entry().row.role}
+                                entry().row.name}
                             </span>
                             <span class="sr-only">{leadChildStateLabel(entry().row.state)}</span>
                             <span class="max-w-1/3 shrink-0 truncate text-xs text-muted-foreground">
-                              {entry().row.role}
+                              {entry().row.name}
                             </span>
                           </Button>
                         </li>
@@ -1000,7 +1000,7 @@ export function TaskOverviewDetail(props: {
               onOpenSession={props.onOpenSession}
               renderAgentPane={props.renderAgentPane}
               cancel={entry().row.cancel}
-              onCancel={() => void children.cancel(entry().row.delegationId, entry().row.role)}
+              onCancel={() => void children.cancel(entry().row.delegationId, entry().row.name)}
             />
           </div>
         )}

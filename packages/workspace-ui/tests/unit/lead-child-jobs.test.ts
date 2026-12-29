@@ -39,6 +39,14 @@ describe('lead child job controls', () => {
     expect(rows[3]!.cancel).toMatchObject({ reason: expect.stringContaining('in flight') })
   })
 
+  test('a job is named by its title, and by its role when it has none', () => {
+    const rows = leadChildJobRows(
+      [child({ title: ' Check the docs ' }), child({ title: ' ' }), child()],
+      new Set()
+    )
+    expect(rows.map((row) => row.name)).toEqual(['Check the docs', 'researcher', 'researcher'])
+  })
+
   test("a job's own session rides on its row only once the machine reports one", () => {
     const rows = leadChildJobRows(
       [

@@ -1,4 +1,4 @@
-// The running card's Child jobs list is a quiet list: each job's role, its state and Open in Dev,
+// The running card's Child jobs list is a quiet list: each job's name, its state and Open in Dev,
 // with Cancel job only while the job can be cancelled. No control is drawn dead with a sentence
 // explaining why, and no note about contracts the control plane lacks reaches the person.
 import { afterAll, afterEach, expect, test } from 'bun:test'
@@ -12,6 +12,7 @@ type LeadChildJobsPort = import('../../src/lead-child-jobs-state').LeadChildJobs
 
 let dispose: (() => void) | undefined
 afterEach(() => {
+  cancelJob = async () => ({})
   dispose?.()
   dispose = undefined
   document.body.innerHTML = ''
@@ -35,11 +36,20 @@ const child = (role: string, state: string, stopRequested = false) => ({
   revision: 1,
 })
 
+/** A running job of an engine without roles. */
+const titled = (delegationId: string, title: string) => ({
+  ...child('subagent', 'running'),
+  delegationId,
+  title,
+})
+
+let cancelJob: (delegationId: string) => Promise<unknown> = async () => ({})
 let turns = 0
 let reads = 0
 function show(children: unknown[]) {
   const client = {
-    cancelLeadTurnChild: async () => ({}),
+    cancelLeadTurnChild: (_workspaceId: string, _intentId: string, delegationId: string) =>
+      cancelJob(delegationId),
     getLeadTurnChildren: async () => {
       reads += 1
       return {
@@ -95,6 +105,23 @@ test('a running job offers Cancel job; one already asked to stop offers none', a
   expect(document.querySelector('[aria-label="Lead child jobs"]')!.textContent).not.toContain(
     'Cancellation is already requested'
   )
+})
+
+test('two running jobs of one role are told apart by their titles, also to cancel one', async () => {
+  const cancelled: string[] = []
+  cancelJob = async (delegationId) => {
+    cancelled.push(delegationId)
+    return {}
+  }
+  show([titled('dlg_docs', 'Check the docs'), titled('dlg_tests', 'Run the tests')])
+  await until(() => rows().length === 2, 'the listed jobs')
+  expect(rows().map((row) => row.querySelector('[title]')!.textContent)).toEqual([
+    'Check the docs',
+    'Run the tests',
+  ])
+  document.querySelector<HTMLElement>('[aria-label="Cancel job: Run the tests"]')!.click()
+  await until(() => cancelled.length === 1, 'the cancel')
+  expect(cancelled).toEqual(['dlg_tests'])
 })
 
 test('Refresh jobs is an icon button named for what it does', async () => {

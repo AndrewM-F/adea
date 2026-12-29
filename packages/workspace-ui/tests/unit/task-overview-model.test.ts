@@ -269,8 +269,8 @@ describe('task steps', () => {
     const steps = taskSteps({
       events: [],
       children: [
-        { delegationId: 'd1', role: 'Researcher', state: 'completed', handoff: 'Find the API' },
-        { delegationId: 'd2', role: 'Coder', state: 'running' },
+        { delegationId: 'd1', name: 'Researcher', state: 'completed', handoff: 'Find the API' },
+        { delegationId: 'd2', name: 'Coder', state: 'running' },
       ],
       waitingOnYou: true,
     })

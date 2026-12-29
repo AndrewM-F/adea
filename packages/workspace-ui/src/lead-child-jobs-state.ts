@@ -19,7 +19,8 @@ export type LeadChildJobsPort = Pick<
 
 export type LeadChildJobRow = Readonly<{
   delegationId: string
-  role: string
+  /** What tells it from the turn's other jobs. */
+  name: string
   state: ApiLeadTurnChild['state']
   /** The child's own session, for Dev to open; absent until the child has one. */
   runtimeSessionId?: string
@@ -32,6 +33,12 @@ const TERMINAL: ReadonlySet<ApiLeadTurnChild['state']> = new Set([
   'failed',
   'cancelled',
 ])
+
+/** A job by its title. Every job of an engine without roles has the same one, so a role alone can't
+ * tell two jobs apart. */
+export function leadChildName(child: Pick<ApiLeadTurnChild, 'role' | 'title'>): string {
+  return child.title?.trim() || child.role
+}
 
 export function leadChildStateLabel(state: ApiLeadTurnChild['state']): string {
   return state.replaceAll('_', ' ')
@@ -52,7 +59,7 @@ export function leadChildJobRows(
           : undefined
     return {
       delegationId: child.delegationId,
-      role: child.role,
+      name: leadChildName(child),
       state: child.state,
       ...(child.runtimeSessionId ? { runtimeSessionId: child.runtimeSessionId } : {}),
       cancel: reason === undefined ? { available: true } : { available: false, reason },
@@ -93,7 +100,7 @@ export function leadChildJobsRead(response: ApiLeadTurnChildrenResponse): LeadCh
 
 /** Says what the cancel request did. An unknown outcome is never reported as a failure to send. */
 export function leadChildCancelMessage(
-  role: string,
+  name: string,
   response: ApiLeadTurnChildCancelResponse['childCancel'] | 'request_failed'
 ): string {
   if (response === 'request_failed' || response.availability === 'unavailable') {
@@ -101,14 +108,14 @@ export function leadChildCancelMessage(
       return 'The lead turn has not started, so there is no job to cancel.'
     if (response !== 'request_failed' && response.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE')
       return 'Job cancellation is not available from this control plane.'
-    return `The cancel request for ${role} may have taken effect. Refresh the jobs before asking again.`
+    return `The cancel request for ${name} may have taken effect. Refresh the jobs before asking again.`
   }
   const { child, attributed } = response
   if (attributed)
     return child.state === 'cancelled'
-      ? `${role} is cancelled. The lead and its other jobs keep running.`
-      : `Cancellation of ${role} is requested. It stays pending until the runtime confirms it.`
+      ? `${name} is cancelled. The lead and its other jobs keep running.`
+      : `Cancellation of ${name} is requested. It stays pending until the runtime confirms it.`
   return TERMINAL.has(child.state)
-    ? `${role} had already ${child.state === 'cancelled' ? 'been cancelled' : 'ended'}.`
-    : `${role} is already being cancelled by another request.`
+    ? `${name} had already ${child.state === 'cancelled' ? 'been cancelled' : 'ended'}.`
+    : `${name} is already being cancelled by another request.`
 }

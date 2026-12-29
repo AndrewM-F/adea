@@ -89,7 +89,7 @@ export function useLeadChildren(input: {
     // A hidden or unattended window skips its ticks and reads once when it is back.
     return visibleInterval(() => void refresh(), 5_000)
   })
-  const cancel = async (delegationId: string, role: string) => {
+  const cancel = async (delegationId: string, name: string) => {
     const workspaceId = input.workspaceId()
     const intentId = input.intentId()
     if (!workspaceId || !intentId || pending().has(delegationId)) return
@@ -101,9 +101,9 @@ export function useLeadChildren(input: {
     }
     try {
       const response = await input.client.cancelLeadTurnChild(workspaceId, intentId, delegationId)
-      say(leadChildCancelMessage(role, response.childCancel))
+      say(leadChildCancelMessage(name, response.childCancel))
     } catch {
-      say(leadChildCancelMessage(role, 'request_failed'))
+      say(leadChildCancelMessage(name, 'request_failed'))
     } finally {
       const next = new Set(pending())
       next.delete(delegationId)
