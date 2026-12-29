@@ -4,12 +4,13 @@
  */
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { requestEventReveal } from '@adea-ai/dev-view/history/event-reveal'
 import type { RoamConversationTarget } from '@adea-ai/types/roam/conversation'
 import type { RoamInboxOps } from '@adea-ai/types/roam/inbox'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
+import { ChatEmpty } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -17,14 +18,8 @@ import {
   DetailPanelBody,
   DetailPanelHeader,
 } from '@adea-ai/ui/components/ui/detail-panel'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { Ellipsis, Maximize2, Minimize2 } from '@lucide/solid'
+import { Maximize2, Minimize2 } from '@lucide/solid'
 import { Dynamic } from '@solidjs/web'
 import {
   createEffect,
@@ -38,6 +33,7 @@ import {
 } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 
+import { ConversationHeader } from '../conversation-header'
 import { offerSessionCommands } from './commands/session-commands'
 import { eventForEntry } from './conversation-events'
 import { createRoamConversationStore, type RoamConversationState } from './conversation-store'
@@ -45,7 +41,8 @@ import { RoamTranscript } from './conversation-transcript'
 import { RoamAgentsMenu } from './session-agents'
 import { RoamSessionComposer, type RoamSessionComposerProps } from './session-composer'
 import { followRoamOp } from './session-follow'
-import { ROAM_NEEDS_YOU, roamFailure, roamReadFailure } from './session-words'
+import { ROAM_NEEDS_YOU } from './session-rows'
+import { roamFailure, roamReadFailure } from './session-words'
 import { type RoamAgentOps, ROAM_SIDE_VIEWS, type RoamSideView } from './areas'
 import { RoamSessionRequests } from './session-requests'
 
@@ -291,99 +288,81 @@ export function RoamAgentView(props: {
             : undefined
       }
       header={
-        // The buttons of the views leave no room for the title in a narrow pane.
-        <div class="@container/roam-session">
-          <ChatHeader
-            title={row() ? `${props.title} › ${row()?.name}` : props.title}
-            subtitle={othersHere(presence.value(), self())}
-            status={<StatusChip role="status" tone={status().tone} label={status().label} />}
-            actions={
-              <>
-                <Show when={agent.value()}>
-                  {(now) => (
-                    <RoamAgentsMenu
-                      agent={now()}
-                      current={target().conversation}
-                      onOpen={setSubagent}
-                      onArchive={(conversation, archived) => {
-                        setNotice(undefined)
-                        const { main } = now()
-                        props.roam
-                          .call('sessions.archiveSubagent', {
-                            session: props.session,
-                            conversation,
-                            archived,
-                          })
-                          .then(
-                            () => {
-                              // Still shown, and not another one opened meanwhile.
-                              if (archived && target().conversation === conversation)
-                                setSubagent(main)
-                            },
-                            (error: unknown) =>
-                              setNotice(
-                                roamFailure(
-                                  error,
-                                  `${archived ? 'archive' : 'restore'} this subagent`
-                                )
+        <ConversationHeader
+          headingAs="h2"
+          avatarSrc={OCTY_FACE_SRC}
+          title={row()?.name ?? props.title}
+          subtitle={[row() && props.title, 'Octy', othersHere(presence.value(), self())]
+            .filter(Boolean)
+            .join(' · ')}
+          status={<StatusChip role="status" tone={status().tone} label={status().label} />}
+          actions={
+            <>
+              <Show when={state().status === 'ended' && state().entries.length > 0}>
+                <Button type="button" variant="outline" size="sm" onClick={() => store?.reopen()}>
+                  Try again
+                </Button>
+              </Show>
+              <Show when={agent.value()}>
+                {(now) => (
+                  <RoamAgentsMenu
+                    agent={now()}
+                    current={target().conversation}
+                    onOpen={setSubagent}
+                    onArchive={(conversation, archived) => {
+                      setNotice(undefined)
+                      const { main } = now()
+                      props.roam
+                        .call('sessions.archiveSubagent', {
+                          session: props.session,
+                          conversation,
+                          archived,
+                        })
+                        .then(
+                          () => {
+                            // Still shown, and not another one opened meanwhile.
+                            if (archived && target().conversation === conversation)
+                              setSubagent(main)
+                          },
+                          (error: unknown) =>
+                            setNotice(
+                              roamFailure(
+                                error,
+                                `${archived ? 'archive' : 'restore'} this subagent`
                               )
-                          )
-                      }}
-                    />
-                  )}
-                </Show>
-                <span class="contents @max-2xl/roam-session:hidden">
-                  <For each={views()}>
-                    {(view) => (
-                      <ActionButton
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={view.title}
-                        aria-pressed={opened() === view.id ? 'true' : 'false'}
-                        tooltip={view.title}
-                        onClick={() => show(opened() === view.id ? undefined : view.id)}
-                      >
-                        <Dynamic component={view.icon} />
-                      </ActionButton>
-                    )}
-                  </For>
-                </span>
-                <Show when={views().length > 0}>
-                  <DropdownMenu placement="bottom-end" gutter={4}>
-                    <DropdownMenuTrigger
-                      as={ActionButton}
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      class="@2xl/roam-session:hidden"
-                      aria-label="Views of this session"
-                      tooltip="Views of this session"
-                    >
-                      <Ellipsis aria-hidden="true" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent hideArrow>
-                      <For each={views()}>
-                        {(view) => (
-                          <DropdownMenuItem onSelect={() => show(view.id)}>
-                            <Dynamic component={view.icon} aria-hidden="true" />
-                            {view.title}
-                          </DropdownMenuItem>
-                        )}
-                      </For>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </Show>
-                <Show when={state().status === 'ended' && state().entries.length > 0}>
-                  <Button type="button" variant="outline" size="sm" onClick={() => store?.reopen()}>
-                    Try again
-                  </Button>
-                </Show>
-                {props.actions}
-              </>
-            }
-          />
-        </div>
+                            )
+                        )
+                    }}
+                  />
+                )}
+              </Show>
+              <For each={views().filter(({ button }) => button)}>
+                {(view) => (
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={view.title}
+                    aria-pressed={opened() === view.id ? 'true' : 'false'}
+                    tooltip={view.title}
+                    onClick={() => show(opened() === view.id ? undefined : view.id)}
+                  >
+                    <Dynamic component={view.icon} />
+                  </ActionButton>
+                )}
+              </For>
+              {props.actions}
+            </>
+          }
+          options={views()
+            .filter(({ button }) => !button)
+            .map((view) => ({
+              id: view.id,
+              label: view.title,
+              icon: view.icon,
+              onSelect: () => show(view.id),
+            }))}
+        />
       }
       composer={
         // The shared gutter follows the window; half a pane needs a smaller one.

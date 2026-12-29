@@ -3,6 +3,8 @@ import { Dynamic } from '@solidjs/web'
 import { Link, useLocation } from '@tanstack/solid-router'
 import { FolderOpen, MessageCircle, Plus, Search, Users } from '@lucide/solid'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
+import { AgentAvatarMark } from '@adea-ai/workspace-ui/agent-avatars'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { DotBadge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -20,7 +22,7 @@ import {
 import { RemoteSignedOutError, seenAgo } from '../../../lib/remote-machines'
 import { conversationAt } from '../../../lib/remote-navigation'
 import { roamConversations } from '../../../lib/remote-roam'
-import { withRoamConversations } from '../../../lib/remote-roam-conversations'
+import { roamSessionAt, withRoamConversations } from '../../../lib/remote-roam-conversations'
 import { ConversationActions } from '../agents/conversation-actions'
 import { useRemoteShell } from './remote-shell-context'
 
@@ -168,11 +170,18 @@ function ConversationRow(props: {
         class="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-2"
       >
         <span class="bg-muted text-muted-foreground relative flex size-8 shrink-0 items-center justify-center rounded-md">
-          <Dynamic
-            component={KIND_ICON[props.conversation.kind]}
-            class="size-4"
-            aria-hidden="true"
-          />
+          <Show
+            when={roamSessionAt(props.conversation.channelId)}
+            fallback={
+              <Dynamic
+                component={KIND_ICON[props.conversation.kind]}
+                class="size-4"
+                aria-hidden="true"
+              />
+            }
+          >
+            <AgentAvatarMark src={OCTY_FACE_SRC} class="size-4 shrink-0" />
+          </Show>
           <Show when={unread()}>
             <DotBadge placement="corner" />
           </Show>

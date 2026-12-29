@@ -13,6 +13,7 @@ const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { ConversationSurface } = await import('../../src/conversation-surface')
 const { promisesSettled, until } = await import('./until')
+const { chooseHeaderOption } = await import('./header-options')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -1066,7 +1067,7 @@ test('a mark the person asked for says when it failed; an automatic one stays qu
     await until(() => automatic > 0, 'the automatic mark')
     await frames()
     expect(recordedTitles()).toEqual([])
-    press('Mark conversation read')
+    await chooseHeaderOption('mark-read')
     await until(() => recordedTitles().length === 1, 'the notice for the conversation')
     surface.setThread('c1-m1')
     await until(() => replyIds().length === 2, 'the replies')

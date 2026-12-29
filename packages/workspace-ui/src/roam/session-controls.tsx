@@ -35,7 +35,7 @@ import type { JSX } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, Show, untrack, type Accessor } from 'solid-js'
 
 import { openLeadTurnSpendSettings } from '../lead-turn-spend-toast'
-import { ProviderMark } from '../provider-mark'
+import { modelMaker, ProviderMark } from '../provider-mark'
 import { roamFailure, SPEND_CAP } from './session-words'
 
 type Sessions = RoamConnection<RoamSessionOps & RoamFilesOps>
@@ -199,6 +199,21 @@ export function RoamModelControl(props: {
           each.provider === WORKSPACE_PAYS ? each : { ...each, disabledReason: SPEND_CAP.reached }
         )
       : listed()
+  // Whose mark a model wears. The workspace's own entry is no company: its models are.
+  const markOf = (id: string) => {
+    const [providerId = '', model = ''] = id.startsWith('[')
+      ? (JSON.parse(id) as [string, string])
+      : [id.replace(/:unavailable$/, '')]
+    const provider = props.choices.models()?.providers.find((each) => each.id === providerId)
+    const maker = provider && isPaid(provider) && modelMaker(model)
+    return (
+      <ProviderMark
+        providerId={maker || providerId}
+        name={provider?.name ?? providerId}
+        class="size-4"
+      />
+    )
+  }
   const current = () => modelOf(props.choices.models(), props.value)
   const shown = () => {
     if (props.value) return current() ? modelId(props.value) : props.value.model
@@ -208,18 +223,10 @@ export function RoamModelControl(props: {
     <>
       <ModelSelector
         label="Model"
+        searchThreshold={0}
         models={options()}
         value={shown()}
-        providerIcon={(name) => {
-          const provider = props.choices.models()?.providers.find((each) => heading(each) === name)
-          return (
-            <ProviderMark
-              providerId={provider?.id ?? name}
-              name={provider?.name ?? name}
-              class="size-4"
-            />
-          )
-        }}
+        modelIcon={(model) => markOf(model.id)}
         footer={
           capped()
             ? { label: SPEND_CAP.raise, onSelect: openLeadTurnSpendSettings }

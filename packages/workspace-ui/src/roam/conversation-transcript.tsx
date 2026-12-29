@@ -16,6 +16,7 @@ import { settingsSectionHash } from '../settings-section'
 import { createRoamTranscript, entryOfEvent } from './conversation-events'
 import type { RoamConversationState } from './conversation-store'
 import { RoamImages } from './entry-images'
+import { OCTY } from './octy'
 import { keyRefused } from './session-words'
 
 /** Who wrote a message, for the reader; nothing for the reader's own. */
@@ -66,6 +67,7 @@ export function RoamTranscript(props: {
                 }),
           }
         }}
+        repliesAs={OCTY}
         events={events()()}
         resetKey={`${props.target.session}:${props.target.conversation}`}
         running={props.state.status === 'live' && props.state.live?.working === true}

@@ -2,6 +2,7 @@
  * A Roam session that is not made yet. Roam makes it when its first message is sent, or when a file
  * is added, because a file needs a place. One that never got a message is deleted again.
  */
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import { RoamError } from '@adea-ai/types/roam/core'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
 import type {
@@ -11,7 +12,7 @@ import type {
 } from '@adea-ai/types/roam/sessions'
 import type { RoamHostAction, RoamHostStatus } from '@adea-ai/types/roam/host'
 import type { RoamSetupOps } from '@adea-ai/types/roam/setup'
-import { ChatEmpty, ChatHeader } from '@adea-ai/ui/components/composites/chat'
+import { ChatEmpty } from '@adea-ai/ui/components/composites/chat'
 import { ConversationPane } from '@adea-ai/ui/components/conversation'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -24,6 +25,7 @@ import {
   untrack,
 } from 'solid-js'
 
+import { ConversationHeader } from '../conversation-header'
 import { settingsSectionHash } from '../settings-section'
 import type { RoamAgentOps } from './areas'
 import {
@@ -341,7 +343,14 @@ export function RoamNewSession(props: {
       data-roam-new-session=""
       aria-label="New conversation"
       gutter
-      header={<ChatHeader title="New conversation" />}
+      header={
+        <ConversationHeader
+          headingAs="h2"
+          avatarSrc={OCTY_FACE_SRC}
+          title="New conversation"
+          subtitle="Octy"
+        />
+      }
       composer={
         <RoamComposer
           roam={props.roam}

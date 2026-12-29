@@ -31,7 +31,7 @@ const button = (label: string, root: ParentNode = document) =>
     (each) => (each.getAttribute('aria-label') ?? each.textContent?.trim()) === label
   )
 const offered = () =>
-  [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((each) =>
+  [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((each) =>
     each.textContent?.includes('Example Large')
   )
 const refusedFor = (reason: string) => roamRefusalText(new RoamError('forbidden', reason))

@@ -59,6 +59,7 @@ import { agentChatChannel, conversationStranded } from './agent-view-surface'
 import { changeAttachments, keepAttachments, keptOpenings, keptTopic } from './composer-keep'
 import {
   agentViewConversations,
+  listedConversations,
   DEFAULT_DIRECT_TITLE,
   neighbourConversation,
 } from './workspace-model'
@@ -120,9 +121,6 @@ const SyncedSurface = lazy(() =>
 )
 const RoamShellLink = lazy(() =>
   import('./roam/shell-link').then((module) => ({ default: module.RoamShellLink }))
-)
-const RoamSessionList = lazy(() =>
-  import('./roam/session-list').then((module) => ({ default: module.RoamSessionList }))
 )
 // An Artifact opens over the pane from search or a message.
 const OpenArtifact = lazy(() =>
@@ -922,14 +920,21 @@ export function ConventionalWorkspaceShell(props: {
           controller.agents,
           controller.readState
         )
+        const openRoamed = roamHost.opened()
         const next = neighbourConversation(
-          notDeleted([...shown.direct, ...shown.group]),
-          selectedChannelId(),
+          listedConversations(
+            { direct: notDeleted(shown.direct), group: notDeleted(shown.group) },
+            roamHost.sessions.value()?.sessions ?? [],
+            controller.agents,
+            controller.readState
+          ),
+          openRoamed?.kind === 'session' ? openRoamed.session : selectedChannelId(),
           matchShortcut(event, 'agent.channel-next') ? 1 : -1
         )
         if (next) {
           event.preventDefault()
-          selectChannel(next.id)
+          if (next.kind === 'local') openRoam({ kind: 'session', session: next.id })
+          else selectChannel(next.id)
         }
       }
     }
@@ -1232,7 +1237,10 @@ export function ConventionalWorkspaceShell(props: {
                 navigation={controller.navigation()}
                 onArchiveChannel={controller.channelActions.archive}
                 onDeletingChange={setDeletingIds}
-                newConversationActive={newConversation() && chatSurface() === 'conversation'}
+                newConversationActive={
+                  (newConversation() || roamHost.opened()?.kind === 'new') &&
+                  chatSurface() === 'conversation'
+                }
                 onCreateConversation={(agentId) => openNewConversation(agentId)}
                 onShowNewConversation={() => setSelectedArtifactId(null)}
                 onRenameChannel={controller.channelActions.rename}
@@ -1260,19 +1268,13 @@ export function ConventionalWorkspaceShell(props: {
                     ? null
                     : selectedChannelId()
                 }
-                moreConversations={(close) => (
-                  <Show when={roamHost.roam()}>
-                    <Loading fallback={null}>
-                      <RoamSessionList
-                        host={roamHost}
-                        onOpen={(opened) => {
-                          openRoam(opened)
-                          close()
-                        }}
-                      />
-                    </Loading>
-                  </Show>
-                )}
+                roamConversations={
+                  roamHost.roam() && {
+                    host: roamHost,
+                    onOpen: openRoam,
+                    offerLocalStart: !startsInRoam(undefined),
+                  }
+                }
                 readState={controller.readState}
               />
             </ViewActiveProvider>

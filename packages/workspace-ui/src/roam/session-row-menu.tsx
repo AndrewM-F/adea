@@ -1,27 +1,25 @@
-/* What can be done with a Roam session from its row: rename, invite, archive and delete. */
+/* What a machine-local conversation's menu does: rename, invite, archive and delete. */
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import type { RoamConnection } from '@adea-ai/types/roam/core'
-import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { toast } from '@adea-ai/ui/components/ui/toast'
-import type { NavMenuItem } from '@adea-ai/workspace-nav/adapters'
-import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
-import { Ellipsis } from '@lucide/solid'
-import { createEffect, createSignal, For, Loading, onCleanup, Show } from 'solid-js'
+import {
+  createEffect,
+  createSignal,
+  For,
+  Loading,
+  onCleanup,
+  onSettled,
+  Show,
+  untrack,
+} from 'solid-js'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import { keepFocus } from './keep-place'
 import type { RoamAgentOps } from './areas'
 import type { RoamPeopleConnection } from './people-model'
+import type { RoamRowAction } from './session-rows'
 import { roamFailure, roamReadFailure } from './session-words'
 
 const RenameConversationDialog = lazy(
@@ -39,12 +37,6 @@ const InviteGuestDialog = lazy(
 
 /** How long a deleted session can be brought back from its toast. */
 const DELETE_UNDO_MS = 6_000
-const MENU: readonly NavMenuItem[] = [
-  { id: 'rename', label: 'Rename' },
-  { id: 'invite', label: 'Invite to follow' },
-  { id: 'archive', label: 'Archive' },
-  { id: 'delete', label: 'Delete', destructive: true, separatorBefore: true },
-]
 
 type Roam = RoamConnection<RoamAgentOps>
 type Named = Readonly<{ id: string; name: string }>
@@ -108,81 +100,60 @@ export function deleteRoamSession(
   })
 }
 
-export function RoamSessionMenu(props: {
+/** Stops the session's runs first, which can take a few seconds: its row goes at once. */
+async function archiveRoamSession(roam: Roam, session: Named, onHidden: (hidden: boolean) => void) {
+  onHidden(true)
+  try {
+    await roam.call('sessions.archive', { session: session.id })
+    notifySuccess(`${session.name} archived`, { key: 'roam-session-action' })
+  } catch (error) {
+    onHidden(false)
+    failed(error, `archive ${session.name}`)
+  }
+}
+
+/** Does what was chosen in a conversation's menu. Mounted for one choice, until `onDone`. */
+export function RoamRowActionRunner(props: {
   roam: Roam
-  session: RoamSessionRow
-  onHidden: (hidden: boolean) => void
+  action: RoamRowAction
+  onHidden: (session: string, hidden: boolean) => void
+  onDone: () => void
 }) {
-  const [renaming, setRenaming] = createSignal(false)
-  const [inviting, setInviting] = createSignal(false)
-  const archive = async () => {
-    const { roam, session, onHidden } = props
-    // Its runs are stopped first, which can take a few seconds.
-    onHidden(true)
-    try {
-      await roam.call('sessions.archive', { session: session.id })
-      notifySuccess(`${session.name} archived`, { key: 'roam-session-action' })
-    } catch (error) {
-      onHidden(false)
-      failed(error, `archive ${session.name}`)
-    }
-  }
-  const items = () => {
-    const { role } = props.session
-    if (role === 'admin') return MENU
-    return role === 'editor' ? MENU.filter(({ id }) => id !== 'invite') : []
-  }
+  // One choice per mount, and the work goes on after it.
+  const { roam, action, onHidden, onDone } = untrack(() => ({ ...props }))
+  const { id, session } = action
+  const hide = (hidden: boolean) => onHidden(session.id, hidden)
+  onSettled(() => {
+    if (id === 'archive') void archiveRoamSession(roam, session, hide)
+    else if (id === 'delete') deleteRoamSession(roam, session, hide)
+    else return
+    onDone()
+  })
   return (
-    <Show when={items().length > 0}>
-      <DropdownMenu placement="bottom-start" gutter={4}>
-        <DropdownMenuTrigger
-          as={ActionButton}
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          tooltip="Conversation options"
-          aria-label={`Conversation options for ${props.session.name}`}
-          data-row-action="options"
-        >
-          <Ellipsis aria-hidden="true" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent hideArrow>
-          <NavMenuItems
-            items={items()}
-            onSelect={(id) => {
-              if (id === 'rename') setRenaming(true)
-              else if (id === 'invite') setInviting(true)
-              else if (id === 'archive') void archive()
-              else if (id === 'delete') deleteRoamSession(props.roam, props.session, props.onHidden)
-            }}
-            Item={DropdownMenuItem}
-            Separator={DropdownMenuSeparator}
-          />
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Show when={renaming()}>
+    <>
+      <Show when={id === 'rename'}>
         <Loading fallback={null}>
           <RenameConversationDialog
             open
             busy={false}
-            initialTitle={props.session.name}
-            onClose={() => setRenaming(false)}
+            initialTitle={session.name}
+            onClose={onDone}
             onSave={async (name) => {
-              await props.roam.call('sessions.rename', { session: props.session.id, name })
+              await roam.call('sessions.rename', { session: session.id, name })
             }}
           />
         </Loading>
       </Show>
-      <Show when={inviting()}>
+      <Show when={id === 'invite'}>
         <Loading fallback={null}>
           <InviteGuestDialog
-            roam={props.roam as unknown as RoamPeopleConnection}
-            session={props.session}
-            onClose={() => setInviting(false)}
+            roam={roam as unknown as RoamPeopleConnection}
+            session={session}
+            onClose={onDone}
           />
         </Loading>
       </Show>
-    </Show>
+    </>
   )
 }
 

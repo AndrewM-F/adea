@@ -532,7 +532,12 @@ export function NewConversationSurface(props: {
                 <WorkspaceMachinePicker workspaceId={props.workspaceId} />
                 <ModelSelector
                   label="Lead model"
-                  providerIcon={(provider) => providerIcon(provider, providerIds().get(provider))}
+                  modelIcon={({ provider }) =>
+                    // The setup line is a reason, not a model.
+                    provider === 'Setup'
+                      ? undefined
+                      : providerIcon(provider, providerIds().get(provider))
+                  }
                   models={modelOptions()}
                   value={leadChoice()}
                   footer={setupFooter()}

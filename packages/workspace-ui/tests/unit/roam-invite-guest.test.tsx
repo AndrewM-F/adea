@@ -2,7 +2,7 @@
 // and how a link is made, copied again and taken back.
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import type { RoamInvite, RoamPeopleOps } from '@adea-ai/types/roam/people'
+import type { RoamInvite, RoamPeopleOps, RoamRole } from '@adea-ai/types/roam/people'
 
 GlobalRegistrator.register()
 
@@ -10,7 +10,7 @@ const { render } = await import('@solidjs/web')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { InviteGuestDialog } = await import('../../src/roam/invite-guest-dialog')
-const { RoamSessionMenu } = await import('../../src/roam/session-row-menu')
+const { roamSessionMenu } = await import('../../src/roam/session-rows')
 const { fakeRoam, settle } = await import('./roam-people-fake')
 
 const LINK = 'http://127.0.0.1:4100/invite#made'
@@ -155,34 +155,10 @@ test('without the right to share there is nothing to create', async () => {
   expect(made).toEqual([])
 })
 
-test('only an admin of the conversation is offered it', async () => {
-  for (const [role, offered] of [
-    ['admin', true],
-    ['editor', false],
-  ] as const) {
-    const { roam } = fakeRoam<never>({})
-    const host = document.createElement('div')
-    document.body.append(host)
-    const end = render(
-      () => (
-        <RoamSessionMenu
-          roam={roam as never}
-          session={{ id: 's1', name: 'Fix it', role } as never}
-          onHidden={() => {}}
-        />
-      ),
-      host
-    )
-    await settle()
-    const trigger = button('Conversation options for Fix it')!
-    trigger.dispatchEvent(
-      new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
-    )
-    trigger.click()
-    await settle(50)
-    expect(text()).toContain('Rename')
-    expect(text().includes('Invite to follow')).toBe(offered)
-    end()
-    document.body.innerHTML = ''
-  }
+const offered = (role: RoamRole) => roamSessionMenu(role).map(({ id }) => id)
+
+test('only an admin of the conversation is offered it', () => {
+  expect(offered('admin')).toContain('invite')
+  for (const role of ['editor', 'participant', 'viewer'] as const)
+    expect(offered(role)).not.toContain('invite')
 })

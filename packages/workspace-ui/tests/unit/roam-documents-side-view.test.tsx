@@ -8,6 +8,7 @@ GlobalRegistrator.register()
 const { render } = await import('@solidjs/web')
 const { RoamAgentView } = await import('../../src/roam/agent-view')
 const { fakeRoam } = await import('./roam-fake')
+const { chooseHeaderOption } = await import('./header-options')
 const { until } = await import('./until')
 
 let dispose: (() => void) | undefined
@@ -28,7 +29,7 @@ test('Documents opens beside the conversation and reads the session shown', asyn
     document.body
   )
   expect(watches.some(({ op }) => op === 'documents.list')).toBe(false)
-  press('Documents')
+  await chooseHeaderOption('documents')
   await until(() => live('documents.list').length === 1, 'the documents')
   expect(live('documents.list')[0]!.input).toEqual({ workspace: 's1' })
   press('Close documents')

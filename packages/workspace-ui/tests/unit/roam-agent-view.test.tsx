@@ -14,11 +14,25 @@ const { render } = await import('@solidjs/web')
 const { createRoot, createSignal, flush } = await import('solid-js')
 const { RoamAgentView, othersHere, roamStatus } = await import('../../src/roam/agent-view')
 const { ROAM_COMPOSER_ITEMS, ROAM_SIDE_VIEWS, roamSideView } = await import('../../src/roam/areas')
-const { RoamSessionList } = await import('../../src/roam/session-list')
 const { createRoamHost, openRoamSession } = await import('../../src/roam/session-host')
 const { RoamPane } = await import('../../src/roam/roam-pane')
 const { fakeRoam, settle } = await import('./roam-fake')
 const { until } = await import('./until')
+const { chooseHeaderOption, openHeaderOptions } = await import('./header-options')
+
+/** A view that says whose it is. */
+const namedView = (id: string, title: string, asButton: boolean) =>
+  roamSideView<RoamAgentOps>({
+    id,
+    title,
+    icon: Files,
+    button: asButton,
+    component: (props) => (
+      <p>
+        {title} of {props.session}
+      </p>
+    ),
+  })
 
 const mounted: (() => void)[] = []
 afterEach(() => {
@@ -143,6 +157,7 @@ describe('the Roam session view', () => {
       id: 'files',
       title: 'Files',
       icon: Files,
+      button: true,
       component: (props) => <p>Files of {props.session}</p>,
     })
     const root = show(() => (
@@ -164,6 +179,7 @@ describe('the Roam session view', () => {
       id: 'files',
       title: 'Files',
       icon: Files,
+      button: true,
       component: () => <Input aria-label="Find" />,
     })
     const root = show(() => (
@@ -207,26 +223,17 @@ describe('the Roam session view', () => {
     expect(button(root, 'Expand files')).toBeUndefined()
   })
 
-  test('offers the views in one menu too, for a pane without room for their buttons', async () => {
+  test('offers the views in the options menu, and the most used ones as buttons', async () => {
     const { roam } = open()
-    const view = roamSideView<RoamAgentOps>({
-      id: 'files',
-      title: 'Files',
-      icon: Files,
-      component: (props) => <p>Files of {props.session}</p>,
-    })
+    const views = [namedView('files', 'Files', true), namedView('prompt', 'Prompt', false)]
     const root = show(() => (
-      <RoamAgentView roam={roam} session="s1" conversation="1" title="T" sideViews={[view]} />
+      <RoamAgentView roam={roam} session="s1" conversation="1" title="T" sideViews={views} />
     ))
-    await until(() => button(root, 'Views of this session') !== undefined)
-    const trigger = button(root, 'Views of this session')!
-    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
-    trigger.click()
-    await until(() => document.querySelector('[role=menuitem]') !== null)
-    const item = document.querySelector<HTMLElement>('[role=menuitem]')!
-    expect(item.textContent).toBe('Files')
-    item.focus()
-    item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(await openHeaderOptions()).toEqual(['prompt'])
+    expect(button(root, 'Prompt')).toBeUndefined()
+    await chooseHeaderOption('prompt')
+    await until(() => root.textContent?.includes('Prompt of s1') === true)
+    button(root, 'Files')!.click()
     await until(() => root.textContent?.includes('Files of s1') === true)
   })
 
@@ -292,51 +299,10 @@ const hostOf = (
   }
   return host
 }
-test('the sidebar lists the sessions by activity, and opens one', async () => {
-  const host = hostOf([session('Old', 1), session('New', 5, { status: 'working' })])
-  const root = show(() => (
-    <>
-      <RoamSessionList host={host} onOpen={host.open} />
-      <RoamPane host={host} workspaceId="w1" />
-    </>
-  ))
-  const rows = [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')]
-  expect(rows.map((row) => row.textContent)).toEqual(['NewWorking', 'Old'])
-  rows[1]!.click()
-  flush()
-  expect(host.opened()).toEqual({ kind: 'session', session: 'Old' })
-  await until(() => root.textContent?.includes('Hello agent') === true)
-})
-
-test('a session that leaves the sidebar leaves the keyboard on the next one', async () => {
-  const [sessions, setSessions] = createSignal([session('A', 3), session('B', 2), session('C', 1)])
-  const host: RoamHost = {
-    ...hostOf([]),
-    sessions: { ...flat(), value: () => ({ sessions: sessions() }) },
-  }
-  const root = show(() => <RoamSessionList host={host} onOpen={host.open} />)
-  await settle()
-  const row = (name: string) =>
-    [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')].find(
-      (each) => each.textContent === name
-    )
-  row('B')!.focus()
-  setSessions((all) => all.filter(({ id }) => id !== 'B'))
-  await until(() => row('B') === undefined)
-  await until(() => document.activeElement === row('C'))
-})
-
-test('a session whose agent waits for the person says so in its row and its header', async () => {
+test('a session whose agent waits for the person says so in its header', async () => {
   const sessions = [session('Asks', 5, { status: 'working' }), session('Other', 1)]
   const host = hostOf(sessions, { kind: 'session', session: 'Asks' }, undefined, ['Asks'])
-  const root = show(() => (
-    <>
-      <RoamSessionList host={host} onOpen={host.open} />
-      <RoamPane host={host} workspaceId="w1" />
-    </>
-  ))
-  const rows = [...root.querySelectorAll<HTMLElement>('[data-conventional-nav-item]')]
-  expect(rows.map((row) => row.textContent)).toEqual(['AsksNeeds you', 'Other'])
+  const root = show(() => <RoamPane host={host} workspaceId="w1" />)
   const status = () => root.querySelector('[data-roam-session] [role="status"]')?.textContent
   await until(() => status() === 'Needs you')
   host.open({ kind: 'session', session: 'Other' })

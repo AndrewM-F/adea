@@ -58,17 +58,19 @@ type RoamEntryOf<Ops> = Readonly<{
   component: Component<RoamViewProps<Ops>>
 }>
 
-/** A view that opens beside the conversation, from a button in its header. */
+/** A view that opens beside the conversation, from its header's options menu. */
 export type RoamSideView = RoamEntryOf<RoamAgentOps> &
   Readonly<{
     icon: LucideIcon
+    /** Used often enough for a button of its own in the header. */
+    button?: boolean
     /** Draws to its own edges, and can take the conversation's place for more room. */
     fills?: boolean
   }>
 
 /** An entry of an area that knows only its own operations. */
 export const roamSideView = <Ops>(
-  view: RoamEntryOf<Ops> & Pick<RoamSideView, 'icon' | 'fills'>
+  view: RoamEntryOf<Ops> & Pick<RoamSideView, 'icon' | 'button' | 'fills'>
 ): RoamSideView => view as unknown as RoamSideView
 
 export const ROAM_SIDE_VIEWS: readonly RoamSideView[] = [
@@ -93,6 +95,7 @@ export const ROAM_SIDE_VIEWS: readonly RoamSideView[] = [
     id: 'files',
     title: 'Files',
     icon: Folder,
+    button: true,
     component: lazy(async () => ({ default: (await import('./session-files')).RoamSessionFiles })),
   }),
   roamSideView({
