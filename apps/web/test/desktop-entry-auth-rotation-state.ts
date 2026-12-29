@@ -206,6 +206,10 @@ export const rotationBridge: DesktopShell = {
         return undefined
       case 'desktop_identity_workspace_cleanup_pending':
         return []
+      case 'desktop_identity_carried':
+        // The signed-in fixture has no signed-out projects or local moves to carry.
+        // Model this read only; any settle write still fails as an unexpected operation.
+        return { moves: [], projects: [] }
       case 'adea_app_version':
         return '0.0.0-fixture'
       case 'system_theme_snapshot':
