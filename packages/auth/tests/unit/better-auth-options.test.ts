@@ -206,6 +206,9 @@ describe('verification and reset delivery wiring', () => {
       config: readBetterAuthConfig(base),
       database,
       delivery: {
+        async sendExistingAccountNotice() {
+          throw new Error('no transport')
+        },
         async sendPasswordReset() {
           throw new Error('no transport')
         },

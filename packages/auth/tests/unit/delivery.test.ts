@@ -41,7 +41,15 @@ describe('provider-independent delivery', () => {
     ])
   })
 
-  test('the unconfigured transport fails closed for both message kinds', async () => {
+  test('a notice about an existing account carries no token or link', async () => {
+    const { delivery, sent } = createRecordingAuthDelivery()
+    await delivery.sendExistingAccountNotice({ email: 'taken@example.test' })
+    expect(sent).toEqual([
+      { email: 'taken@example.test', kind: 'existing-account', token: '', url: '' },
+    ])
+  })
+
+  test('the unconfigured transport fails closed for every message kind', async () => {
     const delivery = createUnconfiguredDelivery()
     await expect(
       delivery.sendVerificationEmail({ email: 'x@example.test', token: 't', url: 'https://x.test' })
@@ -49,6 +57,9 @@ describe('provider-independent delivery', () => {
     await expect(
       delivery.sendPasswordReset({ email: 'x@example.test', token: 't', url: 'https://x.test' })
     ).rejects.toThrow('password-reset')
+    await expect(delivery.sendExistingAccountNotice({ email: 'x@example.test' })).rejects.toThrow(
+      'existing-account'
+    )
   })
 
   test('tracking passes successful sends through and records nothing', async () => {

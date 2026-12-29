@@ -173,6 +173,24 @@ describe('self-hosted Better Auth service (synthetic, memory adapter)', () => {
     expect(await adapterWith(auth, cookie).refreshSession()).toBeNull()
   })
 
+  test('a sign-up with a taken address answers like a new one and mails its owner', async () => {
+    const { auth, config: settings, sent } = createTestServer({ config: config() })
+    const first = await post(auth, settings, '/sign-up/email', signup('owner@example.test'))
+    const again = await post(auth, settings, '/sign-up/email', {
+      ...signup('owner@example.test'),
+      password: 'another long password',
+    })
+
+    // Nothing in the answer says that the address is taken.
+    expect(again.status).toBe(first.status)
+    expect(await again.json()).toMatchObject({ token: null, user: { emailVerified: false } })
+    expect(again.headers.get('set-cookie')).toBe(first.headers.get('set-cookie'))
+    expect(sent.map(({ email, kind }) => ({ email, kind }))).toEqual([
+      { email: 'owner@example.test', kind: 'verification' },
+      { email: 'owner@example.test', kind: 'existing-account' },
+    ])
+  })
+
   test('denies a duplicate signup and a wrong password without a session', async () => {
     const { auth, config: settings } = createTestServer({
       config: config({ AUTH_EMAIL_VERIFICATION_REQUIRED: 'false' }),

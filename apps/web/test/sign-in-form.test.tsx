@@ -377,7 +377,9 @@ describe('sign-in form submit', () => {
     expect(attempts).toHaveLength(1)
     expect(container.querySelector('form')).toBeNull()
     expect(container.querySelector('h2')?.textContent).toBe('Check your email')
-    expect(statusText(container)).toBe('Check your inbox for a verification link.')
+    expect(statusText(container)).toBe(
+      'Check your inbox for a link. If this email already has an account, sign in or reset your password.'
+    )
     expect(statusText(container)).not.toMatch(/we sent|email was sent/i)
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(document.activeElement).toBe(container.querySelector('#check-email-title'))

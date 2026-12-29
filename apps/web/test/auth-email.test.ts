@@ -66,6 +66,29 @@ test('Resend sends validated verification and reset messages using the existing 
   expect(JSON.parse(String(requests[1]?.init?.body)).subject).toBe('Reset your ADEA password')
 })
 
+test('both providers tell the owner of a taken address how to get in', async () => {
+  const bodies: Array<{ subject: string; text: string }> = []
+  const request = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)))
+    return new Response('{}', { status: 200 })
+  }) as typeof fetch
+  const cloudflare = {
+    async send(message: { subject: string; text: string }) {
+      bodies.push(message)
+    },
+  } as unknown as SendEmail
+  const notice = { email: 'owner@example.invalid', url: 'https://octy.ink/auth/reset-password' }
+  await createResendAuthTransport('synthetic-key', request).send('existing-account', notice)
+  await createCloudflareAuthTransport(cloudflare).send('existing-account', notice)
+
+  expect(bodies).toHaveLength(2)
+  for (const { subject, text } of bodies) {
+    expect(subject).toBe('You already have an ADEA account')
+    expect(text).toContain('https://octy.ink/auth/sign-in\n')
+    expect(text).toContain('https://octy.ink/auth/reset-password\n')
+  }
+})
+
 test('Resend failures remain generic and do not retry', async () => {
   let calls = 0
   const request = (async () => {

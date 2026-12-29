@@ -21,6 +21,7 @@ import {
   createUnconfiguredDelivery,
   trackAuthDeliveryFailures,
   type AuthDelivery,
+  type AuthDeliveryKind,
 } from './delivery'
 
 type RouteMethod = 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT'
@@ -174,7 +175,7 @@ const EMAIL_ONLY_PATHS = ['/send-verification-email', '/request-password-reset']
 export function deliveryFailureResponse(
   request: Request,
   response: Response,
-  failure: 'password-reset' | 'verification' | null
+  failure: AuthDeliveryKind | null
 ): Response | null {
   if (!failure) return null
   if (response.status !== 200 && response.status < 500) return null
@@ -217,6 +218,7 @@ export {
   trackAuthDeliveryFailures,
   createUnconfiguredDelivery,
   type AuthDelivery,
+  type AuthDeliveryKind,
   type AuthDeliveryMessage,
 } from './delivery'
 export { AuthSessionUnavailableError, isAuthSessionUnavailable } from './errors'
@@ -251,6 +253,7 @@ export {
   AuthDeliveryRejectedError,
   createServerAuthDelivery,
   type AuthMessageKind,
+  type AuthTransportMessage,
   type AuthMessageTransport,
   type ServerAuthDeliveryOptions,
 } from './delivery-server'

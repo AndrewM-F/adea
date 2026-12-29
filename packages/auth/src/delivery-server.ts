@@ -1,7 +1,7 @@
 import 'server-only'
 
 import { isLoopback } from './config'
-import type { AuthDelivery, AuthDeliveryMessage } from './delivery'
+import type { AuthDelivery, AuthDeliveryKind, AuthDeliveryMessage } from './delivery'
 
 /**
  * Server-only injection of verification and password-reset delivery.
@@ -16,10 +16,13 @@ import type { AuthDelivery, AuthDeliveryMessage } from './delivery'
  * token, the callback URL, or the email address, so they are safe to log.
  */
 
-export type AuthMessageKind = 'password-reset' | 'verification'
+export type AuthMessageKind = AuthDeliveryKind
+
+/** `existing-account` carries no token, and its URL is the page that resets a password. */
+export type AuthTransportMessage = Omit<AuthDeliveryMessage, 'token'> & Readonly<{ token?: string }>
 
 export type AuthMessageTransport = Readonly<{
-  send(kind: AuthMessageKind, message: AuthDeliveryMessage): Promise<void>
+  send(kind: AuthMessageKind, message: AuthTransportMessage): Promise<void>
 }>
 
 export type ServerAuthDeliveryOptions = Readonly<{
@@ -67,18 +70,22 @@ function parseBaseOrigin(baseUrl: string): string {
   return url.origin
 }
 
+function checkRecipient(kind: AuthMessageKind, email: string) {
+  if (
+    email.length === 0 ||
+    email.length > MAX_EMAIL_LENGTH ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    throw new AuthDeliveryRejectedError(kind, 'recipient is not a well-formed email address')
+  }
+}
+
 function checkMessage(kind: AuthMessageKind, message: AuthDeliveryMessage, baseOrigin: string) {
   const reject = (reason: string): never => {
     throw new AuthDeliveryRejectedError(kind, reason)
   }
 
-  if (
-    message.email.length === 0 ||
-    message.email.length > MAX_EMAIL_LENGTH ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(message.email)
-  ) {
-    reject('recipient is not a well-formed email address')
-  }
+  checkRecipient(kind, message.email)
 
   if (
     message.token.length === 0 ||
@@ -125,18 +132,25 @@ export function createServerAuthDelivery({
 }: ServerAuthDeliveryOptions): AuthDelivery {
   const baseOrigin = parseBaseOrigin(baseUrl)
 
+  const send = async (kind: AuthMessageKind, message: AuthTransportMessage): Promise<void> => {
+    try {
+      await transport.send(kind, message)
+    } catch {
+      throw new AuthDeliveryFailedError(kind)
+    }
+  }
   const deliver =
     (kind: AuthMessageKind) =>
     async (message: AuthDeliveryMessage): Promise<void> => {
       checkMessage(kind, message, baseOrigin)
-      try {
-        await transport.send(kind, message)
-      } catch {
-        throw new AuthDeliveryFailedError(kind)
-      }
+      await send(kind, message)
     }
 
   return Object.freeze<AuthDelivery>({
+    sendExistingAccountNotice: async ({ email }) => {
+      checkRecipient('existing-account', email)
+      await send('existing-account', { email, url: `${baseOrigin}/auth/reset-password` })
+    },
     sendPasswordReset: deliver('password-reset'),
     sendVerificationEmail: deliver('verification'),
   })

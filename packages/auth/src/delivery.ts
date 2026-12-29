@@ -18,7 +18,14 @@ export type AuthDeliveryMessage = Readonly<{
   url: string
 }>
 
+export type AuthDeliveryKind = 'existing-account' | 'password-reset' | 'verification'
+
 export interface AuthDelivery {
+  /**
+   * Tells the owner of `email` that somebody tried to create an account with it. The sign-up
+   * answers as if it had made a new account, so only the inbox may say that there is one already.
+   */
+  sendExistingAccountNotice(message: Readonly<{ email: string }>): Promise<void>
   sendPasswordReset(message: AuthDeliveryMessage): Promise<void>
   sendVerificationEmail(message: AuthDeliveryMessage): Promise<void>
 }
@@ -29,7 +36,7 @@ export interface AuthDelivery {
  * reset message would strand a new signup with no way to continue.
  */
 export class AuthDeliveryUnavailableError extends Error {
-  constructor(kind: 'password-reset' | 'verification') {
+  constructor(kind: AuthDeliveryKind) {
     super(`No authentication delivery transport is configured for ${kind}`)
     this.name = 'AuthDeliveryUnavailableError'
   }
@@ -38,7 +45,8 @@ export class AuthDeliveryUnavailableError extends Error {
 export type RecordedAuthDelivery = Readonly<{
   email: string
   expiresAt?: Date
-  kind: 'password-reset' | 'verification'
+  kind: AuthDeliveryKind
+  /** Empty for a notice: it carries no single-use token or link. */
   token: string
   url: string
 }>
@@ -66,6 +74,8 @@ export function createRecordingAuthDelivery(): Readonly<{
   }
   return Object.freeze({
     delivery: Object.freeze<AuthDelivery>({
+      sendExistingAccountNotice: ({ email }) =>
+        record('existing-account')({ email, token: '', url: '' }),
       sendPasswordReset: record('password-reset'),
       sendVerificationEmail: record('verification'),
     }),
@@ -77,7 +87,7 @@ export function createRecordingAuthDelivery(): Readonly<{
 export type TrackedAuthDelivery = Readonly<{
   delivery: AuthDelivery
   /** The kind of the first message whose send threw during this request, if any. */
-  failure(): 'password-reset' | 'verification' | null
+  failure(): AuthDeliveryKind | null
 }>
 
 /**
@@ -87,10 +97,10 @@ export type TrackedAuthDelivery = Readonly<{
  * answer with a retryable error instead. The error still propagates unchanged.
  */
 export function trackAuthDeliveryFailures(delivery: AuthDelivery): TrackedAuthDelivery {
-  let failed: 'password-reset' | 'verification' | null = null
+  let failed: AuthDeliveryKind | null = null
   const track =
-    (kind: 'password-reset' | 'verification', send: AuthDelivery['sendPasswordReset']) =>
-    async (message: AuthDeliveryMessage): Promise<void> => {
+    <Message>(kind: AuthDeliveryKind, send: (message: Message) => Promise<void>) =>
+    async (message: Message): Promise<void> => {
       try {
         await send(message)
       } catch (error) {
@@ -100,8 +110,13 @@ export function trackAuthDeliveryFailures(delivery: AuthDelivery): TrackedAuthDe
     }
   return Object.freeze({
     delivery: Object.freeze<AuthDelivery>({
-      sendPasswordReset: track('password-reset', (message) => delivery.sendPasswordReset(message)),
-      sendVerificationEmail: track('verification', (message) =>
+      sendExistingAccountNotice: track('existing-account', (message: Readonly<{ email: string }>) =>
+        delivery.sendExistingAccountNotice(message)
+      ),
+      sendPasswordReset: track('password-reset', (message: AuthDeliveryMessage) =>
+        delivery.sendPasswordReset(message)
+      ),
+      sendVerificationEmail: track('verification', (message: AuthDeliveryMessage) =>
         delivery.sendVerificationEmail(message)
       ),
     }),
@@ -115,6 +130,9 @@ export function trackAuthDeliveryFailures(delivery: AuthDelivery): TrackedAuthDe
  */
 export function createUnconfiguredDelivery(): AuthDelivery {
   return Object.freeze<AuthDelivery>({
+    async sendExistingAccountNotice() {
+      throw new AuthDeliveryUnavailableError('existing-account')
+    },
     async sendPasswordReset() {
       throw new AuthDeliveryUnavailableError('password-reset')
     },

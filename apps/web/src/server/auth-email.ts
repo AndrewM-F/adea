@@ -1,4 +1,8 @@
-import type { AuthMessageTransport } from '@adea-ai/auth/server'
+import type {
+  AuthMessageKind,
+  AuthMessageTransport,
+  AuthTransportMessage,
+} from '@adea-ai/auth/server'
 
 const AUTH_EMAIL_SENDER = 'team@adea.dev'
 
@@ -16,7 +20,7 @@ type AuthEmailFailureCategory =
   | 'binding_unavailable'
 
 export type AuthEmailDiagnostic = Readonly<{
-  kind: 'verification' | 'password-reset'
+  kind: AuthMessageKind
   category: AuthEmailFailureCategory
   providerCode?: string
 }>
@@ -103,6 +107,20 @@ export function reportAuthEmailDiagnostic(
   }
 }
 
+/** The subject and text of one message, the same whichever provider sends it. */
+function authEmailContent(kind: AuthMessageKind, message: AuthTransportMessage) {
+  if (kind === 'existing-account')
+    return {
+      subject: 'You already have an ADEA account',
+      text: `Someone tried to create an ADEA account with this email address, but it already has one.\n\nIf it was you, sign in with this email:\n\n${new URL('/auth/sign-in', message.url).href}\n\nForgot your password? Reset it here:\n\n${message.url}\n\nIf it wasn't you, you can ignore this email.`,
+    }
+  const verification = kind === 'verification'
+  return {
+    subject: verification ? 'Verify your ADEA email' : 'Reset your ADEA password',
+    text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
+  }
+}
+
 /** Called only after the auth delivery boundary validates the recipient and callback. */
 export function createCloudflareAuthTransport(
   email: SendEmail,
@@ -112,13 +130,11 @@ export function createCloudflareAuthTransport(
 ): AuthMessageTransport {
   return {
     async send(kind, message) {
-      const verification = kind === 'verification'
       try {
         await email.send({
           from: { email: AUTH_EMAIL_SENDER, name: 'ADEA' },
           to: message.email,
-          subject: verification ? 'Verify your ADEA email' : 'Reset your ADEA password',
-          text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
+          ...authEmailContent(kind, message),
         })
       } catch (error) {
         reportAuthEmailDiagnostic(classifyCloudflareAuthEmailFailure(kind, error), diagnosticSink)
@@ -136,7 +152,6 @@ export function createResendAuthTransport(
 ): AuthMessageTransport {
   return {
     async send(kind, message) {
-      const verification = kind === 'verification'
       let response: Response
       try {
         response = await request('https://api.resend.com/emails', {
@@ -148,8 +163,7 @@ export function createResendAuthTransport(
           body: JSON.stringify({
             from: `ADEA <${AUTH_EMAIL_SENDER}>`,
             to: [message.email],
-            subject: verification ? 'Verify your ADEA email' : 'Reset your ADEA password',
-            text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
+            ...authEmailContent(kind, message),
           }),
         })
       } catch {

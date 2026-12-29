@@ -118,6 +118,9 @@ export function carriesNoSecret(value: unknown, secrets: readonly string[]): boo
  */
 function createFailingAuthDelivery(): AuthDelivery {
   return Object.freeze<AuthDelivery>({
+    async sendExistingAccountNotice() {
+      throw new Error('synthetic delivery failure: existing account')
+    },
     async sendPasswordReset() {
       throw new Error('synthetic delivery failure: password reset')
     },
