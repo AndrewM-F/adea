@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto'
 import { DevAuthorityError } from '../dev-runtime/authority'
 import type { OutsideKeyringSlots, VaultKeyStore } from '../dev-runtime/vault'
 import { isolatedBunArgs } from '../isolated-bun'
+import { fromKeyringText, toKeyringText } from '../keyring-text'
 import { withTelemetryOptOut } from '../telemetry-opt-out'
 
 const TIMEOUT_MS = 10_000
@@ -79,7 +80,14 @@ type Request = Readonly<{
 }>
 type Reply = Readonly<{ ok: boolean; value?: string | null }>
 
-function askBun(request: Request): Reply {
+/** On Linux the keyring may be a plain-text file, which loses some characters (keyring-text.ts). */
+const KEYRING_TEXT = process.platform === 'linux'
+
+function askBun(asked: Request): Reply {
+  const request =
+    KEYRING_TEXT && asked.value !== undefined
+      ? { ...asked, value: toKeyringText(asked.value) }
+      : asked
   // In a Flatpak its runtime has the library this needs; the computer may not.
   const run = insideSandbox(() =>
     Bun.spawnSync([process.execPath, ...isolatedBunArgs(), '-e', SCRIPT], {
@@ -92,7 +100,10 @@ function askBun(request: Request): Reply {
     })
   )
   try {
-    return JSON.parse(run.stdout.toString('utf8')) as Reply
+    const reply = JSON.parse(run.stdout.toString('utf8')) as Reply
+    return KEYRING_TEXT && typeof reply.value === 'string'
+      ? { ...reply, value: fromKeyringText(reply.value) }
+      : reply
   } catch {
     return { ok: false }
   }

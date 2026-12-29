@@ -39,6 +39,7 @@ import {
 import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from './desktop-profile'
 import { loadDeviceKey } from './device-key'
 import { writeFileDurably } from './durable-file'
+import { keyringTextSecrets } from './keyring-text'
 import {
   classifyKeyringFailure,
   KeychainAccessError,
@@ -439,8 +440,9 @@ export async function createPlatformKeychainPort(options?: {
   if (options?.keychain !== undefined) return unavailableSecretsPort('keyring_unknown')
   if (options?.keyringProblem === 'keyring_locked') return unavailableSecretsPort('keyring_locked')
   const runtime = (globalThis as typeof globalThis & { Bun?: { secrets?: BunSecretsApi } }).Bun
+  const secrets = runtime?.secrets
   return createSecretsKeychainPort({
-    secrets: runtime?.secrets,
+    secrets: secrets && process.platform === 'linux' ? keyringTextSecrets(secrets) : secrets,
     ...(options?.service ? { service: options.service } : {}),
     ...(options?.accounts ? { accounts: options.accounts } : {}),
     ...(options?.onWriteFailure ? { onWriteFailure: options.onWriteFailure } : {}),
