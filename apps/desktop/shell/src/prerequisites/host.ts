@@ -1,6 +1,7 @@
 // What a prerequisite check needs to know about the machine it runs on: OS, CPU, OS version, the
 // Linux distribution, and where its tools live. Read on this machine only, so a controller asking
 // through the peer route always gets the answering machine's facts, never its own.
+import { hostFile } from '../flatpak-host'
 import { envPath } from '../env-path'
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { arch as osArch, homedir, release as osRelease } from 'node:os'
@@ -58,7 +59,7 @@ export function readHostFacts(): HostFacts {
   let linux: LinuxRelease | undefined
   if (platform === 'linux') {
     try {
-      linux = parseOsRelease(readFileSync('/etc/os-release', 'utf8'))
+      linux = parseOsRelease(readFileSync(hostFile('/etc/os-release'), 'utf8'))
     } catch {
       linux = undefined
     }
@@ -136,8 +137,9 @@ export type FileProbe = Readonly<{
 /** A regular file this process may execute (on Windows, any regular file: no execute bit). */
 function isExecutableFile(path: string, platform: NodeJS.Platform = process.platform) {
   try {
-    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return false
-    if (platform !== 'win32') accessSync(path, constants.X_OK)
+    const file = hostFile(path)
+    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false
+    if (platform !== 'win32') accessSync(file, constants.X_OK)
     return true
   } catch {
     return false
@@ -145,7 +147,7 @@ function isExecutableFile(path: string, platform: NodeJS.Platform = process.plat
 }
 
 export const fileProbe: FileProbe = {
-  exists: existsSync,
+  exists: (path) => existsSync(hostFile(path)),
   executable: (path) => isExecutableFile(path),
   readWrite: (path) => {
     try {

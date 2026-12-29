@@ -17,6 +17,7 @@
 // enumerating store holders (legacy-host.ts); active and unknown holders are never signalled, and
 // only an independently confirmed orphan may be stopped. The snapshot cannot prevent an older
 // build opening the store immediately after the final rescan.
+import { inFlatpak, machinePid, signalHostProcess } from '../flatpak-host'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   appendFileSync,
@@ -808,7 +809,7 @@ export function startPiHost(
     ...input,
     localServicePublicKey: input.identity.localServicePublicKey,
   })
-  const signal = input.signal ?? ((pid, name) => process.kill(pid, name))
+  const signal = input.signal ?? signalHostProcess
   const processGone = input.processGone ?? ((pid: number) => !processAlive(pid))
   const processStartedAt =
     input.processStartedAt ??
@@ -1079,7 +1080,7 @@ export function startPiHost(
     if (input.bundle.storeOwnershipProtocol !== 1) {
       const reservation = reservePiHostOwner(
         input.dataDir,
-        { instanceId, pid: process.pid, port: input.port },
+        { instanceId, pid: machinePid(), port: input.port },
         input.beforeOwnerPublish
       )
       if (reservation === 'malformed') return refuseMalformed()
@@ -1152,7 +1153,8 @@ export function startPiHost(
           ...env,
           INSTANCE_ID: instanceId,
           // The host is this process's direct child: a wrapper in between would end it at once.
-          PI_HOST_PARENT_PID: String(process.pid),
+          // From a Flatpak it is Flatpak's own service's child, which ends it when this process goes.
+          ...(inFlatpak() ? {} : { PI_HOST_PARENT_PID: String(process.pid) }),
           ...(input.bundle.storeOwnershipProtocol === 1
             ? { PI_HOST_STORE_OWNERSHIP_PROTOCOL: '1' }
             : {}),

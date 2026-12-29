@@ -11,6 +11,7 @@
 // after the graceful window, and only after the same re-proof. Foreign stop
 // never participates in automatic cleanup, cleanup policies, or worktree
 // Complete-and-clean.
+import { signalHostProcess } from '../../flatpak-host'
 import { ExpiringMap } from '../bounded-map'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -72,7 +73,7 @@ export type ForeignSignal = (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void
 
 function defaultForeignSignal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void {
   try {
-    process.kill(pid, signal)
+    signalHostProcess(pid, signal)
   } catch (error) {
     // ESRCH: the process exited between re-proof and signal; nothing to do.
     if ((error as { code?: string }).code !== 'ESRCH') throw error

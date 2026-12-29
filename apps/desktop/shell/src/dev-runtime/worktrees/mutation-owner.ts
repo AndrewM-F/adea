@@ -10,6 +10,7 @@
 // an acquire-timeout-plus-retry safe: a completed mutation replays its recorded
 // result instead of repeating side effects, so a timeout can never produce
 // duplicate worktrees.
+import { machinePid } from '../../flatpak-host'
 import {
   constants,
   copyFileSync,
@@ -182,7 +183,7 @@ export function createRepoMutationOwner(options: {
   function claim(file: string, operation: string, repoCommonDir: string): string | null {
     const at = clock().toISOString()
     const record: MutationOwnerRecord & { commonDir: string } = {
-      pid: process.pid,
+      pid: machinePid(),
       runtimeNodeId,
       nonce: randomBytes(16).toString('hex'),
       operation,
@@ -259,7 +260,7 @@ export function createRepoMutationOwner(options: {
           const record = readLockRecord(file)
           // Only refresh a lock this process still owns (never a replacement
           // owner's file).
-          if (!record || record.pid !== process.pid || record.nonce !== ourNonce) return
+          if (!record || record.pid !== machinePid() || record.nonce !== ourNonce) return
           try {
             writeLockFile(file, { ...record, heartbeatAt: clock().toISOString() })
           } catch {

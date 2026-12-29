@@ -9,6 +9,7 @@
 //
 // Observing never mutates: this source reads nothing inside auth markers and
 // writes nothing outside the caller's own stores.
+import { hostFile } from '../../flatpak-host'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 
 import { resolveAcpAdapter } from './acp-adapter'
@@ -63,7 +64,7 @@ export function defaultPathProbe(): PathProbe {
   return {
     isRegularFile: (path) => {
       try {
-        return statSync(path).isFile()
+        return statSync(hostFile(path)).isFile()
       } catch (error) {
         // Permission loss is truthfully classified by callers; everything
         // else (missing, not-a-directory) simply reads as absent.
@@ -73,14 +74,14 @@ export function defaultPathProbe(): PathProbe {
     },
     realPath: (path) => {
       try {
-        return realpathSync(path)
+        return realpathSync(hostFile(path))
       } catch {
         return null
       }
     },
     listDirectory: (path) => {
       try {
-        return readdirSync(path)
+        return readdirSync(hostFile(path))
       } catch {
         return []
       }

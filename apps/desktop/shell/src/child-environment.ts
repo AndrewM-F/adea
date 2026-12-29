@@ -14,6 +14,8 @@
 // entries from `process.env` (Node's child_process reads it) and gives `Bun.spawn` and
 // `Bun.spawnSync`, which read the native environment unless handed one, `process.env` as their
 // default. Entries the user set themselves stay.
+// First: inside a Flatpak it gives the shell the computer's environment and programs.
+import './flatpak-host'
 import { basename, dirname, resolve } from 'node:path'
 
 /** The libraries the launcher preloads for CEF. */

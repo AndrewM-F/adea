@@ -2,6 +2,7 @@
 // user already has, or what Adea installed after the user consented: GitButler's official installer
 // on macOS, its Flathub app on Linux. install.ts records that path, which is how the `adea` channel
 // is told apart from the others.
+import { hostFile } from '../flatpak-host'
 import { envPath } from '../env-path'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -97,8 +98,8 @@ export function classifyChannel(
 export async function detectGitButler(input: DetectInput = {}): Promise<GitButlerDetection> {
   const platform = input.platform ?? process.platform
   if (platform === 'win32') return { state: 'unavailable', reason: 'unsupported_platform' }
-  const exists = input.exists ?? existsSync
-  const realpath = input.realpath ?? ((p: string) => realpathSync(p))
+  const exists = input.exists ?? ((p: string) => existsSync(hostFile(p)))
+  const realpath = input.realpath ?? ((p: string) => realpathSync(hostFile(p)))
   const adeaInstalled = readInstallRecordPath(input.installRecordPath)
   let outdated: GitButlerDetection | undefined
   for (const candidate of gitButlerCandidates(input)) {

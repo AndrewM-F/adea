@@ -8,6 +8,7 @@
 // export first, then removes the add-on root and reports any residue. Agents work without it.
 // Updating swaps in a newer verified release in place: the store, the lane, the config and the
 // logs stay, and a release that fails to start is rolled back to the one it replaced.
+import { machinePid, signalHostProcess } from '../flatpak-host'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -1096,7 +1097,7 @@ export function createCortanaAddOnHost(
         // dies without running its own exit path (SIGKILL, a crash). Older builds ignore it.
         env: {
           ...provisioned.env,
-          CORTANA_ADDON_PARENT_PID: String(input.parentPid ?? process.pid),
+          CORTANA_ADDON_PARENT_PID: String(input.parentPid ?? machinePid()),
         },
         cwd: paths.root,
         logFile: paths.log,
@@ -1370,7 +1371,7 @@ export function createCortanaAddOnHost(
         .components.find((component) => component.id === CORTANA_COMPONENT_ID)?.launch
       if (!launch) return undefined
       try {
-        process.kill(launch.identity.pid, 'SIGTERM')
+        signalHostProcess(launch.identity.pid, 'SIGTERM')
       } catch {}
       return launch.identity.pid
     },

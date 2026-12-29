@@ -7,6 +7,7 @@
 //
 // The tables cover what common distributions and desktops ship: Omarchy (Arch, Hyprland) ships
 // Alacritty and Ghostty-style terminals and Neovim, GNOME ships GNOME Terminal, KDE Konsole.
+import { hostFile } from './flatpak-host'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
@@ -157,7 +158,7 @@ const WRAPPERS = new Set(['env', 'sh', 'bash', 'flatpak', 'gtk-launch', 'xdg-ope
 
 function defaultIsExecutable(path: string): boolean {
   try {
-    const stat = statSync(path)
+    const stat = statSync(hostFile(path))
     return stat.isFile() && (stat.mode & 0o111) !== 0
   } catch {
     return false
@@ -166,7 +167,7 @@ function defaultIsExecutable(path: string): boolean {
 
 function defaultReadText(path: string): string | undefined {
   try {
-    return readFileSync(path, 'utf8')
+    return readFileSync(hostFile(path), 'utf8')
   } catch {
     return undefined
   }
@@ -174,7 +175,7 @@ function defaultReadText(path: string): string | undefined {
 
 function defaultIsDirectory(path: string): boolean {
   try {
-    return statSync(path).isDirectory()
+    return statSync(hostFile(path)).isDirectory()
   } catch {
     return false
   }

@@ -22,6 +22,7 @@
 //
 // A Dock or Finder launch does not see shell environment variables, which is why the policy file
 // exists: MDM tools can install it for every user.
+import { fromHost } from './flatpak-host'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -37,7 +38,7 @@ function managedPolicyPath(
 ): string {
   if (platform === 'darwin') return '/Library/Application Support/Adea/policy.json'
   if (platform === 'win32') return join(env.ProgramData ?? 'C:\\ProgramData', 'Adea', 'policy.json')
-  return '/etc/adea/policy.json'
+  return fromHost('/etc/adea/policy.json')
 }
 
 type ManagedPolicy = Readonly<{ nonessentialTraffic?: unknown; updateCheckWhenIdle?: unknown }>

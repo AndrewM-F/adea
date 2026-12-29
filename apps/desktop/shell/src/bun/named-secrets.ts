@@ -9,6 +9,7 @@
 //
 // Windows Credential Manager keeps short values only, so a longer one is kept there in parts, each
 // under a name of its own, and the entry under the secret's name says how many there are.
+import { insideSandbox } from '../flatpak-host'
 import { randomBytes } from 'node:crypto'
 
 import { DevAuthorityError } from '../dev-runtime/authority'
@@ -79,14 +80,17 @@ type Request = Readonly<{
 type Reply = Readonly<{ ok: boolean; value?: string | null }>
 
 function askBun(request: Request): Reply {
-  const run = Bun.spawnSync([process.execPath, ...isolatedBunArgs(), '-e', SCRIPT], {
-    env: withTelemetryOptOut(process.env),
-    stdin: Buffer.from(JSON.stringify(request)),
-    stdout: 'pipe',
-    stderr: 'ignore',
-    timeout: TIMEOUT_MS,
-    windowsHide: true,
-  })
+  // In a Flatpak its runtime has the library this needs; the computer may not.
+  const run = insideSandbox(() =>
+    Bun.spawnSync([process.execPath, ...isolatedBunArgs(), '-e', SCRIPT], {
+      env: withTelemetryOptOut(process.env),
+      stdin: Buffer.from(JSON.stringify(request)),
+      stdout: 'pipe',
+      stderr: 'ignore',
+      timeout: TIMEOUT_MS,
+      windowsHide: true,
+    })
+  )
   try {
     return JSON.parse(run.stdout.toString('utf8')) as Reply
   } catch {

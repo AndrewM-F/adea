@@ -19,6 +19,7 @@
 // 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7, MIT License.
 // Copyright (c) 2026 Stably AI, Inc. Muxy's WorktreeStore staged
 // create→store→refresh semantics informed the lifecycle states.
+import { machinePid } from '../../flatpak-host'
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -3109,7 +3110,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
       if (record.lifecycle !== 'bootstrapping') return false
       const repo = loadRepos().find((entry) => entry.id === record.repoId)
       const owner = repo && mutationOwner.lockOwner(repo.canonicalRoot)
-      return !owner || owner.pid === process.pid || !processAlive(owner.pid)
+      return !owner || owner.pid === machinePid() || !processAlive(owner.pid)
     })
     if (interrupted.length === 0) return
     saveWorktrees(

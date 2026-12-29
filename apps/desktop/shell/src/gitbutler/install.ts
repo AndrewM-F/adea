@@ -9,6 +9,7 @@
 //   what it downloads) and puts a small `but` launcher for that app beside the install record.
 import { childEnvPath, envPath } from '../env-path'
 import { spawn } from 'node:child_process'
+import { hostFile } from '../flatpak-host'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -341,7 +342,7 @@ export const approxDownloadMb = (source: InstallSource): number =>
 export function createGitButlerInstaller(input: GitButlerInstallerInput): GitButlerInstaller {
   const doFetch: FetchLike = input.fetch ?? ((url, init) => fetch(url, init))
   const run = input.run ?? runProcess
-  const exists = input.exists ?? existsSync
+  const exists = input.exists ?? ((path: string) => existsSync(hostFile(path)))
   const source = installSourceFor(input.platform ?? process.platform)
   let inFlight: Promise<string> | undefined
 

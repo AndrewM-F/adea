@@ -23,6 +23,7 @@
 //
 // No secrets, paths beyond the resolved command, or output content ever enter
 // the audit trail: the adapter returns identity facts only.
+import { signalHostProcess } from '../flatpak-host'
 import { envValue } from '../env-path'
 import { closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -219,7 +220,7 @@ export function createProcessAdapter(
 
     async signalIdentity(identity: ProcessIdentity, signalName) {
       try {
-        process.kill(identity.pid, signalName)
+        signalHostProcess(identity.pid, signalName)
       } catch (error) {
         // The supervisor rechecks the ownership proof immediately before the
         // signal; if the process still died inside that residual window,
