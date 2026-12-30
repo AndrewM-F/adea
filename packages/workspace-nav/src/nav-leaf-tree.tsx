@@ -15,7 +15,15 @@ import {
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Archive, House, Pin, Plus, type LucideIcon } from '@lucide/solid'
-import { For, Show, createMemo, createSignal, onSettled, type Accessor } from 'solid-js'
+import {
+  For,
+  Show,
+  createMemo,
+  createProjection,
+  createSignal,
+  onSettled,
+  type Accessor,
+} from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import type { NavMenuItem, NavMenuItemId, ViewAdapter } from './adapters'
@@ -202,72 +210,129 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     () => new Map(props.projects.map((project) => [project.id, project]))
   )
 
-  /** Every visible row in render order, plus how to activate or expand it. */
-  const rows = createMemo(() => {
+  // Selection is projected per row id so each row tracks only its own key. Reading
+  // `selectedLeafId` in every row made a selection change re-run every row's comparator (thousands
+  // of subscriptions), though only the previously and newly selected rows change.
+  const selectedLeafRows = createProjection<Record<string, true>>((draft) => {
+    for (const key of Object.keys(draft)) delete draft[key]
+    const id = props.selectedLeafId
+    if (id) draft[leafKey(id)] = true
+  }, {})
+  const selectedProjectRows = createProjection<Record<string, true>>((draft) => {
+    for (const key of Object.keys(draft)) delete draft[key]
+    const id = props.selectedProjectId
+    if (id) draft[projectKey(id)] = true
+  }, {})
+
+  type RowStructure = Readonly<{
+    items: readonly TreeItemDescriptor[]
+    byId: ReadonlyMap<string, TreeItemDescriptor>
+  }>
+
+  // The latest visible leaf/project for activation, kept in step with the row projection so a
+  // click or keyboard activation stays O(1) without adding leaf objects to the row structure.
+  const leafTargets = new Map<string, { leaf: NavLeaf; project: NavProject }>()
+  const targetByLeaf = new WeakMap<NavLeaf, { leaf: NavLeaf; project: NavProject }>()
+  const visibleLeaf = (leaf: NavLeaf, project: NavProject) => {
+    let target = targetByLeaf.get(leaf)
+    if (!target || target.project !== project) {
+      target = { leaf, project }
+      targetByLeaf.set(leaf, target)
+    }
+    return target
+  }
+
+  /**
+   * Every visible row in render order. The projection's descriptors are reused when a data-only
+   * refresh keeps the same rows, order and expansion, so the tree's navigation index and every
+   * row's descriptor reads stay put instead of re-running for the whole tree.
+   */
+  const rows = createMemo<RowStructure>((previous) => {
     const items: TreeItemDescriptor[] = []
-    const leaves = new Map<string, { leaf: NavLeaf; project: NavProject }>()
+    leafTargets.clear()
+    const previousById = previous?.byId
+    const add = (
+      id: string,
+      parentId: string | null,
+      level: number,
+      expandable: boolean,
+      expanded: boolean
+    ) => {
+      const prior = previousById?.get(id)
+      if (
+        prior &&
+        prior.parentId === parentId &&
+        prior.level === level &&
+        prior.expandable === expandable &&
+        prior.expanded === expanded
+      ) {
+        items.push(prior)
+        return
+      }
+      items.push({ id, parentId, level, expandable, expanded })
+    }
     const current = grouping()
     if (current.mode === 'project') {
       for (const { project, leaves: projectLeaves } of current.projects) {
         const expanded = isProjectExpanded(project.id)
         const id = projectKey(project.id)
-        items.push({
-          id,
-          parentId: null,
-          level: 1,
-          expandable: !props.projectsOnly && projectLeaves.length > 0,
-          expanded,
-        })
+        add(id, null, 1, !props.projectsOnly && projectLeaves.length > 0, expanded)
         if (!expanded) continue
         for (const leaf of projectLeaves) {
-          leaves.set(leafKey(leaf.id), { leaf, project })
-          items.push({
-            id: leafKey(leaf.id),
-            parentId: id,
-            level: 2,
-            expandable: false,
-            expanded: false,
-          })
+          const leafRowId = leafKey(leaf.id)
+          add(leafRowId, id, 2, false, false)
+          leafTargets.set(leafRowId, visibleLeaf(leaf, project))
         }
       }
     } else if (current.mode === 'status') {
       for (const group of current.groups) {
         const id = groupKey(group.status)
         const expanded = isGroupExpanded(group.status)
-        items.push({ id, parentId: null, level: 1, expandable: true, expanded })
+        add(id, null, 1, true, expanded)
         if (!expanded) continue
         for (const entry of group.items) {
           const project = projectsById().get(entry.projectId)
           if (!project) continue
-          leaves.set(leafKey(entry.leaf.id), { leaf: entry.leaf, project })
-          items.push({
-            id: leafKey(entry.leaf.id),
-            parentId: id,
-            level: 2,
-            expandable: false,
-            expanded: false,
-          })
+          const leafRowId = leafKey(entry.leaf.id)
+          add(leafRowId, id, 2, false, false)
+          leafTargets.set(leafRowId, visibleLeaf(entry.leaf, project))
         }
       }
     } else {
       for (const entry of current.items) {
         const project = projectsById().get(entry.projectId)
         if (!project) continue
-        leaves.set(leafKey(entry.leaf.id), { leaf: entry.leaf, project })
-        items.push({
-          id: leafKey(entry.leaf.id),
-          parentId: null,
-          level: 1,
-          expandable: false,
-          expanded: false,
-        })
+        const leafRowId = leafKey(entry.leaf.id)
+        add(leafRowId, null, 1, false, false)
+        leafTargets.set(leafRowId, visibleLeaf(entry.leaf, project))
       }
     }
-    return { items, leaves, byId: new Map(items.map((item) => [item.id, item])) }
+    if (
+      previous &&
+      items.length === previous.items.length &&
+      items.every((item, itemIndex) => item === previous.items[itemIndex])
+    )
+      return previous
+    return { items, byId: new Map(items.map((item) => [item.id, item])) }
   })
 
+  // Per-id projection of the row descriptors: a row reads only its own descriptor key, so a
+  // reorder or collapse that changes the visible list does not make every row re-read the whole
+  // structure.
+  const rowDescriptors = createProjection<Record<string, TreeItemDescriptor>>((draft) => {
+    const current = rows()
+    for (const key of Object.keys(draft)) {
+      if (!current.byId.has(key)) delete draft[key]
+    }
+    for (const [id, item] of current.byId) {
+      if (draft[id] !== item) draft[id] = item
+    }
+  }, {})
+
   const descriptor = (id: string): TreeItemDescriptor =>
-    rows().byId.get(id) ?? { id, parentId: null, level: 1, expandable: false, expanded: false }
+    rowDescriptors[id] ?? { id, parentId: null, level: 1, expandable: false, expanded: false }
+
+  const leafTarget = (id: string) => leafTargets.get(id)
 
   const expand = (id: string, expanded: boolean) => {
     if (id.startsWith('project:')) setProjectExpanded(id.slice('project:'.length), expanded)
@@ -283,7 +348,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
       props.onSelectProject?.(activated)
       return
     }
-    const leaf = rows().leaves.get(id)
+    const leaf = leafTarget(id)
     if (leaf) {
       props.onSelectLeaf(leaf.leaf, leaf.project)
       return
@@ -305,6 +370,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     project: Accessor<NavProject>,
     placement: LeafPlacement
   ): JSX.Element => {
+    // The row's key is its leaf id (the keyed list above); keep it cached so descriptor and
+    // selection reads are per-row signals rather than a fresh read of the whole tree's rows.
+    const rowId = createMemo(() => leafKey(leaf().id))
+    const rowItem = createMemo(() => descriptor(rowId()))
     const label = () => props.adapter.leafLabel(leaf(), project())
     const showProject = placement !== 'project'
     // Flat groupings lead every row with its status; only the project
@@ -447,8 +516,8 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     return (
       <TreeRow
         class={props.fileRows ? FILE_ROW_CLASS : undefined}
-        item={descriptor(leafKey(leaf().id))}
-        selected={props.selectedLeafId === leaf().id}
+        item={rowItem()}
+        selected={selectedLeafRows[rowId()] === true}
         data-leaf-id={leaf().id}
         data-leaf-kind={leaf().kind}
         data-pinned={leaf().pinned ? '' : undefined}
@@ -573,6 +642,8 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 const needing = () => group().leaves.filter(leafNeedsYou)
                 const projectLabel = () => props.adapter.projectLabel(group().project)
                 const tooltips = () => props.tooltips !== false
+                const rowId = createMemo(() => projectKey(group().project.id))
+                const rowItem = createMemo(() => descriptor(rowId()))
                 // The project's own buttons mount on first use of the row (see row-actions).
                 const actions = createRowActions()
                 // A machine row's menu is the adapter's to give: Dev offers only Remove from
@@ -705,10 +776,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                   <>
                     <TreeRow
                       class={props.fileRows ? FILE_ROW_CLASS : undefined}
-                      item={descriptor(projectKey(group().project.id))}
+                      item={rowItem()}
                       selected={
-                        props.projectsOnly === true &&
-                        props.selectedProjectId === group().project.id
+                        props.projectsOnly === true && selectedProjectRows[rowId()] === true
                       }
                       data-project-id={group().project.id}
                       data-pinned={group().project.pinned ? '' : undefined}
@@ -781,6 +851,8 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           <Show when={grouping().mode === 'status'}>
             <For each={statusGroups()} keyed={(group) => group.status}>
               {(group) => {
+                const rowId = createMemo(() => groupKey(group().status))
+                const rowItem = createMemo(() => descriptor(rowId()))
                 // Built once: TreeRow reads its `trailing` slot twice.
                 const count = (
                   <Text variant="micro" numeric>
@@ -789,11 +861,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 )
                 return (
                   <>
-                    <TreeRow
-                      item={descriptor(groupKey(group().status))}
-                      data-status-group={group().status}
-                      trailing={count}
-                    >
+                    <TreeRow item={rowItem()} data-status-group={group().status} trailing={count}>
                       <span class="workspace-nav-group-header">{group().label}</span>
                     </TreeRow>
                     <Show when={isGroupExpanded(group().status)}>
