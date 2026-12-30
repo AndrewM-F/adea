@@ -662,7 +662,9 @@ test.skipIf(!hasPlanner())(
         join(out, 'stable', 'winget', 'manifests/a/Adea/Adea/9.0.0/Adea.Adea.installer.yaml'),
         'utf8'
       )
-    ).toContain('InstallerType: exe\nInstallerSwitches:\n  Silent: "--package-manager=winget"')
+    ).toContain(
+      'InstallerType: exe\nScope: user\nInstallerSwitches:\n  Silent: "--package-manager=winget"'
+    )
   },
   120_000
 )
