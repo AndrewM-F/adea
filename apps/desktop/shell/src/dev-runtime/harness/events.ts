@@ -373,6 +373,8 @@ export function createSessionEventLog(input: {
     replayable?: readonly RuntimeEvent[]
   }
   let snapshot: Snapshot | undefined
+  /** A compaction waiting for the next turn; append latency stays independent of the rewrite. */
+  let compactionTimer: ReturnType<typeof setTimeout> | undefined
 
   function emptySnapshot(source: Snapshot['source'], legacyIdentity?: string): Snapshot {
     return {
@@ -707,6 +709,30 @@ export function createSessionEventLog(input: {
     state.liveBytes = liveBytes
   }
 
+  const compactionDue = (state: Snapshot): boolean =>
+    state.source === 'journal' &&
+    journal.size() > compactMinBytes &&
+    journal.size() > COMPACT_RATIO * state.liveBytes
+
+  /**
+   * Compacts after the append that crossed the bounds has returned, so a rewrite's fsync and
+   * rename no longer stalls the event append. The old journal stays whole until the atomic
+   * rename; `current` first applies any lines another writer appended in the meantime, and a
+   * failure leaves the journal whole for a later append to schedule again.
+   */
+  function scheduleCompaction(): void {
+    if (compactionTimer !== undefined) return
+    compactionTimer = setTimeout(() => {
+      compactionTimer = undefined
+      try {
+        const state = current()
+        if (compactionDue(state)) compact(state)
+      } catch {
+        // The journal is still whole and readable; the next append past the bounds schedules again.
+      }
+    }, 0)
+  }
+
   function latestSeqOf(
     records: readonly RuntimeEvent[],
     runtimeSessionId: string,
@@ -940,14 +966,7 @@ export function createSessionEventLog(input: {
       // before it; syncing each token stalled the main thread.
       journal.append(line, { durable: candidate.kind !== 'turn.assistant_delta' })
       applyLines(state, [added], [line.length + 1])
-      if (journal.size() > compactMinBytes && journal.size() > COMPACT_RATIO * state.liveBytes) {
-        try {
-          compact(state)
-        } catch {
-          // The event is appended and durable; the journal is still whole and the next append
-          // compacts again. Failing here would report a stored event as refused.
-        }
-      }
+      if (compactionDue(state)) scheduleCompaction()
     }
     for (const cb of subscribers.get(candidate.runtimeSessionId) ?? []) cb(candidate)
     return candidate
