@@ -80,6 +80,7 @@ import { HeroSize, SegmentBar, Sparkline, Swatch } from './resources-charts'
 import { CleanupReview } from './resources-cleanup'
 import { ServerDetail } from './resources-detail'
 import { usageCards } from './resources-model'
+import { applyResourceSnapshot, resourceSnapshotRequest } from './resources-metrics'
 import { ServersTab } from './resources-servers'
 import { ResourceSettings } from './resources-settings'
 import { restoreSheetFocus } from './resources-focus'
@@ -237,9 +238,34 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   // so the sheet looked like it closed while loading and reopened. The pane
   // shows its own loading rows and `sample.error` instead, and a re-read
   // keeps the shown value.
-  const [sample, { refetch: refetchSnapshot }] = createReadResource(serviceReady, async (ready) => {
+  // Once a host refuses the delta fields, stay on full snapshots for this
+  // pane instead of paying a rejected request on every poll.
+  let deltaMetricsSupported = true
+  const [sample, { refetch: refetchSnapshot }] = createReadResource<
+    ResourceSnapshot | undefined,
+    boolean
+  >(serviceReady, async (ready, { value }) => {
     if (!ready) return undefined
-    return execute<ResourceSnapshot>('dev.resources.snapshot', {})
+    const request = resourceSnapshotRequest(value)
+    if (!deltaMetricsSupported || value === undefined || request.since === undefined) {
+      return execute<ResourceSnapshot>('dev.resources.snapshot', {})
+    }
+    try {
+      const incoming = await execute<ResourceSnapshot>('dev.resources.snapshot', request.body)
+      return applyResourceSnapshot(value, incoming, request)
+    } catch (error) {
+      // A host that predates the delta fields rejects them as unknown body
+      // keys: resync with the full snapshot and use full reads from now on.
+      const failure = commandError(error)
+      if (
+        failure.code === 'invalid_state' &&
+        /body\.(?:metricsSince|metricsEpoch): unknown key/.test(failure.message)
+      ) {
+        deltaMetricsSupported = false
+        return execute<ResourceSnapshot>('dev.resources.snapshot', {})
+      }
+      throw error
+    }
   })
   // A sample that fails keeps the one before it: emptying the sheet closed the clean-up review and
   // ticked again what the person had left out.

@@ -1752,7 +1752,7 @@
     "dev.resources.snapshot": {
       "capabilities": ["dev.resources.read"],
       "resource": null,
-      "body": "{ runtimeSessionId?: string; worktreeId?: string }",
+      "body": "{ runtimeSessionId?: string; worktreeId?: string; metricsSince?: timestamp; metricsEpoch?: string(1..128) }",
       "reply": "ResourceSnapshot"
     },
     "dev.resources.stopCommit": {

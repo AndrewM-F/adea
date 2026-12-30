@@ -252,6 +252,10 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
   const now = input.now ?? Date.now
   const randomId = input.randomId ?? randomUUID
   const metrics = input.metrics ?? createMetricsHistory({ now })
+  const metricsEpochBase = randomUUID()
+  /** Restarts mint a new base; an out-of-order append bumps the revision so a
+   * timestamp delta cursor can never silently miss a back-dated point. */
+  const currentMetricsEpoch = () => `${metricsEpochBase}:${metrics.orderingRevision?.() ?? 0}`
   const stopPlans = new ExpiringMap<StopPlanEntry>(now)
   const restartPlans = new ExpiringMap<RestartPlanEntry>(now)
   /** Read-only defaults when no durable store is bound (updates refuse). */
@@ -419,17 +423,37 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     Record<DevOperation, (command: DevCommand) => Promise<unknown> | unknown>
   > = {
     'dev.resources.snapshot': async (command) => {
-      devOperationDecoders['dev.resources.snapshot'].request(command.body)
+      const body = devOperationDecoders['dev.resources.snapshot'].request(command.body)
       await sampleIntoHistory()
       const coverage = input.preferences?.current().coverage ?? 'machine'
       const machine =
         input.machine && coverage === 'machine' ? await input.machine.observe() : undefined
+      const metricsEpoch = currentMetricsEpoch()
+      const metricsSince = body.metricsSince as string | undefined
+      const requestedMetricsEpoch = body.metricsEpoch as string | undefined
+      // An explicit delta cursor asks only for points at or after `metricsSince`
+      // (inclusive, matching `dev.resources.metrics.from`). A restart or a
+      // history-order break changes the epoch: reply with the full listing so
+      // the caller replaces its retained history instead of merging stale data.
+      const resetMetrics =
+        metricsSince !== undefined &&
+        requestedMetricsEpoch !== undefined &&
+        requestedMetricsEpoch !== metricsEpoch
+      const listedMetrics =
+        metricsSince === undefined || resetMetrics
+          ? metrics.list()
+          : metrics.list({ fromMs: Date.parse(metricsSince) })
       const snapshot: ResourceSnapshot = {
         processes: inventory().records,
         ports: await portsForScope(),
-        metrics: metrics.list(),
+        metrics: listedMetrics,
         retainedData: input.retainedData?.() ?? [],
         ...(machine ? { foreign: machine.foreign, machine: machine.machine } : {}),
+        // A default full snapshot keeps the pre-delta reply shape so older
+        // strict client decoders keep accepting it during version skew.
+        ...(metricsSince !== undefined || requestedMetricsEpoch !== undefined
+          ? { metricsEpoch }
+          : {}),
         observedAt: new Date(now()).toISOString(),
       }
       return snapshot

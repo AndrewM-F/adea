@@ -26,8 +26,13 @@ import type { SupervisionSnapshot } from '../shell/src/supervision/supervisor'
 import { registerResourcesRuntime } from '../shell/src/dev-runtime/resources/register'
 import {
   createMetricsHistory,
+  HISTORY_WINDOW_MS,
   MAX_POINTS_PER_OWNER,
 } from '../shell/src/dev-runtime/resources/metrics'
+import {
+  applyResourceSnapshot,
+  resourceSnapshotRequest,
+} from '../../../packages/dev-view/src/resources/resources-metrics'
 import {
   createProcessSampler,
   SAMPLE_MAX_PIDS,
@@ -733,6 +738,205 @@ describe('metric history', () => {
       expect(listing[index - 1]!.observedAt <= listing[index]!.observedAt).toBe(true)
     }
     expect(new Set(listing.map((point) => point.ownerId))).toEqual(new Set(['p1', 'p2']))
+  })
+})
+
+describe('snapshot metric delta protocol', () => {
+  const iso = (at: number) => new Date(at).toISOString()
+
+  function metricHistoryAt(clock: { value: number }) {
+    return createMetricsHistory({ now: () => clock.value })
+  }
+
+  test('{} stays a full snapshot while metricsSince is inclusive and a wrong epoch resets', async () => {
+    const clock = { value: 1_000 }
+    const metrics = metricHistoryAt(clock)
+    metrics.recordSample({ ownerId: 'p1', processRecordId: 'p1' }, { pid: 1, residentBytes: 1024 })
+    clock.value = 2_000
+    metrics.recordSample({ ownerId: 'p2', processRecordId: 'p2' }, { pid: 2, residentBytes: 2048 })
+    clock.value = 3_000
+    metrics.recordSample({ ownerId: 'p1', processRecordId: 'p1' }, { pid: 1, residentBytes: 4096 })
+    clock.value = 4_000
+    const authority = stubAuthority()
+    const registered = registerResourcesRuntime({
+      authority: authority as never,
+      scope: SCOPE,
+      metrics,
+      now: () => clock.value,
+    })
+    const snapshot = async (body: Record<string, unknown>) =>
+      (await authority.providers['dev.resources.snapshot']!(
+        command('dev.resources.snapshot', body)
+      )) as {
+        metrics: Array<{ observedAt: string; ownerId: string }>
+        metricsEpoch?: string
+      }
+    const full = await snapshot({})
+    expect(full.metrics).toEqual(registered.metrics.list())
+    expect(full.metrics).toHaveLength(3)
+    // A default full snapshot keeps the pre-delta reply shape for older clients.
+    expect(full.metricsEpoch).toBeUndefined()
+
+    const since = iso(2_000)
+    const firstDelta = await snapshot({ metricsSince: since })
+    const epoch = firstDelta.metricsEpoch
+    expect(typeof epoch).toBe('string')
+    const delta = await snapshot({ metricsSince: since, metricsEpoch: epoch })
+    expect(delta.metrics.map((point) => point.observedAt)).toEqual([iso(2_000), iso(3_000)])
+    expect(delta.metricsEpoch).toBe(epoch)
+    // metricsSince without an epoch still filters; the boundary is inclusive.
+    const sinceOnly = await snapshot({ metricsSince: iso(3_000) })
+    expect(sinceOnly.metrics.map((point) => point.observedAt)).toEqual([iso(3_000)])
+    // Nothing at or after the cursor is an empty delta, not an error.
+    const empty = await snapshot({ metricsSince: iso(9_000), metricsEpoch: epoch })
+    expect(empty.metrics).toEqual([])
+    // A restart or order break changes the epoch: a stale epoch gets the full listing.
+    const reset = await snapshot({ metricsSince: iso(3_000), metricsEpoch: 'stale-epoch' })
+    expect(reset.metrics).toEqual(registered.metrics.list())
+    expect(reset.metricsEpoch).toBe(epoch)
+  })
+
+  test('samples before reading and returns only new points in host order', async () => {
+    const clock = { value: 1_000 }
+    const metrics = metricHistoryAt(clock)
+    const authority = stubAuthority()
+    const registered = registerResourcesRuntime({
+      authority: authority as never,
+      scope: SCOPE,
+      supervision: {
+        snapshot: () => ({ components: [snapshotComponent('comp-a')] }) as SupervisionSnapshot,
+        requestStop: () => ({ ok: true as const, value: { confirmationId: 'c', generation: 1 } }),
+        stop: async () => ({ ok: false as const, code: 'invalid_state', message: 'unused' }),
+      },
+      supervisionRecords: journal(launchedRecord('comp-a')),
+      resolveOwner: () => ({ ownerKind: 'server', ownerId: 'web' }),
+      sampleProcesses: (pids) =>
+        pids.map((pid) => ({ pid, cpuSeconds: clock.value, residentBytes: 1024 })),
+      metrics,
+      now: () => clock.value,
+    })
+    const snapshot = async (body: Record<string, unknown>) =>
+      (await authority.providers['dev.resources.snapshot']!(
+        command('dev.resources.snapshot', body)
+      )) as { metrics: Array<{ observedAt: string }>; metricsEpoch?: string }
+    const first = await snapshot({})
+    expect(first.metrics.map((point) => point.observedAt)).toEqual([iso(1_000)])
+    clock.value = 3_000
+    // The cursor is after the old point but before the new sample: the handler
+    // samples first, so the new point is included and the old one is filtered.
+    const delta = await snapshot({ metricsSince: iso(2_000) })
+    expect(delta.metrics.map((point) => point.observedAt)).toEqual([iso(3_000)])
+    expect(registered.metrics.list().map((point) => point.observedAt)).toEqual([
+      iso(1_000),
+      iso(3_000),
+    ])
+  })
+
+  test('a non-monotonic host clock changes the epoch and resets to the full sorted listing', async () => {
+    const clock = { value: 5_000 }
+    const metrics = metricHistoryAt(clock)
+    metrics.recordSample({ ownerId: 'p1', processRecordId: 'p1' }, { pid: 1, residentBytes: 1024 })
+    clock.value = 6_000
+    const authority = stubAuthority()
+    const registered = registerResourcesRuntime({
+      authority: authority as never,
+      scope: SCOPE,
+      metrics,
+      now: () => clock.value,
+    })
+    const snapshot = async (body: Record<string, unknown>) =>
+      (await authority.providers['dev.resources.snapshot']!(
+        command('dev.resources.snapshot', body)
+      )) as { metrics: Array<{ observedAt: string; ownerId: string }>; metricsEpoch?: string }
+    const probe = await snapshot({ metricsSince: iso(0) })
+    const firstEpoch = probe.metricsEpoch
+    expect(typeof firstEpoch).toBe('string')
+    // A back-dated append is below the cursor; the epoch bump makes the host
+    // reply full instead of leaving it invisible to a timestamp delta.
+    clock.value = 3_000
+    metrics.recordSample({ ownerId: 'p2', processRecordId: 'p2' }, { pid: 2, residentBytes: 2048 })
+    clock.value = 6_000
+    const reset = await snapshot({
+      metricsSince: iso(5_000),
+      metricsEpoch: firstEpoch,
+    })
+    expect(reset.metricsEpoch).not.toBe(firstEpoch)
+    expect(reset.metrics).toEqual(registered.metrics.list())
+    expect(reset.metrics.map((point) => point.observedAt)).toEqual([iso(3_000), iso(5_000)])
+  })
+
+  test('client merge matches the host listing through cap eviction, window pruning, new owners, and restarts', async () => {
+    const clock = { value: 0 }
+    const metrics = metricHistoryAt(clock)
+    const authority = stubAuthority()
+    const registered = registerResourcesRuntime({
+      authority: authority as never,
+      scope: SCOPE,
+      metrics,
+      now: () => clock.value,
+    })
+    const hostSnapshot = async (body: Record<string, unknown>) =>
+      (await authority.providers['dev.resources.snapshot']!(
+        command('dev.resources.snapshot', body)
+      )) as ResourceSnapshot
+    const record = (ownerId: string, at: number, pid: number) => {
+      clock.value = at
+      metrics.recordSample({ ownerId, processRecordId: ownerId }, { pid, residentBytes: 1024 + at })
+    }
+    for (let index = 0; index < MAX_POINTS_PER_OWNER; index += 1) {
+      record('p1', index * 1_000, 1)
+    }
+    clock.value = MAX_POINTS_PER_OWNER * 1_000
+    let client = await hostSnapshot({})
+    expect(client.metrics).toHaveLength(MAX_POINTS_PER_OWNER)
+
+    // Three ordinary pulls exercise the 720-point cap on the client too.
+    for (let poll = 0; poll < 3; poll += 1) {
+      record('p1', clock.value + 1_000, 1)
+      const request = resourceSnapshotRequest(client)
+      const reply = await hostSnapshot(request.body)
+      client = applyResourceSnapshot(client, reply, request)
+      expect(client.metrics).toEqual(registered.metrics.list())
+    }
+
+    // A >24h gap prunes the owner's old points; a new owner also drops expired owners.
+    record('p1', clock.value + HISTORY_WINDOW_MS + 1_000, 1)
+    let request = resourceSnapshotRequest(client)
+    let reply = await hostSnapshot(request.body)
+    client = applyResourceSnapshot(client, reply, request)
+    expect(client.metrics).toEqual(registered.metrics.list())
+    expect(client.metrics).toHaveLength(1)
+
+    const oldLast = clock.value
+    record('p-new', oldLast + HISTORY_WINDOW_MS + 1_000, 2)
+    request = resourceSnapshotRequest(client)
+    reply = await hostSnapshot(request.body)
+    client = applyResourceSnapshot(client, reply, request)
+    expect(client.metrics).toEqual(registered.metrics.list())
+    expect(client.metrics.map((point) => point.ownerId)).toEqual(['p-new'])
+
+    // A restarted host has a new epoch; the stale delta request gets its full listing.
+    const restartedClock = { value: oldLast + 2 * HISTORY_WINDOW_MS }
+    const restartedMetrics = metricHistoryAt(restartedClock)
+    restartedMetrics.recordSample(
+      { ownerId: 'p-restart', processRecordId: 'p-restart' },
+      { pid: 3, residentBytes: 4096 }
+    )
+    const restartedAuthority = stubAuthority()
+    const restarted = registerResourcesRuntime({
+      authority: restartedAuthority as never,
+      scope: SCOPE,
+      metrics: restartedMetrics,
+      now: () => restartedClock.value,
+    })
+    const staleRequest = resourceSnapshotRequest(client)
+    const restartReply = (await restartedAuthority.providers['dev.resources.snapshot']!(
+      command('dev.resources.snapshot', staleRequest.body)
+    )) as ResourceSnapshot
+    const mergedAfterRestart = applyResourceSnapshot(client, restartReply, staleRequest)
+    expect(mergedAfterRestart.metricsEpoch).not.toBe(client.metricsEpoch)
+    expect(mergedAfterRestart.metrics).toEqual(restarted.metrics.list())
+    expect(mergedAfterRestart.metrics.map((point) => point.ownerId)).toEqual(['p-restart'])
   })
 })
 
