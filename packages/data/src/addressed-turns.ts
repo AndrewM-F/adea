@@ -171,6 +171,8 @@ export function applyAddressedTurnReplay(
   )
   // A response received during the read may have committed before its listed
   // rows. Insert it in the server's order instead of assuming it is newest.
+  // The replay already built the final ordered array if nothing arrived during the read.
+  if (arrivedDuringRead.length === 0) return result
   return foldAddressedTurns(result, arrivedDuringRead)
 }
 

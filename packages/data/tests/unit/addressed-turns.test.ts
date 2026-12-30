@@ -210,6 +210,21 @@ describe('foldAddressedTurns', () => {
 const idsOf = (...turns: ApiAddressedTurn[]) => new Set(turns.map(({ causalId }) => causalId))
 
 describe('applyAddressedTurnReplay', () => {
+  test('a replay with no mid-read arrivals keeps its chosen records and a fresh ordered list', () => {
+    const first = turn()
+    const second = turn()
+    const cancelled = at(first, 'cancelled', 1)
+    const withheld = turn()
+    const held = [second, withheld, cancelled]
+    const replay = [first, second, { ...first }]
+    const result = applyAddressedTurnReplay(held, replay, idsOf(...held))
+    expect(result).toEqual([cancelled, second])
+    expect(result[0]).toBe(cancelled)
+    expect(result[1]).toBe(second)
+    expect(result).not.toBe(held)
+    expect(result).not.toBe(replay)
+  })
+
   test('the replay fixes the order', () => {
     const [x, y, z] = [turn(), turn(), turn()]
     expect(
