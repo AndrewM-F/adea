@@ -20,7 +20,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { FileTreeNode } from '../src/files/files-model'
 import { RowGeometry, rowWindow } from '../src/files/row-window'
-import { visibleRows } from '../src/files/files-model'
+import { treeItemForRow, visibleProjection, visibleRows } from '../src/files/files-model'
 import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 const WIDE = 100_000
@@ -71,6 +71,40 @@ describe('files model at scale', () => {
     expect(rows[1]?.hasChildren).toBe(false)
     // Guards against a quadratic regression, not a wall-clock promise.
     expect(elapsed).toBeLessThan(5_000)
+  }, 30_000)
+
+  test('projects 100,000 expanded rows with exact cached descriptors', () => {
+    const root = wideTree()
+    const expanded = new Set([root.relativePath])
+    const projection = visibleProjection([root], expanded)
+    expect(projection.rows).toHaveLength(WIDE + 1)
+    expect(projection.items).toHaveLength(WIDE + 1)
+    expect(projection.items[0]).toEqual({
+      id: 'node_modules',
+      parentId: null,
+      level: 1,
+      expandable: true,
+      expanded: true,
+    })
+    expect(projection.items[1]).toEqual({
+      id: 'node_modules/pkg-0/index.js',
+      parentId: 'node_modules/pkg-0',
+      level: 2,
+      expandable: false,
+      expanded: false,
+    })
+    expect(projection.items.at(-1)?.id).toBe(`node_modules/pkg-${WIDE - 1}/index.js`)
+    const again = visibleProjection([root], expanded)
+    // A full projection rebuild reuses cached row and descriptor objects.
+    expect(again.rows[1]).toBe(projection.rows[1])
+    expect(again.items[0]).toBe(projection.items[0])
+    expect(again.items[2]).toBe(projection.items[2])
+    expect(treeItemForRow(again.rows[1]!, expanded)).toBe(again.items[1])
+    const collapsed = visibleProjection([root], new Set())
+    expect(collapsed.items).toHaveLength(1)
+    expect(collapsed.items[0]?.expanded).toBe(false)
+    expect(collapsed.items[0]?.expandable).toBe(true)
+    expect(visibleProjection([root], expanded).items[0]).toBe(projection.items[0])
   }, 30_000)
 
   test('flattens a 2,000-deep directory chain', () => {

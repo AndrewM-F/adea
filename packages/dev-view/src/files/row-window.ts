@@ -23,7 +23,7 @@ export type RowMeasurement = Readonly<{ id: string; blockSize: number }>
  * root text sizing or browser zoom changes the shared row dimensions.
  */
 export class RowGeometry {
-  private ids: readonly string[] = []
+  private ids: string[] = []
   private indexById = new Map<string, number>()
   private measuredById = new Map<string, number>()
   private blockSizes = new Float64Array(0)
@@ -48,13 +48,44 @@ export class RowGeometry {
 
   /** Replace the currently visible identity projection; cached live sizes survive. */
   replaceItems(ids: readonly string[]): boolean {
-    if (ids.length === this.ids.length && ids.every((id, index) => id === this.ids[index]))
-      return false
+    return this.replaceProjection(ids.length, (index) => ids[index]!)
+  }
 
-    this.ids = [...ids]
-    this.indexById = new Map(this.ids.map((id, index) => [id, index]))
+  /** Replace the projection straight from visible rows, without an intermediate id array. */
+  replaceRows(rows: readonly { readonly node: { readonly relativePath: string } }[]): boolean {
+    return this.replaceProjection(rows.length, (index) => rows[index]!.node.relativePath)
+  }
+
+  private replaceProjection(count: number, idAt: (index: number) => string): boolean {
+    const ids = this.ids
+    const previousCount = ids.length
+    const shared = Math.min(previousCount, count)
+    let prefix = 0
+    while (prefix < shared && ids[prefix] === idAt(prefix)) prefix += 1
+    if (prefix === previousCount && previousCount === count) return false
+    let suffix = 0
+    const maxSuffix = shared - prefix
+    while (suffix < maxSuffix && ids[previousCount - 1 - suffix] === idAt(count - 1 - suffix))
+      suffix += 1
+
+    const delta = count - previousCount
+    const oldSuffixStart = previousCount - suffix
+    const newSuffixStart = count - suffix
+    const indexById = this.indexById
+    // Reuse the identity map: an expand/collapse changes one contiguous middle
+    // block, so deleting/inserting it and shifting the suffix is far cheaper
+    // than rebuilding a 100k-entry Map on every projection change.
+    for (let index = prefix; index < oldSuffixStart; index += 1) indexById.delete(ids[index]!)
+    if (delta !== 0) {
+      for (let index = oldSuffixStart; index < previousCount; index += 1)
+        indexById.set(ids[index]!, index + delta)
+    }
+    for (let index = prefix; index < newSuffixStart; index += 1) indexById.set(idAt(index), index)
+
+    if (previousCount !== count) ids.length = count
+    for (let index = prefix; index < count; index += 1) ids[index] = idAt(index)
     for (const id of this.measuredById.keys()) {
-      if (!this.indexById.has(id)) this.measuredById.delete(id)
+      if (!indexById.has(id)) this.measuredById.delete(id)
     }
     this.rebuild()
     return true
@@ -159,15 +190,23 @@ export class RowGeometry {
   }
 
   private rebuild(): void {
-    this.blockSizes = new Float64Array(this.ids.length)
-    this.fenwick = new Float64Array(this.ids.length + 1)
-    for (let index = 0; index < this.ids.length; index += 1) {
-      this.blockSizes[index] = this.measuredById.get(this.ids[index] ?? '') ?? this.estimate ?? 0
+    const count = this.ids.length
+    const blockSizes = new Float64Array(count)
+    const estimate = this.estimate ?? 0
+    if (estimate !== 0) blockSizes.fill(estimate)
+    // Fill the estimate once and overwrite only measured rows instead of doing
+    // a measured-map lookup for every row in a 100k-row projection.
+    for (const [id, size] of this.measuredById) {
+      const index = this.indexById.get(id)
+      if (index !== undefined) blockSizes[index] = size
     }
-    for (let index = 1; index < this.fenwick.length; index += 1) {
-      this.fenwick[index] += this.blockSizes[index - 1] ?? 0
+    this.blockSizes = blockSizes
+    const fenwick = new Float64Array(count + 1)
+    this.fenwick = fenwick
+    for (let index = 1; index <= count; index += 1) {
+      fenwick[index] += blockSizes[index - 1] ?? 0
       const parent = index + (index & -index)
-      if (parent < this.fenwick.length) this.fenwick[parent] += this.fenwick[index] ?? 0
+      if (parent <= count) fenwick[parent] += fenwick[index] ?? 0
     }
   }
 }

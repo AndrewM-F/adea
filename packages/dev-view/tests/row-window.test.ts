@@ -9,6 +9,8 @@ function measuredGeometry(ids: readonly string[], size: number): RowGeometry {
   return geometry
 }
 
+const rowsOf = (ids: readonly string[]) => ids.map((id) => ({ node: { relativePath: id } }))
+
 describe('row geometry', () => {
   test('bootstraps a bounded slice until the shared row reports its real size', () => {
     const geometry = new RowGeometry()
@@ -106,6 +108,59 @@ describe('row geometry', () => {
     expect(geometry.offsetAt(1)).toBe(44)
     expect(geometry.totalSize).toBe(72)
     expect(geometry.indexOf('a')).toBe(-1)
+  })
+
+  test('replaceRows and incremental projection updates match the full list', () => {
+    const base = Array.from({ length: 200 }, (_, index) => `row-${index}`)
+    const states = [
+      base,
+      [...base.slice(0, 100), 'insert-a', 'insert-b', ...base.slice(100)],
+      base.slice(20),
+      [...base.slice(0, 10), ...base.slice(30)],
+      ['top', ...base],
+      [...base, 'tail-a', 'tail-b'],
+      base,
+      [],
+      ['row-1', 'row-2', 'row-3'],
+    ]
+    const byItems = new RowGeometry()
+    const byRows = new RowGeometry()
+    let measured = false
+    let rowOneHasMeasurement = false
+    let previous: readonly string[] = []
+    for (const state of states) {
+      const changed =
+        state.length !== previous.length || state.some((id, index) => id !== previous[index])
+      expect(byItems.replaceItems(state)).toBe(changed)
+      expect(byRows.replaceRows(rowsOf(state))).toBe(changed)
+      if (!measured && state.length > 12) {
+        measured = true
+        const batch = state.slice(0, 12).map((id) => ({ id, blockSize: 24 }))
+        byItems.applyMeasurements(batch)
+        byRows.applyMeasurements(batch)
+        byItems.applyMeasurements([{ id: 'row-1', blockSize: 40 }])
+        byRows.applyMeasurements([{ id: 'row-1', blockSize: 40 }])
+        rowOneHasMeasurement = true
+      } else if (rowOneHasMeasurement && !state.includes('row-1')) {
+        rowOneHasMeasurement = false
+      }
+      expect(byRows.itemCount).toBe(state.length)
+      expect(byRows.totalSize).toBe(byItems.totalSize)
+      const extra = measured && rowOneHasMeasurement && state.includes('row-1') ? 16 : 0
+      expect(byRows.totalSize).toBe(measured ? state.length * 24 + extra : 0)
+      for (let index = 0; index < state.length; index += 1) {
+        expect(byRows.idAt(index)).toBe(state[index])
+        if (index % 19 === 0) {
+          expect(byRows.indexOf(state[index]!)).toBe(index)
+          expect(byRows.blockSizeAt(index)).toBe(
+            measured && rowOneHasMeasurement && state[index] === 'row-1' ? 40 : measured ? 24 : 0
+          )
+          expect(byRows.offsetAt(index)).toBe(byItems.offsetAt(index))
+        }
+      }
+      expect(byRows.indexOf('missing')).toBe(-1)
+      previous = state
+    }
   })
 
   test('an empty projection has no virtual extent', () => {
