@@ -81,4 +81,95 @@ describe('idle sleep planner (adea#394)', () => {
     expect(planned.map((candidate) => candidate.runtimeSessionId)).not.toContain('s0')
     expect(planned.map((candidate) => candidate.runtimeSessionId)).not.toContain('s1')
   })
+
+  test('out-of-order runs, multiple runs per session and empty inputs keep exact order and identities', () => {
+    const runs: SleepPlanRun[] = [
+      finished('s2', { id: 'run_s2', version: 5 }),
+      finished('s5', { id: 'run_s5_old', state: 'completed' }),
+      finished('s1', { id: 'run_s1a', state: 'working' }),
+      finished('s5', { id: 'run_s5', version: 9 }),
+      finished('s3', { id: 'run_s3', resumable: false }),
+      finished('s4', { id: 'run_s4', terminalId: undefined }),
+      finished('s1', { id: 'run_s1b' }),
+      finished('s6', { id: 'run_s6', pendingQuestion: true }),
+      finished('s8', { id: 'run_s8', state: 'awaiting_approval' }),
+    ]
+    const sessions: SleepPlanSession[] = [
+      session('s7'),
+      session('s5'),
+      session('s1'),
+      session('s2', { generation: 3 }),
+      session('s3'),
+      session('s4'),
+      session('s6'),
+      session('s8'),
+      session('s9', { state: 'archived' }),
+      session('s10', { sleeping: true }),
+      session('s11', { hasActivity: false }),
+    ]
+    const planned = planIdleSleep({
+      sessions,
+      runs,
+      shownSessionIds: new Set(),
+      inFlight: new Set(),
+      limit: Number.POSITIVE_INFINITY,
+    })
+    expect(planned).toEqual([
+      { runtimeSessionId: 's5', generation: 2, harnessRunId: 'run_s5', runVersion: 9 },
+      { runtimeSessionId: 's2', generation: 3, harnessRunId: 'run_s2', runVersion: 5 },
+    ])
+    expect(isSleepCandidate(sleepCandidateFor(session('s1'), runs))).toBe(false)
+    expect(isSleepCandidate(sleepCandidateFor(session('s6'), runs))).toBe(false)
+    expect(
+      planIdleSleep({
+        sessions: [],
+        runs,
+        shownSessionIds: new Set(),
+        inFlight: new Set(),
+      })
+    ).toEqual([])
+    expect(
+      planIdleSleep({
+        sessions,
+        runs: [],
+        shownSessionIds: new Set(),
+        inFlight: new Set(),
+      })
+    ).toEqual([])
+  })
+
+  test('a run snapshot is grouped once per pass and reused for later sessions', () => {
+    const reads = { count: 0 }
+    const runs: SleepPlanRun[] = Array.from({ length: 40 }, (_, index) => {
+      const run = finished(`s${index}`, { id: `run_${index}` })
+      Object.defineProperty(run, 'runtimeSessionId', {
+        enumerable: true,
+        get() {
+          reads.count += 1
+          return `s${index}`
+        },
+      })
+      return run
+    })
+    const sessions = Array.from({ length: 60 }, (_, index) => session(`s${index}`))
+    const pass = () =>
+      planIdleSleep({
+        sessions,
+        runs,
+        shownSessionIds: new Set(),
+        inFlight: new Set(),
+        limit: Number.POSITIVE_INFINITY,
+      })
+    const first = pass()
+    expect(first).toHaveLength(40)
+    expect(first.map((candidate) => candidate.runtimeSessionId)).toEqual(
+      sessions.slice(0, 40).map((entry) => entry.id)
+    )
+    const readsAfterFirstPass = reads.count
+    expect(readsAfterFirstPass).toBeLessThanOrEqual(runs.length)
+    expect(pass()).toEqual(first)
+    expect(reads.count).toBe(readsAfterFirstPass)
+    expect(sleepCandidateFor(sessions[0]!, runs)).toEqual(first[0]!)
+    expect(reads.count).toBe(readsAfterFirstPass)
+  })
 })
