@@ -1,3 +1,5 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+
 import { runtimeEnvironment } from './effect/runtime-config'
 /**
  * Opaque reconnect cursor for the workspace event stream.
@@ -31,58 +33,44 @@ function cursorSecret(environment: Record<string, string | undefined>): string |
   return secret && secret.length >= 32 ? secret : null
 }
 
-function base64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString('base64url')
-}
-
 /**
- * Imported HMAC keys per secret. Deriving and importing a key used to run on
- * every frame and every verify; the key depends only on the secret, so an
- * isolate derives it once. A deployment holds one secret (two across a
- * rotation), and the map is bounded regardless.
+ * Derived HMAC keys per secret. Deriving the key used to run on every frame and
+ * every verify; the key depends only on the secret, so an isolate derives it
+ * once. A deployment holds one secret (two across a rotation), and the map is
+ * bounded regardless.
  */
-const signingKeys = new Map<string, Promise<CryptoKey>>()
+const signingKeys = new Map<string, Buffer>()
 const SIGNING_KEY_CACHE_LIMIT = 4
 
-function signingKey(secret: string): Promise<CryptoKey> {
+function signingKey(secret: string): Buffer {
   const cached = signingKeys.get(secret)
   if (cached) return cached
-  const key = crypto.subtle
-    .digest('SHA-256', new TextEncoder().encode(`${CURSOR_DOMAIN}:${secret}`))
-    .then((material) =>
-      crypto.subtle.importKey('raw', material, { hash: 'SHA-256', name: 'HMAC' }, false, [
-        'sign',
-        'verify',
-      ])
-    )
+  const key = createHash('sha256').update(`${CURSOR_DOMAIN}:${secret}`).digest()
   if (signingKeys.size >= SIGNING_KEY_CACHE_LIMIT) signingKeys.clear()
   signingKeys.set(secret, key)
-  // A failed import is not remembered: the next call tries again.
-  key.catch(() => signingKeys.delete(secret))
   return key
 }
 
-async function sign(payload: string, secret: string): Promise<string> {
-  const signature = await crypto.subtle.sign(
-    'HMAC',
-    await signingKey(secret),
-    new TextEncoder().encode(payload)
-  )
-  return base64url(new Uint8Array(signature))
+/**
+ * `node:crypto` HMAC is synchronous and needs no WebCrypto key import or async
+ * round trip per token; the Workers runtime provides it under `nodejs_compat`,
+ * and the worker already depends on that flag for other server modules. A page
+ * of 200 events signs in one tight loop instead of 200 awaited subtle calls.
+ */
+function encodePayload(payload: string, key: Buffer): string {
+  const encoded = Buffer.from(payload, 'utf8').toString('base64url')
+  const signature = createHmac('sha256', key).update(payload, 'utf8').digest('base64url')
+  return `${encoded}.${signature}`
 }
 
 /** Constant-time HMAC verification of the presented signature over `payload`. */
-async function verify(payload: string, signature: string, secret: string): Promise<boolean> {
+function verify(payload: string, signature: string, secret: string): boolean {
   const bytes = Buffer.from(signature, 'base64url')
   // Only the canonical encoding is accepted, as before: base64url decoding is
   // lenient, and two spellings of one signature should not both verify.
-  if (bytes.length === 0 || base64url(bytes) !== signature) return false
-  return crypto.subtle.verify(
-    'HMAC',
-    await signingKey(secret),
-    bytes,
-    new TextEncoder().encode(payload)
-  )
+  if (bytes.length === 0 || bytes.toString('base64url') !== signature) return false
+  const expected = createHmac('sha256', signingKey(secret)).update(payload, 'utf8').digest()
+  return bytes.length === expected.length && timingSafeEqual(bytes, expected)
 }
 
 /**
@@ -96,27 +84,23 @@ export async function encodeWorkspaceEventCursor(
 ): Promise<string | null> {
   const secret = cursorSecret(environment)
   if (!secret) return null
-  const payload = [
-    CURSOR_VERSION,
-    cursor.workspaceId,
-    String(cursor.sequence),
-    String(issuedAtMs),
-  ].join(':')
-  return `${base64url(new TextEncoder().encode(payload))}.${await sign(payload, secret)}`
+  const payload = `${CURSOR_VERSION}:${cursor.workspaceId}:${cursor.sequence}:${issuedAtMs}`
+  return encodePayload(payload, signingKey(secret))
 }
 
-/** Sign a bounded event page in parallel without changing the order or the cursor format. */
-export function encodeWorkspaceEventCursorPage(
+/** Sign a bounded event page in order without changing the cursor format. */
+export async function encodeWorkspaceEventCursorPage(
   workspaceId: string,
   sequences: readonly number[],
   environment: Record<string, string | undefined> = runtimeEnvironment(),
   issuedAtMs: number = Date.now()
 ): Promise<(string | null)[]> {
-  return Promise.all(
-    sequences.map((sequence) =>
-      encodeWorkspaceEventCursor({ workspaceId, sequence }, environment, issuedAtMs)
-    )
-  )
+  const secret = cursorSecret(environment)
+  if (!secret) return sequences.map(() => null)
+  const key = signingKey(secret)
+  const prefix = `${CURSOR_VERSION}:${workspaceId}:`
+  const suffix = `:${issuedAtMs}`
+  return sequences.map((sequence) => encodePayload(`${prefix}${sequence}${suffix}`, key))
 }
 
 /**
@@ -154,7 +138,7 @@ export async function decodeWorkspaceEventCursor(
     return { ok: false, reason: 'malformed' }
   }
 
-  if (!(await verify(payload, signature, secret))) return { ok: false, reason: 'malformed' }
+  if (!verify(payload, signature, secret)) return { ok: false, reason: 'malformed' }
 
   if (payloadWorkspaceId !== workspaceId) return { ok: false, reason: 'foreign-workspace' }
 

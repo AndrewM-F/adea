@@ -219,13 +219,18 @@ async function get(
         workspaceId,
         deliveries.map((_, index) => page[index]!.workspaceSequence)
       )
+      // Frames stay individually budgeted, but a page is encoded and enqueued as
+      // one transport chunk: 200 events cost one TextEncoder pass and one stream
+      // enqueue instead of 200 tiny chunks. A fatal oversize still writes the
+      // frames that preceded it, exactly as per-frame sending did.
+      let pageText = ''
       for (const [index, delivery] of deliveries.entries()) {
         const event = page[index]!
-        const cursor = cursors[index]
         if (stopped()) return 'stopped'
         try {
-          send(deliveryFrame(delivery, cursor ?? ''))
+          pageText += deliveryFrame(delivery, cursors[index] ?? '')
         } catch (error) {
+          if (pageText) send(pageText)
           if (error instanceof WorkspaceEventFrameTooLargeError)
             console.error('[workspace-events] oversized event frame', {
               workspaceId,
@@ -233,6 +238,10 @@ async function get(
             })
           throw error
         }
+      }
+      if (pageText) {
+        if (stopped()) return 'stopped'
+        send(pageText)
       }
       return 'sent'
     }
