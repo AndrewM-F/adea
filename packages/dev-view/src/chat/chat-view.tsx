@@ -76,14 +76,11 @@ import {
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
 import {
+  createChatRunStateCache,
   nativeCallOpen,
   nativeTurnOpen,
-  sessionEndedRun,
-  sessionRunAwaitingFirstMessage,
-  sessionRunEnded,
   sessionRunEvents,
   sessionRunRelaunchInput,
-  sessionTerminalRun,
   type SessionEndedRun,
   type SessionRunRecord,
 } from './model/terminal-run'
@@ -435,9 +432,13 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       }
     }
   )
+  const runStateCache = createChatRunStateCache()
+  const runState = createMemo(() =>
+    runStateCache.derive(sessionTranscript().events, runIdentity(), runRecords())
+  )
   const transcript = createMemo(() => {
     const window = sessionTranscript()
-    const events = sessionRunEvents(window.events, runIdentity(), runRecords())
+    const events = runState().events
     return events === window.events ? window : { ...window, events }
   })
   createEffect(timingScope, () => {
@@ -485,20 +486,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   }
   // A harness launched into a terminal has no structured driver: chat says so and points at the
   // terminal, rather than "preparing" for as long as the CLI runs.
-  const terminalRun = createMemo(
-    () => sessionTerminalRun(transcript().events, runIdentity(), runRecords()),
-    {
-      equals: (left, right) =>
-        left?.harnessRunId === right?.harnessRunId &&
-        left?.terminalId === right?.terminalId &&
-        left?.transcript === right?.transcript &&
-        left?.installationId === right?.installationId &&
-        left?.modelId === right?.modelId &&
-        left?.effort === right?.effort &&
-        left?.observedModelId === right?.observedModelId &&
-        left?.observedEffort === right?.observedEffort,
-    }
-  )
+  const terminalRun = createMemo(() => runState().terminalRun, {
+    equals: (left, right) =>
+      left?.harnessRunId === right?.harnessRunId &&
+      left?.terminalId === right?.terminalId &&
+      left?.transcript === right?.transcript &&
+      left?.installationId === right?.installationId &&
+      left?.modelId === right?.modelId &&
+      left?.effort === right?.effort &&
+      left?.observedModelId === right?.observedModelId &&
+      left?.observedEffort === right?.observedEffort,
+  })
   const runsInTerminal = createMemo(() => terminalRun() !== undefined)
   // Chat UI for any CLI: the terminal the run lives in stays mounted under this chat, so chat types
   // into it and reads the replies off its screen, whether or not the harness has a structured
@@ -625,23 +623,19 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // lifecycle `active`: chat follows the run's end, read from the session's own end facts or from
   // the host's run state, not the lifecycle.
   const [runStateEnded, setRunStateEnded] = createSignal(false)
-  const runEnded = createMemo(
-    () => runStateEnded() || sessionRunEnded(transcript().events, runIdentity())
-  )
+  const runEnded = createMemo(() => runStateEnded() || runState().runEnded)
   const busy = () => lifecycle() === 'active' && !runEnded()
   const activeTurn = () =>
     followsLog() ? logTurnOpen() : wrapsTerminal() ? tui.working() : responding()
   // A structured run with no message handed to it yet (Start again) has nothing to work on: it
   // is waiting for the person, so the transcript never says it is working or responding.
-  const awaitingFirstMessage = createMemo(() =>
-    sessionRunAwaitingFirstMessage(transcript().events, runIdentity())
-  )
+  const awaitingFirstMessage = createMemo(() => runState().awaitingFirstMessage)
   const responding = () => busy() && !runWaiting() && !awaitingFirstMessage()
   const detail = useOutputDetail('chat')
   // A structured run whose harness ended (crashed, killed, or gone with an earlier app): the live
   // stream is not a live session, so chat says the harness ended and offers to start it again, as
   // an ended terminal offers a new one.
-  const endedRun = createMemo(() => sessionEndedRun(transcript().events, runIdentity()), {
+  const endedRun = createMemo(() => runState().endedRun, {
     equals: (left, right) => JSON.stringify(left) === JSON.stringify(right),
   })
   const [restarting, setRestarting] = createSignal(false)

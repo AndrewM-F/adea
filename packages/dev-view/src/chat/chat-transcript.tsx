@@ -84,13 +84,14 @@ import {
   type ChatTurnText,
 } from './model/turns'
 import {
-  projectTranscriptEvents,
+  createTranscriptRowProjection,
   type ChatQuestions,
   type ChatResponseSource,
   type ChatTranscriptItem,
 } from './presentation'
 import type { TranscriptAccumulator } from './model'
 import { transcriptHistoryNotice } from './model/transcript'
+import { createEventTimeIndex } from './model/event-times'
 import { titleWords, workTitle, type ChangedFile } from './model/work-log'
 import {
   planTurnWork,
@@ -419,13 +420,22 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   )
   // Memoized, not a plain accessor: the projection walks the whole retained
   // window (up to CHAT_EVENT_RETENTION_LIMIT events) and several readers need it.
-  const items = createMemo(() =>
-    projectTranscriptEvents(
+  const eventTimes = createMemo(() => {
+    void props.resetKey
+    return createEventTimeIndex()
+  })
+  const rowProjection = createMemo(() => {
+    void props.resetKey
+    return createTranscriptRowProjection()
+  })
+  const items = createMemo(() => {
+    eventTimes().update(props.events)
+    return rowProjection().project(
       props.events,
       props.projection ? { projection: props.projection } : undefined,
       props.transcript
     )
-  )
+  })
   // One naming memory per session and generation: a new one starts with the
   // scope, so a key never outlives the conversation it named.
   const identity = createMemo(() => {
@@ -564,10 +574,6 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
   )
 
   const hasEntries = () => items().length > 0
-  // When each event happened, for how long a turn worked.
-  const eventTimes = createMemo(
-    () => new Map(props.events.map((event) => [event.eventId, event.occurredAt] as const))
-  )
   const turns = () => (
     <For each={turnIds()}>
       {(id) => {
