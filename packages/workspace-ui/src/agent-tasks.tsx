@@ -216,6 +216,9 @@ function observeWhileAttended(tick: () => void, period: number): () => void {
   return visibleInterval(tick, period)
 }
 
+const sameChannels = (current: ReadonlySet<string>, next: ReadonlySet<string>) =>
+  next.size === current.size && [...next].every((channel) => current.has(channel))
+
 /** The workspace and the conversations of a follow key. */
 const followed = (key: string) => {
   const [workspaceId, joined] = key.split('\u0001') as [string, string]
@@ -338,7 +341,8 @@ export function AgentTasks(props: {
     )
     if (workspaceId !== props.workspaceId) return
     const open = waiting.filter((turn) => !over.has(turn.intentId))
-    setAwaiting(new Set(open.map((turn) => turn.channelId)))
+    const channels = new Set(open.map((turn) => turn.channelId))
+    setAwaiting((current) => (sameChannels(current, channels) ? current : channels))
     // The row says it waits at once; what is asked comes from the machine that runs the turn.
     const read = ++askReads
     const next = await readAsks(
@@ -522,8 +526,10 @@ export function AgentTasks(props: {
   const [now, setNow] = createSignal(Date.now())
   onSettled(() => visibleInterval(() => setNow(Date.now()), 30_000))
   // A re-read list keeps the record of every task that did not change, so the row drawn from it is
-  // kept too: one changed task redraws one row, not all of them.
+  // kept too: one changed task redraws one row, not all of them. The list itself keeps its identity
+  // while every row does, so a clock tick or an unchanged poll does not filter and sort it again.
   let drawn = new Map<string, { turn: TaskTurnSignal; ask?: string; item: TaskOverviewItem }>()
+  let drawnList: readonly TaskOverviewItem[] = []
   const items = createMemo((): readonly TaskOverviewItem[] => {
     const next: typeof drawn = new Map()
     const list = (props.tasks?.list() ?? []).map((task) => {
@@ -561,6 +567,9 @@ export function AgentTasks(props: {
       return item
     })
     drawn = next
+    if (list.length === drawnList.length && list.every((item, index) => item === drawnList[index]))
+      return drawnList
+    drawnList = list
     return list
   })
   const [query, setQuery] = createSignal<TaskOverviewQuery>(DEFAULT_TASK_OVERVIEW_QUERY)
@@ -611,10 +620,10 @@ export function AgentTasks(props: {
 
   // ---- The open task -------------------------------------------------------------------------
   const [openId, setOpenId] = createSignal<string | undefined>(undefined)
-  const openItem = () => {
+  const openItem = createMemo(() => {
     const id = openId()
     return id ? items().find((item) => item.id === id) : undefined
-  }
+  })
   const rows = () => [
     ...(panel?.querySelectorAll<HTMLElement>('.workspace-tasks__list [data-task-row]') ?? []),
   ]
@@ -628,7 +637,7 @@ export function AgentTasks(props: {
   }
   /** The open task, for the detail, which is drawn only while there is one. */
   const openEntry = () => openItem() as TaskOverviewItem
-  const position = () => {
+  const position = createMemo(() => {
     const item = openItem()
     const resolved = item?.status === 'resolved'
     const list = resolved ? groups().resolved : groups().important
@@ -643,7 +652,7 @@ export function AgentTasks(props: {
       ...(previous ? { onPrevious: () => setOpenId(previous.id) } : {}),
       ...(next ? { onNext: () => setOpenId(next.id) } : {}),
     }
-  }
+  })
   // A task that left the list (archived elsewhere) closes its detail.
   createEffect(
     () => Boolean(openId() && props.tasks?.state() === 'ready' && !openItem()),
@@ -653,8 +662,9 @@ export function AgentTasks(props: {
       if (focusDropped()) panel?.focus()
     }
   )
-  const selectedChannelTask = () =>
+  const selectedChannelTask = createMemo(() =>
     props.channelId ? items().find((item) => item.channelId === props.channelId)?.id : undefined
+  )
 
   // Replies by task: a draft outlives its detail, which closes with Back, Next and Escape, and a
   // reply still being sent is not offered again when its task is reopened.

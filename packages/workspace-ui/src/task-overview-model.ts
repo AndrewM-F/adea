@@ -1,4 +1,4 @@
-import { matchesSearch } from '@adea-ai/ui/lib/text'
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   scheduledTaskFollowUps,
@@ -324,12 +324,26 @@ const PRIORITY_RANK: Readonly<Record<TaskPriority, number>> = {
  * Priority: what needs the person first (status), then the task's own priority, then the newest.
  * Recent: the newest change first, whatever its status.
  */
+// A row's updatedAt and folded title/update never change on the item object. Polls, filter
+// changes and repeated sorts read the same row items, so each value is parsed or folded once
+// and kept with the item until it is collected.
+const parsedUpdatedAt = new WeakMap<TaskOverviewItem, number>()
+const updatedAtMs = (item: TaskOverviewItem): number => {
+  let time = parsedUpdatedAt.get(item)
+  if (time === undefined) {
+    time = Date.parse(item.updatedAt)
+    parsedUpdatedAt.set(item, time)
+  }
+  return time
+}
+
 export function sortTaskOverview(
   items: readonly TaskOverviewItem[],
   sort: TaskOverviewSort
 ): readonly TaskOverviewItem[] {
-  // Parse once per row. A comparison sort visits the same timestamp many times.
-  const dated = items.map((item) => ({ item, time: Date.parse(item.updatedAt) }))
+  // Read each row's parsed time once. A comparison sort visits the same timestamp many times,
+  // and repeated sorts of unchanged rows reuse the parsed value.
+  const dated = items.map((item) => ({ item, time: updatedAtMs(item) }))
   dated.sort((a, b) => {
     if (sort === 'priority') {
       const rank =
@@ -357,10 +371,32 @@ export const DEFAULT_TASK_OVERVIEW_QUERY: TaskOverviewQuery = {
   search: '',
 }
 
-function matches(item: TaskOverviewItem, query: TaskOverviewQuery): boolean {
+const foldedTitles = new WeakMap<TaskOverviewItem, string>()
+const foldedUpdates = new WeakMap<TaskOverviewItem, string>()
+
+const foldedTitle = (item: TaskOverviewItem): string => {
+  let text = foldedTitles.get(item)
+  if (text === undefined) {
+    text = foldSearchText(item.title)
+    foldedTitles.set(item, text)
+  }
+  return text
+}
+
+const foldedUpdate = (item: TaskOverviewItem): string => {
+  let text = foldedUpdates.get(item)
+  if (text === undefined) {
+    text = foldSearchText(item.update ?? '')
+    foldedUpdates.set(item, text)
+  }
+  return text
+}
+
+function matches(item: TaskOverviewItem, query: TaskOverviewQuery, needle: string): boolean {
   if (query.projectId !== undefined && item.projectId !== query.projectId) return false
   if (query.statuses.size > 0 && !query.statuses.has(item.status)) return false
-  return matchesSearch(item.title, query.search) || matchesSearch(item.update ?? '', query.search)
+  if (needle === '') return true
+  return foldedTitle(item).includes(needle) || foldedUpdate(item).includes(needle)
 }
 
 export type TaskOverviewGroups = Readonly<{
@@ -376,8 +412,9 @@ export function groupTaskOverview(
 ): TaskOverviewGroups {
   const important: TaskOverviewItem[] = []
   const resolved: TaskOverviewItem[] = []
+  const needle = foldSearchText(query.search.trim())
   for (const item of items) {
-    if (!matches(item, query)) continue
+    if (!matches(item, query, needle)) continue
     if (item.status === 'resolved') resolved.push(item)
     else important.push(item)
   }

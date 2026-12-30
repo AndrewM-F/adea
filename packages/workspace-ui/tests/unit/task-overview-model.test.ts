@@ -151,6 +151,63 @@ describe('task overview groups', () => {
     }
   })
 
+  test('a repeated sort of unchanged rows parses no timestamp again', () => {
+    let reads = 0
+    const rows = Array.from({ length: 128 }, (_, index) => {
+      const updatedAt = new Date(NOW - ((index * 73) % 257) * 1000).toISOString()
+      return {
+        ...taskOverviewItem(task({ id: String(index) })),
+        get updatedAt() {
+          reads++
+          return updatedAt
+        },
+      }
+    })
+    groupTaskOverview(rows, DEFAULT_TASK_OVERVIEW_QUERY)
+    expect(reads).toBe(rows.length)
+    reads = 0
+    groupTaskOverview(rows, { ...DEFAULT_TASK_OVERVIEW_QUERY, sort: 'recent' })
+    expect(reads).toBe(0)
+  })
+
+  test('searching reads each row label at most once across searches', () => {
+    let titleReads = 0
+    let updateReads = 0
+    const rows = Array.from({ length: 128 }, (_, index) => {
+      const base = taskOverviewItem(
+        task({ id: String(index), title: `Café ${index}`, objective: `Résumé ${index}` })
+      )
+      return {
+        ...base,
+        get title() {
+          titleReads++
+          return base.title
+        },
+        get update() {
+          updateReads++
+          return base.update
+        },
+      }
+    })
+    // An empty search matches everything without reading any row's text.
+    groupTaskOverview(rows, DEFAULT_TASK_OVERVIEW_QUERY)
+    expect([titleReads, updateReads]).toEqual([0, 0])
+
+    // A search that matches nothing reads both labels once per row.
+    const query = { ...DEFAULT_TASK_OVERVIEW_QUERY, search: 'no such text' }
+    const first = groupTaskOverview(rows, query)
+    expect(first.important).toHaveLength(0)
+    expect(titleReads).toBe(rows.length)
+    expect(updateReads).toBe(rows.length)
+
+    // Repeating the search, or searching for another label, reads no row label again.
+    groupTaskOverview(rows, query)
+    const matched = groupTaskOverview(rows, { ...query, search: 'CAFÉ' })
+    expect(matched.important).toHaveLength(rows.length)
+    expect(titleReads).toBe(rows.length)
+    expect(updateReads).toBe(rows.length)
+  })
+
   test('filters by status, project and search', () => {
     const query = DEFAULT_TASK_OVERVIEW_QUERY
     expect(
