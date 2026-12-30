@@ -1153,6 +1153,59 @@ describe('a link made from this machine in a signed-in workspace', () => {
     }
   })
 
+  test('recentHistory is capped, truncated per turn, newest-last, flagged when trimmed, and placed after claim/text', async () => {
+    const context = signedInSetup()
+    await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
+    await context.agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await context.agents.tick()
+
+    // Short history is untouched and omits recentHistoryTrimmed.
+    context.agents.deliver(CLOUD_WORKSPACE, CLOUD_AGENT, CHANNEL, 'msg-short', 'Hello', [
+      { role: 'person', text: 'First' },
+      { role: 'agent', text: 'Second' },
+    ])
+    await context.agents.tick()
+    const shortReq = context.hook.received.at(-1)!
+    expect(shortReq.body.recentHistory).toEqual([
+      { role: 'person', text: 'First' },
+      { role: 'agent', text: 'Second' },
+    ])
+    expect(shortReq.body.recentHistoryTrimmed).toBeUndefined()
+    // claim and text come before recentHistory in the serialized JSON body.
+    const rawShort = JSON.stringify(shortReq.body)
+    expect(rawShort.indexOf('"claim"')).toBeLessThan(rawShort.indexOf('"recentHistory"'))
+    expect(rawShort.indexOf('"text"')).toBeLessThan(rawShort.indexOf('"recentHistory"'))
+
+    // More than 8 turns with long entries are capped, truncated, kept newest-last, and within ~6 KB.
+    const longHistory = Array.from({ length: 12 }, (_, index) => ({
+      role: (index % 2 === 0 ? 'person' : 'agent') as 'person' | 'agent',
+      text: `turn-${index}-${'x'.repeat(600)}`,
+    }))
+    context.agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-long',
+      'Latest question',
+      longHistory
+    )
+    await context.agents.tick()
+    const longReq = context.hook.received.at(-1)!
+    expect(longReq.body.recentHistoryTrimmed).toBe(true)
+    const sentHistory = longReq.body.recentHistory as { role: string; text: string }[]
+    expect(sentHistory.length).toBeLessThanOrEqual(8)
+    expect(sentHistory.length).toBeGreaterThan(0)
+    // Newest turn is last and truncated with ellipsis.
+    expect(sentHistory.at(-1)!.text.startsWith('turn-11-')).toBe(true)
+    expect(sentHistory.at(-1)!.text.endsWith('…')).toBe(true)
+    expect(sentHistory.at(-1)!.text.length).toBeLessThanOrEqual(400)
+    // Total webhook body stays compact (~4-6 KB).
+    expect(new TextEncoder().encode(JSON.stringify(longReq.body)).byteLength).toBeLessThan(6 * 1024)
+  })
+
   test('a group message goes once per agent, in a conversation of its own, and a refused answer is dropped', async () => {
     const context = signedInSetup()
     await context.agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })

@@ -418,6 +418,7 @@ export const EXTERNAL_AGENT_EVENT = Object.freeze({
           required: Object.freeze(['role', 'text']),
         }),
       }),
+      recentHistoryTrimmed: Object.freeze({ type: 'boolean' }),
       howToReply: Object.freeze({ type: 'string' }),
       // Present only in a group conversation: its name, who is in it, and who this message is for.
       group: Object.freeze({
