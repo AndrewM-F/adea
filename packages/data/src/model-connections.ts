@@ -5,6 +5,7 @@ import type {
   ApiModelFundingView,
 } from '@adea-ai/api-client/model-connections'
 import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
+import { onAttentionChange, pageIdle } from '@adea-ai/state/visible-interval'
 import { useMutation, useQuery } from './use-query'
 
 import { clientIdentity } from './client-identity'
@@ -49,9 +50,40 @@ export const modelsNotServed = (error: unknown): boolean =>
   error !== null &&
   (error as { code?: unknown }).code === 'READINESS_UNAVAILABLE'
 
+/** Readiness polling slows tenfold while nobody has attended the page for ten minutes. */
+const MODELS_IDLE_POLL_FACTOR = 10
+
 /** With no data TanStack clears the error while it asks again, and then the timer is already set. */
 const untilServed = (query: Readonly<{ state: Readonly<{ error: unknown }> }>) =>
-  modelsNotServed(query.state.error) ? MODELS_STARTING_POLL_MS : false
+  modelsNotServed(query.state.error)
+    ? pageIdle()
+      ? MODELS_STARTING_POLL_MS * MODELS_IDLE_POLL_FACTOR
+      : MODELS_STARTING_POLL_MS
+    : false
+
+/**
+ * Reads active model readiness queries again as soon as someone returns to an idle page, so the
+ * slower idle cadence never makes a ready machine wait for its next poll to be noticed.
+ */
+export function refetchModelReadinessOnReturn(queryClient: Pick<QueryClient, 'refetchQueries'>) {
+  let wasIdle = pageIdle()
+  return onAttentionChange(() => {
+    const returned = wasIdle && !pageIdle()
+    wasIdle = pageIdle()
+    if (!returned) return
+    void queryClient.refetchQueries(
+      {
+        predicate: (query) =>
+          modelsNotServed(query.state.error) &&
+          query.queryKey[0] === 'workspaces' &&
+          query.queryKey[2] === 'model-connections' &&
+          (query.queryKey[3] === 'list' || query.queryKey[3] === 'defaults'),
+        type: 'active',
+      },
+      { cancelRefetch: false }
+    )
+  })
+}
 
 export const modelConnectionsQueryOptions = {
   list: (client: AgentHqModelConnectionsClient, workspaceId?: string, enabled = true) => ({

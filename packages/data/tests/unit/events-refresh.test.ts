@@ -615,6 +615,23 @@ async function refetchedAfter(
     return { readState: [] } as never
   })
   const { fetchImpl } = scriptedFetch([[events.map((event) => frame(event, 'NDI.c2ln')).join('')]])
+  const account = { inbox: 0, summary: 0 }
+  cache.queryClient.setQueryData(accountQueryKeys.summary, {})
+  cache.queryClient.setQueryData(accountQueryKeys.inbox({}), {})
+  const stopSummary = new QueryObserver(cache.queryClient, {
+    queryKey: accountQueryKeys.summary,
+    queryFn: async () => {
+      account.summary += 1
+      return {}
+    },
+  }).subscribe(() => undefined)
+  const stopInbox = new QueryObserver(cache.queryClient, {
+    queryKey: accountQueryKeys.inbox({}),
+    queryFn: async () => {
+      account.inbox += 1
+      return {}
+    },
+  }).subscribe(() => undefined)
   const subscription = createWorkspaceEventSubscription({
     fetchImpl,
     queryClient: cache.queryClient,
@@ -626,8 +643,15 @@ async function refetchedAfter(
   })
   await settle()
   subscription.stop()
+  stopSummary()
+  stopInbox()
   cache.stop()
-  return { asked, pages: cache.fetched.filter((key) => key.includes('"messages"')) }
+  return {
+    asked,
+    inbox: account.inbox,
+    pages: cache.fetched.filter((key) => key.includes('"messages"')),
+    summary: account.summary,
+  }
 }
 
 const tailPage = messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true })
@@ -665,20 +689,54 @@ function holdMessage(
 test('a new message the cache already holds as read asks the server nothing again', async () => {
   const cache = openConversationCache()
   holdMessage(cache, { id: 'm-42' }, 42)
-  expect(await refetchedAfter(cache, [created(42)])).toEqual({ asked: [], pages: [] })
+  expect(await refetchedAfter(cache, [created(42)])).toEqual({
+    asked: [],
+    inbox: 0,
+    pages: [],
+    summary: 0,
+  })
+})
+
+test("another member's held, read message still refreshes the inbox, not the summary", async () => {
+  const cache = openConversationCache()
+  holdMessage(cache, { id: 'm-42' }, 42)
+  expect(
+    await refetchedAfter(cache, [
+      envelope(42, 'message.created', {
+        actorUserId: 'someone-else',
+        channelId: openChannel,
+        messageId: 'm-42',
+        sequence: 42,
+      }),
+    ])
+  ).toEqual({ asked: [], inbox: 1, pages: [], summary: 0 })
+})
+
+test('an unheld message still refreshes the account summary and inbox', async () => {
+  const cache = openConversationCache()
+  const result = await refetchedAfter(cache, [created(42)])
+  expect(result).toMatchObject({ asked: [openChannel], inbox: 1, summary: 1 })
+  expect(result.pages).toContain(JSON.stringify(tailPage))
 })
 
 test('a held message that is unread, or a thread reply, still refreshes read state', async () => {
   const unread = openConversationCache()
   holdMessage(unread, { id: 'm-42' }, 41)
-  expect(await refetchedAfter(unread, [created(42)])).toEqual({ asked: [openChannel], pages: [] })
+  expect(await refetchedAfter(unread, [created(42)])).toEqual({
+    asked: [openChannel],
+    inbox: 1,
+    pages: [],
+    summary: 1,
+  })
 
   const reply = openConversationCache()
   holdMessage(reply, { id: 'm-42', threadRootMessageId: 'root' }, 42)
   // The open thread does not hold its new reply yet; the tail page does.
   expect(await refetchedAfter(reply, [created(42)])).toEqual({
     asked: [openChannel],
+    inbox: 1,
     pages: [JSON.stringify(threadPage)],
+    summary: 1,
   })
 })
 

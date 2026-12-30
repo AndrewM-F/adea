@@ -314,17 +314,27 @@ function messageEventKeys(
   // read state is read alone when the subscription takes it.
   const created = eventType === 'message.created'
   const sequence = payload?.sequence
+  const holdsReadMessage =
+    created &&
+    channelId !== undefined &&
+    messageId !== undefined &&
+    typeof sequence === 'number' &&
+    context.readStateHoldsMessage?.(channelId, messageId, sequence) === true
+  const actorUserId = stringField(payload, 'actorUserId')
+  const selfActor = context.selfUserId !== undefined && actorUserId === context.selfUserId
   const unread =
     eventType === 'message.updated'
       ? []
-      : channelId &&
-          ((created &&
-            messageId &&
-            typeof sequence === 'number' &&
-            context.readStateHoldsMessage?.(channelId, messageId, sequence)) ||
-            context.readStateChanged?.(channelId))
-        ? unreadKeys(workspaceId).slice(1)
-        : unreadKeys(workspaceId)
+      : holdsReadMessage
+        ? // Settled read state already counts this message as read, so the summary's unread
+          // counts do not change. Another member's message still moves the inbox's recency;
+          // the sender's own send and read mark already refreshed it.
+          selfActor
+          ? []
+          : [accountQueryKeys.inboxAll]
+        : channelId && context.readStateChanged?.(channelId)
+          ? unreadKeys(workspaceId).slice(1)
+          : unreadKeys(workspaceId)
   if (channelId)
     return [
       ...(created && messageId && context.messageAdded?.(channelId, messageId)

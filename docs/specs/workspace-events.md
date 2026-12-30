@@ -299,7 +299,8 @@ access-scope and group-standing reads. Idle polls read nothing extra.
 workspace scope, because access to the project's channels, tasks, read state and search changes
 with them; they also refresh the account-wide inbox, whose rows include visible project channels.
 Agent-family events refresh both workspace Agent queries and the account-wide directory. Channel
-events, new and deleted messages, and the reader's own read marks refresh the account-wide inbox
+events, new and deleted messages (except a held, already-read sender's own message, whose send
+and read mark already refreshed it), and the reader's own read marks refresh the account-wide inbox
 because channel membership, titles, recency and unread state are projected there. A detected
 sequence gap or `resync_required` refreshes both account page families along with the workspace
 scope, except the Control Plane catalog and model-connection subtrees, which no event describes
@@ -374,7 +375,10 @@ desktop sessions share one path, and the cursor travels explicitly.
   that do not hold it refresh (once per chunk, however many messages it brings),
   and read state is skipped when settled cached read state already counts that
   top-level message as read. This is the sender's own window, whose send refetched
-  the page and whose read mark answered the read state.
+  the page and whose read mark answered the read state. A held, already-read new
+  message also skips the account summary, whose unread counts that message cannot
+  change; a sender's own message skips the account inbox too, while another
+  member's message still refreshes the inbox for its recency.
   Message events never refresh Tasks: a message that reopens a Task appends its
   own `task.*` event. `channel.*` events refresh the channel list and read state,
   never transcripts or Projects. Read marks (`channel.read`, `channel.unread`,
@@ -385,9 +389,10 @@ desktop sessions share one path, and the cursor travels explicitly.
   `workspace.updated` (a member changed the name, logo, accent or Virtual world)
   refreshes only the workspace list and detail queries, which sit outside the
   per-workspace key prefix; the other `workspace` lifecycle events also refresh
-  the workspace. New and deleted messages, channel events and the reader's own
-  read marks also refresh the account summary (`['account', 'summary']`, see
-  below), which sits outside that prefix too. The bootstrap query
+  the workspace. New and deleted messages (except a held, already-read new
+  message), channel events and the reader's own read marks also refresh the
+  account summary (`['account', 'summary']`, see below), which sits outside that
+  prefix too. The bootstrap query
   establishes the session and is never refetched by an event. Refreshes are coalesced:
   the keys a stream chunk produces are deduplicated and invalidated once per
   chunk, so a burst of events costs one refetch per group, not one per event.
@@ -530,9 +535,9 @@ cross-workspace status").
 - **Client.** `accountSummary()` in `/api-client`; `useAccountSummaryQuery`
   in `/data` polls every 60 seconds and on window focus, under
   `['account', 'summary']`, which a workspace switch keeps. The active stream's
-  new and deleted messages, `channel` events, the reader's own read marks and
-  the read-state mutations invalidate it, so the active workspace is current immediately and the others
-  within a minute.
+  new and deleted messages (except a held, already-read new message), `channel`
+  events, the reader's own read marks and the read-state mutations invalidate it,
+  so the active workspace is current immediately and the others within a minute.
 
 ## Control Plane execution event privacy boundary
 
