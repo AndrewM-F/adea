@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { paneMove } from './support/chords'
+import {
+  finishCertFocusDiagnostics,
+  installCertFocusDiagnostics,
+} from './support/cert-focus-diagnostics'
 
 // The terminal's search: Cmd+F on a Mac, Ctrl+Shift+F elsewhere (Cmd+Shift+F is focus mode).
 const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f'
@@ -328,11 +332,23 @@ test('cert 2.1.2/3.2.1: the walk neither traps nor changes context', async ({ pa
   expect(active.tag).not.toBe('body')
 })
 
-test('cert dialogs: the settings tab pattern and help-center focus restore hold by keyboard', async ({
-  page,
-}) => {
+const CERT_DIALOG_TEST =
+  'cert dialogs: the settings tab pattern and help-center focus restore hold by keyboard'
+
+test.afterEach(async ({ page }, info) => {
+  if (info.title !== CERT_DIALOG_TEST) return
+  // The CI shard already retains its logs, but not raw Playwright traces.
+  // Never collect page text, URLs or network details; print only on failure.
+  const summary = await page
+    .evaluate(finishCertFocusDiagnostics, info.status !== info.expectedStatus)
+    .catch(() => undefined)
+  if (summary) console.info(`cert focus diagnostic: ${summary}`)
+})
+
+test(CERT_DIALOG_TEST, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/?view=dev&devE2e=preserved')
+  await page.evaluate(installCertFocusDiagnostics).catch(() => undefined)
   await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
     timeout: 60_000,
   })
