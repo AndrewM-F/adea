@@ -105,7 +105,10 @@ import type { ExternalAgentWaiting } from './external-agent-waiting'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
 
 const CHAT_HISTORY_RAIL_MIN_ITEMS = 2
-const CHAT_HISTORY_RAIL_GUTTER = '@min-[26rem]/chat-thread:ps-8'
+// Set on the scroller's own content, not on a box around the rows: the scroller tells an added row
+// from the reader scrolling by its content's last child, so the rows must be its direct children.
+const CHAT_HISTORY_RAIL_GUTTER =
+  '@min-[26rem]/chat-thread:[&_[data-slot=conversation-content]]:ps-8'
 
 const ChatHistoryRail = lazy(() =>
   import('./chat-deferred-panels').then((module) => ({
@@ -2215,7 +2218,10 @@ export function ConversationSurface(props: {
             {(host) => <Portal mount={host()}>{threadPanel()}</Portal>}
           </Show>
           <div
-            class="@container/chat-thread relative flex min-h-0 flex-1 flex-col"
+            class={cn(
+              '@container/chat-thread relative flex min-h-0 flex-1 flex-col',
+              railShown() && CHAT_HISTORY_RAIL_GUTTER
+            )}
             data-chat-thread=""
           >
             <MessageScroller
@@ -2269,10 +2275,7 @@ export function ConversationSurface(props: {
                 }
               }}
             >
-              <div
-                class={cn('min-h-full', railShown() && CHAT_HISTORY_RAIL_GUTTER)}
-                data-chat-column=""
-              >
+              <>
                 <Show when={openingMessages()}>
                   <LoadingSkeleton label="Loading messages" shape="chat" count={2} class="my-4" />
                 </Show>
@@ -2436,7 +2439,7 @@ export function ConversationSurface(props: {
                     </Show>
                   </div>
                 </Show>
-              </div>
+              </>
             </MessageScroller>
             <Show when={railShown()}>
               <Loading fallback={null}>

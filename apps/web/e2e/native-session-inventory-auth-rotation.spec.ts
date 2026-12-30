@@ -109,6 +109,10 @@ test('same-workspace guest claim retires the guest view before account bootstrap
   const { errors, report } = await mount(page, '?flow=guest-claim')
   await expect(page.getByRole('button', { name: 'Sign out to guest' })).toBeVisible()
   await page.getByRole('button', { name: 'Sign out to guest' }).click()
+  await page
+    .getByRole('alertdialog', { name: 'Sign out?' })
+    .getByRole('button', { name: 'Sign out' })
+    .click()
   await expect.poll(async () => (await report()).bootstrapCount).toBe(2)
   await expect.poll(async () => (await report()).mountedViews.length).toBe(1)
   const guest = await report()
