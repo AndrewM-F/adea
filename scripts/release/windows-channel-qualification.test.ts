@@ -21,6 +21,7 @@ import {
   rehearseBootstrapUpgrade,
   wingetCommand,
   wingetValidateCommand,
+  wingetValidationAccepted,
 } from './windows-channel-native.ts'
 import {
   acceptReceipt,
@@ -178,6 +179,48 @@ test('only WinGet install accepts package agreements and commands run unattended
     expect(command).toContain('--accept-source-agreements')
     expect(command).toContain('--disable-interactivity')
   }
+})
+
+test('wingetValidationAccepted allows only older-client 1.12.0 schema header warnings and rejects all errors or other warnings', () => {
+  expect(wingetValidationAccepted({ ok: true, out: 'Manifest validation succeeded.' })).toBeTrue()
+  expect(
+    wingetValidationAccepted({
+      ok: false,
+      out: '',
+      diagnostics: [
+        'Manifest validation succeeded with warnings.',
+        'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.installer.yaml',
+        'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.locale.en-US.yaml',
+        'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.yaml',
+      ].join('\r\n'),
+    })
+  ).toBeTrue()
+  expect(
+    wingetValidationAccepted({
+      ok: false,
+      out: [
+        'Manifest validation succeeded with warnings.',
+        'Manifest Warning: Some unrelated warning. File: Adea.Adea.installer.yaml',
+      ].join('\n'),
+    })
+  ).toBeFalse()
+  expect(
+    wingetValidationAccepted({
+      ok: false,
+      out: [
+        'Manifest validation succeeded with warnings.',
+        'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.installer.yaml',
+        'Manifest Error: Invalid InstallerSha256 File: Adea.Adea.installer.yaml',
+      ].join('\n'),
+    })
+  ).toBeFalse()
+  expect(
+    wingetValidationAccepted({
+      ok: false,
+      out: 'Manifest validation failed.',
+    })
+  ).toBeFalse()
+  expect(wingetValidationAccepted({ ok: false, out: '' })).toBeFalse()
 })
 
 function buildSyntheticStandalonePe(

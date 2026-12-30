@@ -43,6 +43,30 @@ export function wingetValidateCommand(manifestDir: string): string {
   return `winget validate --manifest ${quote(manifestDir)} --disable-interactivity`
 }
 
+const SCHEMA_1_12_HEADER_WARNING =
+  /^Manifest Warning: The schema header URL does not match the expected pattern\. Value: # yaml-language-server: \$schema=https:\/\/aka\.ms\/winget-manifest\.(?:version|installer|defaultLocale)\.1\.12\.0\.schema\.json Line: 1, Column: \d+ File: .+\.yaml$/
+
+/**
+ * Accepts exit 0 from `winget validate`, or an older WinGet client (`< 1.12`, such as
+ * windows-2025's v1.11.510) whose only warnings are the 1.12.0 schema header URL pattern mismatch.
+ * Rejects any validation error or any other warning.
+ */
+export function wingetValidationAccepted(result: RunResult): boolean {
+  if (result.ok) return true
+  const lines = (result.diagnostics ?? result.out)
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (!lines.includes('Manifest validation succeeded with warnings.')) return false
+  if (
+    lines.some((line) => line.startsWith('Manifest Error:') || line.includes('validation failed'))
+  )
+    return false
+  const warnings = lines.filter((line) => line.startsWith('Manifest Warning:'))
+  return warnings.length > 0 && warnings.every((line) => SCHEMA_1_12_HEADER_WARNING.test(line))
+}
+
 type RunResult = { ok: boolean; out: string; diagnostics?: string }
 type Run = (script: string) => RunResult
 
@@ -160,7 +184,7 @@ function observeWinget(
   run: Run
 ): Omit<Observed['winget'], 'authenticode'> {
   const want = plan.tag.slice(1)
-  const validManifest = run(wingetValidateCommand(files.wingetDir)).ok
+  const validManifest = wingetValidationAccepted(run(wingetValidateCommand(files.wingetDir)))
   const fresh = validManifest && run(wingetCommand({ manifestDir: files.wingetDir })).ok
   const freshInstall = fresh && installedVersion(run) === want && discoverableAndReported(run, want)
   let managerOwnsUpdates = freshInstall && ownsUpdates(run)
@@ -170,7 +194,7 @@ function observeWinget(
   let profileRetained: boolean | null = null
   let upgradeUnattended = false
   if (previous && uninstall) {
-    const prevValid = run(wingetValidateCommand(previous.wingetDir)).ok
+    const prevValid = wingetValidationAccepted(run(wingetValidateCommand(previous.wingetDir)))
     const before = prevValid && run(wingetCommand({ manifestDir: previous.wingetDir })).ok
     const prevWant = previous.tag.slice(1)
     const fromExpectedVersion =
@@ -537,7 +561,8 @@ export async function rehearseBootstrapUpgrade(
     )
 
     const manifestValidated =
-      run(wingetValidateCommand(reproDir)).ok && run(wingetValidateCommand(fixtureDir)).ok
+      wingetValidationAccepted(run(wingetValidateCommand(reproDir))) &&
+      wingetValidationAccepted(run(wingetValidateCommand(fixtureDir)))
     // 1. Install verified base release (leaving its auto-launched Adea processes open).
     const baseOk = run(wingetCommand({ manifestDir: files.wingetDir })).ok
     const seeded =
