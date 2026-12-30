@@ -1,5 +1,6 @@
 // The Help Center lists each shortcut with the keys the person has now, once, and only while it is on.
-import { resetShortcuts, setShortcutChord, setShortcutPlatform } from '@adea-ai/dev-view/shortcuts'
+import { setShortcutPlatform } from '@adea-ai/dev-view/shortcuts'
+import { resetShortcuts, setShortcutChord } from '@adea-ai/dev-view/shortcut-settings'
 import { afterAll, beforeEach, expect, test } from 'bun:test'
 
 import {

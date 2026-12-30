@@ -11,7 +11,8 @@ const { flush } = await import('solid-js')
 const { DevEmptyView } = await import('../src/dev-empty-view')
 const { PaneActions } = await import('../src/layout/pane-actions')
 const { TerminalSessionTips } = await import('../src/terminal/session-tips')
-const { resetShortcuts, setShortcutChord, setShortcutPlatform } = await import('../src/shortcuts')
+const { setShortcutPlatform } = await import('../src/shortcuts')
+const { resetShortcuts, setShortcutChord } = await import('../src/shortcut-settings')
 
 let dispose: (() => void) | undefined
 beforeEach(() => {

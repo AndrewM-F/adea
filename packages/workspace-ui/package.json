@@ -779,6 +779,13 @@
       "import": "./dist/home-customize.js",
       "default": "./dist/home-customize.js"
     },
+    "./home-open-on-launch": {
+      "types": "./dist/home-open-on-launch.d.ts",
+      "solid": "./src/home-open-on-launch.ts",
+      "development": "./src/home-open-on-launch.ts",
+      "import": "./dist/home-open-on-launch.js",
+      "default": "./dist/home-open-on-launch.js"
+    },
     "./home-settings": {
       "types": "./dist/home-settings.d.ts",
       "solid": "./src/home-settings.ts",

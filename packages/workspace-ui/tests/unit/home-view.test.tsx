@@ -5,7 +5,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { HomeView } = await import('../../src/home-view')
-const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcuts')
+const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcut-settings')
 const { useWidgetFrame } = await import('@adea-ai/app-sdk/shell')
 const { Inbox } = await import('@lucide/solid')
 const { globalWorkspaceRailSlots } = await import('../../src/global-workspace-rail')

@@ -1,13 +1,15 @@
 import {
   isShortcutChanged,
-  isShortcutOff,
-  resetShortcuts,
   sameChord,
-  setShortcutChord,
   setShortcutPlatform,
   shortcutBindings,
   shortcutEntry,
 } from '@adea-ai/dev-view/shortcuts'
+import {
+  isShortcutOff,
+  resetShortcuts,
+  setShortcutChord,
+} from '@adea-ai/dev-view/shortcut-settings'
 import { RoamError } from '@adea-ai/types/roam/core'
 import type { RoamCommandOps, RoamKeyChange } from '@adea-ai/types/roam/commands'
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'

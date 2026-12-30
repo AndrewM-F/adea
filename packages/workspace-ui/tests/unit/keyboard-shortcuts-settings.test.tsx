@@ -8,14 +8,9 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
-const {
-  forwardMovedAppChords,
-  matchShortcut,
-  resetShortcuts,
-  setShortcutChord,
-  setShortcutPlatform,
-  shortcutEntry,
-} = await import('@adea-ai/dev-view/shortcuts')
+const { forwardMovedAppChords, matchShortcut, setShortcutPlatform, shortcutEntry } =
+  await import('@adea-ai/dev-view/shortcuts')
+const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcut-settings')
 // Written against Linux's defaults (Ctrl+Shift for the Dev chords, Alt with the tab numbers).
 setShortcutPlatform('linux')
 const { KeyboardShortcutsSettings } = await import('../../src/keyboard-shortcuts-settings')

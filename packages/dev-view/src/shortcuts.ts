@@ -19,7 +19,6 @@
  * never synced to an account, and saved with the platform they were made on, so keys chosen on a
  * Mac are never applied on a Linux or Windows machine.
  */
-import { systemShortcutOwner } from './system-shortcuts'
 
 export type ShortcutScope = 'app' | 'agent' | 'dev' | 'focus'
 export type ShortcutPlatform = 'mac' | 'windows' | 'linux'
@@ -577,7 +576,7 @@ export const shortcutRegistry: readonly ShortcutDefinition[] = [
 
 // ── Platform ────────────────────────────────────────────────────────────────────────────────────
 
-type RebindState = {
+export type RebindState = {
   overrides: Map<string, Chord | null>
   listeners: Set<() => void>
   loaded: boolean
@@ -598,21 +597,28 @@ type RebindState = {
 // handlers load it with the Dev view, Settings with the workspace UI); one shared copy means a
 // change made in Settings is the chord every handler sees at once.
 const STATE_KEY = Symbol.for('adea.dev-view.shortcut-rebinding')
-const state: RebindState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
-  overrides: new Map<string, Chord | null>(),
-  listeners: new Set<() => void>(),
-  loaded: false,
-  platform: undefined,
-  effective: undefined,
-  unread: {},
-  freed: new WeakSet<Event>(),
-  recording: false,
-  following: false,
-}) as RebindState
+/**
+ * The shared state as it is now. A copy of this module loaded later (a reload in tests) starts a new
+ * state when the old one was dropped, so every copy reads the current one rather than the one it
+ * started with; `./shortcut-settings` reads it the same way.
+ */
+export function sharedState(): RebindState {
+  return ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
+    overrides: new Map<string, Chord | null>(),
+    listeners: new Set<() => void>(),
+    loaded: false,
+    platform: undefined,
+    effective: undefined,
+    unread: {},
+    freed: new WeakSet<Event>(),
+    recording: false,
+    following: false,
+  }) as RebindState
+}
 // A state left by an older copy of this module lacks the newer fields.
-state.platform ??= undefined
-state.unread ??= {}
-state.freed ??= new WeakSet<Event>()
+sharedState().platform ??= undefined
+sharedState().unread ??= {}
+sharedState().freed ??= new WeakSet<Event>()
 
 /** The platform the browser reports: `mac`, `windows`, or `linux` for everything else. */
 export function detectShortcutPlatform(): ShortcutPlatform {
@@ -626,7 +632,7 @@ export function detectShortcutPlatform(): ShortcutPlatform {
 
 /** The platform whose defaults apply on this device. */
 export function shortcutPlatform(): ShortcutPlatform {
-  return state.platform ?? detectShortcutPlatform()
+  return sharedState().platform ?? detectShortcutPlatform()
 }
 
 /**
@@ -634,12 +640,12 @@ export function shortcutPlatform(): ShortcutPlatform {
  * to what the browser reports. The person's saved keys are read again for the new platform.
  */
 export function setShortcutPlatform(platform: ShortcutPlatform | undefined): void {
-  if (state.platform === platform) return
-  state.platform = platform
-  state.loaded = false
-  state.overrides = new Map()
-  state.effective = undefined
-  for (const listener of state.listeners) listener()
+  if (sharedState().platform === platform) return
+  sharedState().platform = platform
+  sharedState().loaded = false
+  sharedState().overrides = new Map()
+  sharedState().effective = undefined
+  for (const listener of sharedState().listeners) listener()
 }
 
 // ── Chords as text ──────────────────────────────────────────────────────────────────────────────
@@ -697,7 +703,10 @@ export function formatChord(chord: Chord): string {
     .join('+')
 }
 
-function normalizeChord(chord: ChordInput, platform: ShortcutPlatform = shortcutPlatform()): Chord {
+export function normalizeChord(
+  chord: ChordInput,
+  platform: ShortcutPlatform = shortcutPlatform()
+): Chord {
   const ctrl = Boolean(chord.ctrl) || (chord.mod === true && platform !== 'mac')
   const meta = Boolean(chord.meta) || (chord.mod === true && platform === 'mac')
   return {
@@ -709,7 +718,10 @@ function normalizeChord(chord: ChordInput, platform: ShortcutPlatform = shortcut
   }
 }
 
-function defaultFor(definition: ShortcutDefinition, platform: ShortcutPlatform): Chord | null {
+export function defaultFor(
+  definition: ShortcutDefinition,
+  platform: ShortcutPlatform
+): Chord | null {
   const keys = definition.keys
   let spec: KeySpec | undefined
   if (keys === null || typeof keys === 'string') spec = keys
@@ -758,7 +770,7 @@ function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefi
 const definitionOf = (id: string) => shortcutRegistry.find((candidate) => candidate.id === id)
 
 /** The definitions one row of the Keyboard page stands for: one, or every member of a group. */
-function membersOf(id: string): readonly ShortcutDefinition[] {
+export function membersOf(id: string): readonly ShortcutDefinition[] {
   return shortcutRegistry.filter((entry) => entry.id === id || entry.group?.id === id)
 }
 
@@ -785,24 +797,24 @@ function readLegacy(raw: unknown, platform: ShortcutPlatform): Map<string, Chord
  * keys and a later change here does not write the older ones back.
  */
 function followOtherWindows(): void {
-  if (state.following || typeof window === 'undefined') return
-  state.following = true
+  if (sharedState().following || typeof window === 'undefined') return
+  sharedState().following = true
   window.addEventListener('storage', (event) => {
     if (event.key !== OVERRIDES_KEY && event.key !== null) return
-    state.loaded = false
-    state.unsaved = false
-    state.overrides = new Map()
-    state.effective = undefined
-    for (const listener of state.listeners) listener()
+    sharedState().loaded = false
+    sharedState().unsaved = false
+    sharedState().overrides = new Map()
+    sharedState().effective = undefined
+    for (const listener of sharedState().listeners) listener()
   })
 }
 
-function load(): void {
-  if (state.loaded) return
+export function load(): void {
+  if (sharedState().loaded) return
   followOtherWindows()
-  state.loaded = true
-  state.effective = undefined
-  state.unread = {}
+  sharedState().loaded = true
+  sharedState().effective = undefined
+  sharedState().unread = {}
   const platform = shortcutPlatform()
   const store = storage()
   try {
@@ -822,17 +834,17 @@ function load(): void {
         if (text !== null && typeof text !== 'string') continue
         const definition = definitionOf(id)
         if (definition && text === null) {
-          state.overrides.set(id, null)
+          sharedState().overrides.set(id, null)
           continue
         }
         // Until these keys read, the default applies.
-        state.unread[id] = text
+        sharedState().unread[id] = text
         if (!definition || text === null) continue
         try {
           const chord = parseChord(text, platform)
           if (chordProblem(chord, definition) !== undefined) continue
-          state.overrides.set(id, chord)
-          delete state.unread[id]
+          sharedState().overrides.set(id, chord)
+          delete sharedState().unread[id]
         } catch {
           // An unreadable chord means the default.
         }
@@ -842,7 +854,8 @@ function load(): void {
     const legacy = readLegacy(JSON.parse(store?.getItem(LEGACY_OVERRIDES_KEY) ?? 'null'), platform)
     if (legacy.size === 0) return
     for (const [id, chord] of legacy) {
-      if (chordProblem(chord, definitionOf(id)!) === undefined) state.overrides.set(id, chord)
+      if (chordProblem(chord, definitionOf(id)!) === undefined)
+        sharedState().overrides.set(id, chord)
     }
     persist(false)
     store?.removeItem(LEGACY_OVERRIDES_KEY)
@@ -857,11 +870,15 @@ function load(): void {
 }
 
 /** Before a change: takes up what another window of the app saved since, so it stays. */
-function loadLatest(): void {
+export function loadLatest(): void {
   try {
-    if (state.loaded && !state.unsaved && storage()?.getItem(OVERRIDES_KEY) !== undefined) {
-      state.overrides = new Map()
-      state.loaded = false
+    if (
+      sharedState().loaded &&
+      !sharedState().unsaved &&
+      storage()?.getItem(OVERRIDES_KEY) !== undefined
+    ) {
+      sharedState().overrides = new Map()
+      sharedState().loaded = false
     }
   } catch {
     // Storage that does not answer: what this window holds stands.
@@ -883,31 +900,34 @@ function keepDamagedOverrides(): void {
     storage()?.setItem(`${OVERRIDES_KEY}:quarantine:v1`, raw)
 }
 
-function persist(notify = true): void {
-  state.unsaved = true
+export function persist(notify = true): void {
+  sharedState().unsaved = true
   try {
     keepDamagedOverrides()
-    if (state.overrides.size === 0 && Object.keys(state.unread).length === 0)
+    if (sharedState().overrides.size === 0 && Object.keys(sharedState().unread).length === 0)
       storage()?.removeItem(OVERRIDES_KEY)
     else {
       const saved: SavedOverrides = {
         version: 2,
         platform: shortcutPlatform(),
         bindings: {
-          ...state.unread,
+          ...sharedState().unread,
           ...Object.fromEntries(
-            [...state.overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
+            [...sharedState().overrides].map(([id, chord]) => [
+              id,
+              chord ? formatChord(chord) : null,
+            ])
           ),
         },
       }
       storage()?.setItem(OVERRIDES_KEY, JSON.stringify(saved))
     }
-    state.unsaved = false
+    sharedState().unsaved = false
   } catch {
     // The choice still applies for this session.
   }
-  state.effective = undefined
-  if (notify) for (const listener of state.listeners) listener()
+  sharedState().effective = undefined
+  if (notify) for (const listener of sharedState().listeners) listener()
 }
 
 /** Keys that never make a chord: they edit, move focus or end a gesture rather than trigger it. */
@@ -945,11 +965,11 @@ const TYPING_KEYS = new Set([
 ])
 const isFunctionKey = (key: string) => /^f(?:[1-9]|1[0-9]|2[0-4])$/.test(key)
 
-const hasModifier = (chord: Chord) =>
+export const hasModifier = (chord: Chord) =>
   Boolean(chord.ctrl || chord.meta || chord.alt || (chord.shift && chord.key.length > 1))
 
 /** Why a chord cannot be used for `definition`, or undefined when it can. */
-function chordProblem(chord: Chord, definition: ShortcutDefinition): string | undefined {
+export function chordProblem(chord: Chord, definition: ShortcutDefinition): string | undefined {
   if (chord.key.length === 0 || chord.key.length > 16 || RESERVED_KEYS.has(chord.key))
     return 'That key cannot be used in a shortcut.'
   if (
@@ -976,7 +996,7 @@ export const sameChord = (a: Chord | null, b: Chord | null): boolean =>
     Boolean(a.shift) === Boolean(b.shift))
 
 /** Whether two shortcuts can be active at the same moment, so they must not share keys. */
-function overlap(a: ShortcutDefinition, b: ShortcutDefinition): boolean {
+export function overlap(a: ShortcutDefinition, b: ShortcutDefinition): boolean {
   if (
     (a.terminal === 'only' && b.terminal === 'never') ||
     (a.terminal === 'never' && b.terminal === 'only')
@@ -990,6 +1010,7 @@ function overlap(a: ShortcutDefinition, b: ShortcutDefinition): boolean {
 /** The registry resolved for this device, with the person's choices applied. */
 export function effectiveShortcuts(): readonly ShortcutEntry[] {
   load()
+  const state = sharedState()
   state.effective ??= defaultShortcuts().map((entry) =>
     state.overrides.has(entry.id) ? { ...entry, chord: state.overrides.get(entry.id)! } : entry
   )
@@ -999,85 +1020,10 @@ export function effectiveShortcuts(): readonly ShortcutEntry[] {
 /** Whether a shortcut (or any member of a group) was moved or turned off. */
 export function isShortcutChanged(id: string): boolean {
   load()
-  return membersOf(id).some((entry) => state.overrides.has(entry.id))
+  return membersOf(id).some((entry) => sharedState().overrides.has(entry.id))
 }
 
 /** Whether a shortcut (or every member of a group) is turned off. */
-export function isShortcutOff(id: string): boolean {
-  const members = membersOf(id)
-  return (
-    members.length > 0 &&
-    members.every((member) => effectiveShortcuts().find((e) => e.id === member.id)?.chord === null)
-  )
-}
-
-export type RebindResult = Readonly<{ ok: true }> | Readonly<{ ok: false; reason: string }>
-
-// With Shift held a digit reports its symbol; a group member keeps its own key either way.
-const isDigit = (key: string) => /^\d$/.test(key)
-
-/**
- * Moves one shortcut, or a group's shortcuts, to new keys; `null` turns it off. Refused when the
- * keys are unusable, the id names no shortcut, or another shortcut that can be active in the same
- * place already uses them; the refusal names what to do. A group takes the chord's modifiers and
- * each member keeps its own key.
- */
-export function setShortcutChord(id: string, input: ChordInput | null): RebindResult {
-  loadLatest()
-  const members = membersOf(id)
-  if (members.length === 0) return { ok: false, reason: 'That shortcut cannot be changed.' }
-  if (input === null) {
-    for (const member of members) {
-      delete state.unread[member.id]
-      if (defaultFor(member, shortcutPlatform()) === null) state.overrides.delete(member.id)
-      else state.overrides.set(member.id, null)
-    }
-    persist()
-    return { ok: true }
-  }
-  if (typeof input.key !== 'string' || input.key.length === 0)
-    return { ok: false, reason: 'That key cannot be used in a shortcut.' }
-  const chord = normalizeChord(input)
-  const group = members.length > 1 || members[0]!.id !== id
-  const next = members.map((definition) => {
-    const own = defaultFor(definition, shortcutPlatform())
-    const key = group ? (own?.key ?? chord.key) : chord.key
-    return { definition, chord: { ...chord, key } as Chord }
-  })
-  const ids = new Set(members.map((entry) => entry.id))
-  for (const { definition, chord: moved } of next) {
-    const problem = chordProblem(moved, definition)
-    if (problem) return { ok: false, reason: problem }
-    if (group && isDigit(moved.key) && !hasModifier({ ...moved, shift: false }))
-      return { ok: false, reason: 'Hold Ctrl, Alt or ⌘ with the numbers.' }
-    const clash = effectiveShortcuts().find(
-      (other) => !ids.has(other.id) && sameChord(other.chord, moved) && overlap(other, definition)
-    )
-    if (clash) return { ok: false, reason: `Already used by “${clash.label}”.` }
-  }
-  for (const { definition, chord: moved } of next) {
-    delete state.unread[definition.id]
-    if (sameChord(defaultFor(definition, shortcutPlatform()), moved))
-      state.overrides.delete(definition.id)
-    else state.overrides.set(definition.id, moved)
-  }
-  persist()
-  return { ok: true }
-}
-
-/** Puts one shortcut (or a group's) back to its default, or every shortcut when no id is given. */
-export function resetShortcuts(id?: string): void {
-  loadLatest()
-  if (id === undefined) {
-    state.overrides = new Map()
-    state.unread = {}
-  } else
-    for (const entry of membersOf(id)) {
-      state.overrides.delete(entry.id)
-      delete state.unread[entry.id]
-    }
-  persist()
-}
 
 /** The person's changes on this device as text: a chord, or `null` for a shortcut turned off. */
 export type ShortcutBindings = Readonly<Record<string, string | null>>
@@ -1085,19 +1031,19 @@ export type ShortcutBindings = Readonly<Record<string, string | null>>
 export function shortcutBindings(): ShortcutBindings {
   load()
   return Object.fromEntries(
-    [...state.overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
+    [...sharedState().overrides].map(([id, chord]) => [id, chord ? formatChord(chord) : null])
   )
 }
 
 /** The saved shortcuts this version cannot use; they are kept, and say nothing about a change here. */
 export function unreadShortcutIds(): readonly string[] {
   load()
-  return Object.keys(state.unread)
+  return Object.keys(sharedState().unread)
 }
 
 /** Whether the last change was saved, so it is still here after a restart. */
 export function shortcutsSaved(): boolean {
-  return !state.unsaved
+  return !sharedState().unsaved
 }
 
 /**
@@ -1131,26 +1077,20 @@ export function replaceShortcutBindings(bindings: ShortcutBindings): void {
     else kept.push(definition)
   }
   const same =
-    next.size === state.overrides.size &&
+    next.size === sharedState().overrides.size &&
     [...next].every(
-      ([id, chord]) => state.overrides.has(id) && sameChord(state.overrides.get(id)!, chord)
+      ([id, chord]) =>
+        sharedState().overrides.has(id) && sameChord(sharedState().overrides.get(id)!, chord)
     )
   if (same) return
-  state.overrides = next
+  sharedState().overrides = next
   persist()
 }
 
 /** Calls `listener` after any change; returns the way to stop. */
 export function subscribeShortcuts(listener: () => void): () => void {
-  state.listeners.add(listener)
-  return () => state.listeners.delete(listener)
-}
-
-export const shortcutScopeLabels: Readonly<Record<ShortcutScope, string>> = {
-  app: 'Everywhere',
-  agent: 'Agent view',
-  dev: 'Dev view',
-  focus: 'Lists and panels',
+  sharedState().listeners.add(listener)
+  return () => sharedState().listeners.delete(listener)
 }
 
 /** One shortcut as it applies on this device. Throws for an id the registry does not have. */
@@ -1212,15 +1152,12 @@ export function chordOfEvent(event: ChordEvent): Chord {
  * Tells every handler that Settings is reading a new chord, so the keys pressed for it run nothing
  * of their own (the keys may be another shortcut's, whose listener comes first).
  */
-export function setShortcutRecording(recording: boolean): void {
-  state.recording = recording
-}
 
 /** Whether a key press is exactly `chord`: the key and every modifier. */
 export function eventMatchesChord(event: ChordEvent, chord: Chord | null): boolean {
   return (
     chord !== null &&
-    !state.recording &&
+    !sharedState().recording &&
     typeof event.key === 'string' &&
     chordKeyOf(event) === chord.key &&
     Boolean(event.ctrlKey) === Boolean(chord.ctrl) &&
@@ -1269,7 +1206,7 @@ const keyLabels: Readonly<Record<string, string>> = {
   ' ': 'Space',
 }
 
-function keyLabel(key: string): string {
+export function keyLabel(key: string): string {
   return keyLabels[key] ?? (key.length === 1 ? key.toUpperCase() : key.replace(/^f(\d+)$/, 'F$1'))
 }
 
@@ -1286,7 +1223,7 @@ export function chordCaps(id: string, modLabel: string): string[] {
 }
 
 /** The keys of a chord in drawing order. `tooltip` draws a Mac's glyphs in ⌃⌥⇧⌘ order. */
-function chordKeys(chord: Chord, modLabel: string, key: string, tooltip = false): string[] {
+export function chordKeys(chord: Chord, modLabel: string, key: string, tooltip = false): string[] {
   if (isMacLabel(modLabel)) {
     if (tooltip)
       return [
@@ -1357,6 +1294,92 @@ export function shortcutText(id: string): string | undefined {
   ].join('+')
 }
 
+// The framework accepts ⌘ or Ctrl for its chords, so both spellings of a default are its.
+const frameworkDefault = (event: ChordEvent, chord: Chord) =>
+  eventMatchesChord(event, chord) ||
+  eventMatchesChord(event, { ...chord, ctrl: chord.meta, meta: chord.ctrl })
+
+/**
+ * The app-wide chords the framework binds to fixed keys. It takes the keys for settings from the app
+ * (`settingsKeyshortcuts`), and Adea handles the rest by `matchShortcut`.
+ */
+const FRAMEWORK_CHORDS: ReadonlySet<string> = new Set(['app.search', 'app.sidebar'])
+
+/**
+ * Whether something else already took a key press. A default chord that a person moved away is only
+ * marked handled for the framework: another shortcut may have those keys now.
+ */
+export function shortcutTaken(event: KeyboardEvent): boolean {
+  return event.defaultPrevented && !sharedState().freed.has(event)
+}
+
+/**
+ * The framework handles search and the sidebar at their default keys. Once a person moves one, this
+ * listens first: their keys are passed on to the framework as the default chord, and the default
+ * keys themselves are marked handled so the framework skips them (see `shortcutTaken`). A chord that
+ * is turned off has its default keys marked handled the same way. Returns the way to stop.
+ */
+export function forwardMovedAppChords(target: Window = window): () => void {
+  const forwarded = new WeakSet<Event>()
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (forwarded.has(event) || event.defaultPrevented) return
+    const chords = effectiveShortcuts().filter((entry) => FRAMEWORK_CHORDS.has(entry.id))
+    const moved = chords.filter((entry) => isShortcutChanged(entry.id))
+    // Every new chord first: one may have taken another's default keys. A layout that is not Latin
+    // reports its own letter for K and B, which the framework does not know.
+    const original = chords.find(
+      (entry) =>
+        eventMatchesChord(event, entry.chord) &&
+        (moved.includes(entry) || event.key.toLowerCase() !== entry.defaultChord?.key)
+    )?.defaultChord
+    if (original) {
+      event.preventDefault()
+      const replay = new KeyboardEvent('keydown', {
+        key: original.key,
+        metaKey: Boolean(original.meta),
+        ctrlKey: Boolean(original.ctrl),
+        shiftKey: Boolean(original.shift),
+        altKey: Boolean(original.alt),
+        repeat: event.repeat,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      })
+      forwarded.add(replay)
+      ;(event.target ?? target).dispatchEvent(replay)
+    } else if (
+      moved.some((entry) => entry.defaultChord && frameworkDefault(event, entry.defaultChord))
+    ) {
+      event.preventDefault()
+      sharedState().freed.add(event)
+    }
+  }
+  target.addEventListener('keydown', onKeyDown, { capture: true })
+  return () => target.removeEventListener('keydown', onKeyDown, { capture: true })
+}
+
+/**
+ * The toast stack's focus hotkey, in ui-sdk's `shortcut` form (`alt+shift+t`), following the
+ * person's keys. Empty when the shortcut is off, which ui-sdk reads as no hotkey.
+ */
+export function toastRegionHotkey(): string {
+  const chord = shortcutEntry('app.toast-focus').chord
+  if (!chord) return ''
+  return [
+    chord.ctrl ? 'ctrl' : '',
+    chord.meta ? 'meta' : '',
+    chord.alt ? 'alt' : '',
+    chord.shift ? 'shift' : '',
+    // A space separates two hotkeys there.
+    chord.key === ' ' ? 'space' : chord.key,
+  ]
+    .filter(Boolean)
+    .join('+')
+}
+
+/** The toast hotkey's default, for code that cannot wait for the registry. */
+export const TOAST_REGION_HOTKEY = 'alt+shift+t'
+
 export type ShortcutRow = Readonly<{
   id: string
   label: string
@@ -1405,119 +1428,3 @@ export function shortcutRows(entries: readonly ShortcutEntry[], modLabel: string
     }
   })
 }
-
-/** Pairs of shortcuts that share keys and can both be active at once. */
-export function shortcutConflicts(
-  entries: readonly ShortcutEntry[] = effectiveShortcuts()
-): ReadonlyMap<string, readonly string[]> {
-  const found = new Map<string, string[]>()
-  for (const a of entries) {
-    for (const b of entries) {
-      if (a.id === b.id || a.chord === null) continue
-      if (sameChord(a.chord, b.chord) && overlap(a, b))
-        found.set(a.id, [...(found.get(a.id) ?? []), b.id])
-    }
-  }
-  return found
-}
-
-/**
- * What on this platform takes a shortcut's keys before Adea can see them (the OS or a common
- * desktop), as a sentence, or undefined. For a row that stands for a group, the first member that
- * collides is named.
- */
-export function shortcutSystemConflict(id: string): string | undefined {
-  for (const member of membersOf(id)) {
-    const chord = effectiveShortcuts().find((entry) => entry.id === member.id)?.chord
-    if (!chord) continue
-    const owner = systemShortcutOwner(chord, shortcutPlatform())
-    if (owner) return owner
-  }
-  return undefined
-}
-
-// The framework accepts ⌘ or Ctrl for its chords, so both spellings of a default are its.
-const frameworkDefault = (event: ChordEvent, chord: Chord) =>
-  eventMatchesChord(event, chord) ||
-  eventMatchesChord(event, { ...chord, ctrl: chord.meta, meta: chord.ctrl })
-
-/**
- * The app-wide chords the framework binds to fixed keys. It takes the keys for settings from the app
- * (`settingsKeyshortcuts`), and Adea handles the rest by `matchShortcut`.
- */
-const FRAMEWORK_CHORDS: ReadonlySet<string> = new Set(['app.search', 'app.sidebar'])
-
-/**
- * Whether something else already took a key press. A default chord that a person moved away is only
- * marked handled for the framework: another shortcut may have those keys now.
- */
-export function shortcutTaken(event: KeyboardEvent): boolean {
-  return event.defaultPrevented && !state.freed.has(event)
-}
-
-/**
- * The framework handles search and the sidebar at their default keys. Once a person moves one, this
- * listens first: their keys are passed on to the framework as the default chord, and the default
- * keys themselves are marked handled so the framework skips them (see `shortcutTaken`). A chord that
- * is turned off has its default keys marked handled the same way. Returns the way to stop.
- */
-export function forwardMovedAppChords(target: Window = window): () => void {
-  const forwarded = new WeakSet<Event>()
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (forwarded.has(event) || event.defaultPrevented) return
-    const chords = effectiveShortcuts().filter((entry) => FRAMEWORK_CHORDS.has(entry.id))
-    const moved = chords.filter((entry) => isShortcutChanged(entry.id))
-    // Every new chord first: one may have taken another's default keys. A layout that is not Latin
-    // reports its own letter for K and B, which the framework does not know.
-    const original = chords.find(
-      (entry) =>
-        eventMatchesChord(event, entry.chord) &&
-        (moved.includes(entry) || event.key.toLowerCase() !== entry.defaultChord?.key)
-    )?.defaultChord
-    if (original) {
-      event.preventDefault()
-      const replay = new KeyboardEvent('keydown', {
-        key: original.key,
-        metaKey: Boolean(original.meta),
-        ctrlKey: Boolean(original.ctrl),
-        shiftKey: Boolean(original.shift),
-        altKey: Boolean(original.alt),
-        repeat: event.repeat,
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-      })
-      forwarded.add(replay)
-      ;(event.target ?? target).dispatchEvent(replay)
-    } else if (
-      moved.some((entry) => entry.defaultChord && frameworkDefault(event, entry.defaultChord))
-    ) {
-      event.preventDefault()
-      state.freed.add(event)
-    }
-  }
-  target.addEventListener('keydown', onKeyDown, { capture: true })
-  return () => target.removeEventListener('keydown', onKeyDown, { capture: true })
-}
-
-/**
- * The toast stack's focus hotkey, in ui-sdk's `shortcut` form (`alt+shift+t`), following the
- * person's keys. Empty when the shortcut is off, which ui-sdk reads as no hotkey.
- */
-export function toastRegionHotkey(): string {
-  const chord = shortcutEntry('app.toast-focus').chord
-  if (!chord) return ''
-  return [
-    chord.ctrl ? 'ctrl' : '',
-    chord.meta ? 'meta' : '',
-    chord.alt ? 'alt' : '',
-    chord.shift ? 'shift' : '',
-    // A space separates two hotkeys there.
-    chord.key === ' ' ? 'space' : chord.key,
-  ]
-    .filter(Boolean)
-    .join('+')
-}
-
-/** The toast hotkey's default, for code that cannot wait for the registry. */
-export const TOAST_REGION_HOTKEY = 'alt+shift+t'

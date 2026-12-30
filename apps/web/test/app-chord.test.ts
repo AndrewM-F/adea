@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test'
 import * as shortcuts from '@adea-ai/dev-view/shortcuts'
+import * as shortcutSettings from '@adea-ai/dev-view/shortcut-settings'
 
 import { sidebarToggleChord } from '../src/components/app-chord'
 
 afterEach(() => {
-  shortcuts.resetShortcuts()
+  shortcutSettings.resetShortcuts()
   shortcuts.setShortcutPlatform(undefined)
 })
 
@@ -28,13 +29,13 @@ test('the sidebar toggle draws the default sidebar chord from the registry', () 
 
 test("the sidebar toggle follows the person's edited chord, and draws none once it is off", () => {
   shortcuts.setShortcutPlatform('mac')
-  expect(shortcuts.setShortcutChord('app.sidebar', { key: 'e', meta: true, shift: true }).ok).toBe(
-    true
-  )
+  expect(
+    shortcutSettings.setShortcutChord('app.sidebar', { key: 'e', meta: true, shift: true }).ok
+  ).toBe(true)
   expect(sidebarToggleChord(shortcuts, '⌘')).toEqual({
     keys: ['⇧', '⌘', 'E'],
     keyshortcuts: 'Meta+Shift+E',
   })
-  expect(shortcuts.setShortcutChord('app.sidebar', null).ok).toBe(true)
+  expect(shortcutSettings.setShortcutChord('app.sidebar', null).ok).toBe(true)
   expect(sidebarToggleChord(shortcuts, '⌘')).toEqual({ keys: [], keyshortcuts: undefined })
 })

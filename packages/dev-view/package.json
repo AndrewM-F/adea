@@ -293,6 +293,13 @@
       "import": "./dist/chat/model/thread-title.js",
       "default": "./dist/chat/model/thread-title.js"
     },
+    "./shortcut-settings": {
+      "types": "./dist/shortcut-settings.d.ts",
+      "solid": "./src/shortcut-settings.ts",
+      "development": "./src/shortcut-settings.ts",
+      "import": "./dist/shortcut-settings.js",
+      "default": "./dist/shortcut-settings.js"
+    },
     "./shortcuts": {
       "types": "./dist/shortcuts.d.ts",
       "solid": "./src/shortcuts.ts",

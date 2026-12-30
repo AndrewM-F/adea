@@ -9,7 +9,7 @@ const { createSignal, flush } = await import('solid-js')
 const { ApplicationShell } = await import('@adea-ai/app-framework/app-shell')
 const { TooltipProvider } = await import('@adea-ai/ui/components/ui/tooltip')
 const { AccountMenu } = await import('@adea-ai/ui/components/composites/account-menu')
-const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcuts')
+const { resetShortcuts, setShortcutChord } = await import('@adea-ai/dev-view/shortcut-settings')
 const { shortcutTooltip } = await import('@adea-ai/dev-view/shortcut-tooltip')
 const { globalWorkspaceRailSlots, RailHomeMark } = await import('../../src/global-workspace-rail')
 

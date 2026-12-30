@@ -12,16 +12,14 @@ import {
   matchShortcut,
   matchingShortcut,
   parseChord,
-  resetShortcuts,
-  setShortcutChord,
   setShortcutPlatform,
-  shortcutConflicts,
   shortcutRegistry,
-  shortcutRows,
   shortcutsForView,
   toastRegionHotkey,
   type ShortcutPlatform,
 } from '../src/shortcuts'
+import { resetShortcuts, setShortcutChord, shortcutConflicts } from '../src/shortcut-settings'
+import { shortcutRows } from '../src/shortcuts'
 import { systemShortcutOwner } from '../src/system-shortcuts'
 
 const PLATFORMS: readonly ShortcutPlatform[] = ['mac', 'windows', 'linux']
