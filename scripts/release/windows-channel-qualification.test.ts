@@ -280,6 +280,43 @@ test('extractStandalonePayload recovers byte-exact Setup, metadata and archive f
   ).toThrow('not a Windows PE executable')
 })
 
+for (const scenario of ['admission', 'restoration'] as const) {
+  test(`fixture scratch is removed after policy ${scenario} failure`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'windows-fixture-cleanup-'))
+    const savedTemp = process.env.TEMP
+    const savedTmpdir = process.env.TMPDIR
+    const calls: string[] = []
+    try {
+      process.env.TEMP = dir
+      process.env.TMPDIR = dir
+      const files = {} as Parameters<typeof rehearseBootstrapUpgrade>[1]
+      await expect(
+        rehearseBootstrapUpgrade(plan, files, (script) => {
+          calls.push(script)
+          if (script.includes("GetValue('ModRiskFileTypes')"))
+            return { ok: scenario !== 'admission', out: '.zip' }
+          if (script.includes('Invoke-WebRequest')) return { ok: false, out: 'download refused' }
+          if (script.includes("ModRiskFileTypes -Value '.zip'"))
+            throw new Error('fixture restore failed')
+          throw new Error('Unexpected observer command: ' + script)
+        })
+      ).rejects.toThrow(
+        scenario === 'admission'
+          ? 'Cannot let WinGet start an unsigned installer'
+          : 'Could not download'
+      )
+      expect(calls).toHaveLength(scenario === 'admission' ? 1 : 3)
+      expect(readdirSync(dir)).toEqual([])
+    } finally {
+      if (savedTemp === undefined) delete process.env.TEMP
+      else process.env.TEMP = savedTemp
+      if (savedTmpdir === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = savedTmpdir
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
 // Exercise the actual observer with a stateful PowerShell double. No OS commands run.
 function rehearsal(
   failure = '',
