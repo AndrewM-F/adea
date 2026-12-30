@@ -1671,6 +1671,66 @@ desktop-stable:
       - desktop-lane/
       - package-channels/
 
+# The Octy test app for Android (scripts/release/octy-android.sh): one APK a person installs without a
+# store. A release merge builds it by itself, in the push pipeline of that merge, so neither the
+# release tag nor the nightly round waits for it, and a failed build holds back neither. Any other
+# main pipeline offers it as a manual run.
+#
+# The APK is a job artifact for project members only (access: developer): the project is public, and
+# an artifact is too unless it says otherwise. The octy-android environment links the newest one.
+#
+# Gradle downloads the SDK packages the app asks for once the SDK folder holds an accepted licence
+# (https://developer.android.com/studio/intro/update). The maintainer accepted the Android SDK License
+# Agreement for this job on 2026-12-30. ANDROID_SDK_LICENSE is the id of that text: a new text has
+# another id, and the build then stops until the maintainer accepts that one too. Never change the id,
+# or add another licence, without that.
+.octy-android:
+  extends: .adea-linux
+  stage: static
+  needs: []
+  timeout: 45m
+  allow_failure: true
+  variables:
+    ANDROID_SDK_LICENSE: 24333f8a63b6825ea9c5514f83c2829b004d1fee
+    GRADLE_OPTS: -Dorg.gradle.daemon=false
+  script:
+    # Per-job folders: before_script made TMPDIR, and after_script removes it.
+    - export ANDROID_HOME="$TMPDIR/android-sdk" ANDROID_USER_HOME="$TMPDIR/android-user" GRADLE_USER_HOME="$TMPDIR/gradle"
+    - mkdir -p "$ANDROID_HOME/licenses" "$ANDROID_USER_HOME"
+    - printf '\n%s' "$ANDROID_SDK_LICENSE" > "$ANDROID_HOME/licenses/android-sdk-license"
+    - bun install --frozen-lockfile
+    - bash scripts/release/octy-android.sh "$CI_PROJECT_DIR/octy-android"
+    - echo "OCTY_ANDROID_URL=$CI_JOB_URL/artifacts/raw/octy-android/$(cd octy-android && ls octy-preview-*.apk)" | tee octy-android.env
+  artifacts:
+    access: developer
+    expire_in: 90 days
+    paths: [octy-android/]
+    reports:
+      dotenv: octy-android.env
+
+# A merge request that changes the phone app or its build proves that the app still builds.
+octy-android-check:
+  extends: .octy-android
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
+      changes: [apps/mobile/**/*, scripts/release/octy-android.sh]
+    - when: never
+
+octy-android:
+  extends: .octy-android
+  environment:
+    name: octy-android
+    url: $OCTY_ANDROID_URL
+  rules:
+    - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null && $CI_COMMIT_MESSAGE =~ /^Merge branch 'release-please--/
+      when: on_success
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null
+      when: manual
+    - when: never
+
 # The signed APT and DNF repositories for the Stable release the feed serves (adea#291), built and
 # published by scripts/release/linux-package-feeds.sh. It runs in Fedora, which has rpmbuild,
 # createrepo_c and dpkg-deb together. A repository uploads only once its channel is live in
