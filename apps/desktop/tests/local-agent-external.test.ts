@@ -652,6 +652,50 @@ describe('chatting with a linked agent', () => {
     expect(context.hook.received).toHaveLength(2)
   })
 
+  test('a 404 webhook fails with WEBHOOK_NOT_FOUND and retrying resends with the same messageId and claim', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    context.hook.status = 404
+    await post(context, channel.id, 'msg-retry', 'try again')
+    await context.settle()
+    let [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`)).body
+      .deliveries
+    expect(delivery).toMatchObject({
+      messageId: 'msg-retry',
+      state: 'failed',
+      failureCode: 'WEBHOOK_NOT_FOUND',
+    })
+    const firstAttempt = context.hook.received.at(-1)!.body
+
+    // Fix the webhook and retry through the local-agent route.
+    context.hook.status = 200
+    const retried = await context.call(
+      'POST',
+      `/channels/${channel.id}/external-deliveries/msg-retry/retry`
+    )
+    expect(retried.status).toBe(200)
+    expect(retried.body.delivery).toMatchObject({
+      messageId: 'msg-retry',
+      state: 'queued',
+      failureCode: null,
+    })
+    await context.settle()
+    const secondAttempt = context.hook.received.at(-1)!.body
+    expect(secondAttempt.messageId).toBe('msg-retry')
+    expect(secondAttempt.claim).toBe(firstAttempt.claim)
+    ;[delivery] = (
+      await context.call('GET', `/channels/${channel.id}/external-deliveries`)
+    ).body.deliveries
+    expect(delivery).toMatchObject({ messageId: 'msg-retry', state: 'sent', failureCode: null })
+
+    await context.answer(secondAttempt.claim, 'Got it!', 'r-retry')
+    await context.settle()
+    ;[delivery] = (
+      await context.call('GET', `/channels/${channel.id}/external-deliveries`)
+    ).body.deliveries
+    expect(delivery).toMatchObject({ messageId: 'msg-retry', state: 'answered' })
+  })
+
   test('a webhook that stays rate-limited fails the message with its reason once it was tried too often', async () => {
     const context = setup()
     const { channel } = await readyChat(context)

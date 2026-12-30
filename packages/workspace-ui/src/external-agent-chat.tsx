@@ -6,6 +6,7 @@ import type { AgentSummary } from '@adea-ai/types'
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
 
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { Button } from '@adea-ai/ui/components/ui/button'
 
 import { EXTERNAL_PROVIDER_LABELS, externalDeliveryText } from './external-agent-labels'
 import type { ExternalAgentWaiting } from './external-agent-waiting'
@@ -36,6 +37,7 @@ export function ExternalAgentChatStatus(props: {
 }) {
   const [latest, setLatest] = createSignal<ApiExternalAgentDeliveryStatus>()
   const [waiting, setWaiting] = createSignal(false)
+  const [retrying, setRetrying] = createSignal(false)
   let timer: ReturnType<typeof setTimeout> | undefined
   /** Counts what is followed: a read for an earlier chat or send, or after closing, says nothing. */
   let following = 0
@@ -152,6 +154,34 @@ export function ExternalAgentChatStatus(props: {
     }
   )
 
+  const canRetry = () =>
+    latest()?.state === 'failed' &&
+    Boolean(latest()?.messageId) &&
+    props.agent.external.state !== 'revoked'
+
+  const retryFailed = async () => {
+    const messageId = latest()?.messageId
+    if (!messageId || retrying()) return
+    setRetrying(true)
+    try {
+      const result = await props.client.retryExternalDelivery(
+        props.workspaceId,
+        props.channelId,
+        messageId
+      )
+      setLatest(result.delivery)
+      follow(
+        { client: props.client, workspaceId: props.workspaceId, channelId: props.channelId },
+        undefined,
+        messageId
+      )
+    } catch {
+      // Keep the failed state on screen so the person can try again.
+    } finally {
+      setRetrying(false)
+    }
+  }
+
   const provider = () => EXTERNAL_PROVIDER_LABELS[props.agent.external.provider]
   return (
     <div class="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground" role="status">
@@ -163,7 +193,31 @@ export function ExternalAgentChatStatus(props: {
       </span>
       <Show when={externalDeliveryText(latest())}>
         {/* The row at the end of the conversation shows a wait; its changing lines are not read out. */}
-        {(text) => <span class={cn({ truncate: !waiting(), 'sr-only': waiting() })}>{text()}</span>}
+        {(text) => (
+          <div class="flex min-w-0 items-center gap-2">
+            <span
+              class={cn({
+                truncate: !waiting(),
+                'sr-only': waiting(),
+                'text-destructive': latest()?.state === 'failed',
+              })}
+            >
+              {text()}
+            </span>
+            <Show when={canRetry()}>
+              <Button
+                type="button"
+                variant="outline"
+                size="2xs"
+                class="shrink-0"
+                disabled={retrying()}
+                onClick={() => void retryFailed()}
+              >
+                {retrying() ? 'Retrying…' : 'Retry'}
+              </Button>
+            </Show>
+          </div>
+        )}
       </Show>
     </div>
   )

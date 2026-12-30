@@ -3207,6 +3207,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
         }
         if (third === 'external-deliveries' && segments.length === 3 && method === 'GET')
           return ok(200, { deliveries: external?.deliveries(channel.id) ?? [] })
+        if (
+          third === 'external-deliveries' &&
+          segments.length === 5 &&
+          segments[4] === 'retry' &&
+          method === 'POST'
+        ) {
+          if (!external) return ok(501, { code: 'local_operation_unavailable' })
+          try {
+            return ok(200, {
+              delivery: external.retry(channel.id, decodeURIComponent(segments[3]!)),
+            })
+          } catch (error) {
+            if (error instanceof ExternalAgentRefusal) return ok(error.status, { code: error.code })
+            throw error
+          }
+        }
         if (third === 'lead-turn' && method === 'GET') {
           const [latest] = store.channelLeadTurns(channel.id, 1)
           return ok(200, { leadTurn: latest?.status ?? null })
