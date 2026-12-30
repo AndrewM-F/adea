@@ -25,6 +25,7 @@ import type { JSX } from '@solidjs/web'
 
 import { homeGaugeLabel, type HomeSettingsV1, type HomeWidgetPlacement } from './home-settings'
 import { keyedRows } from './keyed-rows'
+import { visibleInterval } from './visible-interval'
 
 /** One pending ask from an agent: a decision, a permission or a question. */
 export type HomeApproval = Readonly<{
@@ -113,17 +114,15 @@ export type HomeDestination =
   /** Settings › Providers, where the subscriptions behind Usage left are connected. */
   | 'providers'
 
-/** The time, read every 15 seconds and as the window is seen again: timers stop while it sleeps. */
+/** The time, read every 15 seconds while attended, on focus, and caught up when seen again. */
 export function useNow() {
   const [now, setNow] = createSignal(new Date())
   const read = () => setNow(new Date())
   onSettled(() => {
-    const timer = setInterval(read, 15_000)
-    document.addEventListener('visibilitychange', read)
+    const stop = visibleInterval(read, 15_000)
     window.addEventListener('focus', read)
     return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', read)
+      stop()
       window.removeEventListener('focus', read)
     }
   })
