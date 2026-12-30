@@ -12,7 +12,9 @@ import {
   newExternalAgentClaim,
   newExternalAgentRecipientKeyPair,
   newExternalAgentToken,
+  formatExternalAgentReplyBody,
   openExternalAgentReply,
+  parseExternalAgentAttachments,
   sealExternalAgentReply,
   sha256Hex,
 } from '../../src/external-agents'
@@ -157,4 +159,22 @@ describe('MCP Events signing and subscription seals (OpenAI dots)', () => {
       })
     ).rejects.toThrow()
   })
+})
+
+test('parseExternalAgentAttachments accepts https links, rejects non-https, and formats Markdown safely', () => {
+  const valid = parseExternalAgentAttachments([
+    { url: 'https://example.com/chart.png', name: 'Chart', mimeType: 'image/png' },
+    { url: 'https://example.com/report.pdf', name: 'Report' },
+  ])
+  expect(valid.ok).toBe(true)
+  if (valid.ok) {
+    expect(formatExternalAgentReplyBody('Here are the files:', valid.attachments)).toBe(
+      'Here are the files:\n\n![Chart](https://example.com/chart.png)\n[Report](https://example.com/report.pdf)'
+    )
+    expect(
+      formatExternalAgentReplyBody('See https://example.com/report.pdf', [valid.attachments![1]!])
+    ).toBe('See https://example.com/report.pdf')
+  }
+  expect(parseExternalAgentAttachments([{ url: 'javascript:alert(1)' }]).ok).toBe(false)
+  expect(parseExternalAgentAttachments([{ url: 'http://insecure.test/a.png' }]).ok).toBe(false)
 })

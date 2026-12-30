@@ -124,6 +124,8 @@ export type ExternalAgentReplyPlaintext = Readonly<{
   receivedAt: string
   /** Present on link posts (`post` tool); absent on claim-based `reply` (defaults to `assistant`). */
   role?: ExternalAgentPostRole
+  /** Optional HTTPS attachment links included by the agent. */
+  attachments?: readonly ExternalAgentReplyAttachment[]
 }>
 
 /** Sentinel delivery key and conversation ref for link-level posts that carry no claim. */
@@ -288,6 +290,106 @@ export async function openExternalAgentReply(
   return parsed as ExternalAgentReplyPlaintext
 }
 
+export const EXTERNAL_AGENT_ATTACHMENTS_MAX = 10
+export const EXTERNAL_AGENT_ATTACHMENT_URL_MAX = 2048
+export const EXTERNAL_AGENT_ATTACHMENT_NAME_MAX = 160
+
+/** One HTTPS attachment link carried inside a sealed external-agent reply or post. */
+export type ExternalAgentReplyAttachment = Readonly<{
+  url: string
+  name?: string
+  mimeType?: string
+}>
+
+/** Validates an optional `attachments` argument on MCP `reply` or `post`. HTTPS URLs only. */
+export function parseExternalAgentAttachments(
+  value: unknown
+):
+  | Readonly<{ ok: true; attachments: readonly ExternalAgentReplyAttachment[] | undefined }>
+  | Readonly<{ ok: false; reason: string }> {
+  if (value === undefined) return { ok: true, attachments: undefined }
+  if (!Array.isArray(value) || value.length > EXTERNAL_AGENT_ATTACHMENTS_MAX)
+    return {
+      ok: false,
+      reason: `attachments must be an array of at most ${EXTERNAL_AGENT_ATTACHMENTS_MAX} items.`,
+    }
+  const out: ExternalAgentReplyAttachment[] = []
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item))
+      return { ok: false, reason: 'Each attachment must be an object with an https url.' }
+    const record = item as Record<string, unknown>
+    const rawUrl = typeof record.url === 'string' ? record.url.trim() : ''
+    if (!rawUrl || rawUrl.length > EXTERNAL_AGENT_ATTACHMENT_URL_MAX || /\s/.test(rawUrl))
+      return { ok: false, reason: 'Each attachment url must be a valid https URL.' }
+    let parsed: URL
+    try {
+      parsed = new URL(rawUrl)
+    } catch {
+      return { ok: false, reason: 'Each attachment url must be a valid https URL.' }
+    }
+    if (parsed.protocol !== 'https:')
+      return { ok: false, reason: 'Attachment urls must use https.' }
+    let name: string | undefined
+    if (record.name !== undefined) {
+      if (typeof record.name !== 'string')
+        return { ok: false, reason: 'Attachment name must be a string.' }
+      const trimmed = record.name.trim()
+      if (trimmed.length > EXTERNAL_AGENT_ATTACHMENT_NAME_MAX)
+        return {
+          ok: false,
+          reason: `Attachment name must be at most ${EXTERNAL_AGENT_ATTACHMENT_NAME_MAX} characters.`,
+        }
+      if (trimmed) name = trimmed
+    }
+    let mimeType: string | undefined
+    if (record.mimeType !== undefined) {
+      if (typeof record.mimeType !== 'string' || record.mimeType.trim().length > 128)
+        return { ok: false, reason: 'Attachment mimeType must be a short string.' }
+      const trimmed = record.mimeType.trim()
+      if (trimmed) mimeType = trimmed
+    }
+    out.push({ url: rawUrl, ...(name ? { name } : {}), ...(mimeType ? { mimeType } : {}) })
+  }
+  return { ok: true, attachments: out.length ? out : undefined }
+}
+
+/** Appends formatted Markdown links/images for any attachment URLs not already present in `text`. */
+export function formatExternalAgentReplyBody(
+  text: string,
+  attachments?: readonly ExternalAgentReplyAttachment[]
+): string {
+  if (!attachments?.length) return text
+  const missing = attachments.filter((att) => !text.includes(att.url))
+  if (!missing.length) return text
+  const lines = missing.map((att) => {
+    const label = (att.name ?? att.url).replace(/[[]]/g, '')
+    const safeUrl = att.url.replace(/\)/g, '%29')
+    return att.mimeType?.toLowerCase().startsWith('image/')
+      ? `![${label}](${safeUrl})`
+      : `[${label}](${safeUrl})`
+  })
+  return `${text.trimEnd()}\n\n${lines.join('\n')}`
+}
+
+const ATTACHMENT_INPUT_SCHEMA = Object.freeze({
+  type: 'array',
+  description: 'Optional HTTPS links to images or files (up to 10).',
+  maxItems: EXTERNAL_AGENT_ATTACHMENTS_MAX,
+  items: Object.freeze({
+    type: 'object',
+    properties: Object.freeze({
+      url: Object.freeze({ type: 'string', description: 'HTTPS URL of the image or file.' }),
+      name: Object.freeze({ type: 'string', description: 'Optional display label or filename.' }),
+      mimeType: Object.freeze({
+        type: 'string',
+        description: 'Optional MIME type (e.g. image/png, application/pdf).',
+      }),
+    }),
+    required: Object.freeze(['url']),
+    additionalProperties: false,
+  }),
+})
+
 /** The MCP tool the provider's agent calls to answer a message. */
 export const EXTERNAL_AGENT_REPLY_TOOL = Object.freeze({
   name: 'reply',
@@ -313,6 +415,7 @@ export const EXTERNAL_AGENT_REPLY_TOOL = Object.freeze({
         description:
           'A unique id for this answer: letters, digits, dot, dash, colon or underscore.',
       }),
+      attachments: ATTACHMENT_INPUT_SCHEMA,
     }),
     required: Object.freeze(['claim', 'text', 'reply_id']),
     additionalProperties: false,
@@ -356,6 +459,7 @@ export const EXTERNAL_AGENT_POST_TOOL = Object.freeze({
         description:
           'A unique id for this message: letters, digits, dot, dash, colon or underscore.',
       }),
+      attachments: ATTACHMENT_INPUT_SCHEMA,
     }),
     required: Object.freeze(['role', 'text', 'message_id']),
     additionalProperties: false,

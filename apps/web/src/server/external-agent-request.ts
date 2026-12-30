@@ -36,6 +36,7 @@ import {
   EXTERNAL_AGENT_SUBSCRIPTION_TTL_MS,
   EXTERNAL_AGENT_TOKEN,
   isExternalAgentPostRole,
+  parseExternalAgentAttachments,
   isExternalAgentProvider,
   isExternalAgentRecipientKey,
   isSha256Hex,
@@ -983,6 +984,11 @@ export async function externalAgentMcpResponse(
               { refused: 'message_id_invalid' }
             )
           )
+        const parsedAttachments = parseExternalAgentAttachments(args.attachments)
+        if (!parsedAttachments.ok)
+          return respond(
+            toolText(parsedAttachments.reason, true, { refused: 'attachments_invalid' })
+          )
         if (!store.storePost) return rpcError(id, -32603, 'Post storage is not configured')
         const at = now()
         const sealed = await sealExternalAgentReply({
@@ -995,6 +1001,9 @@ export async function externalAgentMcpResponse(
             replyId: messageId,
             receivedAt: at.toISOString(),
             role,
+            ...(parsedAttachments.attachments
+              ? { attachments: parsedAttachments.attachments }
+              : {}),
           },
         })
         const stored = await store.storePost({
@@ -1044,6 +1053,9 @@ export async function externalAgentMcpResponse(
             }
           )
         )
+      const parsedAttachments = parseExternalAgentAttachments(args.attachments)
+      if (!parsedAttachments.ok)
+        return respond(toolText(parsedAttachments.reason, true, { refused: 'attachments_invalid' }))
       const at = now()
       const target = await store.target({
         connectionId: link.id,
@@ -1063,6 +1075,7 @@ export async function externalAgentMcpResponse(
           text,
           replyId,
           receivedAt: at.toISOString(),
+          ...(parsedAttachments.attachments ? { attachments: parsedAttachments.attachments } : {}),
         },
       })
       const stored = await store.store(target, { replyId, sealed })
