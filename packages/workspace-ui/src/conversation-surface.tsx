@@ -174,6 +174,7 @@ const DirectConversationAddPeople = lazy(
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
+import { answersOutOfOrder } from './group-answers'
 import {
   draftMentions,
   groupAddressedAgentIds,
@@ -560,6 +561,9 @@ export function ConversationSurface(props: {
     isActiveGroup()
       ? (addressing()?.mentionAgents() ?? groupMentionAgents(props.channel, props.agents))
       : props.agents
+  const personLabel = (userId: string) => addressing()?.personLabel(userId)
+  const writerLabel = ({ sender }: OpenedMessage) =>
+    sender.kind === 'user' ? personLabel(sender.userId) : undefined
   const groupMentionsIn = (text: string) =>
     addressing()?.mentionsIn(text) ?? mentionRefs(draftMentions(text, mentionAgents(), new Set()))
   // A direct conversation becomes a group by adding people or Agents to it, from its header. One
@@ -1289,6 +1293,7 @@ export function ConversationSurface(props: {
             onMarkRead={(sequence) => props.onMarkThreadRead(rootId, sequence)}
             onMarkUnread={() => props.onMarkThreadUnread(rootId)}
             onOpenTask={props.onOpenTask}
+            personLabel={personLabel}
             privateContent={props.privateContent}
             searchTargetMessageId={threadSearchTarget()}
             tasks={props.tasks}
@@ -1683,6 +1688,19 @@ export function ConversationSurface(props: {
 
   // Suggested tasks wait in the Tasks list, not the transcript (adea#446).
   const transcriptMessages = createMemo(() => rootMessages().filter(shownInTranscript))
+  const outOfOrderAnswers = createMemo(() =>
+    isActiveGroup() ? answersOutOfOrder(transcriptMessages()) : undefined
+  )
+  /** "Answering Dana: who writes the changelog?", for an answer apart from its question. */
+  const answeringLine = (messageId: string) => {
+    const question = outOfOrderAnswers()?.get(messageId)
+    if (!question) return undefined
+    const { askerUserId, excerpt } = question
+    if (!askerUserId) return 'Answering an earlier message'
+    const asker =
+      askerUserId === props.currentUserId ? 'you' : (personLabel(askerUserId) ?? 'a teammate')
+    return excerpt ? `Answering ${asker}: ${excerpt}` : `Answering ${asker}`
+  }
   // Only the newest loaded rows are mounted; older loaded rows are revealed as
   // the reader scrolls up, before older history is fetched.
   const transcriptWindow = createTranscriptWindow(transcriptMessages, (message) => message.id, {
@@ -2272,8 +2290,10 @@ export function ConversationSurface(props: {
                             <MessageRow
                               agents={agentById()}
                               artifacts={artifactById()}
+                              answering={answeringLine(entry.item().message.id)}
                               currentUserId={rowReader()}
                               message={entry.item().message}
+                              personLabel={writerLabel(entry.item().message)}
                               notSent={notSent().has(entry.item().message.id)}
                               retry={retryOf(entry.item().message.id)}
                               highlighted={entry.item().message.id === props.searchTargetMessageId}

@@ -163,6 +163,8 @@ export function ThreadPanel(props: {
   onOpenTask: (taskId: string) => void
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkUnread: () => Promise<void>
+  /** What another person who wrote here is called, where the conversation knows its people. */
+  personLabel?: (userId: string) => string | undefined
   privateContent?: PrivateContentResolver
   root: OpenedMessage
   searchTargetMessageId: string | null
@@ -171,6 +173,8 @@ export function ThreadPanel(props: {
   workspaceId: string
 }) {
   const active = useViewActive()
+  const personLabelOf = ({ sender }: OpenedMessage) =>
+    sender.kind === 'user' ? props.personLabel?.(sender.userId) : undefined
   const replies = useMessageListQuery(
     props.client,
     () => props.workspaceId,
@@ -538,6 +542,7 @@ export function ThreadPanel(props: {
             artifacts={artifactById()}
             currentUserId={props.currentUserId}
             message={props.root}
+            personLabel={personLabelOf(props.root)}
             highlighted={props.root.id === props.searchTargetMessageId}
             onOpenTask={props.onOpenTask}
             privateContent={props.privateContent}
@@ -577,6 +582,7 @@ export function ThreadPanel(props: {
             artifacts={artifactById()}
             currentUserId={props.currentUserId}
             message={entry.item()}
+            personLabel={personLabelOf(entry.item())}
             highlighted={entry.item().id === props.searchTargetMessageId}
             onOpenTask={props.onOpenTask}
             privateContent={props.privateContent}
@@ -610,6 +616,8 @@ export function ConversationThread(props: {
   onOpenTask: (taskId: string) => void
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkUnread: () => Promise<void>
+  /** What another person who wrote here is called, where the conversation knows its people. */
+  personLabel?: (userId: string) => string | undefined
   privateContent?: PrivateContentResolver
   searchTargetMessageId: string | null
   tasks: readonly TaskSummary[]
@@ -647,6 +655,7 @@ export function ConversationThread(props: {
           onOpenTask={props.onOpenTask}
           onMarkRead={props.onMarkRead}
           onMarkUnread={props.onMarkUnread}
+          personLabel={props.personLabel}
           privateContent={props.privateContent}
           root={rootMessage()}
           searchTargetMessageId={props.searchTargetMessageId}
