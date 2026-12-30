@@ -145,31 +145,186 @@ export async function startServiceWorker(): Promise<ServiceWorkerRegistration | 
 
 const ignore = (event: Event) => event.preventDefault()
 
-/**
- * Lets the worker keep the files this page loaded before it was in charge, and this app's main
- * pages, so they open without a network after one visit. Not where the person asked for less data.
- */
-export async function keepPagesForOffline(preload: () => Promise<unknown>): Promise<void> {
-  if (!('serviceWorker' in navigator) || usesLessData()) return
-  await navigator.serviceWorker.ready
-  // Ready comes before the worker takes this page over; what the page asks for until then passes it by.
-  if (!navigator.serviceWorker.controller)
-    await new Promise((resolve) =>
-      navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
-    )
+/** Warmup options shared by the immediate and idle-scheduled passes. */
+export type OfflineWarmupOptions = Readonly<{ signal?: AbortSignal }>
+
+/** The current page's own files are worth keeping even if the person leaves soon. */
+const CURRENT_IDLE_TIMEOUT_MS = 2_000
+const CURRENT_FALLBACK_MS = 1_000
+/** Other route trees and Home's document can wait for a quieter moment. */
+const DEFERRED_IDLE_TIMEOUT_MS = 5_000
+const DEFERRED_FALLBACK_MS = 2_000
+
+function canKeepPages(): boolean {
+  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !usesLessData()
+}
+
+/** Resolves once the worker controls this page, or false when it cannot or we were cancelled. */
+async function whenControlled(signal?: AbortSignal): Promise<boolean> {
+  if (!canKeepPages() || signal?.aborted) return false
+  try {
+    await navigator.serviceWorker.ready
+  } catch {
+    return false
+  }
+  if (signal?.aborted) return false
+  if (navigator.serviceWorker.controller) return true
+  return new Promise<boolean>((resolve) => {
+    const finish = (controlled: boolean) => {
+      navigator.serviceWorker.removeEventListener('controllerchange', onChange)
+      signal?.removeEventListener('abort', onAbort)
+      resolve(controlled)
+    }
+    const onChange = () => finish(true)
+    const onAbort = () => finish(false)
+    // Ready comes before the worker takes this page over; requests until then pass it by.
+    navigator.serviceWorker.addEventListener('controllerchange', onChange, { once: true })
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (navigator.serviceWorker.controller) finish(true)
+  })
+}
+
+/** Lets the worker keep the files this page already loaded, so a reload works without a network. */
+async function keepLoadedFiles(signal?: AbortSignal): Promise<void> {
+  if (
+    signal?.aborted ||
+    typeof performance === 'undefined' ||
+    typeof performance.getEntriesByType !== 'function'
+  )
+    return
   const loaded = performance
     .getEntriesByType('resource')
     .map(({ name }) => name)
     .filter((name) => new URL(name).pathname.startsWith('/start-assets/'))
   // The browser's own cache answers these; the worker sees them pass and keeps them.
-  await Promise.allSettled(loaded.map((name) => fetch(name)))
+  await Promise.allSettled(loaded.map((name) => (signal ? fetch(name, { signal }) : fetch(name))))
+}
+
+/** Preloads the app's other pages and refreshes Home's document. */
+async function keepPreloadedPages(
+  preload: () => Promise<unknown>,
+  signal?: AbortSignal
+): Promise<void> {
+  if (signal?.aborted) return
+  const events = typeof globalThis.addEventListener === 'function' ? globalThis : undefined
+  const stopListening = () => events?.removeEventListener('vite:preloadError', ignore)
   // Nobody asked for these pages, so one that does not arrive must not make the router load the page
   // on screen again, as it does for a page that a new release replaced.
-  addEventListener('vite:preloadError', ignore)
-  await preload().finally(() => removeEventListener('vite:preloadError', ignore))
+  events?.addEventListener('vite:preloadError', ignore)
+  signal?.addEventListener('abort', stopListening, { once: true })
+  try {
+    // A missing optional page must not keep Home from opening offline either.
+    await preload().catch(() => undefined)
+  } finally {
+    signal?.removeEventListener('abort', stopListening)
+    stopListening()
+  }
+  if (signal?.aborted || typeof fetch !== 'function' || typeof location === 'undefined') return
   // Home's document is where every page opens from when its own was never visited. It is kept anew
   // each time: the files an old one names make room for newer ones.
-  const home = await fetch('/home', { credentials: 'same-origin' })
-  if (home.ok && !home.redirected)
+  const home = await fetch('/home', {
+    credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
+  })
+  if (home.ok && !home.redirected && typeof caches !== 'undefined')
     await (await caches.open(DOCUMENTS_CACHE)).put(`${location.origin}/home`, home)
+}
+
+/**
+ * Lets the worker keep the files this page loaded before it was in charge, and this app's main
+ * pages, so they open without a network after one visit. Not where the person asked for less data.
+ */
+export async function keepPagesForOffline(
+  preload: () => Promise<unknown>,
+  options: OfflineWarmupOptions = {}
+): Promise<void> {
+  if (!(await whenControlled(options.signal))) return
+  await keepLoadedFiles(options.signal)
+  if (options.signal?.aborted) return
+  await keepPreloadedPages(preload, options.signal)
+}
+
+/** Runs `work` at the browser's next idle moment, after paint, or after a bounded fallback. */
+function scheduleIdle(work: () => void, timeout: number, fallbackMs: number): () => void {
+  let active = true
+  const run = () => {
+    if (!active) return
+    active = false
+    work()
+  }
+  const idle = globalThis.requestIdleCallback
+  if (typeof idle === 'function') {
+    const handle = idle(run, { timeout })
+    return () => {
+      active = false
+      globalThis.cancelIdleCallback?.(handle)
+    }
+  }
+  if (typeof globalThis.setTimeout === 'function') {
+    const handle = globalThis.setTimeout(run, fallbackMs)
+    return () => {
+      active = false
+      globalThis.clearTimeout(handle)
+    }
+  }
+  // No scheduler at all (non-window runtime): a microtask still lets the caller take the cleanup.
+  void Promise.resolve().then(run)
+  return () => {
+    active = false
+  }
+}
+
+/**
+ * Warms offline pages without competing with first paint: once the worker controls the page, the
+ * files this page already loaded are kept at the first idle moment; other route trees and Home's
+ * document wait for a later idle slot. Registration still starts immediately. Returns a cleanup
+ * that cancels pending idle work and in-flight requests.
+ */
+export function scheduleOfflineWarmup(
+  preload: () => Promise<unknown>,
+  options: OfflineWarmupOptions = {}
+): () => void {
+  if (!canKeepPages() || options.signal?.aborted) return () => undefined
+  const life = new AbortController()
+  let stopped = false
+  let cancelCurrent: (() => void) | undefined
+  let cancelDeferred: (() => void) | undefined
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    life.abort()
+    cancelCurrent?.()
+    cancelDeferred?.()
+    cancelCurrent = cancelDeferred = undefined
+    options.signal?.removeEventListener('abort', stop)
+  }
+  options.signal?.addEventListener('abort', stop, { once: true })
+  void whenControlled(life.signal)
+    .then((controlled) => {
+      if (!controlled || stopped || life.signal.aborted) return
+      const queueDeferred = () => {
+        if (stopped || life.signal.aborted) return
+        cancelDeferred = scheduleIdle(
+          () => {
+            cancelDeferred = undefined
+            if (stopped || life.signal.aborted) return
+            void keepPreloadedPages(preload, life.signal).catch(() => undefined)
+          },
+          DEFERRED_IDLE_TIMEOUT_MS,
+          DEFERRED_FALLBACK_MS
+        )
+      }
+      cancelCurrent = scheduleIdle(
+        () => {
+          cancelCurrent = undefined
+          if (stopped || life.signal.aborted) return
+          void keepLoadedFiles(life.signal).catch(() => undefined)
+          queueDeferred()
+        },
+        CURRENT_IDLE_TIMEOUT_MS,
+        CURRENT_FALLBACK_MS
+      )
+    })
+    .catch(() => undefined)
+  return stop
 }
