@@ -92,6 +92,7 @@ import {
   attentionIssues,
   attentionSummary,
   cleanupCandidates,
+  copyServerGroupsForProjection,
   FALLBACK_PREFERENCES,
   formatPercent,
   formatSize,
@@ -483,10 +484,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   // so a poll that only moved numbers updates those cells in place instead of
   // remounting every section and row every couple of seconds (which also lost
   // focus, hover and the reader's place in the list).
-  // A copy is reconciled: the store writes into what it holds, and the model's
-  // objects (held by the stop/restart intent) must not change under it.
+  // Only the group and row wrappers are copied: the large immutable
+  // history/cpu arrays and points are shared with the model, whose objects
+  // (held by the stop/restart intent) the projection never mutates.
   const drawnGroups = createProjection<ServerGroup[]>(
-    () => structuredClone(groups()) as ServerGroup[],
+    () => copyServerGroupsForProjection(groups()),
     [],
     { key: 'id' }
   )
