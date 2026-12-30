@@ -168,6 +168,49 @@ describe('shared peer worktree watch', () => {
     expect(machine.commands).toHaveLength(3)
   })
 
+  test('a late subscriber catches up to the current revision without another poll', async () => {
+    let revision = 7
+    const machine = fakeRuntime((command) => ok(command, snapshot(command, revision)))
+    const first = listen(machine.runtime)
+    await promisesSettled()
+    expect(first.invalidations.map((event) => event.revision)).toEqual([7])
+
+    const late = listen(machine.runtime)
+    await promisesSettled()
+    expect(machine.commands).toHaveLength(1)
+    expect(late.invalidations.map((event) => event.revision)).toEqual([7])
+    await advance(2_000)
+    expect(first.invalidations.map((event) => event.revision)).toEqual([7])
+    expect(late.invalidations.map((event) => event.revision)).toEqual([7])
+
+    setHidden(true)
+    const hidden = listen(machine.runtime)
+    await promisesSettled()
+    expect(hidden.invalidations).toHaveLength(0)
+    setHidden(false)
+    await promisesSettled()
+    expect(hidden.invalidations.map((event) => event.revision)).toEqual([7])
+    expect(first.invalidations).toHaveLength(1)
+    expect(late.invalidations).toHaveLength(1)
+
+    const gone = listen(machine.runtime)
+    gone.stop()
+    await promisesSettled()
+    expect(gone.invalidations).toHaveLength(0)
+    revision = 8
+    await advance(2_000)
+    expect(
+      [first, late, hidden].map((entry) => entry.invalidations.map((event) => event.revision))
+    ).toEqual([
+      [7, 8],
+      [7, 8],
+      [7, 8],
+    ])
+    first.stop()
+    late.stop()
+    hidden.stop()
+  })
+
   test('pauses while hidden and catches up once when visible again', async () => {
     let revision = 0
     const machine = fakeRuntime((command) => ok(command, snapshot(command, ++revision)))
@@ -235,7 +278,10 @@ describe('shared peer worktree watch', () => {
   })
 
   test('a reply landing after the last unsubscribe is not delivered to a new subscriber', async () => {
-    const pending: Array<{ command: DevCommand; resolve: (reply: DevReply) => void }> = []
+    const pending: Array<{
+      command: DevCommand
+      resolve: (reply: DevReply) => void
+    }> = []
     const machine = fakeRuntime(
       (command) => new Promise<DevReply>((resolve) => pending.push({ command, resolve }))
     )
