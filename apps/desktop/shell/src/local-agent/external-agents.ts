@@ -11,6 +11,7 @@
 //
 // Sent is never shown as answered: a provider's 200 means a run started, not that it answered.
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import {
   EXTERNAL_AGENT_CAPABILITIES,
@@ -181,6 +182,8 @@ export type ExternalAgentRelayOptions = Readonly<{
   /** Opens a per-link push WebSocket for immediate `replies_waiting` nudges. */
   openStream?: ExternalAgentStreamOpener
   fetchImpl?: typeof fetch
+  /** Local map of published Octy result files, written when a result is published. */
+  resultIndexPath?: string
   now?: () => Date
   /** Told when a chat changed (a delivery moved on, or an answer landed). */
   onChange?: (channelId: string | null) => void
@@ -396,11 +399,25 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+function indexedResultPath(indexPath: string | undefined, reference: string): string | undefined {
+  if (!indexPath || !reference.startsWith('octy-result/')) return undefined
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as Record<string, { path?: unknown }>
+    const path = parsed?.[reference]?.path
+    return typeof path === 'string' && path.startsWith('/') ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function readAttachmentBytes(
   reference: string | undefined,
-  fetchImpl: typeof fetch
+  fetchImpl: typeof fetch,
+  indexPath?: string
 ): Promise<Uint8Array | undefined> {
   if (!reference) return undefined
+  const indexed = indexedResultPath(indexPath, reference)
+  if (indexed) reference = indexed
   try {
     if (reference.startsWith('https://')) {
       const response = await fetchImpl(reference, {
@@ -562,7 +579,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         out.push(plain)
         continue
       }
-      const bytes = await readAttachmentBytes(attachment.reference, doFetch)
+      const bytes = await readAttachmentBytes(
+        attachment.reference,
+        doFetch,
+        options.resultIndexPath
+      )
       if (
         !bytes ||
         bytes.byteLength > SHARED_FILE_MAX_BYTES ||

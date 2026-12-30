@@ -1026,6 +1026,7 @@ export function createPiDeviceManager(
       workspaceId,
       relayWorkspaceId: pairing.controlPlaneWorkspaceId,
       deviceId: pairing.runtimeNodeRefId,
+      resultIndexPath: join(options.dataDir, 'octy-result-files.json'),
       relaySecrets: identity.relaySecrets,
       octyKeys: createOctyIdentityStore({
         path: octyIdentityPath(options.dataDir),

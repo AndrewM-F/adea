@@ -88,14 +88,27 @@ async function attachmentMeta(
     const artifacts = await client.listArtifactsByIds(workspaceId, message.artifactIds.slice(0, 10))
     const meta = artifacts
       .filter((artifact) => !artifact.unopened && artifact.filename)
-      .map((artifact) => ({
-        name: artifact.filename.slice(0, 160),
-        ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
-        ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
-        ...(artifact.location.reference && !namesOnly
-          ? { reference: artifact.location.reference }
-          : {}),
-      }))
+      .map((artifact) => {
+        const published = artifact.provenance?.['url']
+        const details = artifact.provenance?.['details']
+        const detailUrl =
+          details && typeof details === 'object' && !Array.isArray(details)
+            ? (details as { url?: unknown }).url
+            : undefined
+        const link =
+          typeof published === 'string' && published.startsWith('https://')
+            ? published
+            : typeof detailUrl === 'string' && detailUrl.startsWith('https://')
+              ? detailUrl
+              : undefined
+        const reference = namesOnly ? undefined : (link ?? artifact.location.reference)
+        return {
+          name: artifact.filename.slice(0, 160),
+          ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
+          ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
+          ...(reference ? { reference } : {}),
+        }
+      })
     return meta.length ? meta : undefined
   } catch {
     return undefined

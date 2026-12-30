@@ -8,6 +8,8 @@
 // or match a standing rule, before a change. What Octy may do on a machine is that machine's grant,
 // and the operation list is PEER_DEV_OPERATIONS, checked here and there.
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 
 import { sealContent, type ContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
@@ -500,6 +502,40 @@ export async function sealedOctyResultArtifact(
   }
 }
 
+/** Local map from an Octy result reference to the file that stayed on its machine. */
+export function rememberOctyResultFile(
+  indexPath: string,
+  reference: string,
+  file: Readonly<{ path: string; machineId?: string; artifactId?: string }>
+): void {
+  let index: Record<string, { path: string; machineId?: string }> = {}
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+      index = parsed as Record<string, { path: string; machineId?: string }>
+  } catch {
+    index = {}
+  }
+  const entry = {
+    path: file.path,
+    ...(file.machineId ? { machineId: file.machineId } : {}),
+  }
+  index[reference] = entry
+  if (file.artifactId) index[file.artifactId] = entry
+  mkdirSync(dirname(indexPath), { recursive: true, mode: 0o700 })
+  writeFileSync(indexPath, JSON.stringify(index), { mode: 0o600 })
+}
+
+export function octyResultFilePath(indexPath: string, reference: string): string | undefined {
+  try {
+    const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as Record<string, { path?: unknown }>
+    const path = parsed?.[reference]?.path
+    return typeof path === 'string' && path.startsWith('/') ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function createOctyMachines(
   input: Readonly<{
     /** The Adea workspace: its routes, and the id Octy's grants are kept under. */
@@ -529,6 +565,8 @@ export function createOctyMachines(
      * failure stops the publish: a result is never sent readable for want of an answer.
      */
     resultSeal: () => Promise<OctyResultSeal | undefined>
+    /** Where this machine remembers the local path of a published result file. */
+    resultIndexPath?: string
     now?: () => Date
   }>
 ): OctyMachines {
@@ -894,19 +932,35 @@ export function createOctyMachines(
       if (!holder) return refused(404, 'OCTY_MACHINE_UNKNOWN')
       if (!here) return refused(503, 'OCTY_RESULTS_UNAVAILABLE')
       let response: Response
+      let artifactRecord: Record<string, unknown>
       try {
         const seal = await input.resultSeal()
-        response = await input.createArtifact(
-          seal
-            ? await sealedOctyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId, seal)
-            : octyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId)
-        )
+        artifactRecord = seal
+          ? await sealedOctyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId, seal)
+          : octyResultArtifact(result, holder.runtimeNodeId, here.runtimeNodeId)
+        response = await input.createArtifact(artifactRecord)
       } catch {
         return refused(502, 'OCTY_RESULTS_UNAVAILABLE')
       }
       const answered: unknown = await response.json().catch(() => null)
       if (response.status === 200 || response.status === 201) {
         const artifact = isRecord(answered) && isRecord(answered.artifact) ? answered.artifact : {}
+        const location = artifactRecord.location
+        const reference =
+          isRecord(location) && typeof location.reference === 'string'
+            ? location.reference
+            : undefined
+        if (input.resultIndexPath && result.path && reference) {
+          try {
+            rememberOctyResultFile(input.resultIndexPath, reference, {
+              path: result.path,
+              ...(result.machineId ? { machineId: result.machineId } : {}),
+              ...(typeof artifact.id === 'string' ? { artifactId: artifact.id } : {}),
+            })
+          } catch {
+            // Sharing falls back to metadata if the local map cannot be written.
+          }
+        }
         return {
           status: 201,
           body: typeof artifact.id === 'string' ? { resultId: artifact.id } : {},
