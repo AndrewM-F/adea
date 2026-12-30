@@ -17,6 +17,10 @@ import type { ResourceMetric, ResourceSnapshot } from '@adea-ai/types/dev-runtim
 export const MAX_METRIC_POINTS_PER_OWNER = 720
 export const METRIC_HISTORY_WINDOW_MS = 24 * 60 * 60_000
 
+// Host epochs are opaque UUID:revision values. A deliberately unmatched bootstrap
+// epoch asks the host to bind the full next listing to its real epoch.
+const BOOTSTRAP_METRICS_EPOCH = 'bootstrap'
+
 export type ResourceSnapshotRequest = Readonly<{
   body: Record<string, unknown>
   /** Present when the request is a delta from the previous snapshot. */
@@ -24,7 +28,8 @@ export type ResourceSnapshotRequest = Readonly<{
 }>
 
 /** The next snapshot request: a full read until there is a newest point to
- * resume from, then an inclusive delta with the host's history epoch. */
+ * resume from, then an inclusive delta with the host's history epoch. A legacy-shaped
+ * initial reply omits the epoch, so bootstrap with an unmatched epoch to obtain a full listing. */
 export function resourceSnapshotRequest(
   previous: ResourceSnapshot | undefined
 ): ResourceSnapshotRequest {
@@ -34,7 +39,7 @@ export function resourceSnapshotRequest(
   return {
     body: {
       metricsSince: newest,
-      ...(previous.metricsEpoch !== undefined ? { metricsEpoch: previous.metricsEpoch } : {}),
+      metricsEpoch: previous.metricsEpoch ?? BOOTSTRAP_METRICS_EPOCH,
     },
     since: newest,
   }
@@ -167,9 +172,7 @@ export function applyResourceSnapshot(
 ): ResourceSnapshot {
   if (request.since === undefined) return incoming
   const epochChanged =
-    previous.metricsEpoch !== undefined &&
-    incoming.metricsEpoch !== undefined &&
-    incoming.metricsEpoch !== previous.metricsEpoch
+    incoming.metricsEpoch !== undefined && incoming.metricsEpoch !== previous.metricsEpoch
   if (epochChanged || containsPointBefore(incoming.metrics, request.since)) {
     return incoming
   }
