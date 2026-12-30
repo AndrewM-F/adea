@@ -3,6 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
 
+import type { NewConversationStart } from '../../src/new-conversation'
+
 GlobalRegistrator.register()
 
 const { delegateEvents, render } = await import('@solidjs/web')
@@ -207,3 +209,87 @@ for (const moved of [false, true])
     await Promise.resolve()
     expect(document.activeElement).toBe(moved ? search : document.querySelector('textarea'))
   })
+
+const member = (userId: string, displayName: string, role: string) => ({
+  displayName,
+  role,
+  userId,
+})
+
+/** The start page in a signed-in workspace, for somebody with `role` in it. */
+function mountSignedIn(role: string) {
+  const starts: NewConversationStart[] = []
+  const client = new Proxy(
+    {
+      hasLocalAgent: () => false,
+      listWorkspaceMembers: async () => ({
+        members: [member('me', 'Morgan', role), member('dana', 'Dana', 'member')],
+      }),
+    },
+    { get: (target, key) => Reflect.get(target, key) ?? (() => new Promise(() => undefined)) }
+  ) as unknown as AgentHqApiClient
+  const grok = {
+    ...agent('grok', 'Grok Bot'),
+    external: { groups: true, ownerUserId: 'me', sharedContext: true, state: 'ready' },
+  } as AgentSummary
+  const theirs = { ...grok, id: 'theirs', name: 'Their Bot' } as AgentSummary
+  const theirBot = { ...theirs, external: { ...grok.external!, ownerUserId: 'dana' } }
+  const [draft, setDraft] = createSignal('Which day?')
+  dispose = render(
+    () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <NewConversationSurface
+          agents={[...agents, grok, theirBot]}
+          artifacts={[]}
+          client={client}
+          currentUserId="me"
+          draft={draft()}
+          onDraftChange={setDraft}
+          onStart={async (start) => void starts.push(start)}
+          projects={[]}
+          workspaceId="workspace-1"
+        />
+      </QueryClientProvider>
+    ),
+    document.body
+  )
+  return starts
+}
+const checks = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+const check = (name: string) => checks().find((item) => item.textContent === name)
+const openTalkingTo = () =>
+  document.querySelector<HTMLElement>('[data-new-conversation-pill="Talking to"] button')!.click()
+
+test('an owner starts a group with Agents and coworkers, told what an outside agent gets', async () => {
+  const starts = mountSignedIn('owner')
+  await until(() => talkingTo() === 'Message Octy…', 'the lead')
+  openTalkingTo()
+  await until(() => check('Dana') !== undefined, 'the coworkers')
+  // Not the person themselves, and no outside agent somebody else linked.
+  expect(checks().map(({ textContent }) => textContent)).toEqual([
+    'Bob',
+    'Carol',
+    'Grok Bot',
+    'Dana',
+  ])
+  choose(check('Grok Bot')!)
+  choose(check('Dana')!)
+  await until(() => talkingTo() === 'Message Octy, Grok Bot, Dana…', 'the group')
+  expect(document.querySelector('[data-group-outside-agent]')?.textContent).toContain(
+    'Grok Bot runs with its provider, outside ADEA.'
+  )
+  document
+    .querySelector('textarea')!
+    .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))
+  await until(() => starts.length === 1, 'the start')
+  expect(starts[0]).toMatchObject({ groupAgentIds: ['octy', 'grok'], groupUserIds: ['dana'] })
+})
+
+test('a plain member, who cannot manage groups, is offered one conversation at a time', async () => {
+  mountSignedIn('member')
+  await until(() => talkingTo() === 'Message Octy…', 'the lead')
+  openTalkingTo()
+  await until(() => carol() !== undefined, 'the Agent menu')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(checks()).toHaveLength(0)
+})

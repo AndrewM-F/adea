@@ -553,6 +553,16 @@ export function ConversationSurface(props: {
   // Addressed turns exist only in an active group conversation. The controller that reads them loads
   // lazily and hands back one object; until it arrives the group reads like any other conversation.
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
+  const [openingAsk, setOpeningAsk] =
+    createSignal<Readonly<{ ask: (ready: GroupAddressing) => void; channelId?: string }>>()
+  createEffect(
+    () => ({ opening: openingAsk(), ready: addressing(), channelId: props.channel?.id }),
+    ({ channelId, opening, ready }) => {
+      if (!opening || !ready) return
+      setOpeningAsk(undefined)
+      if (opening.channelId === channelId) opening.ask(ready)
+    }
+  )
   const isActiveGroup = () =>
     props.channel?.kind === 'group' && props.channel.lifecycleState === 'active'
   // A group's @ list offers its own Agents; picking one addresses it, like the recipient picker.
@@ -1509,8 +1519,7 @@ export function ConversationSurface(props: {
       // The payer picked before the turn goes with the admission; Adea enforces it at prepare. In a
       // group it rides on the address request, which admits the group lead's turn.
       const requestedPayer = newTurn && choices.payer ? { fundingSource: choices.payer } : undefined
-      const groupPayer =
-        groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
+      const groupPayer = toGroup && choices.payer ? { fundingSource: choices.payer } : undefined
       if (newTurn) sendingAs('turn')
       const created = await postMessage({
         ...submission,
@@ -1534,16 +1543,19 @@ export function ConversationSurface(props: {
               (['pending', 'not_lead', 'admitted'].includes(entry.status) &&
                 typeof entry.turnId === 'string'))
         )
-      if (groupAddressing && addressedAgentIds.length && !validReceipt && stillCurrent())
-        setGroupAddressWarning(true)
-      if (groupAddressing && validReceipt && receipt)
-        void groupAddressing.address(
-          created.message.id,
-          receipt.outcomes
-            .filter((entry) => entry.status === 'pending')
-            .map((entry) => entry.agentId),
-          groupPayer
-        )
+      if (addressedAgentIds.length && !validReceipt && stillCurrent()) setGroupAddressWarning(true)
+      if (validReceipt && receipt) {
+        const agentIds = receipt.outcomes
+          .filter((entry) => entry.status === 'pending')
+          .map((entry) => entry.agentId)
+        if (groupAddressing) void groupAddressing.address(created.message.id, agentIds, groupPayer)
+        // A new group's opening message is sent before the group's addressing has loaded.
+        else if (stillCurrent())
+          setOpeningAsk({
+            channelId: submittedChannelId,
+            ask: (ready) => void ready.address(created.message.id, agentIds, groupPayer),
+          })
+      }
       const sentAway = () => {
         // The controls that prepare a just-sent turn are not on screen for this one, and nothing
         // else would: Octy would never answer. As there, this never starts the turn.

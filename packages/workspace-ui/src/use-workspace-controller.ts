@@ -420,20 +420,20 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       return result.channel
     },
     /**
-     * A new group with several of the workspace's own Agents (#388). Only a retry of this call (same
-     * request id) deduplicates. Resolves with the selected group, or nothing when the workspace
-     * changed while it was created.
+     * A new group with several of the workspace's own Agents or with coworkers (#388). Only a retry
+     * of this call (same request id) deduplicates. Resolves with the selected group, or nothing when
+     * the workspace changed while it was created.
      */
     startGroup: async (
       agentIds: readonly string[],
-      group: Readonly<{ requestId: string; title: string }>
+      group: Readonly<{ requestId: string; title: string; userIds?: readonly string[] }>
     ) => {
       const authority = selectionAuthority()
       const home = workspaceId() ?? ''
       const result = await createGroup.mutateAsync({
         idempotencyKey: group.requestId,
         selection: {
-          humans: [],
+          humans: group.userIds ?? [],
           agents: agentIds.map((agentId) => ({ agentId, workspaceId: home })),
         },
         title: group.title,
