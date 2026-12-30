@@ -43,6 +43,7 @@ import { Route as RemoteSettingsTeamRouteImport } from './routes/_remote/setting
 import { Route as RemoteSettingsVoiceRouteImport } from './routes/_remote/settings/voice'
 import { Route as RemoteTasksIndexRouteImport } from './routes/_remote/tasks/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiExternalAgentFilesTokenRouteImport } from './routes/api/external-agent-files/$token'
 import { Route as ApiGuestSharesFeedbackRouteImport } from './routes/api/guest-shares/feedback'
 import { Route as ApiGuestSharesOpenRouteImport } from './routes/api/guest-shares/open'
 import { Route as ApiMarketplaceCatalogRouteImport } from './routes/api/marketplace/catalog'
@@ -110,6 +111,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdReadStateRouteImport } from './route
 import { Route as ApiV1WorkspacesWorkspaceIdSearchRouteImport } from './routes/api/v1/workspaces/$workspaceId/search'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks'
 import { Route as ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/deliveries'
+import { Route as ApiV1AccountExternalAgentsConnectionIdFilesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/files'
 import { Route as ApiV1AccountExternalAgentsConnectionIdRepliesRouteImport } from './routes/api/v1/account/external-agents/$connectionId/replies'
 import { Route as ApiV1AccountExternalAgentsConnectionIdSubscriptionsRouteImport } from './routes/api/v1/account/external-agents/$connectionId/subscriptions'
 import { Route as ApiV1AccountExternalAgentsConnectionIdTokenRouteImport } from './routes/api/v1/account/external-agents/$connectionId/token'
@@ -378,6 +380,12 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiExternalAgentFilesTokenRoute =
+  ApiExternalAgentFilesTokenRouteImport.update({
+    id: '/api/external-agent-files/$token',
+    path: '/api/external-agent-files/$token',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiGuestSharesFeedbackRoute = ApiGuestSharesFeedbackRouteImport.update({
   id: '/api/guest-shares/feedback',
   path: '/api/guest-shares/feedback',
@@ -754,6 +762,12 @@ const ApiV1AccountExternalAgentsConnectionIdDeliveriesRoute =
   ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteImport.update({
     id: '/deliveries',
     path: '/deliveries',
+    getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
+  } as any)
+const ApiV1AccountExternalAgentsConnectionIdFilesRoute =
+  ApiV1AccountExternalAgentsConnectionIdFilesRouteImport.update({
+    id: '/files',
+    path: '/files',
     getParentRoute: () => ApiV1AccountExternalAgentsConnectionIdRoute,
   } as any)
 const ApiV1AccountExternalAgentsConnectionIdRepliesRoute =
@@ -1356,6 +1370,7 @@ export interface FileRoutesByFullPath {
   '/settings/team': typeof RemoteSettingsTeamRoute
   '/settings/voice': typeof RemoteSettingsVoiceRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/external-agent-files/$token': typeof ApiExternalAgentFilesTokenRoute
   '/api/guest-shares/feedback': typeof ApiGuestSharesFeedbackRoute
   '/api/guest-shares/open': typeof ApiGuestSharesOpenRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
@@ -1429,6 +1444,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   '/machines/$workspaceId/$deviceId/': typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
+  '/api/v1/account/external-agents/$connectionId/files': typeof ApiV1AccountExternalAgentsConnectionIdFilesRoute
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   '/api/v1/account/external-agents/$connectionId/token': typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
@@ -1549,6 +1565,7 @@ export interface FileRoutesByTo {
   '/settings/team': typeof RemoteSettingsTeamRoute
   '/settings/voice': typeof RemoteSettingsVoiceRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/external-agent-files/$token': typeof ApiExternalAgentFilesTokenRoute
   '/api/guest-shares/feedback': typeof ApiGuestSharesFeedbackRoute
   '/api/guest-shares/open': typeof ApiGuestSharesOpenRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
@@ -1622,6 +1639,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   '/machines/$workspaceId/$deviceId': typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
+  '/api/v1/account/external-agents/$connectionId/files': typeof ApiV1AccountExternalAgentsConnectionIdFilesRoute
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   '/api/v1/account/external-agents/$connectionId/token': typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
@@ -1745,6 +1763,7 @@ export interface FileRoutesById {
   '/_remote/settings/team': typeof RemoteSettingsTeamRoute
   '/_remote/settings/voice': typeof RemoteSettingsVoiceRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/external-agent-files/$token': typeof ApiExternalAgentFilesTokenRoute
   '/api/guest-shares/feedback': typeof ApiGuestSharesFeedbackRoute
   '/api/guest-shares/open': typeof ApiGuestSharesOpenRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
@@ -1818,6 +1837,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
   '/_remote/machines/$workspaceId/$deviceId/': typeof RemoteMachinesWorkspaceIdDeviceIdIndexRoute
   '/api/v1/account/external-agents/$connectionId/deliveries': typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
+  '/api/v1/account/external-agents/$connectionId/files': typeof ApiV1AccountExternalAgentsConnectionIdFilesRoute
   '/api/v1/account/external-agents/$connectionId/replies': typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   '/api/v1/account/external-agents/$connectionId/subscriptions': typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   '/api/v1/account/external-agents/$connectionId/token': typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
@@ -1941,6 +1961,7 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/settings/voice'
     | '/api/auth/$'
+    | '/api/external-agent-files/$token'
     | '/api/guest-shares/feedback'
     | '/api/guest-shares/open'
     | '/api/marketplace/catalog'
@@ -2014,6 +2035,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks'
     | '/machines/$workspaceId/$deviceId/'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
+    | '/api/v1/account/external-agents/$connectionId/files'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
     | '/api/v1/account/external-agents/$connectionId/token'
@@ -2134,6 +2156,7 @@ export interface FileRouteTypes {
     | '/settings/team'
     | '/settings/voice'
     | '/api/auth/$'
+    | '/api/external-agent-files/$token'
     | '/api/guest-shares/feedback'
     | '/api/guest-shares/open'
     | '/api/marketplace/catalog'
@@ -2207,6 +2230,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks'
     | '/machines/$workspaceId/$deviceId'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
+    | '/api/v1/account/external-agents/$connectionId/files'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
     | '/api/v1/account/external-agents/$connectionId/token'
@@ -2329,6 +2353,7 @@ export interface FileRouteTypes {
     | '/_remote/settings/team'
     | '/_remote/settings/voice'
     | '/api/auth/$'
+    | '/api/external-agent-files/$token'
     | '/api/guest-shares/feedback'
     | '/api/guest-shares/open'
     | '/api/marketplace/catalog'
@@ -2402,6 +2427,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks'
     | '/_remote/machines/$workspaceId/$deviceId/'
     | '/api/v1/account/external-agents/$connectionId/deliveries'
+    | '/api/v1/account/external-agents/$connectionId/files'
     | '/api/v1/account/external-agents/$connectionId/replies'
     | '/api/v1/account/external-agents/$connectionId/subscriptions'
     | '/api/v1/account/external-agents/$connectionId/token'
@@ -2507,6 +2533,7 @@ export interface RootRouteChildren {
   AuthResetPasswordRoute: typeof AuthResetPasswordRoute
   AuthSignInRoute: typeof AuthSignInRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiExternalAgentFilesTokenRoute: typeof ApiExternalAgentFilesTokenRoute
   ApiGuestSharesFeedbackRoute: typeof ApiGuestSharesFeedbackRoute
   ApiGuestSharesOpenRoute: typeof ApiGuestSharesOpenRoute
   ApiMarketplaceCatalogRoute: typeof ApiMarketplaceCatalogRoute
@@ -2824,6 +2851,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/external-agent-files/$token': {
+      id: '/api/external-agent-files/$token'
+      path: '/api/external-agent-files/$token'
+      fullPath: '/api/external-agent-files/$token'
+      preLoaderRoute: typeof ApiExternalAgentFilesTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/guest-shares/feedback': {
@@ -3293,6 +3327,13 @@ declare module '@tanstack/solid-router' {
       path: '/deliveries'
       fullPath: '/api/v1/account/external-agents/$connectionId/deliveries'
       preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteImport
+      parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
+    }
+    '/api/v1/account/external-agents/$connectionId/files': {
+      id: '/api/v1/account/external-agents/$connectionId/files'
+      path: '/files'
+      fullPath: '/api/v1/account/external-agents/$connectionId/files'
+      preLoaderRoute: typeof ApiV1AccountExternalAgentsConnectionIdFilesRouteImport
       parentRoute: typeof ApiV1AccountExternalAgentsConnectionIdRoute
     }
     '/api/v1/account/external-agents/$connectionId/replies': {
@@ -4115,6 +4156,7 @@ const ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren =
 
 interface ApiV1AccountExternalAgentsConnectionIdRouteChildren {
   ApiV1AccountExternalAgentsConnectionIdDeliveriesRoute: typeof ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren
+  ApiV1AccountExternalAgentsConnectionIdFilesRoute: typeof ApiV1AccountExternalAgentsConnectionIdFilesRoute
   ApiV1AccountExternalAgentsConnectionIdRepliesRoute: typeof ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren
   ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute: typeof ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute
   ApiV1AccountExternalAgentsConnectionIdTokenRoute: typeof ApiV1AccountExternalAgentsConnectionIdTokenRoute
@@ -4124,6 +4166,8 @@ const ApiV1AccountExternalAgentsConnectionIdRouteChildren: ApiV1AccountExternalA
   {
     ApiV1AccountExternalAgentsConnectionIdDeliveriesRoute:
       ApiV1AccountExternalAgentsConnectionIdDeliveriesRouteWithChildren,
+    ApiV1AccountExternalAgentsConnectionIdFilesRoute:
+      ApiV1AccountExternalAgentsConnectionIdFilesRoute,
     ApiV1AccountExternalAgentsConnectionIdRepliesRoute:
       ApiV1AccountExternalAgentsConnectionIdRepliesRouteWithChildren,
     ApiV1AccountExternalAgentsConnectionIdSubscriptionsRoute:
@@ -4636,6 +4680,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthResetPasswordRoute: AuthResetPasswordRoute,
   AuthSignInRoute: AuthSignInRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiExternalAgentFilesTokenRoute: ApiExternalAgentFilesTokenRoute,
   ApiGuestSharesFeedbackRoute: ApiGuestSharesFeedbackRoute,
   ApiGuestSharesOpenRoute: ApiGuestSharesOpenRoute,
   ApiMarketplaceCatalogRoute: ApiMarketplaceCatalogRoute,

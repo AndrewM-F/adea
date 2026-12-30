@@ -141,10 +141,14 @@ export type ExternalAgentRelayOptions = Readonly<{
   /** The message's text, opened from its seal; undefined when it cannot be opened. */
   messageText: (messageId: string) => Promise<string | undefined>
   /** Optional file metadata for the message. Names and sizes only; never file bytes. */
-  messageAttachments?: (
-    messageId: string
-  ) => Promise<
-    readonly Readonly<{ name: string; mimeType?: string; sizeBytes?: number }>[] | undefined
+  messageAttachments?: (messageId: string) => Promise<
+    | readonly Readonly<{
+        name: string
+        mimeType?: string
+        sizeBytes?: number
+        reference?: string
+      }>[]
+    | undefined
   >
   /** What came before the message in its chat, oldest first. */
   history: (channelId: string, messageId: string) => Promise<ExternalAgentHistoryEntry[]>
@@ -372,6 +376,53 @@ export function orderExternalAgentParts<T>(
   return out
 }
 
+const SHARED_FILE_MAX_BYTES = 25 * 1024 * 1024
+const SHARED_MESSAGE_MAX_BYTES = 50 * 1024 * 1024
+
+type AttachmentForAgent = Readonly<{
+  name: string
+  mimeType?: string
+  sizeBytes?: number
+  reference?: string
+  url?: string
+}>
+
+const shareFilesAccount = (connectionId: string) => `${connectionId}:share-files`
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let index = 0; index < bytes.length; index += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+  return btoa(binary)
+}
+
+async function readAttachmentBytes(
+  reference: string | undefined,
+  fetchImpl: typeof fetch
+): Promise<Uint8Array | undefined> {
+  if (!reference) return undefined
+  try {
+    if (reference.startsWith('https://')) {
+      const response = await fetchImpl(reference, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!response.ok) return undefined
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      return bytes.byteLength <= SHARED_FILE_MAX_BYTES ? bytes : undefined
+    }
+    const path = reference.startsWith('file://')
+      ? decodeURIComponent(new URL(reference).pathname)
+      : reference
+    if (!path.startsWith('/')) return undefined
+    const file = Bun.file(path)
+    if (!(await file.exists()) || file.size > SHARED_FILE_MAX_BYTES) return undefined
+    return new Uint8Array(await file.arrayBuffer())
+  } catch {
+    return undefined
+  }
+}
+
 export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   const { store, secrets } = options
   const now = () => options.now?.() ?? new Date()
@@ -484,10 +535,74 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     retries.set(delivery.deliveryKey, { failedAt: at, waitMs: RELAY_RETRY_MS })
   }
 
+  /** Sharing attached files with the agent is on unless this link turned it off. */
+  const sharesFiles = (connectionId: string) =>
+    secrets.get(shareFilesAccount(connectionId)) !== 'off'
+
+  async function shareAttachments(
+    connectionId: string,
+    attachments: readonly AttachmentForAgent[]
+  ): Promise<AttachmentForAgent[]> {
+    const meta = attachments.map(({ reference: _reference, ...rest }) => rest)
+    if (!attachments.length || !sharesFiles(connectionId)) return meta
+    const cloud = options.cloud()
+    if (!cloud) return meta
+    let total = 0
+    const out: AttachmentForAgent[] = []
+    for (const attachment of attachments) {
+      const plain = {
+        name: attachment.name,
+        ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+        ...(attachment.sizeBytes !== undefined ? { sizeBytes: attachment.sizeBytes } : {}),
+      }
+      if (
+        (attachment.sizeBytes !== undefined && attachment.sizeBytes > SHARED_FILE_MAX_BYTES) ||
+        total >= SHARED_MESSAGE_MAX_BYTES
+      ) {
+        out.push(plain)
+        continue
+      }
+      const bytes = await readAttachmentBytes(attachment.reference, doFetch)
+      if (
+        !bytes ||
+        bytes.byteLength > SHARED_FILE_MAX_BYTES ||
+        total + bytes.byteLength > SHARED_MESSAGE_MAX_BYTES
+      ) {
+        out.push(plain)
+        continue
+      }
+      const uploaded = await cloud(
+        'POST',
+        `/api/v1/account/external-agents/${connectionId}/files`,
+        {
+          name: attachment.name,
+          mimeType: attachment.mimeType ?? 'application/octet-stream',
+          contentBase64: toBase64(bytes),
+        }
+      ).catch(() => undefined)
+      const url =
+        uploaded?.status === 201 &&
+        typeof uploaded.body === 'object' &&
+        uploaded.body !== null &&
+        typeof (uploaded.body as { url?: unknown }).url === 'string' &&
+        (uploaded.body as { url: string }).url.startsWith('https://')
+          ? (uploaded.body as { url: string }).url
+          : undefined
+      if (!url) {
+        out.push(plain)
+        continue
+      }
+      total += bytes.byteLength
+      out.push({ ...plain, sizeBytes: bytes.byteLength, url })
+    }
+    return out
+  }
+
   async function payloadOf(
     delivery: StoredExternalDelivery,
     conversationRef: string,
-    group: ExternalAgentGroup | undefined
+    group: ExternalAgentGroup | undefined,
+    connectionId: string
   ) {
     let text =
       delivery.purpose === 'ping'
@@ -496,10 +611,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
           ? await options.messageText(delivery.messageId)
           : undefined
     if (text === undefined) return { failureCode: 'MESSAGE_UNAVAILABLE' }
-    const attachments =
+    const handedAttachments =
       delivery.purpose === 'message' && delivery.messageId && options.messageAttachments
         ? ((await options.messageAttachments(delivery.messageId)) ?? []).slice(0, 10)
         : []
+    const attachments = await shareAttachments(connectionId, handedAttachments)
     if (!text.trim() && attachments.length)
       text =
         attachments.length === 1 ? '(Attached a file)' : `(Attached ${attachments.length} files)`
@@ -584,7 +700,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       settleLocal(delivery, { state: 'sent' })
       return
     }
-    const payload = await payloadOf(delivery, conversationRef, group)
+    const payload = await payloadOf(delivery, conversationRef, group, link.connectionId)
     if (typeof payload !== 'string') return fail(delivery, payload.failureCode)
     let request: Readonly<{ url: string; headers: Record<string, string>; body: string }>
     if (link.provider === 'openai_dot') {
@@ -1441,6 +1557,19 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       changed(undefined)
       await keepConnector(connectionId, connector)
       return connector
+    },
+
+    /** Whether attached files are shared with this agent. On unless turned off. */
+    fileSharing(agentId: string): boolean {
+      const link = linkOrRefuse(agentId)
+      return sharesFiles(link.connectionId)
+    },
+
+    async setFileSharing(agentId: string, enabled: boolean) {
+      const link = linkOrRefuse(agentId)
+      if (enabled) secrets.delete(shareFilesAccount(link.connectionId))
+      else await keepSecret(shareFilesAccount(link.connectionId), 'off')
+      return enabled
     },
 
     /** Saves the Grok routine's webhook (to the keychain) and checks the link with a ping. */

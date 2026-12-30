@@ -36,6 +36,8 @@ export type ExternalAgentAttachmentMeta = Readonly<{
   name: string
   mimeType?: string
   sizeBytes?: number
+  /** Where the file lives, when the window knows: an https URL or a path on this machine. */
+  reference?: string
 }>
 
 type HandedText = Readonly<{
@@ -275,6 +277,16 @@ export function createSignedInExternalAgents(
       workspaceId: string,
       input: Readonly<{ provider: ExternalAgentProvider; label: string }>
     ) => relay.connect({ ...input, workspaceId }),
+    fileSharing(workspaceId: string, agentId: string): boolean {
+      linkIn(workspaceId, agentId)
+      return relay.fileSharing(agentId)
+    },
+
+    async setFileSharing(workspaceId: string, agentId: string, enabled: boolean) {
+      linkIn(workspaceId, agentId)
+      return relay.setFileSharing(agentId, enabled)
+    },
+
     async saveWebhook(
       workspaceId: string,
       agentId: string,

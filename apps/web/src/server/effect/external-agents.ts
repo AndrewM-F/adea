@@ -33,6 +33,11 @@ import {
 } from '@adea-ai/db'
 import { Effect } from 'effect'
 
+import {
+  externalAgentSharedFileDownloadResponse,
+  externalAgentSharedFileUploadResponse,
+} from '../external-agent-files'
+
 import { provideRequestDatabase } from '../database'
 import { desktopTrustedOrigins, rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
 import {
@@ -292,6 +297,38 @@ export function externalAgentMcpProgram(request: Request): ExternalAgentProgram 
           (id) => nudgeExternalAgentRelay(namespace, id),
           (id, frame) => pushExternalAgentRelayStatus(namespace, id, frame)
         )
+      )
+    })
+  )
+}
+
+/** POST upload of one short-lived shared file for a link the person owns. */
+export function externalAgentSharedFileUploadProgram(
+  request: Request,
+  connectionId: string
+): ExternalAgentProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* principalOf(request)
+      const database = yield* RequestDatabase
+      return yield* database.use((db) =>
+        externalAgentSharedFileUploadResponse(request, db, resolution.principal, connectionId)
+      )
+    })
+  )
+}
+
+/** GET a shared file by its unguessable token. No session: the agent fetches it. */
+export function externalAgentSharedFileDownloadProgram(
+  request: Request,
+  token: string
+): ExternalAgentProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      const database = yield* RequestDatabase
+      return yield* database.use((db) =>
+        externalAgentSharedFileDownloadResponse(request, db, token)
       )
     })
   )

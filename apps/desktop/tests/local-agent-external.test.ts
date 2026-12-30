@@ -1509,6 +1509,138 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(context.relay.revoked).toBe(true)
     expect(local.signedInExternalAgents!.list(CLOUD_WORKSPACE)).toEqual([])
   })
+
+  test('shares an attached file by default, and keeps metadata only when sharing is off or the file is over the cap', async () => {
+    const context = setup()
+    const uploads: unknown[] = []
+    const cloud: ExternalAgentCloud = async (method, path, body) => {
+      if (method === 'POST' && path === `/api/v1/account/external-agents/${CONNECTION}/files`) {
+        uploads.push(body)
+        return {
+          status: 201,
+          body: {
+            url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}`,
+            expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+            sizeBytes: 5,
+          },
+        }
+      }
+      if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
+        return { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+      if (path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`))
+        return { status: 200, body: { agent: { id: CLOUD_AGENT } } }
+      return context.relayCloud(method, path, body)
+    }
+    const store = openLocalAgentStore(':memory:')
+    const keys = new Map<string, string>()
+    const agents = createSignedInExternalAgents({
+      tables: store.signedIn,
+      cloud: () => cloud,
+      secrets: {
+        get: (key) => keys.get(key),
+        set: (key, value) => void keys.set(key, value),
+        delete: (key) => void keys.delete(key),
+      },
+      fetchImpl: context.hook ? (globalThis.fetch as typeof fetch) : fetch,
+    })
+    stops.push(() => {
+      agents.stop()
+      store.close()
+    })
+    const file = join(context.dir, 'notes.txt')
+    writeFileSync(file, 'hello')
+    await agents.connect(CLOUD_WORKSPACE, { provider: 'grok_bot', label: 'Research Bot' })
+    await agents.saveWebhook(CLOUD_WORKSPACE, CLOUD_AGENT, {
+      url: 'https://grok.test/routines/abc/webhook',
+      key: 'routine-key',
+    })
+    await agents.tick()
+    await context.answer(context.hook.received.at(-1)!.body.claim, 'pong', 'reply-ping')
+    await agents.tick()
+    expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(true)
+
+    agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-share',
+      'See this',
+      [],
+      [{ name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5, reference: file }]
+    )
+    await agents.tick()
+    expect(uploads).toHaveLength(1)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([
+      {
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        sizeBytes: 5,
+        url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}`,
+      },
+    ])
+
+    await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, false)
+    expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(false)
+    agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-off',
+      'See this',
+      [],
+      [{ name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5, reference: file }]
+    )
+    await agents.tick()
+    expect(uploads).toHaveLength(1)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([
+      { name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5 },
+    ])
+
+    await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, true)
+    agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-big',
+      'See this',
+      [],
+      [
+        {
+          name: 'big.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: 25 * 1024 * 1024 + 1,
+          reference: file,
+        },
+      ]
+    )
+    await agents.tick()
+    expect(uploads).toHaveLength(1)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([
+      { name: 'big.bin', mimeType: 'application/octet-stream', sizeBytes: 25 * 1024 * 1024 + 1 },
+    ])
+
+    agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-opaque',
+      'See this',
+      [],
+      [
+        {
+          name: 'report.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 12,
+          reference: 'outputs/report',
+        },
+      ]
+    )
+    await agents.tick()
+    expect(uploads).toHaveLength(1)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([
+      { name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: 12 },
+    ])
+  })
 })
 
 describe('linking an agent that is cut off', () => {

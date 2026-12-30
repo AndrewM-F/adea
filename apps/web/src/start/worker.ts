@@ -319,12 +319,17 @@ export default {
   async scheduled(_controller: unknown, workerEnv: unknown): Promise<void> {
     captureWorkerBindings(workerEnv)
     await hydrateSecretStoreBindings(workerEnv)
-    const [{ runScheduledGuestShareSweep }, { runScheduledPush }] = await Promise.all([
+    const [{ runScheduledGuestShareSweep }, { runScheduledPush }, files] = await Promise.all([
       import('../server/guest-share-sweep'),
       import('../server/push/notify'),
+      import('../server/external-agent-files-sweep'),
     ])
     // Each runs whatever becomes of the other; a failure still fails the run, so it shows.
-    const runs = await Promise.allSettled([runScheduledGuestShareSweep(), runScheduledPush()])
+    const runs = await Promise.allSettled([
+      runScheduledGuestShareSweep(),
+      runScheduledPush(),
+      files.runScheduledExternalAgentFileSweep(),
+    ])
     for (const run of runs) if (run.status === 'rejected') throw run.reason
   },
 }

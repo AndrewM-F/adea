@@ -86,6 +86,8 @@ export function externalAgentService(
     | 'pingExternalAgent'
     | 'renewExternalAgentConnector'
     | 'saveExternalAgentWebhook'
+    | 'externalAgentFileSharing'
+    | 'setExternalAgentFileSharing'
   >,
   workspaceId: string,
   onRemoved: () => void
@@ -98,6 +100,9 @@ export function externalAgentService(
     ping: async (agentId) => (await client.pingExternalAgent(workspaceId, agentId)).link,
     connector: (agentId) => client.externalAgentConnector(workspaceId, agentId),
     renewConnector: (agentId) => client.renewExternalAgentConnector(workspaceId, agentId),
+    fileSharing: (agentId) => client.externalAgentFileSharing(workspaceId, agentId),
+    setFileSharing: (agentId, enabled) =>
+      client.setExternalAgentFileSharing(workspaceId, agentId, enabled),
     // Archiving unlinks it too. Only unlinking would leave an "Unlinked" agent in the roster.
     remove: async (agentId) => {
       await client.archiveAgent(workspaceId, agentId)

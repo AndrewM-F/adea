@@ -1,5 +1,15 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, index, jsonb, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core'
 
 import { agents } from './agents'
 import { entityId, timestampColumns } from './conventions'
@@ -262,5 +272,39 @@ export const externalAgentBindings = appSchema.table(
   (table) => [
     unique('external_agent_bindings_connection_unique').on(table.connectionId),
     index('external_agent_bindings_workspace_idx').on(table.workspaceId),
+  ]
+)
+
+/**
+ * A short-lived copy of a file the person attached in an external-agent chat, uploaded by their
+ * desktop so the agent can download it. Readable by octy.ink while it is kept. Deleted by the
+ * sweep after `expires_at` (about 15 minutes), not on the first download, so a retry still works.
+ */
+export const externalAgentSharedFiles = appSchema.table(
+  'external_agent_shared_files',
+  {
+    id: entityId(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => externalAgentConnections.id, { onDelete: 'cascade' }),
+    /** SHA-256 (hex) of the download token in the URL; the token itself is never kept. */
+    tokenDigest: text('token_digest').notNull(),
+    name: text('name').notNull(),
+    mimeType: text('mime_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    /** The file bytes, base64. */
+    content: text('content').notNull(),
+    expiresAt: timestamp('expires_at', { mode: 'date', withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique('external_agent_shared_files_token_unique').on(table.tokenDigest),
+    index('external_agent_shared_files_connection_idx').on(table.connectionId),
+    index('external_agent_shared_files_expiry_idx').on(table.expiresAt),
+    check('external_agent_shared_files_token_digest', sql`${table.tokenDigest} ~ '^[0-9a-f]{64}$'`),
+    check(
+      'external_agent_shared_files_size',
+      sql`${table.sizeBytes} >= 0 and ${table.sizeBytes} <= 26214400`
+    ),
   ]
 )
