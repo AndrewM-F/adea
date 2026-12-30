@@ -371,6 +371,18 @@ export const clientCodeSplitting = {
       test: /@lucide\/solid\/dist\/source\/icons\/(check-check|dot|folder-plus|git-fork|mail-open|share-2)\.jsx$/,
       includeDependenciesRecursively: false,
     },
+    // The terminal's panes draw these, and opening a terminal loads all of them.
+    {
+      name: 'dev-terminal-icons',
+      test: /@lucide\/solid\/dist\/source\/icons\/(calendar|circle-stop|clock|eye|git-merge)\.jsx$/,
+      includeDependenciesRecursively: false,
+    },
+    // The panes beside a session draw these, and opening the first pane loads all of them.
+    {
+      name: 'dev-utility-icons',
+      test: /@lucide\/solid\/dist\/source\/icons\/(corner-left-up|message-square-plus|monitor-smartphone|square-pen)\.jsx$/,
+      includeDependenciesRecursively: false,
+    },
     {
       name: 'workspace-device-icons',
       test: /@lucide\/solid\/dist\/source\/icons\/(folder-open|laptop|link|rotate-cw|server-off)\.jsx$/,
