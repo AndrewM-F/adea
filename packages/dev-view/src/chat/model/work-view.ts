@@ -418,13 +418,26 @@ export function turnWorkSpan(
   }>,
   occurredAt: (eventId: string) => string | undefined
 ): Readonly<{ start: number; end: number }> | undefined {
-  const times: number[] = []
+  let start = Number.POSITIVE_INFINITY
+  let end = Number.NEGATIVE_INFINITY
+  let count = 0
+  let lastValue: string | undefined
+  let lastTime = Number.NaN
   const add = (value: string | undefined) => {
-    const time = value === undefined ? Number.NaN : Date.parse(value)
-    if (Number.isFinite(time)) times.push(time)
+    if (value === undefined) return
+    let time: number
+    if (value === lastValue) time = lastTime
+    else {
+      lastValue = value
+      lastTime = time = Date.parse(value)
+    }
+    if (!Number.isFinite(time)) return
+    if (time < start) start = time
+    if (time > end) end = time
+    count += 1
   }
   add(turn.user?.event?.occurredAt)
   for (const entry of turn.entries) for (const id of entryEventIds(entry)) add(occurredAt(id))
-  if (times.length === 0) return undefined
-  return { start: Math.min(...times), end: Math.max(...times) }
+  if (count === 0) return undefined
+  return { start, end }
 }

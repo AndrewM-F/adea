@@ -1,6 +1,7 @@
 import type { HarnessRun, RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import type { ConversationLaunchInput } from './types'
+import { windowChange } from './window-transition'
 
 /**
  * A session whose harness was launched into a terminal (New session and ⌘⌥T start the CLI as the
@@ -473,4 +474,269 @@ export function nativeCallOpen(events: readonly RuntimeEvent[], harnessRunId: st
     if (event.kind === 'tool.completed' || event.kind === 'tool.failed') open.delete(callId)
   }
   return open.size > 0
+}
+
+/** The five run facts a chat surface derives from one retained window. */
+export type ChatRunStateProjection = Readonly<{
+  events: readonly RuntimeEvent[]
+  terminalRun: SessionTerminalRun | undefined
+  runEnded: boolean
+  awaitingFirstMessage: boolean
+  endedRun: SessionEndedRun | undefined
+}>
+
+export type ChatRunStateCache = Readonly<{
+  derive: (
+    events: readonly RuntimeEvent[],
+    identity: SessionRunIdentity,
+    records?: readonly SessionRunRecord[]
+  ) => ChatRunStateProjection
+}>
+
+/** Kinds whose presence or eviction can change what the run scans report. */
+const RUN_SCAN_KINDS: ReadonlySet<string> = new Set([
+  'run.created',
+  'run.starting',
+  'terminal.transcript_reference',
+  'run.settings_observed',
+  'run.completed',
+  'run.failed',
+  'run.cancelled',
+  'run.disconnected',
+  'session.completed',
+  'session.failed',
+  'session.cancelled',
+  'session.disconnected',
+])
+
+const EMPTY_RUN_RECORDS: readonly SessionRunRecord[] = []
+
+type CachedRunState = {
+  runtimeSessionId: string
+  generation: number
+  terminalId?: string
+  records: readonly SessionRunRecord[]
+  rawEvents: readonly RuntimeEvent[]
+  projection: ChatRunStateProjection
+  filterShows: (harnessRunId: string) => boolean
+  scanShows: (harnessRunId: string) => boolean
+  createdRunId?: string
+  latestEvent?: RuntimeEvent
+  latestRunId?: string
+  latestSeq: bigint
+  nativeCounts: Map<string, number>
+  engagedCounts: Map<string, number>
+}
+
+/**
+ * Caches the five full-window run scans for ChatView. A streamed token (or any
+ * event whose kind cannot move run state) updates the window's filtered event
+ * list, the newest event and the native/engaged membership counts in place; the
+ * full scans run again only when a run-moving kind enters or leaves the window.
+ */
+const build = (
+  events: readonly RuntimeEvent[],
+  identity: SessionRunIdentity,
+  records: readonly SessionRunRecord[]
+): CachedRunState => {
+  const filterShows = sessionRunScope(events, identity, records)
+  const keptRaw: RuntimeEvent[] = []
+  for (const event of events) {
+    const harnessRunId = runIdOf(event)
+    if (harnessRunId === undefined || filterShows(harnessRunId)) keptRaw.push(event)
+  }
+  const kept = keptRaw.length === events.length ? events : keptRaw
+  const scanShows = sessionRunScope(kept, identity, records)
+  const terminalRun = sessionTerminalRun(kept, identity, records)
+  const runEnded = sessionRunEnded(kept, identity)
+  const awaitingFirstMessage = sessionRunAwaitingFirstMessage(kept, identity)
+  const endedRun = sessionEndedRun(kept, identity)
+
+  let createdRunId: string | undefined
+  let createdSeq: bigint | undefined
+  let latestEvent: RuntimeEvent | undefined
+  let latestRunId: string | undefined
+  let latestSeq = -1n
+  const nativeCounts = new Map<string, number>()
+  const engagedCounts = new Map<string, number>()
+  for (const event of kept) {
+    const harnessRunId = runIdOf(event)
+    if (!harnessRunId || !scanShows(harnessRunId)) continue
+    const seq = sequenceOf(event)
+    if (event.kind === 'run.created' && (createdSeq === undefined || seq > createdSeq)) {
+      createdRunId = harnessRunId
+      createdSeq = seq
+    }
+    if (!latestEvent || seq > latestSeq) {
+      latestEvent = event
+      latestRunId = harnessRunId
+      latestSeq = seq
+    }
+    if (event.source === 'native')
+      nativeCounts.set(harnessRunId, (nativeCounts.get(harnessRunId) ?? 0) + 1)
+    if (event.kind === 'turn.user_input' || event.source !== 'host')
+      engagedCounts.set(harnessRunId, (engagedCounts.get(harnessRunId) ?? 0) + 1)
+  }
+  return {
+    runtimeSessionId: identity.runtimeSessionId,
+    generation: identity.generation,
+    ...(identity.terminalId !== undefined ? { terminalId: identity.terminalId } : {}),
+    records,
+    rawEvents: events,
+    projection: { events: kept, terminalRun, runEnded, awaitingFirstMessage, endedRun },
+    filterShows,
+    scanShows,
+    ...(createdRunId !== undefined ? { createdRunId } : {}),
+    ...(latestEvent !== undefined
+      ? { latestEvent, latestRunId: latestRunId!, latestSeq }
+      : { latestSeq }),
+    nativeCounts,
+    engagedCounts,
+  }
+}
+
+export function createChatRunStateCache(): ChatRunStateCache {
+  let state: CachedRunState | undefined
+
+  const recompute = (
+    events: readonly RuntimeEvent[],
+    identity: SessionRunIdentity,
+    records: readonly SessionRunRecord[]
+  ): ChatRunStateProjection => {
+    state = build(events, identity, records)
+    return state.projection
+  }
+
+  return {
+    derive(events, identity, records = []) {
+      const normalizedRecords = records.length === 0 ? EMPTY_RUN_RECORDS : records
+      const current = state
+      if (
+        current === undefined ||
+        current.runtimeSessionId !== identity.runtimeSessionId ||
+        current.generation !== identity.generation ||
+        current.terminalId !== identity.terminalId ||
+        current.records !== normalizedRecords
+      )
+        return recompute(events, identity, normalizedRecords)
+      if (current.rawEvents === events) return current.projection
+
+      const change = windowChange(current.rawEvents, events)
+      if (
+        change.kind === 'reset' ||
+        change.kind === 'prepend' ||
+        (change.kind === 'append' && change.added.length !== 1)
+      )
+        return recompute(events, identity, normalizedRecords)
+      if (change.kind === 'none') {
+        current.rawEvents = events
+        return current.projection
+      }
+
+      const added = change.added[0]!
+      const evicted = change.kind === 'slide' ? change.evicted[0] : undefined
+      if (
+        RUN_SCAN_KINDS.has(added.kind) ||
+        (evicted !== undefined && RUN_SCAN_KINDS.has(evicted.kind))
+      )
+        return recompute(events, identity, normalizedRecords)
+      if (evicted !== undefined && evicted === current.latestEvent)
+        return recompute(events, identity, normalizedRecords)
+
+      const oldKept = current.projection.events
+      const oldAllKept = oldKept === current.rawEvents
+      const evictedKept =
+        evicted !== undefined && (oldAllKept || (oldKept.length > 0 && oldKept[0] === evicted))
+      const addedRunId = runIdOf(added)
+      const addedKept = addedRunId === undefined || current.filterShows(addedRunId)
+
+      let nextKept: readonly RuntimeEvent[]
+      if (evicted === undefined) {
+        if (addedKept) {
+          if (oldAllKept) nextKept = events
+          else nextKept = [...oldKept, added]
+        } else {
+          nextKept = oldKept
+        }
+      } else {
+        const rest = evictedKept ? oldKept.slice(1) : oldKept
+        if (addedKept) nextKept = [...rest, added]
+        else nextKept = rest
+        if (nextKept.length === events.length) nextKept = events
+      }
+
+      const shownInScans = (event: RuntimeEvent): string | undefined => {
+        const harnessRunId = runIdOf(event)
+        return harnessRunId && current.scanShows(harnessRunId) ? harnessRunId : undefined
+      }
+
+      const previousLatestRunId = current.latestRunId
+      let nativeMembershipChanged = false
+      const adjustNative = (harnessRunId: string, delta: number) => {
+        const before = current.nativeCounts.get(harnessRunId) ?? 0
+        const after = before + delta
+        if (after > 0) current.nativeCounts.set(harnessRunId, after)
+        else current.nativeCounts.delete(harnessRunId)
+        if (before > 0 !== after > 0) nativeMembershipChanged = true
+      }
+      const adjustEngaged = (harnessRunId: string, delta: number) => {
+        const before = current.engagedCounts.get(harnessRunId) ?? 0
+        const after = before + delta
+        if (after > 0) current.engagedCounts.set(harnessRunId, after)
+        else current.engagedCounts.delete(harnessRunId)
+      }
+
+      const createdRunId = current.createdRunId
+      const engagedBefore =
+        createdRunId !== undefined && (current.engagedCounts.get(createdRunId) ?? 0) > 0
+
+      const removeEvent = (event: RuntimeEvent) => {
+        const harnessRunId = shownInScans(event)
+        if (harnessRunId === undefined) return
+        if (event.source === 'native') adjustNative(harnessRunId, -1)
+        if (event.kind === 'turn.user_input' || event.source !== 'host')
+          adjustEngaged(harnessRunId, -1)
+      }
+      const addEvent = (event: RuntimeEvent) => {
+        const harnessRunId = shownInScans(event)
+        if (harnessRunId === undefined) return
+        const seq = sequenceOf(event)
+        if (!current.latestEvent || seq > current.latestSeq) {
+          current.latestEvent = event
+          current.latestRunId = harnessRunId
+          current.latestSeq = seq
+        }
+        if (event.source === 'native') adjustNative(harnessRunId, 1)
+        if (event.kind === 'turn.user_input' || event.source !== 'host')
+          adjustEngaged(harnessRunId, 1)
+      }
+      if (evicted !== undefined && evictedKept) removeEvent(evicted)
+      if (addedKept) addEvent(added)
+
+      const engagedAfter =
+        createdRunId !== undefined && (current.engagedCounts.get(createdRunId) ?? 0) > 0
+      if (createdRunId === undefined && previousLatestRunId !== current.latestRunId)
+        return recompute(events, identity, normalizedRecords)
+
+      const awaitingFirstMessage =
+        engagedBefore !== engagedAfter
+          ? sessionRunAwaitingFirstMessage(nextKept, identity)
+          : current.projection.awaitingFirstMessage
+      const terminalRun =
+        !createdRunId && nativeMembershipChanged
+          ? sessionTerminalRun(nextKept, identity, normalizedRecords)
+          : current.projection.terminalRun
+
+      const projection: ChatRunStateProjection = {
+        events: nextKept,
+        terminalRun,
+        runEnded: current.projection.runEnded,
+        awaitingFirstMessage,
+        endedRun: current.projection.endedRun,
+      }
+      current.rawEvents = events
+      current.projection = projection
+      return projection
+    },
+  }
 }

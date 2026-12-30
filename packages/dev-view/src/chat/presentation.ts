@@ -9,6 +9,7 @@ import type {
 import { commandEnds, exitReport, type CommandEnd, type ExitReport } from './model/command-exit'
 import { projectActivityResult, type ChatResult } from './model/results'
 import { stripTerminalControls } from './model/terminal-style'
+import { windowChange } from './model/window-transition'
 import { classifyToolCall } from './model/work-log'
 import {
   decodeConversationCheckpoint,
@@ -786,13 +787,15 @@ const normalize = (value: string) => value.replace(/\r\n?/g, '\n')
 // separator is ambiguous: the missing prefix/suffix may complete a match.
 // Fail closed rather than weakening either pattern's semantics.
 const ambiguous = (leftRaw: string, rightRaw: string, context: string) => {
-  const left = normalize(leftRaw)
-  const right = normalize(rightRaw)
   const leftAtLimit = leftRaw.length >= MAX_CROSS_DELTA_CONTEXT
   const rightAtLimit = rightRaw.length >= MAX_CROSS_DELTA_CONTEXT
+  if (!leftAtLimit && !rightAtLimit) return false
+  const left = normalize(leftRaw)
   const possibleBearerPrefix = /^(?:earer|arer|rer|er|r)\s*$/i.test(left)
   const ambiguousLeftBoundary =
     leftAtLimit && (/^\s/.test(left) || possibleBearerPrefix || left.startsWith('-'))
+  if (!rightAtLimit) return ambiguousLeftBoundary
+  const right = normalize(rightRaw)
   const ambiguousPemRightBoundary =
     rightAtLimit && right.endsWith('-') && context.includes('-----BEGIN ')
   return ambiguousLeftBoundary || ambiguousPemRightBoundary
@@ -878,6 +881,25 @@ export function redactAssistantDeltaFragments(
     )
   }
 
+  // A streamed delta appends to a growing streak. An earlier fragment's cached answer only
+  // changes when the appended text can complete a match that crosses the old context end
+  // (or the right window reaches its fail-closed boundary). Check that once over the joined
+  // streak instead of rescanning every fragment's whole context on every token.
+  const canReuseAppend = joined.length <= BODY_SCAN_WINDOW && !joined.includes('\r')
+  let joinedSpans: RedactionSpan[] | undefined
+  let crossingEnds: Map<number, boolean> | undefined
+  const crossesJoinedEnd = (oldEnd: number): boolean => {
+    if (oldEnd >= joined.length) return false
+    joinedSpans ??= redactionSpans(joined)
+    let crossing = crossingEnds?.get(oldEnd)
+    if (crossing === undefined) {
+      crossing = joinedSpans.some((span) => span.start < oldEnd && span.end > oldEnd)
+      crossingEnds ??= new Map()
+      crossingEnds.set(oldEnd, crossing)
+    }
+    return crossing
+  }
+
   return items.map((item, index) => {
     const fragment = raw[index]
     if (fragment === undefined) return { truncated: item.bodyTruncated === true }
@@ -905,6 +927,38 @@ export function redactAssistantDeltaFragments(
       cached.continuesNext === continuesNext
     )
       return cached.result
+    if (
+      canReuseAppend &&
+      cached !== undefined &&
+      cached.fragment === fragment &&
+      cached.bodyTruncated === item.bodyTruncated &&
+      cached.leftRaw === leftRaw &&
+      !cached.continuesCr &&
+      !cached.continuesNext &&
+      !continuesCr &&
+      !continuesNext &&
+      cached.rightRaw.length < MAX_CROSS_DELTA_CONTEXT &&
+      rightRaw.length > cached.rightRaw.length &&
+      rightRaw.startsWith(cached.rightRaw)
+    ) {
+      const oldEnd = (starts[index] ?? 0) + fragment.length + cached.rightRaw.length
+      const saturatedAmbiguous =
+        rightRaw.length === MAX_CROSS_DELTA_CONTEXT &&
+        rightRaw.endsWith('-') &&
+        (leftRaw + fragment + rightRaw).includes('-----BEGIN ')
+      if (!saturatedAmbiguous && !crossesJoinedEnd(oldEnd)) {
+        deltaRedactions.set(cacheKey, {
+          fragment,
+          bodyTruncated: item.bodyTruncated,
+          leftRaw,
+          rightRaw,
+          continuesCr,
+          continuesNext,
+          result: cached.result,
+        })
+        return cached.result
+      }
+    }
     const result = redactAssistantDeltaFragment(
       item,
       fragment,
@@ -1178,6 +1232,29 @@ function responseReferences(event: RuntimeEvent, body: string): ChatResponseRefe
   }
 }
 
+/** The fallback row a terminal-only session shows before its structured window. */
+function terminalFallbackRow(): ChatTranscriptItem {
+  return {
+    id: 'terminal-fallback',
+    role: 'status',
+    kind: 'session.disconnected',
+    label: 'Terminal transcript projection',
+    text: 'Structured runtime events are unavailable for this session.',
+  }
+}
+
+function projectedRowFor(event: RuntimeEvent): ChatTranscriptItem {
+  let row = projectedRows.get(event)
+  if (row === undefined) {
+    // A row is a function of its event alone, and the accumulator keeps the
+    // same event objects across frames: project (and redact) each one once,
+    // not once per streamed frame for the whole window.
+    row = projectEventRow(event)
+    projectedRows.set(event, row)
+  }
+  return row
+}
+
 /**
  * Render only known, bounded fields from runtime events. An unrecognised kind
  * has no trusted payload schema, so it is retained as a wire-kind-only row.
@@ -1199,29 +1276,149 @@ export function projectTranscriptEvents(
       rows.push(withheldRow(event))
       continue
     }
-    // A row is a function of its event alone, and the accumulator keeps the
-    // same event objects across frames: project (and redact) each one once,
-    // not once per streamed frame for the whole window.
-    let row = projectedRows.get(event)
-    if (row === undefined) {
-      row = projectEventRow(event)
-      projectedRows.set(event, row)
-    }
-    rows.push(row)
+    rows.push(projectedRowFor(event))
   }
   if (session?.projection === 'terminal_fallback' && rows.every((row) => row.role !== 'status')) {
-    return [
-      {
-        id: 'terminal-fallback',
-        role: 'status',
-        kind: 'session.disconnected',
-        label: 'Terminal transcript projection',
-        text: 'Structured runtime events are unavailable for this session.',
-      },
-      ...rows,
-    ]
+    return [terminalFallbackRow(), ...rows]
   }
   return rows
+}
+
+export type TranscriptRowProjection = Readonly<{
+  project: (
+    events: readonly RuntimeEvent[],
+    session?: Pick<RuntimeSession, 'projection'>,
+    context?: Readonly<{ assistantContextLost?: boolean }>
+  ) => readonly ChatTranscriptItem[]
+}>
+
+/**
+ * The row projection for one mounted transcript. A streamed event appends to the
+ * retained window (and a full window evicts its oldest), so rows for retained
+ * events are reused directly without walking the window again. Any other change
+ * (a history page, a resync, lost assistant context, the terminal fallback)
+ * rebuilds through the same per-event row cache.
+ */
+export function createTranscriptRowProjection(): TranscriptRowProjection {
+  let previousEvents: readonly RuntimeEvent[] | undefined
+  let previousAligned: readonly (ChatTranscriptItem | undefined)[] = []
+  let previousRows: readonly ChatTranscriptItem[] = []
+  let previousResult: readonly ChatTranscriptItem[] = []
+  let previousLost = false
+  let previousProjection: RuntimeSession['projection'] | undefined
+  let ready = false
+
+  const rowsFor = (events: readonly RuntimeEvent[]) => {
+    const aligned: (ChatTranscriptItem | undefined)[] = []
+    const rows: ChatTranscriptItem[] = []
+    for (const event of events) {
+      if (event.classification === 'credential') {
+        aligned.push(undefined)
+        continue
+      }
+      const row = projectedRowFor(event)
+      aligned.push(row)
+      rows.push(row)
+    }
+    return { aligned, rows }
+  }
+
+  const rebuild = (
+    events: readonly RuntimeEvent[],
+    session: Pick<RuntimeSession, 'projection'> | undefined,
+    context: Readonly<{ assistantContextLost?: boolean }> | undefined
+  ): readonly ChatTranscriptItem[] => {
+    const rows: ChatTranscriptItem[] = []
+    const aligned: (ChatTranscriptItem | undefined)[] = []
+    let missingPrefix = context?.assistantContextLost === true
+    for (const event of events) {
+      if (event.kind !== 'turn.assistant_delta') missingPrefix = false
+      if (event.classification === 'credential') {
+        aligned.push(undefined)
+        continue
+      }
+      if (missingPrefix) {
+        const row = withheldRow(event)
+        aligned.push(row)
+        rows.push(row)
+        continue
+      }
+      const row = projectedRowFor(event)
+      aligned.push(row)
+      rows.push(row)
+    }
+    const projection = session?.projection
+    const result =
+      projection === 'terminal_fallback' && rows.every((row) => row.role !== 'status')
+        ? [terminalFallbackRow(), ...rows]
+        : rows
+    previousEvents = events
+    previousAligned = aligned
+    previousRows = rows
+    previousResult = result
+    previousLost = missingPrefix || context?.assistantContextLost === true
+    previousProjection = projection
+    ready = true
+    return result
+  }
+
+  return {
+    project(events, session, context) {
+      const lost = context?.assistantContextLost === true
+      const projection = session?.projection
+      if (
+        !ready ||
+        lost ||
+        previousLost ||
+        projection === 'terminal_fallback' ||
+        previousProjection === 'terminal_fallback'
+      )
+        return rebuild(events, session, context)
+
+      const change = windowChange(previousEvents, events)
+      if (change.kind === 'reset') return rebuild(events, session, context)
+      if (change.kind === 'none') {
+        previousEvents = events
+        return previousResult
+      }
+
+      let nextAligned: (ChatTranscriptItem | undefined)[]
+      let nextRows: readonly ChatTranscriptItem[]
+      let visibleChanged = false
+      if (change.kind === 'append') {
+        const { aligned, rows } = rowsFor(change.added)
+        nextAligned = [...previousAligned, ...aligned]
+        if (rows.length === 0) nextRows = previousRows
+        else {
+          nextRows = [...previousRows, ...rows]
+          visibleChanged = true
+        }
+      } else if (change.kind === 'prepend') {
+        const { aligned, rows } = rowsFor(change.added)
+        nextAligned = [...aligned, ...previousAligned]
+        if (rows.length === 0) nextRows = previousRows
+        else {
+          nextRows = [...rows, ...previousRows]
+          visibleChanged = true
+        }
+      } else {
+        const evictedVisible = previousAligned[0] !== undefined
+        const { aligned, rows } = rowsFor(change.added)
+        nextAligned = [...previousAligned.slice(1), ...aligned]
+        if (!evictedVisible && rows.length === 0) nextRows = previousRows
+        else {
+          nextRows = [...previousRows.slice(evictedVisible ? 1 : 0), ...rows]
+          visibleChanged = true
+        }
+      }
+      previousEvents = events
+      previousAligned = nextAligned
+      previousRows = nextRows
+      previousProjection = projection
+      if (visibleChanged) previousResult = nextRows
+      return visibleChanged ? nextRows : previousRows
+    },
+  }
 }
 
 const projectedRows = new WeakMap<RuntimeEvent, ChatTranscriptItem>()
