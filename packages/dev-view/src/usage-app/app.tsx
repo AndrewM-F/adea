@@ -62,6 +62,7 @@ import {
 } from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
+import { visibleTimer } from '../polling'
 import { createRuntimeAnswered, runtimeStoppedText } from '../runtime-answered'
 import { createShownResource } from '../shown-resource'
 import { CcusageMark } from './ccusage-mark'
@@ -185,8 +186,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     tick()
     return props.now?.() ?? new Date()
   }
-  const ticker = setInterval(() => setTick((count) => count + 1), 30_000)
-  onCleanup(() => clearInterval(ticker))
+  onCleanup(visibleTimer(() => setTick((count) => count + 1), 30_000))
   const today = createMemo(() => localDay(now()))
   const [preferences, setPreferencesSignal] = createSignal(readPreferences(storage))
   const setPreferences = (next: Partial<Preferences>) => {

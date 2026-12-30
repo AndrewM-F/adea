@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test'
 import { createRoot, createSignal, flush } from 'solid-js'
 
-import { createDebouncedRefresh, createLatest, createPoll } from '../src/polling'
+import { createDebouncedRefresh, createLatest, createPoll, visibleTimer } from '../src/polling'
 import { pause } from './until'
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
@@ -208,6 +208,55 @@ describe('createLatest', () => {
     await sleep(20)
     await reads
     expect(shown).toBe('new')
+  })
+})
+
+describe('visibleTimer', () => {
+  test('runs while visible, keeps no timer hidden, and catches up once on return', async () => {
+    let ticks = 0
+    let stop!: () => void
+    const dispose = createRoot((halt) => {
+      stop = visibleTimer(() => {
+        ticks += 1
+      }, 10)
+      return halt
+    })
+    expect(ticks).toBe(0)
+    await sleep(25)
+    expect(ticks).toBe(2)
+
+    setHidden(true)
+    const hiddenAt = ticks
+    await sleep(60)
+    expect(ticks).toBe(hiddenAt)
+
+    setHidden(false)
+    expect(ticks).toBe(hiddenAt + 1)
+    await sleep(20)
+    expect(ticks - hiddenAt).toBe(3)
+
+    stop()
+    const stoppedAt = ticks
+    await sleep(30)
+    setHidden(true)
+    setHidden(false)
+    expect(ticks).toBe(stoppedAt)
+    dispose()
+  })
+
+  test('keeps its cadence on a visible page with no input', async () => {
+    let ticks = 0
+    const dispose = createRoot((halt) => {
+      visibleTimer(() => {
+        ticks += 1
+      }, 10)
+      return halt
+    })
+    // Far past the shared idle threshold, still visible and untouched.
+    jest.setSystemTime(Date.UTC(9999, 0, 1))
+    await sleep(30)
+    expect(ticks).toBe(3)
+    dispose()
   })
 })
 

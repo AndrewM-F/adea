@@ -75,6 +75,7 @@ import type { CliAgent } from './agents'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import { LaunchMenu, type TerminalLaunchOptions } from './toolbar-menus'
 import { SourceDictationButton, type DictationSource } from '../dictation'
+import { visibleTimer } from '../polling'
 import { isImeComposing } from './pane-keys'
 import { agentToolbarSide, toolbarPreferences, type AgentToolbarItem } from './toolbar-preferences'
 import { displayPath, folderName, formatDuration, type BlockSnapshot } from './command-blocks'
@@ -611,8 +612,7 @@ export function CommandInput(props: {
 
 function Elapsed(props: { since: number }): JSX.Element {
   const [now, setNow] = createSignal(Date.now())
-  const timer = setInterval(() => setNow(Date.now()), 1000)
-  onCleanup(() => clearInterval(timer))
+  onCleanup(visibleTimer(() => setNow(Date.now()), 1000))
   const elapsed = () => Math.floor((now() - props.since) / 1000) * 1000
   return <>{elapsed() < 1000 ? '0s' : formatDuration(elapsed())}</>
 }
@@ -755,8 +755,7 @@ function createToolbarClock(): () => Date {
     (shown) => {
       if (!shown) return
       setNow(new Date())
-      const timer = setInterval(() => setNow(new Date()), 15_000)
-      return () => clearInterval(timer)
+      return visibleTimer(() => setNow(new Date()), 15_000)
     }
   )
   return now
