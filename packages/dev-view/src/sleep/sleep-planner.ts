@@ -66,15 +66,38 @@ const ENDED_SESSION_STATES: ReadonlySet<string> = new Set([
  */
 export type SleepRefusal = Readonly<{ reason: string; busy?: true }>
 
-/** Why a session cannot sleep now, or its candidate when it can. */
-export function sleepCandidateFor(
+/**
+ * The runs of each session, grouped once per run snapshot. Filtering the whole list for every
+ * session made a scheduler pass sessions × runs (500 sessions × 2,000 runs).
+ */
+const runsBySessionCache = new WeakMap<
+  readonly SleepPlanRun[],
+  ReadonlyMap<string, SleepPlanRun[]>
+>()
+const noRuns: readonly SleepPlanRun[] = []
+
+function runsBySession(runs: readonly SleepPlanRun[]): ReadonlyMap<string, SleepPlanRun[]> {
+  const known = runsBySessionCache.get(runs)
+  if (known) return known
+  const grouped = new Map<string, SleepPlanRun[]>()
+  for (const run of runs) {
+    const sessionId = run.runtimeSessionId
+    const own = grouped.get(sessionId)
+    if (own) own.push(run)
+    else grouped.set(sessionId, [run])
+  }
+  runsBySessionCache.set(runs, grouped)
+  return grouped
+}
+
+/** Why a session cannot sleep now, or its candidate when it can, given only its own runs. */
+function sleepCandidateFromOwnRuns(
   session: SleepPlanSession,
-  runs: readonly SleepPlanRun[]
+  own: readonly SleepPlanRun[]
 ): SleepCandidate | SleepRefusal {
   if (ENDED_SESSION_STATES.has(session.state)) return { reason: 'The session has ended.' }
   if (session.sleeping) return { reason: 'The session is already asleep.' }
   if (session.hasActivity !== true) return { reason: 'Nothing was asked in this session yet.' }
-  const own = runs.filter((run) => run.runtimeSessionId === session.id)
   const active = own.filter((run) => ACTIVE_RUN_STATES.has(run.state))
   if (active.length === 0) return { reason: 'No agent is running in this session.' }
   if (active.length > 1) return { reason: 'More than one agent is active in this session.' }
@@ -99,6 +122,14 @@ export function sleepCandidateFor(
   }
 }
 
+/** Why a session cannot sleep now, or its candidate when it can. */
+export function sleepCandidateFor(
+  session: SleepPlanSession,
+  runs: readonly SleepPlanRun[]
+): SleepCandidate | SleepRefusal {
+  return sleepCandidateFromOwnRuns(session, runsBySession(runs).get(session.id) ?? noRuns)
+}
+
 export function isSleepCandidate(value: SleepCandidate | SleepRefusal): value is SleepCandidate {
   return 'harnessRunId' in value
 }
@@ -115,11 +146,12 @@ export function planIdleSleep(input: {
   limit?: number
 }): SleepCandidate[] {
   const limit = input.limit ?? SLEEP_PLAN_BATCH
+  const grouped = runsBySession(input.runs)
   const planned: SleepCandidate[] = []
   for (const session of input.sessions) {
     if (planned.length >= limit) break
     if (input.shownSessionIds.has(session.id) || input.inFlight.has(session.id)) continue
-    const candidate = sleepCandidateFor(session, input.runs)
+    const candidate = sleepCandidateFromOwnRuns(session, grouped.get(session.id) ?? noRuns)
     if (isSleepCandidate(candidate)) planned.push(candidate)
   }
   return planned
