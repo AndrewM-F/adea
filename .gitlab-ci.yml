@@ -1738,6 +1738,31 @@ linux-package-feeds:
       - linux-package-feeds/apt/adea/dists/
       - linux-package-feeds/rpm/adea/stable/x86_64/repodata/
 
+# octy.ink follows main: every merge asks test-suite to make octy.ink match main's newest commit, its
+# database first (docs/octy-web-release.md there). The credentials, the checks and the ticket for an update
+# that stopped live in test-suite; this job only starts it. It passes no commit, because the release always
+# takes the newest one. A start that got lost is made good by the next merge, so it never fails or cancels
+# main's pipeline.
+octy-web-release:
+  stage: build
+  allow_failure: true
+  needs: []
+  inherit:
+    default: false
+    variables: false
+  rules:
+    - if: $SHADOW_EXPECTED_SHA || $ADEA_QUALIFICATION == "1"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_TAG == null
+    - when: never
+  variables:
+    OCTY_WEB_RELEASE: '1'
+  trigger:
+    project: adea-ai/factory/test-suite
+    branch: main
+    forward:
+      pipeline_variables: false
+
 # Health probe for the shared Mac runner (not part of any release: it only runs when a pipeline
 # passes MACOS_RUNNER_PROBE=1, which no schedule or project variable sets). Its one job is to say
 # whether the runner has the release toolchain, before a release tag discovers it does not.

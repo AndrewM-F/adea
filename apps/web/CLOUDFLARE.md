@@ -97,13 +97,13 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    Keep dashboard and config in agreement, otherwise CLI deploys miss the
    Worker. The name
    `adea-web` now belongs to the static company site in `adea-ai/site`.
-2. **Protected deployment.** The GitLab validation pipeline builds the
-   deployable Worker without credentials. The reviewed production path is
+2. **Deployment from main.** Every merge to `main` starts `octy-web-release`,
+   which asks `adea-ai/factory/test-suite` to make octy.ink match the newest
+   commit: pending migrations first (rehearsed, backed up, applied), then the
+   Worker, then a check of octy.ink. An update that stops opens one ticket
+   there. Its `docs/octy-web-release.md` has the steps and the restore path.
    [Local Release](https://gitlab.com/adea-ai/misc/local-release), step
-   `release-local.sh web adea`. It starts in dry-run mode. Production
-   deployment requires verified GitLab evidence, the scoped Cloudflare
-   credentials and explicit operator activation. The old GitHub Actions
-   workflow is no longer executable.
+   `release-local.sh web adea`, is the fallback by hand.
 3. **Hyperdrive (edge connection pooling).** `adea-db` (id in `wrangler.jsonc`)
    fronts the Railway-managed PostgreSQL. Hyperdrive provides the pooling, so
    the origin is the database's own direct endpoint. The intended runtime role

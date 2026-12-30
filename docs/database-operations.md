@@ -35,7 +35,7 @@ The running version of octy.ink keeps serving while its database changes, so a c
 4. Initialize Better Auth through its separate operator command: plan first, then `bun run --cwd packages/auth schema-init -- --apply` with a migration URL whose single-schema search path is `auth`.
 5. Verify runtime capabilities and schema readiness before application traffic uses new objects.
 
-Production migrations run from the `web-db adea` step of the Local Release. No CI workflow in this repository reads the production `DATABASE_MIGRATION_URL`. Credentials must not enter repository files, command arguments, logs, receipts, or chat. The public CA certificate contains no private key or credential.
+Production migrations run by themselves after a merge to `main`: the `octy-web-release` pipeline of `adea-ai/factory/test-suite` tries them on a disposable database, backs up production, applies them with `db:migrate` and checks the ledger before it deploys the code. The steps above are for a new database, or for a change by hand with the `web-db adea` step of the Local Release. No CI workflow in this repository reads the production `DATABASE_MIGRATION_URL`. Credentials must not enter repository files, command arguments, logs, receipts, or chat. The public CA certificate contains no private key or credential.
 
 ## Out-of-band index builds
 
