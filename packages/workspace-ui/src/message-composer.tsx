@@ -1,4 +1,3 @@
-import { foldSearchText } from '@adea-ai/ui/lib/text'
 import { appendArtifactPage, type ArtifactOlderPages } from '@adea-ai/data'
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
 import { Check } from '@lucide/solid'
@@ -40,7 +39,12 @@ import {
 } from './composer-voice'
 import { attachmentsOf, changeAttachments } from './composer-keep'
 import { submissionIdentity } from './composer-submission-identity'
-import { openMentionStart, parseAgentMentions } from './workspace-text-match'
+import {
+  foldAgentNames,
+  matchAgentMentions,
+  openMentionStart,
+  parseAgentMentions,
+} from './workspace-text-match'
 import { createNoticeToast, notifyWarning } from '@adea-ai/app-ui/lib/notify'
 
 const ComposerMentionList = lazy(() => import('./composer-mention-list'))
@@ -303,10 +307,17 @@ export function MessageComposer(props: {
   createEffect(mentionKey, () => {
     setMentionClosed(false)
   })
+  // Folding each Agent's name is the expensive part of the @ list; keep it beside the catalog so
+  // typing a query only folds the query.
+  const mentionCatalog = createMemo(() => {
+    const agents = props.agents
+    return { agents, foldedNames: foldAgentNames(agents) }
+  })
   const mentionSuggestions = createMemo(() => {
-    if (openMention() === undefined || mentionClosed()) return []
-    const query = foldSearchText(props.draft.slice(openMention()! + 1))
-    return props.agents.filter(({ name }) => foldSearchText(name).includes(query)).slice(0, 5)
+    const start = openMention()
+    if (start === undefined || mentionClosed()) return []
+    const { agents, foldedNames } = mentionCatalog()
+    return matchAgentMentions(agents, foldedNames, props.draft.slice(start + 1))
   })
 
   // Marked as handled, so the thread behind the composer stays open.
