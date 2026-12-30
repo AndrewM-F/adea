@@ -120,8 +120,23 @@ bun -e '
     if (rows.length !== 1) throw new Error(name + " is not in the release")
     console.log([name, rows[0].size, rows[0].sha256].join("\t"))
   }' "$work/published.json" "$work/release.json" "$tag" "$deb" "$archive" > "$work/assets.tsv"
+fetch_listed() { # <key> <file>; retries transient HTTPS misses for manifest-listed assets
+  if [[ "$feed" != https://* ]]; then
+    fetch "$1" "$2"
+    return
+  fi
+  local wait
+  local -a retry_delays=()
+  IFS=' ' read -r -a retry_delays <<< "${ADEA_FEEDS_RETRY_DELAYS:-2 5}"
+  for wait in "${retry_delays[@]}" ''; do
+    if fetch "$1" "$2"; then return 0; fi
+    [ -n "$wait" ] || return 1
+    sleep "$wait"
+  done
+}
+
 while IFS=$'\t' read -r name size digest; do
-  fetch "$tag/$name" "$work/sources/$name" || { say "refusing: could not fetch $name"; exit 1; }
+  fetch_listed "$tag/$name" "$work/sources/$name" || { say "refusing: could not fetch $name"; exit 1; }
   [ "$(stat -c %s "$work/sources/$name")" = "$size" ] && [ "$(sha256 "$work/sources/$name")" = "$digest" ] ||
     { say "refusing: $name differs from the release manifest"; exit 1; }
 done < "$work/assets.tsv"

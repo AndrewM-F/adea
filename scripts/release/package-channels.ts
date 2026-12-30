@@ -180,7 +180,15 @@ export function stage(
   env: Env = process.env,
   fetchTag: FetchReleaseTag = fetch
 ) {
-  return tools().stageChannels({ rolloutPath, ...options }, env, fetchTag)
+  const feed =
+    options.feed?.startsWith('https://') && !options.feed.endsWith('/')
+      ? `${options.feed}/`
+      : options.feed
+  return tools().stageChannels(
+    { rolloutPath, ...options, ...(feed ? { feed } : {}) },
+    env,
+    fetchTag
+  )
 }
 
 export async function rehearse(out?: string, dir = toolsDir): Promise<string[]> {
