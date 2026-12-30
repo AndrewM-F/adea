@@ -80,13 +80,17 @@
       "automerge": false
     },
     {
-      "description": "The Pi host is an internal Control Plane runtime, so it opens at any time like other Adea packages: its own group, no auto-merge; a human merges once the gates pass.",
+      "description": "The Pi host is an internal Control Plane runtime, so it opens at any time like other Adea packages, in its own group, and merges by itself once the gates pass. An open one makes the nightly run skip Adea, so it must not wait for a person.",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["adea-ai/ade/control-plane"],
       "groupName": "pi host",
       "labels": ["dependencies", "bundled-runtimes"],
+      "addLabels": ["auto-merge"],
       "schedule": ["at any time"],
-      "automerge": false
+      "draftPR": false,
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
     },
     {
       "matchManagers": ["custom.regex"],
