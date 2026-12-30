@@ -39,6 +39,36 @@ function validSequence(value: unknown): value is string {
     typeof value === 'string' && uint64.test(value) && BigInt(value) <= 18_446_744_073_709_551_615n
   )
 }
+const canonicalSequence = /^(?:0|[1-9]\d*)$/
+function compareCanonicalSequences(left: string, right: string): number {
+  if (left.length !== right.length) return left.length < right.length ? -1 : 1
+  return left < right ? -1 : left > right ? 1 : 0
+}
+function lowerBoundBySequence(records: readonly RuntimeEvent[], seq: string): number {
+  let low = 0
+  let high = records.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (compareCanonicalSequences(records[middle]!.seq, seq) < 0) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+function deeplyFrozen(value: unknown, seen = new WeakSet<object>()): boolean {
+  if (value === null || typeof value !== 'object') return true
+  if (!Object.isFrozen(value)) return false
+  if (seen.has(value)) return true
+  seen.add(value)
+  for (const child of Object.values(value)) if (!deeplyFrozen(child, seen)) return false
+  return true
+}
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) deepFreeze(child)
+  }
+  return value
+}
 
 export function createSessionHistoryReader(input: {
   dataDir: string
@@ -89,6 +119,30 @@ export function createSessionHistoryReader(input: {
       return refuse('invalid_state')
     }
   }
+  // Event-log projections are deeply frozen and shared across reads; caching their bounded page
+  // form and byte cost keeps repeated pages from re-filtering and re-serializing the same payload.
+  const pageEvents = new WeakMap<RuntimeEvent, { event: RuntimeEvent; cost: number }>()
+  const pageEvent = (event: RuntimeEvent): { event: RuntimeEvent; cost: number } => {
+    const cached = pageEvents.get(event)
+    if (cached !== undefined) return cached
+    const projected = transcriptEvent(event)
+    const json = JSON.stringify(projected)
+    // UTF-8 bytes are never fewer than the string's UTF-16 length, so an over-limit JSON string
+    // need not be scanned again; its page cost is the small bounded replacement's size.
+    const size = json.length > PAGE_BYTES ? json.length : Buffer.byteLength(json)
+    let entry: { event: RuntimeEvent; cost: number }
+    if (size > PAGE_BYTES) {
+      const bounded = { ...projected, payload: { omitted: 'history_payload_limit' } }
+      entry = { event: bounded, cost: Buffer.byteLength(JSON.stringify(bounded)) }
+    } else {
+      entry = { event: projected, cost: size }
+    }
+    if (deeplyFrozen(event)) {
+      deepFreeze(entry.event)
+      pageEvents.set(event, entry)
+    }
+    return entry
+  }
   return (runtimeSessionId: string, options: RuntimeHistoryRead): RuntimeEventHistoryPage => {
     if (
       !Number.isSafeInteger(options.generation) ||
@@ -98,13 +152,30 @@ export function createSessionHistoryReader(input: {
       (options.beforeSequence !== undefined && !validSequence(options.beforeSequence))
     )
       refuse('invalid_state')
-    const records = input
-      .readAll()
-      .filter(
-        (event) =>
-          event.runtimeSessionId === runtimeSessionId && event.generation === options.generation
-      )
-      .toSorted((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1))
+    const matched: RuntimeEvent[] = []
+    let ordered = true
+    let previousSequence: string | undefined
+    for (const event of input.readAll()) {
+      if (event.runtimeSessionId !== runtimeSessionId || event.generation !== options.generation)
+        continue
+      matched.push(event)
+      if (!ordered) continue
+      const seq = event.seq
+      if (!canonicalSequence.test(seq)) {
+        ordered = false
+        continue
+      }
+      if (previousSequence !== undefined && compareCanonicalSequences(previousSequence, seq) >= 0) {
+        ordered = false
+        continue
+      }
+      previousSequence = seq
+    }
+    // The event log yields a session's records in sequence order. Arbitrary readAll inputs keep
+    // the exact historical sort, including duplicate or non-canonical sequence strings.
+    const records = ordered
+      ? matched
+      : matched.toSorted((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1))
     const first = records[0]
     const last = records.at(-1)
     let cursor: Cursor
@@ -138,27 +209,43 @@ export function createSessionHistoryReader(input: {
         limit: options.limit ?? 100,
       }
     }
-    const candidates = records.filter(
-      (event) =>
-        BigInt(event.seq) < BigInt(cursor.before) && BigInt(event.seq) >= BigInt(cursor.floor)
-    )
     const selected: RuntimeEvent[] = []
     let bytes = 0
     let expected = BigInt(cursor.before) - 1n
-    for (const event of candidates.toReversed()) {
-      if (BigInt(event.seq) !== expected) refuse('resync_required')
-      const projected = transcriptEvent(event)
-      const size = new TextEncoder().encode(JSON.stringify(projected)).byteLength
-      const bounded =
-        size > PAGE_BYTES
-          ? { ...projected, payload: { omitted: 'history_payload_limit' } }
-          : projected
-      const cost =
-        size > PAGE_BYTES ? new TextEncoder().encode(JSON.stringify(bounded)).byteLength : size
-      if (selected.length >= cursor.limit || bytes + cost > PAGE_BYTES) break
-      selected.unshift(bounded)
-      bytes += cost
-      expected -= 1n
+    if (ordered && canonicalSequence.test(cursor.before) && canonicalSequence.test(cursor.floor)) {
+      const start = lowerBoundBySequence(records, cursor.floor)
+      const end = lowerBoundBySequence(records, cursor.before)
+      for (let index = end - 1; index >= start; index -= 1) {
+        const event = records[index]!
+        if (BigInt(event.seq) !== expected) refuse('resync_required')
+        if (selected.length >= cursor.limit) break
+        const entry = pageEvent(event)
+        if (bytes + entry.cost > PAGE_BYTES) break
+        selected.push(entry.event)
+        bytes += entry.cost
+        expected -= 1n
+      }
+      selected.reverse()
+    } else {
+      const candidates = records.filter(
+        (event) =>
+          BigInt(event.seq) < BigInt(cursor.before) && BigInt(event.seq) >= BigInt(cursor.floor)
+      )
+      for (const event of candidates.toReversed()) {
+        if (BigInt(event.seq) !== expected) refuse('resync_required')
+        const projected = transcriptEvent(event)
+        const json = JSON.stringify(projected)
+        const size = json.length > PAGE_BYTES ? json.length : Buffer.byteLength(json)
+        const bounded =
+          size > PAGE_BYTES
+            ? { ...projected, payload: { omitted: 'history_payload_limit' } }
+            : projected
+        const cost = size > PAGE_BYTES ? Buffer.byteLength(JSON.stringify(bounded)) : size
+        if (selected.length >= cursor.limit || bytes + cost > PAGE_BYTES) break
+        selected.unshift(bounded)
+        bytes += cost
+        expected -= 1n
+      }
     }
     if (first && BigInt(cursor.before) > BigInt(first.seq) && selected.length === 0)
       refuse('resync_required')
