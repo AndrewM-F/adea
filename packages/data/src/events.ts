@@ -370,21 +370,16 @@ function messageEventKeys(
     messageId !== undefined &&
     typeof sequence === 'number' &&
     context.readStateHoldsMessage?.(channelId, messageId, sequence) === true
-  const actorUserId = stringField(payload, 'actorUserId')
-  const selfActor = context.selfUserId !== undefined && actorUserId === context.selfUserId
+  // Settled transcript/read-state caches do not prove the independent account summary
+  // or inbox is current: a different window using the same account can have read the
+  // message before receiving the stream event. Preserve account invalidation even when
+  // the detailed read-state fetch is unnecessary.
   const unread =
     eventType === 'message.updated'
       ? []
-      : holdsReadMessage
-        ? // Settled read state already counts this message as read, so the summary's unread
-          // counts do not change. Another member's message still moves the inbox's recency;
-          // the sender's own send and read mark already refreshed it.
-          selfActor
-          ? []
-          : [accountQueryKeys.inboxAll]
-        : channelId && context.readStateChanged?.(channelId)
-          ? unreadKeys(workspaceId).slice(1)
-          : unreadKeys(workspaceId)
+      : holdsReadMessage || (channelId && context.readStateChanged?.(channelId))
+        ? unreadKeys(workspaceId).slice(1)
+        : unreadKeys(workspaceId)
   if (channelId)
     return [
       ...(created && messageId && context.messageAdded?.(channelId, messageId)

@@ -686,18 +686,32 @@ function holdMessage(
   })
 }
 
-test('a new message the cache already holds as read asks the server nothing again', async () => {
+test('a new held and read message skips transcript and detailed read-state reads', async () => {
   const cache = openConversationCache()
   holdMessage(cache, { id: 'm-42' }, 42)
   expect(await refetchedAfter(cache, [created(42)])).toEqual({
     asked: [],
-    inbox: 0,
+    inbox: 1,
     pages: [],
-    summary: 0,
+    summary: 1,
   })
 })
 
-test("another member's held, read message still refreshes the inbox, not the summary", async () => {
+// Another window/device using the same account can independently load messages and read
+// state before the delayed stream event. Its account projections have not been refreshed
+// by a local send or read mutation. Actor identity alone cannot identify the sender window.
+test('a same-account message already held as read still refreshes independent account projections', async () => {
+  const cache = openConversationCache()
+  holdMessage(cache, { id: 'm-42' }, 42)
+  expect(
+    await refetchedAfter(cache, [
+      created(42),
+      envelope(43, 'channel.read', { actorUserId: self, channelId: openChannel }),
+    ])
+  ).toEqual({ asked: [], inbox: 1, pages: [], summary: 1 })
+})
+
+test("another member's held, read message still refreshes independent account projections", async () => {
   const cache = openConversationCache()
   holdMessage(cache, { id: 'm-42' }, 42)
   expect(
@@ -709,7 +723,7 @@ test("another member's held, read message still refreshes the inbox, not the sum
         sequence: 42,
       }),
     ])
-  ).toEqual({ asked: [], inbox: 1, pages: [], summary: 0 })
+  ).toEqual({ asked: [], inbox: 1, pages: [], summary: 1 })
 })
 
 test('an unheld message still refreshes the account summary and inbox', async () => {
