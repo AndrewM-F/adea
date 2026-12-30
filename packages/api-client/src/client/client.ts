@@ -1801,7 +1801,7 @@ export class AgentHqApiClient {
       messageId: string
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
-      /** Optional file metadata (name, type, size). Never the file itself. */
+      /** Optional file metadata (name, type, size) and a local reference the desktop uses to share the file. */
       attachments?: readonly Readonly<{
         name: string
         mimeType?: string

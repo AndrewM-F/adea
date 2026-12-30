@@ -1572,6 +1572,12 @@ describe('a link made from this machine in a signed-in workspace', () => {
     )
     await agents.tick()
     expect(uploads).toHaveLength(1)
+    expect(context.hook.received.at(-1)!.body.howToReply).toContain(
+      'Download each url right away before answering, because the links expire after 15 minutes.'
+    )
+    expect(context.hook.received.at(-1)!.body.howToReply).toContain(
+      'Forward every attachment exactly as given (name, mimeType, sizeBytes, url)'
+    )
     expect(context.hook.received.at(-1)!.body.attachments).toEqual([
       {
         name: 'notes.txt',
@@ -1597,6 +1603,10 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(context.hook.received.at(-1)!.body.attachments).toEqual([
       { name: 'notes.txt', mimeType: 'text/plain', sizeBytes: 5 },
     ])
+    expect(context.hook.received.at(-1)!.body.howToReply).toContain(
+      'The attachments listed in this message have no download links: treat them as name/type only.'
+    )
+    expect(context.hook.received.at(-1)!.body.howToReply).not.toContain('Download each url')
 
     await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, true)
     agents.deliver(

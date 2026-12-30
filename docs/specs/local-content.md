@@ -893,7 +893,9 @@ The connector offers these tools:
 - `status` — show a short working line. Argument: `text` (1 to 160 characters). It clears on the next reply or post, or after 2 minutes.
 - `receipts` — read delivery receipts. Argument: `ids`, up to 50 `reply_id` or `message_id` values. Each is `waiting`, `delivered` or `unknown`. ADEA does not report whether the person has read the message.
 
-A message from ADEA may include optional `attachments` metadata (`name`, `mimeType`, `sizeBytes`, and sometimes `url`).
+A message from ADEA may include optional `attachments` (`name`, `mimeType`, `sizeBytes`, and sometimes `url`). The Grok Bot setup routine forwards every attachment exactly as given to the main conversation, along with `howToReply`. The main conversation downloads each `url` right away because the links expire after 15 minutes. Attachments without a `url` remain name/type only.
+
+When at least one attachment has a `url`, the payload's `howToReply` also tells the agent to forward every attachment exactly as given and to download each `url` right away. This reaches routines that were created before the setup instructions changed, as well as OpenAI dots. Those older routines still tell the webhook that attachments are only file names and do not list `howToReply` among the fields to forward, so to update one fully, replace its instructions with the current setup prompt from the connect sheet.
 
 Sharing attached files with the agent is on by default for each link. When it is on, the desktop uploads a short-lived copy of each attached file, and `url` is an unguessable https download link scoped to that connection. The copy is readable by octy.ink while it is kept. Each file may be up to 25 MB, and one message may share up to 50 MB. The link expires after 15 minutes. The file is not deleted on the first download, so a retry still works; an hourly sweep deletes expired copies.
 
