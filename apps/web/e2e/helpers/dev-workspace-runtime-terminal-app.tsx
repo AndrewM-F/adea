@@ -278,7 +278,10 @@ const runtime: DevRuntimeService = {
       const runtimeSessionId = String(body.runtimeSessionId ?? '')
       if (
         scenario === 'retry' &&
-        state.commands.filter((item) => item.operation === 'dev.terminal.list').length === 1
+        // The pane asks for one session's terminals; the sidebar reads the workspace's to count them.
+        body.runtimeSessionId !== undefined &&
+        state.commands.filter((item) => item.operation === 'dev.terminal.list' && item.sessionId)
+          .length === 1
       ) {
         return {
           schemaVersion: 1,

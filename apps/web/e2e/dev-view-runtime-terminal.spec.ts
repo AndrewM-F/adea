@@ -74,6 +74,14 @@ async function report(page: Page) {
   return page.evaluate(() => window.devWorkspaceRuntimeTerminalHarness.report())
 }
 
+// The pane lists one session's terminals. The sidebar's reads name no session: they count the
+// workspace's running agents.
+async function paneTerminalLists(page: Page) {
+  return (await report(page)).commands.filter(
+    (item) => item.operation === 'dev.terminal.list' && item.sessionId
+  )
+}
+
 test('production entry binds the selected session terminal and retires a stale list result', async ({
   page,
 }) => {
@@ -289,9 +297,7 @@ test('retry re-runs terminal verification without creating a terminal', async ({
   await expect(
     page.getByText('The selected terminal is unavailable for this runtime.', { exact: true })
   ).toBeVisible()
-  expect(
-    (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.list')
-  ).toHaveLength(1)
+  expect(await paneTerminalLists(page)).toHaveLength(1)
   expect(
     (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.create')
   ).toEqual([])
@@ -301,7 +307,7 @@ test('retry re-runs terminal verification without creating a terminal', async ({
     page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   const state = await report(page)
-  expect(state.commands.filter((item) => item.operation === 'dev.terminal.list')).toHaveLength(2)
+  expect(await paneTerminalLists(page)).toHaveLength(2)
   expect(state.commands.filter((item) => item.operation === 'dev.terminal.create')).toEqual([])
   expect(state.commands.filter((item) => item.operation === 'dev.terminal.attach')).toHaveLength(1)
 })
@@ -313,9 +319,7 @@ test('input denial prevents terminal listing, while missing manage disables resi
   await expect(
     page.getByText('Terminal input is unavailable for this runtime.', { exact: true })
   ).toBeVisible()
-  expect(
-    (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.list')
-  ).toEqual([])
+  expect(await paneTerminalLists(page)).toEqual([])
 
   // The page clock runs past the terminal's resize debounce without waiting it out.
   await page.clock.install()
