@@ -447,6 +447,54 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     }
   })
 
+  test('an oversized event mid-page keeps the frames before it and logs its own sequence', async () => {
+    const workspaceId = `ws_${crypto.randomUUID()}`
+    const cursor = (await encodeWorkspaceEventCursor({ sequence: 2, workspaceId }))!
+    const small = {
+      aggregateId: 'small-id',
+      aggregateType: 'message',
+      actor: null,
+      correlationId: null,
+      eventId: 'event-3',
+      eventType: 'message.created',
+      occurredAt: new Date(),
+      payload: {},
+      schemaVersion: 1,
+      workspaceSequence: 3,
+    }
+    const oversized = {
+      ...small,
+      aggregateId: 'private-canary-' + 'x'.repeat(70_000),
+      eventId: 'event-4',
+      workspaceSequence: 4,
+    }
+    ctl.behavior.window = async () => ({ earliest: 1, latest: 4 })
+    ctl.behavior.list = async () => [small, oversized]
+    ctl.behavior.classify = async () => [
+      { kind: 'deliver', event: small },
+      { kind: 'deliver', event: oversized },
+    ]
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const stream = await connect(workspaceId, cursor)
+      await stream.done
+      await until(() => closes()[0] === 1, 'the client to close')
+      expect(log).toHaveBeenCalledTimes(1)
+      expect(log.mock.calls[0]).toEqual([
+        '[workspace-events] oversized event frame',
+        { workspaceId, workspaceSequence: 4 },
+      ])
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-canary')
+      expect(stream.text()).toContain('"workspaceSequence":3')
+      expect(stream.text()).not.toContain('"workspaceSequence":4')
+      expect(stream.text()).not.toContain('private-canary')
+      expect(sseBodyProblems(stream.text())).toEqual([])
+      expect(opsOn('mark')).toBe(0)
+    } finally {
+      log.mockRestore()
+    }
+  })
+
   test('a failing poll read ends the stream and closes the client once', async () => {
     const workspaceId = `ws_${crypto.randomUUID()}`
     ctl.behavior.poll = async () => {

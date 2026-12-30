@@ -53,6 +53,52 @@ describe('workspace event cursor', () => {
     ])
   })
 
+  test('keeps the exact signed wire format for a fixed secret and issue time', async () => {
+    const issued = 1_800_000_000_000
+    const expected =
+      'djE6YWFhYWFhYWEtMTExMS00MTExLTgxMTEtMTExMTExMTExMTExOjEwMDA6MTgwMDAwMDAwMDAwMA.QVySKr76Vq783bsT8mLa07Mr7cZvEwziskEQgswAlT4'
+    expect(
+      await encodeWorkspaceEventCursor({ sequence: 1000, workspaceId }, environment, issued)
+    ).toBe(expected)
+    expect(await encodeWorkspaceEventCursorPage(workspaceId, [1000], environment, issued)).toEqual([
+      expected,
+    ])
+    expect(
+      await decodeWorkspaceEventCursor(expected, workspaceId, environment, issued + 1)
+    ).toEqual({ ok: true, cursor: { sequence: 1000, workspaceId } })
+  })
+
+  test('a page reads the signing secret once and signs every sequence independently', async () => {
+    const sequences = Array.from({ length: 40 }, (_, index) => 500 + index)
+    let secretReads = 0
+    const counted = new Proxy(environment, {
+      get(target, key, receiver) {
+        if (key === 'AUTH_SECRET') secretReads += 1
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const tokens = (await encodeWorkspaceEventCursorPage(
+      workspaceId,
+      sequences,
+      counted,
+      1_800_000_000_000
+    )) as string[]
+    expect(secretReads).toBe(1)
+    expect(new Set(tokens).size).toBe(sequences.length)
+    const decoded = await Promise.all(
+      tokens.map((token) => decodeWorkspaceEventCursor(token, workspaceId, environment))
+    )
+    expect(decoded).toEqual(
+      sequences.map((sequence) => ({ ok: true, cursor: { workspaceId, sequence } }))
+    )
+    // A token does not verify for a neighbour's sequence: each signature is over its own payload.
+    const [payload] = tokens[0]!.split('.') as [string]
+    const [, otherSignature] = tokens[1]!.split('.') as [string, string]
+    expect(
+      await decodeWorkspaceEventCursor(`${payload}.${otherSignature}`, workspaceId, environment)
+    ).toEqual({ ok: false, reason: 'malformed' })
+  })
+
   test('round-trips a sequence for its own workspace', async () => {
     const token = await encodeWorkspaceEventCursor({ sequence: 42, workspaceId }, environment)
     expect(token).not.toBeNull()
@@ -116,6 +162,9 @@ describe('workspace event cursor', () => {
       `${otherPayload}.${signature}`,
       // Padding is not part of the canonical encoding.
       `${payload}.${signature}=`,
+      // Truncated and extended signature bytes are refused without throwing.
+      `${payload}.${signature.slice(0, -1)}`,
+      `${payload}.${signature}A`,
     ])
       expect(await decodeWorkspaceEventCursor(forged, workspaceId, environment)).toEqual({
         ok: false,

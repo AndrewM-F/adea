@@ -39,15 +39,19 @@ export function eventFrame(event: WorkspaceEventView, cursor: string): string {
     schemaVersion: event.schemaVersion,
     workspaceSequence: event.workspaceSequence,
   }
-  const frame = [
-    `id: ${cursor}`,
-    'event: workspace.event',
-    `data: ${JSON.stringify(payload)}`,
-    '',
-    '',
-  ].join('\n')
+  const frame = `id: ${cursor}\nevent: workspace.event\ndata: ${JSON.stringify(payload)}\n\n`
   if (frame.length > MAX_WORKSPACE_EVENT_FRAME_LENGTH) throw new WorkspaceEventFrameTooLargeError()
   return frame
+}
+
+function sequenceData(workspaceSequence: number): string {
+  return Number.isSafeInteger(workspaceSequence)
+    ? `{"workspaceSequence":${workspaceSequence}}`
+    : JSON.stringify({ workspaceSequence })
+}
+
+function sequenceFrame(event: string, workspaceSequence: number, cursor: string): string {
+  return `id: ${cursor}\nevent: ${event}\ndata: ${sequenceData(workspaceSequence)}\n\n`
 }
 
 /**
@@ -58,25 +62,13 @@ export function eventFrame(event: WorkspaceEventView, cursor: string): string {
  * per-workspace sequence already does, and nothing about what.
  */
 export function withheldFrame(workspaceSequence: number, cursor: string): string {
-  return [
-    `id: ${cursor}`,
-    'event: workspace.withheld',
-    `data: ${JSON.stringify({ workspaceSequence })}`,
-    '',
-    '',
-  ].join('\n')
+  return sequenceFrame('workspace.withheld', workspaceSequence, cursor)
 }
 
 /** The wire frame for one classified delivery. */
 export function deliveryFrame(delivery: WorkspaceEventDelivery, cursor: string): string {
   if (delivery.kind === 'audience_changed')
-    return [
-      `id: ${cursor}`,
-      'event: workspace.audience_changed',
-      `data: ${JSON.stringify({ workspaceSequence: delivery.workspaceSequence })}`,
-      '',
-      '',
-    ].join('\n')
+    return sequenceFrame('workspace.audience_changed', delivery.workspaceSequence, cursor)
   return delivery.kind === 'withheld'
     ? withheldFrame(delivery.workspaceSequence, cursor)
     : eventFrame(delivery.event, cursor)
@@ -90,13 +82,7 @@ export function deliveryFrame(delivery: WorkspaceEventDelivery, cursor: string):
  * reveals too.
  */
 export function positionFrame(workspaceSequence: number, cursor: string): string {
-  return [
-    `id: ${cursor}`,
-    'event: workspace.position',
-    `data: ${JSON.stringify({ workspaceSequence })}`,
-    '',
-    '',
-  ].join('\n')
+  return sequenceFrame('workspace.position', workspaceSequence, cursor)
 }
 
 export type ResyncReason =
@@ -108,13 +94,7 @@ export type ResyncReason =
   | 'cursor-behind-retained-window'
 
 export function resyncFrame(reason: ResyncReason, cursor: string): string {
-  return [
-    `id: ${cursor}`,
-    'event: resync_required',
-    `data: ${JSON.stringify({ reason })}`,
-    '',
-    '',
-  ].join('\n')
+  return `id: ${cursor}\nevent: resync_required\ndata: ${JSON.stringify({ reason })}\n\n`
 }
 
 /**
@@ -124,7 +104,7 @@ export function resyncFrame(reason: ResyncReason, cursor: string): string {
 export type StreamEndReason = 'draining' | 'membership-revoked' | 'session-revoked'
 
 export function drainingFrame(reason: StreamEndReason = 'draining'): string {
-  return ['event: stream_unavailable', `data: ${JSON.stringify({ reason })}`, '', ''].join('\n')
+  return `event: stream_unavailable\ndata: ${JSON.stringify({ reason })}\n\n`
 }
 
 /**

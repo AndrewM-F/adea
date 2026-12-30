@@ -163,7 +163,12 @@ async function advance(ms: number) {
   }
 }
 
-type Stream = { abort: AbortController; text: () => string; ended: () => boolean }
+type Stream = {
+  abort: AbortController
+  chunks: string[]
+  text: () => string
+  ended: () => boolean
+}
 const open: Stream[] = []
 
 async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
@@ -176,13 +181,16 @@ async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()
   let received = ''
+  const chunks: string[] = []
   let ended = false
   void (async () => {
     try {
       for (;;) {
         const chunk = await reader.read()
         if (chunk.done) break
-        received += decoder.decode(chunk.value)
+        const text = decoder.decode(chunk.value)
+        received += text
+        chunks.push(text)
         chunksReceived += 1
       }
     } catch {
@@ -190,7 +198,7 @@ async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
     }
     ended = true
   })()
-  const stream = { abort, text: () => received, ended: () => ended }
+  const stream = { abort, chunks, text: () => received, ended: () => ended }
   open.push(stream)
   await flush()
   return stream
@@ -208,6 +216,7 @@ async function connectStalled(workspaceId: string) {
   const reader = response.body!.getReader()
   const decoder = new TextDecoder()
   let received = ''
+  const chunks: string[] = []
   let ended = false
   const resume = () =>
     void (async () => {
@@ -215,7 +224,9 @@ async function connectStalled(workspaceId: string) {
         for (;;) {
           const chunk = await reader.read()
           if (chunk.done) break
-          received += decoder.decode(chunk.value)
+          const text = decoder.decode(chunk.value)
+          received += text
+          chunks.push(text)
           chunksReceived += 1
         }
       } catch {
@@ -223,7 +234,7 @@ async function connectStalled(workspaceId: string) {
       }
       ended = true
     })()
-  const stream = { abort, text: () => received, ended: () => ended }
+  const stream = { abort, chunks, text: () => received, ended: () => ended }
   open.push(stream)
   await flush()
   return { ...stream, resume }
@@ -352,6 +363,29 @@ describe('idle stream query load', () => {
     expect(drainedAt! - appendedAt).toBeLessThanOrEqual(STREAM_IDLE_POLL_MAX_MS + 2 * STEP_MS)
     expect(sequences(stream.text())).toEqual(Array.from({ length: 450 }, (_, index) => index + 1))
     expect(ctl.log.mark).toBe(3)
+  })
+})
+
+describe('page transport batching', () => {
+  test('a page is encoded and enqueued as one chunk with exact frames and cursors', async () => {
+    const workspaceId = workspace()
+    const stream = await connect(workspaceId)
+    await advance(500)
+    ctl.head = 3
+    await advance(1_500)
+
+    const expected = [1, 2, 3]
+      .map(
+        (sequence) =>
+          `id: c.${workspaceId}.${sequence}\nevent: workspace.withheld\ndata: {"workspaceSequence":${sequence}}\n\n`
+      )
+      .join('')
+    // One encoded page and one stream enqueue: all three frames share a single transport chunk.
+    expect(stream.chunks.filter((chunk) => chunk.includes('event: workspace.withheld'))).toEqual([
+      expected,
+    ])
+    expect(sequences(stream.text())).toEqual([1, 2, 3])
+    expect(stream.text()).toContain(expected)
   })
 })
 
