@@ -5,6 +5,8 @@
 // the cloud's desktop lane requires. The origin literal stays owned by
 // `apps/desktop/scripts/cloud-config.ts` (scripts/checks/check-desktop-origins.ts).
 import { readFileSync } from 'node:fs'
+import { mkdtemp, open as openFile, rm, type FileHandle } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
@@ -123,6 +125,287 @@ function isAccessLogin(url: URL): boolean {
   )
 }
 
+/** Bodies below this stay in memory for redirect replay; larger uploads spool to a private temp
+ *  file so the shell's memory use stays bounded instead of matching the upload size. */
+const INLINE_REPLAY_LIMIT_BYTES = 1024 * 1024
+const BODY_CHUNK_BYTES = 64 * 1024
+
+interface ReplayableBody {
+  /** A fresh body stream for one upstream attempt. */
+  open(): ReadableStream<Uint8Array>
+  /** Captures every remaining incoming byte so a later attempt can replay the body. */
+  capture(signal?: AbortSignal): Promise<void>
+  /** Stops reading the incoming body and removes any temporary spool. */
+  dispose(): Promise<void>
+}
+
+type CloudBody = ReplayableBody | ArrayBuffer
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+  }
+}
+
+async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
+  let written = 0
+  while (written < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(chunk, written, chunk.byteLength - written)
+    if (bytesWritten <= 0) throw new Error('could not spool cloud request body')
+    written += bytesWritten
+  }
+}
+
+function createReplayableBody(source: ReadableStream<Uint8Array>): ReplayableBody {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  let sourceDone = false
+  let disposed = false
+  let firstAttemptOpened = false
+  let totalBytes = 0
+  let memoryChunks: Uint8Array[] = []
+  let spoolDir: string | null = null
+  let spoolPath: string | null = null
+  let spoolWrite: FileHandle | null = null
+  const replayHandles = new Set<FileHandle>()
+  let readQueue: Promise<unknown> = Promise.resolve()
+
+  function serialize<T>(work: () => Promise<T>): Promise<T> {
+    const previous = readQueue
+    let release!: () => void
+    readQueue = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return previous.then(work).finally(release)
+  }
+
+  async function finishSpoolWrite(): Promise<void> {
+    if (!spoolWrite) return
+    const handle = spoolWrite
+    spoolWrite = null
+    await handle.close()
+  }
+
+  async function spillToDisk(chunk: Uint8Array): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), 'adea-cloud-proxy-'))
+    const path = join(dir, 'body')
+    let handle: FileHandle | null = null
+    try {
+      handle = await openFile(path, 'w', 0o600)
+      for (const buffered of memoryChunks) await writeAll(handle, buffered)
+      memoryChunks = []
+      await writeAll(handle, chunk)
+    } catch (error) {
+      await handle?.close().catch(() => undefined)
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+      throw error
+    }
+    spoolDir = dir
+    spoolPath = path
+    spoolWrite = handle
+  }
+
+  async function captureChunk(chunk: Uint8Array): Promise<void> {
+    totalBytes += chunk.byteLength
+    if (!spoolPath && totalBytes > INLINE_REPLAY_LIMIT_BYTES) {
+      await spillToDisk(chunk)
+      return
+    }
+    if (spoolWrite) {
+      await writeAll(spoolWrite, chunk)
+      return
+    }
+    // Copy only the bounded inline prefix so a small view never pins a large chunk buffer.
+    memoryChunks.push(chunk.slice())
+  }
+
+  function readSourceChunk(): Promise<Uint8Array | null> {
+    return serialize(async () => {
+      if (sourceDone) return null
+      if (!reader) reader = source.getReader()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) {
+          sourceDone = true
+          await finishSpoolWrite()
+          return null
+        }
+        if (!value || value.byteLength === 0) continue
+        await captureChunk(value)
+        return value
+      }
+    })
+  }
+
+  const cancelSource = () => {
+    const cancel = reader ? reader.cancel() : source.cancel()
+    void cancel.catch(() => undefined)
+  }
+
+  async function capture(signal?: AbortSignal): Promise<void> {
+    if (disposed) throw new Error('cloud request body was disposed')
+    if (!signal) {
+      while (!sourceDone) {
+        const chunk = await readSourceChunk()
+        if (chunk === null) break
+      }
+      await finishSpoolWrite()
+      return
+    }
+    throwIfAborted(signal)
+    signal.addEventListener('abort', cancelSource, { once: true })
+    try {
+      while (!sourceDone) {
+        throwIfAborted(signal)
+        const chunk = await readSourceChunk()
+        if (chunk === null) break
+      }
+      await finishSpoolWrite()
+      throwIfAborted(signal)
+    } finally {
+      signal.removeEventListener('abort', cancelSource)
+    }
+  }
+
+  function incomingStream(): ReadableStream<Uint8Array> {
+    let canceled = false
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          if (canceled) return
+          const chunk = await readSourceChunk()
+          if (canceled) return
+          if (chunk === null) controller.close()
+          else controller.enqueue(chunk)
+        } catch (error) {
+          if (!canceled) controller.error(error)
+        }
+      },
+      cancel() {
+        // Keep the source readable so a same-origin redirect can finish capturing for replay.
+        canceled = true
+      },
+    })
+  }
+
+  function memoryReplayStream(): ReadableStream<Uint8Array> {
+    let index = 0
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index >= memoryChunks.length) {
+          controller.close()
+          return
+        }
+        controller.enqueue(memoryChunks[index]!)
+        index += 1
+      },
+    })
+  }
+
+  function fileReplayStream(): ReadableStream<Uint8Array> {
+    let handle: FileHandle | null = null
+    let opening: Promise<FileHandle> | null = null
+    let offset = 0
+    let closed = false
+    const close = async () => {
+      const pendingOpening = opening
+      opening = null
+      const current = handle
+      handle = null
+      if (pendingOpening) {
+        const opened = await pendingOpening.catch(() => null)
+        if (opened) {
+          replayHandles.delete(opened)
+          await opened.close().catch(() => undefined)
+        }
+      }
+      if (current) {
+        replayHandles.delete(current)
+        await current.close().catch(() => undefined)
+      }
+    }
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          if (closed) return
+          if (!handle) {
+            if (!spoolPath) throw new Error('cloud request body spool is missing')
+            opening = openFile(spoolPath, 'r')
+            const opened = await opening
+            opening = null
+            if (closed) {
+              await opened.close().catch(() => undefined)
+              return
+            }
+            handle = opened
+            replayHandles.add(opened)
+          }
+          const buffer = new Uint8Array(BODY_CHUNK_BYTES)
+          const { bytesRead } = await handle.read(buffer, 0, buffer.byteLength, offset)
+          if (closed) return
+          if (bytesRead <= 0) {
+            await close()
+            controller.close()
+            return
+          }
+          offset += bytesRead
+          controller.enqueue(bytesRead === buffer.byteLength ? buffer : buffer.slice(0, bytesRead))
+        } catch (error) {
+          await close()
+          if (!closed) controller.error(error)
+        }
+      },
+      async cancel() {
+        closed = true
+        await close()
+      },
+    })
+  }
+
+  function open(): ReadableStream<Uint8Array> {
+    if (disposed) throw new Error('cloud request body was disposed')
+    if (!firstAttemptOpened) {
+      firstAttemptOpened = true
+      return incomingStream()
+    }
+    if (!sourceDone) throw new Error('cloud request body is still streaming')
+    return spoolPath ? fileReplayStream() : memoryReplayStream()
+  }
+
+  async function dispose(): Promise<void> {
+    if (disposed) return
+    disposed = true
+    try {
+      if (reader) await reader.cancel()
+      else await source.cancel()
+    } catch {
+      // The client or upstream may already have closed the body.
+    }
+    await readQueue.catch(() => undefined)
+    if (spoolWrite) {
+      const handle = spoolWrite
+      spoolWrite = null
+      await handle.close().catch(() => undefined)
+    }
+    for (const handle of replayHandles) {
+      replayHandles.delete(handle)
+      await handle.close().catch(() => undefined)
+    }
+    memoryChunks = []
+    if (spoolDir) {
+      const dir = spoolDir
+      spoolDir = null
+      spoolPath = null
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
+
+  return { open, capture, dispose }
+}
+
+function isReplayableBody(body: CloudBody | undefined): body is ReplayableBody {
+  return body !== undefined && !(body instanceof ArrayBuffer)
+}
+
 /**
  * Fetches from the cloud origin and follows its redirects only while they stay on that origin: a
  * forwarded request carries session headers and a body meant for the cloud alone. Returns the URL
@@ -130,20 +413,26 @@ function isAccessLogin(url: URL): boolean {
  */
 async function fetchFromCloud(
   target: string,
-  init: { method: string; headers: Headers; body?: ArrayBuffer; signal: AbortSignal }
+  init: { method: string; headers: Headers; body?: CloudBody; signal: AbortSignal }
 ): Promise<Response | URL> {
   const { origin } = new URL(target)
   let { method, body } = init
   const headers = new Headers(init.headers)
   let url = target
   for (let followed = 0; followed <= MAX_CLOUD_REDIRECTS; followed += 1) {
-    const response = await fetch(url, {
+    throwIfAborted(init.signal)
+    const attemptBody = isReplayableBody(body) ? body.open() : body
+    // Bun streams a ReadableStream body without a duplex option; Node/undici require
+    // `duplex: 'half'` for a streaming upload, so state that contract explicitly.
+    const requestInit: RequestInit & { duplex?: 'half' } = {
       method,
       headers,
-      body,
+      body: attemptBody,
       redirect: 'manual',
       signal: init.signal,
-    })
+    }
+    if (attemptBody !== undefined) requestInit.duplex = 'half'
+    const response = await fetch(url, requestInit)
     const location = response.headers.get('location')
     if (!REDIRECT_STATUSES.has(response.status) || !location) return response
     await response.body?.cancel().catch(() => undefined)
@@ -156,6 +445,8 @@ async function fetchFromCloud(
       method = 'GET'
       body = undefined
       headers.delete('content-type')
+    } else if (isReplayableBody(body)) {
+      await body.capture(init.signal)
     }
     url = next.href
   }
@@ -193,16 +484,22 @@ export async function proxyCloudRequest(
   // Propagate client aborts so a closed event stream does not leak the
   // upstream connection.
   const upstreamAbort = new AbortController()
-  request.signal.addEventListener('abort', () => upstreamAbort.abort(), { once: true })
+  const onAbort = () => upstreamAbort.abort()
+  request.signal.addEventListener('abort', onAbort, { once: true })
+  if (request.signal.aborted) upstreamAbort.abort()
+  // Keep abort propagation alive through a returned stream even after the explicit
+  // listener is removed when the upstream fetch settles.
+  const signal = AbortSignal.any([request.signal, upstreamAbort.signal])
+  let body: CloudBody | undefined
   try {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      body = request.body ? createReplayableBody(request.body) : new ArrayBuffer(0)
+    }
     const upstream = await fetchFromCloud(target, {
       method: request.method,
       headers,
-      body:
-        request.method === 'GET' || request.method === 'HEAD'
-          ? undefined
-          : await request.arrayBuffer(),
-      signal: upstreamAbort.signal,
+      body,
+      signal,
     })
     // An edge sign-in page answers as a redirect to another origin. Do not
     // expose its URL/query, challenge body, or authentication cookies.
@@ -224,5 +521,8 @@ export async function proxyCloudRequest(
       { code: 'cloud_unreachable', message: 'ADEA cloud is unreachable' },
       { status: 502 }
     )
+  } finally {
+    request.signal.removeEventListener('abort', onAbort)
+    if (isReplayableBody(body)) await body.dispose()
   }
 }
