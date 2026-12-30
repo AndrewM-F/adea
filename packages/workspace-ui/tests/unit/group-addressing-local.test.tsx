@@ -95,6 +95,9 @@ function fakeAddressing() {
     setRecipients: setChosen,
     addRecipient: (id: string) =>
       setChosen((current) => (current.includes(id) ? current : [...current, id])),
+    mentionAgents: () => groupMentionAgents(group, agents),
+    mentionsIn: () => [],
+    ambiguousMentions: () => [],
     mode,
     canRunLead: () => true,
     offersOwnMachine: () => false,
@@ -173,6 +176,16 @@ describe('addressing a group on this machine', () => {
     await until(() => root.textContent?.includes('Addressing Grok Bot') === true, 'the address')
     expect(root.textContent).toContain('Each addressed Agent answers once, as itself.')
     expect(root.textContent).not.toContain('Only the group’s lead runs turns')
+  })
+
+  test('a name several Agents share says that none of them is asked yet', () => {
+    const addressing = { ...fakeAddressing(), ambiguousMentions: () => ['Rhea'] }
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(() => <GroupRecipientPicker addressing={addressing} />, root)
+    expect(root.querySelector('[data-group-ambiguous]')?.textContent).toBe(
+      'More than one Agent is called Rhea, so none of them is asked yet. Pick the one you mean here or from the @ list.'
+    )
   })
 
   test('a signed-in group offers a linked agent only to whoever linked it', () => {

@@ -17,7 +17,12 @@ import {
   isLiveAddressedTurn,
   type AddressedTurnReplay,
 } from '@adea-ai/data'
-import type { AgentSummary, ChannelSummary, WorkspaceMemberSummary } from '@adea-ai/types'
+import type {
+  AgentSummary,
+  ChannelSummary,
+  ConversationParticipantRef,
+  WorkspaceMemberSummary,
+} from '@adea-ai/types'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
@@ -67,6 +72,7 @@ import type {
   GroupRosterSaveRequest,
 } from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
+import { draftMentions, groupMentionAgents, mentionRefs } from './group-mentions'
 import { CONNECT_OWN_MACHINE_COPY, machineSelection } from './machine-selection'
 import { settingsSectionHash } from './settings-section'
 import { createStandingToast, type StandingToast } from './standing-toast'
@@ -174,8 +180,17 @@ export type GroupAddressing = Readonly<{
     grants: GroupGrantActions
   }>
   setRecipients: (agentIds: readonly string[]) => void
-  /** Adds one of the group's Agents to whom the next message addresses (an @mention picked). */
+  /**
+   * One of the group's Agents was picked from the @ list. The message asks it for as long as its
+   * name stays in the text, and the next message does not.
+   */
   addRecipient: (agentId: string) => void
+  /** The Agents the @ list offers: the group's, less the ones this person cannot ask. */
+  mentionAgents: Accessor<readonly AgentSummary[]>
+  /** The Agents a text names with @, as the message that carries it addresses them. */
+  mentionsIn: (text: string) => readonly ConversationParticipantRef[]
+  /** Names in the draft that several Agents share, where the person has not said which they mean. */
+  ambiguousMentions: Accessor<readonly string[]>
   /**
    * Every addressed Agent takes its own turn (a group kept on the person's own machine), rather
    * than only the group's lead. Such a group is managed from where it lives, not here.
@@ -218,6 +233,8 @@ export function GroupAddressingController(props: {
   channel: ChannelSummary
   client: AgentHqApiClient
   currentUserId?: string
+  /** The message being written: an @name in it addresses that Agent. */
+  draft?: string
   /** The newest root message sequence; a new message can supersede live turns, so it triggers a read. */
   latestSequence: number
   onReady: (value: GroupAddressing | undefined) => void
@@ -295,12 +312,32 @@ export function GroupAddressingController(props: {
   const everyAgentRuns = () => props.channel.groupTurns === 'every_addressed_agent'
   const silentReason = (agentId: string) =>
     everyAgentRuns() ? null : silentAgentReason(context().agents.get(agentId), props.workspaceId)
-  const recipients = createMemo(() => {
-    // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
+  // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
+  const mentionAgents = createMemo(() =>
+    canRunLead() === false
+      ? []
+      : groupMentionAgents(props.channel, props.agents).filter(({ id }) => canAsk(id))
+  )
+  const chosenHere = createMemo(() => {
     if (canRunLead() === false) return []
     const present = new Set(roster().map(({ agentId }) => agentId))
     return chosen().filter((agentId) => present.has(agentId) && canAsk(agentId))
   })
+  // Which of several same-named Agents the @ list's pick meant, while the draft still names it.
+  const [picked, setPicked] = createSignal<readonly string[]>([])
+  const mentionsOf = (text: string) =>
+    draftMentions(text, mentionAgents(), new Set([...picked(), ...chosenHere()]))
+  const named = createMemo(() => mentionsOf(props.draft ?? ''))
+  createEffect(
+    () => named().agentIds.join(),
+    (ids) => {
+      const still = new Set(ids.split(','))
+      setPicked((current) =>
+        current.every((id) => still.has(id)) ? current : current.filter((id) => still.has(id))
+      )
+    }
+  )
+  const recipients = createMemo(() => [...new Set([...chosenHere(), ...named().agentIds])])
   const mode = createMemo(() =>
     addressingMode(roster().filter(({ agentId }) => recipients().includes(agentId)))
   )
@@ -468,18 +505,29 @@ export function GroupAddressingController(props: {
       },
     },
     mode,
-    qualify: (turn) => qualifyTurnAgent(turn, context()),
-    qualifyIntent: (intent) => {
-      const home = roster().find(({ agentId }) => agentId === intent.agentId)?.workspaceId ?? null
-      return qualifyAgent(intent.agentId, home, context())
+    // As the roster names it, which tells two of one name apart.
+    qualify: (turn) => {
+      const agent = qualifyTurnAgent(turn, context())
+      const listed = roster().find(({ agentId }) => agentId === turn.agentId)
+      return listed && listed.workspaceId === agent.workspaceId ? listed : agent
     },
+    qualifyIntent: (intent) =>
+      roster().find(({ agentId }) => agentId === intent.agentId) ??
+      qualifyAgent(intent.agentId, null, context()),
     recipients,
     refresh: () => void turnsQuery.refetch(),
     retry: queue.retry,
     roster,
-    setRecipients: setChosen,
+    // One the draft names is addressed by its name there, not kept for the next message.
+    setRecipients: (agentIds) =>
+      setChosen((current) =>
+        agentIds.filter((id) => current.includes(id) || !named().agentIds.includes(id))
+      ),
     addRecipient: (agentId) =>
-      setChosen((current) => (current.includes(agentId) ? current : [...current, agentId])),
+      setPicked((current) => (current.includes(agentId) ? current : [...current, agentId])),
+    mentionAgents,
+    mentionsIn: (text) => mentionRefs(mentionsOf(text)),
+    ambiguousMentions: () => named().ambiguous,
     everyAgentRuns,
     canAsk,
     silentReason,
@@ -744,6 +792,14 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
             ? 'Agents only answer when addressed. Pick them here or type @ and a name.'
             : 'Each addressed Agent answers once, as itself.'}
         </Text>
+        <For each={addressing().ambiguousMentions()}>
+          {(name) => (
+            <Text variant="caption" role="status" data-group-ambiguous="">
+              More than one Agent is called {name}, so none of them is asked yet. Pick the one you
+              mean here or from the @ list.
+            </Text>
+          )}
+        </For>
         <For
           each={addressing()
             .roster()
@@ -1129,7 +1185,9 @@ export function MessageTurns(props: {
           {(entry) => (
             <li>
               <Text variant="caption" tone="muted">
-                Agent {shortId(entry.agentId)} was unavailable; no turn was admitted.
+                {props.addressing.roster().find(({ agentId }) => agentId === entry.agentId)
+                  ?.label ?? `Agent ${shortId(entry.agentId)}`}{' '}
+                could not be asked here, so it did not get this message.
               </Text>
             </li>
           )}

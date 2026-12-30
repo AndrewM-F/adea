@@ -174,7 +174,13 @@ const DirectConversationAddPeople = lazy(
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
-import { groupAddressedAgentIds, groupMentionAgents, groupMessageFields } from './group-mentions'
+import {
+  draftMentions,
+  groupAddressedAgentIds,
+  groupMentionAgents,
+  groupMessageFields,
+  mentionRefs,
+} from './group-mentions'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { PrivateContentResolver } from './platform'
 import { AgentStatusBadge } from './agent-status'
@@ -551,7 +557,11 @@ export function ConversationSurface(props: {
   // A group's @ list offers its own Agents; picking one addresses it, like the recipient picker.
   // An accessor rather than a conditional prop: the composer reads it while sending, outside any root.
   const mentionAgents = () =>
-    isActiveGroup() ? groupMentionAgents(props.channel, props.agents) : props.agents
+    isActiveGroup()
+      ? (addressing()?.mentionAgents() ?? groupMentionAgents(props.channel, props.agents))
+      : props.agents
+  const groupMentionsIn = (text: string) =>
+    addressing()?.mentionsIn(text) ?? mentionRefs(draftMentions(text, mentionAgents(), new Set()))
   // A direct conversation becomes a group by adding people or Agents to it, from its header. One
   // filed in a project stays in it as a group.
   // Not one kept on this computer: its people and Agents are set when it starts.
@@ -2071,6 +2081,7 @@ export function ConversationSurface(props: {
                         channel={channel()}
                         client={props.client}
                         currentUserId={props.currentUserId}
+                        draft={props.draft}
                         latestSequence={latestRootSequence()}
                         onReady={setAddressing}
                         onTimelineChange={() => void messageQuery.refetch()}
@@ -2086,6 +2097,7 @@ export function ConversationSurface(props: {
               {props.unsent}
               <MessageComposer
                 agents={mentionAgents()}
+                mentionsIn={isActiveGroup() ? groupMentionsIn : undefined}
                 onMention={(agent) => {
                   if (isActiveGroup()) addressing()?.addRecipient(agent.id)
                 }}

@@ -8,6 +8,7 @@ import type {
   WorkspaceMemberSummary,
   WorkspaceSummary,
 } from '@adea-ai/types'
+import { agentCode } from './agent-code'
 import { deviceDateFormat } from './device-date-format'
 
 /**
@@ -93,10 +94,7 @@ function shortId(id: string) {
   return id.replaceAll('-', '').slice(0, 8)
 }
 
-/** The four-character code an Agent row shows beside its workspace, so same-named Agents read apart. */
-export function agentCode(agentId: string) {
-  return shortId(agentId).slice(0, 4)
-}
+export { agentCode }
 
 /**
  * Choices come only from what the server lists for this tenant: its members and its active Agents.

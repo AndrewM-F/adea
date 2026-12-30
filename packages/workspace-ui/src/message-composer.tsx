@@ -133,6 +133,8 @@ export function MessageComposer(props: {
   onSubmit: (submission: ComposerSubmission) => Promise<void | ComposerSubmissionOutcome>
   /** Called when an Agent is picked from the @ list, after its name is put in the draft. */
   onMention?: (agent: AgentSummary) => void
+  /** Who a text mentions, where the names alone do not say it; by name without it. */
+  mentionsIn?: (text: string) => readonly ConversationParticipantRef[]
   /** The thread this composer replies to, drawn as the shared reply strip. */
   replyTo?: { label: string; onDismiss: () => void }
   /** One line under the composer box, such as whether the lead is ready. */
@@ -389,7 +391,7 @@ export function MessageComposer(props: {
     const content = {
       artifactIds: spoken === undefined ? attachmentIds() : [],
       bodyText,
-      mentions: parseAgentMentions(bodyText, props.agents),
+      mentions: props.mentionsIn?.(bodyText) ?? parseAgentMentions(bodyText, props.agents),
     }
     const identity = () => ({
       channelId,
