@@ -334,6 +334,16 @@ export function createSignedInExternalAgents(
       return owner && workspaceOf(owner.agentId) === workspaceId ? deliveries : []
     },
 
+    /** Re-queues a failed delivery in this workspace under its original messageId. */
+    retry(workspaceId: string, channelId: string, messageId: string): ExternalAgentDeliveryView {
+      const delivery = tables
+        .channelExternalDeliveries(channelId, 50)
+        .find((entry) => entry.messageId === messageId && entry.purpose === 'message')
+      if (!delivery || workspaceOf(delivery.agentId) !== workspaceId)
+        throw new ExternalAgentRefusal(404, 'not_found')
+      return relay.retry(channelId, messageId, { send: texts.has(delivery.deliveryKey) })
+    },
+
     /** Answers and link posts opened here that the window has yet to post. */
     held(workspaceId: string): HeldExternalReply[] {
       return [...held.values()]

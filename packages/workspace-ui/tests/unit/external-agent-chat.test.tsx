@@ -41,6 +41,7 @@ function mount(initial: readonly ApiExternalAgentDeliveryStatus[]) {
     /** Holds the timeline read an answer asks for, when set. */
     timeline: undefined as Promise<unknown> | undefined,
     waiting: undefined as ExternalAgentWaiting | undefined,
+    retried: [] as string[],
   }
   const [sent, setSent] = createSignal(0)
   const [channel, setChannel] = createSignal('channel-1')
@@ -53,6 +54,17 @@ function mount(initial: readonly ApiExternalAgentDeliveryStatus[]) {
               state.reads += 1
               if (state.failing) throw new Error('bridge unavailable')
               return { deliveries: state.deliveries }
+            },
+            retryExternalDelivery: async (_ws: string, _ch: string, messageId: string) => {
+              state.retried.push(messageId)
+              const queued: ApiExternalAgentDeliveryStatus = {
+                messageId,
+                state: 'queued',
+                failureCode: null,
+                late: false,
+              }
+              state.deliveries = [queued]
+              return { delivery: queued }
             },
           } as never
         }
@@ -268,4 +280,26 @@ test('a newly posted message is awaited even if mounted after an earlier answere
   deliveries = [delivery('m2', 'sent'), delivery('m1', 'answered')]
   await pass(3_000)
   expect(waiting).toMatchObject({ channelId: 'channel-1', messageId: 'm2', phase: 'sent' })
+})
+
+test('a failed delivery shows a Retry button that resends the same messageId', async () => {
+  const chat = mount([
+    { messageId: 'm-fail', state: 'failed', failureCode: 'WEBHOOK_NOT_FOUND', late: false },
+  ])
+  await pass()
+  expect(text()).toContain('Not delivered: the routine webhook URL was not found (404)')
+  const button = document.body.querySelector('button')
+  expect(button?.textContent).toBe('Retry')
+  button!.click()
+  await pass()
+  expect(chat.state.retried).toEqual(['m-fail'])
+  expect(chat.state.waiting).toEqual({
+    channelId: 'channel-1',
+    messageId: 'm-fail',
+    phase: 'queued',
+  })
+  chat.state.deliveries = [delivery('m-fail', 'answered')]
+  await pass(3_000)
+  expect(text()).toContain('Answered')
+  expect(document.body.querySelector('button')).toBeNull()
 })

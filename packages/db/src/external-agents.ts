@@ -352,6 +352,24 @@ export async function recordExternalAgentDelivery(
       row.purpose !== input.purpose
     )
       throw new ExternalAgentDeliveryConflictError()
+    if (row.state === 'failed') {
+      const [reopened] = await transaction
+        .update(externalAgentDeliveries)
+        .set({
+          state: 'queued',
+          failureCode: null,
+          answerDueAt: input.answerDueAt,
+          claimExpiresAt: input.claimExpiresAt,
+        })
+        .where(
+          and(
+            eq(externalAgentDeliveries.connectionId, connectionId),
+            eq(externalAgentDeliveries.deliveryKey, input.deliveryKey)
+          )
+        )
+        .returning(deliveryColumns)
+      if (reopened) return reopened
+    }
     const { claimDigest: _claimDigest, ...delivery } = row
     return delivery
   })

@@ -44,7 +44,8 @@ export const EXTERNAL_PROVIDERS: readonly Readonly<{
 
 const FAILURES: Readonly<Record<string, string>> = {
   RATE_LIMITED: 'the provider is limiting runs right now',
-  WEBHOOK_REFUSED: 'the provider refused it; check the routine webhook',
+  WEBHOOK_REFUSED: 'the provider refused it (401/403); check the routine webhook and key',
+  WEBHOOK_NOT_FOUND: 'the routine webhook URL was not found (404); check the URL in Setup',
   WEBHOOK_MISSING: 'no routine webhook is saved for this agent',
   WEBHOOK_UNREACHABLE: 'the provider could not be reached',
   WEBHOOK_UNAVAILABLE: 'the provider could not be reached',

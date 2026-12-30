@@ -1984,6 +1984,20 @@ export class AgentHqApiClient {
     )
   }
 
+  /** Re-sends a failed delivery for a chat's external agent under the same messageId. */
+  async retryExternalDelivery(
+    workspaceId: string,
+    channelId: string,
+    messageId: string
+  ): Promise<Readonly<{ delivery: ApiExternalAgentDeliveryStatus }>> {
+    if (this.signedInExternal(workspaceId))
+      return { delivery: await this.externalCall(workspaceId, 'retry', channelId, messageId) }
+    return this.postJson(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/external-deliveries/${encodeURIComponent(messageId)}/retry`,
+      {}
+    )
+  }
+
   async archiveAgent(workspaceId: string, agentId: string): Promise<Readonly<{ archived: true }>> {
     const answer = await this.request<Readonly<{ archived: true }>>(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}`,

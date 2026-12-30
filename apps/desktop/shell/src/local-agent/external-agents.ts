@@ -580,6 +580,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     // again, as after a provider outage, and fails only once it has been tried too often.
     if (response.status === 429) return later(delivery, 'RATE_LIMITED')
     if (response.status >= 500) return later(delivery, 'WEBHOOK_UNAVAILABLE')
+    if (response.status === 404) return fail(delivery, 'WEBHOOK_NOT_FOUND')
     return fail(delivery, 'WEBHOOK_REFUSED')
   }
 
@@ -1323,6 +1324,31 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
     deliveries: (channelId: string, limit = 50) =>
       store.channelExternalDeliveries(channelId, limit).map(deliveryView),
+
+    /** Re-queues a failed message delivery under its original messageId and claim (idempotent). */
+    retry(
+      channelId: string,
+      messageId: string,
+      retryOptions?: Readonly<{ send?: boolean }>
+    ): ExternalAgentDeliveryView {
+      const delivery = store
+        .channelExternalDeliveries(channelId, 50)
+        .find((entry) => entry.messageId === messageId && entry.purpose === 'message')
+      if (!delivery) throw new ExternalAgentRefusal(404, 'not_found')
+      const link = linkOrRefuse(delivery.agentId)
+      if (link.state === 'revoked') throw new ExternalAgentRefusal(409, 'external_agent_revoked')
+      if (delivery.state !== 'failed') return deliveryView(delivery)
+      retries.delete(delivery.deliveryKey)
+      relayDownSince.delete(delivery.deliveryKey)
+      const updated = store.updateExternalDelivery(
+        delivery.deliveryKey,
+        { state: 'queued', failureCode: null, attempts: 0 },
+        iso()
+      )!
+      changed(updated)
+      if (retryOptions?.send !== false) sendNow()
+      return deliveryView(updated)
+    },
 
     /**
      * With `holdReplies`: a held reply is in the chat now. Its delivery reads answered and the
