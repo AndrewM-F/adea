@@ -347,6 +347,7 @@ describe('reads without a network', () => {
     const { answers, read, store } = await transport()
     await read(channels)
     await read('/api/v1/workspaces/ws-2/channels')
+    await settled()
     answers(async () => Response.json([{ id: 'ws-2' }]))
     await read('/api/workspaces')
     await settled()
