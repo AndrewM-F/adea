@@ -46,12 +46,61 @@ import { roamFailure, runFailure, spendBlocked, spendWords } from './session-wor
 import { conversationDraftKey, keptUnanswered, readDraft, watchDraft, writeDraft } from './unsent'
 import { createRoamVoiceReply } from './voice'
 
-/** Beside a draft: its files, and what may have arrived already. */
+/**
+ * Beside a draft: its files, and what may have arrived already. A conversation keeps these while
+ * its field is closed, for as long as the window is open, and anything still holding staged files
+ * or a send in flight is never evicted. Once this bound is passed, only idle entries with nothing
+ * staged are released, so flipping through empty sessions does not retain a state entry per id.
+ */
+export const ROAM_SESSION_COMPOSER_RETAIN_LIMIT = 16
 const unanswered = new Map<string, RoamUnanswered>()
+/** Mounted fields by conversation, so eviction never drops the state of a field still on screen. */
+const unansweredActive = new Map<string, number>()
+const unansweredIdle = (entry: RoamUnanswered) =>
+  entry.sending !== true && (entry.waiting?.size ?? 0) === 0 && (entry.files?.length ?? 0) === 0
+
+function boundUnanswered(keep: string) {
+  if (unanswered.size <= ROAM_SESSION_COMPOSER_RETAIN_LIMIT) return
+  for (const [key, entry] of unanswered) {
+    if (unanswered.size <= ROAM_SESSION_COMPOSER_RETAIN_LIMIT) return
+    if (key === keep || unansweredActive.has(key) || !unansweredIdle(entry)) continue
+    unanswered.delete(key)
+  }
+}
+
+const holdUnanswered = (key: string) => {
+  unansweredActive.set(key, (unansweredActive.get(key) ?? 0) + 1)
+  return () => {
+    const left = (unansweredActive.get(key) ?? 1) - 1
+    if (left > 0) unansweredActive.set(key, left)
+    else unansweredActive.delete(key)
+  }
+}
+
 const unansweredIn = (key: string): RoamUnanswered => {
-  const kept = unanswered.get(key) ?? keptUnanswered(key)
+  let kept = unanswered.get(key)
+  if (kept) unanswered.delete(key)
+  else kept = keptUnanswered(key)
   unanswered.set(key, kept)
+  boundUnanswered(key)
   return kept
+}
+
+const releaseUnanswered = (key: string) => {
+  const kept = unanswered.get(key)
+  // Another mounted field of the same conversation may still hold its staged files locally.
+  if (kept && unansweredIdle(kept) && (unansweredActive.get(key) ?? 0) <= 1) unanswered.delete(key)
+}
+
+/** Tests only: forgets the per-conversation composer state retained in this window. */
+export function forgetRoamSessionComposerForTests(): void {
+  unanswered.clear()
+  unansweredActive.clear()
+}
+
+/** Tests only: the number of conversations whose composer state is still held. */
+export function roamSessionComposerStateCountForTests(): number {
+  return unanswered.size
 }
 
 export type RoamSessionComposerProps = Readonly<{
@@ -278,6 +327,8 @@ export function RoamSessionComposer(props: RoamSessionComposerProps) {
           roam={props.roam}
           conversationKey={at}
           unanswered={unansweredIn(at)}
+          onUnansweredActive={() => holdUnanswered(at)}
+          onUnansweredIdle={() => releaseUnanswered(at)}
           draft={draft()}
           onDraftChange={(next) => writeDraft(at, next)}
           onSend={send}

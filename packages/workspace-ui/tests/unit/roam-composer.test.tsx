@@ -12,7 +12,12 @@ const { createSignal, flush, Show } = await import('solid-js')
 const { RoamError } = await import('@adea-ai/types/roam/core')
 const { draftAfterSend, EMPTY_DRAFT, messageParts, returnedDraft, RoamComposer } =
   await import('../../src/roam/conversation-composer')
-const { RoamSessionComposer } = await import('../../src/roam/session-composer')
+const {
+  RoamSessionComposer,
+  ROAM_SESSION_COMPOSER_RETAIN_LIMIT,
+  forgetRoamSessionComposerForTests,
+  roamSessionComposerStateCountForTests,
+} = await import('../../src/roam/session-composer')
 const { sessionCommands } = await import('../../src/roam/commands/session-commands')
 const { RoamNewSession } = await import('../../src/roam/new-session')
 const { browseRoamFolders, firstModel } = await import('../../src/roam/session-controls')
@@ -26,6 +31,7 @@ const mounted: (() => void)[] = []
 afterEach(() => {
   for (const dispose of mounted.splice(0)) dispose()
   document.body.innerHTML = ''
+  forgetRoamSessionComposerForTests()
   workspaceStore.replaceConventionalState({ drafts: {} })
   localStorage.clear()
   flush()
@@ -610,6 +616,72 @@ describe('going from one conversation to another', () => {
     button(root, 'Send message')!.click()
     await until(() => sent.length === 2)
     expect(sent[1].requestId).not.toBe(sent[0].requestId)
+  })
+
+  test('empty conversation state is released while staged files survive more switches than the bound', async () => {
+    const { roam } = fakeRoam<RoamAgentOps>({
+      'files.attach': () => {
+        throw new RoamError('unavailable')
+      },
+    })
+    const [session, setSession] = createSignal('kept-0')
+    const [shown, setShown] = createSignal(true)
+    const root = show(() => (
+      <Show when={shown()}>
+        <RoamSessionComposer
+          roam={roam}
+          target={{ session: session(), conversation: '1' }}
+          state={live()}
+          agent={agentIn(session()) as never}
+          self="me"
+        />
+      </Show>
+    ))
+    const go = async (to: string) => {
+      setSession(to)
+      await settle()
+    }
+    await settle()
+    for (let i = 1; i <= ROAM_SESSION_COMPOSER_RETAIN_LIMIT + 4; i += 1) await go(`empty-${i}`)
+    // Empty conversations leave no state entries behind.
+    expect(roamSessionComposerStateCountForTests()).toBe(1)
+    setShown(false)
+    await settle()
+    expect(roamSessionComposerStateCountForTests()).toBe(0)
+    setShown(true)
+    await settle()
+
+    const attach = async (i: number) => {
+      const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
+      const file = new File(['x'], `kept-${i}.txt`)
+      Object.defineProperty(input, 'files', { value: [file] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await until(() => root.innerHTML.includes(`kept-${i}.txt`))
+    }
+    const count = ROAM_SESSION_COMPOSER_RETAIN_LIMIT + 4
+    const states: string[] = []
+    for (let i = 0; i < count; i += 1) {
+      await go(`with-files-${i}`)
+      states.push(`with-files-${i}`)
+      await attach(i)
+    }
+    // Staged files are user data: every conversation keeps them across >limit switches.
+    expect(roamSessionComposerStateCountForTests()).toBe(count)
+    for (let i = 0; i < count; i += 1) {
+      await go(`with-files-${i}`)
+      expect(root.innerHTML).toContain(`kept-${i}.txt`)
+    }
+    // An empty conversation after the staged ones still adds no retained entry.
+    await go('empty-after')
+    expect(roamSessionComposerStateCountForTests()).toBe(count + 1)
+    await go(`with-files-${count - 1}`)
+    await go('empty-after-2')
+    // The earlier idle empty entry is released; the current empty entry plus all staged ones remain.
+    expect(roamSessionComposerStateCountForTests()).toBe(count + 1)
+    setShown(false)
+    await settle()
+    // Unmounted fields with staged files keep their staged files; the idle entry releases.
+    expect(roamSessionComposerStateCountForTests()).toBe(count)
   })
 
   test('files added in one conversation wait there and do not go with a message in another', async () => {

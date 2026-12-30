@@ -157,6 +157,10 @@ export function RoamComposer(props: {
   onDraftChange: (draft: RoamDraft) => void
   /** Kept by a host whose draft outlives this field, so that sending again later is the same send. */
   unanswered?: RoamUnanswered
+  /** Marks the host's retained state as held by a mounted field; returns its release. */
+  onUnansweredActive?: () => () => void
+  /** Told when this field closed or settled, so a host can check what it no longer holds. */
+  onUnansweredIdle?: () => void
   /** Rejects when it was not taken; the draft then stays. */
   onSend: (message: RoamMessage) => Promise<void>
   onStop?: () => Promise<void>
@@ -191,6 +195,8 @@ export function RoamComposer(props: {
     disposed = true
   })
   const unanswered = untrack(() => props.unanswered) ?? {}
+  const stopUnansweredActive = untrack(() => props.onUnansweredActive?.())
+  onCleanup(() => stopUnansweredActive?.())
   // The person may be back before their message was answered: until then it is not sent again.
   const [sending, setSending] = createSignal(unanswered.sending === true)
   /** Whether the message on its way is this field's own. */
@@ -233,6 +239,7 @@ export function RoamComposer(props: {
         leftSending = left
         unanswered.sending = true
       } else unanswered.files = left
+      props.onUnansweredIdle?.()
     },
   })
   unanswered.files = undefined
@@ -250,10 +257,15 @@ export function RoamComposer(props: {
   const settleLeft = (back: RoamKeptFiles, failed?: Readonly<{ error: unknown }>) => {
     unanswered.sending = false
     const [first, ...others] = unanswered.waiting ?? []
+    const hadWaiting = first !== undefined
     unanswered.waiting = undefined
-    if (first) first(back, failed)
-    else unanswered.files = [...back, ...(unanswered.files ?? [])]
-    for (const other of others) other([], failed)
+    try {
+      if (first) first(back, failed)
+      else unanswered.files = [...back, ...(unanswered.files ?? [])]
+      for (const other of others) other([], failed)
+    } finally {
+      if (!hadWaiting) props.onUnansweredIdle?.()
+    }
   }
   const beforeCaret = () => props.draft.text.slice(0, caret())
   const query = () => /(?:^|\s)@([^\s@]*)$/.exec(beforeCaret())?.[1]

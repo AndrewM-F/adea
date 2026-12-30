@@ -1,6 +1,7 @@
 /* What someone left half done in a view of a session: a comment being written, the open file. It is
  * this window's own and stays while it is open, so looking at another session costs nothing. Words
  * the person typed are also kept on this device, so that a reload or a quit does not lose them. */
+import { onAccountStorageCleared } from '../account-storage'
 import { keepText, keptText } from './kept-drafts'
 
 const held = new Map<string, unknown>()
@@ -42,3 +43,5 @@ export const keptFields = (kept: unknown): Readonly<Record<string, unknown>> =>
   kept !== null && typeof kept === 'object' ? { ...kept } : {}
 
 export const forgetRoamLeft = (): void => held.clear()
+
+onAccountStorageCleared(forgetRoamLeft)
