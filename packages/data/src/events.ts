@@ -1,5 +1,5 @@
 import { type ChannelReadStateSummary, MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
-import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid-query'
+import type { Query, QueryClient } from '@tanstack/solid-query'
 import { flush } from 'solid-js'
 import { onAttentionChange, pageAttended } from '@adea-ai/state/visible-interval'
 import { addressedTurnQueryKeys } from './addressed-turns'
@@ -211,6 +211,56 @@ function stringField(
  * - Other `channel.*` events refresh the channel list and unread state; they
  *   change no Project and no transcript.
  */
+type RefreshFilter = {
+  predicate?: (query: Query) => boolean
+  queryKey: readonly unknown[]
+}
+
+type RefreshFilterNode = {
+  children: Map<unknown, RefreshFilterNode> | undefined
+  filter: RefreshFilter | undefined
+}
+
+/**
+ * A trie over pairwise-disjoint query-key prefixes. Returns undefined when two
+ * filters overlap (same key, or one key is a prefix of another), so the caller
+ * keeps the per-filter invalidation path for that case. Object key segments are
+ * left to the per-filter path because partial matching compares their values.
+ */
+function refreshFilterTrie(filters: readonly RefreshFilter[]): RefreshFilterNode | undefined {
+  const root: RefreshFilterNode = { children: undefined, filter: undefined }
+  for (const filter of filters) {
+    let node = root
+    for (const segment of filter.queryKey) {
+      if (node.filter || (segment !== null && typeof segment === 'object')) return undefined
+      let children = node.children
+      if (!children) node.children = children = new Map()
+      let child = children.get(segment)
+      if (!child) {
+        child = { children: undefined, filter: undefined }
+        children.set(segment, child)
+      }
+      node = child
+    }
+    if (node.filter || node.children?.size) return undefined
+    node.filter = filter
+  }
+  return root
+}
+
+function refreshFilterFor(
+  root: RefreshFilterNode,
+  queryKey: readonly unknown[]
+): RefreshFilter | undefined {
+  let node: RefreshFilterNode | undefined = root
+  for (const segment of queryKey) {
+    if (!node) return undefined
+    if (node.filter) return node.filter
+    node = node.children?.get(segment)
+  }
+  return node?.filter
+}
+
 export function queryKeysForEvent(
   workspaceId: string,
   eventType: string,
@@ -439,8 +489,165 @@ function readFailed(query: Query): boolean {
   )
 }
 
-/** The channel of a message held in any cached page of this workspace. */
-export function cachedMessageChannel(
+type IndexedMessagePage = {
+  channelId: string
+  data: unknown
+  ids: Set<string> | undefined
+  order: number
+}
+
+type WorkspaceMessageIndex = {
+  nextOrder: number
+  pages: Map<Query, IndexedMessagePage>
+  byMessage: Map<string, Set<Query>>
+}
+
+type MessageCacheIndex = {
+  workspaces: Map<string, WorkspaceMessageIndex>
+}
+
+/**
+ * Message pages indexed per query client by message id. The index is built lazily
+ * from the cache once and follows cache add/update/remove events, so resolving an
+ * updated or deleted message's channel is O(1) instead of scanning every cached
+ * page for every event. Orders preserve the cache's query insertion order when the
+ * same message id is held by more than one cached page.
+ */
+const messageCacheIndexes = new WeakMap<QueryClient, MessageCacheIndex>()
+
+function messageKeyLocation(
+  queryKey: readonly unknown[]
+): { channelId: string; workspaceId: string } | undefined {
+  if (queryKey[0] !== 'workspaces' || typeof queryKey[1] !== 'string') return undefined
+  const channelId = messageKeyChannel(queryKey)
+  return channelId === undefined ? undefined : { channelId, workspaceId: queryKey[1] }
+}
+
+/** Every string id a cached page holds, matching `pageMessage`'s exact id comparison. */
+function pageMessageIds(query: Pick<Query, 'state'>): Set<string> | undefined {
+  const messages = (query.state.data as { messages?: unknown } | undefined)?.messages
+  if (!Array.isArray(messages)) return undefined
+  let ids: Set<string> | undefined
+  for (const message of messages as readonly (CachedMessage | null | undefined)[]) {
+    const id = message?.id
+    if (typeof id === 'string') (ids ??= new Set()).add(id)
+  }
+  return ids
+}
+
+function clearIndexedPage(
+  index: WorkspaceMessageIndex,
+  query: Query,
+  page: IndexedMessagePage
+): void {
+  if (!page.ids) return
+  for (const id of page.ids) {
+    const holders = index.byMessage.get(id)
+    if (!holders) continue
+    holders.delete(query)
+    if (holders.size === 0) index.byMessage.delete(id)
+  }
+  page.ids = undefined
+}
+
+function indexPageMessages(
+  index: WorkspaceMessageIndex,
+  query: Query,
+  page: IndexedMessagePage
+): void {
+  const ids = pageMessageIds(query)
+  page.data = query.state.data
+  page.ids = ids
+  if (!ids) return
+  for (const id of ids) {
+    let holders = index.byMessage.get(id)
+    if (!holders) index.byMessage.set(id, (holders = new Set()))
+    holders.add(query)
+  }
+}
+
+function registerIndexedPage(index: WorkspaceMessageIndex, query: Query, channelId: string): void {
+  const existing = index.pages.get(query)
+  if (existing) {
+    if (existing.data === query.state.data) return
+    clearIndexedPage(index, query, existing)
+    indexPageMessages(index, query, existing)
+    return
+  }
+  const page: IndexedMessagePage = {
+    channelId,
+    data: query.state.data,
+    ids: undefined,
+    order: index.nextOrder++,
+  }
+  index.pages.set(query, page)
+  indexPageMessages(index, query, page)
+}
+
+function refreshIndexedPage(index: WorkspaceMessageIndex, query: Query): void {
+  const page = index.pages.get(query)
+  if (!page || page.data === query.state.data) return
+  clearIndexedPage(index, query, page)
+  indexPageMessages(index, query, page)
+}
+
+function removeIndexedPage(index: WorkspaceMessageIndex, query: Query): void {
+  const page = index.pages.get(query)
+  if (!page) return
+  clearIndexedPage(index, query, page)
+  index.pages.delete(query)
+}
+
+function queryCacheSupportsEvents(queryClient: QueryClient): boolean {
+  const cache = queryClient.getQueryCache()
+  return typeof cache?.subscribe === 'function' && typeof cache.getAll === 'function'
+}
+
+function messageCacheIndexFor(queryClient: QueryClient): MessageCacheIndex | undefined {
+  const cache = queryClient.getQueryCache()
+  // Some test doubles implement only the read methods the stream used to call.
+  if (!queryCacheSupportsEvents(queryClient)) return undefined
+  const existing = messageCacheIndexes.get(queryClient)
+  if (existing) return existing
+  const index: MessageCacheIndex = { workspaces: new Map() }
+  messageCacheIndexes.set(queryClient, index)
+  cache.subscribe((event) => {
+    const location = messageKeyLocation(event.query.queryKey)
+    if (!location) return
+    const workspaceIndex = index.workspaces.get(location.workspaceId)
+    if (!workspaceIndex) return
+    if (event.type === 'added') registerIndexedPage(workspaceIndex, event.query, location.channelId)
+    else if (event.type === 'updated') refreshIndexedPage(workspaceIndex, event.query)
+    else {
+      removeIndexedPage(workspaceIndex, event.query)
+      if (workspaceIndex.pages.size === 0) index.workspaces.delete(location.workspaceId)
+    }
+  })
+  return index
+}
+
+function workspaceMessageIndex(
+  queryClient: QueryClient,
+  index: MessageCacheIndex,
+  workspaceId: string
+): WorkspaceMessageIndex {
+  const existing = index.workspaces.get(workspaceId)
+  if (existing) return existing
+  const workspaceIndex: WorkspaceMessageIndex = {
+    nextOrder: 0,
+    pages: new Map(),
+    byMessage: new Map(),
+  }
+  index.workspaces.set(workspaceId, workspaceIndex)
+  for (const query of queryClient.getQueryCache().getAll()) {
+    const location = messageKeyLocation(query.queryKey)
+    if (location?.workspaceId === workspaceId)
+      registerIndexedPage(workspaceIndex, query, location.channelId)
+  }
+  return workspaceIndex
+}
+
+function scanCachedMessageChannel(
   queryClient: QueryClient,
   workspaceId: string,
   messageId: string
@@ -452,6 +659,26 @@ export function cachedMessageChannel(
     if (channelId !== undefined && pageMessage(query, messageId)) return channelId
   }
   return undefined
+}
+
+/** The channel of a message held in any cached page of this workspace. */
+export function cachedMessageChannel(
+  queryClient: QueryClient,
+  workspaceId: string,
+  messageId: string
+): string | undefined {
+  const index = messageCacheIndexFor(queryClient)
+  // Without a subscribable cache (a minimal test double), keep the direct scan.
+  if (!index) return scanCachedMessageChannel(queryClient, workspaceId, messageId)
+  const workspaceIndex = workspaceMessageIndex(queryClient, index, workspaceId)
+  const holders = workspaceIndex.byMessage.get(messageId)
+  if (!holders?.size) return undefined
+  let match: IndexedMessagePage | undefined
+  for (const query of holders) {
+    const page = workspaceIndex.pages.get(query)
+    if (page && (!match || page.order < match.order)) match = page
+  }
+  return match?.channelId
 }
 
 function settled(query: Pick<Query, 'state'>): boolean {
@@ -782,7 +1009,7 @@ export function createWorkspaceEventSubscription(
   // A filter is keyed by its query key plus a tag naming its predicate, so the
   // same prefix with and without a predicate stays two refreshes, and a
   // predicate-free prefix makes the narrower predicate entry redundant.
-  let pendingRefresh: Map<string, InvalidateQueryFilters> | undefined
+  let pendingRefresh: Map<string, RefreshFilter> | undefined
   // Conversations whose read state a new or deleted message changed, read on their own at the
   // flush unless the same flush refreshes the whole read state anyway.
   let pendingReadState: Set<string> | undefined
@@ -808,7 +1035,7 @@ export function createWorkspaceEventSubscription(
     ;(pendingRefresh ??= new Map()).set(`${plainKey}#${tag}`, { predicate, queryKey })
   }
 
-  function flushReadStateChanges(filters: readonly InvalidateQueryFilters[]): void {
+  function flushReadStateChanges(filters: readonly RefreshFilter[]): void {
     const changed = pendingReadState
     pendingReadState = undefined
     if (!changed?.size) return
@@ -848,10 +1075,38 @@ export function createWorkspaceEventSubscription(
     const filters = [...pendingRefresh.entries()]
     pendingRefresh = undefined
     flushReadStateChanges(filters.map(([, filter]) => filter))
+    const active: RefreshFilter[] = []
     for (const [id, filter] of filters) {
       // A plain prefix queued after a predicate entry for the same key covers it.
       const hash = id.indexOf('#')
       if (hash >= 0 && filters.some(([other]) => other === id.slice(0, hash))) continue
+      active.push(filter)
+    }
+    if (active.length === 0) return
+    // Disjoint channel/family filters sharing a chunk invalidate one union of
+    // queries with one cache traversal instead of one full traversal per key.
+    // Test doubles without a subscribable cache keep the per-filter calls.
+    const trie =
+      active.length > 1 && queryCacheSupportsEvents(queryClient)
+        ? refreshFilterTrie(active)
+        : undefined
+    if (trie) {
+      const root = trie
+      // An archived workspace's reads answer 404, even those queued by events from before the
+      // archive that arrive with it (a stream that connects late replays them in one chunk).
+      void invalidateChanged(queryClient, {
+        predicate: (query) => {
+          const filter = refreshFilterFor(root, query.queryKey)
+          if (!filter) return false
+          return (
+            !readsRetiredWorkspace(queryClient, query.queryKey) &&
+            (filter.predicate?.(query) ?? true)
+          )
+        },
+      })
+      return
+    }
+    for (const filter of active) {
       // An archived workspace's reads answer 404, even those queued by events from before the
       // archive that arrive with it (a stream that connects late replays them in one chunk).
       void invalidateChanged(queryClient, {
