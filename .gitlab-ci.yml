@@ -70,7 +70,9 @@ workflow:
         on_new_commit: none
     # Pipelines another pipeline triggers (update-from-main triggers one in ci-templates).
     - if: $CI_PIPELINE_SOURCE == "pipeline"
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+    # Main is left out: an open merge request whose source is main would otherwise stop every push
+    # to main from starting its pipeline, and with it octy.ink's deploy.
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     # A push to main runs no template job (the merge request pipeline already ran them all), only
     # a repo's own main jobs, such as a Pages deploy. Those always finish.
