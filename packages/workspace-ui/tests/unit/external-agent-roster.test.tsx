@@ -731,6 +731,16 @@ describe('checking a link after its setup', () => {
     expect(values()).toEqual([prompt, 'xat_key'])
     expect(prompt).toContain('https://adea.test/mcp')
     expect(prompt).toContain('Create a routine named ADEA with a webhook trigger')
+    for (const setupPrompt of [prompt, GROK_ROUTINE_PROMPT]) {
+      expect(setupPrompt).toContain(
+        'forward every attachment to the main conversation with WakeParent exactly as given (name, mimeType, sizeBytes, url)'
+      )
+      expect(setupPrompt).toContain(
+        'The main conversation downloads each url right away because the links expire after 15 minutes.'
+      )
+      expect(setupPrompt).toContain('Attachments without a url remain name/type only.')
+      expect(setupPrompt).not.toContain('those are file names only')
+    }
     expect(prompt).not.toContain('xat_')
     expect(steps()).toEqual([
       'Send this to your Bot',

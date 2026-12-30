@@ -31,7 +31,7 @@ import type { ExternalAgentTables, StoredExternalDelivery } from './store'
 type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string; author?: string }>
 
 /** What the window handed over for one delivery. */
-/** File metadata the window knows about a message. The file itself is not included. */
+/** File metadata the window knows about a message. The desktop reads the reference to share the file. */
 export type ExternalAgentAttachmentMeta = Readonly<{
   name: string
   mimeType?: string
