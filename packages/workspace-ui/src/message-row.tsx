@@ -63,9 +63,10 @@ const leadOf = (agents: ReadonlyMap<string, AgentSummary>) =>
 function senderLabel(
   message: OpenedMessage,
   agents: ReadonlyMap<string, AgentSummary>,
-  own: boolean
+  own: boolean,
+  person: string | undefined
 ) {
-  if (message.sender.kind === 'user') return own ? 'You' : 'Teammate'
+  if (message.sender.kind === 'user') return own ? 'You' : (person ?? 'Teammate')
   if (proactiveKind(message)) return leadOf(agents)?.name ?? 'Octy'
   if (message.sender.kind === 'system') return 'ADEA'
   const agentId = message.sender.agentId
@@ -355,6 +356,8 @@ export function MessageRow(props: {
   artifacts: ReadonlyMap<string, ArtifactSummary>
   /** The reader, where other people write too; without it every person's message is the reader's. */
   currentUserId?: string
+  /** Which question this answers, when it does not directly follow it. */
+  answering?: string
   highlighted?: boolean
   message: OpenedMessage
   onDelete?: () => void
@@ -363,6 +366,8 @@ export function MessageRow(props: {
   onOpenThread?: (messageId: string) => void
   /** Fires on hover/focus of the thread affordance — prefetch before click. */
   onThreadIntent?: (messageId: string) => void
+  /** The writer's name, where the conversation knows its people. */
+  personLabel?: string
   privateContent?: PrivateContentResolver
   pending?: boolean
   retry?: () => void
@@ -392,7 +397,7 @@ export function MessageRow(props: {
     )
   }
   const failed = () => Boolean(props.retry) || props.notSent === true
-  const label = () => senderLabel(props.message, props.agents, own())
+  const label = () => senderLabel(props.message, props.agents, own(), props.personLabel)
   const senderAgent = () => {
     if (proactiveKind(props.message)) return leadOf(props.agents)
     const agentId = props.message.sender.kind === 'agent' ? props.message.sender.agentId : undefined
@@ -566,6 +571,17 @@ export function MessageRow(props: {
                 {label()}
               </RowHeader>
               <MessageContent>
+                <Show when={props.answering}>
+                  {(answering) => (
+                    <p
+                      class="text-muted-foreground m-0 truncate text-xs"
+                      title={answering()}
+                      data-answering=""
+                    >
+                      {answering()}
+                    </p>
+                  )}
+                </Show>
                 {body()}
                 {extras()}
               </MessageContent>

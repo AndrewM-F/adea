@@ -208,6 +208,8 @@ export type GroupAddressing = Readonly<{
   turns: Accessor<readonly ApiAddressedTurn[]>
   agentAvatar: (agentId: string) => string | undefined
   audience: Accessor<string>
+  /** What someone who wrote here is called, also after they left; undefined when nothing names them. */
+  personLabel: (userId: string) => string | undefined
   /**
    * Whether the signed-in member may ask the group's lead to run: an owner or admin, or a member
    * whose own computer runs it; null until the member list is read. The server re-checks on every
@@ -465,6 +467,12 @@ export function GroupAddressingController(props: {
     stale: () => turnsQuery.isError && Boolean(page()),
     unavailable: () => page()?.unavailable === true,
     humans,
+    personLabel: (userId) =>
+      humans().find(({ key }) => key === userId)?.label ??
+      (settledData(membersQuery)
+        ?.members.find((member) => member.userId === userId)
+        ?.displayName?.trim() ||
+        undefined),
     intents,
     loaded: () => Boolean(page()),
     manage: {
@@ -594,7 +602,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
   ])
   return (
     <nav
-      class="flex min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-1"
+      class="flex min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-1 @max-md/conversation-header:justify-start"
       aria-label="People in this conversation"
     >
       {/* Everyone as one overlapping avatar group (shadcn AvatarGroup); names are in the tooltips. */}
@@ -655,7 +663,13 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
       <Text variant="caption" tone="muted">
         Audience: {props.addressing.audience()}
       </Text>
-      <Text variant="caption" tone="muted" data-addressing-mode={props.addressing.mode().kind}>
+      {/* The composer says the same just above the message, so a narrow pane keeps it for screen readers. */}
+      <Text
+        variant="caption"
+        tone="muted"
+        class="@max-md/conversation-header:sr-only"
+        data-addressing-mode={props.addressing.mode().kind}
+      >
         Next message: {props.addressing.mode().label}
       </Text>
       <Show when={!props.addressing.everyAgentRuns()}>

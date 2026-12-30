@@ -109,6 +109,7 @@ function fakeAddressing() {
     humans: () => [{ key: 'me', label: 'You', self: true }],
     agentAvatar: () => undefined,
     audience: () => 'Participants only',
+    personLabel: () => undefined,
     failed: () => false,
     unavailable: () => false,
     stale: () => false,

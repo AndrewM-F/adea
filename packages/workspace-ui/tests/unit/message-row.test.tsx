@@ -76,6 +76,26 @@ test("the user's own message is a bubble in a user turn", () => {
   expect(article.querySelector('time')?.getAttribute('datetime')).toBe('2026-01-01T09:30:00Z')
 })
 
+test("another person's message carries their name, and an answer the question it belongs to", () => {
+  const reader = { currentUserId: 'user-1' }
+  const other = mount({
+    ...reader,
+    message: message({ sender: { kind: 'user', userId: 'user-2' } }),
+    personLabel: 'Dana',
+  })
+  expect(other.querySelector('article')!.getAttribute('aria-label')).toBe('Dana')
+  expect(other.querySelector('[data-answering]')).toBeNull()
+  dispose?.()
+  const answer = mount({
+    ...reader,
+    answering: 'Answering Dana: who writes the changelog?',
+    message: message({ sender: { kind: 'agent', agentId: 'agent-1' } }),
+  })
+  expect(answer.querySelector('[data-answering]')?.textContent).toBe(
+    'Answering Dana: who writes the changelog?'
+  )
+})
+
 test("the time ends the row under the user's own message, after the hidden actions", () => {
   const root = mount({ message: message({ editedAt: '2026-01-01T09:40:00Z' }) })
   const footer = root.querySelector('[data-slot="message-footer"]')!
