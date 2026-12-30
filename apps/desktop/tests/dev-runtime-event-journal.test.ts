@@ -40,6 +40,9 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
+// Compaction is scheduled for the next turn after the append that crossed the bounds.
+const settleCompaction = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
 function dataDir(): string {
   const directory = mkdtempSync(join(tmpdir(), 'adea-event-journal-'))
   directories.push(directory)
@@ -159,7 +162,7 @@ describe('session event journal', () => {
     ])
   })
 
-  test('a compaction that died before its rename leaves the journal as it was', () => {
+  test('a compaction that died before its rename leaves the journal as it was', async () => {
     const dir = dataDir()
     const options = { dataDir: dir, scope: SCOPE_A, maxPerSession: 3, compactMinBytes: 0 }
     const log = createSessionEventLog(options)
@@ -176,6 +179,7 @@ describe('session event journal', () => {
     const before = statSync(journalOf(dir), { bigint: true }).ino
     // Each append past the bound evicts one, so the file soon holds twice what is live.
     for (let index = 0; index < 6; index += 1) restarted.append(input())
+    await settleCompaction()
     expect(statSync(journalOf(dir), { bigint: true }).ino).not.toBe(before)
     expect(existsSync(temporary)).toBe(false)
     expect(
@@ -186,20 +190,23 @@ describe('session event journal', () => {
     expect(fresh.read(SESSION).map((event) => event.seq)).toEqual(['7', '8', '9'])
   })
 
-  test('a compaction that fails leaves the append it follows stored and reported', () => {
+  test('a compaction that fails leaves the append it follows stored and reported', async () => {
     const dir = dataDir()
     const options = { dataDir: dir, scope: SCOPE_A, maxPerSession: 2, compactMinBytes: 0 }
     const log = createSessionEventLog(options)
     for (let index = 0; index < 4; index += 1) log.append(input())
     const seen: string[] = []
     log.subscribe(SESSION, (event) => seen.push(event.seq))
-    // After the fifth append the file holds more than twice what is live: it compacts.
+    // After the fifth append the file holds more than twice what is live: it compacts later.
     const rename = spyOn(fs, 'renameSync').mockImplementationOnce(() => {
       throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
     })
     let fifth
     try {
       fifth = log.append(input())!
+      // Compaction is off the append path: the durable append returns before the rewrite.
+      expect(rename).not.toHaveBeenCalled()
+      await settleCompaction()
       expect(rename).toHaveBeenCalledTimes(1)
     } finally {
       rename.mockRestore()
@@ -212,6 +219,7 @@ describe('session event journal', () => {
     expect(createSessionEventLog(options).read(SESSION)).toEqual(log.read(SESSION))
     const before = statSync(journalOf(dir), { bigint: true }).ino
     log.append(input())
+    await settleCompaction()
     expect(statSync(journalOf(dir), { bigint: true }).ino).not.toBe(before)
     expect(
       createSessionEventLog(options)
@@ -220,7 +228,7 @@ describe('session event journal', () => {
     ).toEqual(['5', '6'])
   })
 
-  test('compaction bounds the file and keeps what a fresh load reads', () => {
+  test('compaction bounds the file and keeps what a fresh load reads', async () => {
     const dir = dataDir()
     const options = { dataDir: dir, scope: SCOPE_A, maxPerSession: 4, maxTotal: 6 }
     const log = createSessionEventLog({ ...options, compactMinBytes: 0 })
@@ -232,6 +240,8 @@ describe('session event journal', () => {
     let largest = 0
     for (let index = 0; index < 200; index += 1) {
       log.append(input({ runtimeSessionId: sessions[index % 2]! }))
+      // Compaction runs on the next turn; the file stays bounded once it settles.
+      await settleCompaction()
       largest = Math.max(largest, statSync(journalOf(dir)).size)
     }
     const live = readSessionEventRecords(dir)
@@ -312,7 +322,7 @@ describe('session event journal', () => {
     ).toEqual(['mine-1', 'mine-2', third.eventId])
   })
 
-  test('a damaged line costs its own session what came before it, and no other session anything', () => {
+  test('a damaged line costs its own session what came before it, and no other session anything', async () => {
     const dir = dataDir()
     const log = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
     const other = '00000000-0000-4000-8000-0000000000d9'
@@ -342,6 +352,8 @@ describe('session event journal', () => {
       })
       small.append(input())
     }
+    await settleCompaction()
+    await settleCompaction()
     expect(readFileSync(journalOf(dir), 'utf8')).not.toContain('not json')
     expect(
       createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
@@ -378,5 +390,144 @@ describe('session event journal', () => {
     const older = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
     expect(() => older.append(input())).toThrow('unsupported_version')
     expect(readFileSync(journalOf(dir), 'utf8')).toBe(upgraded.join('\n'))
+  })
+
+  test('successive durable appends reuse one write handle across refreshes and reopen after a rewrite', async () => {
+    const dir = dataDir()
+    const a = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+    const b = createSessionEventLog({
+      dataDir: dir,
+      scope: SCOPE_B,
+      maxPerSession: 1,
+      compactMinBytes: 0,
+    })
+    const first = a.append(input())!
+    // The first append creates the journal; the next opens the kept write handle.
+    a.append(input({ sourceEventId: 'a-2' }))
+    const bSession = '00000000-0000-4000-8000-0000000000e9'
+    b.append(input({ runtimeSessionId: bSession, sourceEventId: 'b-1' }))
+
+    const tailOpens = spyOn(fs, 'openSync')
+    const tailCloses = spyOn(fs, 'closeSync')
+    const tailSyncs = spyOn(fs, 'fdatasyncSync')
+    let afterTail
+    try {
+      afterTail = a.append(input({ sourceEventId: 'a-3' }))!
+      // The tail refresh opened the file once to read b's line; the append itself reused the
+      // handle without another open or close.
+      expect(tailOpens).toHaveBeenCalledTimes(1)
+      expect(tailCloses).toHaveBeenCalledTimes(1)
+      expect(tailSyncs).toHaveBeenCalledTimes(1)
+    } finally {
+      tailOpens.mockRestore()
+      tailCloses.mockRestore()
+      tailSyncs.mockRestore()
+    }
+    expect(afterTail.seq).toBe('3')
+    expect(first.seq).toBe('1')
+
+    // b rewrites the file through a compaction. a's kept handle then points at the old inode and
+    // must be discarded by refresh before a writes to the new file at the path.
+    const inoBefore = statSync(journalOf(dir), { bigint: true }).ino
+    for (let index = 0; index < 12; index += 1)
+      b.append(input({ runtimeSessionId: bSession, sourceEventId: `b-${index + 2}` }))
+    await settleCompaction()
+    expect(statSync(journalOf(dir), { bigint: true }).ino).not.toBe(inoBefore)
+
+    const afterRewrite = a.append(input({ sourceEventId: 'a-4' }))!
+    expect(afterRewrite.seq).toBe('4')
+    const freshA = createSessionEventLog({ dataDir: dir, scope: SCOPE_A })
+    const freshB = createSessionEventLog({ dataDir: dir, scope: SCOPE_B })
+    expect(freshA.read(SESSION)).toEqual(a.read(SESSION))
+    expect(freshA.read(SESSION).map((event) => event.sourceEventId)).toEqual([
+      first.sourceEventId,
+      'a-2',
+      'a-3',
+      'a-4',
+    ])
+    expect(freshB.read(bSession)).toEqual(b.read(bSession))
+    expect(freshB.read(bSession).at(-1)?.sourceEventId).toBe('b-13')
+  })
+
+  test('compaction is scheduled off the append path and keeps a concurrent writer’s line', async () => {
+    const dir = dataDir()
+    const options = { dataDir: dir, scope: SCOPE_A, maxPerSession: 2, compactMinBytes: 0 }
+    const a = createSessionEventLog(options)
+    const b = createSessionEventLog({ ...options, scope: SCOPE_B, maxPerSession: 50 })
+    a.append(input({ sourceEventId: 'seed' }))
+    const rename = spyOn(fs, 'renameSync')
+    const dirSyncs = spyOn(fs, 'fsyncSync')
+    try {
+      for (let index = 0; index < 5; index += 1) a.append(input({ sourceEventId: `a-${index}` }))
+      // The append that crossed the bounds returned without rewriting the file.
+      expect(rename).not.toHaveBeenCalled()
+      expect(dirSyncs).not.toHaveBeenCalled()
+      const inoBefore = statSync(journalOf(dir), { bigint: true }).ino
+
+      // Before the scheduled compaction runs, another writer appends a durable line. The old
+      // journal is whole and replayable (also what a crash before the timer leaves behind).
+      const foreign = b.append(
+        input({
+          runtimeSessionId: '00000000-0000-4000-8000-0000000000e8',
+          sourceEventId: 'foreign',
+        })
+      )!
+      const beforeCompaction = createSessionEventLog(options)
+      expect(beforeCompaction.read(SESSION)).toEqual(a.read(SESSION))
+      expect(
+        createSessionEventLog({ ...options, scope: SCOPE_B })
+          .read('00000000-0000-4000-8000-0000000000e8')
+          .map((event) => event.eventId)
+      ).toEqual([foreign.eventId])
+
+      await settleCompaction()
+      expect(rename).toHaveBeenCalledTimes(1)
+      expect(dirSyncs.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(statSync(journalOf(dir), { bigint: true }).ino).not.toBe(inoBefore)
+      const freshA = createSessionEventLog(options)
+      const freshB = createSessionEventLog({ ...options, scope: SCOPE_B })
+      expect(freshA.read(SESSION)).toEqual(a.read(SESSION))
+      expect(freshB.read('00000000-0000-4000-8000-0000000000e8')).toEqual(
+        b.read('00000000-0000-4000-8000-0000000000e8')
+      )
+      expect(freshB.read('00000000-0000-4000-8000-0000000000e8').at(-1)?.eventId).toBe(
+        foreign.eventId
+      )
+    } finally {
+      rename.mockRestore()
+      dirSyncs.mockRestore()
+    }
+  })
+
+  test('a durable append reuses its handle and compaction fsyncs and renames only after it returns', async () => {
+    const dir = dataDir()
+    const options = { dataDir: dir, scope: SCOPE_A, maxPerSession: 2, compactMinBytes: 0 }
+    const log = createSessionEventLog(options)
+    log.append(input({ sourceEventId: 'seed' }))
+    const opens = spyOn(fs, 'openSync')
+    const closes = spyOn(fs, 'closeSync')
+    const syncs = spyOn(fs, 'fdatasyncSync')
+    const fsyncs = spyOn(fs, 'fsyncSync')
+    const renames = spyOn(fs, 'renameSync')
+    try {
+      for (let index = 0; index < 6; index += 1)
+        log.append(input({ sourceEventId: `event-${index}` }))
+      expect(opens).toHaveBeenCalledTimes(1)
+      expect(closes).not.toHaveBeenCalled()
+      expect(syncs).toHaveBeenCalledTimes(6)
+      expect(fsyncs).not.toHaveBeenCalled()
+      expect(renames).not.toHaveBeenCalled()
+
+      await settleCompaction()
+      expect(fsyncs.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(renames).toHaveBeenCalledTimes(1)
+      expect(createSessionEventLog(options).read(SESSION)).toEqual(log.read(SESSION))
+    } finally {
+      opens.mockRestore()
+      closes.mockRestore()
+      syncs.mockRestore()
+      fsyncs.mockRestore()
+      renames.mockRestore()
+    }
   })
 })

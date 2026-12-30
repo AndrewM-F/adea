@@ -99,6 +99,8 @@ export function createJsonlJournal<L>(options: {
   let known: Known | undefined
   /** The file holds lines that were passed over. */
   let skipped = false
+  /** A write handle kept for successive appends while it still refers to the known file. */
+  let writeHandle: { fd: number; dev: bigint; ino: bigint } | undefined
 
   function ensureDirectory(): void {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -111,6 +113,33 @@ export function createJsonlJournal<L>(options: {
     if (stats.isSymbolicLink() || !stats.isFile())
       throw new DevAuthorityError('corrupt_state', `${label} store is not a regular file`)
     if ((stats.mode & 0o777) !== 0o600) chmodSync(file, 0o600)
+  }
+
+  function closeWriteHandle(): void {
+    if (!writeHandle) return
+    const fd = writeHandle.fd
+    writeHandle = undefined
+    try {
+      closeSync(fd)
+    } catch {
+      // Already closed, or the descriptor is no longer usable; the next append opens the path.
+    }
+  }
+
+  /** Closes a kept handle once the file at its path is a different inode (rewritten elsewhere). */
+  function syncWriteHandle(stats: { dev: bigint; ino: bigint }): void {
+    if (writeHandle && (writeHandle.dev !== stats.dev || writeHandle.ino !== stats.ino))
+      closeWriteHandle()
+  }
+
+  /** The write handle for `from`'s file, reusing the open descriptor when it still matches. */
+  function writeHandleFor(from: Known): number {
+    if (writeHandle && writeHandle.dev === from.dev && writeHandle.ino === from.ino)
+      return writeHandle.fd
+    closeWriteHandle()
+    const fd = openSync(file, 'r+')
+    writeHandle = { fd, dev: from.dev, ino: from.ino }
+    return fd
   }
 
   function syncDirectory(): void {
@@ -129,6 +158,7 @@ export function createJsonlJournal<L>(options: {
 
   function retain(): never {
     known = undefined
+    closeWriteHandle()
     try {
       renameSync(file, `${file}.corrupt-${Date.now()}`)
       syncDirectory()
@@ -143,6 +173,7 @@ export function createJsonlJournal<L>(options: {
 
   function refuseVersion(): never {
     known = undefined
+    closeWriteHandle()
     throw new DevAuthorityError(
       'unsupported_version',
       `${label} was saved by another version of Adea; update Adea to use it (unsupported_version)`
@@ -206,6 +237,7 @@ export function createJsonlJournal<L>(options: {
     const stats = statSync(file, { bigint: true, throwIfNoEntry: false })
     if (!stats) {
       known = undefined
+      closeWriteHandle()
       return { kind: 'missing' }
     }
     if (
@@ -243,6 +275,7 @@ export function createJsonlJournal<L>(options: {
     } finally {
       closeSync(handle)
     }
+    syncWriteHandle(stats)
     if (read !== buffer.length || !buffer.subarray(0, from.guard.length).equals(from.guard))
       return undefined
     const appended = buffer.subarray(from.guard.length)
@@ -271,6 +304,7 @@ export function createJsonlJournal<L>(options: {
     } finally {
       closeSync(handle)
     }
+    syncWriteHandle(stats)
     const end = buffer.lastIndexOf(0x0a) + 1
     if (end === 0) retain()
     skipped = false
@@ -293,8 +327,8 @@ export function createJsonlJournal<L>(options: {
     // Any failure below leaves the file unknown, so the next read starts over from disk.
     known = undefined
     const bytes = Buffer.from(`${line}\n`, 'utf8')
-    const handle = openSync(file, 'r+')
     try {
+      const handle = writeHandleFor(from)
       if (from.size !== BigInt(from.end)) ftruncateSync(handle, from.end)
       let written = 0
       while (written < bytes.length)
@@ -302,13 +336,18 @@ export function createJsonlJournal<L>(options: {
       // The data and the size; the inode's other metadata is not needed to read the line back.
       if (durable) fdatasyncSync(handle)
       const stats = fstatSync(handle, { bigint: true })
+      if (writeHandle) {
+        writeHandle.dev = stats.dev
+        writeHandle.ino = stats.ino
+      }
       const guard =
         bytes.length >= GUARD_BYTES
           ? bytes.subarray(bytes.length - GUARD_BYTES)
           : Buffer.concat([from.guard, bytes]).subarray(-GUARD_BYTES)
       remember(stats, from.end + bytes.length, Buffer.from(guard))
-    } finally {
-      closeSync(handle)
+    } catch (error) {
+      closeWriteHandle()
+      throw error
     }
   }
 
@@ -348,6 +387,7 @@ export function createJsonlJournal<L>(options: {
     ensureDirectory()
     ensureRegularFile()
     known = undefined
+    closeWriteHandle()
     const prefix = `${basename(file)}.tmp-`
     removeStaleTemporaries(prefix)
     const temporary = join(directory, `${prefix}${process.pid}-${randomBytes(6).toString('hex')}`)

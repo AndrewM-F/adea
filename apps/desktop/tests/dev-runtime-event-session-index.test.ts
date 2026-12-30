@@ -30,6 +30,9 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
+// Compaction is scheduled for the next turn; let it run between steps as a live host would.
+const settleCompaction = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
 /** A small deterministic generator (mulberry32), so a failure replays exactly. */
 function random(seed: number): () => number {
   let state = seed >>> 0
@@ -63,7 +66,7 @@ function scanned(dataDir: string, scope: Scope): RuntimeEvent[] {
 
 describe('session event log per-session index', () => {
   for (const seed of [1, 7, 42]) {
-    test(`projections match a fresh load and a whole-file scan after every append (seed ${seed})`, () => {
+    test(`projections match a fresh load and a whole-file scan after every append (seed ${seed})`, async () => {
       const dataDir = mkdtempSync(join(tmpdir(), 'adea-event-index-'))
       directories.push(dataDir)
       const bounds = { maxPerSession: 9, maxTotal: 24, compactMinBytes: 4096 }
@@ -97,6 +100,7 @@ describe('session event log per-session index', () => {
           sent.push(input)
           log.append(input)
         }
+        await settleCompaction()
 
         const reference = scanned(dataDir, SCOPE_A)
         const fresh = createSessionEventLog({ dataDir, scope: SCOPE_A, ...bounds })
