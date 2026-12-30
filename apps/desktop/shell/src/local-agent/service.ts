@@ -245,7 +245,7 @@ export type LocalAgentOptions = Readonly<{
    */
   externalAgents?: Pick<
     ExternalAgentRelayOptions,
-    'cloud' | 'openStream' | 'secrets' | 'log' | 'fetchImpl'
+    'cloud' | 'openStream' | 'secrets' | 'log' | 'fetchImpl' | 'resultIndexPath'
   > &
     Readonly<{ onRepliesWaiting?: (workspaceId: string) => void }>
   /**

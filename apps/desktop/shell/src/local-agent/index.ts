@@ -195,6 +195,7 @@ export function createDeviceLocalAgent(
       ? {
           externalAgents: {
             cloud: options.externalAgentCloud,
+            resultIndexPath: join(options.dataDir, 'octy-result-files.json'),
             ...(options.externalAgentStream ? { openStream: options.externalAgentStream } : {}),
             ...(options.externalAgentRepliesWaiting
               ? { onRepliesWaiting: options.externalAgentRepliesWaiting }

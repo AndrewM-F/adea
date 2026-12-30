@@ -92,6 +92,7 @@ export function createSignedInExternalAgents(
     secrets: ExternalAgentRelayOptions['secrets']
     log?: (line: string) => void
     fetchImpl?: typeof fetch
+    resultIndexPath?: string
     now?: () => Date
   }>
 ) {
@@ -125,6 +126,7 @@ export function createSignedInExternalAgents(
     holdReplies: true,
     ...(options.log ? { log: options.log } : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.resultIndexPath ? { resultIndexPath: options.resultIndexPath } : {}),
     ...(options.now ? { now: options.now } : {}),
     workspaceId: (agentId) => workspaceOf(agentId) ?? '',
     canSend: (delivery) => delivery.purpose === 'ping' || texts.has(delivery.deliveryKey),

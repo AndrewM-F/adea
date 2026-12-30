@@ -1533,9 +1533,11 @@ describe('a link made from this machine in a signed-in workspace', () => {
     }
     const store = openLocalAgentStore(':memory:')
     const keys = new Map<string, string>()
+    const resultIndexPath = join(context.dir, 'octy-result-files.json')
     const agents = createSignedInExternalAgents({
       tables: store.signedIn,
       cloud: () => cloud,
+      resultIndexPath,
       secrets: {
         get: (key) => keys.get(key),
         set: (key, value) => void keys.set(key, value),
@@ -1640,6 +1642,30 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(context.hook.received.at(-1)!.body.attachments).toEqual([
       { name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: 12 },
     ])
+
+    writeFileSync(resultIndexPath, JSON.stringify({ 'octy-result/abc': { path: file } }))
+    agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-result',
+      'See this',
+      [],
+      [
+        {
+          name: 'notes.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 5,
+          reference: 'octy-result/abc',
+        },
+      ]
+    )
+    await agents.tick()
+    expect(uploads).toHaveLength(2)
+    expect(context.hook.received.at(-1)!.body.attachments[0]).toMatchObject({
+      name: 'notes.txt',
+      url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}`,
+    })
   })
 })
 
