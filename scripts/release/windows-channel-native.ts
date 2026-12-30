@@ -442,9 +442,11 @@ export async function rehearseBootstrapUpgrade(
   run: Run = ps
 ): Promise<FixtureUpgradeResult> {
   const work = mkdtempSync(join(tmpdir(), 'adea-winget-fixture-'))
-  const undo = allowUnsignedInstallers(run)
+  let undo: (() => void) | undefined
   let server: ReturnType<typeof Bun.serve> | undefined
+  let outcome: { result: FixtureUpgradeResult } | { error: unknown }
   try {
+    undo = allowUnsignedInstallers(run)
     const baseUrl = `https://adea.dev/releases/adea/${plan.tag}/${plan.winget.name}`
     const setupFile = join(process.env.TEMP ?? work, plan.winget.name)
     if (!existsSync(setupFile)) {
@@ -597,26 +599,47 @@ export async function rehearseBootstrapUpgrade(
       ).ok
     const launched = closedOpenAppUpgrade && launch(run)
     const uninstall = wingetUninstall(run)
-    return {
-      mode: 'isolated-fixture',
-      baseTag: plan.tag,
-      reproVersion,
-      fixtureVersion,
-      reproducedOpenAppFailure: reproObservation.reproducedOpenAppFailure,
-      reproObservation,
-      manifestValidated,
-      closedOpenAppUpgrade,
-      versionReported,
-      profileRetained,
-      managerOwnsUpdates,
-      launch: launched,
-      uninstall,
+    outcome = {
+      result: {
+        mode: 'isolated-fixture',
+        baseTag: plan.tag,
+        reproVersion,
+        fixtureVersion,
+        reproducedOpenAppFailure: reproObservation.reproducedOpenAppFailure,
+        reproObservation,
+        manifestValidated,
+        closedOpenAppUpgrade,
+        versionReported,
+        profileRetained,
+        managerOwnsUpdates,
+        launch: launched,
+        uninstall,
+      },
     }
-  } finally {
-    server?.stop(true)
-    undo()
-    rmSync(work, { recursive: true, force: true })
+  } catch (error) {
+    outcome = { error }
   }
+  // A failed prerequisite or cleanup step must not strand the remaining resources.
+  // Keep the original diagnostic error if the rehearsal was already failing.
+  let cleanupFailure: { error: unknown } | undefined
+  for (const cleanup of [
+    () => server?.stop(true),
+    () => undo?.(),
+    () => rmSync(work, { recursive: true, force: true }),
+  ]) {
+    try {
+      cleanup()
+    } catch (error) {
+      cleanupFailure ??= { error }
+    }
+  }
+  if ('error' in outcome) {
+    if (cleanupFailure)
+      console.warn('Fixture cleanup also failed; preserving the original diagnostic error')
+    throw outcome.error
+  }
+  if (cleanupFailure) throw cleanupFailure.error
+  return outcome.result
 }
 
 /** Windows only: the native Scoop, WinGet and Setup runs. */
