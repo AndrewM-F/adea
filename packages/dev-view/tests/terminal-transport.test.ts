@@ -859,6 +859,93 @@ describe('terminal transport', () => {
     harness.transport.dispose()
   })
 
+  test('held output is copied into one bounded batch buffer and keeps caller buffers private', () => {
+    const original = Array.from({ length: 64 }, (_, index) => {
+      const bytes = new Uint8Array(1024)
+      for (let i = 0; i < bytes.length; i++) bytes[i] = 33 + ((index * 31 + i) % 90)
+      return bytes
+    })
+    const frames = original.map((bytes, index): DevStreamFrame => ({
+      type: 'data',
+      sequence: String(index),
+      bytes,
+    }))
+    const expected = original.map((bytes) => new TextDecoder().decode(bytes)).join('')
+    const harness = makeHarness({}, { synchronousFrames: [[openedFrame('0'), ...frames]] })
+    const RealUint8Array = globalThis.Uint8Array
+    const originalSlice = RealUint8Array.prototype.slice
+    let allocations = 0
+    let allocatedBytes = 0
+    RealUint8Array.prototype.slice = function (this: Uint8Array, start?: number, end?: number) {
+      const sliced = originalSlice.call(this, start, end)
+      allocations += 1
+      allocatedBytes += sliced.byteLength
+      return sliced
+    } as typeof originalSlice
+    globalThis.Uint8Array = new Proxy(RealUint8Array, {
+      construct(target, args, newTarget) {
+        const length = typeof args[0] === 'number' ? args[0] : (args[0]?.byteLength ?? 0)
+        allocations += 1
+        allocatedBytes += length
+        return Reflect.construct(target, args, newTarget)
+      },
+    })
+    try {
+      harness.transport.start('0')
+      // A caller may reuse its frame buffers once the frame was handled.
+      for (const bytes of original) bytes.fill(0)
+      harness.transport.flushOutput()
+    } finally {
+      globalThis.Uint8Array = RealUint8Array
+      RealUint8Array.prototype.slice = originalSlice
+    }
+    // 64 frames: one immediate write, then 63 joined in one buffer; one slice and geometric
+    // growth (1 KiB -> 4 KiB -> 16 KiB -> 64 KiB) instead of a slice per frame plus a join copy.
+    expect(outputText(harness)).toBe(expected)
+    expect(harness.output.map((entry) => entry.text.length)).toEqual([1024, 64512])
+    expect(allocations).toBeLessThanOrEqual(8)
+    expect(allocatedBytes).toBeLessThanOrEqual(96 * 1024)
+    harness.transport.dispose()
+  })
+
+  test('a single held chunk is copied once and written without a second join buffer', () => {
+    const harness = makeHarness(
+      {},
+      {
+        synchronousFrames: [[openedFrame('0'), data('0', 'first'), data('1', 'second')]],
+      }
+    )
+    const RealUint8Array = globalThis.Uint8Array
+    const originalSlice = RealUint8Array.prototype.slice
+    let allocations = 0
+    let allocatedBytes = 0
+    RealUint8Array.prototype.slice = function (this: Uint8Array, start?: number, end?: number) {
+      const sliced = originalSlice.call(this, start, end)
+      allocations += 1
+      allocatedBytes += sliced.byteLength
+      return sliced
+    } as typeof originalSlice
+    globalThis.Uint8Array = new Proxy(RealUint8Array, {
+      construct(target, args, newTarget) {
+        const length = typeof args[0] === 'number' ? args[0] : (args[0]?.byteLength ?? 0)
+        allocations += 1
+        allocatedBytes += length
+        return Reflect.construct(target, args, newTarget)
+      },
+    })
+    try {
+      harness.transport.start('0')
+      harness.transport.flushOutput()
+    } finally {
+      globalThis.Uint8Array = RealUint8Array
+      RealUint8Array.prototype.slice = originalSlice
+    }
+    expect(outputText(harness)).toBe('firstsecond')
+    expect(allocations).toBe(1)
+    expect(allocatedBytes).toBe(6)
+    harness.transport.dispose()
+  })
+
   test('held output is written in chunks of at most 64 KiB, never held until its frame alone', () => {
     const frames = Array.from({ length: 200 }, (_, index) => kibibyteFrame(index))
     const harness = makeHarness({}, { synchronousFrames: [[openedFrame('0'), ...frames]] })

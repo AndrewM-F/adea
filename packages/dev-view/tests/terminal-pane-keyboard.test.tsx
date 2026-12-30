@@ -111,6 +111,16 @@ const describedBy = (container: Element, element: Element) =>
     .map((id) => container.querySelector(`[id="${id}"]`)?.textContent)
     .join(' ')
 
+test('a burst of output keeps the block header in step once the prompt scrolls away', async () => {
+  updateToolbarPreferences((saved) => setTerminalView(saved, 'adea'))
+  const { container, output } = await openPane()
+  await output(event('S', 'zsh;adea') + event('A', '') + event('C', 'seq 1 120'))
+  await output(Array.from({ length: 120 }, (_, index) => `${index + 1}\r\n`).join(''))
+  await settle(120)
+  const sticky = container.querySelector('[data-terminal-sticky-header]')
+  expect(sticky?.textContent).toContain('seq 1 120')
+})
+
 test('the leave shortcut takes focus out of a running program, then out of the pane', async () => {
   const { container, after, output, find } = await openPane()
   await output(event('S', 'zsh;adea') + event('A', '') + event('C', 'sleep 60'))

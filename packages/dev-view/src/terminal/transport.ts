@@ -177,7 +177,8 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
   let pendingInputBytes = 0
   /** Output held for the frame that writes it; undefined when no frame is pending. */
   let cancelOutputFlush: (() => void) | undefined
-  let outputBatch: Uint8Array[] = []
+  /** Held output copied into one growable buffer, written as a single parser input. */
+  let outputBatch: Uint8Array | undefined
   let outputBatchBytes = 0
   let outputBatchSequence = '0'
   let outputBatchConnection: ActiveConnection | undefined
@@ -392,9 +393,27 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       cancelOutputFlush = onNextOutputFrame(flushOutput)
       return
     }
-    // The caller may reuse its buffer once the frame is handled.
-    outputBatch.push(bytes.slice())
-    outputBatchBytes += bytes.byteLength
+    // The caller may reuse its buffer once the frame is handled: copy it now. A single held
+    // chunk is copied once and written alone; more chunks grow one buffer instead of allocating
+    // a copy per chunk and a second joined copy at flush.
+    const previous = outputBatch
+    if (!previous) {
+      outputBatch = bytes.slice()
+      outputBatchBytes = bytes.byteLength
+    } else {
+      const required = outputBatchBytes + bytes.byteLength
+      if (required > previous.byteLength) {
+        const capacity = Math.min(
+          OUTPUT_BATCH_MAX_BYTES,
+          Math.max(required, previous.byteLength * 4)
+        )
+        const next = new Uint8Array(required > OUTPUT_BATCH_MAX_BYTES ? required : capacity)
+        next.set(previous.subarray(0, outputBatchBytes))
+        outputBatch = next
+      }
+      outputBatch!.set(bytes, outputBatchBytes)
+      outputBatchBytes = required
+    }
     outputBatchSequence = sequence
     outputBatchConnection = connection
     // A size cap writes what is held but keeps the frame: its later chunks still wait for it.
@@ -404,16 +423,13 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
   /** Writes the output held back, in order, as one write. The frame stays as it was. */
   function writeHeldOutput(): void {
     const connection = outputBatchConnection
-    if (!connection) return
-    const joined = new Uint8Array(outputBatchBytes)
-    let offset = 0
-    for (const chunk of outputBatch) {
-      joined.set(chunk, offset)
-      offset += chunk.byteLength
-    }
+    const batch = outputBatch
+    if (!connection || !batch) return
+    const joined =
+      outputBatchBytes === batch.byteLength ? batch : batch.subarray(0, outputBatchBytes)
     const sequence = outputBatchSequence
     outputBatchConnection = undefined
-    outputBatch = []
+    outputBatch = undefined
     outputBatchBytes = 0
     writeOutput(connection, sequence, joined)
   }
