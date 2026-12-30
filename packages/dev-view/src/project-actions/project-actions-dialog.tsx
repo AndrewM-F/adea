@@ -113,13 +113,39 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
     setLoaded(true)
   }
 
+  const pollRunningAction = () => {
+    if (anyRunning(runs())) void refreshRuns()
+  }
   onSettled(() => {
     void load()
-    // Reads the runs while one is going, so the log and its state follow the process.
-    const timer = setInterval(() => {
-      if (anyRunning(runs())) void refreshRuns()
-    }, POLL_MS)
-    return () => clearInterval(timer)
+    // Reads the runs while one is going and the window is visible, including passive watching
+    // with no input. A hidden window keeps no timer and catches up once when shown again.
+    let timer: ReturnType<typeof setInterval> | undefined
+    const stop = () => {
+      if (timer === undefined) return
+      clearInterval(timer)
+      timer = undefined
+    }
+    const start = () => {
+      if (timer !== undefined || document.visibilityState === 'hidden') return
+      timer = setInterval(pollRunningAction, POLL_MS)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stop()
+        return
+      }
+      if (timer === undefined) {
+        pollRunningAction()
+        start()
+      }
+    }
+    start()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      stop()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   })
 
   // Approve setup gives way to the switch it turns on, and the switch waits for its save.
