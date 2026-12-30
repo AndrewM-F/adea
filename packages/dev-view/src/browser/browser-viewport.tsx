@@ -16,6 +16,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import type { DevStreamTransport } from '../platform'
+import { visibleTimer } from '../polling'
 import { createFrameDecoder } from './browser-frame-decoder'
 import { createInputCoalescer, pasteParts, type PaneInputEvent } from './browser-input-coalescer'
 import { createLatencyTracker, type StreamStats } from './browser-latency'
@@ -548,14 +549,14 @@ export function BrowserViewport(props: {
         },
       })
       stream = current
-      const stats = setInterval(
+      const stopStats = visibleTimer(
         () => props.onStats?.(latency.stats(performance.now())),
         STATS_INTERVAL_MS
       )
 
       return () => {
         disposed = true
-        clearInterval(stats)
+        stopStats()
         if (stream === current) stream = undefined
         current.dispose()
       }

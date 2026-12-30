@@ -168,6 +168,51 @@ function pageVisibleNow(): boolean {
   return isServer || typeof document === 'undefined' || !document.hidden
 }
 
+function pageHiddenNow(): boolean {
+  return (
+    !isServer &&
+    typeof document !== 'undefined' &&
+    (document.hidden || document.visibilityState === 'hidden')
+  )
+}
+
+/**
+ * A display-only timer: it runs on a fixed cadence while the page is visible,
+ * including while the page is visible with no input, and keeps no timer while
+ * hidden. Returning to visible catches up with one tick, then resumes the
+ * cadence.
+ *
+ * Returns the stop function, so a Solid owner can write
+ * `onCleanup(visibleTimer(...))`.
+ */
+export function visibleTimer(tick: () => void, ms: number): () => void {
+  if (isServer || typeof document === 'undefined') return () => undefined
+  let timer: ReturnType<typeof setInterval> | undefined
+  const stop = () => {
+    if (timer === undefined) return
+    clearInterval(timer)
+    timer = undefined
+  }
+  const start = () => {
+    if (timer === undefined) timer = setInterval(tick, ms)
+  }
+  if (!pageHiddenNow()) start()
+  const onVisibility = () => {
+    if (pageHiddenNow()) {
+      stop()
+      return
+    }
+    if (timer !== undefined) return
+    tick()
+    start()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+  return () => {
+    stop()
+    document.removeEventListener('visibilitychange', onVisibility)
+  }
+}
+
 /**
  * Whether the page is visible, as a signal. For work that is not a poll but
  * should still wait while nobody can see it (a push-triggered re-read).
