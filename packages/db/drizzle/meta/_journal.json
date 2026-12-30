@@ -708,6 +708,13 @@
       "when": 1798181785037,
       "tag": "0100_agent_prompt_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798590000000,
+      "tag": "0101_external_agent_shared_files",
+      "breakpoints": true
     }
   ]
 }

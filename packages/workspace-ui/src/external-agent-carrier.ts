@@ -74,7 +74,9 @@ async function attachmentMeta(
   client: CarrierClient,
   workspaceId: string,
   message: OpenedMessage
-): Promise<readonly { name: string; mimeType?: string; sizeBytes?: number }[] | undefined> {
+): Promise<
+  readonly { name: string; mimeType?: string; sizeBytes?: number; reference?: string }[] | undefined
+> {
   if (!message.artifactIds.length || !client.listArtifactsByIds) return undefined
   try {
     const artifacts = await client.listArtifactsByIds(workspaceId, message.artifactIds.slice(0, 10))
@@ -84,6 +86,7 @@ async function attachmentMeta(
         name: artifact.filename.slice(0, 160),
         ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
         ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
+        ...(artifact.location.reference ? { reference: artifact.location.reference } : {}),
       }))
     return meta.length ? meta : undefined
   } catch {

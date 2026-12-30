@@ -1802,7 +1802,12 @@ export class AgentHqApiClient {
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
       /** Optional file metadata (name, type, size). Never the file itself. */
-      attachments?: readonly Readonly<{ name: string; mimeType?: string; sizeBytes?: number }>[]
+      attachments?: readonly Readonly<{
+        name: string
+        mimeType?: string
+        sizeBytes?: number
+        reference?: string
+      }>[]
     }>
   ): Promise<ApiExternalAgentDeliveryStatus> {
     return this.externalCall(
@@ -1827,7 +1832,12 @@ export class AgentHqApiClient {
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
       group: ApiExternalAgentGroup
-      attachments?: readonly Readonly<{ name: string; mimeType?: string; sizeBytes?: number }>[]
+      attachments?: readonly Readonly<{
+        name: string
+        mimeType?: string
+        sizeBytes?: number
+        reference?: string
+      }>[]
     }>
   ): Promise<ApiExternalAgentDeliveryStatus> {
     return this.externalCall(
@@ -1926,6 +1936,20 @@ export class AgentHqApiClient {
   }
 
   /** A new connection key for a link: the old one stops working and signs its agent out. */
+  /** Whether this link shares attached files with its agent. On by default. Desktop only. */
+  async externalAgentFileSharing(workspaceId: string, agentId: string): Promise<boolean> {
+    if (!this.signedInExternal(workspaceId)) return true
+    return this.externalCall(workspaceId, 'fileSharing', agentId)
+  }
+
+  async setExternalAgentFileSharing(
+    workspaceId: string,
+    agentId: string,
+    enabled: boolean
+  ): Promise<boolean> {
+    return this.externalCall(workspaceId, 'setFileSharing', agentId, enabled)
+  }
+
   async renewExternalAgentConnector(
     workspaceId: string,
     agentId: string

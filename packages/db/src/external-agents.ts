@@ -8,6 +8,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   ne,
   or,
@@ -23,6 +24,7 @@ import {
   externalAgentOAuthGrants,
   externalAgentReplies,
   externalAgentSubscriptions,
+  externalAgentSharedFiles,
 } from './schema'
 
 /**
@@ -741,6 +743,83 @@ export async function externalAgentReceipts(
     rows.map((row) => [row.replyId, row.sealed ? 'waiting' : 'delivered'] as const)
   )
   return replyIds.map((id) => ({ id, state: found.get(id) ?? 'unknown' }))
+}
+
+export const EXTERNAL_AGENT_SHARED_FILE_MAX_BYTES = 25 * 1024 * 1024
+const EXTERNAL_AGENT_SHARED_FILE_TTL_MS = 15 * 60 * 1000
+const EXTERNAL_AGENT_SHARED_FILES_PER_CONNECTION_MAX = 40
+
+export async function storeExternalAgentSharedFile(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  connectionId: string,
+  input: Readonly<{
+    tokenDigest: string
+    name: string
+    mimeType: string
+    sizeBytes: number
+    content: string
+    now: Date
+  }>
+): Promise<Readonly<{ expiresAt: Date }> | undefined | 'limit'> {
+  const connection = await ownedConnection(database, principal, connectionId)
+  if (!connection || connection.state === 'revoked') return undefined
+  const live = await database.$count(
+    externalAgentSharedFiles,
+    and(
+      eq(externalAgentSharedFiles.connectionId, connectionId),
+      gt(externalAgentSharedFiles.expiresAt, input.now)
+    )
+  )
+  if (live >= EXTERNAL_AGENT_SHARED_FILES_PER_CONNECTION_MAX) return 'limit'
+  const expiresAt = new Date(input.now.getTime() + EXTERNAL_AGENT_SHARED_FILE_TTL_MS)
+  await database.insert(externalAgentSharedFiles).values({
+    connectionId,
+    tokenDigest: input.tokenDigest,
+    name: input.name,
+    mimeType: input.mimeType,
+    sizeBytes: input.sizeBytes,
+    content: input.content,
+    expiresAt,
+  })
+  return { expiresAt }
+}
+
+/** A live shared file by its token digest, only while its link is not revoked. */
+export async function readExternalAgentSharedFile(
+  database: AgentHqDatabase,
+  tokenDigest: string,
+  now: Date
+): Promise<Readonly<{ name: string; mimeType: string; content: string }> | undefined> {
+  const [row] = await database
+    .select({
+      name: externalAgentSharedFiles.name,
+      mimeType: externalAgentSharedFiles.mimeType,
+      content: externalAgentSharedFiles.content,
+      expiresAt: externalAgentSharedFiles.expiresAt,
+      state: externalAgentConnections.state,
+    })
+    .from(externalAgentSharedFiles)
+    .innerJoin(
+      externalAgentConnections,
+      eq(externalAgentConnections.id, externalAgentSharedFiles.connectionId)
+    )
+    .where(eq(externalAgentSharedFiles.tokenDigest, tokenDigest))
+    .limit(1)
+  if (!row || row.state === 'revoked' || row.expiresAt.getTime() <= now.getTime()) return undefined
+  return { name: row.name, mimeType: row.mimeType, content: row.content }
+}
+
+/** Deletes shared files past their expiry. */
+export async function sweepExternalAgentSharedFiles(
+  database: AgentHqDatabase,
+  now: Date
+): Promise<number> {
+  const removed = await database
+    .delete(externalAgentSharedFiles)
+    .where(lt(externalAgentSharedFiles.expiresAt, now))
+    .returning({ id: externalAgentSharedFiles.id })
+  return removed.length
 }
 
 // ---- OAuth for provider connectors, and OpenAI dots' MCP Events subscriptions -------------

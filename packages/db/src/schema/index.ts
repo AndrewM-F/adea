@@ -128,6 +128,7 @@ export {
   externalAgentProvider,
   externalAgentReplies,
   externalAgentSubscriptions,
+  externalAgentSharedFiles,
 } from './external-agents'
 export {
   conversationGuestFeedback,

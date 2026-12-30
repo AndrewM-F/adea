@@ -51,6 +51,9 @@ export type ExternalAgentService = Readonly<{
   connector: (agentId: string) => Promise<ApiExternalAgentConnected['connector']>
   /** A new connection key: the old one stops working and signs the agent out. */
   renewConnector: (agentId: string) => Promise<ApiExternalAgentConnected['connector']>
+  /** Whether attached files are shared with the agent. Absent where this machine cannot change it. */
+  fileSharing?: (agentId: string) => Promise<boolean>
+  setFileSharing?: (agentId: string, enabled: boolean) => Promise<boolean>
   /** Takes back a link whose setup was not finished, with the agent it made. */
   remove: (agentId: string) => Promise<unknown>
   /** Set while nobody is signed in: the agent answers through ADEA, so Connect offers this. */
@@ -437,6 +440,13 @@ export function ExternalAgentConnectDialog(props: {
   const [error, setError] = createSignal<string | null>(null)
   const [roundTripMs, setRoundTripMs] = createSignal<number | undefined>()
   const [slowCheck, setSlowCheck] = createSignal(false)
+  const [shareFiles, setShareFiles] = createSignal(true)
+  const loadShareFiles = (agentId: string) => {
+    void service.fileSharing?.(agentId).then(
+      (enabled) => setShareFiles(enabled),
+      () => undefined
+    )
+  }
   let checkStartedAt: number | undefined
   createNoticeToast(error, { key: 'external-agent-connect-error' })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -582,6 +592,7 @@ export function ExternalAgentConnectDialog(props: {
       setSlowCheck(false)
     }
     setStep({ kind: 'checking', connected, link })
+    loadShareFiles(connected.agent.id)
     if (link.state !== 'pending') return
     const mine = looking
     timer = setTimeout(() => {
@@ -761,6 +772,29 @@ export function ExternalAgentConnectDialog(props: {
                       value={current().connected.connector.token}
                     />
                     <p class="text-xs text-muted-foreground">{KEY_USE[current().link.provider]}</p>
+                  </div>
+                </Show>
+                <Show when={service.setFileSharing}>
+                  <div class="flex flex-col gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy()}
+                      onClick={() => {
+                        const enabled = !shareFiles()
+                        const agentId = current().connected.agent.id
+                        setShareFiles(enabled)
+                        void service
+                          .setFileSharing?.(agentId, enabled)
+                          .catch(() => setShareFiles(!enabled))
+                      }}
+                    >
+                      {shareFiles() ? 'Sharing attached files: on' : 'Sharing attached files: off'}
+                    </Button>
+                    <p class="text-xs text-muted-foreground">
+                      On by default. Shared copies are deleted after 15 minutes. A file over 25 MB,
+                      or past 50 MB in one message, is named only.
+                    </p>
                   </div>
                 </Show>
                 <div class="flex justify-end gap-2">

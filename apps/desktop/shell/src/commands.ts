@@ -92,6 +92,8 @@ const SIGNED_IN_EXTERNAL_METHODS = new Set([
   'connector',
   'renewConnector',
   'saveWebhook',
+  'fileSharing',
+  'setFileSharing',
   'ping',
   'unlink',
   'deliver',

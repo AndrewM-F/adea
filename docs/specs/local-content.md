@@ -893,4 +893,8 @@ The connector offers these tools:
 - `status` — show a short working line. Argument: `text` (1 to 160 characters). It clears on the next reply or post, or after 2 minutes.
 - `receipts` — read delivery receipts. Argument: `ids`, up to 50 `reply_id` or `message_id` values. Each is `waiting`, `delivered` or `unknown`. ADEA does not report whether the person has read the message.
 
-A message from ADEA may include optional `attachments` metadata (`name`, `mimeType`, `sizeBytes`). That tells the agent a file was attached. The file itself is not sent: ADEA seals files on the device, and octy.ink does not hold the keys.
+A message from ADEA may include optional `attachments` metadata (`name`, `mimeType`, `sizeBytes`, and sometimes `url`).
+
+Sharing attached files with the agent is on by default for each link. When it is on, the desktop uploads a short-lived copy of each attached file, and `url` is an unguessable https download link scoped to that connection. The copy is readable by octy.ink while it is kept. Each file may be up to 25 MB, and one message may share up to 50 MB. The link expires after 15 minutes. The file is not deleted on the first download, so a retry still works; an hourly sweep deletes expired copies.
+
+The connect sheet has a per-link switch to turn sharing off. When sharing is off, the file is over a cap, or the desktop cannot read the file, the webhook keeps the metadata only (`name`, `mimeType`, `sizeBytes`) and sends no `url`.
