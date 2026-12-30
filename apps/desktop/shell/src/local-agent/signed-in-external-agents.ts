@@ -23,17 +23,27 @@ import {
   type ExternalAgentGroup,
   type ExternalAgentLinkView,
   type ExternalAgentRelayOptions,
+  orderExternalAgentParts,
+  type ExternalAgentPartOrder,
 } from './external-agents'
 import type { ExternalAgentTables, StoredExternalDelivery } from './store'
 
 type HistoryEntry = Readonly<{ role: 'person' | 'agent'; text: string; author?: string }>
 
 /** What the window handed over for one delivery. */
+/** File metadata the window knows about a message. The file itself is not included. */
+export type ExternalAgentAttachmentMeta = Readonly<{
+  name: string
+  mimeType?: string
+  sizeBytes?: number
+}>
+
 type HandedText = Readonly<{
   messageId: string
   text: string
   history: readonly HistoryEntry[]
   group?: ExternalAgentGroup
+  attachments?: readonly ExternalAgentAttachmentMeta[]
 }>
 
 /** An answer opened here and waiting for the window to post it as the agent. */
@@ -52,6 +62,8 @@ export type HeldExternalReply = Readonly<{
   role?: 'assistant' | 'user'
   /** True for link-level posts (`post` tool). */
   post?: boolean
+  /** Multi-part ordering, kept on this machine and not sent to the window. */
+  part?: ExternalAgentPartOrder
   /** Answers a group's turn, which may have ended since. */
   group?: boolean
 }>
@@ -150,6 +162,7 @@ export function createSignedInExternalAgents(
       ).catch(() => undefined)
     },
     messageText: async (messageId) => handed(messageId)?.text,
+    messageAttachments: async (messageId) => handed(messageId)?.attachments,
     history: async (_channelId, messageId) => [...(handed(messageId)?.history ?? [])],
     group: (_channelId, messageId) => (messageId ? handed(messageId)?.group : undefined),
     appendReply: (delivery: StoredExternalDelivery, text, replyId, kept) => {
@@ -174,6 +187,7 @@ export function createSignedInExternalAgents(
         replyId,
         text,
         ...(delivery.deliveryKey === delivery.messageId ? {} : { group: true }),
+        ...(kept.part ? { part: kept.part } : {}),
       })
       options.onRepliesWaiting?.(workspaceId)
     },
@@ -191,6 +205,7 @@ export function createSignedInExternalAgents(
         text,
         role,
         post: true,
+        ...(kept.part ? { part: kept.part } : {}),
       })
       options.onRepliesWaiting?.(workspaceId)
     },
@@ -297,10 +312,16 @@ export function createSignedInExternalAgents(
       channelId: string,
       messageId: string,
       text: string,
-      history: readonly HistoryEntry[]
+      history: readonly HistoryEntry[],
+      attachments?: readonly ExternalAgentAttachmentMeta[]
     ): ExternalAgentDeliveryView {
       try {
-        return handOver(workspaceId, agentId, channelId, messageId, { messageId, text, history })
+        return handOver(workspaceId, agentId, channelId, messageId, {
+          messageId,
+          text,
+          history,
+          ...(attachments?.length ? { attachments } : {}),
+        })
       } catch (error) {
         // Recorded as not delivered: the window hands out messages in order, so one that is only
         // refused would hold back every message after it.
@@ -321,10 +342,17 @@ export function createSignedInExternalAgents(
       messageId: string,
       text: string,
       history: readonly HistoryEntry[],
-      group: ExternalAgentGroup
+      group: ExternalAgentGroup,
+      attachments?: readonly ExternalAgentAttachmentMeta[]
     ): ExternalAgentDeliveryView {
       const key = externalAgentGroupDeliveryKey(messageId, agentId)
-      return handOver(workspaceId, agentId, channelId, key, { messageId, text, history, group })
+      return handOver(workspaceId, agentId, channelId, key, {
+        messageId,
+        text,
+        history,
+        group,
+        ...(attachments?.length ? { attachments } : {}),
+      })
     },
 
     /** Which of a workspace's messages this machine already handed out, and what became of them. */
@@ -353,17 +381,17 @@ export function createSignedInExternalAgents(
 
     /** Answers and link posts opened here that the window has yet to post. */
     held(workspaceId: string): HeldExternalReply[] {
-      return [...held.values()]
-        .filter((entry) => entry.workspaceId === workspaceId)
-        .map(
-          ({
-            workspaceId: _workspace,
-            connectionId: _connection,
-            deliveryKey: _key,
-            late: _late,
-            ...reply
-          }) => reply
-        )
+      const waiting = [...held.values()].filter((entry) => entry.workspaceId === workspaceId)
+      return orderExternalAgentParts(waiting, (entry) => entry.part).map(
+        ({
+          workspaceId: _workspace,
+          connectionId: _connection,
+          deliveryKey: _key,
+          late: _late,
+          part: _part,
+          ...reply
+        }) => reply
+      )
     },
 
     /** The window posted a held answer or link post: the relay drops it. */

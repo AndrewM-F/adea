@@ -208,6 +208,21 @@ function memoryStore() {
         late: delivery.answerDueAt < now,
       }
     },
+    async receipts(connectionId: string, ids: readonly string[]) {
+      return ids.map((replyId) => {
+        const row = replies.find(
+          (item) => item.connectionId === connectionId && item.replyId === replyId
+        )
+        return {
+          id: replyId,
+          state: !row
+            ? ('unknown' as const)
+            : row.sealed
+              ? ('waiting' as const)
+              : ('delivered' as const),
+        }
+      })
+    },
     async storePost(input) {
       const link = links.find((item) => item.id === input.connectionId)
       if (!link) return { refused: 'connection_unknown' }
@@ -384,7 +399,12 @@ test('the MCP endpoint needs the connector token and offers one reply tool', asy
       memory.store
     )
   ).json()) as { result: { tools: { name: string; inputSchema: { required: string[] } }[] } }
-  expect(listed.result.tools.map((tool) => tool.name)).toEqual(['reply', 'post', 'status'])
+  expect(listed.result.tools.map((tool) => tool.name)).toEqual([
+    'reply',
+    'post',
+    'status',
+    'receipts',
+  ])
   expect(listed.result.tools[0]!.inputSchema.required).toEqual(['claim', 'text', 'reply_id'])
   expect(listed.result.tools[1]!.inputSchema.required).toEqual(['role', 'text', 'message_id'])
 })
@@ -698,7 +718,7 @@ test('MCP 2.0 discovery exposes the authenticated dot event and reply without a 
     resultType: 'complete',
     ttlMs: 0,
     cacheScope: 'private',
-    tools: [{ name: 'reply' }, { name: 'post' }, { name: 'status' }],
+    tools: [{ name: 'reply' }, { name: 'post' }, { name: 'status' }, { name: 'receipts' }],
   })
 })
 
@@ -1548,4 +1568,77 @@ test('reply and post seal optional https attachments and reject non-https urls',
   expect(opened.attachments).toEqual([
     { url: 'https://example.com/chart.png', name: 'Chart', mimeType: 'image/png' },
   ])
+})
+
+test('reply and post keep optional sequence metadata inside the seal, and reject invalid sequence', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory)
+  const claim = await deliver(memory, link.connection.id, 'm-seq')
+  const call = async (name: string, args: Record<string, unknown>) =>
+    (
+      await externalAgentMcpResponse(
+        new Request('https://adea.test/api/mcp/external-agents', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${link.token}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        }),
+        memory.store
+      )
+    ).json()
+  const second = await call('reply', {
+    claim,
+    text: 'part two',
+    reply_id: 'seq-2',
+    sequence: 2,
+    of: 2,
+  })
+  expect(second.result.isError).toBeUndefined()
+  const posted = await call('post', {
+    role: 'assistant',
+    text: 'posted part',
+    message_id: 'post-1',
+    part: 1,
+    of: 2,
+    sequence_id: 'answer-a',
+  })
+  expect(posted.result.isError).toBeUndefined()
+  const bad = await call('reply', { claim, text: 'bad', reply_id: 'seq-bad', sequence: 0 })
+  expect(bad.result.structuredContent).toMatchObject({ refused: 'sequence_invalid' })
+  const opened = []
+  for (const reply of memory.replies) {
+    opened.push(
+      await openExternalAgentReply({
+        privateKey: link.device.privateKey,
+        connectionId: link.connection.id,
+        reply,
+      })
+    )
+  }
+  expect(opened.find((item) => item.replyId === 'seq-2')).toMatchObject({ sequence: 2, of: 2 })
+  expect(opened.find((item) => item.replyId === 'post-1')).toMatchObject({
+    sequence: 1,
+    of: 2,
+    sequenceId: 'answer-a',
+  })
+
+  const receipts = await call('receipts', { ids: ['seq-2', 'missing'] })
+  expect(receipts.result.structuredContent).toMatchObject({
+    receipts: [
+      { id: 'seq-2', state: 'waiting' },
+      { id: 'missing', state: 'unknown' },
+    ],
+    seen: 'unavailable',
+  })
+  const stored = memory.replies.find((item) => item.replyId === 'seq-2')!
+  stored.sealed = null as never
+  const delivered = await call('receipts', { ids: ['seq-2'] })
+  expect(delivered.result.structuredContent.receipts).toEqual([{ id: 'seq-2', state: 'delivered' }])
 })

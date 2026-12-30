@@ -26,6 +26,8 @@ import {
   EXTERNAL_AGENT_LABEL_MAX_CHARS,
   EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
   EXTERNAL_AGENT_POST_TOOL,
+  EXTERNAL_AGENT_RECEIPTS_MAX,
+  EXTERNAL_AGENT_RECEIPTS_TOOL,
   EXTERNAL_AGENT_STATUS_MAX_CHARS,
   EXTERNAL_AGENT_STATUS_TOOL,
   EXTERNAL_AGENT_STATUS_TTL_MS,
@@ -37,6 +39,7 @@ import {
   EXTERNAL_AGENT_TOKEN,
   isExternalAgentPostRole,
   parseExternalAgentAttachments,
+  parseExternalAgentSequence,
   isExternalAgentProvider,
   isExternalAgentRecipientKey,
   isSha256Hex,
@@ -138,6 +141,10 @@ export type ExternalAgentStore = Readonly<{
       claimDigest: string
     }>
   ): Promise<'stored' | 'duplicate' | { refused: ExternalAgentReplyRefusal }>
+  receipts?(
+    connectionId: string,
+    replyIds: readonly string[]
+  ): Promise<ReadonlyArray<Readonly<{ id: string; state: 'waiting' | 'delivered' | 'unknown' }>>>
   callbackVerified(
     input: Readonly<{ connectionId: string; callbackDigest: string; since: Date }>
   ): Promise<boolean>
@@ -163,6 +170,7 @@ export type ExternalAgentMcpStore = Pick<
   | 'target'
   | 'store'
   | 'storePost'
+  | 'receipts'
   | 'callbackVerified'
   | 'saveSubscription'
   | 'deleteSubscription'
@@ -892,7 +900,12 @@ export async function externalAgentMcpResponse(
     case 'tools/list':
       return respond(
         {
-          tools: [EXTERNAL_AGENT_REPLY_TOOL, EXTERNAL_AGENT_POST_TOOL, EXTERNAL_AGENT_STATUS_TOOL],
+          tools: [
+            EXTERNAL_AGENT_REPLY_TOOL,
+            EXTERNAL_AGENT_POST_TOOL,
+            EXTERNAL_AGENT_STATUS_TOOL,
+            EXTERNAL_AGENT_RECEIPTS_TOOL,
+          ],
         },
         true
       )
@@ -956,6 +969,34 @@ export async function externalAgentMcpResponse(
           })
         )
       }
+      if (params.name === EXTERNAL_AGENT_RECEIPTS_TOOL.name) {
+        if (link.state === 'revoked')
+          return respond(
+            toolText(REFUSAL_TEXT.connection_revoked, true, { refused: 'connection_revoked' })
+          )
+        const ids = args.ids
+        if (
+          !Array.isArray(ids) ||
+          ids.length < 1 ||
+          ids.length > EXTERNAL_AGENT_RECEIPTS_MAX ||
+          ids.some((value) => typeof value !== 'string' || !EXTERNAL_AGENT_REPLY_ID.test(value))
+        )
+          return respond(
+            toolText(
+              `ids must be 1 to ${EXTERNAL_AGENT_RECEIPTS_MAX} reply_id or message_id values.`,
+              true,
+              { refused: 'ids_invalid' }
+            )
+          )
+        if (!store.receipts) return rpcError(id, -32603, 'Receipts are not configured')
+        const receipts = await store.receipts(link.id, ids as string[])
+        return respond(
+          toolText('Delivery receipts for this link.', false, {
+            receipts,
+            seen: 'unavailable',
+          })
+        )
+      }
       if (params.name === EXTERNAL_AGENT_POST_TOOL.name) {
         if (link.state === 'revoked')
           return respond(
@@ -989,6 +1030,9 @@ export async function externalAgentMcpResponse(
           return respond(
             toolText(parsedAttachments.reason, true, { refused: 'attachments_invalid' })
           )
+        const parsedSequence = parseExternalAgentSequence(args)
+        if (!parsedSequence.ok)
+          return respond(toolText(parsedSequence.reason, true, { refused: 'sequence_invalid' }))
         if (!store.storePost) return rpcError(id, -32603, 'Post storage is not configured')
         const at = now()
         const sealed = await sealExternalAgentReply({
@@ -1004,6 +1048,7 @@ export async function externalAgentMcpResponse(
             ...(parsedAttachments.attachments
               ? { attachments: parsedAttachments.attachments }
               : {}),
+            ...parsedSequence.sequence,
           },
         })
         const stored = await store.storePost({
@@ -1056,6 +1101,9 @@ export async function externalAgentMcpResponse(
       const parsedAttachments = parseExternalAgentAttachments(args.attachments)
       if (!parsedAttachments.ok)
         return respond(toolText(parsedAttachments.reason, true, { refused: 'attachments_invalid' }))
+      const parsedSequence = parseExternalAgentSequence(args)
+      if (!parsedSequence.ok)
+        return respond(toolText(parsedSequence.reason, true, { refused: 'sequence_invalid' }))
       const at = now()
       const target = await store.target({
         connectionId: link.id,
@@ -1076,6 +1124,7 @@ export async function externalAgentMcpResponse(
           replyId,
           receivedAt: at.toISOString(),
           ...(parsedAttachments.attachments ? { attachments: parsedAttachments.attachments } : {}),
+          ...parsedSequence.sequence,
         },
       })
       const stored = await store.store(target, { replyId, sealed })

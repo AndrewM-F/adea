@@ -28,6 +28,7 @@ import {
   settleExternalAgentDelivery,
   ownedExternalAgentConnection,
   storeExternalAgentPost,
+  externalAgentReceipts,
   storeExternalAgentReply,
 } from '@adea-ai/db'
 import { Effect } from 'effect'
@@ -93,6 +94,7 @@ function externalAgentStore(database: AgentHqDatabase): ExternalAgentStore {
     target: (input) => externalAgentReplyTarget(database, input),
     store: (target, input) => storeExternalAgentReply(database, target, input),
     storePost: (input) => storeExternalAgentPost(database, input),
+    receipts: (connectionId, replyIds) => externalAgentReceipts(database, connectionId, replyIds),
     callbackVerified: (input) => externalAgentCallbackVerified(database, input),
     saveSubscription: (input) => saveExternalAgentSubscription(database, input),
     deleteSubscription: (input) => deleteExternalAgentSubscription(database, input),
