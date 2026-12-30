@@ -1,6 +1,6 @@
 // The Pi Roam install with a small stand-in release: real archives, a local download host that can
 // cut a body off, and the release's own probe answered by the test.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   existsSync,
@@ -213,6 +213,7 @@ test('Windows unpacks the main archive in parts and gets every file once', async
     `${packages}/elanor-icons-react/a.js`,
     `${packages}/pi-roam/dist/pi-roam.js`,
     'node_modules/@base-ui/b.js',
+    'node_modules/@base-ui/node_modules/openai/owned-nested.js',
     'node_modules/openai/c.js',
     'node_modules/@anthropic-ai/d.js',
     'node_modules/@smithy/e.js',
@@ -242,13 +243,27 @@ test('Windows unpacks the main archive in parts and gets every file once', async
     ['other.tgz', [`${packages}/pi-roam/dist/pi-roam.js`, ...rest]],
   ] as const) {
     const { make, folder } = setup()
-    const { releaseRoot } = await make({
-      platform: 'win32',
-      pin: release(file, [...paths, ...linked]),
-    }).ensure()
-    for (const path of paths) expect(readFileSync(join(releaseRoot, path), 'utf8')).toBe(path)
-    for (const path of linked) expect(existsSync(join(releaseRoot, path))).toBe(false)
-    expect(readdirSync(folder)).not.toContain('downloads')
+    const spawned = spyOn(Bun, 'spawn')
+    try {
+      const { releaseRoot } = await make({
+        platform: 'win32',
+        pin: release(file, [...paths, ...linked]),
+      }).ensure()
+      for (const path of paths) expect(readFileSync(join(releaseRoot, path), 'utf8')).toBe(path)
+      for (const path of linked) expect(existsSync(join(releaseRoot, path))).toBe(false)
+      expect(readdirSync(folder)).not.toContain('downloads')
+      // On a disjoint release the three named group tar calls still run.
+      expect(
+        spawned.mock.calls.filter(
+          ([argv]) =>
+            Array.isArray(argv) &&
+            argv[1] === '-xzf' &&
+            argv.some((arg) => typeof arg === 'string' && arg.startsWith('node_modules/'))
+        )
+      ).toHaveLength(3)
+    } finally {
+      spawned.mockRestore()
+    }
   }
 })
 
@@ -279,4 +294,84 @@ test('unpacking counts up to the whole download and never past it', async () => 
   expect(seen).toEqual(seen.toSorted((a, b) => a - b))
   expect(seen[0]).toBeLessThan(0.9)
   expect(seen.at(-1)).toBeLessThanOrEqual(1)
+})
+
+test('Windows keeps nested dependencies that happen to share a root partition name', async () => {
+  const nested = [
+    'node_modules/other/node_modules/openai/nested.js',
+    'node_modules/other/node_modules/@base-ui/nested.js',
+  ]
+  const names = [
+    `${packages}/elanor-icons-react/a.js`,
+    `${packages}/pi-roam/dist/pi-roam.js`,
+    'node_modules/@base-ui/b.js',
+    'node_modules/openai/c.js',
+    'node_modules/@anthropic-ai/d.js',
+    'node_modules/@smithy/e.js',
+    'node_modules/@aws-sdk/f.js',
+    ...nested,
+  ]
+  const release: RoamRuntimePin = {
+    ...pin,
+    pieces: {
+      'pi-roam': archive('nested.tgz', {
+        [`${packages}/pi-roam/package.json`]:
+          '{"name":"@earendil-works/pi-roam","version":"4.5.6"}',
+        ...Object.fromEntries(names.map((path) => [path, path])),
+      }),
+      node: {
+        'windows-x64': archive('nested-node.tgz', { 'bin/node.exe': 'n', 'bin/esbuild.exe': 'e' }),
+      },
+      piEnv: {
+        'windows-x64': archive('nested-env.tgz', { 'pi-env-windows-x64/pi-env.exe': 'env' }),
+      },
+    },
+  }
+  const { make } = setup()
+  const spawned = spyOn(Bun, 'spawn')
+  try {
+    const { releaseRoot } = await make({ platform: 'win32', pin: release }).ensure()
+    for (const path of names) expect(readFileSync(join(releaseRoot, path), 'utf8')).toBe(path)
+    // No partial group extraction starts when the listing shows a nested collision.
+    expect(
+      spawned.mock.calls.filter(
+        ([argv]) =>
+          Array.isArray(argv) &&
+          argv[1] === '-xzf' &&
+          argv.some((arg) => typeof arg === 'string' && arg.startsWith('node_modules/'))
+      )
+    ).toHaveLength(0)
+  } finally {
+    spawned.mockRestore()
+  }
+})
+
+test('a failed Windows archive listing and fallback leave no partially published folder', async () => {
+  const bytes = Buffer.from('not a tar archive')
+  const file = 'bad-main.tgz'
+  files.set(file, bytes)
+  const release: RoamRuntimePin = {
+    ...pin,
+    pieces: {
+      'pi-roam': {
+        file,
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+      node: {
+        'windows-x64': archive('bad-main-node.tgz', {
+          'bin/node.exe': 'n',
+          'bin/esbuild.exe': 'e',
+        }),
+      },
+      piEnv: {
+        'windows-x64': archive('bad-main-env.tgz', { 'pi-env-windows-x64/pi-env.exe': 'env' }),
+      },
+    },
+  }
+  const { make, folder } = setup()
+  await expect(make({ platform: 'win32', pin: release }).ensure()).rejects.toMatchObject({
+    code: 'install_failed',
+  })
+  expect(readdirSync(folder)).toEqual(['downloads'])
 })

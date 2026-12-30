@@ -423,6 +423,36 @@ export function createRoamRuntime(
     throw new Error('a Roam archive did not unpack')
   }
 
+  /**
+   * tar's exclude patterns match at any directory depth, but named extraction
+   * arguments select only the root of the archive. A nested dependency with a
+   * partition name would otherwise be omitted by every successful tar.
+   */
+  async function canPartitionWindowsMain(file: string, signal: AbortSignal): Promise<boolean> {
+    const tar = process.platform === 'win32' ? windowsSystemTool('tar') : 'tar'
+    try {
+      const listing = await captureOutput([tar, '-tzf', join(downloads, `${file}.part`)], {
+        timeoutMs: 60_000,
+        maxBytes: 8 * 1024 * 1024,
+        signal,
+        windowsHide: true,
+      })
+      if (listing.exitCode !== 0) return false
+      const groups = WINDOWS_GROUPS.flat()
+      return !listing.stdout.split(/\r?\n/).some((name) => {
+        const path = name.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
+        // Files under a named root already have an owner; only the remainder can lose one.
+        if (groups.some((group) => path === group || path.startsWith(`${group}/`))) return false
+        const folded = path.toLowerCase()
+        return groups.some((group) => folded.endsWith(`/${group}`) || folded.includes(`/${group}/`))
+      })
+    } catch {
+      signal.throwIfAborted()
+      // A listing that cannot be bounded or read is not evidence of disjoint groups.
+      return false
+    }
+  }
+
   async function unpackMainOnWindows(
     file: string,
     folder: string,
@@ -434,6 +464,10 @@ export function createRoamRuntime(
       'node_modules/@esbuild',
       'node_modules/@earendil-works/pi-env/bin',
     ]
+    if (!(await canPartitionWindowsMain(file, signal))) {
+      await unpack(file, folder, signal, links)
+      return
+    }
     const share = 1 / (WINDOWS_GROUPS.length + 1)
     try {
       await together(signal, [
