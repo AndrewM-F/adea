@@ -509,6 +509,11 @@ export function fixtureRuns(bindings: readonly DevNavBinding[]): DevNavRun[] {
   return runs
 }
 
+/** Shared empty results: leaf lookups return them for sessions with no rows. */
+const NO_RUNS: readonly DevNavRun[] = []
+const NO_TERMINALS: readonly DevNavTerminal[] = []
+const NO_PROJECT_FOLDERS: readonly DevNavProjectFolder[] = []
+
 /**
  * The runs of each session, grouped once per run list. A leaf reads only its
  * own sessions' runs: scanning every run for every leaf cost leaves × runs per
@@ -529,6 +534,32 @@ function runsBySession(runs: readonly DevNavRun[]): ReadonlyMap<string, DevNavRu
   return grouped
 }
 
+/**
+ * Live terminals grouped once per terminal list. Leaf activity only reads the
+ * terminals of the leaf's own sessions, so filtering the whole list per leaf
+ * was leaves × terminals per rebuild (1,000,000 operand reads at 500 leaves
+ * and 2,000 terminals before this index).
+ */
+const terminalsBySessionCache = new WeakMap<
+  readonly DevNavTerminal[],
+  ReadonlyMap<string, DevNavTerminal[]>
+>()
+
+function terminalsBySession(
+  terminals: readonly DevNavTerminal[]
+): ReadonlyMap<string, DevNavTerminal[]> {
+  const known = terminalsBySessionCache.get(terminals)
+  if (known) return known
+  const grouped = new Map<string, DevNavTerminal[]>()
+  for (const terminal of terminals) {
+    const list = grouped.get(terminal.runtimeSessionId)
+    if (list) list.push(terminal)
+    else grouped.set(terminal.runtimeSessionId, [terminal])
+  }
+  terminalsBySessionCache.set(terminals, grouped)
+  return grouped
+}
+
 /** What a leaf that needs the person says on hover: what it waits for. */
 export const leafNeedDetail: Readonly<Record<LeafNeed, string>> = {
   reply: 'The agent is waiting for your reply',
@@ -540,11 +571,17 @@ function leafStatus(
   sessions: readonly DevNavSession[],
   taskId: string | undefined,
   taskStates: DevNavInput['taskStates'],
-  terminals: readonly DevNavTerminal[] = []
+  terminals: readonly DevNavTerminal[] = NO_TERMINALS
 ): Pick<NavLeaf, 'status' | 'statusDetail' | 'runningCount'> {
   const grouped = runsBySession(runs)
-  const own = sessions.flatMap((session) => grouped.get(session.id) ?? [])
-  const { activity, need, running } = leafActivityDetail(own, sessions, terminals)
+  const ownRuns = sessions.flatMap((session) => grouped.get(session.id) ?? NO_RUNS)
+  const groupedTerminals = terminalsBySession(terminals)
+  // Leaf activity treats terminals as set members (a terminal belongs to one session);
+  // per-session lists keep every leaf's own terminals without scanning the full list.
+  const ownTerminals = sessions.flatMap(
+    (session) => groupedTerminals.get(session.id) ?? NO_TERMINALS
+  )
+  const { activity, need, running } = leafActivityDetail(ownRuns, sessions, ownTerminals)
   const count = running > 1 ? { runningCount: running } : {}
   if (activity !== 'idle')
     return {
@@ -577,19 +614,49 @@ function withAlsoOn(host: NavHost, others: readonly string[]): NavHost {
     : { ...host, label: `${host.label} · Also on ${others.join(', ')}` }
 }
 
-/** The names of the hosts that hold the same repository as `folder`, in folder order. */
+/**
+ * The names of the hosts that hold the same repository as `folder`, in folder order.
+ * `folders` is already the project's folders: passing the workspace's full folder list
+ * scanned every folder for every leaf that carries a host mark (75,000 operand reads at
+ * 150 folders and 500 leaves).
+ */
 function alsoOnNames(
   folders: readonly DevNavProjectFolder[],
   folder: DevNavProjectFolder,
   hostTitles: ReadonlyMap<FolderHostId, string>
 ): string[] {
-  return projectFolderAlsoOn(
-    folders.filter((other) => other.projectId === folder.projectId),
-    folder
-  ).flatMap((hostId) => {
+  return projectFolderAlsoOn(folders, folder).flatMap((hostId) => {
     const title = hostId === 'local' ? 'this computer' : hostTitles.get(hostId)
     return title ? [title] : []
   })
+}
+
+/** Project folders indexed once per folder list: by project, with each folder's original order. */
+type ProjectFoldersIndex = Readonly<{
+  byProject: ReadonlyMap<string, DevNavProjectFolder[]>
+  indexOf: ReadonlyMap<DevNavProjectFolder, number>
+  localByRepo: ReadonlyMap<string, DevNavProjectFolder>
+}>
+
+const projectFoldersIndexCache = new WeakMap<readonly DevNavProjectFolder[], ProjectFoldersIndex>()
+
+function projectFoldersIndex(folders: readonly DevNavProjectFolder[]): ProjectFoldersIndex {
+  const known = projectFoldersIndexCache.get(folders)
+  if (known) return known
+  const byProject = new Map<string, DevNavProjectFolder[]>()
+  const indexOf = new Map<DevNavProjectFolder, number>()
+  const localByRepo = new Map<string, DevNavProjectFolder>()
+  folders.forEach((folder, index) => {
+    indexOf.set(folder, index)
+    const list = byProject.get(folder.projectId)
+    if (list) list.push(folder)
+    else byProject.set(folder.projectId, [folder])
+    if (folder.hostId === 'local' && folder.repoId)
+      localByRepo.set(`${folder.projectId}\u0000${folder.repoId}`, folder)
+  })
+  const index = { byProject, indexOf, localByRepo }
+  projectFoldersIndexCache.set(folders, index)
+  return index
 }
 
 /** The sidebar heading Sandbox sessions are listed under, after the project's worktrees. */
@@ -857,21 +924,26 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
   const hostTitles = new Map<FolderHostId, string>(
     [...machineDisplays].map(([machine, { display }]) => [sshFolderHostId(machine), display.title])
   )
-  const projectFolders = input.projectFolders ?? []
-  const localFolderByRepo = new Map(
-    projectFolders.flatMap((folder) =>
-      folder.hostId === 'local' && folder.repoId
-        ? [[`${folder.projectId}\u0000${folder.repoId}`, folder] as const]
-        : []
-    )
-  )
+  const projectFolders = input.projectFolders ?? NO_PROJECT_FOLDERS
+  // A project's folders and each folder's original index, indexed once per folder list:
+  // every project row and host mark reads only its own project's folders. Scanning all
+  // folders for each project/leaf cost projects × folders plus leaves × folders.
+  const {
+    byProject: foldersByProject,
+    indexOf: folderIndex,
+    localByRepo: localFolderByRepo,
+  } = projectFoldersIndex(projectFolders)
+  const projectFoldersOf = (projectId: string): readonly DevNavProjectFolder[] =>
+    foldersByProject.get(projectId) ?? NO_PROJECT_FOLDERS
   const hosts: FolderHosts = {
     local(projectId, repoId) {
       const base = localHostOf(input)
       const folder =
         repoId === undefined ? undefined : localFolderByRepo.get(`${projectId}\u0000${repoId}`)
       if (!base.host || !folder) return base
-      return { host: withAlsoOn(base.host, alsoOnNames(projectFolders, folder, hostTitles)) }
+      return {
+        host: withAlsoOn(base.host, alsoOnNames(projectFoldersOf(projectId), folder, hostTitles)),
+      }
     },
   }
   // A machine's approved folder that a project has: listed under the project, by root id.
@@ -889,8 +961,8 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     rowId: string = projectId,
     only?: ReadonlySet<string>
   ): NavLeaf[] =>
-    projectFolders.flatMap((folder, index): NavLeaf[] => {
-      if (folder.projectId !== projectId || folder.hostId === 'local' || !folder.rootId) return []
+    projectFoldersOf(projectId).flatMap((folder): NavLeaf[] => {
+      if (folder.hostId === 'local' || !folder.rootId) return []
       if (only && !only.has(folder.id)) return []
       const found = locationRoots.get(folder.rootId)
       const machine = found ? machineDisplays.get(found.location.machine) : undefined
@@ -913,9 +985,12 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
           title: folder.label ?? root.label,
           status: root.status,
           ...(root.statusDetail ? { statusDetail: root.statusDetail } : {}),
-          lastActivityAt: orderTimestamp(index),
+          lastActivityAt: orderTimestamp(folderIndex.get(folder) ?? 0),
           machine: location.machine,
-          host: withAlsoOn(machine.host, alsoOnNames(projectFolders, folder, hostTitles)),
+          host: withAlsoOn(
+            machine.host,
+            alsoOnNames(projectFoldersOf(projectId), folder, hostTitles)
+          ),
         },
       ]
     })
