@@ -22,6 +22,9 @@ bun run --cwd apps/mobile android:debug   # an APK in android/app/build/outputs/
 bun run --cwd apps/mobile open ios        # Xcode
 ```
 
+GitLab builds the `preview` Android app after each release (`octy-android` in `.gitlab-ci.yml`,
+`scripts/release/octy-android.sh`). Project members install it from the job's artifacts.
+
 The Capacitor CLI needs Node 24 or later. Android builds need JDK 21 and the Android SDK (platform
 37). The Android emulator reaches this computer at `http://10.0.2.2:<port>`.
 
