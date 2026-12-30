@@ -11,6 +11,25 @@ import type { Observed, Plan, writePlan } from './windows-channel-qualification.
 
 const APP_ID = 'dev.adea.desktop'
 const SETUP_MARKER = Buffer.from('ADEA-WIN-SETUP01')
+const VALIDATE_EXIT_MARKER = 'ADEA_WINGET_VALIDATE_EXIT='
+const VALIDATE_EXIT_SUFFIX =
+  "; $adeaWinGetExit = $LASTEXITCODE; Write-Output ('ADEA_WINGET_VALIDATE_EXIT=' + $adeaWinGetExit); exit $adeaWinGetExit"
+
+/** Recover the full native HRESULT from PowerShell, independently checking the process status. */
+export function parseWingetValidationExit(stdout: string, status: number | null, stderr = '') {
+  if (stderr.includes(VALIDATE_EXIT_MARKER)) return undefined
+  const lines = stdout.replaceAll('\r\n', '\n').replace(/\n+$/, '').split('\n')
+  const last = lines.pop()
+  const match = /^ADEA_WINGET_VALIDATE_EXIT=(-?\d{1,10})$/.exec(last ?? '')
+  if (!match || lines.some((line) => line.includes(VALIDATE_EXIT_MARKER))) return undefined
+  const exitCode = Number(match[1])
+  if (String(exitCode) !== match[1] || exitCode < -0x80000000 || exitCode > 0xffffffff)
+    return undefined
+  // Bun on Windows reports only the low byte; Node can report the full HRESULT.
+  if (status !== (exitCode & 0xff) && status !== (exitCode | 0) && status !== exitCode >>> 0)
+    return undefined
+  return { exitCode, stdout: lines.join('\n') }
+}
 
 /** Runs a PowerShell script; its exit code and output, with a hard time limit. */
 function ps(script: string, timeoutMs = 15 * 60_000) {
@@ -19,12 +38,20 @@ function ps(script: string, timeoutMs = 15 * 60_000) {
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
     { encoding: 'utf8', timeout: timeoutMs }
   )
-  const out = [result.stdout, result.stderr].filter(Boolean).join('\n')
+  const validation = script.endsWith(VALIDATE_EXIT_SUFFIX)
+  const decoded =
+    validation && !result.error
+      ? parseWingetValidationExit(result.stdout ?? '', result.status, result.stderr ?? '')
+      : undefined
+  const stdout = decoded?.stdout ?? result.stdout ?? ''
+  const out = [stdout, result.stderr].filter(Boolean).join('\n')
   console.log(`> ${script.split('\n')[0]}\n${out.trim()}`)
+  if (validation) console.log(`WinGet validation exit: ${decoded?.exitCode ?? 'unavailable'}`)
   return {
-    ok: result.status === 0 && !result.error,
-    out: (result.stdout ?? '').trim(),
+    ok: result.status === 0 && !result.error && (!validation || decoded?.exitCode === 0),
+    out: stdout.trim(),
     diagnostics: out.trim(),
+    exitCode: decoded?.exitCode,
   }
 }
 
@@ -40,9 +67,11 @@ export function wingetCommand(action: 'uninstall' | { manifestDir: string }): st
 }
 
 export function wingetValidateCommand(manifestDir: string): string {
-  return `winget validate --manifest ${quote(manifestDir)} --disable-interactivity`
+  return `winget validate --manifest ${quote(manifestDir)} --disable-interactivity${VALIDATE_EXIT_SUFFIX}`
 }
 
+// Microsoft WinGet returnCodes.md: APPINSTALLER_CLI_ERROR_MANIFEST_VALIDATION_WARNING.
+const MANIFEST_VALIDATION_WARNING = 0x8a150028
 const SCHEMA_1_12_HEADER_WARNING =
   /^Manifest Warning: The schema header URL does not match the expected pattern\. Value: # yaml-language-server: \$schema=https:\/\/aka\.ms\/winget-manifest\.(?:version|installer|defaultLocale)\.1\.12\.0\.schema\.json Line: 1, Column: \d+ File: .+\.yaml$/
 
@@ -53,21 +82,29 @@ const SCHEMA_1_12_HEADER_WARNING =
  */
 export function wingetValidationAccepted(result: RunResult): boolean {
   if (result.ok) return true
+  // powershell.exe normally collapses native nonzero exits to 1; the validation
+  // command captures $LASTEXITCODE immediately and checks the transport status.
+  // An unavailable or unrelated native exit status is not warning evidence.
+  if (
+    result.exitCode !== MANIFEST_VALIDATION_WARNING &&
+    result.exitCode !== (MANIFEST_VALIDATION_WARNING | 0)
+  )
+    return false
   const lines = (result.diagnostics ?? result.out)
     .replaceAll('\r\n', '\n')
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-  if (!lines.includes('Manifest validation succeeded with warnings.')) return false
-  if (
-    lines.some((line) => line.startsWith('Manifest Error:') || line.includes('validation failed'))
+  const success = 'Manifest validation succeeded with warnings.'
+  const warnings = lines.filter((line) => line !== success)
+  return (
+    lines.filter((line) => line === success).length === 1 &&
+    warnings.length > 0 &&
+    warnings.every((line) => SCHEMA_1_12_HEADER_WARNING.test(line))
   )
-    return false
-  const warnings = lines.filter((line) => line.startsWith('Manifest Warning:'))
-  return warnings.length > 0 && warnings.every((line) => SCHEMA_1_12_HEADER_WARNING.test(line))
 }
 
-type RunResult = { ok: boolean; out: string; diagnostics?: string }
+type RunResult = { ok: boolean; out: string; diagnostics?: string; exitCode?: number | undefined }
 type Run = (script: string) => RunResult
 
 const associations = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Associations'

@@ -18,6 +18,7 @@ import {
   extractStandalonePayload,
   observe,
   observeFixtureRepro,
+  parseWingetValidationExit,
   rehearseBootstrapUpgrade,
   wingetCommand,
   wingetValidateCommand,
@@ -170,7 +171,7 @@ test('only WinGet install accepts package agreements and commands run unattended
   expect(install).toContain("winget install --manifest 'C:\\Runner''s Files\\Adea'")
   expect(install).toContain('--accept-package-agreements')
   expect(validate).toBe(
-    "winget validate --manifest 'C:\\Runner''s Files\\Adea' --disable-interactivity"
+    "winget validate --manifest 'C:\\Runner''s Files\\Adea' --disable-interactivity; $adeaWinGetExit = $LASTEXITCODE; Write-Output ('ADEA_WINGET_VALIDATE_EXIT=' + $adeaWinGetExit); exit $adeaWinGetExit"
   )
   expect(remove).toStartWith('winget uninstall --name Adea --exact ')
   expect(remove).not.toContain('--accept-package-agreements')
@@ -186,6 +187,7 @@ test('wingetValidationAccepted allows only older-client 1.12.0 schema header war
   expect(
     wingetValidationAccepted({
       ok: false,
+      exitCode: -1978335192,
       out: '',
       diagnostics: [
         'Manifest validation succeeded with warnings.',
@@ -198,6 +200,7 @@ test('wingetValidationAccepted allows only older-client 1.12.0 schema header war
   expect(
     wingetValidationAccepted({
       ok: false,
+      exitCode: -1978335192,
       out: [
         'Manifest validation succeeded with warnings.',
         'Manifest Warning: Some unrelated warning. File: Adea.Adea.installer.yaml',
@@ -207,6 +210,7 @@ test('wingetValidationAccepted allows only older-client 1.12.0 schema header war
   expect(
     wingetValidationAccepted({
       ok: false,
+      exitCode: -1978335192,
       out: [
         'Manifest validation succeeded with warnings.',
         'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.installer.yaml',
@@ -217,10 +221,76 @@ test('wingetValidationAccepted allows only older-client 1.12.0 schema header war
   expect(
     wingetValidationAccepted({
       ok: false,
+      exitCode: -1978335192,
       out: 'Manifest validation failed.',
     })
   ).toBeFalse()
   expect(wingetValidationAccepted({ ok: false, out: '' })).toBeFalse()
+})
+
+test('validation-warning exit identity and every diagnostic line must match', () => {
+  const observed = [
+    'Manifest validation succeeded with warnings.',
+    'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.installer.yaml',
+  ]
+  const out = observed.join('\r\n')
+  for (const exitCode of [-1978335192, 0x8a150028])
+    expect(wingetValidationAccepted({ ok: false, exitCode, out })).toBeTrue()
+  for (const exitCode of [undefined, 0, 1, -1978335191, 0x8a150029])
+    expect(wingetValidationAccepted({ ok: false, exitCode, out })).toBeFalse()
+  for (const diagnostic of [
+    'Warning: unrelated warning',
+    'Error: access denied',
+    'Unexpected failure while reading manifests',
+    'Manifest Warning: Some unrelated warning.',
+    'Manifest Error: Invalid InstallerSha256',
+  ])
+    expect(
+      wingetValidationAccepted({
+        ok: false,
+        exitCode: -1978335192,
+        out: [...observed, diagnostic].join('\n'),
+      })
+    ).toBeFalse()
+})
+
+test('WinGet validation transport preserves the full HRESULT, not just the Bun low byte', () => {
+  const marker = 'ADEA_WINGET_VALIDATE_EXIT='
+  const observed = [
+    'Manifest validation succeeded with warnings.',
+    'Manifest Warning: The schema header URL does not match the expected pattern. Value: # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json Line: 1, Column: 25 File: Adea.Adea.installer.yaml',
+  ].join('\r\n')
+  const stdout = `${observed}\r\n${marker}-1978335192\r\n`
+  for (const status of [40, -1978335192, 0x8a150028]) {
+    const decoded = parseWingetValidationExit(stdout, status)
+    expect(decoded).toEqual({ exitCode: -1978335192, stdout: observed.replaceAll('\r\n', '\n') })
+    expect(
+      wingetValidationAccepted({ ok: false, out: decoded!.stdout, exitCode: decoded!.exitCode })
+    ).toBeTrue()
+  }
+  for (const status of [null, 0, 1, 41])
+    expect(parseWingetValidationExit(stdout, status)).toBeUndefined()
+  for (const malformed of [
+    observed,
+    `${stdout}${marker}-1978335192\r\n`,
+    `${observed}\n${marker}--1978335192\n`,
+    `${observed}\n${marker}4294967296\n`,
+    `${stdout}Error: extra output after the marker\n`,
+    `${observed}\n ${marker}-1978335192\n`,
+    `${observed}\n${marker}-1978335192 \n`,
+  ])
+    expect(parseWingetValidationExit(malformed, 40)).toBeUndefined()
+  expect(parseWingetValidationExit(stdout, 40, marker + '-1978335192')).toBeUndefined()
+  // A real native exit of 40 collides with the truncated HRESULT but is not a warning.
+  const other = parseWingetValidationExit(`${observed}\n${marker}40\n`, 40)
+  expect(other?.exitCode).toBe(40)
+  expect(
+    wingetValidationAccepted({ ok: false, out: other!.stdout, exitCode: other!.exitCode })
+  ).toBeFalse()
+  expect(parseWingetValidationExit(`Manifest validation succeeded.\r\n${marker}0\r\n`, 0)).toEqual({
+    exitCode: 0,
+    stdout: 'Manifest validation succeeded.',
+  })
 })
 
 function buildSyntheticStandalonePe(
