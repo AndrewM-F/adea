@@ -1,6 +1,7 @@
 import type { ApiAddressedTurn, ApiAddressedTurnInput } from '@adea-ai/api-client'
 import type { AgentSummary, ChannelSummary, WorkspaceSummary } from '@adea-ai/types'
 
+import { agentLabels } from './agent-code'
 import { externalDeliveryText } from './external-agent-labels'
 import { LEAD_RUN_NOT_PERMITTED_COPY } from './machine-selection'
 
@@ -109,7 +110,12 @@ export function groupParticipants(input: {
       qualifyAgent(participant.agentId, homes.get(participant.agentId) ?? null, input.context)
     )
   }
-  return roster
+  // Two Agents of one workspace can share a name: their codes tell them apart, as in Manage group.
+  const labels = agentLabels(
+    roster.map(({ agentId, label }) => ({ id: agentId, label })),
+    ({ label }) => label
+  )
+  return roster.map((agent, index) => ({ ...agent, label: labels[index]! }))
 }
 
 /**
