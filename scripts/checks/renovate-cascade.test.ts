@@ -6,10 +6,14 @@ import { test } from 'node:test'
 interface PackageRule {
   groupName?: string
   matchPackageNames?: string[]
+  matchDepNames?: string[]
   rangeStrategy?: string
   minimumReleaseAge?: string | null
   schedule?: string[]
   enabled?: boolean
+  draftPR?: boolean
+  automerge?: boolean
+  platformAutomerge?: boolean
 }
 interface RenovateConfig {
   extends?: string[]
@@ -51,4 +55,18 @@ test('Voice cannot leave the coordinated Framework release path independently', 
   assert.ok(voice)
   assert.equal(voice.enabled, false)
   assert.equal(voice.minimumReleaseAge, null)
+})
+
+const mergeRule = (name: string) =>
+  config.packageRules.find(
+    (item) => item.matchDepNames?.includes(name) && item.automerge !== undefined
+  )
+
+test('the Pi host update merges by itself, and Herdr Core still waits for a person', () => {
+  const host = mergeRule('adea-ai/ade/control-plane')
+  assert.ok(host)
+  assert.equal(host.draftPR, false)
+  assert.equal(host.automerge, true)
+  assert.equal(host.platformAutomerge, true)
+  assert.equal(mergeRule('herdrdev/herdr-core')?.automerge, false)
 })
