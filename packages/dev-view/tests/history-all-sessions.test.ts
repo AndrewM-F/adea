@@ -3,6 +3,7 @@ import type { HarnessRun, RuntimeEvent, RuntimeSession, Scope } from '@adea-ai/t
 
 import type { RuntimeEventStream } from '../src/chat/model/event-stream'
 import { createTranscriptAccumulator, type TranscriptAccumulator } from '../src/chat/model'
+import { searchConversationHistory } from '../src/chat/search/conversation-search-model'
 import {
   RESULT_CAP,
   RESULT_PAGE,
@@ -202,6 +203,72 @@ describe('buildAllSessionsView', () => {
     ])
     const view = buildAllSessionsView(scan, 'terminal', RESULT_PAGE, live)
     expect(view.groups.find((group) => group.runtimeSessionId === 'a')!.rows).toHaveLength(1)
+  })
+
+  test('search rows, order and counts match a direct whole-window search across runs and events', () => {
+    const all = {
+      sessions: [sessionOf('a'), sessionOf('b'), sessionOf('c')],
+      runs: [
+        runOf('a', { id: 'run-a', state: 'completed', startedAt: '2026-09-22T10:00:05.000Z' }),
+        runOf('b', { id: 'run-b', state: 'failed', startedAt: '2026-09-22T10:00:06.000Z' }),
+      ],
+      events: {
+        a: [
+          eventOf('a', 4, { payload: { text: 'terminal resize note' } }),
+          eventOf('a', 1, { payload: { text: 'terminal earlier note' } }),
+        ],
+        b: [eventOf('b', 2, { payload: { text: 'another terminal note' } })],
+        c: [eventOf('c', 3, { kind: 'turn.result', payload: { summary: 'terminal done' } })],
+      },
+    }
+    const scan = scanOf(all)
+    for (const query of ['terminal', 'harness', 'note']) {
+      const view = buildAllSessionsView(scan, query, RESULT_PAGE)
+      const direct = searchConversationHistory({
+        sessions: all.sessions,
+        runs: all.runs,
+        events: new Map(Object.entries(all.events)),
+        query,
+        limit: RESULT_PAGE,
+      })
+      expect(view.total).toBe(direct.totalMatches)
+      expect(view.shown).toBe(direct.items.length)
+      expect(new Set(view.groups.flatMap((group) => group.rows.map((row) => row.id)))).toEqual(
+        new Set(direct.items.map((row) => row.id))
+      )
+      for (const group of view.groups) {
+        expect(group.rows.map((row) => row.id)).toEqual(
+          direct.items
+            .filter((row) => row.runtimeSessionId === group.runtimeSessionId)
+            .map((row) => row.id)
+        )
+        expect(group.matches).toBe(direct.sessionMatches.get(group.runtimeSessionId))
+      }
+    }
+  })
+
+  test('a live override is read fresh and never poisons the completed scan cache', () => {
+    const scan = scanOf({
+      sessions,
+      events: {
+        a: [eventOf('a', 1, { payload: { text: 'old terminal prompt' } })],
+        b: events.b!,
+      },
+    })
+    const original = previews(buildAllSessionsView(scan, 'terminal', RESULT_PAGE))
+    const live: RuntimeEvent[] = [eventOf('a', 9, { payload: { text: 'live terminal one' } })]
+    const liveOverride = new Map<string, readonly RuntimeEvent[]>([['a', live]])
+    expect(previews(buildAllSessionsView(scan, 'terminal', RESULT_PAGE, liveOverride))).toEqual({
+      a: ['live terminal one'],
+      b: ['fix terminal resize'],
+    })
+    // The same caller-owned array must not be cached as immutable.
+    live.push(eventOf('a', 10, { payload: { text: 'live terminal two' } }))
+    expect(previews(buildAllSessionsView(scan, 'terminal', RESULT_PAGE, liveOverride))).toEqual({
+      a: ['live terminal two', 'live terminal one'],
+      b: ['fix terminal resize'],
+    })
+    expect(previews(buildAllSessionsView(scan, 'terminal', RESULT_PAGE))).toEqual(original)
   })
 
   test('pages 1,000 matches 50 at a time and stops at the cap with the total kept', () => {

@@ -367,3 +367,45 @@ test('a prompt that stays on screen does not stay "just now"', () => {
     jest.useRealTimers()
   }
 })
+
+test('the relative-time ticker pauses while hidden and catches up when visible', () => {
+  jest.useFakeTimers()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const asked = {
+    ...eventOf(1, 'turn.user_input', 'first prompt'),
+    occurredAt: new Date().toISOString(),
+  } as RuntimeEvent
+  let hidden = false
+  const ownHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    get: () => hidden,
+  })
+  const setHidden = (next: boolean) => {
+    hidden = next
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  const dispose = render(() => <HistoryPane status="ready" events={[asked]} runs={[]} />, host)
+  try {
+    flush()
+    expect(host.querySelector('time')!.textContent).toBe('just now')
+    setHidden(true)
+    jest.advanceTimersByTime(3 * 60_000)
+    flush()
+    // No render while hidden.
+    expect(host.querySelector('time')!.textContent).toBe('just now')
+    setHidden(false)
+    flush()
+    expect(host.querySelector('time')!.textContent).toBe('3 min ago')
+    jest.advanceTimersByTime(60_000)
+    flush()
+    expect(host.querySelector('time')!.textContent).toBe('4 min ago')
+  } finally {
+    dispose()
+    host.remove()
+    if (ownHidden) Object.defineProperty(document, 'hidden', ownHidden)
+    else delete (document as unknown as { hidden?: boolean }).hidden
+    jest.useRealTimers()
+  }
+})
