@@ -938,6 +938,68 @@ describe('snapshot metric delta protocol', () => {
     expect(mergedAfterRestart.metrics).toEqual(restarted.metrics.list())
     expect(mergedAfterRestart.metrics.map((point) => point.ownerId)).toEqual(['p-restart'])
   })
+
+  test('the first incremental request replaces old owner history if host restarts before epoch discovery', async () => {
+    const host = (who: string, first: number, second: number) => {
+      const clock = { value: first }
+      const metrics = createMetricsHistory({ now: () => clock.value })
+      metrics.recordSample({ ownerId: who, processRecordId: who }, { pid: 1, residentBytes: 1024 })
+      clock.value = second
+      metrics.recordSample({ ownerId: who, processRecordId: who }, { pid: 1, residentBytes: 2048 })
+      const authority = stubAuthority()
+      registerResourcesRuntime({
+        authority: authority as never,
+        scope: SCOPE,
+        metrics,
+        now: () => clock.value,
+      })
+      return {
+        metrics,
+        snapshot: async (body: Record<string, unknown>) =>
+          (await authority.providers['dev.resources.snapshot']!(
+            command('dev.resources.snapshot', body)
+          )) as ResourceSnapshot,
+      }
+    }
+    const original = host('old-owner', 1000, 2000)
+    const first = await original.snapshot({})
+    expect(first.metricsEpoch).toBeUndefined()
+    const restarted = host('new-owner', 3000, 4000)
+    const request = resourceSnapshotRequest(first)
+    const reply = await restarted.snapshot(request.body)
+    const actual = applyResourceSnapshot(first, reply, request)
+    expect(actual.metrics).toEqual(restarted.metrics.list())
+  })
+
+  test('the first incremental request discovers a backdated point before epoch discovery', async () => {
+    const clock = { value: 1000 }
+    const metrics = createMetricsHistory({ now: () => clock.value })
+    const sample = () =>
+      metrics.recordSample(
+        { ownerId: 'owner', processRecordId: 'owner' },
+        { pid: 1, residentBytes: 1024 }
+      )
+    sample()
+    clock.value = 3000
+    sample()
+    const authority = stubAuthority()
+    registerResourcesRuntime({
+      authority: authority as never,
+      scope: SCOPE,
+      metrics,
+      now: () => clock.value,
+    })
+    const snapshot = async (body: Record<string, unknown>) =>
+      (await authority.providers['dev.resources.snapshot']!(
+        command('dev.resources.snapshot', body)
+      )) as ResourceSnapshot
+    const first = await snapshot({})
+    clock.value = 2000
+    sample()
+    const request = resourceSnapshotRequest(first)
+    const reply = await snapshot(request.body)
+    expect(applyResourceSnapshot(first, reply, request).metrics).toEqual(metrics.list())
+  })
 })
 
 describe('resource scale seams (100 sessions / 1,000 processes)', () => {

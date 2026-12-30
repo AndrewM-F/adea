@@ -48,7 +48,7 @@ describe('resource snapshot delta requests', () => {
     })
     expect(
       resourceSnapshotRequest(snapshot([metric('p1', 2_000)], { metricsEpoch: undefined }))
-    ).toEqual({ body: { metricsSince: newest }, since: newest })
+    ).toEqual({ body: { metricsSince: newest, metricsEpoch: 'bootstrap' }, since: newest })
   })
 })
 
