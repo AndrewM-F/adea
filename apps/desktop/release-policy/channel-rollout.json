@@ -82,7 +82,6 @@
       "uninstall": "sudo apt remove adea-desktop",
       "updates": "manager",
       "waitingOn": [
-        "ADEA_PACKAGING_GPG_KEY_B64 confirmed in the linux-package-feeds job",
         "Ubuntu and Debian install, upgrade and removal receipt from two Stable releases (scripts/release/package-channel-proof.ts apt --feed)"
       ]
     },
@@ -105,7 +104,6 @@
       "uninstall": "sudo pacman -R adea-bin",
       "updates": "manager",
       "waitingOn": [
-        "ADEA_PACKAGING_GPG_KEY_B64 confirmed in the linux-package-feeds job",
         "Omarchy install and upgrade receipt from two Stable releases in the signed repository"
       ]
     },
@@ -145,7 +143,6 @@
       "uninstall": "sudo dnf remove adea",
       "updates": "manager",
       "waitingOn": [
-        "ADEA_PACKAGING_GPG_KEY_B64 confirmed in the linux-package-feeds job",
         "Fedora install, upgrade and removal receipt from two Stable releases (scripts/release/package-channel-proof.ts rpm --feed)"
       ]
     },

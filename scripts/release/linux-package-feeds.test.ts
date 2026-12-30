@@ -82,3 +82,18 @@ test('the feeds job runs in the proved Fedora image, only on main, and cannot fa
     { job: 'desktop-github-stable', artifacts: false, optional: true } as never,
   ])
 })
+
+test('linux-package-feeds.sh passes bash syntax checks and rollout reflects settled GPG key confirmation', () => {
+  const syntax = spawnSync('bash', ['-n', script], { encoding: 'utf8' })
+  expect(syntax.status).toBe(0)
+  const channels = JSON.parse(readFileSync(rolloutPath, 'utf8')).channels as {
+    id: string
+    waitingOn: string[]
+  }[]
+  for (const id of ['apt', 'rpm', 'pacman']) {
+    const channel = channels.find((row) => row.id === id)!
+    expect(channel.waitingOn.some((item) => item.includes('ADEA_PACKAGING_GPG_KEY_B64'))).toBe(
+      false
+    )
+  }
+})

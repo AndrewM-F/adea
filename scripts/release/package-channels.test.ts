@@ -985,3 +985,28 @@ test.skipIf(!hasPlanner())(
   },
   120_000
 )
+
+test('stage preserves the full HTTPS feed path with or without a trailing slash', async () => {
+  const seen: string[] = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    seen.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    return new Response('not found', { status: 404 })
+  }) as typeof fetch
+  try {
+    await expect(
+      stage(
+        {
+          tag: 'v0.175.0',
+          out: join(scratch(), 'stage-no-slash'),
+          phase: 'preflight',
+          feed: 'https://feed.invalid/releases/adea',
+        },
+        {}
+      )
+    ).rejects.toThrow()
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  expect(seen).toContain('https://feed.invalid/releases/adea/v0.175.0/release.json')
+})
