@@ -249,6 +249,75 @@ describe('server groups', () => {
     expect(groups[0]!.totalBytes).toBeUndefined()
     expect(formatSize(undefined)).toBe('—')
   })
+
+  test('unsorted history matches the ordered host listing and keeps tie order', () => {
+    const record = process('p-1', { worktreeId: 'wt-main' })
+    const ordered = [
+      metric('p-1', 0, 100 * MiB, 1),
+      metric('p-1', 2000, 110 * MiB, 2),
+      metric('p-1', 4000, 120 * MiB, 3),
+      metric('p-1', 4000, 121 * MiB, 4),
+      metric('p-1', 6000, 130 * MiB, 5),
+      metric('p-1', 8000, 140 * MiB),
+      metric('p-1', 10_000, 150 * MiB, 6),
+    ]
+    // Same tie order for the 4000 ms pair, everything else out of order.
+    const unsorted = [
+      ordered[4]!,
+      ordered[0]!,
+      ordered[6]!,
+      ordered[2]!,
+      ordered[1]!,
+      ordered[5]!,
+      ordered[3]!,
+    ]
+    const input = (metrics: readonly ResourceMetric[]) => ({
+      snapshot: snapshot({ processes: [record], metrics: [...metrics] }),
+      worktrees: [worktree('wt-main')],
+      alerts,
+    })
+    const expected = serverGroups(input(ordered))
+    const actual = serverGroups(input(unsorted))
+    expect(actual).toEqual(expected)
+    const row = actual[0]!.rows[0]!
+    expect(row.kind).toBe('owned')
+    if (row.kind !== 'owned') throw new Error('expected an owned row')
+    expect(row.history.map((point) => point.bytes)).toEqual(
+      [100, 110, 120, 121, 130, 140, 150].map((mib) => mib * MiB)
+    )
+    expect(row.history.map((point) => point.at)).toEqual(
+      [0, 2000, 4000, 4000, 6000, 8000, 10_000].map((at) => Date.parse(new Date(at).toISOString()))
+    )
+    expect(row.cpuHistory).toEqual([1, 2, 3, 4, 5, 6])
+    expect(row.cpuPoints.map((point) => point.value)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(row.cpuPercent).toBe(6)
+    expect(row.residentBytes).toBe(150 * MiB)
+  })
+
+  test('generation filtering drops foreign generations and keeps the last matching CPU reading', () => {
+    const record = process('p-1', { generation: 1 })
+    const points: ResourceMetric[] = [
+      metric('p-1', 0, 100 * MiB, 1),
+      { ...metric('p-1', 2000, 900 * MiB, 50), generation: 2 },
+      { ...metric('p-1', 4000, 200 * MiB, 2), generation: undefined },
+      metric('p-1', 6000, 300 * MiB),
+      { ...metric('p-1', 8000, 950 * MiB, 60), generation: 2 },
+    ]
+    const [row] = serverGroups({
+      snapshot: snapshot({ processes: [record], metrics: points }),
+      worktrees: [],
+      alerts,
+    })[0]!.rows
+    expect(row).toMatchObject({
+      kind: 'owned',
+      residentBytes: 300 * MiB,
+      cpuPercent: 2,
+    })
+    if (row?.kind !== 'owned') throw new Error('expected an owned row')
+    expect(row.history.map((point) => point.bytes)).toEqual([100, 200, 300].map((mib) => mib * MiB))
+    expect(row.cpuHistory).toEqual([1, 2])
+    expect(row.cpuPoints.map((point) => point.value)).toEqual([1, 2])
+  })
 })
 
 describe('memory breakdown', () => {

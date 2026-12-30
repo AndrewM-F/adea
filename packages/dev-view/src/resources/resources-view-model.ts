@@ -247,11 +247,16 @@ export function leakState(
   const latest = points.at(-1)
   if (!latest) return { kind: 'normal' }
   const windowStart = latest.at - alerts.growthWindowSeconds * 1000
-  const inWindow = points.filter((point) => point.at >= windowStart)
-  const lowest = Math.min(...inWindow.map((point) => point.bytes))
+  let inWindow = 0
+  let lowest = Infinity
+  for (const point of points) {
+    if (point.at < windowStart) continue
+    inWindow += 1
+    if (point.bytes < lowest) lowest = point.bytes
+  }
   const growth = latest.bytes - lowest
   const growthLimit = Number(alerts.growthBytes)
-  if (inWindow.length >= 2 && Number.isFinite(growthLimit) && growth >= growthLimit)
+  if (inWindow >= 2 && Number.isFinite(growthLimit) && growth >= growthLimit)
     return { kind: 'growing', growthBytes: growth, windowSeconds: alerts.growthWindowSeconds }
   const limit = Number(alerts.residentBytesAbove)
   if (Number.isFinite(limit) && latest.bytes >= limit) return { kind: 'over_limit' }
@@ -385,6 +390,17 @@ export type ServerGroup = Readonly<{
   rows: readonly ServerRow[]
 }>
 
+/** Copies only the group and row wrappers for store reconciliation. The
+ * per-row history/cpu arrays and points are immutable and stay shared with the
+ * model; the projection reconciles into its own store target and never mutates
+ * the raw values it adopts. */
+export function copyServerGroupsForProjection(groups: readonly ServerGroup[]): ServerGroup[] {
+  return groups.map((group) => ({
+    ...group,
+    rows: group.rows.map((row) => ({ ...row })),
+  }))
+}
+
 const OWNER_LABELS: Record<ProcessRecord['ownerKind'], string> = {
   terminal: 'Terminal',
   harness: 'Agent',
@@ -423,16 +439,17 @@ function attributionLabel(record: ForeignProcessRecord): string | undefined {
   }
 }
 
-/** `metrics` are the record's own samples (grouped by `processRecordId`). */
-function metricPoints(metrics: readonly ResourceMetric[], record: ProcessRecord) {
-  const points = metrics
-    .filter((point) => point.generation === undefined || point.generation === record.generation)
-    .toSorted((left, right) => left.observedAt.localeCompare(right.observedAt))
+function compareObservedAt(left: ResourceMetric, right: ResourceMetric): number {
+  return left.observedAt < right.observedAt ? -1 : left.observedAt > right.observedAt ? 1 : 0
+}
+
+function collectMetricPoints(points: readonly ResourceMetric[]) {
   const history: BytePoint[] = []
   const cpuHistory: number[] = []
   const cpuPoints: TrendPoint[] = []
   let cpuPercent: number | undefined
-  for (const point of points) {
+  for (let index = 0; index < points.length; index += 1) {
+    const point = points[index] as ResourceMetric
     const at = Date.parse(point.observedAt)
     const resident = bytes(point.residentBytes)
     if (resident !== undefined) history.push({ at, bytes: resident })
@@ -443,6 +460,26 @@ function metricPoints(metrics: readonly ResourceMetric[], record: ProcessRecord)
     }
   }
   return { history, cpuHistory, cpuPoints, cpuPercent }
+}
+
+/** `metrics` are the record's own samples (grouped by `processRecordId`), in
+ * the order the host listed them (`observedAt` ascending, owner creation order
+ * for ties). Keep that order without sorting when it already holds; sort the
+ * filtered slice only when it does not. */
+function metricPoints(metrics: readonly ResourceMetric[], record: ProcessRecord) {
+  const points = metrics.filter(
+    (point) => point.generation === undefined || point.generation === record.generation
+  )
+  let previous: string | undefined
+  for (let index = 0; index < points.length; index += 1) {
+    const observedAt = (points[index] as ResourceMetric).observedAt
+    if (previous !== undefined && observedAt < previous) {
+      points.sort(compareObservedAt)
+      break
+    }
+    previous = observedAt
+  }
+  return collectMetricPoints(points)
 }
 
 /** Foreign resident history is evenly spaced over the host's 10-minute window. */
