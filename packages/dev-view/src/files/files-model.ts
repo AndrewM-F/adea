@@ -354,30 +354,14 @@ function appendVisibleRows(
 
 /** Characters that start a "word" inside a path: a match right after one of
  *  these (or at position 0) is worth more than a mid-word match. */
-const BOUNDARY_CHARS = new Set(['/', '-', '_', '.', ' '])
-
-type Scored = { path: string; score: number }
-
-function compareScored(left: Scored, right: Scored): number {
-  return left.score !== right.score
-    ? right.score - left.score
-    : left.path.length - right.path.length || left.path.localeCompare(right.path)
+function isBoundaryUnit(code: number): boolean {
+  return code === 47 || code === 45 || code === 95 || code === 46 || code === 32
 }
 
-/** Keeps the best `limit` entries in rank order, in one pass (insertion into
- *  a short sorted array) instead of sorting every match: a one-letter query
- *  over a large tree matches nearly every path. Earlier entries stay ahead of
- *  equal later ones, as a stable full sort would keep them. */
-function topRanked(scored: Iterable<Scored>, limit: number): Scored[] {
-  const best: Scored[] = []
-  for (const entry of scored) {
-    if (best.length === limit && compareScored(entry, best[limit - 1]!) >= 0) continue
-    let at = best.length
-    while (at > 0 && compareScored(entry, best[at - 1]!) < 0) at -= 1
-    best.splice(at, 0, entry)
-    if (best.length > limit) best.pop()
-  }
-  return best
+function compareRank(score: number, path: string, otherScore: number, otherPath: string): number {
+  return score !== otherScore
+    ? otherScore - score
+    : path.length - otherPath.length || path.localeCompare(otherPath)
 }
 
 export type QuickOpenIndex = Readonly<{
@@ -402,17 +386,38 @@ export function createQuickOpenIndex(paths: readonly string[]): QuickOpenIndex {
       lowered ??= paths.map((path) => path.toLowerCase())
       const candidates = last && needle.startsWith(last.needle) ? last.matches : undefined
       const matches: number[] = []
-      const scored: Scored[] = []
+      // Keep the best `limit` paths in rank order in one pass (insertion into a
+      // short sorted pair of arrays) instead of scoring every match into objects
+      // and sorting them: a one-letter query over a large tree matches nearly
+      // every path. Earlier entries stay ahead of equal later ones, as a stable
+      // full sort would keep them.
+      const keep = limit > 0 ? limit : 0
+      const bestPaths: string[] = []
+      const bestScores: number[] = []
       const consider = (index: number) => {
         const score = fuzzyScore(lowered![index]!, needle)
         if (score === undefined) return
         matches.push(index)
-        scored.push({ path: paths[index]!, score })
+        if (keep === 0) return
+        const path = paths[index]!
+        if (bestPaths.length === keep) {
+          const worst = keep - 1
+          if (compareRank(score, path, bestScores[worst]!, bestPaths[worst]!) >= 0) return
+        }
+        let at = bestPaths.length
+        while (at > 0 && compareRank(score, path, bestScores[at - 1]!, bestPaths[at - 1]!) < 0)
+          at -= 1
+        bestPaths.splice(at, 0, path)
+        bestScores.splice(at, 0, score)
+        if (bestPaths.length > keep) {
+          bestPaths.pop()
+          bestScores.pop()
+        }
       }
       if (candidates) for (const index of candidates) consider(index)
       else for (let index = 0; index < paths.length; index += 1) consider(index)
       last = { needle, matches }
-      return topRanked(scored, limit).map((entry) => entry.path)
+      return bestPaths
     },
   }
 }
@@ -449,7 +454,7 @@ function scoreFrom(
     const index = candidate[from] === unit ? from : candidate.indexOf(unit, from + 1)
     if (index === -1) return undefined
     if (index === previousMatch + 1) score += 8
-    if (index === 0 || BOUNDARY_CHARS.has(candidate[index - 1] as string)) score += 10
+    if (index === 0 || isBoundaryUnit(candidate.charCodeAt(index - 1))) score += 10
     if (index >= filenameStart) score += 6
     score += 1
     previousMatch = index
@@ -702,10 +707,12 @@ export function withRecentFirst(
   query: string,
   limit = 20
 ): readonly string[] {
-  const recentMatches =
-    query.length === 0
-      ? recent
-      : recent.filter((path) => fuzzyScore(path.toLowerCase(), query.toLowerCase()) !== undefined)
+  let recentMatches: readonly string[]
+  if (query.length === 0) recentMatches = recent
+  else {
+    const needle = query.toLowerCase()
+    recentMatches = recent.filter((path) => fuzzyScore(path.toLowerCase(), needle) !== undefined)
+  }
   const seen = new Set<string>()
   const merged: string[] = []
   for (const path of [...recentMatches, ...ranked]) {

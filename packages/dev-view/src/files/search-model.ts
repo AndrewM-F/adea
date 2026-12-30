@@ -69,7 +69,15 @@ export function previewSegments(
 ): readonly Readonly<{ text: string; match: boolean }>[] {
   const segments: { text: string; match: boolean }[] = []
   let cursor = 0
-  for (const range of row.ranges.toSorted((left, right) => left.start - right.start)) {
+  const ranges = row.ranges
+  let ordered: readonly Readonly<{ start: number; end: number }>[] = ranges
+  for (let index = 1; index < ranges.length; index += 1) {
+    if (ranges[index]!.start < ranges[index - 1]!.start) {
+      ordered = ranges.toSorted((left, right) => left.start - right.start)
+      break
+    }
+  }
+  for (const range of ordered) {
     if (range.start > cursor)
       segments.push({ match: false, text: row.preview.slice(cursor, range.start) })
     const start = Math.max(range.start, cursor)
