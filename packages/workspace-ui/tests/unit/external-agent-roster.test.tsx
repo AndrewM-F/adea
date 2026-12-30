@@ -686,13 +686,37 @@ describe('checking a link after its setup', () => {
     })
     await pass(3_000)
     expect(document.body.textContent).toContain(
-      'Not delivered: the provider refused it; check the routine webhook'
+      'Not delivered: the provider refused it (401/403); check the routine webhook and key'
     )
     expect(document.body.textContent).not.toContain('Waiting for the Bot')
     button('Change webhook')!.click()
     await pass()
     await save()
     expect(calls.saved).toHaveLength(2)
+  })
+
+  test('a 404 webhook shows a clear error, a slow check hints at connector sign-in, and ready links can run Test connection', async () => {
+    let state: Link = { ...pending, checkFailure: 'WEBHOOK_NOT_FOUND' }
+    await checking({
+      link: async () => state,
+      ping: async () => {
+        state = { ...pending, checkFailure: null }
+        return state
+      },
+    })
+    await pass(3_000)
+    expect(document.body.textContent).toContain('the routine webhook URL was not found (404)')
+
+    // Re-test: after 20s waiting, hint that the connector may not be signed in.
+    button('Check again')!.click()
+    await pass(21_000)
+    expect(document.body.textContent).toContain('Make sure the ADEA connector is signed in')
+
+    // Once answered, shows Connected with round-trip time and offers Test connection.
+    state = { ...pending, state: 'ready', checkFailure: null }
+    await pass(3_000)
+    expect(document.body.textContent).toContain('Connected. The Bot answered through ADEA in ')
+    expect(button('Test connection')).not.toBeNull()
   })
 
   test('the Bot sets itself up from one message, or every step is done by hand', async () => {
