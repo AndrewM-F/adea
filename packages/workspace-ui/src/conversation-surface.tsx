@@ -43,11 +43,7 @@ import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
 import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import { createNoticeToast, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import {
-  ConversationPane,
-  MessageDayDivider,
-  ThreadPanel as SharedThreadPanel,
-} from '@adea-ai/ui/components/conversation'
+import { ConversationPane, MessageDayDivider } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { focusDropped, keepFocusWithin } from './keep-focus'
@@ -95,7 +91,6 @@ import {
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { createTranscriptWindow } from './transcript-window'
 import { shownInTranscript } from './octy-proactive-model'
-import { ThreadPanel } from './thread-panel'
 import { messageThreadHost } from './message-thread-host'
 import {
   MachineApprovalReviewButton,
@@ -104,7 +99,7 @@ import {
   type MachineApprovalReview,
 } from './machine-picker'
 import { machineSelection } from './machine-selection'
-import { WorkspaceEmpty, WorkspaceError } from './workspace-states'
+import { WorkspaceError } from './workspace-states'
 import { agentAvatarSrc } from './agent-avatars'
 import type { ExternalAgentWaiting } from './external-agent-waiting'
 import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
@@ -113,9 +108,16 @@ const CHAT_HISTORY_RAIL_MIN_ITEMS = 2
 const CHAT_HISTORY_RAIL_GUTTER = '@min-[26rem]/chat-thread:ps-8'
 
 const ChatHistoryRail = lazy(() =>
-  import('@adea-ai/dev-view/chat/chat-history-rail').then((module) => ({
+  import('./chat-deferred-panels').then((module) => ({
     default: module.ChatHistoryRail,
   }))
+)
+// Start loading the rail with the conversation, as its own lazy chunk did before it shared a
+// module with the thread panel, so it is drawn as soon as the transcript has enough messages.
+void ChatHistoryRail.preload()
+// The thread panel and its frame load when a thread is first opened, not with the conversation.
+const ConversationThread = lazy(() =>
+  import('./chat-deferred-panels').then((module) => ({ default: module.ConversationThread }))
 )
 const ExternalAgentChatStatus = lazy(() =>
   import('./external-agent-chat').then((module) => ({ default: module.ExternalAgentChatStatus }))
@@ -1255,45 +1257,30 @@ export function ConversationSurface(props: {
   const threadPanel = () => (
     <Show when={props.threadRootMessageId} keyed>
       {(rootId) => (
-        <Show
-          when={root()?.id === rootId ? root() : undefined}
-          fallback={
-            <SharedThreadPanel
-              data-conventional-thread=""
-              label="Thread"
-              onClose={() => props.onThreadChange(null)}
-            >
-              <WorkspaceEmpty
-                title="Thread outside history window"
-                detail="This thread is outside the loaded history window."
-              />
-            </SharedThreadPanel>
-          }
-        >
-          {(rootMessage) => (
-            <ThreadPanel
-              agents={props.agents}
-              artifacts={props.artifacts}
-              channelId={props.channel?.id ?? ''}
-              conversationName={directAgent()?.name ?? props.channel?.title}
-              client={props.client}
-              currentUserId={rowReader()}
-              draft={props.threadDraft}
-              onClose={() => props.onThreadChange(null)}
-              onDraftChange={props.onThreadDraftChange}
-              onSentAway={(bodyText) => clearSentDraft(`thread:${rootId}`, bodyText)}
-              onOpenTask={props.onOpenTask}
-              onMarkRead={(sequence) => props.onMarkThreadRead(rootId, sequence)}
-              onMarkUnread={() => props.onMarkThreadUnread(rootId)}
-              privateContent={props.privateContent}
-              root={rootMessage()}
-              searchTargetMessageId={threadSearchTarget()}
-              tasks={props.tasks}
-              voice={props.voice}
-              workspaceId={props.workspaceId}
-            />
-          )}
-        </Show>
+        <Loading fallback={null}>
+          <ConversationThread
+            rootId={rootId}
+            root={root()}
+            agents={props.agents}
+            artifacts={props.artifacts}
+            channelId={props.channel?.id ?? ''}
+            conversationName={directAgent()?.name ?? props.channel?.title}
+            client={props.client}
+            currentUserId={rowReader()}
+            draft={props.threadDraft}
+            onClose={() => props.onThreadChange(null)}
+            onDraftChange={props.onThreadDraftChange}
+            onSentAway={(bodyText) => clearSentDraft(`thread:${rootId}`, bodyText)}
+            onMarkRead={(sequence) => props.onMarkThreadRead(rootId, sequence)}
+            onMarkUnread={() => props.onMarkThreadUnread(rootId)}
+            onOpenTask={props.onOpenTask}
+            privateContent={props.privateContent}
+            searchTargetMessageId={threadSearchTarget()}
+            tasks={props.tasks}
+            voice={props.voice}
+            workspaceId={props.workspaceId}
+          />
+        </Loading>
       )}
     </Show>
   )

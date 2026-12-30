@@ -27,15 +27,6 @@ import {
   untrack,
 } from 'solid-js'
 
-import {
-  bodiesOpened,
-  isUnopened,
-  sameShownMessage,
-  SEARCH_HIT_PAGES,
-  withOlderPage,
-  withTailPage,
-  type TranscriptHistory,
-} from './transcript-history'
 import { keepFocus } from './keep-focus'
 import { keyedRows } from './keyed-rows'
 import {
@@ -49,8 +40,108 @@ import { MessageRow, scrollToSearchHit } from './message-row'
 import { characterStart } from './new-conversation-model'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { PrivateContentResolver } from './platform'
-import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { useViewActive } from './view-active'
+
+// Copies of the transcript history helpers in ./transcript-history, which the conversation keeps in
+// its own chunk. Importing them from there would make that module shared with this lazily loaded
+// panel, and the bundler would split it into a chunk of its own: one more file against the bundle's
+// file cap. thread-panel-transcript-history.test.ts keeps these copies identical to the originals.
+type TranscriptHistory = Readonly<{
+  messages: readonly OpenedMessage[]
+  olderBefore?: number
+}>
+
+/** A backward page: ascending messages, `nextBeforeSequence` while older ones exist. */
+type TranscriptPage = Readonly<{
+  messages: readonly OpenedMessage[]
+  nextBeforeSequence?: number
+}>
+
+/** Older pages read on the way to one search hit, so a hit that is gone does not read everything. */
+const SEARCH_HIT_PAGES = 20
+
+/**
+ * Whether a row can keep showing its earlier copy of a message. A sealed body opens on this device
+ * after the page that listed it, so the opened text counts as well as the server's version.
+ */
+function sameShownMessage(previous: OpenedMessage, next: OpenedMessage): boolean {
+  return (
+    previous.version === next.version &&
+    previous.updatedAt === next.updatedAt &&
+    previous.createdAt === next.createdAt &&
+    previous.bodyText === next.bodyText
+  )
+}
+
+/** A sealed body this device has not opened. */
+const isUnopened = (message: OpenedMessage): boolean =>
+  message.bodySealed !== undefined && message.bodyText === undefined && !message.deleted
+
+/** Whether a page opens a body its loaded copy could not: the key that opens them has arrived. */
+function bodiesOpened(loaded: readonly OpenedMessage[], page: readonly OpenedMessage[]): boolean {
+  const unopened = new Set(loaded.filter(isUnopened).map(({ id }) => id))
+  return (
+    unopened.size > 0 && page.some((message) => unopened.has(message.id) && !isUnopened(message))
+  )
+}
+
+/** Merges by message id (the incoming copy wins), ascending by sequence. */
+function mergeMessages(
+  current: readonly OpenedMessage[],
+  incoming: readonly OpenedMessage[]
+): readonly OpenedMessage[] {
+  const merged = new Map(current.map((message) => [message.id, message]))
+  for (const message of incoming) merged.set(message.id, message)
+  return [...merged.values()].toSorted((left, right) => left.sequence - right.sequence)
+}
+
+/**
+ * Applies the newest page. It extends the loaded window when the two meet; when
+ * messages may sit between the newest loaded one and the page (more arrived than
+ * one page holds while the window was away), the window restarts at the page so
+ * it never shows history with a hole in it. `unlisted` names messages sent from here that no page
+ * has listed yet: they stay, but say nothing about what was loaded before them.
+ */
+function withTailPage(
+  history: TranscriptHistory,
+  page: TranscriptPage,
+  unlisted: ReadonlySet<string> = new Set()
+): TranscriptHistory {
+  if (unlisted.size) {
+    const listed = withTailPage(withoutUnlisted(history, unlisted), page)
+    const sent = history.messages.filter(({ id }) => unlisted.has(id))
+    return { ...listed, messages: mergeMessages(sent, listed.messages) }
+  }
+  const newest = history.messages.at(-1)?.sequence
+  if (
+    newest === undefined ||
+    (page.nextBeforeSequence !== undefined && newest + 1 < page.nextBeforeSequence)
+  )
+    return { messages: page.messages, olderBefore: page.nextBeforeSequence }
+  return {
+    messages: mergeMessages(history.messages, page.messages),
+    // A tail with nothing before it holds the whole conversation.
+    olderBefore: page.nextBeforeSequence === undefined ? undefined : history.olderBefore,
+  }
+}
+
+/** The history as pages listed it, without the messages in `unlisted`. */
+function withoutUnlisted(
+  history: TranscriptHistory,
+  unlisted: ReadonlySet<string>
+): TranscriptHistory {
+  if (!unlisted.size) return history
+  return { ...history, messages: history.messages.filter(({ id }) => !unlisted.has(id)) }
+}
+
+/** Applies the page read before `history.olderBefore`. */
+function withOlderPage(history: TranscriptHistory, page: TranscriptPage): TranscriptHistory {
+  return {
+    messages: mergeMessages(history.messages, page.messages),
+    olderBefore: page.nextBeforeSequence,
+  }
+}
 
 /** The newest page of replies, as the surface's prefetch reads it. */
 const THREAD_PAGE_REPLIES = 100
@@ -495,5 +586,75 @@ export function ThreadPanel(props: {
         )}
       </For>
     </SharedThreadPanel>
+  )
+}
+
+/**
+ * The thread a conversation shows for one root message: the thread itself, or, when the root is
+ * outside the loaded history window, the empty thread that says so. Loaded with the thread panel,
+ * which a conversation only needs once a thread is opened.
+ */
+export function ConversationThread(props: {
+  rootId: string
+  root: OpenedMessage | undefined
+  agents: readonly AgentSummary[]
+  artifacts: readonly ArtifactSummary[]
+  channelId: string
+  conversationName?: string
+  client: AgentHqApiClient
+  currentUserId?: string
+  draft: string
+  onClose: () => void
+  onDraftChange: (value: string) => void
+  onSentAway?: (bodyText: string) => void
+  onOpenTask: (taskId: string) => void
+  onMarkRead: (lastReadSequence: number) => Promise<void>
+  onMarkUnread: () => Promise<void>
+  privateContent?: PrivateContentResolver
+  searchTargetMessageId: string | null
+  tasks: readonly TaskSummary[]
+  voice?: VoiceClient
+  workspaceId: string
+}) {
+  return (
+    <Show
+      when={props.root?.id === props.rootId ? props.root : undefined}
+      fallback={
+        <SharedThreadPanel
+          data-conventional-thread=""
+          label="Thread"
+          onClose={() => props.onClose()}
+        >
+          <WorkspaceEmpty
+            title="Thread outside history window"
+            detail="This thread is outside the loaded history window."
+          />
+        </SharedThreadPanel>
+      }
+    >
+      {(rootMessage) => (
+        <ThreadPanel
+          agents={props.agents}
+          artifacts={props.artifacts}
+          channelId={props.channelId}
+          conversationName={props.conversationName}
+          client={props.client}
+          currentUserId={props.currentUserId}
+          draft={props.draft}
+          onClose={() => props.onClose()}
+          onDraftChange={props.onDraftChange}
+          onSentAway={props.onSentAway}
+          onOpenTask={props.onOpenTask}
+          onMarkRead={props.onMarkRead}
+          onMarkUnread={props.onMarkUnread}
+          privateContent={props.privateContent}
+          root={rootMessage()}
+          searchTargetMessageId={props.searchTargetMessageId}
+          tasks={props.tasks}
+          voice={props.voice}
+          workspaceId={props.workspaceId}
+        />
+      )}
+    </Show>
   )
 }
