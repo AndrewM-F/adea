@@ -3,7 +3,7 @@
  * final-newline preservation — a save reproduces the loaded bytes instead of
  * normalizing to a majority style.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
 import {
   documentFromRead,
@@ -133,5 +133,57 @@ describe('editor document', () => {
     expect(saved(source, 'one\nTWO\nthree\nfour')).toBe('one\nTWO\r\nthree\nfour\r\n')
     expect(saved(source, 'one\ntw\no\nthree\nfour')).toBe('one\ntw\r\no\r\nthree\nfour\r\n')
     expect(saved(source, 'one\nthree\nfive\nfour')).toBe('one\nthree\nfive\nfour\r\n')
+  })
+
+  test('LF-only documents drop the final break and keep one LF per break', () => {
+    const cases: readonly (readonly [string, string, number, boolean])[] = [
+      ['', '', 0, false],
+      ['\n', '', 1, true],
+      ['a\nb', 'a\nb', 1, false],
+      ['a\nb\n', 'a\nb', 2, true],
+      ['a\n\n', 'a\n', 2, true],
+    ]
+    for (const [source, text, breaks, endsWithNewline] of cases) {
+      const document = documentFromRead(readOf(encoder.encode(source)))
+      expect(document.text).toBe(text)
+      expect(document.eols).toEqual(Array.from({ length: breaks }, () => 'lf'))
+      expect(document.endsWithNewline).toBe(endsWithNewline)
+      expect(document.hadBom).toBe(false)
+    }
+  })
+
+  test('large LF documents avoid per-line split/join and BOM copies', () => {
+    const line = 'export const value = 1234567890\n'
+    const count = 40_000
+    const body = encoder.encode(line.repeat(count))
+    const bytes = new Uint8Array(3 + body.byteLength)
+    bytes.set([0xef, 0xbb, 0xbf])
+    bytes.set(body, 3)
+    const splitSpy = spyOn(String.prototype, 'split')
+    const joinSpy = spyOn(Array.prototype, 'join')
+    const sliceSpy = spyOn(Uint8Array.prototype, 'slice')
+    let document: EditorDocument
+    let splitCalls = 0
+    let joinCalls = 0
+    let sliceCalls = 0
+    try {
+      document = documentFromRead(readOf(bytes))
+      splitCalls = splitSpy.mock.calls.length
+      joinCalls = joinSpy.mock.calls.length
+      sliceCalls = sliceSpy.mock.calls.length
+    } finally {
+      splitSpy.mockRestore()
+      joinSpy.mockRestore()
+      sliceSpy.mockRestore()
+    }
+    expect(splitCalls).toBe(0)
+    expect(joinCalls).toBe(0)
+    expect(sliceCalls).toBe(0)
+    expect(document!.hadBom).toBe(true)
+    expect(document!.endsWithNewline).toBe(true)
+    expect(document!.text).toBe(line.repeat(count).slice(0, -1))
+    expect(document!.eols).toHaveLength(count)
+    expect(document!.eols[0]).toBe('lf')
+    expect(document!.eols[count - 1]).toBe('lf')
   })
 })

@@ -4,7 +4,7 @@
  * contiguous and acknowledged, writes generation-stamped at running byte
  * offsets, and both settle only on the server's `normal` close.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
 import type { DevStreamFrame, DevStreamGrant } from '@adea-ai/types/dev-runtime'
 
@@ -77,6 +77,13 @@ function scriptedTransport(
 
 function dataFrame(sequence: string, text: string): DevStreamFrame {
   return { type: 'data', sequence, bytes: new TextEncoder().encode(text) }
+}
+
+function withBom(body: Uint8Array): Uint8Array {
+  const bytes = new Uint8Array(3 + body.byteLength)
+  bytes.set([0xef, 0xbb, 0xbf])
+  bytes.set(body, 3)
+  return bytes
 }
 
 describe('readFileViaStream', () => {
@@ -200,5 +207,72 @@ describe('readResultFromBytes / sha256Hex', () => {
     expect(await sha256Hex(new TextEncoder().encode('hello'))).toBe(
       '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'
     )
+  })
+
+  test('matches the provider analysis across BOM, binary, invalid UTF-8 and EOL mixes', () => {
+    const encoder = new TextEncoder()
+    const utf8 = (text: string) => encoder.encode(text)
+    const cases: readonly (readonly [Uint8Array, 'utf8' | 'binary', string])[] = [
+      [new Uint8Array(), 'utf8', 'none'],
+      [new Uint8Array([0xef, 0xbb, 0xbf]), 'utf8', 'none'],
+      [withBom(utf8('a\n')), 'utf8', 'lf'],
+      [withBom(utf8('a\r\nb\n')), 'utf8', 'mixed'],
+      [utf8('a\r\nb\r\n'), 'utf8', 'crlf'],
+      [utf8('a\rb\n'), 'utf8', 'lf'],
+      [new Uint8Array([0x61, 0x00, 0x62]), 'binary', 'none'],
+      [withBom(new Uint8Array([0x61, 0x00, 0x62])), 'binary', 'none'],
+      [new Uint8Array([0x61, 0xff, 0x0a]), 'binary', 'lf'],
+      [withBom(new Uint8Array([0xff])), 'binary', 'none'],
+    ]
+    const entry = {
+      path: { worktreeId: 'wt', rootIdentity: { mtimeNs: '0', size: '0' }, relativePath: 'x' },
+      identity: { mtimeNs: '1', size: '0' },
+      kind: 'file' as const,
+      size: '0',
+      observedAt: '2026-01-01T00:00:00Z',
+    }
+    for (const [bytes, encoding, eol] of cases) {
+      const read = readResultFromBytes(bytes, { entry })
+      expect({ encoding: read.encoding, eol: read.eol, eof: read.eof }).toEqual({
+        encoding,
+        eol,
+        eof: true,
+      })
+      expect(read.bytes).toBe(bytes)
+      expect(read.offset).toBe('0')
+    }
+  })
+
+  test('large LF analysis scans bytes without a per-byte iterator or BOM copy', () => {
+    const encoder = new TextEncoder()
+    const body = encoder.encode('line of text with payload\n'.repeat(40_000))
+    const bytes = new Uint8Array(3 + body.byteLength)
+    bytes.set([0xef, 0xbb, 0xbf])
+    bytes.set(body, 3)
+    const entry = {
+      path: { worktreeId: 'wt', rootIdentity: { mtimeNs: '0', size: '0' }, relativePath: 'x' },
+      identity: { mtimeNs: '1', size: String(bytes.byteLength) },
+      kind: 'file' as const,
+      size: String(bytes.byteLength),
+      observedAt: '2026-01-01T00:00:00Z',
+    }
+    const entriesSpy = spyOn(Uint8Array.prototype, 'entries')
+    const sliceSpy = spyOn(Uint8Array.prototype, 'slice')
+    let read: ReturnType<typeof readResultFromBytes>
+    let entriesCalls = 0
+    let sliceCalls = 0
+    try {
+      read = readResultFromBytes(bytes, { entry })
+      entriesCalls = entriesSpy.mock.calls.length
+      sliceCalls = sliceSpy.mock.calls.length
+    } finally {
+      entriesSpy.mockRestore()
+      sliceSpy.mockRestore()
+    }
+    expect(entriesCalls).toBe(0)
+    expect(sliceCalls).toBe(0)
+    expect(read!.encoding).toBe('utf8')
+    expect(read!.eol).toBe('lf')
+    expect(read!.bytes).toBe(bytes)
   })
 })
