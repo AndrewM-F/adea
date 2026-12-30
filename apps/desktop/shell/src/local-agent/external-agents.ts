@@ -185,8 +185,11 @@ export type ExternalAgentRelayOptions = Readonly<{
   /** Local map of published Octy result files, written when a result is published. */
   resultIndexPath?: string
   now?: () => Date
-  /** Told when a chat changed (a delivery moved on, or an answer landed). */
-  onChange?: (channelId: string | null) => void
+  /**
+   * Told when a chat changed (a delivery moved on, or an answer landed). The delivery is named
+   * when the change is one delivery's, so in-memory hand-over state prunes only that entry.
+   */
+  onChange?: (channelId: string | null, delivery?: StoredExternalDelivery) => void
   log?: (line: string) => void
 }>
 
@@ -484,7 +487,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   }
 
   const changed = (delivery: StoredExternalDelivery | undefined) =>
-    options.onChange?.(delivery?.channelId ?? null)
+    options.onChange?.(delivery?.channelId ?? null, delivery)
 
   function settleLocal(
     delivery: StoredExternalDelivery,
@@ -905,6 +908,11 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     if (!privateKey) return
     const awaitingAcknowledgement = new Set(store.pendingReplyAcknowledgements(link.connectionId))
     const openedParts = new Map<string, ExternalAgentPartOrder>()
+    // Each sealed payload is opened and decoded once per collect, then reused in the loop below.
+    type OpenedReply =
+      | Readonly<{ opened: Awaited<ReturnType<typeof openExternalAgentReply>> }>
+      | Readonly<{ failed: true }>
+    const openedReplies = new Map<ApiExternalAgentReply, OpenedReply>()
     for (const reply of listed.body.replies as ApiExternalAgentReply[]) {
       try {
         const opened = await openExternalAgentReply({
@@ -912,16 +920,23 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
           connectionId: link.connectionId,
           reply,
         })
+        openedReplies.set(reply, { opened })
         const part = externalAgentPartGroup(reply.deliveryKey, opened)
         if (part) openedParts.set(reply.id, part)
       } catch {
-        // Opened again below, which drops what does not open.
+        openedReplies.set(reply, { failed: true })
       }
     }
     const orderedReplies = orderExternalAgentParts(
       listed.body.replies as ApiExternalAgentReply[],
       (reply) => openedParts.get(reply.id)
     )
+    const partsInBatch = new Map<string, Set<number>>()
+    for (const part of openedParts.values()) {
+      const sequences = partsInBatch.get(part.group) ?? new Set<number>()
+      sequences.add(part.sequence)
+      partsInBatch.set(part.group, sequences)
+    }
     let deferredPart = false
     const settlePart = (reply: ApiExternalAgentReply) => {
       const part = openedParts.get(reply.id)
@@ -935,14 +950,10 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       const part = openedParts.get(reply.id)
       if (!part || part.sequence <= 1) return false
       const settled = settledParts.get(part.group)
-      const inBatch = new Set(
-        [...openedParts.values()]
-          .filter((item) => item.group === part.group)
-          .map((item) => item.sequence)
-      )
+      const inBatch = partsInBatch.get(part.group)
       let missing = false
       for (let earlier = 1; earlier < part.sequence; earlier += 1) {
-        if (!settled?.has(earlier) && !inBatch.has(earlier)) missing = true
+        if (!settled?.has(earlier) && !inBatch?.has(earlier)) missing = true
       }
       if (!missing) {
         partWaitingSince.delete(reply.id)
@@ -961,19 +972,14 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         continue
       }
       if (reply.deliveryKey === EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY) {
-        let opened: Awaited<ReturnType<typeof openExternalAgentReply>>
-        try {
-          opened = await openExternalAgentReply({
-            privateKey,
-            connectionId: link.connectionId,
-            reply,
-          })
-        } catch {
+        const cached = openedReplies.get(reply)
+        if (!cached || 'failed' in cached) {
           log(`external agent: a post for ${link.connectionId} did not open; dropped`)
           store.rememberReplyAcknowledgement(link.connectionId, reply.id)
           settlePart(reply)
           continue
         }
+        const opened = cached.opened
         const role: ExternalAgentPostRole = opened.role ?? 'assistant'
         if (options.appendPost) {
           await options.appendPost(
@@ -1000,19 +1006,14 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         // Not one of this machine's: another of the person's machines handed it out.
         continue
       }
-      let opened: Awaited<ReturnType<typeof openExternalAgentReply>>
-      try {
-        opened = await openExternalAgentReply({
-          privateKey,
-          connectionId: link.connectionId,
-          reply,
-        })
-      } catch {
+      const cached = openedReplies.get(reply)
+      if (!cached || 'failed' in cached) {
         log(`external agent: a reply for ${link.connectionId} did not open; dropped`)
         store.rememberReplyAcknowledgement(link.connectionId, reply.id)
         settlePart(reply)
         continue
       }
+      const opened = cached.opened
       if (delivery.purpose === 'ping') {
         const name = reportedAgentName(opened.text)
         // Before the link reads ready, which is when the window reads the agent again.
@@ -1287,6 +1288,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   function revokeLocally(link: StoredExternalLink) {
     closeStream(link.connectionId)
     store.updateExternalLink(link.agentId, { state: 'revoked' }, iso())
+    // Followers prune everything tied to the link, including replies held for the window.
+    changed(undefined)
     for (const delivery of store.openExternalDeliveries())
       if (delivery.connectionId === link.connectionId) settleLocal(delivery, { state: 'cancelled' })
     store.forgetReplyAcknowledgements(

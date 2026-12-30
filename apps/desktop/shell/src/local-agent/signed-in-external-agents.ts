@@ -99,11 +99,36 @@ export function createSignedInExternalAgents(
   const { tables } = options
   /** Text the window handed over, by delivery key, until its delivery was sent. */
   const texts = new Map<string, HandedText>()
+  /** Delivery keys holding each message's text, in hand-over order, for O(1) lookup. */
+  const textKeysByMessage = new Map<string, Set<string>>()
   const held = new Map<string, HeldEntry>()
 
+  const rememberText = (deliveryKey: string, text: HandedText) => {
+    texts.set(deliveryKey, text)
+    const keys = textKeysByMessage.get(text.messageId) ?? new Set<string>()
+    keys.add(deliveryKey)
+    textKeysByMessage.set(text.messageId, keys)
+  }
+  const forgetText = (deliveryKey: string) => {
+    const text = texts.get(deliveryKey)
+    if (!text) return
+    texts.delete(deliveryKey)
+    const keys = textKeysByMessage.get(text.messageId)
+    if (!keys) return
+    keys.delete(deliveryKey)
+    if (!keys.size) textKeysByMessage.delete(text.messageId)
+  }
+
   /** A message's text is the same for every agent of a group it was handed over to. */
-  const handed = (messageId: string) =>
-    [...texts.values()].find((entry) => entry.messageId === messageId)
+  const handed = (messageId: string) => {
+    const keys = textKeysByMessage.get(messageId)
+    if (!keys) return undefined
+    for (const deliveryKey of keys) {
+      const text = texts.get(deliveryKey)
+      if (text) return text
+    }
+    return undefined
+  }
 
   const workspaceOf = (agentId: string) => tables.externalLink(agentId)?.workspaceId
 
@@ -111,11 +136,16 @@ export function createSignedInExternalAgents(
   const prune = () => {
     for (const deliveryKey of texts.keys()) {
       const delivery = tables.externalDelivery(deliveryKey)
-      if (delivery && delivery.state !== 'queued') texts.delete(deliveryKey)
+      if (delivery && delivery.state !== 'queued') forgetText(deliveryKey)
     }
     for (const [replyId, entry] of held) {
       if (tables.externalLink(entry.agentId)?.state === 'revoked') held.delete(replyId)
     }
+  }
+
+  /** One delivery moved on: only its hand-over text can be dropped; the rest still wait. */
+  const pruneDelivery = (delivery: StoredExternalDelivery) => {
+    if (delivery.state !== 'queued') forgetText(delivery.deliveryKey)
   }
 
   const relay = createExternalAgentRelay({
@@ -213,7 +243,7 @@ export function createSignedInExternalAgents(
       })
       options.onRepliesWaiting?.(workspaceId)
     },
-    onChange: () => prune(),
+    onChange: (_channelId, delivery) => (delivery ? pruneDelivery(delivery) : prune()),
   })
 
   /** A link of this workspace's, or a refusal that discloses nothing about another's. */
@@ -248,7 +278,7 @@ export function createSignedInExternalAgents(
     )
       throw new ExternalAgentRefusal(409, 'external_agent_delivery_conflict')
     if (!existing || existing.state === 'queued')
-      texts.set(deliveryKey, { ...message, history: kept })
+      rememberText(deliveryKey, { ...message, history: kept })
     if (existing) {
       if (existing.state === 'queued') relay.sendNow()
       return {
@@ -417,7 +447,7 @@ export function createSignedInExternalAgents(
         await relay.acknowledgePost(entry.connectionId, relayReplyId)
         return
       }
-      texts.delete(entry.deliveryKey)
+      forgetText(entry.deliveryKey)
       await relay.acknowledge(entry.deliveryKey, relayReplyId, entry.late)
     },
 
@@ -430,7 +460,7 @@ export function createSignedInExternalAgents(
         await relay.acknowledgePost(entry.connectionId, relayReplyId)
         return
       }
-      texts.delete(entry.deliveryKey)
+      forgetText(entry.deliveryKey)
       const stamp = (options.now?.() ?? new Date()).toISOString()
       if (tables.externalDelivery(entry.deliveryKey)?.state !== 'answered')
         tables.updateExternalDelivery(entry.deliveryKey, { state: 'cancelled' }, stamp)
