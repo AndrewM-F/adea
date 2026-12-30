@@ -49,17 +49,16 @@ export function version(tag: string): [number, number, number] | undefined {
 const compare = (a: [number, number, number], b: [number, number, number]) =>
   a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
 
-/** The newest ledger release older than tag, for the upgrade run; undefined when none. */
-export function previousTag(ledger: unknown, tag: string): string | undefined {
+/** The ledger's releases older than tag, newest first, for the upgrade run. */
+export function previousTags(ledger: unknown, tag: string): string[] {
   const current = version(tag)
   const rows = (ledger as { releases?: unknown } | null)?.releases
-  if (!current || !Array.isArray(rows)) return undefined
-  const older = rows
+  if (!current || !Array.isArray(rows)) return []
+  return rows
     .map((row) => (row as { tag?: unknown }).tag)
     .filter((t): t is string => typeof t === 'string' && !!version(t))
     .filter((t) => compare(version(t)!, current) < 0)
     .toSorted((a, b) => compare(version(b)!, version(a)!))
-  return older[0]
 }
 
 /** The one release asset with this name, checked. */
@@ -92,6 +91,8 @@ export type Observed = {
     uninstall: boolean
     authenticode: boolean
   }
+  /** Setup.exe run by hand over an Adea that is still open. */
+  setup: { overOpenApp: boolean; uninstall: boolean }
 }
 
 // Win32_OperatingSystem.ProductType is 1 for workstations. Server 2025 and
@@ -168,9 +169,11 @@ export function wingetPassed(receipt: ReturnType<typeof wingetReceipt>): boolean
  * Whether the install, launch, upgrade and uninstall checks held on whatever Windows ran them. The
  * hosted runner is a Server, so its receipts never pass; this is what its job can still report.
  */
-export function smokePassed({ scoop, winget }: Observed): boolean {
+export function smokePassed({ scoop, winget, setup }: Observed): boolean {
   const { authenticode: _unsigned, ...checks } = winget
-  return [...Object.values(scoop), ...Object.values(checks)].every((held) => held === true)
+  return [...Object.values(scoop), ...Object.values(checks), ...Object.values(setup)].every(
+    (held) => held === true
+  )
 }
 
 /**
@@ -374,19 +377,23 @@ export async function main(argv: readonly string[]): Promise<number> {
     writeFileSync(join(out, 'tag.txt'), tag)
     const plan = await planTag(tag)
     const files = writePlan(plan, join(out, 'manifests'))
-    const previousName =
-      requested ?? previousTag(await getJson(`${rollout.feed}index.json`).catch(() => null), tag)
+    const older = requested
+      ? [requested]
+      : previousTags(await getJson(`${rollout.feed}index.json`).catch(() => null), tag)
     let previous: (ReturnType<typeof writePlan> & { tag: string }) | undefined
-    if (previousName) {
+    // A withdrawn release can still be in the ledger, so take the newest one that plans.
+    for (const name of older) {
       try {
-        previous = {
-          ...writePlan(await planTag(previousName), join(out, 'manifests')),
-          tag: previousName,
-        }
+        previous = { ...writePlan(await planTag(name), join(out, 'manifests')), tag: name }
+        break
       } catch (error) {
-        console.error(`no upgrade run: ${previousName} does not plan (${(error as Error).message})`)
+        console.error(`cannot upgrade from ${name}: ${(error as Error).message}`)
       }
     }
+    if (!previous)
+      console.error(
+        `No release older than ${tag} can be downloaded, so no WinGet upgrade is checked and this run cannot pass`
+      )
     console.log(JSON.stringify({ tag, previous: previous?.tag ?? null, ...files }, null, 2))
     if (command === 'plan') return 0
     if (process.platform !== 'win32') throw new Error('run needs Windows')
@@ -398,7 +405,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     const winget = wingetReceipt(plan, seen)
     writeFileSync(join(receipts, 'scoop.json'), JSON.stringify(scoop, null, 2) + '\n')
     writeFileSync(join(receipts, 'winget.json'), JSON.stringify(winget, null, 2) + '\n')
-    console.log(JSON.stringify({ scoop, winget }, null, 2))
+    console.log(JSON.stringify({ scoop, winget, setup: seen.setup }, null, 2))
     if (clientVersion(seen.windows) === undefined) {
       const held = smokePassed(seen)
       console.log(
@@ -406,7 +413,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       )
       return held ? 0 : 1
     }
-    return scoop.passed && wingetPassed(winget) ? 0 : 1
+    return scoop.passed && wingetPassed(winget) && Object.values(seen.setup).every(Boolean) ? 0 : 1
   }
   console.error(
     'Usage: windows-channel-qualification.ts plan|run <tag|daily> <out> [--previous <tag>] | fetch-receipts <tag> <dir>'
