@@ -624,12 +624,39 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
       </div>
     )
 
-  let railCache = new Map<string, ChatHistoryRailItem>()
+  // The presentation keeps unchanged turns as the same object across a streamed
+  // delta. Remember the rail's lines by turn object, so a delta walks only the
+  // turn it changed instead of allocating candidate lines for every message in
+  // the window on every token.
+  type RailTurn = Readonly<{ turn: PresentedTurn; lines: readonly ChatHistoryRailItem[] }>
+  let railTurns = new Map<string, RailTurn>()
+  // Read only by an open tooltip: the reply preview follows the live projection
+  // without putting the growing reply into a rail item's identity, which would
+  // rebuild the rail's array (and reschedule its geometry pass) on every token.
+  const railReplyOf = (turnKey: string): string | undefined => {
+    const turn = turnById().get(turnKey)
+    const reply = turn?.entries.findLast((entry) => entry.type === 'text' && entry.text)
+    return reply?.type === 'text' && reply.text ? reply.text : undefined
+  }
   const railItems = createMemo<readonly ChatHistoryRailItem[]>(
     () => {
-      const next = props.hideUser ? [] : historyRailItems(projection().turns, railCache)
-      railCache = new Map(next.map((item) => [item.key, item]))
-      return next
+      if (props.hideUser) {
+        railTurns = new Map()
+        return []
+      }
+      const nextTurns = new Map<string, RailTurn>()
+      const lines: ChatHistoryRailItem[] = []
+      for (const turn of projection().turns) {
+        const known = railTurns.get(turn.key)
+        const memo =
+          known !== undefined && known.turn === turn
+            ? known
+            : { turn, lines: historyRailItemsForTurn(turn, known?.lines, railReplyOf) }
+        nextTurns.set(turn.key, memo)
+        for (const line of memo.lines) lines.push(line)
+      }
+      railTurns = nextTurns
+      return lines
     },
     { equals: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]) }
   )
@@ -681,17 +708,18 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
 }
 
 /**
- * The rail's lines: each turn the person started (unless the host shows the person's words
- * itself) and each checkpoint, in order. An unchanged line keeps its object, so a streamed reply
- * redraws only its own turn's line.
+ * One turn's rail lines: its prompt (unless the host shows the person's words itself) and its
+ * checkpoints, in order. Called only when the turn object changes; an unchanged line keeps its
+ * object, so a streamed reply redraws only its own turn's line.
  */
-function historyRailItems(
-  turns: readonly PresentedTurn[],
-  previous: ReadonlyMap<string, ChatHistoryRailItem>
+function historyRailItemsForTurn(
+  turn: PresentedTurn,
+  previous: readonly ChatHistoryRailItem[] | undefined,
+  replyOf: (turnKey: string) => string | undefined
 ): readonly ChatHistoryRailItem[] {
   const items: ChatHistoryRailItem[] = []
   const keep = (item: ChatHistoryRailItem) => {
-    const prior = previous.get(item.key)
+    const prior = previous?.find((candidate) => candidate.key === item.key)
     items.push(
       prior &&
         prior.kind === item.kind &&
@@ -702,27 +730,24 @@ function historyRailItems(
         : item
     )
   }
-  for (const turn of turns) {
-    const user = turn.user
-    if (user) {
-      const reply = turn.entries.findLast((entry) => entry.type === 'text' && entry.text)
-      keep({
-        key: `${turn.key}:user`,
-        kind: 'message',
-        target: { attribute: 'data-anchor-id', value: `${turn.key}:user` },
-        text: user.body ?? user.text ?? user.label,
-        ...(reply?.type === 'text' && reply.text ? { reply: reply.text } : {}),
-      })
-    }
-    for (const entry of turn.entries) {
-      if (entry.type !== 'result' || entry.result.type !== 'checkpoint') continue
-      keep({
-        key: `checkpoint:${entry.id}`,
-        kind: 'checkpoint',
-        target: { attribute: 'data-entry-id', value: entry.id },
-        text: entry.result.name,
-      })
-    }
+  const user = turn.user
+  if (user) {
+    keep({
+      key: `${turn.key}:user`,
+      kind: 'message',
+      target: { attribute: 'data-anchor-id', value: `${turn.key}:user` },
+      text: user.body ?? user.text ?? user.label,
+      replyText: () => replyOf(turn.key),
+    })
+  }
+  for (const entry of turn.entries) {
+    if (entry.type !== 'result' || entry.result.type !== 'checkpoint') continue
+    keep({
+      key: `checkpoint:${entry.id}`,
+      kind: 'checkpoint',
+      target: { attribute: 'data-entry-id', value: entry.id },
+      text: entry.result.name,
+    })
   }
   return items
 }

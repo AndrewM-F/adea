@@ -23,6 +23,12 @@ export type ChatHistoryRailItem = Readonly<{
   text: string
   /** The reply's prose, for the preview's second part. */
   reply?: string
+  /**
+   * The reply's prose as it currently reads, for a host whose transcript keeps
+   * streaming. Takes precedence over `reply`; reading it in the tooltip keeps
+   * the live preview current without rebuilding the rail's rows on every token.
+   */
+  replyText?: () => string | undefined
 }>
 
 /** Lines drawn below this count draw no rail. */
@@ -97,6 +103,9 @@ export function ChatHistoryRail(props: {
   class?: string
 }): JSX.Element {
   const shown = createMemo(() => props.items().length >= CHAT_HISTORY_RAIL_MIN_ITEMS)
+  // The label's ordinal needs only the count. Reading the whole array here made
+  // every row's label recompute whenever any item changed.
+  const count = createMemo(() => props.items().length)
   // The line of the message being read, by key.
   const [current, setCurrent] = createSignal<string>()
   // The line Tab lands on: the one being read, or the one the keyboard last moved to.
@@ -218,7 +227,8 @@ export function ChatHistoryRail(props: {
               const label = () =>
                 `${item().kind === 'checkpoint' ? 'Jump to checkpoint' : 'Jump to message'} ${
                   index() + 1
-                } of ${props.items().length}: ${preview(item().text) ?? ''}`.trim()
+                } of ${count()}: ${preview(item().text) ?? ''}`.trim()
+              const reply = () => replyPreview(item().replyText?.() ?? item().reply)
               return (
                 <li class="flex min-h-0 shrink">
                   {/* Mounted on the line's first hover or focus: a closed preview is not in the page. */}
@@ -231,11 +241,9 @@ export function ChatHistoryRail(props: {
                           {item().kind === 'checkpoint' ? 'Checkpoint' : 'You'}
                         </span>
                         <span class="line-clamp-3 font-medium">{preview(item().text) ?? '…'}</span>
-                        <Show when={replyPreview(item().reply)}>
-                          {(reply) => (
-                            <span class="line-clamp-2 text-xs text-muted-foreground">
-                              {reply()}
-                            </span>
+                        <Show when={reply()}>
+                          {(text) => (
+                            <span class="line-clamp-2 text-xs text-muted-foreground">{text()}</span>
                           )}
                         </Show>
                       </span>

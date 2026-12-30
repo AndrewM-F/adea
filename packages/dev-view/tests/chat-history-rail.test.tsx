@@ -10,7 +10,7 @@ const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
 const { ChatHistoryRail } = await import('../src/chat/chat-history-rail')
 const { ChatTranscript } = await import('../src/chat/chat-transcript')
-const { nativeClaudeTurnEvents } = await import('../src/chat/visual-fixture-data')
+const { fixtureEvent, nativeClaudeTurnEvents } = await import('../src/chat/visual-fixture-data')
 const { pause } = await import('./until')
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
@@ -43,6 +43,9 @@ function draw(events: readonly RuntimeEvent[]) {
 }
 
 const at = (top: number, height: number) => () => ({ top, height }) as DOMRect
+
+const tooltipPreviewText = () =>
+  document.querySelector('[role="tooltip"]:not([hidden])')?.textContent ?? ''
 
 const railLine = (key: string, reply: string) => ({
   key,
@@ -220,6 +223,64 @@ describe('message history rail', () => {
       dispose()
       host.remove()
       scroller.remove()
+    }
+  })
+  test('a streamed reply updates its open preview without a rail search per token', async () => {
+    const base = [
+      fixtureEvent('1', 'turn.user_input', { text: 'First question.' }, 'rail-u1'),
+      fixtureEvent('2', 'turn.assistant_message', { text: 'First answer.' }, 'rail-a1'),
+      fixtureEvent('3', 'turn.user_input', { text: 'Second question.' }, 'rail-u2'),
+      fixtureEvent('4', 'turn.assistant_delta', { text: 'Streaming ' }, 'rail-d1'),
+    ]
+    const [events, setEvents] = createSignal(base)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const dispose = render(
+      () => <ChatTranscript events={events()} resetKey="rail:stream" running detail="detailed" />,
+      host
+    )
+    try {
+      await settle()
+      const scroller = host.querySelector<HTMLElement>('[aria-label="Conversation transcript"]')!
+      const rail = host.querySelector<HTMLElement>('[data-chat-history-rail]')!
+      const buttons = [...rail.querySelectorAll<HTMLButtonElement>('button')]
+      const labels = buttons.map((button) => button.getAttribute('aria-label'))
+      expect(labels).toEqual([
+        'Jump to message 1 of 2: First question.',
+        'Jump to message 2 of 2: Second question.',
+      ])
+      const second = buttons[1]!
+      second.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
+      second.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
+      flush()
+      await pause(1_000)
+      flush()
+      expect(tooltipPreviewText()).toContain('Streaming')
+      // Measure the rail's thread search from here: a streamed token must not
+      // rebuild the rail array and schedule the geometry pass.
+      let searches = 0
+      const original = scroller.querySelectorAll.bind(scroller)
+      scroller.querySelectorAll = ((selector: string) => {
+        searches += 1
+        return original(selector)
+      }) as typeof scroller.querySelectorAll
+      const reply = fixtureEvent(
+        '5',
+        'turn.assistant_delta',
+        { text: 'reply without a rail rebuild.' },
+        'rail-d2'
+      )
+      setEvents([...events(), reply])
+      flush()
+      await pause(40)
+      flush()
+      expect(tooltipPreviewText()).toContain('Streaming reply without a rail rebuild.')
+      expect(searches).toBe(0)
+      expect([...rail.querySelectorAll<HTMLButtonElement>('button')]).toEqual(buttons)
+      expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(labels)
+    } finally {
+      dispose()
+      host.remove()
     }
   })
 })
