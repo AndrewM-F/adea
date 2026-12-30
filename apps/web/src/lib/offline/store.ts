@@ -1,6 +1,12 @@
 import type { ConversationSurface } from '@adea-ai/workspace-ui/conversation-surface'
 
-import { openDatabase, type Database, type DatabaseChange } from './database'
+import {
+  isDatabaseReplaced,
+  openDatabase,
+  type Database,
+  type DatabaseChange,
+  type DatabaseGeneration,
+} from './database'
 import { OFFLINE_DATABASE, OFFLINE_LOCK, OFFLINE_STORES } from './names'
 
 /**
@@ -84,6 +90,7 @@ export function createOfflineStore(
   const database = options.database ?? openDatabase(OFFLINE_DATABASE, OFFLINE_STORES)
   const now = options.now ?? Date.now
   const encoder = new TextEncoder()
+  const decoder = new TextDecoder()
   /** The account the server named since this page loaded. */
   let confirmed: string | undefined
   /** The account this page shows, from the first time the store opened. */
@@ -121,7 +128,7 @@ export function createOfflineStore(
       vault.key,
       sealed.data
     )
-    return JSON.parse(new TextDecoder().decode(plain)) as T
+    return JSON.parse(decoder.decode(plain)) as T
   }
 
   /** The server's word on who is signed in, asked once for everything that waits on it. */
@@ -132,55 +139,77 @@ export function createOfflineStore(
   }
 
   /** The key and its owner, or nothing while the store is closed, expired or someone else's. */
-  async function opened(): Promise<Vault | undefined> {
+  async function opened(generation: DatabaseGeneration): Promise<Vault | undefined> {
     if (closed) return undefined
-    const vault = await database.get<Vault>('meta', 'vault')
+    const [kept, lockedValue] = await database.getMany([
+      { store: 'meta', key: 'vault' },
+      { store: 'meta', key: OFFLINE_LOCK },
+    ])
+    const vault = kept as Vault | undefined
     if (!vault || (shown !== undefined && vault.owner !== shown)) return undefined
     if (now() - vault.confirmedAt > KEEP_MS) return undefined
     // A sign-in page, in any tab, locks it: someone else may be about to sign in.
-    const locked = (await database.get<boolean>('meta', OFFLINE_LOCK)) === true
+    const locked = lockedValue === true
     const owner = confirmed === undefined || locked ? await ask() : confirmed
     // Without the server, the last person it named may read on, unless a sign-in was started.
     if (closed || (owner === undefined ? locked : owner !== vault.owner)) return undefined
-    if (locked) await database.put('meta', OFFLINE_LOCK, false)
+    if (locked) await database.put('meta', OFFLINE_LOCK, false, generation)
     shown = vault.owner
     return vault
   }
 
   /** As `opened`, but only once the server named the owner: nothing is written on a guess. */
-  const writable = async () => (confirmed === undefined ? undefined : opened())
+  const writable = async (generation: DatabaseGeneration) =>
+    confirmed === undefined ? undefined : opened(generation)
 
-  async function answers(): Promise<AnswerIndex> {
+  async function answers(generation: DatabaseGeneration): Promise<AnswerIndex> {
     // Read before the index: an answer another tab keeps meanwhile is not taken for a lost one.
     const keys = swept ? [] : await database.keys('responses')
     const index = { ...(await database.get<AnswerIndex>('meta', 'answers')) }
     // An answer the index does not name can never expire, so it goes.
     const lost = keys.filter((key) => !index[key])
-    await database.write(lost.map((key) => ({ store: 'responses', key, delete: true })))
+    await database.write(
+      lost.map((key) => ({ store: 'responses', key, delete: true })),
+      generation
+    )
     swept = true
     return index
   }
 
-  async function dropAnswers(match: (path: string, savedAt: number) => boolean): Promise<void> {
-    const current = await answers()
+  async function dropAnswers(
+    match: (path: string, savedAt: number) => boolean,
+    generation: DatabaseGeneration
+  ): Promise<void> {
+    const current = await answers(generation)
     const paths = Object.keys(current).filter((path) => match(path, current[path]!.savedAt))
     if (paths.length === 0) return
     for (const path of paths) lastKept.delete(path)
-    await database.write([
-      ...paths.map((key): DatabaseChange => ({ store: 'responses', key, delete: true })),
-      reindex(paths),
-    ])
+    await database.write(
+      [
+        ...paths.map((key): DatabaseChange => ({ store: 'responses', key, delete: true })),
+        reindex(paths),
+      ],
+      generation
+    )
   }
 
-  async function readRecord<T>(store: string, key: string): Promise<T | undefined> {
-    const vault = await opened()
+  async function readRecord<T>(
+    store: string,
+    key: string,
+    generation: DatabaseGeneration = database.generation()
+  ): Promise<T | undefined> {
+    const vault = await opened(generation)
     const sealed = vault && (await database.get<Sealed>(store, key))
     if (!sealed) return undefined
     try {
       return await open<T>(vault, store, key, sealed)
     } catch {
       // Sealed for another place or under an older key: it can never open.
-      await database.remove(store, key)
+      try {
+        await database.remove(store, key, generation)
+      } catch (error) {
+        if (!isDatabaseReplaced(error)) throw error
+      }
       return undefined
     }
   }
@@ -196,6 +225,7 @@ export function createOfflineStore(
               confirmed = undefined
               return 'other-page'
             }
+            const generation = database.generation()
             const kept = await database.get<Vault>('meta', 'vault')
             const own = kept?.owner === owner && now() - kept.confirmedAt <= KEEP_MS
             const key = own
@@ -204,15 +234,20 @@ export function createOfflineStore(
                   'encrypt',
                   'decrypt',
                 ])
-            await database.write([
-              ...(own ? [] : OFFLINE_STORES.map((name) => ({ store: name, clear: true as const }))),
-              { store: 'meta', key: 'vault', value: { owner, key, confirmedAt: now() } },
-              { store: 'meta', key: OFFLINE_LOCK, value: false },
-            ])
+            await database.write(
+              [
+                ...(own
+                  ? []
+                  : OFFLINE_STORES.map((name) => ({ store: name, clear: true as const }))),
+                { store: 'meta', key: 'vault', value: { owner, key, confirmedAt: now() } },
+                { store: 'meta', key: OFFLINE_LOCK, value: false },
+              ],
+              generation
+            )
             confirmed = owner
             shown = owner
             closed = false
-            await dropAnswers((_path, savedAt) => now() - savedAt > KEEP_MS)
+            await dropAnswers((_path, savedAt) => now() - savedAt > KEEP_MS, generation)
             if (own) return 'own'
             return kept && kept.owner !== owner ? 'replaced' : 'new'
           }),
@@ -223,6 +258,7 @@ export function createOfflineStore(
      */
     lock: (): Promise<void> =>
       inTurn(async () => {
+        const generation = database.generation()
         confirmed = undefined
         closed = true
         asked = undefined
@@ -230,36 +266,45 @@ export function createOfflineStore(
         // Someone who signed in since keeps theirs.
         const kept = await database.get<Vault>('meta', 'vault')
         if (shown !== undefined && kept && kept.owner !== shown) return
-        await database.write([
-          { store: 'responses', clear: true },
-          { store: 'meta', key: 'answers', delete: true },
-          { store: 'meta', key: OFFLINE_LOCK, value: true },
-        ])
+        await database.write(
+          [
+            { store: 'responses', clear: true },
+            { store: 'meta', key: 'answers', delete: true },
+            { store: 'meta', key: OFFLINE_LOCK, value: true },
+          ],
+          generation
+        )
       }),
 
     /** Signing out: nothing stays, the key included. */
     purge: (): Promise<void> =>
       inTurn(async () => {
+        const generation = database.generation()
         confirmed = undefined
         closed = true
         asked = undefined
         lastKept.clear()
-        await database.write(OFFLINE_STORES.map((name) => ({ store: name, clear: true })))
-        await database.destroy()
+        await database.write(
+          OFFLINE_STORES.map((name) => ({ store: name, clear: true })),
+          generation
+        )
+        await database.destroy(generation)
       }),
 
     readAnswer: async (path: string): Promise<KeptAnswer | undefined> => {
-      const answer = await readRecord<KeptAnswer>('responses', path)
+      const generation = database.generation()
+      const answer = await readRecord<KeptAnswer>('responses', path, generation)
       return answer && now() - answer.savedAt <= KEEP_MS ? answer : undefined
     },
 
     /** Keeps an answer with its time in one step, the oldest making room for it. */
     saveAnswer: (path: string, body: string): Promise<void> =>
       inTurn(async () => {
+        const generation = database.generation()
         if (body.length > ANSWER_LIMIT) return
-        const vault = await writable()
+        const vault = await writable(generation)
         if (!vault) return
-        const current = await answers()
+        const current = await answers(generation)
         const mine = lastKept.get(path)
         if (
           mine?.body === body &&
@@ -282,11 +327,14 @@ export function createOfflineStore(
             size -= next[key]!.size
             dropped.push(key)
           }
-          await database.write([
-            ...dropped.map((key): DatabaseChange => ({ store: 'responses', key, delete: true })),
-            { store: 'responses', key: path, value: sealed },
-            reindex(dropped, { [path]: added }),
-          ])
+          await database.write(
+            [
+              ...dropped.map((key): DatabaseChange => ({ store: 'responses', key, delete: true })),
+              { store: 'responses', key: path, value: sealed },
+              reindex(dropped, { [path]: added }),
+            ],
+            generation
+          )
           for (const key of dropped) lastKept.delete(key)
           lastKept.set(path, answer)
         }
@@ -298,46 +346,54 @@ export function createOfflineStore(
     /** How much is kept, in characters; nothing while the store is closed. */
     answersSize: (): Promise<number> =>
       inTurn(async () => {
-        if (!(await opened())) return 0
-        return Object.values(await answers()).reduce((sum, { size }) => sum + size, 0)
+        const generation = database.generation()
+        if (!(await opened(generation))) return 0
+        return Object.values(await answers(generation)).reduce((sum, { size }) => sum + size, 0)
       }),
 
     /** Forgets answers the server took back, such as a deleted conversation's. */
     dropAnswers: (match: (path: string) => boolean): Promise<void> =>
-      inTurn(() => dropAnswers(match)),
+      inTurn(() => dropAnswers(match, database.generation())),
 
-    readDraft: (conversation: string) => readRecord<string>('drafts', conversation),
+    readDraft: (conversation: string) =>
+      readRecord<string>('drafts', conversation, database.generation()),
 
     saveDraft: (conversation: string, text: string): Promise<void> =>
       inTurn(async () => {
-        const vault = await opened()
+        const generation = database.generation()
+        const vault = await opened(generation)
         if (!vault) return
         if (text)
           await database.put(
             'drafts',
             conversation,
-            await seal(vault, 'drafts', conversation, text)
+            await seal(vault, 'drafts', conversation, text),
+            generation
           )
-        else await database.remove('drafts', conversation)
+        else await database.remove('drafts', conversation, generation)
       }),
 
     /** Keeps an unsent message under its own key. False when it could not be kept. */
     queue: (message: UnsentMessage): Promise<boolean> =>
       inTurn(async () => {
-        const vault = await opened()
+        const generation = database.generation()
+        const vault = await opened(generation)
         const id = message.submission.idempotencyKey
         const waiting = await database.keys('outbox')
         if (!vault || (!waiting.includes(id) && waiting.length >= OUTBOX_LIMIT)) return false
-        await database.put('outbox', id, await seal(vault, 'outbox', id, message))
+        await database.put('outbox', id, await seal(vault, 'outbox', id, message), generation)
         options.onOutbox?.()
         return true
       }),
 
     /** Every unsent message, in the order they were written. */
     unsent: async (): Promise<UnsentMessage[]> => {
-      if (!(await opened())) return []
+      const generation = database.generation()
+      if (!(await opened(generation))) return []
       const messages = await Promise.all(
-        (await database.keys('outbox')).map((id) => readRecord<UnsentMessage>('outbox', id))
+        (await database.keys('outbox')).map((id) =>
+          readRecord<UnsentMessage>('outbox', id, generation)
+        )
       )
       return messages
         .filter((message) => message !== undefined)
@@ -347,7 +403,8 @@ export function createOfflineStore(
     /** The server has it, or the person took it back. */
     dequeue: (id: string): Promise<void> =>
       inTurn(async () => {
-        await database.remove('outbox', id)
+        const generation = database.generation()
+        await database.remove('outbox', id, generation)
         options.onOutbox?.()
       }),
   }
