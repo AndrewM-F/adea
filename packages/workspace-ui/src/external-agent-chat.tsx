@@ -65,9 +65,17 @@ export function ExternalAgentChatStatus(props: {
     const mine = (following += 1)
     const from = Date.now()
     let open = false
-    const show = (phase: ExternalAgentWaiting['phase'] | undefined, messageId?: string) => {
+    const show = (
+      phase: ExternalAgentWaiting['phase'] | undefined,
+      messageId?: string,
+      workingText?: string
+    ) => {
       setWaiting(phase !== undefined)
-      untrack(() => props.onWaitingChange?.(phase && { channelId, messageId, phase }))
+      untrack(() =>
+        props.onWaitingChange?.(
+          phase && { channelId, messageId, phase, ...(workingText ? { workingText } : {}) }
+        )
+      )
     }
     if (sentAfter !== undefined || sentMessageId !== undefined) show('sending', sentMessageId)
     const read = async () => {
@@ -100,10 +108,15 @@ export function ExternalAgentChatStatus(props: {
       setLatest(awaited ? undefined : tracked)
       if (answer)
         open = answer.deliveries.some(({ state }) => state === 'queued' || state === 'sent')
+      const activeWorking =
+        answer?.workingStatus && Date.parse(answer.workingStatus.expiresAt) > Date.now()
+          ? answer.workingStatus.text
+          : undefined
       const trying = (!answer || awaited) && Date.now() - from < PATIENCE_MS
-      if (awaited && trying) show('sending', sentMessageId)
+      if (awaited && trying) show('sending', sentMessageId, activeWorking)
       else if (tracked?.messageId && (tracked.state === 'queued' || tracked.state === 'sent'))
-        show(tracked.state, tracked.messageId)
+        show(tracked.state, tracked.messageId, activeWorking)
+      else if (activeWorking) show('sent', tracked?.messageId ?? undefined, activeWorking)
       // The wait ends on screen when the answer is there to take its place.
       else
         void Promise.resolve(landed)
@@ -111,7 +124,7 @@ export function ExternalAgentChatStatus(props: {
           .then(() => {
             if (mine === following) show(undefined)
           })
-      if (open || trying)
+      if (open || trying || Boolean(activeWorking))
         timer = setTimeout(() => void read(), pollMs(Date.now() - from, answer !== undefined))
     }
     void read()

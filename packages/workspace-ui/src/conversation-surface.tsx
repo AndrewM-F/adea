@@ -1034,14 +1034,19 @@ export function ConversationSurface(props: {
     }
     const waiting = externalWaiting()
     if (!waiting || waiting.channelId !== openChannelId()) return undefined
-    const { messageId, phase } = waiting
+    const { messageId, phase, workingText } = waiting
     const answered = rootMessages().some(
       ({ replyToMessageId, sender }) =>
         messageId !== undefined && sender.kind === 'agent' && replyToMessageId === messageId
     )
     if (answered) return undefined
     const asked = messageId ?? newestUserMessageId()
-    return { agent, phase, since: rootMessages().find(({ id }) => id === asked)?.createdAt }
+    return {
+      agent,
+      phase,
+      since: rootMessages().find(({ id }) => id === asked)?.createdAt,
+      workingText,
+    }
   })
   const openingMessages = () =>
     (messageQuery.isPending || !pageBelongsToChannel()) &&
@@ -2321,6 +2326,7 @@ export function ConversationSurface(props: {
                           avatar={agentAvatarSrc(awaited().agent)}
                           phase={awaited().phase}
                           since={awaited().since}
+                          workingText={awaited().workingText}
                         />
                       </Loading>
                     </div>

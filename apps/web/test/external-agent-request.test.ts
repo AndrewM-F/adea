@@ -6,6 +6,7 @@ import {
   newExternalAgentClaim,
   newExternalAgentRecipientKeyPair,
   openExternalAgentReply,
+  openExternalAgentStatus,
   openExternalAgentSubscription,
   sha256Hex,
   standardWebhookSignature,
@@ -383,7 +384,7 @@ test('the MCP endpoint needs the connector token and offers one reply tool', asy
       memory.store
     )
   ).json()) as { result: { tools: { name: string; inputSchema: { required: string[] } }[] } }
-  expect(listed.result.tools.map((tool) => tool.name)).toEqual(['reply', 'post'])
+  expect(listed.result.tools.map((tool) => tool.name)).toEqual(['reply', 'post', 'status'])
   expect(listed.result.tools[0]!.inputSchema.required).toEqual(['claim', 'text', 'reply_id'])
   expect(listed.result.tools[1]!.inputSchema.required).toEqual(['role', 'text', 'message_id'])
 })
@@ -697,7 +698,7 @@ test('MCP 2.0 discovery exposes the authenticated dot event and reply without a 
     resultType: 'complete',
     ttlMs: 0,
     cacheScope: 'private',
-    tools: [{ name: 'reply' }, { name: 'post' }],
+    tools: [{ name: 'reply' }, { name: 'post' }, { name: 'status' }],
   })
 })
 
@@ -1421,4 +1422,61 @@ test('reply and post trigger the push nudge on stored entries and skip duplicate
   expect(badRole.result.isError).toBe(true)
   expect(badRole.result.structuredContent.refused).toBe('role_invalid')
   expect(nudged).toHaveLength(3)
+})
+
+test('MCP status tool is listed, seals transient working status, and pushes over relay', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory)
+  const listed = await externalAgentMcpResponse(
+    mcp(link.token, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    memory.store
+  )
+  const tools = ((await listed.json()) as { result: { tools: { name: string }[] } }).result.tools
+  expect(tools.map((tool) => tool.name)).toContain('status')
+
+  const pushed: { connectionId: string; frame: string }[] = []
+  const res = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'status', arguments: { text: 'Checking CI logs…' } },
+    }),
+    memory.store,
+    () => new Date('2026-12-30T00:00:00.000Z'),
+    fetch,
+    undefined,
+    async (connectionId, frame) => {
+      pushed.push({ connectionId, frame })
+    }
+  )
+  const { result } = (await res.json()) as { result: Record<string, unknown> }
+  expect(result.isError).toBeUndefined()
+  expect(pushed).toHaveLength(1)
+  expect(pushed[0]!.connectionId).toBe(link.connection.id)
+  const frame = JSON.parse(pushed[0]!.frame) as {
+    type: string
+    statusId: string
+    sealed: { enc: string; ciphertext: string }
+    expiresAt: string
+  }
+  expect(frame.type).toBe('status')
+  const opened = await openExternalAgentStatus({
+    privateKey: link.device.privateKey,
+    connectionId: link.connection.id,
+    statusId: frame.statusId,
+    sealed: frame.sealed,
+  })
+  expect(opened.text).toBe('Checking CI logs…')
+
+  const bad = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'status', arguments: { text: '   ' } },
+    }),
+    memory.store
+  )
+  expect(((await bad.json()) as { result: { isError: boolean } }).result.isError).toBe(true)
 })

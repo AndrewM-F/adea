@@ -97,6 +97,7 @@ const SIGNED_IN_EXTERNAL_METHODS = new Set([
   'deliver',
   'deliverToGroup',
   'deliveries',
+  'workingStatus',
   'retry',
   'held',
   'acknowledge',

@@ -301,6 +301,12 @@ export type ApiExternalAgentDeliveryStatus = Readonly<{
   failureCode: string | null
   late: boolean
 }>
+/** A transient working status pushed by an external agent while it works on a task. */
+export type ApiExternalAgentWorkingStatus = Readonly<{
+  text: string
+  at: string
+  expiresAt: string
+}>
 /** An answer this machine opened for a signed-in workspace's chat, waiting to be posted. */
 export type ApiHeldExternalAgentReply = Readonly<{
   relayReplyId: string

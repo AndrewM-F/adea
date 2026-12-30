@@ -34,7 +34,11 @@ import { Effect } from 'effect'
 
 import { provideRequestDatabase } from '../database'
 import { desktopTrustedOrigins, rejectUntrustedDesktopWorkspaceRequest } from '../desktop-workspace'
-import { nudgeExternalAgentRelay, revokeExternalAgentRelay } from '../external-agent-relay'
+import {
+  nudgeExternalAgentRelay,
+  pushExternalAgentRelayStatus,
+  revokeExternalAgentRelay,
+} from '../external-agent-relay'
 import { workerBindings } from '../worker-bindings'
 import {
   externalAgentAuthorizeResponse,
@@ -278,8 +282,13 @@ export function externalAgentMcpProgram(request: Request): ExternalAgentProgram 
       const database = yield* RequestDatabase
       const namespace = workerBindings()?.EXTERNAL_AGENT_RELAY
       return yield* database.use((db) =>
-        externalAgentMcpResponse(request, externalAgentStore(db), undefined, undefined, (id) =>
-          nudgeExternalAgentRelay(namespace, id)
+        externalAgentMcpResponse(
+          request,
+          externalAgentStore(db),
+          undefined,
+          undefined,
+          (id) => nudgeExternalAgentRelay(namespace, id),
+          (id, frame) => pushExternalAgentRelayStatus(namespace, id, frame)
         )
       )
     })

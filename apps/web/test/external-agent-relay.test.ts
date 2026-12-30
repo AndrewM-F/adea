@@ -13,6 +13,7 @@ import {
   handleExternalAgentRelayRequest,
   matchExternalAgentStreamPath,
   nudgeExternalAgentRelay,
+  pushExternalAgentRelayStatus,
   revokeExternalAgentRelay,
 } from '../src/server/external-agent-relay'
 
@@ -97,7 +98,7 @@ describe('ExternalAgentRelayHub', () => {
   test('handleExternalAgentRelayRequest routes /connect, /nudge, /revoke, and rejects non-upgrade', async () => {
     const { state } = fakeState()
     const hub = new ExternalAgentRelayHub(state)
-    const noUpgrade = handleExternalAgentRelayRequest(
+    const noUpgrade = await handleExternalAgentRelayRequest(
       hub,
       new Request('https://external-agent-relay/connect'),
       () => ({ client: {} as WebSocket, server: makeSocket() })
@@ -105,14 +106,14 @@ describe('ExternalAgentRelayHub', () => {
     expect(noUpgrade.status).toBe(426)
 
     const sock = makeSocket()
-    const upgraded = handleExternalAgentRelayRequest(
+    const upgraded = await handleExternalAgentRelayRequest(
       hub,
       new Request('https://external-agent-relay/connect', { headers: { upgrade: 'websocket' } }),
       () => ({ client: {} as WebSocket, server: sock })
     )
     expect(upgraded.status).toBe(101)
 
-    const nudged = handleExternalAgentRelayRequest(
+    const nudged = await handleExternalAgentRelayRequest(
       hub,
       new Request('https://external-agent-relay/nudge', { method: 'POST' }),
       () => ({ client: {} as WebSocket, server: makeSocket() })
@@ -120,7 +121,17 @@ describe('ExternalAgentRelayHub', () => {
     expect(nudged.status).toBe(200)
     expect(await nudged.json()).toEqual({ nudged: 1 })
 
-    const revoked = handleExternalAgentRelayRequest(
+    const statusFrame = JSON.stringify({ type: 'status', statusId: 's1' })
+    const statusRes = await handleExternalAgentRelayRequest(
+      hub,
+      new Request('https://external-agent-relay/status', { method: 'POST', body: statusFrame }),
+      () => ({ client: {} as WebSocket, server: makeSocket() })
+    )
+    expect(statusRes.status).toBe(200)
+    expect(await statusRes.json()).toEqual({ sent: 1 })
+    expect(sock.sent).toEqual([EXTERNAL_AGENT_NUDGE_FRAME, statusFrame])
+
+    const revoked = await handleExternalAgentRelayRequest(
       hub,
       new Request('https://external-agent-relay/revoke', { method: 'POST' }),
       () => ({ client: {} as WebSocket, server: makeSocket() })
@@ -144,8 +155,9 @@ describe('ExternalAgentRelayHub', () => {
     await nudgeExternalAgentRelay(undefined, 'c1')
     await nudgeExternalAgentRelay(namespace, 'c1')
     await nudgeExternalAgentRelay(namespace, 'boom')
+    await pushExternalAgentRelayStatus(namespace, 'c1', '{"type":"status"}')
     await revokeExternalAgentRelay(namespace, 'c1')
-    expect(calls).toEqual(['c1:/nudge', 'boom:/nudge', 'c1:/revoke'])
+    expect(calls).toEqual(['c1:/nudge', 'boom:/nudge', 'c1:/status', 'c1:/revoke'])
   })
 
   test('matchExternalAgentStreamPath validates UUID connection ids', () => {

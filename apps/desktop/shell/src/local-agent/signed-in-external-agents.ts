@@ -334,6 +334,13 @@ export function createSignedInExternalAgents(
       return owner && workspaceOf(owner.agentId) === workspaceId ? deliveries : []
     },
 
+    /** Current transient working status for a chat's external agent in this workspace, if any. */
+    workingStatus(workspaceId: string, channelId: string) {
+      const owner = tables.channelExternalDeliveries(channelId, 1)[0]
+      if (!owner || workspaceOf(owner.agentId) !== workspaceId) return undefined
+      return relay.workingStatus(channelId, owner.agentId)
+    },
+
     /** Re-queues a failed delivery in this workspace under its original messageId. */
     retry(workspaceId: string, channelId: string, messageId: string): ExternalAgentDeliveryView {
       const delivery = tables
