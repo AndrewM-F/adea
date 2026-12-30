@@ -9,8 +9,8 @@ import { deepLinkPath } from '../../../lib/native/shell'
 import {
   accountSettled,
   confirmOfflineAccount,
-  keepPagesForOffline,
   onAccountChange,
+  scheduleOfflineWarmup,
   startServiceWorker,
 } from '../../../lib/offline/account'
 import { offlineStore, outboxChanges } from '../../../lib/offline/current'
@@ -31,8 +31,23 @@ import { useRemoteShell } from '../shell/remote-shell-context'
 const OFFLINE_TOAST = 'octy-offline'
 const UNSENT_TOAST = 'octy-unsent'
 
+/** The pages kept for offline use, besides the one already on screen. */
+const OFFLINE_ROUTES = [
+  '/home',
+  '/agents',
+  '/tasks',
+  '/machines',
+  '/connections',
+  '/settings',
+] as const
+
 /** Coming back to Octy asks who is signed in no more often than this. */
 const ACCOUNT_CHECK_MS = 60_000
+
+const onRoute = (to: string, pathname: string) => {
+  const path = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+  return path === to || path.startsWith(`${to}/`)
+}
 
 async function settleAccount(first = false) {
   const signedIn = await (first ? accountSettled() : confirmOfflineAccount()).catch(() => undefined)
@@ -141,15 +156,21 @@ export function RemoteBackground() {
     const { signal } = events
     followStart()
     void settleAccount(true).then(pointToUnsent)
+    let stopOfflineWarmup: (() => void) | undefined
     void startServiceWorker().then((registration) => {
-      if (registration && !signal.aborted)
-        return keepPagesForOffline(() =>
-          Promise.all(
-            (['/home', '/agents', '/tasks', '/machines', '/connections', '/settings'] as const).map(
-              (to) => router.preloadRoute({ to })
+      if (!registration || signal.aborted) return
+      stopOfflineWarmup = scheduleOfflineWarmup(
+        () => {
+          // The current page is already loaded; the other route trees wait for idle.
+          const pathname = window.location.pathname
+          return Promise.all(
+            OFFLINE_ROUTES.filter((to) => !onRoute(to, pathname)).map((to) =>
+              router.preloadRoute({ to })
             )
           )
-        ).catch(() => undefined)
+        },
+        { signal }
+      )
     })
     let checkedAt = Date.now()
     document.addEventListener(
@@ -181,6 +202,7 @@ export function RemoteBackground() {
     ]
     return () => {
       events.abort()
+      stopOfflineWarmup?.()
       for (const stop of stops) stop()
     }
   })
