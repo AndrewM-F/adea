@@ -1,9 +1,8 @@
-import { expect, test } from 'bun:test'
+import { expect, mock, test } from 'bun:test'
 
-import {
-  externalAgentSharedFileDownloadResponse,
-  externalAgentSharedFileUploadResponse,
-} from '../src/server/external-agent-files'
+mock.module('server-only', () => ({}))
+const { externalAgentSharedFileDownloadResponse, externalAgentSharedFileUploadResponse } =
+  await import('../src/server/external-agent-files')
 
 test('a malformed download token is refused before any lookup', async () => {
   const response = await externalAgentSharedFileDownloadResponse(

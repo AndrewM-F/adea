@@ -72,6 +72,8 @@
   "effect/workspace-route.ts": "effect-core",
   "event-cursor.ts": "promise-legacy",
   "external-agent-binding-request.ts": "boundary-route-helper",
+  "external-agent-files-sweep.ts": "effect-helper",
+  "external-agent-files.ts": "boundary-route-helper",
   "external-agent-oauth.ts": "boundary-route-helper",
   "external-agent-relay.ts": "promise-legacy",
   "external-agent-request.ts": "boundary-route-helper",
