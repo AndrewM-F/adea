@@ -248,6 +248,76 @@ export function hunkHeader(hunk: DiffHunk): string {
   return `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.path.relativePath}`
 }
 
+function sameFileIdentity(
+  left: DiffHunk['path']['rootIdentity'],
+  right: DiffHunk['path']['rootIdentity']
+): boolean {
+  return (
+    left === right ||
+    (left.device === right.device &&
+      left.inode === right.inode &&
+      left.birthtimeNs === right.birthtimeNs &&
+      left.mtimeNs === right.mtimeNs &&
+      left.size === right.size &&
+      left.contentSha256 === right.contentSha256)
+  )
+}
+
+function sameWorkspacePath(
+  left: DiffHunk['path'] | undefined,
+  right: DiffHunk['path'] | undefined
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return (
+    left.worktreeId === right.worktreeId &&
+    left.relativePath === right.relativePath &&
+    sameFileIdentity(left.rootIdentity, right.rootIdentity)
+  )
+}
+
+/** Two diff line payloads carry the same kinds and text, without serializing
+ *  either to compare them (a status refresh with an open large diff compared
+ *  two multi-megabyte JSON strings on every tick). */
+export function sameDiffLines(
+  left: DiffHunk['lines'] | undefined,
+  right: DiffHunk['lines'] | undefined
+): boolean {
+  if (left === right) return true
+  if (!left || !right || left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!
+    const b = right[index]!
+    if (a === b) continue
+    if (a.kind !== b.kind || a.text !== b.text) return false
+  }
+  return true
+}
+
+/** Structural equality of two fetched diff pages. Compares each field once
+ *  and stops at the first difference; returns true only when the pane's
+ *  structural render input (and the displayed lines) are identical. */
+export function sameDiffHunks(left: readonly DiffHunk[], right: readonly DiffHunk[]): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!
+    const b = right[index]!
+    if (a === b) continue
+    if (
+      a.oldStart !== b.oldStart ||
+      a.oldLines !== b.oldLines ||
+      a.newStart !== b.newStart ||
+      a.newLines !== b.newLines ||
+      !sameWorkspacePath(a.path, b.path) ||
+      !sameWorkspacePath(a.oldPath, b.oldPath) ||
+      !sameDiffLines(a.lines, b.lines)
+    )
+      return false
+  }
+  return true
+}
+
 export type FileHunkGroup = Readonly<{
   path: string
   hunks: readonly DiffHunk[]

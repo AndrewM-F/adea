@@ -6,7 +6,7 @@
  * the exact same result on the main thread as the typed fallback.
  */
 import type { DiffRenderReply, DiffRenderRequest } from './diff-render-protocol'
-import { computeDiffRender } from './diff-render-model'
+import { renderDiffWire } from './diff-render-model'
 
 // A dedicated worker answers through `self.postMessage`, which takes no
 // targetOrigin (that parameter belongs to Window.postMessage); the bound
@@ -17,7 +17,7 @@ self.addEventListener('message', (event: MessageEvent<DiffRenderRequest>) => {
   const request = event.data
   let reply: DiffRenderReply
   try {
-    reply = { id: request.id, ok: true, files: computeDiffRender(request) }
+    reply = renderDiffWire(request)
   } catch {
     // A compute failure is a typed refusal; the client falls back to the
     // main-thread path rather than treating silence as success.
