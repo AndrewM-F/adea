@@ -220,10 +220,13 @@ and gives every event one of four outcomes:
   events naming a hidden project. The frame keeps the type, so the client refreshes, but drops the
   payload, aggregate id, actor and correlation id.
 - **audience_changed**: a version-2 `channel.updated` records a change from workspace visibility
-  to participant visibility and current channel access denies the subscriber. If its project is
+  to participant visibility, or names the subscriber in `removedUserIds` (a group's roster change or
+  a revoked audience grant), and current channel access denies the subscriber. If its project is
   still visible, the stream sends `event: workspace.audience_changed` with only
   `data: {"workspaceSequence": n}` and the signed cursor. No channel, actor or content identity
-  travels. Private-from-creation channels and transitions in hidden projects remain withheld.
+  travels. To anyone who was not removed, private-from-creation channels remain withheld, and so do
+  transitions in hidden projects. `removedUserIds` stays on the server: it is dropped from the event
+  a remaining member receives.
   The client cancels pending queries and erases resident workspace and account data before
   refetching. It clears channel/thread selection and invalidates retained transcript generations;
   late query or mutation responses cannot restore the cleared conversation cache. Direct runtime

@@ -1036,7 +1036,12 @@ export async function setGroupChannelParticipantsInTransaction(
     roster: readonly GroupAdmission[]
   }>,
   barrier: GroupRosterBarrier = {}
-): Promise<{ channel: ChannelSummary; roster: readonly GroupAdmission[] }> {
+): Promise<{
+  channel: ChannelSummary
+  /** The people this write removed, for the event that tells their open windows. */
+  removedUserIds: readonly string[]
+  roster: readonly GroupAdmission[]
+}> {
   await requireGroupManagementAuthority(transaction, workspaceId, principal)
   const [channel] = await transaction
     .select()
@@ -1125,12 +1130,8 @@ export async function setGroupChannelParticipantsInTransaction(
   // An answer to someone who left is never posted, so their live turns end here instead of reading
   // "Dispatched" to everyone else for good.
   const staying = new Set(peopleOf(roster))
-  await cancelTurnsOfRemovedMembers(
-    transaction,
-    workspaceId,
-    channelId,
-    peopleOf(stored).filter((userId) => !staying.has(userId))
-  )
+  const removedUserIds = peopleOf(stored).filter((userId) => !staying.has(userId))
+  await cancelTurnsOfRemovedMembers(transaction, workspaceId, channelId, removedUserIds)
   const [updated] = await transaction
     .update(channels)
     .set({ updatedAt: new Date(), version: channel.version + 1 })
@@ -1148,6 +1149,7 @@ export async function setGroupChannelParticipantsInTransaction(
       updated,
       roster.map((admission) => admission.participant)
     ),
+    removedUserIds,
     roster,
   }
 }
@@ -1229,8 +1231,31 @@ export async function revokeGroupGrant(
   })
   // After the commit, holding nothing: a revocation never waits for the channel lock, and this
   // statement takes only the claims it ends, the ones another writer held a moment ago.
-  if (removedUserId)
-    await cancelTurnsOfRemovedMembers(database, workspaceId, channelId, [removedUserId])
+  const revokedUserId = removedUserId
+  if (revokedUserId) {
+    await cancelTurnsOfRemovedMembers(database, workspaceId, channelId, [revokedUserId])
+    // Also apart from the revocation: the event log's own lock is one a message being posted holds.
+    await database.transaction(async (transaction) => {
+      const [channel] = await transaction
+        .select({ version: channels.version, visibility: channels.visibility })
+        .from(channels)
+        .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
+        .limit(1)
+      if (!channel) return
+      await appendWorkspaceEvent(transaction, {
+        eventType: 'channel.updated',
+        payload: {
+          actorUserId: principal.userId,
+          channelId,
+          previousVisibility: channel.visibility,
+          removedUserIds: [revokedUserId],
+          version: channel.version,
+          visibility: channel.visibility,
+        },
+        workspaceId,
+      })
+    })
+  }
   return result
 }
 

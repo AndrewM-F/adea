@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 
@@ -18,6 +18,11 @@ import {
 } from '../../src/conversations'
 import { listWorkspaceEventsAfter, workspaceEventWindow } from '../../src/event-log'
 import { classifyWorkspaceEventsForUser } from '../../src/event-visibility'
+import { revokeGroupGrant } from '../../src/group-channels'
+import {
+  createGroupChannelFromSelection,
+  setGroupChannelParticipantsFromSelection,
+} from '../../src/group-grant-issuer'
 import { createProject } from '../../src/projects'
 import { setProjectVisibility } from '../../src/project-sharing'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -222,6 +227,63 @@ describe.skipIf(!connectionUrl)('current conversation event audiences', () => {
         archived
       ))!.every(({ kind }) => kind === 'deliver')
     ).toBe(true)
+  })
+
+  test('a removal and a revocation tell only the person they concern to clear the group', async () => {
+    const f = await fixture()
+    const created = await createGroupChannelFromSelection(connection.db, f.workspace.id, f.owner, {
+      idempotencyKey: crypto.randomUUID(),
+      now: new Date(Date.now() - 60_000).toISOString(),
+      selection: { agents: [], humans: [f.admin.userId, f.member.userId] },
+      title: 'Launch review',
+    })
+    const groupId = created.channel.id
+    const { latest: start } = await workspaceEventWindow(connection.db, f.workspace.id)
+    await setGroupChannelParticipantsFromSelection(
+      connection.db,
+      f.workspace.id,
+      groupId,
+      f.owner,
+      {
+        expectedVersion: created.channel.version,
+        now: new Date().toISOString(),
+        selection: { agents: [], humans: [f.owner.userId, f.admin.userId] },
+      }
+    )
+    const [grant] = await connection.db
+      .select({ grantId: schema.groupAudienceGrants.grantId })
+      .from(schema.groupAudienceGrants)
+      .where(
+        and(
+          eq(schema.groupAudienceGrants.channelId, groupId),
+          eq(schema.groupAudienceGrants.userId, f.admin.userId)
+        )
+      )
+    await revokeGroupGrant(connection.db, f.workspace.id, groupId, f.owner, {
+      grantId: grant!.grantId,
+      kind: 'audience',
+      revokedAt: new Date().toISOString(),
+    })
+    const events = await listWorkspaceEventsAfter(connection.db, f.workspace.id, start, 100)
+    expect(events.map(({ eventType }) => eventType)).toEqual(['channel.updated', 'channel.updated'])
+    const deliveries = async (principal: UserPrincipalRef) =>
+      (await classifyWorkspaceEventsForUser(
+        connection.db,
+        f.workspace.id,
+        principal.userId,
+        events
+      ))!
+    const kinds = async (principal: UserPrincipalRef) =>
+      (await deliveries(principal)).map(({ kind }) => kind)
+    expect(await kinds(f.member)).toEqual(['audience_changed', 'withheld'])
+    expect(await kinds(f.admin)).toEqual(['withheld', 'audience_changed'])
+    // Someone who was never in the group learns nothing, not even that somebody left.
+    expect(await kinds(f.outsider)).toEqual(['withheld', 'withheld'])
+    for (const principal of [f.member, f.admin])
+      expect(JSON.stringify(await deliveries(principal))).not.toContain(groupId)
+    // Whoever stays reads the change itself, without the names the server keeps for this.
+    expect(await kinds(f.owner)).toEqual(['deliver', 'deliver'])
+    expect(JSON.stringify(await deliveries(f.owner))).not.toContain('removedUserIds')
   })
 
   test('workspace-to-private transition gives former readers an ID-free audience resync', async () => {
