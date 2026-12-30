@@ -95,7 +95,9 @@ import {
   conversationDisplayLabel,
   DEFAULT_DIRECT_TITLE,
   listedConversations,
+  projectReadState,
   type ListedConversation,
+  type ReadStateProjection,
   type WorkspaceNavigation,
 } from './workspace-model'
 
@@ -377,12 +379,14 @@ function ConversationRow(props: {
   )
 }
 
-/** Whether any conversation in the read state has unread activity. */
-function readStateHasUnread(readState: readonly ChannelReadStateSummary[]): boolean {
-  return readState.some(
-    (state) =>
-      (state.topLevelUnreadCount ?? 0) + (state.threadUnreadCount ?? 0) > 0 ||
-      Boolean(state.manuallyUnread)
+/** Whether two session snapshots show the same row: only the fields its row reads matter. */
+function sameRoamSessionRow(previous: RoamSessionRow, next: RoamSessionRow): boolean {
+  return (
+    previous === next ||
+    (previous.id === next.id &&
+      previous.name === next.name &&
+      previous.status === next.status &&
+      previous.role === next.role)
   )
 }
 
@@ -564,6 +568,7 @@ function ConversationsSection(props: {
   /** An empty New conversation is open: it is listed first, as the current row, until it is sent. */
   newConversationActive?: boolean
   readState: readonly ChannelReadStateSummary[]
+  readStateProjection: ReadStateProjection
   selectedChannelId: string | null
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
@@ -586,9 +591,6 @@ function ConversationsSection(props: {
   // allows no new computation.
   const roam = createMemo(() => props.roamConversations)
   const localStart = () => roam()?.offerLocalStart === true
-  const readStateByChannel = createMemo(
-    () => new Map(props.readState.map((state) => [state.channelId, state]))
-  )
   // Octy, the workspace's durable lead, comes first; the other conversations follow by last
   // activity, newest first, and keep the server order where activity ties or is unknown.
   // Virtual view's map reads the same order.
@@ -596,7 +598,8 @@ function ConversationsSection(props: {
     agentViewConversations(
       { directAgentChannels: props.directChannels, groupChannels: props.groupChannels },
       props.agents,
-      props.readState
+      props.readState,
+      props.readStateProjection.byChannel
     )
   )
   const local = createRoamRows(
@@ -605,22 +608,44 @@ function ConversationsSection(props: {
   )
   const [localAction, setLocalAction] = createSignal<RoamRowAction>()
   const rows = keyedRows(
-    () => listedConversations(ordered(), local.rows(), props.agents, props.readState),
+    () =>
+      listedConversations(
+        ordered(),
+        local.rows(),
+        props.agents,
+        props.readState,
+        props.readStateProjection.byChannel
+      ),
     (listed) => `${listed.kind}:${listed.id}`,
     (previous, next) =>
       previous.kind === 'channel' && next.kind === 'channel'
         ? previous.channel.version === next.channel.version &&
           previous.channel.updatedAt === next.channel.updatedAt
-        : previous.kind === 'local' && next.kind === 'local' && previous.session === next.session
+        : previous.kind === 'local' &&
+          next.kind === 'local' &&
+          sameRoamSessionRow(previous.session, next.session)
   )
-  // What a row's unread mark announces, or nothing. Text, not an element: a
-  // read-state refresh changes the words beside a dot that is already there.
-  const unreadLabel = (channelId: string) => {
-    const state = readStateByChannel().get(channelId)
-    const count = (state?.topLevelUnreadCount ?? 0) + (state?.threadUnreadCount ?? 0)
-    if (!count && !state?.manuallyUnread) return undefined
-    return count ? `${count} unread` : 'Marked unread'
-  }
+  // What a row's unread mark announces, or nothing. One projection key per channel, so a
+  // read-state refresh notifies only the rows whose words changed, not every channel row.
+  const unreadLabels = new Map<string, string>()
+  const unreadWords = createProjection<Record<string, string>>((draft) => {
+    const byChannel = props.readStateProjection.byChannel
+    for (const [channelId, state] of byChannel) {
+      const count = (state.topLevelUnreadCount ?? 0) + (state.threadUnreadCount ?? 0)
+      const word = count ? `${count} unread` : state.manuallyUnread ? 'Marked unread' : undefined
+      if (unreadLabels.get(channelId) === word) continue
+      if (word) draft[channelId] = word
+      else delete draft[channelId]
+      if (word) unreadLabels.set(channelId, word)
+      else unreadLabels.delete(channelId)
+    }
+    for (const channelId of unreadLabels.keys()) {
+      if (byChannel.has(channelId)) continue
+      delete draft[channelId]
+      unreadLabels.delete(channelId)
+    }
+  }, {})
+  const unreadLabel = (channelId: string) => unreadWords[channelId] || undefined
   // One entry per selected id, so a selection change re-runs only the two rows it touches.
   const selection = createProjection<Record<string, true>>((draft) => {
     const id = props.selectedChannelId
@@ -1040,7 +1065,8 @@ export function AgentSidebar(props: Props) {
   })
   onSettled(() => props.host.registerBreadcrumbs?.(breadcrumbs))
 
-  const hasUnread = () => readStateHasUnread(props.readState) || props.moreUnread === true
+  const readStateProjection = createMemo(() => projectReadState(props.readState))
+  const hasUnread = () => readStateProjection().hasUnread || props.moreUnread === true
   const markChannelUnread = (channel: ChannelSummary) => {
     setActionError(null)
     void props
@@ -1239,6 +1265,7 @@ export function AgentSidebar(props: Props) {
           roamConversations={roamConversations()}
           newConversationActive={props.view === 'agent' && props.newConversationActive}
           readState={props.readState}
+          readStateProjection={readStateProjection()}
           selectedChannelId={highlightedChannelId()}
           onArchive={archiveChannel}
           onCopyLink={copyChannelLink}
