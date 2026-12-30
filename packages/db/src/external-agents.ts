@@ -15,6 +15,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm'
+import { unionAll } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -440,41 +441,47 @@ export async function externalAgentReplyTarget(
     ({ tokenDigest: string } | { connectionId: string }) & { claimDigest: string; now: Date }
   >
 ): Promise<ExternalAgentReplyTarget | { refused: ExternalAgentReplyRefusal }> {
-  const [connection] = await database
+  // One lookup checks the link and its delivery together. The connection is read once even when
+  // the caller already resolved the link for the bearer, and a missing connection still wins over
+  // a missing claim in the refusal order below.
+  const [row] = await database
     .select({
-      id: externalAgentConnections.id,
-      state: externalAgentConnections.state,
+      answerDueAt: externalAgentDeliveries.answerDueAt,
+      claimExpiresAt: externalAgentDeliveries.claimExpiresAt,
+      connectionId: externalAgentConnections.id,
+      connectionState: externalAgentConnections.state,
+      deliveryId: externalAgentDeliveries.id,
+      deliveryKey: externalAgentDeliveries.deliveryKey,
+      deliveryState: externalAgentDeliveries.state,
+      purpose: externalAgentDeliveries.purpose,
       recipientKey: externalAgentConnections.recipientKey,
     })
     .from(externalAgentConnections)
+    .leftJoin(
+      externalAgentDeliveries,
+      and(
+        eq(externalAgentDeliveries.claimDigest, input.claimDigest),
+        eq(externalAgentDeliveries.connectionId, externalAgentConnections.id)
+      )
+    )
     .where(
       'tokenDigest' in input
         ? eq(externalAgentConnections.tokenDigest, input.tokenDigest)
         : eq(externalAgentConnections.id, input.connectionId)
     )
     .limit(1)
-  if (!connection) return { refused: 'connection_unknown' }
-  if (connection.state === 'revoked') return { refused: 'connection_revoked' }
-  const [delivery] = await database
-    .select(deliveryColumns)
-    .from(externalAgentDeliveries)
-    .where(
-      and(
-        eq(externalAgentDeliveries.claimDigest, input.claimDigest),
-        eq(externalAgentDeliveries.connectionId, connection.id)
-      )
-    )
-    .limit(1)
-  if (!delivery) return { refused: 'claim_unknown' }
-  if (delivery.state === 'cancelled') return { refused: 'delivery_cancelled' }
-  if (delivery.claimExpiresAt.getTime() <= input.now.getTime()) return { refused: 'claim_expired' }
+  if (!row) return { refused: 'connection_unknown' }
+  if (row.connectionState === 'revoked') return { refused: 'connection_revoked' }
+  if (!row.deliveryId) return { refused: 'claim_unknown' }
+  if (row.deliveryState === 'cancelled') return { refused: 'delivery_cancelled' }
+  if (row.claimExpiresAt!.getTime() <= input.now.getTime()) return { refused: 'claim_expired' }
   return {
-    connectionId: connection.id,
-    deliveryId: delivery.id,
-    deliveryKey: delivery.deliveryKey,
-    purpose: delivery.purpose,
-    recipientKey: connection.recipientKey,
-    late: delivery.answerDueAt.getTime() < input.now.getTime(),
+    connectionId: row.connectionId,
+    deliveryId: row.deliveryId,
+    deliveryKey: row.deliveryKey!,
+    purpose: row.purpose!,
+    recipientKey: row.recipientKey,
+    late: row.answerDueAt!.getTime() < input.now.getTime(),
   }
 }
 
@@ -848,14 +855,20 @@ export async function externalAgentLinkForBearer(
   digest: string,
   now: Date
 ): Promise<ExternalAgentBearerLink | undefined> {
-  const [direct] = await database
-    .select(bearerColumns)
+  // Direct connector tokens win over OAuth access tokens for the same digest, as they did when
+  // the direct lookup was tried first; both indexed lookups now go out as one statement.
+  const direct = database
+    .select({
+      ...bearerColumns,
+      rank: sql<number>`0`.as('bearer_rank'),
+    })
     .from(externalAgentConnections)
     .where(eq(externalAgentConnections.tokenDigest, digest))
-    .limit(1)
-  if (direct) return direct
-  const [granted] = await database
-    .select(bearerColumns)
+  const granted = database
+    .select({
+      ...bearerColumns,
+      rank: sql<number>`1`.as('bearer_rank'),
+    })
     .from(externalAgentOAuthGrants)
     .innerJoin(
       externalAgentConnections,
@@ -868,8 +881,18 @@ export async function externalAgentLinkForBearer(
         gt(externalAgentOAuthGrants.expiresAt, now)
       )
     )
+  const candidates = unionAll(direct, granted).as('bearer_candidates')
+  const [found] = await database
+    .select({
+      id: candidates.id,
+      provider: candidates.provider,
+      state: candidates.state,
+      recipientKey: candidates.recipientKey,
+    })
+    .from(candidates)
+    .orderBy(asc(candidates.rank))
     .limit(1)
-  return granted
+  return found
 }
 
 export type ExternalAgentOAuthClientRecord = Readonly<{
