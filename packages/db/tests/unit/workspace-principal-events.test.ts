@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import type { Sql } from 'postgres'
 
-import { createDatabase } from '../../src/connection'
+import { createDatabase, type AgentHqDatabase } from '../../src/connection'
 import {
   findUserPrincipalsByAuthIdentity,
   resolveTemporaryUserSession,
+  type PrincipalWorkspaceAccess,
   type PrincipalWorkspaceRead,
-} from '../../src/identity'
+} from '../../src/principal-lookups'
 
 // A cookie event stream reauthorizes every 30s. Its principal lookup already joins the caller's
 // membership, so the same statement also checks for waiting events: one statement instead of the
@@ -74,6 +75,9 @@ const temporaryRow = (eventsWaiting: boolean | undefined, member: boolean): unkn
   USER_ID,
   ...(eventsWaiting === undefined ? [] : [eventsWaiting]),
 ]
+
+/** The same row once the statement has written its audit record. */
+const audited = (row: unknown[]) => row.with(6, true)
 
 describe('principal workspace access with waiting events', () => {
   test('the account lookup reads membership, scope and waiting events in one statement', async () => {
@@ -211,6 +215,79 @@ describe('principal workspace access with waiting events', () => {
       expect(reads).toEqual([])
     } finally {
       await close()
+    }
+  })
+
+  test('a granted permission is recorded and reported by the principal statement itself', async () => {
+    for (const [row, resolve] of [
+      [
+        audited(accountRow(undefined, true)),
+        (db, access) => findUserPrincipalsByAuthIdentity(db, IDENTITY, { access }),
+      ],
+      [
+        audited(temporaryRow(undefined, true)),
+        (db, access) => resolveTemporaryUserSession(db, 'digest', undefined, access),
+      ],
+    ] as [unknown[], (db: AgentHqDatabase, access: PrincipalWorkspaceAccess) => unknown][]) {
+      const { db, statements, close } = recording(() => [row])
+      const reads: PrincipalWorkspaceRead[] = []
+      try {
+        await resolve(db, {
+          audit: { permission: 'workspace.read' },
+          onRead: (_userId, read) => reads.push(read),
+          workspaceId: WORKSPACE_ID,
+        })
+        expect(statements).toHaveLength(1)
+        expect(statements[0]!.sql).toMatch(/^with "grant_audit" as \(\s*insert into/)
+        expect(reads).toEqual([
+          {
+            membership: { role: 'member', userId: USER_ID, workspaceId: WORKSPACE_ID },
+            scope: { workspaceId: CONTROL_PLANE_ID },
+            auditedGrant: 'workspace.read',
+          },
+        ])
+      } finally {
+        await close()
+      }
+    }
+  })
+})
+
+describe('principal lookup without a workspace', () => {
+  test('an account lookup names the users that already have a display name', async () => {
+    const unnamed = '00000000-0000-4000-8000-0000000000a2'
+    const { db, statements, close } = recording(() => [
+      ['Ada', USER_ID],
+      [null, unnamed],
+    ])
+    const named: string[] = []
+    try {
+      expect(
+        await findUserPrincipalsByAuthIdentity(db, IDENTITY, {
+          onNamed: (userId) => named.push(userId),
+        })
+      ).toEqual([PRINCIPAL, { kind: 'user', userId: unnamed }])
+      expect(named).toEqual([USER_ID])
+      expect(statements).toHaveLength(1)
+      expect(statements[0]!.sql).not.toContain('workspace_memberships')
+    } finally {
+      await close()
+    }
+  })
+
+  test('a temporary session resolves to its user, or to nothing', async () => {
+    for (const [rows, expected] of [
+      [[[USER_ID]], PRINCIPAL],
+      [[], null],
+    ] as const) {
+      const { db, statements, close } = recording(() => rows as unknown as unknown[][])
+      try {
+        expect(await resolveTemporaryUserSession(db, 'digest')).toEqual(expected)
+        expect(statements).toHaveLength(1)
+        expect(statements[0]!.sql).not.toContain('workspace_memberships')
+      } finally {
+        await close()
+      }
     }
   })
 })

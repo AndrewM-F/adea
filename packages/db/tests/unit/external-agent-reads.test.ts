@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import type { Sql } from 'postgres'
 
 import { createDatabase } from '../../src/connection'
-import { externalAgentLinkForBearer, externalAgentReplyTarget } from '../../src/external-agents'
+import {
+  externalAgentLinkForBearer,
+  externalAgentReplyTarget,
+} from '../../src/external-agent-lookups'
 
 // The MCP relay resolves a bearer and then a reply claim on every tool call. Both reads used to
 // take two statements (direct token then OAuth token; connection then claim). They are now one
