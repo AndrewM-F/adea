@@ -313,6 +313,13 @@ export const clientCodeSplitting = {
       test: /packages\/workspace-ui\/src\/(connections-pane|connections-model|runtime-nodes-pane|runtime-inventory-model|lead-model-pane|control-plane-hosts)\.tsx?$/,
       includeDependenciesRecursively: false,
     },
+    // A group's mentions and the code that tells two Agents of one name apart. Chat reads the
+    // first as it opens, and the mention list, the group's turns and its people read the second.
+    {
+      name: 'group-mentions',
+      test: /packages\/workspace-ui\/src\/(agent-code|group-mentions)\.ts$/,
+      includeDependenciesRecursively: false,
+    },
     // Keep the lean browser envelope/CBOR helpers together. The public
     // wire facade also re-exports complete admission; leave that
     // facade outside this group so its cold dependencies stay lazy.
@@ -367,6 +374,13 @@ export const clientCodeSplitting = {
     {
       name: 'workspace-device-icons',
       test: /@lucide\/solid\/dist\/source\/icons\/(folder-open|laptop|link|rotate-cw|server-off)\.jsx$/,
+      includeDependenciesRecursively: false,
+    },
+    // The Dev view's sidebar, layout and project screens draw these, and every way into the Dev
+    // view loads those screens together.
+    {
+      name: 'dev-shell-icons',
+      test: /@lucide\/solid\/dist\/source\/icons\/(columns-2|image-up|list-filter)\.jsx$/,
       includeDependenciesRecursively: false,
     },
     // These shared cold-pane glyphs can share their factory and
