@@ -131,13 +131,72 @@ export function orderConversationsByActivity(
   readState: ReadonlyMap<string, Pick<ChannelReadStateSummary, 'latestActivityAt'>>,
   rank: (channel: ChannelSummary) => number = () => 0
 ): ChannelSummary[] {
-  // Parse each timestamp once, not twice per comparison.
+  // Parse each timestamp once, not twice per comparison. The cache follows the read-state record,
+  // so a refetched list that shares unchanged records skips parsing them again.
   const activity = new Map<string, number>()
-  for (const channel of channels)
-    activity.set(channel.id, Date.parse(readState.get(channel.id)?.latestActivityAt ?? '') || 0)
+  for (const channel of channels) activity.set(channel.id, activityOf(readState.get(channel.id)))
   return channels.toSorted(
     (left, right) => rank(left) - rank(right) || activity.get(right.id)! - activity.get(left.id)!
   )
+}
+
+type ActivityEntry = Pick<ChannelReadStateSummary, 'latestActivityAt'>
+const parsedActivity = new WeakMap<
+  ActivityEntry,
+  Readonly<{ timestamp: string | undefined; at: number }>
+>()
+
+/** The parsed activity timestamp of a read-state entry, reused while its timestamp is unchanged. */
+function activityOf(state: ActivityEntry | undefined): number {
+  if (!state) return 0
+  const timestamp = state.latestActivityAt
+  const cached = parsedActivity.get(state)
+  if (cached && cached.timestamp === timestamp) return cached.at
+  const at = Date.parse(timestamp ?? '') || 0
+  parsedActivity.set(state, { timestamp, at })
+  return at
+}
+
+/** A read state indexed by channel, and whether any channel in it has unread activity. */
+export type ReadStateProjection = Readonly<{
+  byChannel: ReadonlyMap<string, ChannelReadStateSummary>
+  hasUnread: boolean
+}>
+
+export function projectReadState(
+  readState: readonly ChannelReadStateSummary[]
+): ReadStateProjection {
+  const byChannel = new Map<string, ChannelReadStateSummary>()
+  let hasUnread = false
+  for (const state of readState) {
+    byChannel.set(state.channelId, state)
+    if (
+      !hasUnread &&
+      ((state.topLevelUnreadCount ?? 0) + (state.threadUnreadCount ?? 0) > 0 ||
+        Boolean(state.manuallyUnread))
+    )
+      hasUnread = true
+  }
+  return { byChannel, hasUnread }
+}
+
+type ReadStateByChannel = ReadonlyMap<
+  string,
+  Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>
+>
+
+function readStateIndex(
+  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
+): ReadStateByChannel {
+  return new Map(readState.map((state) => [state.channelId, state] as const))
+}
+
+function workspaceLeadIds(
+  agents: readonly Pick<AgentSummary, 'id' | 'isWorkspaceLead'>[]
+): ReadonlySet<string> {
+  const lead = new Set<string>()
+  for (const agent of agents) if (agent.isWorkspaceLead) lead.add(agent.id)
+  return lead
 }
 
 /** The title a direct conversation gets when the person never named it. */
@@ -166,15 +225,17 @@ export function conversationDisplayLabel(
 export function agentViewConversations(
   navigation: Pick<WorkspaceNavigation, 'directAgentChannels' | 'groupChannels'>,
   agents: readonly Pick<AgentSummary, 'id' | 'isWorkspaceLead'>[],
-  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
+  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[],
+  readStateByChannel: ReadStateByChannel = readStateIndex(readState)
 ): Readonly<{ direct: readonly ChannelSummary[]; group: readonly ChannelSummary[] }> {
-  const lead = new Set(agents.filter((agent) => agent.isWorkspaceLead).map(({ id }) => id))
-  const byChannel = new Map(readState.map((state) => [state.channelId, state]))
+  const lead = workspaceLeadIds(agents)
   return {
-    direct: orderConversationsByActivity(navigation.directAgentChannels, byChannel, (channel) =>
-      lead.has(channel.agentId ?? '') ? 0 : 1
+    direct: orderConversationsByActivity(
+      navigation.directAgentChannels,
+      readStateByChannel,
+      (channel) => (lead.has(channel.agentId ?? '') ? 0 : 1)
     ),
-    group: orderConversationsByActivity(navigation.groupChannels, byChannel),
+    group: orderConversationsByActivity(navigation.groupChannels, readStateByChannel),
   }
 }
 
@@ -187,32 +248,45 @@ export type ListedConversation =
  * Every conversation in one list, whoever it is with and wherever it runs: the workspace lead's
  * own first, then all one-to-one conversations by last activity, then the groups.
  */
+function listedChannelRow(channel: ChannelSummary): ListedConversation {
+  return { kind: 'channel', id: channel.id, channel }
+}
+
+/**
+ * Every conversation in one list, whoever it is with and wherever it runs: the workspace lead's
+ * own first, then all one-to-one conversations by last activity, then the groups.
+ */
 export function listedConversations(
   ordered: ReturnType<typeof agentViewConversations>,
   sessions: readonly RoamSessionRow[],
   agents: readonly Pick<AgentSummary, 'id' | 'isWorkspaceLead'>[],
-  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
+  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[],
+  readStateByChannel: ReadStateByChannel = readStateIndex(readState)
 ): readonly ListedConversation[] {
-  const row = (channel: ChannelSummary) =>
-    ({ kind: 'channel', id: channel.id, channel }) satisfies ListedConversation
-  const lead = new Set(agents.filter((agent) => agent.isWorkspaceLead).map(({ id }) => id))
-  const activity = new Map(
-    readState.map((state) => [state.channelId, Date.parse(state.latestActivityAt ?? '') || 0])
-  )
-  const others = [
-    ...ordered.direct
-      .filter(({ agentId }) => !lead.has(agentId ?? ''))
-      .map((channel) => ({ at: activity.get(channel.id) ?? 0, listed: row(channel) })),
-    ...sessions.map((session) => ({
+  const lead = workspaceLeadIds(agents)
+  const leading: ListedConversation[] = []
+  const others: { at: number; listed: ListedConversation }[] = []
+  // One pass over the ordered directs: the lead's own keep their ordered order, the others merge
+  // with the local sessions by activity, ties keeping the direct before the session as before.
+  for (const channel of ordered.direct) {
+    if (lead.has(channel.agentId ?? '')) leading.push(listedChannelRow(channel))
+    else
+      others.push({
+        at: activityOf(readStateByChannel.get(channel.id)),
+        listed: listedChannelRow(channel),
+      })
+  }
+  for (const session of sessions) {
+    others.push({
       at: Math.max(session.touchedAt, session.madeAt),
-      listed: { kind: 'local', id: session.id, session } satisfies ListedConversation,
-    })),
-  ].toSorted((left, right) => right.at - left.at)
-  return [
-    ...ordered.direct.filter(({ agentId }) => lead.has(agentId ?? '')).map(row),
-    ...others.map(({ listed }) => listed),
-    ...ordered.group.map(row),
-  ]
+      listed: { kind: 'local', id: session.id, session },
+    })
+  }
+  others.sort((left, right) => right.at - left.at)
+  const listed = [...leading]
+  for (const entry of others) listed.push(entry.listed)
+  for (const channel of ordered.group) listed.push(listedChannelRow(channel))
+  return listed
 }
 
 /**

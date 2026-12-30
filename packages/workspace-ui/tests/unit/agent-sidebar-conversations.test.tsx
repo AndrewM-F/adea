@@ -219,3 +219,57 @@ test('a conversation that leaves the list leaves the keyboard on the next one', 
   await until(() => rows().length === 2, 'the row gone')
   await until(() => document.activeElement === item(rowOf('C')), 'the focus')
 })
+
+test('a fresh snapshot keeps unchanged local rows mounted, focused and selected', async () => {
+  const { setSessions } = show(
+    [
+      session('Working', 5, { status: 'working' }),
+      session('Broken', 4, { status: 'failed' }),
+      session('Quiet', 3),
+    ],
+    { withChannels: false }
+  )
+  await until(() => rows().length === 3, 'the rows')
+  const workingRow = rowOf('Working')
+  const workingItem = item(workingRow)
+  workingItem.focus()
+  workingItem.click()
+  await until(() => workingItem.getAttribute('aria-current') === 'page', 'the selection')
+  expect(names()).toEqual(['WorkingWorking', 'BrokenFailed', 'Quiet'])
+
+  // A refetched snapshot with fresh objects but the same displayed fields must not touch the rows.
+  const mutations: MutationRecord[] = []
+  const observer = new MutationObserver((records) => mutations.push(...records))
+  observer.observe(document.body, {
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  })
+  setSessions((all) =>
+    all.map((row) => ({
+      ...row,
+      busy: 3,
+      answeredAt: 42,
+      reason: 'not-shown',
+    }))
+  )
+  flush()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  observer.disconnect()
+  expect(mutations).toHaveLength(0)
+  expect(rowOf('Working')).toBe(workingRow)
+  expect(item(rowOf('Working'))).toBe(workingItem)
+  expect(document.activeElement).toBe(workingItem)
+  expect(item(rowOf('Working')).getAttribute('aria-current')).toBe('page')
+  expect(names()).toEqual(['WorkingWorking', 'BrokenFailed', 'Quiet'])
+
+  // A displayed field changing updates the same row node in place.
+  setSessions((all) =>
+    all.map((row) => (row.id === 'Working' ? { ...row, name: 'Renamed', status: 'unread' } : row))
+  )
+  await until(() => names().includes('RenamedUnread'), 'the renamed row')
+  expect(item(rowOf('Renamed'))).toBe(workingItem)
+  expect(document.activeElement).toBe(workingItem)
+  expect(item(rowOf('Renamed')).getAttribute('aria-current')).toBe('page')
+})

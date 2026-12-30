@@ -1,10 +1,19 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
-import type { AgentSummary, ChannelSummary, ProjectSummary } from '@adea-ai/types'
+import type {
+  AgentSummary,
+  ChannelReadStateSummary,
+  ChannelSummary,
+  ProjectSummary,
+} from '@adea-ai/types'
+import type { RoamSessionRow } from '@adea-ai/types/roam/sessions'
 
 import {
+  agentViewConversations,
+  listedConversations,
   neighbourConversation,
   orderConversationsByActivity,
+  projectReadState,
   projectWorkspaceNavigation,
   reconcileWorkspaceChannelSelection,
 } from '../../src/workspace-model'
@@ -239,5 +248,250 @@ describe('neighbourConversation', () => {
     expect(neighbourConversation(shown, null, 1)?.id).toBe('one')
     expect(neighbourConversation(shown, 'a project conversation', -1)?.id).toBe('three')
     expect(neighbourConversation([], null, 1)).toBeUndefined()
+  })
+})
+
+const activityState = (
+  channelId: string,
+  minute?: number,
+  extra: Partial<ChannelReadStateSummary> = {}
+): ChannelReadStateSummary => ({
+  channelId,
+  lastReadSequence: 0,
+  ...(minute === undefined
+    ? {}
+    : { latestActivityAt: new Date(Date.UTC(2026, 2, 1, 0, minute)).toISOString() }),
+  latestTopLevelSequence: 0,
+  manuallyUnread: false,
+  threadUnreadCount: 0,
+  threads: [],
+  topLevelUnreadCount: 0,
+  unread: false,
+  workspaceId: 'workspace-1',
+  ...extra,
+})
+const sessionAt = (id: string, minute: number): RoamSessionRow =>
+  ({
+    id,
+    name: id,
+    parent: 'workspace-1',
+    path: [],
+    role: 'admin',
+    main: 'main',
+    status: 'idle',
+    busy: 0,
+    answeredAt: 0,
+    madeAt: 0,
+    touchedAt: Date.UTC(2026, 2, 1, 0, minute),
+  }) as RoamSessionRow
+const listedIds = (listed: ReturnType<typeof listedConversations>) =>
+  listed.map((entry) => `${entry.kind}:${entry.id}`)
+
+const leadAgent = { id: 'lead', isWorkspaceLead: true } as unknown as AgentSummary
+const otherAgent = { id: 'other', isWorkspaceLead: false } as unknown as AgentSummary
+const agents = [leadAgent, otherAgent]
+
+describe('Agent view conversation list projection', () => {
+  const direct = [
+    channel('lead-old', 'direct_agent', { agentId: 'lead' }),
+    channel('other-new', 'direct_agent', { agentId: 'other' }),
+    channel('lead-new', 'direct_agent', { agentId: 'lead' }),
+    channel('other-tie', 'direct_agent', { agentId: 'other' }),
+  ]
+  const groups = [
+    channel('group-new', 'group'),
+    channel('group-tie', 'group'),
+    channel('group-quiet', 'group'),
+  ]
+  const sessions = [
+    sessionAt('session-tie', 20),
+    sessionAt('session-new', 25),
+    sessionAt('session-old', 5),
+  ]
+  const readState = [
+    activityState('lead-old', 10),
+    activityState('other-new', 40),
+    activityState('lead-new', 50),
+    activityState('other-tie', 20),
+    activityState('group-new', 30),
+    activityState('group-tie', 20),
+    activityState('project-newer', 99),
+  ]
+  const navigation = { directAgentChannels: direct, groupChannels: groups, projects: [] }
+
+  test('keeps lead conversations first, merges others with local sessions by activity, then groups', () => {
+    const projection = projectReadState(readState)
+    const ordered = agentViewConversations(navigation, agents, readState, projection.byChannel)
+    expect(ids(ordered.direct)).toEqual(['lead-new', 'lead-old', 'other-new', 'other-tie'])
+    expect(ids(ordered.group)).toEqual(['group-new', 'group-tie', 'group-quiet'])
+
+    // Ties keep the direct conversation before a local session, as the former server order did.
+    const listed = listedConversations(ordered, sessions, agents, readState, projection.byChannel)
+    expect(listedIds(listed)).toEqual([
+      'channel:lead-new',
+      'channel:lead-old',
+      'channel:other-new',
+      'local:session-new',
+      'channel:other-tie',
+      'local:session-tie',
+      'local:session-old',
+      'channel:group-new',
+      'channel:group-tie',
+      'channel:group-quiet',
+    ])
+  })
+
+  test('the indexed projection and the read-state lookup produce the same order', () => {
+    const projection = projectReadState(readState)
+    const ordered = agentViewConversations(navigation, agents, readState, projection.byChannel)
+    const listed = listedConversations(ordered, sessions, agents, readState, projection.byChannel)
+
+    const defaultOrdered = agentViewConversations(navigation, agents, readState)
+    const defaultListed = listedConversations(defaultOrdered, sessions, agents, readState)
+    expect(ids(defaultOrdered.direct)).toEqual(ids(ordered.direct))
+    expect(ids(defaultOrdered.group)).toEqual(ids(ordered.group))
+    expect(listedIds(defaultListed)).toEqual(listedIds(listed))
+  })
+
+  test('summarizes unread state in one pass and reuses parsed activity across unchanged records', () => {
+    expect(projectReadState([]).hasUnread).toBe(false)
+    expect(projectReadState([activityState('a')]).hasUnread).toBe(false)
+    expect(
+      projectReadState([activityState('a', undefined, { threadUnreadCount: 1 })]).hasUnread
+    ).toBe(true)
+    expect(
+      projectReadState([activityState('a', undefined, { manuallyUnread: true })]).hasUnread
+    ).toBe(true)
+
+    // A mutable entry timestamp is never served stale from the cache.
+    const mutable = activityState('lead-new', 50)
+    const withMutable = [...readState.filter((state) => state.channelId !== 'lead-new'), mutable]
+    const first = agentViewConversations(
+      navigation,
+      agents,
+      withMutable,
+      projectReadState(withMutable).byChannel
+    )
+    expect(ids(first.direct)[0]).toBe('lead-new')
+    mutable.latestActivityAt = new Date(Date.UTC(2026, 2, 1, 0, 1)).toISOString()
+    const stale = agentViewConversations(
+      navigation,
+      agents,
+      withMutable,
+      projectReadState(withMutable).byChannel
+    )
+    expect(ids(stale.direct)[0]).toBe('lead-old')
+  })
+
+  test('a full update parses only displayed channel timestamps and does not map or filter whole lists', () => {
+    // Fresh records, so no earlier test's parse cache can hide a timestamp read.
+    const coldReadState = readState.map((state) => ({ ...state }))
+    const parse = spyOn(Date, 'parse')
+    const toSorted = spyOn(Array.prototype, 'toSorted')
+    const sort = spyOn(Array.prototype, 'sort')
+    const map = spyOn(Array.prototype, 'map')
+    const filter = spyOn(Array.prototype, 'filter')
+    try {
+      const projection = projectReadState(coldReadState)
+      const ordered = agentViewConversations(
+        navigation,
+        agents,
+        coldReadState,
+        projection.byChannel
+      )
+      const listed = listedConversations(
+        ordered,
+        sessions,
+        agents,
+        coldReadState,
+        projection.byChannel
+      )
+      // Every channel with a summary is parsed once; the project summary, the quiet group and
+      // the second pass over the list are skipped.
+      expect(parse.mock.calls).toHaveLength(direct.length + groups.length - 1)
+      expect(toSorted.mock.contexts).toEqual([direct, groups])
+      expect(sort.mock.contexts).toHaveLength(1)
+      expect((sort.mock.contexts[0] as unknown[]).length).toBe(2 + sessions.length)
+      for (const array of [
+        coldReadState,
+        direct,
+        groups,
+        sessions,
+        ordered.direct,
+        ordered.group,
+        listed,
+      ]) {
+        expect(map.mock.contexts).not.toContain(array)
+        expect(filter.mock.contexts).not.toContain(array)
+      }
+
+      // A refetched top-level list whose records are unchanged parses nothing new.
+      parse.mockClear()
+      const nextReadState = [...coldReadState]
+      const nextProjection = projectReadState(nextReadState)
+      const nextOrdered = agentViewConversations(
+        { directAgentChannels: [...direct], groupChannels: [...groups], projects: [] },
+        agents,
+        nextReadState,
+        nextProjection.byChannel
+      )
+      const changedSessions = [...sessions]
+      changedSessions[0] = { ...sessions[0]!, touchedAt: sessions[0]!.touchedAt + 3_600_000 }
+      listedConversations(
+        nextOrdered,
+        changedSessions,
+        agents,
+        nextReadState,
+        nextProjection.byChannel
+      )
+      expect(parse.mock.calls).toHaveLength(0)
+
+      // One changed read-state record reparses only that record.
+      const deltaReadState = [...coldReadState]
+      deltaReadState[0] = activityState('lead-old', 70)
+      const deltaProjection = projectReadState(deltaReadState)
+      const deltaOrdered = agentViewConversations(
+        navigation,
+        agents,
+        deltaReadState,
+        deltaProjection.byChannel
+      )
+      const deltaListed = listedConversations(
+        deltaOrdered,
+        sessions,
+        agents,
+        deltaReadState,
+        deltaProjection.byChannel
+      )
+      expect(parse.mock.calls).toHaveLength(1)
+      expect(listedIds(deltaListed)[0]).toBe('channel:lead-old')
+
+      // A session-only update reuses the ordered conversations and parses no timestamps.
+      parse.mockClear()
+      toSorted.mockClear()
+      sort.mockClear()
+      const sessionOnly = listedConversations(
+        deltaOrdered,
+        changedSessions,
+        agents,
+        deltaReadState,
+        deltaProjection.byChannel
+      )
+      expect(parse.mock.calls).toHaveLength(0)
+      expect(toSorted.mock.calls).toHaveLength(0)
+      expect(sort.mock.contexts).toHaveLength(1)
+      expect((sort.mock.contexts[0] as unknown[]).length).toBe(2 + sessions.length)
+      expect(listedIds(sessionOnly).slice(0, 3)).toEqual([
+        'channel:lead-old',
+        'channel:lead-new',
+        'local:session-tie',
+      ])
+    } finally {
+      parse.mockRestore()
+      toSorted.mockRestore()
+      sort.mockRestore()
+      map.mockRestore()
+      filter.mockRestore()
+    }
   })
 })
