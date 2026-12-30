@@ -49,12 +49,14 @@ export function resolveWorkspacePrincipalAtEdgeEffect(
     database: AgentHqDatabase
     desktopSessionRead?: DesktopSessionRead
     environment: RuntimeEnvironment
+    workspaceEventsAfter?: number
   }>
 ): Effect.Effect<WorkspacePrincipalResolution | null> {
   return resolveWorkspacePrincipalEffect(request, {
     ...(options.auditGrant ? { auditGrant: options.auditGrant } : {}),
     createTemporary: options.createTemporary,
     desktopSessionRead: options.desktopSessionRead,
+    workspaceEventsAfter: options.workspaceEventsAfter,
     dependencies: productionWorkspacePrincipalDependencies({
       database: () => options.database,
       environment: options.environment,
