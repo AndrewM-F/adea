@@ -329,6 +329,10 @@ describe.skipIf(!connectionUrl)('what a plain member can write', () => {
         purpose: 'message',
       },
       'POST account/external-agents/$connectionId/deliveries/$deliveryKey': { state: 'cancelled' },
+      'POST account/external-agents/$connectionId/files': {
+        contentBase64: 'YQ==',
+        name: 'a.txt',
+      },
       'POST account/external-agents/$connectionId/replies/ack': { replyIds: [reply!.id] },
       'POST guest-feedback/$feedbackId': { decision: 'dismissed' },
       'POST guest-share-policy': { enabled: false },
