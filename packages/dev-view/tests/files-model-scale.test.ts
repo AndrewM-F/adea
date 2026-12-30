@@ -16,11 +16,16 @@
  * reaches. The append is kept because it removes the ceiling for free, not
  * because a test here demands it.
  */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
 import type { FileTreeNode } from '../src/files/files-model'
 import { RowGeometry, rowWindow } from '../src/files/row-window'
-import { treeItemForRow, visibleProjection, visibleRows } from '../src/files/files-model'
+import {
+  createQuickOpenIndex,
+  treeItemForRow,
+  visibleProjection,
+  visibleRows,
+} from '../src/files/files-model'
 import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 const WIDE = 100_000
@@ -117,6 +122,67 @@ describe('files model at scale', () => {
     expect(rows[0]?.depth).toBe(0)
     expect(rows.at(-1)?.node.relativePath).toBe('leaf.txt')
     expect(rows.at(-1)?.depth).toBe(2_000)
+  }, 30_000)
+
+  test('ranks 50,000 loaded paths incrementally without per-match score objects', () => {
+    const paths = Array.from({ length: 50_000 }, (_, index) => {
+      const root = ['packages', 'apps', 'libs', 'services'][index % 4]!
+      const pkg = String(index % 500).padStart(3, '0')
+      const area = ['src', 'src/lib', 'test', 'src/features'][index % 4]!
+      const base = ['index', 'view-model', 'file-search', 'store'][index % 4]!
+      return `${root}/pkg-${pkg}/${area}/mod-${index % 40}/${base}-${index % 1000}.ts`
+    })
+    const index = createQuickOpenIndex(paths)
+    const originalPush = Array.prototype.push
+    let pushed = 0
+    const pushSpy = spyOn(Array.prototype, 'push').mockImplementation(function (
+      this: unknown[],
+      ...items: unknown[]
+    ) {
+      pushed += items.length
+      return originalPush.apply(this, items)
+    })
+    let first: readonly string[]
+    let second: readonly string[]
+    let third: readonly string[]
+    try {
+      first = index.search('s')
+      expect(pushed).toBeLessThanOrEqual(paths.length)
+      pushed = 0
+      second = index.search('sr')
+      expect(pushed).toBeLessThanOrEqual(paths.length)
+      pushed = 0
+      third = index.search('src/')
+      expect(pushed).toBeLessThanOrEqual(paths.length)
+    } finally {
+      pushSpy.mockRestore()
+    }
+    // Prefix reuse must rank exactly like ranking every path afresh.
+    expect(first).toEqual(createQuickOpenIndex(paths).search('s'))
+    expect(second).toEqual(createQuickOpenIndex(paths).search('sr'))
+    expect(third).toEqual(createQuickOpenIndex(paths).search('src/'))
+    expect(first).toHaveLength(20)
+    expect(second).toHaveLength(20)
+    expect(third).toHaveLength(20)
+
+    // Paths are folded once per path set, not once per keystroke.
+    const originalLower = String.prototype.toLowerCase
+    let folds = 0
+    const lowerSpy = spyOn(String.prototype, 'toLowerCase').mockImplementation(function (
+      this: string
+    ) {
+      folds += 1
+      return originalLower.call(this)
+    })
+    try {
+      const incremental = createQuickOpenIndex(paths)
+      incremental.search('s')
+      incremental.search('sr')
+      incremental.search('src/')
+      expect(folds).toBe(paths.length + 3)
+    } finally {
+      lowerSpy.mockRestore()
+    }
   }, 30_000)
 
   test('windows a 100,000-row list to the viewport', () => {

@@ -115,4 +115,60 @@ describe('content search results', () => {
       { match: true, text: 'bb' },
     ])
   })
+
+  test('slices already ordered ranges without allocating a sorted copy', () => {
+    const orderedRanges = [
+      { end: 3, start: 0 },
+      { end: 6, start: 3 },
+      { end: 9, start: 6 },
+    ]
+    let calls = 0
+    Object.defineProperty(orderedRanges, 'toSorted', {
+      value: () => {
+        calls += 1
+        return Array.prototype.toSorted.call(orderedRanges)
+      },
+    })
+    expect(previewSegments(row({ preview: 'aaabbbccc', ranges: orderedRanges }))).toEqual([
+      { match: true, text: 'aaa' },
+      { match: true, text: 'bbb' },
+      { match: true, text: 'ccc' },
+    ])
+    // Equal starts keep their original order under a stable sort, so they are
+    // already ordered too and need no copy.
+    const equalStarts = [
+      { end: 3, start: 0 },
+      { end: 5, start: 0 },
+    ]
+    Object.defineProperty(equalStarts, 'toSorted', {
+      value: () => {
+        calls += 1
+        return Array.prototype.toSorted.call(equalStarts)
+      },
+    })
+    expect(previewSegments(row({ preview: 'aaaabbbb', ranges: equalStarts }))).toEqual([
+      { match: true, text: 'aaa' },
+      { match: true, text: 'ab' },
+      { match: false, text: 'bbb' },
+    ])
+    expect(calls).toBe(0)
+
+    const unsortedRanges = [
+      { end: 9, start: 6 },
+      { end: 3, start: 0 },
+    ]
+    let unsortedCalls = 0
+    Object.defineProperty(unsortedRanges, 'toSorted', {
+      value: (compare: (left: { start: number }, right: { start: number }) => number) => {
+        unsortedCalls += 1
+        return Array.prototype.toSorted.call(unsortedRanges, compare)
+      },
+    })
+    expect(previewSegments(row({ preview: 'aaabbbccc', ranges: unsortedRanges }))).toEqual([
+      { match: true, text: 'aaa' },
+      { match: false, text: 'bbb' },
+      { match: true, text: 'ccc' },
+    ])
+    expect(unsortedCalls).toBe(1)
+  })
 })
