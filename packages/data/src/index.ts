@@ -21,8 +21,8 @@ import { readsWorkspace, restoreWorkspace, retireWorkspace } from './retired-wor
 import { audienceEpochNow } from './audience-epoch'
 import { keptData } from './conversation-audience'
 import {
-  mergeMarkAnswer,
   registerReadStateReader,
+  sharedMarkAnswer,
   sharedReadState,
   type ReadStateResponse,
 } from './read-state-delta'
@@ -47,6 +47,7 @@ import {
   sameRecords,
   shareRecords,
   shareSnapshotList,
+  shareSnapshotRecords,
 } from './query-snapshot'
 
 export * from './query-keys'
@@ -216,9 +217,9 @@ function readMarkLifecycle(queryClient: QueryClient, workspaceId: string) {
           if (result.partial && (!previous || !marked)) return previous
           if (!previous || (previous === context?.before && !result.partial))
             return sharedReadState(previous, result)
-          const { merged, outdated } = mergeMarkAnswer(previous, marked?.channelId, result)
+          const { merged, outdated } = sharedMarkAnswer(previous, marked?.channelId, result)
           if (outdated) state.overlapped = true
-          return sharedReadState(previous, merged)
+          return merged
         })
       }
       // The account summary and inbox project this workspace's unread state.
@@ -366,7 +367,7 @@ export const channelQueryOptions = {
       const conversationAudienceEpoch = audienceEpochNow(workspaceId)
       const listed = await listAllChannels(client, workspaceId!)
       const previous = context?.client.getQueryData<ChannelList>(context.queryKey)
-      const channels = shareRecords(previous, listed.map(querySnapshot))
+      const channels = shareSnapshotRecords(previous, listed)
       // Nothing changed: the previous list is the result, so readers see no update at all.
       if (
         previous &&

@@ -73,6 +73,25 @@ export function shareRecords<T extends object>(
 }
 
 /**
+ * Raw refetched records as snapshot records: unchanged records keep the previous object, and only
+ * new or changed records are copied into a snapshot. Copying every record before comparing would
+ * allocate a snapshot per unchanged record on each refetch.
+ */
+export function shareSnapshotRecords<T extends object>(
+  previous: readonly T[] | undefined,
+  next: readonly T[],
+  key: (record: T) => string = (record) => (record as Readonly<{ id: string }>).id
+): T[] {
+  if (!previous?.length) return next.map(querySnapshot)
+  const byKey = new Map<string, T>()
+  for (const record of previous) byKey.set(key(record), record)
+  return next.map((record) => {
+    const prior = byKey.get(key(record))
+    return prior && sameData(prior, record) ? prior : querySnapshot(record)
+  })
+}
+
+/**
  * A refetched list as snapshot records: unchanged records keep the previous object, and when
  * nothing changed the previous list itself comes back, which Solid's store then ignores.
  */
@@ -81,7 +100,7 @@ export function shareSnapshotList<T extends object>(
   listed: readonly T[],
   key?: (record: T) => string
 ): readonly T[] {
-  const records = shareRecords(previous, listed.map(querySnapshot), key)
+  const records = shareSnapshotRecords(previous, listed, key)
   return previous && sameRecords(previous, records) ? previous : records
 }
 
