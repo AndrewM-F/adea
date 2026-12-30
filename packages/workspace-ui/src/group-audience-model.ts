@@ -70,8 +70,8 @@ export type AgentChoice = Readonly<{
   key: string
   kind: 'agent'
   name: string
-  /** In the group it keeps its name, but it is not offered to add. */
-  notOffered?: true
+  /** In the group it keeps its name, but it is not offered to add: why, to be said after its name. */
+  notOffered?: string
   workspaceId: string
   workspaceLabel: string
 }>
@@ -104,15 +104,44 @@ export { agentCode }
 export type AudienceAgent = Pick<AgentSummary, 'id' | 'lifecycleState' | 'name' | 'workspaceId'> &
   Pick<Partial<AgentSummary>, 'external'>
 
-/** An agent that lives with a provider is added only by whoever linked it: only they can ask it. */
-function canAdd(agent: AudienceAgent, currentUserId: string | undefined): boolean {
+/**
+ * Why the person cannot add an agent that lives with a provider; undefined when they can. It is added
+ * only by whoever linked it, because only they can ask it.
+ */
+function notOffered(agent: AudienceAgent, currentUserId: string | undefined): string | undefined {
   const external = agent.external
-  if (!external) return true
-  return (
-    external.groups === true &&
-    external.state !== 'revoked' &&
-    (external.ownerUserId === undefined || external.ownerUserId === currentUserId)
+  if (!external) return undefined
+  if (external.ownerUserId !== undefined && external.ownerUserId !== currentUserId)
+    return 'only the person who linked it can add it'
+  if (external.state === 'revoked') return 'it was unlinked'
+  return external.groups === true ? undefined : 'it can’t answer in a group yet'
+}
+
+/** "Grok Bot can’t be added: …", for each Agent of the workspace that is left out of the choices. */
+export function notOfferedNotes(
+  agents: readonly AgentChoice[],
+  present: ReadonlySet<string>
+): readonly string[] {
+  return agents.flatMap(({ key, name, notOffered: reason }) =>
+    reason && !present.has(key) ? [`${name} can’t be added: ${reason}.`] : []
   )
+}
+
+/**
+ * What leaves ADEA when an agent that lives with a provider is in a group. Kept true to what
+ * `external-agent-carrier.ts` hands over: a change there changes this sentence too.
+ */
+export function outsideAgentNotice(name: string, sharedContext: boolean): string {
+  return `${name} runs with its provider, outside ADEA. When the person who linked it asks it here, the provider gets that message and the names of its files (never the files themselves), up to 20 messages from before it (none from before ${name} joined), and the names of the group and its agents. Coworkers’ names are left out.${
+    sharedContext
+      ? ` ${name} keeps one memory across all its chats, so what it reads here can come up in them.`
+      : ''
+  }`
+}
+
+const offerOf = (agent: AudienceAgent, currentUserId: string | undefined) => {
+  const reason = notOffered(agent, currentUserId)
+  return reason ? { notOffered: reason } : {}
 }
 
 export function audienceChoices(input: {
@@ -132,7 +161,7 @@ export function audienceChoices(input: {
         key: agentKey(agent.id),
         kind: 'agent' as const,
         name: agent.name,
-        ...(canAdd(agent, input.currentUserId) ? {} : { notOffered: true as const }),
+        ...offerOf(agent, input.currentUserId),
         workspaceId: agent.workspaceId,
         workspaceLabel: workspaceNames.get(agent.workspaceId) ?? UNKNOWN_WORKSPACE,
       })),

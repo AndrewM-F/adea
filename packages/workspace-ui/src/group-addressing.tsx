@@ -656,7 +656,8 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
       >
         {(agent) => (
           <Text variant="caption" tone="muted" data-group-shared-memory="">
-            {agent.name ?? agent.label}: Shares one memory across chats
+            {agent.name ?? agent.label}: Shares one memory across chats. Asking it sends recent
+            messages here to its provider.
           </Text>
         )}
       </For>
