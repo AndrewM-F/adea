@@ -15,9 +15,13 @@ const ME = '00000000-0000-4000-8000-0000000000a1'
 const PEER = '00000000-0000-4000-8000-0000000000a2'
 const LEAD = '00000000-0000-4000-8000-0000000000b1'
 const HELPER = '00000000-0000-4000-8000-0000000000b2'
+const OUTSIDE = '00000000-0000-4000-8000-0000000000b3'
 
-const agent = (id: string, name: string) =>
-  ({ id, lifecycleState: 'active', name, workspaceId: WORKSPACE }) as never
+const agent = (id: string, name: string, extra: object = {}) =>
+  ({ id, lifecycleState: 'active', name, workspaceId: WORKSPACE, ...extra }) as never
+const outside = agent(OUTSIDE, 'Grok Bot', {
+  external: { groups: true, ownerUserId: ME, sharedContext: true, state: 'ready' },
+})
 const member = (userId: string, displayName: string, role: string) =>
   ({ displayName, role, userId }) as never
 
@@ -60,7 +64,7 @@ function mount(
     () => (
       <GroupManageDialog
         audience={{
-          agents: [agent(LEAD, 'Octy'), agent(HELPER, 'Helper')],
+          agents: [agent(LEAD, 'Octy'), agent(HELPER, 'Helper'), outside],
           currentUserId: ME,
           members: [member(ME, 'Me', role), member(PEER, peer, 'member')],
           workspaceId: WORKSPACE,
@@ -89,6 +93,8 @@ const checkboxFor = (key: string) =>
 const removeFromPicks = (key: string) =>
   document.querySelector<HTMLButtonElement>(`[data-member-token="${key}"] button`)
 
+const notice = () => document.querySelector('[data-group-outside-agent]')?.textContent
+
 const named = (text: string) =>
   [...document.querySelectorAll('button')].find((button) => button.textContent === text)
 
@@ -105,6 +111,26 @@ describe('adding people to a direct conversation', () => {
     // Current members are listed but cannot be removed from here.
     expect(document.querySelectorAll('[data-roster-state="current"]')).toHaveLength(2)
     expect(document.querySelector('[aria-label^="Options for"]')).toBeNull()
+  })
+
+  test('picking an outside agent says what its provider gets, before anything is saved', async () => {
+    let saves = 0
+    mount('admin', async () => {
+      saves += 1
+      return channel
+    })
+    await until(() => checkboxFor(`agent:${OUTSIDE}`) !== null, 'the agents to add')
+    expect(notice()).toBeUndefined()
+    checkboxFor(`agent:${OUTSIDE}`)!.click()
+    await until(() => notice() !== undefined, 'the notice')
+    expect(notice()).toContain('Grok Bot runs with its provider, outside ADEA.')
+    expect(notice()).toContain(
+      'up to 20 messages from before it (none from before Grok Bot joined)'
+    )
+    expect(notice()).toContain('keeps one memory across all its chats')
+    expect(saves).toBe(0)
+    checkboxFor(`agent:${OUTSIDE}`)!.click()
+    await until(() => notice() === undefined, 'the notice gone with the pick')
   })
 
   test('the search ignores accents, so a plain keyboard finds everyone', async () => {

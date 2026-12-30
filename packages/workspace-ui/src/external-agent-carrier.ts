@@ -70,10 +70,16 @@ type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
  * can write in the chat cannot ask it, as in a group.
  */
 
+/**
+ * What an agent is told of a message's files. With `namesOnly` it carries no reference to read the
+ * file by, so no copy of it is shared: a group's files may be anybody's in it, and the switch that
+ * shares files is one person's, for their own chat with the agent.
+ */
 async function attachmentMeta(
   client: CarrierClient,
   workspaceId: string,
-  message: OpenedMessage
+  message: OpenedMessage,
+  namesOnly = false
 ): Promise<
   readonly { name: string; mimeType?: string; sizeBytes?: number; reference?: string }[] | undefined
 > {
@@ -86,7 +92,9 @@ async function attachmentMeta(
         name: artifact.filename.slice(0, 160),
         ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
         ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
-        ...(artifact.location.reference ? { reference: artifact.location.reference } : {}),
+        ...(artifact.location.reference && !namesOnly
+          ? { reference: artifact.location.reference }
+          : {}),
       }))
     return meta.length ? meta : undefined
   } catch {
@@ -338,7 +346,7 @@ export function startExternalAgentCarrier(
         history: historyBefore(shared, message, (entry) =>
           groupAuthor(entry, turn.addresserUserId, agents)
         ),
-        attachments: await attachmentMeta(client, workspaceId, message),
+        attachments: await attachmentMeta(client, workspaceId, message, true),
         group: {
           title: channel.unopened ? 'Group' : channel.title,
           participants: channel.participants.flatMap((participant) =>

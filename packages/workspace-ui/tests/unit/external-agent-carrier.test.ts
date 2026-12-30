@@ -309,6 +309,40 @@ describe('messages a signed-in desktop hands to its external agent', () => {
     ])
   })
 
+  test('in a group, a file goes by its name only, with nothing to read it by', async () => {
+    const delivered: { attachments?: unknown }[] = []
+    const done = Promise.withResolvers<void>()
+    const stop = startExternalAgentCarrier({
+      channels: () => [group()],
+      client: groupClient({
+        deliverExternalAgentGroupMessage: async (_: string, input: { attachments?: unknown }) => {
+          delivered.push(input)
+        },
+        getMessage: async () => ({ message: { ...timeline.at(-1), artifactIds: ['art'] } }),
+        heldExternalAgentReplies: async () => {
+          done.resolve()
+          return []
+        },
+        listAddressedTurns: async () => ({ nextAfter: null, turns: [turn('t-1', 'msg-4')] }),
+        listArtifactsByIds: async () => [
+          {
+            filename: 'budget.xlsx',
+            location: { reference: '/Users/morgan/budget.xlsx' },
+            mediaType: 'application/vnd.ms-excel',
+            sizeBytes: 12,
+          },
+        ],
+      }),
+      now: () => NOW,
+      workspaceId: 'wrk',
+    })
+    await done.promise
+    stop()
+    expect(delivered[0]?.attachments).toEqual([
+      { mimeType: 'application/vnd.ms-excel', name: 'budget.xlsx', sizeBytes: 12 },
+    ])
+  })
+
   test.each([
     ['someone', { kind: 'user', userId: 'new' }],
     ['the agent itself', agent],

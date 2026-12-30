@@ -18,6 +18,7 @@ import {
   groupFailure,
   conflictAfterUnclearSave,
   humanKey,
+  notOfferedNotes,
   participantLabel,
   rebaseDraft,
   rosterChange,
@@ -107,6 +108,11 @@ describe('audience choices', () => {
     // Every one keeps its name for a group it is already in.
     expect(offered).toHaveLength(4)
     expect(offered.filter((choice) => !choice.notOffered).map(({ name }) => name)).toEqual(['mine'])
+    // The others say why, unless they are in the group already.
+    expect(notOfferedNotes(offered, new Set([agentKey('unlinked')]))).toEqual([
+      'theirs can’t be added: only the person who linked it can add it.',
+      'direct-only can’t be added: it can’t answer in a group yet.',
+    ])
   })
 
   test('same-named people read differently by role and short id', () => {

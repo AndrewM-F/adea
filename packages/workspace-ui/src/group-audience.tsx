@@ -57,6 +57,8 @@ import {
   foreignAgentSummaries,
   GROUP_SHARE_WINDOW_MS,
   groupAudienceCopy,
+  notOfferedNotes,
+  outsideAgentNotice,
   groupGrantCopy,
   participantKey,
   participantLabel,
@@ -369,6 +371,15 @@ function MemberPicker(props: {
               <For each={agentRows()}>{(entry) => row('agent', entry.item)}</For>
             </ul>
           </Show>
+          <For each={notOfferedNotes(props.choices.agents, props.present)}>
+            {(note) => (
+              <span class="px-2 pb-1">
+                <Text variant="caption" tone="muted" data-agent-not-offered="">
+                  {note}
+                </Text>
+              </span>
+            )}
+          </For>
           <Show when={hasSameNames()}>
             <span class="px-2 pb-1">
               <Text variant="caption" tone="muted">
@@ -726,6 +737,13 @@ export function GroupManageDialog(props: {
 
   const present = createMemo(() => new Set(props.channel.participants.map(participantKey)))
 
+  // Said to everyone who opens the dialog, also a coworker who can only read it.
+  const outsideAgents = createMemo(() => {
+    const here = new Set([...present(), ...draft().add])
+    for (const key of draft().remove) here.delete(key)
+    return choices().agents.filter(({ external, key }) => external && here.has(key))
+  })
+
   const toggleRemove = (key: string) =>
     setDraft((value) => ({ ...value, remove: toggleSelection(value.remove, key) }))
   const toggleAdd = (key: string) =>
@@ -1013,6 +1031,13 @@ export function GroupManageDialog(props: {
               </For>
             </ul>
           </section>
+          <For each={outsideAgents()}>
+            {(agent) => (
+              <Text variant="caption" tone="muted" role="status" data-group-outside-agent="">
+                {outsideAgentNotice(agent.name, agent.external?.sharedContext === true)}
+              </Text>
+            )}
+          </For>
           <Show when={confirmRevoke()}>
             <Text variant="caption" tone="muted" role="status" data-group-revoke-notice="">
               {groupGrantCopy.revoke}
