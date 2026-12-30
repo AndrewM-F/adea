@@ -9,7 +9,6 @@ import { createNoticeToast, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from '@lucide/solid'
-import { slowerWhenIdle } from '@adea-ai/state/visible-interval'
 import {
   createEffect,
   createMemo,
@@ -607,8 +606,9 @@ export function LeadTurnControls(props: {
     workspaceId: () => props.workspaceId,
     events: turnEvents.events,
   })
-  // The turn is followed only while it is on screen: a hidden view or window
-  // skips its ticks and catches up once when it is shown again.
+  // The turn is followed only while it is on screen and the page is visible and attended
+  // (`visibleInterval`): a hidden or idle page keeps no timer, and a covered view skips its
+  // ticks. It catches up once when the view, window or attention comes back.
   const active = useViewActive()
   const tick = () => {
     if (!active() || document.visibilityState === 'hidden') return
@@ -638,14 +638,7 @@ export function LeadTurnControls(props: {
       void followReplaced()
     }
   )
-  onSettled(() => {
-    const timer = setInterval(slowerWhenIdle(tick), 5_000)
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  })
+  onSettled(() => visibleInterval(tick, 5_000))
   createEffect(
     active,
     () => {
