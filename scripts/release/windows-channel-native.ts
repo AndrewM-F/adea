@@ -152,7 +152,52 @@ function observeWinget(
   }
 }
 
-/** Windows only: the native Scoop and WinGet runs. */
+/** Runs a published Setup.exe the way scripts/install.ps1 does; downloads it first. */
+const setupCommand = (tag: string, name: string) =>
+  `$ErrorActionPreference = 'Stop'
+     $f = Join-Path $env:TEMP ${quote(name)}
+     if (-not (Test-Path -LiteralPath $f)) { Invoke-WebRequest -UseBasicParsing -Uri ${quote(`https://adea.dev/releases/adea/${tag}/${name}`)} -OutFile $f }
+     $env:ELECTROBUN_INSTALLER_UI_AUTOCLOSE = '1'
+     $p = Start-Process -FilePath $f -WorkingDirectory $env:TEMP -PassThru
+     $null = $p.Handle # without it, ExitCode can stay empty
+     # A failed Setup leaves a message open that waits for a click.
+     if (-not $p.WaitForExit(300000)) { $p.Kill(); 'Setup did not finish'; exit 1 }
+     "Setup exited with $($p.ExitCode)"
+     exit $p.ExitCode`
+
+const appProcesses = `Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("${appRoot}\\app\\") }`
+
+/**
+ * Setup run by hand over an open Adea. Setup opens Adea when it finishes, so whoever installs the
+ * next version usually still has the last one open. Without an older release it runs over itself.
+ */
+function observeSetup(
+  plan: Pick<Plan, 'tag' | 'winget'>,
+  previous: { tag: string } | undefined,
+  run: Run
+): Observed['setup'] {
+  const from = previous?.tag ?? plan.tag
+  const first = run(setupCommand(from, plan.winget.name.replace(plan.tag, from))).ok
+  const opened =
+    first &&
+    run(
+      `Start-Sleep -Seconds 20
+     $open = @(${appProcesses})
+     $open | ForEach-Object { "$($_.Id) $($_.Path)" }
+     if ($open.Count -gt 0) { exit 0 } else { exit 1 }`
+    ).ok
+  const again = () =>
+    run(setupCommand(plan.tag, plan.winget.name)).ok && installedVersion(run) === plan.tag.slice(1)
+  const overOpenApp = opened && again()
+  if (opened && !overOpenApp) {
+    // Only for the log: whether the open app was the reason.
+    run(`${appProcesses} | Stop-Process -Force; Start-Sleep -Seconds 5; 'Adea closed'`)
+    console.log(`Setup ${again() ? 'works' : 'also fails'} once Adea is closed`)
+  }
+  return { overOpenApp, uninstall: wingetUninstall(run) }
+}
+
+/** Windows only: the native Scoop, WinGet and Setup runs. */
 export function observe(
   plan: Pick<Plan, 'tag' | 'winget'>,
   files: ReturnType<typeof writePlan>,
@@ -198,10 +243,12 @@ export function observe(
     `$f = Join-Path $env:TEMP ${quote(plan.winget.name)}; Invoke-WebRequest -UseBasicParsing -Uri ${quote(`https://adea.dev/releases/adea/${plan.tag}/${plan.winget.name}`)} -OutFile $f; (Get-AuthenticodeSignature $f).Status`
   )
   const authenticode = signature.ok && signature.out === 'Valid'
+  const setup = observeSetup(plan, previous, run)
   return {
     host,
     windows,
     scoop: { installed, shim, managerMarker, uninstalled },
     winget: { ...winget, authenticode },
+    setup,
   }
 }

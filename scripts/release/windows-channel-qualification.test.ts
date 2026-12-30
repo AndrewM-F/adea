@@ -14,7 +14,7 @@ import {
   MIRROR,
   type Observed,
   pickArtifact,
-  previousTag,
+  previousTags,
   scoopReceipt,
   smokePassed,
   version,
@@ -47,6 +47,7 @@ const allGood: Observed = {
     uninstall: true,
     authenticode: false,
   },
+  setup: { overOpenApp: true, uninstall: true },
 }
 
 test('release tags compare as versions and the upgrade run starts from the newest older one', () => {
@@ -61,9 +62,9 @@ test('release tags compare as versions and the upgrade run starts from the newes
       {},
     ],
   }
-  expect(previousTag(ledger, tag)).toBe('v0.166.2')
-  expect(previousTag(ledger, 'v0.99.9')).toBeUndefined()
-  expect(previousTag(null, tag)).toBeUndefined()
+  expect(previousTags(ledger, tag)).toEqual(['v0.166.2', 'v0.99.9'])
+  expect(previousTags(ledger, 'v0.99.9')).toEqual([])
+  expect(previousTags(null, tag)).toEqual([])
 })
 
 test('a release asset must be listed exactly once with a size and digest', () => {
@@ -160,15 +161,25 @@ test('only WinGet install accepts package agreements and both commands run unatt
 })
 
 // Exercise the actual observer with a stateful PowerShell double. No OS commands run.
-function rehearsal(failure = '', windows = allGood.windows, savedPolicy = '') {
+function rehearsal(
+  failure = '',
+  windows = allGood.windows,
+  savedPolicy = '',
+  previous: Parameters<typeof observe>[2] | null = {
+    scoopManifest: 'older',
+    wingetDir: 'previous',
+    tag: 'v0.166.0',
+  }
+) {
   const events: string[] = []
+  const setups: string[] = []
   const policy: string[] = []
   let phase = 'fresh'
   let removed = false
   const seen = observe(
     plan,
     { scoopManifest: 'bucket', wingetDir: 'target' },
-    { scoopManifest: 'older', wingetDir: 'previous', tag: 'v0.166.0' },
+    previous ?? undefined,
     (script) => {
       function result(check: string, out = '') {
         const event = phase + ':' + check
@@ -183,6 +194,14 @@ function rehearsal(failure = '', windows = allGood.windows, savedPolicy = '') {
         policy.push(script)
         return result(policy.length === 1 ? 'allow' : 'restore', savedPolicy)
       }
+      if (script.includes('ELECTROBUN_INSTALLER_UI_AUTOCLOSE')) {
+        phase = 'setup' + setups.push(/v\d[\d.]+\d/.exec(script)![0])
+        removed = false
+        return result('run')
+      }
+      if (script.includes('Stop-Process') && !script.includes('Start-Process'))
+        return result('close')
+      if (script.includes('Get-Process') && !script.includes('Start-Process')) return result('open')
       if (script.startsWith('winget install ')) {
         if (script.includes("'previous'")) phase = 'previous'
         else if (phase === 'previous') phase = 'upgraded'
@@ -218,7 +237,7 @@ function rehearsal(failure = '', windows = allGood.windows, savedPolicy = '') {
       throw new Error('Unexpected observer command: ' + script)
     }
   )
-  return { seen, events, policy, receipt: wingetReceipt(plan, seen) }
+  return { seen, events, policy, setups, receipt: wingetReceipt(plan, seen) }
 }
 
 test('the native observer checks ownership and launch at the correct install phases', () => {
@@ -248,7 +267,43 @@ test('the native observer checks ownership and launch at the correct install pha
     'upgraded:path',
     'upgraded:restore',
     'upgraded:signature',
+    'setup1:run',
+    'setup1:open',
+    'setup2:run',
+    'setup2:version',
+    'setup2:uninstall',
+    'setup2:registration',
+    'setup2:path',
   ])
+})
+
+test('Setup is run over an Adea that is still open, and a failure says whether closing it helps', () => {
+  const good = rehearsal()
+  expect(good.setups).toEqual(['v0.166.0', 'v0.167.0'])
+  expect(good.seen.setup).toEqual({ overOpenApp: true, uninstall: true })
+  // Without an older release it runs over itself.
+  expect(rehearsal('', allGood.windows, '', null).setups).toEqual(['v0.167.0', 'v0.167.0'])
+
+  const log = spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    const refused = rehearsal('setup2:run')
+    expect(refused.seen.setup).toEqual({ overOpenApp: false, uninstall: true })
+    expect(refused.events.slice(-6)).toEqual([
+      'setup2:close',
+      'setup3:run',
+      'setup3:version',
+      'setup3:uninstall',
+      'setup3:registration',
+      'setup3:path',
+    ])
+    expect(log).toHaveBeenLastCalledWith('Setup works once Adea is closed')
+  } finally {
+    log.mockRestore()
+  }
+  // An Adea that never opened proves nothing.
+  expect(rehearsal('setup1:open').seen.setup.overOpenApp).toBeFalse()
+  for (const failure of ['setup1:run', 'setup2:run', 'setup2:version', 'setup2:uninstall'])
+    expect(smokePassed({ ...allGood, setup: rehearsal(failure).seen.setup }), failure).toBeFalse()
 })
 
 test('the unsigned Setup may start without a prompt nobody can answer, only during the WinGet run', () => {
