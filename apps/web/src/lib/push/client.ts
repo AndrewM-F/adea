@@ -1,4 +1,5 @@
 import {
+  defaultPushPreferences,
   isPushDecision,
   type PushDeviceView,
   type PushNoticeKind,
@@ -7,7 +8,7 @@ import {
   type PushPreferencesChange,
 } from '@adea-ai/types/push'
 
-import { setGlanceProgress } from '../native/glance'
+import { handOverProgress, progressHere, setGlanceProgress } from '../native/glance'
 import * as native from '../native/push'
 import { nativeShell } from '../native/shell'
 import type { SignedIn } from '../offline/session'
@@ -203,6 +204,19 @@ async function registeredBefore({ owner }: SignedIn) {
   return record?.owner === owner ? sameDevice(record) : {}
 }
 
+/** Registers a phone, with the work in progress it already shows by its own choice. */
+async function registerPhone(signedIn: SignedIn, address: Address): Promise<PushDeviceView> {
+  const before = await registeredBefore(signedIn)
+  const shows = await progressHere()
+  const device = await sendRegistration(
+    signedIn,
+    address,
+    shows ? { preferences: defaultPushPreferences, ...before, change: { progress: true } } : before
+  )
+  if (shows) handOverProgress()
+  return device
+}
+
 /** Turns notifications on. Call it from a tap: that is when browsers and phones may ask. */
 export async function enablePush(signedIn: SignedIn): Promise<PushState> {
   const support = currentSupport()
@@ -212,11 +226,7 @@ export async function enablePush(signedIn: SignedIn): Promise<PushState> {
     if (device === 'unsupported') return { state: 'unavailable', reason: 'unsupported' }
     return {
       state: 'on',
-      device: await sendRegistration(
-        signedIn,
-        nativeAddress(device),
-        await registeredBefore(signedIn)
-      ),
+      device: await registerPhone(signedIn, nativeAddress(device)),
     }
   }
   if (support !== 'web') return { state: 'unavailable', reason: support }
