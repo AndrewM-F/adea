@@ -1,11 +1,10 @@
 import { createSignal, onSettled, type Accessor } from 'solid-js'
 
-/** The time now in milliseconds, moved on every 15 seconds while its component is shown. */
+import { visibleInterval } from './visible-interval'
+
+/** The time now in milliseconds, moved every 15 seconds while attended and caught up on return. */
 export function createTickingClock(): Accessor<number> {
   const [now, setNow] = createSignal(Date.now())
-  onSettled(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000)
-    return () => clearInterval(timer)
-  })
+  onSettled(() => visibleInterval(() => setNow(Date.now()), 15_000))
   return now
 }
