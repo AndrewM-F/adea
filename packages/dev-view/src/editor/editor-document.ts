@@ -26,9 +26,25 @@ export type EditorDocument = Readonly<{
 export function documentFromRead(read: FileReadResult): EditorDocument {
   const bytes = read.bytes
   const hadBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
-  const body = hadBom ? bytes.slice(3) : bytes
+  const body = hadBom ? bytes.subarray(3) : bytes
   // A second byte-order mark is content; without `ignoreBOM` the decoder would drop it.
   let text = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(body)
+  // Pure LF text needs no per-line split and rebuild: the text is the decoded
+  // string minus the final break, and every break in it is an LF. Skipping the
+  // split/join avoids copying every line and the whole file just to reconstruct it.
+  if (text.indexOf('\r') === -1) {
+    const endsWithNewline = text.endsWith('\n')
+    let breaks = 0
+    for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) breaks += 1
+    const eols: LineEnding[] = Array.from({ length: breaks }, () => 'lf' as const)
+    if (endsWithNewline) text = text.slice(0, -1)
+    return {
+      text,
+      eols,
+      endsWithNewline,
+      hadBom,
+    }
+  }
   const eols: LineEnding[] = []
   let endsWithNewline = false
   // Split on LF; a CR right before it makes that break a CRLF. A CR anywhere
@@ -36,7 +52,8 @@ export function documentFromRead(read: FileReadResult): EditorDocument {
   const segments = text.split('\n')
   endsWithNewline = segments.length > 1 && segments[segments.length - 1] === ''
   if (endsWithNewline) segments.pop()
-  for (const [index, segment] of segments.entries()) {
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!
     const isLast = index === segments.length - 1
     if (segment.endsWith('\r') && (!isLast || endsWithNewline)) {
       eols.push('crlf')
@@ -158,14 +175,9 @@ export function readResultFromBytes(
   header: { entry: FileReadResult['entry']; offset?: string }
 ): FileReadResult {
   const hadBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
-  const body = hadBom ? bytes.slice(3) : bytes
-  let encoding: 'utf8' | 'binary' = 'utf8'
-  for (const byte of body) {
-    if (byte === 0) {
-      encoding = 'binary'
-      break
-    }
-  }
+  const body = hadBom ? bytes.subarray(3) : bytes
+  const hasNul = body.indexOf(0) !== -1
+  let encoding: 'utf8' | 'binary' = hasNul ? 'binary' : 'utf8'
   if (encoding === 'utf8') {
     try {
       new TextDecoder('utf-8', { fatal: true }).decode(body)
@@ -175,9 +187,11 @@ export function readResultFromBytes(
   }
   let lf = 0
   let crlf = 0
-  for (const [index, byte] of bytes.entries()) {
-    if (byte !== 0x0a) continue
-    if (index > 0 && bytes[index - 1] === 0x0d) crlf += 1
+  // Native byte scans instead of a per-byte iterator: an iterator allocates a
+  // two-element array for every byte of a multi-megabyte file.
+  const from = hadBom ? 3 : 0
+  for (let at = bytes.indexOf(0x0a, from); at !== -1; at = bytes.indexOf(0x0a, at + 1)) {
+    if (at > 0 && bytes[at - 1] === 0x0d) crlf += 1
     else lf += 1
   }
   const eol = lf + crlf === 0 ? 'none' : lf > 0 && crlf > 0 ? 'mixed' : crlf > 0 ? 'crlf' : 'lf'
