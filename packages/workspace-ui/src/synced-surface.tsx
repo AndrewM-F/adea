@@ -582,14 +582,14 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     const stopRefreshing = visibleInterval(() => {
       if (isOnline()) void refresh()
     }, props.refreshMs ?? SYNCED_REFRESH_MS)
-    const tick = setInterval(() => setNow(Date.now()), STALE_TICK_MS)
+    const stopStaleTick = visibleInterval(() => setNow(Date.now()), STALE_TICK_MS)
     if (typeof window !== 'undefined') {
       window.addEventListener('offline', wentOffline)
       window.addEventListener('online', cameOnline)
     }
     return () => {
       stopRefreshing()
-      clearInterval(tick)
+      stopStaleTick()
       if (typeof window !== 'undefined') {
         window.removeEventListener('offline', wentOffline)
         window.removeEventListener('online', cameOnline)
