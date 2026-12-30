@@ -528,6 +528,33 @@ describe('workspace event client', () => {
     expect(taken).toEqual(['c1'])
   })
 
+  test('a held, already-read created message drops the redundant account refreshes', () => {
+    const payload = { channelId: 'c', messageId: 'm', sequence: 42 }
+    const keysFor = (actorUserId: string) =>
+      queryKeysForEvent(
+        workspaceId,
+        'message.created',
+        { ...payload, actorUserId },
+        {
+          messageAdded: () => true,
+          readStateHoldsMessage: () => true,
+          selfUserId: 'me',
+        }
+      )
+    expect(keysFor('me')).not.toContainEqual(accountQueryKeys.summary)
+    expect(keysFor('me')).not.toContainEqual(accountQueryKeys.inboxAll)
+    expect(keysFor('someone-else')).not.toContainEqual(accountQueryKeys.summary)
+    expect(keysFor('someone-else')).toContainEqual(accountQueryKeys.inboxAll)
+    const unheld = queryKeysForEvent(
+      workspaceId,
+      'message.created',
+      { ...payload, actorUserId: 'me' },
+      { readStateChanged: () => true, readStateHoldsMessage: () => false, selfUserId: 'me' }
+    )
+    expect(unheld).toContainEqual(accountQueryKeys.summary)
+    expect(unheld).toContainEqual(accountQueryKeys.inboxAll)
+  })
+
   test("read marks touch only the reader's unread state", () => {
     const unread = [
       readStateQueryKeys.detail(workspaceId),

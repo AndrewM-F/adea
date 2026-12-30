@@ -24,6 +24,7 @@ import {
   createWorkspaceEventSubscription,
   refreshLocalConversation,
 } from './events'
+import { refetchModelReadinessOnReturn } from './model-connections'
 import { accountQueryKeys } from './query-keys'
 
 // Equal to `workspaceQueryKeys.bootstrap`; imported there it would pull the whole
@@ -140,6 +141,7 @@ function createWorkspaceQueryClient(worksOffline: boolean): QueryClient {
   )
 
   onCleanup(refetchAccountOnReturn(queryClient))
+  onCleanup(refetchModelReadinessOnReturn(queryClient))
   onCleanup(() => queryClient.clear())
 
   return queryClient

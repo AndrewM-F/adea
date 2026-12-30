@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import type {
   ApiModelFundingView,
   AgentHqModelConnectionsClient,
@@ -9,8 +9,10 @@ import {
   modelConnectionsQueryKeys,
   modelConnectionsQueryOptions,
   MODELS_STARTING_POLL_MS,
+  refetchModelReadinessOnReturn,
 } from '../../src/model-connections'
-import { QueryClient } from '@tanstack/solid-query'
+import { environmentManager, QueryClient, QueryObserver } from '@tanstack/solid-query'
+import { pageAttended } from '@adea-ai/state/visible-interval'
 
 test('model inventory cache identity is isolated between signed clients under one workspace', async () => {
   const first = { listModelConnections: async () => ({ owner: 'first' }) }
@@ -163,4 +165,76 @@ test('models a starting machine cannot tell yet are asked for again; other failu
   expect(after(new ModelMetadataUnavailable('READINESS_UNAVAILABLE'))).toBe(MODELS_STARTING_POLL_MS)
   expect(after(new ModelMetadataUnavailable('PROVIDER_POLICY_DENIED'))).toBe(false)
   expect(after(null)).toBe(false)
+})
+
+const readinessClient = (count: { calls: number }) =>
+  ({
+    listModelConnections: async () => {
+      count.calls += 1
+      throw new ModelMetadataUnavailable('READINESS_UNAVAILABLE')
+    },
+  }) as unknown as AgentHqModelConnectionsClient
+
+test('readiness polling slows tenfold while idle and resumes on return without slowing attended', async () => {
+  const page = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
+  })
+  environmentManager.setIsServer(() => false)
+  // Later than any clock instant an earlier test could have left in the module's input tracker.
+  jest.useFakeTimers({ now: Date.now() + 24 * 60 * 60_000 })
+  const stops: Array<() => void> = []
+  try {
+    // The input listener is installed lazily on the first attention read; in
+    // a browser that happens long before someone touches the page.
+    pageAttended()
+    globalThis.dispatchEvent(new Event('pointerdown'))
+    const measure = async (workspaceId: string) => {
+      const count = { calls: 0 }
+      const queryClient = new QueryClient()
+      const options = modelConnectionsQueryOptions.list(readinessClient(count), workspaceId)
+      const unsubscribe = new QueryObserver(queryClient, options).subscribe(() => undefined)
+      try {
+        await jest.advanceTimersByTimeAsync(0)
+        expect(count.calls).toBe(1)
+        count.calls = 0
+        await jest.advanceTimersByTimeAsync(60_000)
+        return count.calls
+      } finally {
+        unsubscribe()
+        queryClient.clear()
+      }
+    }
+
+    expect(await measure('attended-workspace')).toBe(12)
+    await jest.advanceTimersByTimeAsync(10 * 60_000 + 1)
+    expect(await measure('idle-workspace')).toBe(1)
+
+    const resumed = { calls: 0 }
+    const queryClient = new QueryClient()
+    const options = modelConnectionsQueryOptions.list(readinessClient(resumed), 'resumed-workspace')
+    const stopReturn = refetchModelReadinessOnReturn(queryClient)
+    stops.push(stopReturn)
+    const unsubscribe = new QueryObserver(queryClient, options).subscribe(() => undefined)
+    stops.push(() => {
+      unsubscribe()
+      queryClient.clear()
+    })
+    await jest.advanceTimersByTimeAsync(0)
+    expect(resumed.calls).toBe(1)
+    resumed.calls = 0
+    globalThis.dispatchEvent(new Event('pointerdown'))
+    await jest.advanceTimersByTimeAsync(0)
+    expect(resumed.calls).toBe(1)
+    await jest.advanceTimersByTimeAsync(60_000)
+    expect(resumed.calls).toBe(13)
+    expect(options.refetchInterval!({ state: { error: null } } as never)).toBe(false)
+  } finally {
+    for (let index = stops.length - 1; index >= 0; index -= 1) stops[index]!()
+    jest.useRealTimers()
+    environmentManager.setIsServer(() => typeof window === 'undefined')
+    if (page) Object.defineProperty(globalThis, 'document', page)
+    else Reflect.deleteProperty(globalThis, 'document')
+  }
 })
