@@ -14,6 +14,7 @@ type WatchSubscriber = Readonly<{
 type SharedWatch = Readonly<{
   subscribers: Set<WatchSubscriber>
   start: () => void
+  replay: (subscriber: WatchSubscriber) => void
   close: () => void
 }>
 
@@ -53,6 +54,7 @@ function createSharedWatch(
   let finished = false
   let inFlight = false
   let previous: GitWatchSnapshot | undefined
+  const delivered = new WeakMap<WatchSubscriber, GitWatchSnapshot>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let timerKind: 'poll' | 'refence' | undefined
   let paused: 'poll' | 'refence' | undefined
@@ -67,16 +69,35 @@ function createSharedWatch(
     timerKind = undefined
   }
 
-  function fanoutInvalidate(event: DevGitStatusInvalidated): void {
-    for (const subscriber of Array.from(subscribers)) {
-      if (!active) break
-      if (!subscribers.has(subscriber)) continue
-      try {
-        subscriber.invalidate(event)
-      } catch {
-        // One subscriber's callback must not stop the shared poller or the others.
-      }
+  function deliverSnapshot(subscriber: WatchSubscriber, snapshot: GitWatchSnapshot): void {
+    if (!active || finished || !subscribers.has(subscriber)) return
+    const last = delivered.get(subscriber)
+    delivered.set(subscriber, snapshot)
+    if (
+      snapshot.revision === (last?.revision ?? 0) &&
+      (!last || last.watcherId === snapshot.watcherId)
+    )
+      return
+    try {
+      subscriber.invalidate({
+        worktreeId,
+        generation,
+        revision: snapshot.revision,
+        reason: 'tree_changed',
+        directories: 'all',
+      })
+    } catch {
+      // One subscriber's callback must not stop the shared poller or the others.
     }
+  }
+
+  // A new subscriber must see the revision that the shared poller already
+  // observed, even when the host has no more changes. Replay without a network
+  // call, after subscription returns; a newer poll or unsubscribe wins the race.
+  function replay(subscriber: WatchSubscriber): void {
+    queueMicrotask(() => {
+      if (!hidden() && previous) deliverSnapshot(subscriber, previous)
+    })
   }
 
   function fanoutRefence(): void {
@@ -144,20 +165,10 @@ function createSharedWatch(
         return
       }
       if (snapshot.mode === 'degraded') delay = PEER_WATCH_RETRY_MS
-      // The host can restart and report a lower revision for the same worktree generation.
-      if (
-        snapshot.revision !== (previous?.revision ?? 0) ||
-        (previous && previous.watcherId !== snapshot.watcherId)
-      ) {
-        fanoutInvalidate({
-          worktreeId,
-          generation,
-          revision: snapshot.revision,
-          reason: 'tree_changed',
-          directories: 'all',
-        })
-      }
+      // Each subscriber has its own delivery cursor, including subscribers
+      // joining while hidden. Host restart / watcher changes remain invalidations.
       previous = snapshot
+      for (const subscriber of Array.from(subscribers)) deliverSnapshot(subscriber, snapshot)
     } catch (failure) {
       if (!active || finished) return
       const reply = failure as Extract<DevReply, { ok: false }> | undefined
@@ -230,7 +241,7 @@ function createSharedWatch(
     subscribers.clear()
   }
 
-  const watch: SharedWatch = { subscribers, start, close }
+  const watch: SharedWatch = { subscribers, start, replay, close }
   return watch
 }
 
@@ -248,6 +259,7 @@ export function watchPeerWorktree(
   let shared: SharedWatch
   if (existing) {
     existing.subscribers.add(subscriber)
+    existing.replay(subscriber)
     shared = existing
   } else {
     shared = createSharedWatch(runtime, scope, context, subscriber, (finished) => {
