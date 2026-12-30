@@ -26,7 +26,7 @@ import {
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 
 import { createAsyncResource } from '@adea-ai/state/async-resource'
-import { glanceSupported } from '../../../lib/native/glance'
+import { glanceSupported, progressHere, setProgressHere } from '../../../lib/native/glance'
 import { nativeShell } from '../../../lib/native/shell'
 import { confirmOfflineAccount } from '../../../lib/offline/account'
 import { onReconnect } from '../../../lib/offline/refetch'
@@ -55,7 +55,52 @@ const PROGRESS_ROW = {
   detail: 'Stays on your lock screen while tasks run',
 } as const satisfies (typeof ROWS)[number]
 
+/** Without a push the app reads the counts itself, which iOS allows only while it is open. */
+const PROGRESS_HERE_DETAIL = () =>
+  /\bAndroid\b/.test(navigator.userAgent)
+    ? 'On your lock screen while tasks run. Updates about every half hour.'
+    : 'On your lock screen while tasks run. Updates while Octy is open.'
+
 const place = () => (nativeShell() ? 'this phone' : 'this browser')
+
+/** Work in progress on a phone without notifications: the app shows it with no help from a push. */
+function ProgressHere() {
+  const [read, { refetch }] = createAsyncResource(progressHere)
+  const [chosen, setChosen] = createSignal<boolean>()
+
+  async function choose(enabled: boolean) {
+    setChosen(enabled)
+    try {
+      if (await setProgressHere(enabled)) return
+      notifyError("Allow notifications for Octy in your phone's settings", { key: 'push-settings' })
+    } catch {
+      notifyError("Couldn't save that", { key: 'push-settings' })
+    }
+    setChosen(undefined)
+    refetch()
+  }
+
+  return (
+    <RemoteSection title={`On ${place()}`}>
+      <ItemGroup listLabel="Lock screen">
+        <ItemGroupEntry
+          size="lg"
+          trailing={
+            <Toggle
+              checked={chosen() ?? read.latest ?? false}
+              onChange={(enabled: boolean) => void choose(enabled)}
+              aria-label={PROGRESS_ROW.label}
+              children={false}
+            />
+          }
+        >
+          <ItemTitle>{PROGRESS_ROW.label}</ItemTitle>
+          <ItemDescription>{PROGRESS_HERE_DETAIL()}</ItemDescription>
+        </ItemGroupEntry>
+      </ItemGroup>
+    </RemoteSection>
+  )
+}
 
 /**
  * Notifications on this phone or browser (adea#431): off until turned on here, then one switch per
@@ -127,6 +172,9 @@ export function NotificationsPage() {
 
   return (
     <RemotePage title="Notifications" back="/settings">
+      <Show when={glanceSupported() && state() && state()?.state !== 'on'}>
+        <ProgressHere />
+      </Show>
       <Switch>
         <Match when={!state() && read.error}>
           <EmptyState

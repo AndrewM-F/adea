@@ -20,10 +20,17 @@ async function simulateApp(page: Page, launchUrl?: string) {
   await page.addInitScript((url) => {
     const listeners: Record<string, (event: unknown) => void> = {}
     const calls: string[] = []
-    const answers: Record<string, () => unknown> = {
+    const answers: Record<string, (options: { enabled?: boolean }) => unknown> = {
       getLaunchUrl: () => (url ? { url } : undefined),
       minimizeApp: () => void calls.push('minimize'),
       impact: () => void calls.push('tap'),
+      checkPermissions: () => ({ receive: calls.includes('allow') ? 'granted' : 'prompt' }),
+      requestPermissions: () => {
+        calls.push('allow')
+        return { receive: 'granted' }
+      },
+      refresh: () => void calls.push('refresh'),
+      setProgress: (options) => void calls.push(`progress:${options.enabled}`),
     }
     Object.assign(window, {
       octyApp: { calls, emit: (name: string, event: unknown) => listeners[name]?.(event) },
@@ -40,8 +47,23 @@ async function simulateApp(page: Page, launchUrl?: string) {
             ],
           },
           { name: 'Haptics', methods: [{ name: 'impact', rtype: 'promise' }] },
+          {
+            name: 'PushNotifications',
+            methods: [
+              { name: 'checkPermissions', rtype: 'promise' },
+              { name: 'requestPermissions', rtype: 'promise' },
+            ],
+          },
+          {
+            name: 'Glance',
+            methods: [
+              { name: 'refresh', rtype: 'promise' },
+              { name: 'setProgress', rtype: 'promise' },
+            ],
+          },
         ],
-        nativePromise: async (_plugin: string, method: string) => answers[method]?.(),
+        nativePromise: async (_plugin: string, method: string, options: { enabled?: boolean }) =>
+          answers[method]?.(options),
         nativeCallback: async (
           _plugin: string,
           _method: string,
@@ -149,6 +171,32 @@ test.describe('in the app', () => {
     expect(await calls(page)).not.toContain('minimize')
     await emit(page, 'backButton', { canGoBack: true })
     await expect.poll(() => calls(page)).toContain('minimize')
+  })
+})
+
+test.describe('in an app that gets no notifications', () => {
+  test.use({
+    userAgent: 'Mozilla/5.0 (Linux; Android 16) OctyShell/2 (preview)',
+    viewport: { width: 390, height: 844 },
+  })
+
+  test('work in progress still turns on, for this phone alone', async ({ page }) => {
+    await mockAccount(page)
+    await simulateApp(page)
+    await open(page, '/settings/notifications')
+    await expect(page.getByText('No notifications here')).toBeVisible()
+    const progress = page.getByRole('switch', { name: 'Work in progress' })
+    await expect(progress).not.toBeChecked()
+    await expect.poll(() => calls(page)).not.toContain('allow')
+    await page.getByText('Work in progress', { exact: true }).scrollIntoViewIfNeeded()
+    await progress.click({ force: true })
+    await expect(progress).toBeChecked()
+    await expect.poll(() => calls(page)).toContain('progress:true')
+    const told = await calls(page)
+    expect(told.indexOf('allow')).toBeLessThan(told.indexOf('progress:true'))
+    await progress.click({ force: true })
+    await expect(progress).not.toBeChecked()
+    await expect.poll(() => calls(page)).toContain('progress:false')
   })
 })
 

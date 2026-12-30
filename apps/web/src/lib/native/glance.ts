@@ -35,3 +35,44 @@ export const refreshGlance = () => call((glance) => glance.refresh())
 export const clearGlance = () => call((glance) => glance.clear())
 export const setGlanceProgress = (enabled: boolean) =>
   call((glance) => glance.setProgress({ enabled }))
+
+/**
+ * Work in progress on a phone Octy sends no notifications to: the server knows no such device, so
+ * the choice is kept here. Signing out removes it with the other `octy:` keys.
+ */
+const PROGRESS_KEY = 'octy:progress-here'
+
+/** Android asks before any notification, this one too; a Live Activity needs no permission. */
+async function mayShowProgress(ask: boolean): Promise<boolean> {
+  if (!/\bAndroid\b/.test(navigator.userAgent)) return true
+  const { push } = await plugins()
+  const { receive } = await push.checkPermissions()
+  if (!ask || !receive.startsWith('prompt')) return receive === 'granted'
+  return (await push.requestPermissions()).receive === 'granted'
+}
+
+/** Whether work in progress shows here by this phone's own choice. */
+export async function progressHere(): Promise<boolean> {
+  return (
+    glanceSupported() &&
+    localStorage.getItem(PROGRESS_KEY) !== null &&
+    (await mayShowProgress(false).catch(() => false))
+  )
+}
+
+/** Turns it on or off here; false when the phone does not let Octy show it. Call it from a tap. */
+export async function setProgressHere(enabled: boolean): Promise<boolean> {
+  if (enabled && !(await mayShowProgress(true))) return false
+  const { glance } = await plugins()
+  await glance.setProgress({ enabled })
+  if (!enabled) {
+    localStorage.removeItem(PROGRESS_KEY)
+    return true
+  }
+  localStorage.setItem(PROGRESS_KEY, 'on')
+  await glance.refresh()
+  return true
+}
+
+/** The server holds the choice from now on, with the device's other ones. */
+export const handOverProgress = () => localStorage.removeItem(PROGRESS_KEY)
