@@ -221,6 +221,65 @@ describe('older transcript loading', () => {
     expect(reader.hasOlder()).toBe(false)
     reader.close()
   })
+  test('backfill merges sorted pages without sorting and bounds live sequence reads', () => {
+    let seqReads = 0
+    const liveEvents = Array.from({ length: 900 }, (_, index) => {
+      const value = event(index + 101)
+      return {
+        ...value,
+        get seq() {
+          seqReads += 1
+          return value.seq
+        },
+      }
+    })
+    const state: TranscriptAccumulator = {
+      ...initial(),
+      events: liveEvents,
+      expectedSequence: '1001',
+    }
+    const loaded = prependRuntimeHistory(state, {
+      runtimeSessionId: 'session-a',
+      generation: 1,
+      beforeSequence: '101',
+      retainedFromSequence: '1',
+      retainedThroughSequence: '1000',
+      historyStart: 'generation_start',
+      items: Array.from({ length: 100 }, (_, index) => event(index + 1)),
+    })
+    expect(seqReads).toBeLessThan(4500)
+    expect(loaded.events).toHaveLength(1_000)
+    expect(loaded.events[0]?.seq).toBe('1')
+    expect(loaded.events.at(-1)?.seq).toBe('1000')
+    expect(loaded.events.map((entry) => entry.seq)).toEqual(
+      Array.from({ length: 1_000 }, (_, index) => String(index + 1))
+    )
+  })
+  test('backfill gives the same window for sorted and shuffled live events', () => {
+    const live = Array.from({ length: 100 }, (_, index) => event(index + 901))
+    const historyPage: RuntimeEventHistoryPage = {
+      runtimeSessionId: 'session-a',
+      generation: 1,
+      beforeSequence: '901',
+      retainedFromSequence: '801',
+      retainedThroughSequence: '1000',
+      historyStart: 'retention_boundary',
+      items: Array.from({ length: 100 }, (_, index) => event(index + 801)),
+    }
+    const fromSorted = prependRuntimeHistory(
+      { ...initial(), events: live, expectedSequence: '1001' },
+      historyPage
+    )
+    const fromShuffled = prependRuntimeHistory(
+      { ...initial(), events: live.toReversed(), expectedSequence: '1001' },
+      historyPage
+    )
+    expect(fromShuffled.events.map((entry) => entry.seq)).toEqual(
+      fromSorted.events.map((entry) => entry.seq)
+    )
+    expect(fromSorted.events[0]?.seq).toBe('801')
+    expect(fromSorted.events.at(-1)?.seq).toBe('1000')
+  })
   test('backfill detects matching source event IDs only within the same source', () => {
     const state = initial()
     expect(() =>
