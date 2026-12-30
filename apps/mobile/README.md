@@ -55,7 +55,8 @@ the build works and notifications are off.
 Both apps have a home screen widget with two counts, the tasks that need the person and the tasks that
 work, and the time they were read. Counts older than an hour say "Not updated since". While
 Settings › Notifications › Work in progress is on, Android also keeps a notification with the same
-counts and iOS a Live Activity, for as long as there is work.
+counts and iOS a Live Activity, for as long as there is work. Android puts the notification back after
+a restart of the phone.
 
 No push carries a count. The app asks `GET /api/v1/account/glance` with the web view's own session
 cookie, so a sign-in that ended anywhere answers 401 and empties every surface. It asks:
@@ -69,8 +70,11 @@ The iOS widget has no sign-in, so it shows what the app wrote to the shared app 
 starts a Live Activity only while Octy is open. A push can update and end it, when the system lets the
 app run.
 
-`GlanceTest` covers the Android side on an emulator or a phone: `./gradlew connectedDebugAndroidTest` in
-`android/`. The iOS side has no test; check it on a real iPhone.
+`bun run --cwd apps/mobile android:test` runs the Android side on this computer, without a phone, and
+draws every widget size and the notification from sample counts into `android/app/build/previews`. In
+GitLab, `octy-android-check` keeps those pictures in its artifacts. The same `GlanceTest` runs on an
+emulator or a phone with `./gradlew connectedDebugAndroidTest` in `android/`. The iOS side has no test;
+check it on a real iPhone.
 
 ## Versions
 

@@ -12,10 +12,22 @@
     <string name="glance_label_working">Working</string>
     <string name="glance_label_needs_you">Needs you</string>
     <string name="glance_signed_out">Open Octy to see your tasks</string>
+    <string name="glance_open">Open Octy</string>
+    <string name="glance_hide">Hide</string>
     <string name="glance_sample_age">As of 9:41 AM</string>
-    <!-- 2:41 PM, or Dec 24, 2026 for another day -->
+    <!-- 2:41 PM, or Dec 24 for another day -->
     <string name="glance_as_of">As of %1$s</string>
     <string name="glance_stale">Not updated since %1$s</string>
+    <!-- The smallest widget has room for about 14 characters on a line. -->
+    <string name="glance_stale_short">Old: %1$s</string>
+    <string name="glance_none">No tasks running</string>
+    <string name="glance_none_short">All quiet</string>
+    <string name="glance_working_short">%1$s working</string>
+    <string name="glance_many">99+</string>
+    <plurals name="glance_needs_you_short">
+        <item quantity="one">%1$s needs you</item>
+        <item quantity="other">%1$s need you</item>
+    </plurals>
     <!-- 1 task needs you, 2 tasks working -->
     <string name="glance_both">%1$s, %2$s</string>
     <plurals name="glance_working">

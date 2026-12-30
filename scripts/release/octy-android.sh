@@ -45,3 +45,11 @@ grep -E '^(package|application-label|minSdkVersion|sdkVersion|targetSdkVersion):
 grep -q "^package: name='dev.adea.octy.preview' .*versionName='$version'" <<<"$badging" ||
   { echo "The APK is not Octy Preview $version"; exit 1; }
 (cd "$out" && sha256sum "$(basename "$apk")" | tee SHA256SUMS)
+
+# A merge request also runs the app's tests, which draw the widget and the notification from sample
+# counts, and keeps the pictures beside the APK. A release does not wait for them again.
+if [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then
+  cd "$root/apps/mobile"
+  bun run android:test
+  cp -R android/app/build/previews "$out/previews"
+fi

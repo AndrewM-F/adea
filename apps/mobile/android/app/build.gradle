@@ -52,6 +52,24 @@ android {
     }
 }
 
+// The same tests run on this computer (Robolectric) and on a phone or an emulator.
+android.sourceSets {
+    test.java.srcDirs += 'src/sharedTest/java'
+    androidTest.java.srcDirs += 'src/sharedTest/java'
+}
+android.testOptions.unitTests {
+    includeAndroidResources = true
+    all {
+        maxHeapSize = '2g'
+        // GlancePreviewTest draws every surface here.
+        systemProperty 'octy.previews', layout.buildDirectory.dir('previews').get().asFile.path
+        testLogging {
+            events 'passed', 'failed', 'skipped'
+            exceptionFormat = 'full'
+        }
+    }
+}
+
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
@@ -62,6 +80,8 @@ dependencies {
     // The push plugin's own library, which OctyMessagingService extends.
     implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    testImplementation "org.robolectric:robolectric:$robolectricVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
 }

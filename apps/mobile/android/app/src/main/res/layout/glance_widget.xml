@@ -9,11 +9,11 @@
     android:clipToOutline="true"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="12dp"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp"
     tools:targetApi="31">
 
     <LinearLayout
-        android:id="@+id/glance_counts"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:baselineAligned="false"
@@ -23,7 +23,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:layout_weight="6"
             android:orientation="vertical">
 
             <TextView
@@ -42,16 +42,17 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="@string/glance_label_needs_you"
                 android:textColor="@color/glance_text"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:layout_weight="5"
             android:orientation="vertical">
 
             <TextView
@@ -70,18 +71,32 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="@string/glance_label_working"
                 android:textColor="@color/glance_text"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
         </LinearLayout>
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_stat_octy"
+            android:tint="@color/glance_accent"
+            tools:ignore="UseAppTint" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/glance_age"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="26dp"
+        android:autoSizeMaxTextSize="12sp"
+        android:autoSizeMinTextSize="8sp"
+        android:autoSizeStepGranularity="0.5sp"
+        android:autoSizeTextType="uniform"
         android:ellipsize="end"
+        android:includeFontPadding="false"
         android:maxLines="2"
         android:text="@string/glance_sample_age"
         android:textColor="@color/glance_muted"
