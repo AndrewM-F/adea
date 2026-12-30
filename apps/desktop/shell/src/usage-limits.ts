@@ -393,17 +393,21 @@ function windowKind(seconds: number | undefined): UsageWindowKind | undefined {
 const FIVE_HOURS = 5 * 3600
 const WEEK = 7 * 24 * 3600
 
-function readJsonFile(path: string): Json | undefined {
+function readJsonFile(path: string, memo?: ReadMemo): Json | undefined {
+  if (memo?.json.has(path)) return memo.json.get(path)
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
-    return isObject(parsed) ? parsed : undefined
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
   } catch {
-    return undefined
+    parsed = undefined
   }
+  const value = isObject(parsed) ? parsed : undefined
+  memo?.json.set(path, value)
+  return value
 }
 
-function readAuthFileKeys(path: string, names: readonly string[]): string[] {
-  const auth = readJsonFile(path)
+function readAuthFileKeys(path: string, names: readonly string[], memo?: ReadMemo): string[] {
+  const auth = readJsonFile(path, memo)
   if (!auth) return []
   const found: string[] = []
   for (const name of names) {
@@ -940,6 +944,36 @@ const readingTime = (reading: Reading, fetchedAt: number) =>
 const isReading = (value: unknown): value is Reading =>
   isObject(value) && typeof value.state === 'string' && Array.isArray(value.windows)
 
+/**
+ * What one poll has already read. Home asks for every provider's rows every 30 seconds while their
+ * answers are still cached; on that path the same auth files, CLI lookups, keyring entries and
+ * account ids are otherwise read several times per poll. One memo per poll keeps a poll's view
+ * consistent and leaves every new poll free to see files, keys and sign-ins changed since.
+ */
+type ReadMemo = Readonly<{
+  exists: Map<string, boolean>
+  json: Map<string, Json | undefined>
+  cli: Map<RenewableProvider, string | undefined>
+  keys: Map<UsageLimitProvider, string | undefined>
+  identity: Map<'claude' | 'codex', ProviderAccountIdentity>
+  withoutConsent: Map<UsageLimitProvider, boolean>
+}>
+
+const newReadMemo = (): ReadMemo => ({
+  exists: new Map(),
+  json: new Map(),
+  cli: new Map(),
+  keys: new Map(),
+  identity: new Map(),
+  withoutConsent: new Map(),
+})
+
+function cachedExists(path: string, memo?: ReadMemo): boolean {
+  if (!memo) return existsSync(path)
+  if (!memo.exists.has(path)) memo.exists.set(path, existsSync(path))
+  return memo.exists.get(path)!
+}
+
 async function securityRun(args: readonly string[]): Promise<{ code: number; out: string }> {
   try {
     const proc = Bun.spawn(['/usr/bin/security', ...args], {
@@ -1197,12 +1231,21 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       Object.fromEntries([...cache].map(([provider, entry]) => [provider, entry]))
     )
 
-  const storedKey = (provider: UsageLimitProvider): string | undefined => {
+  const storedKey = (provider: UsageLimitProvider, memo?: ReadMemo): string | undefined => {
+    if (memo?.keys.has(provider)) return memo.keys.get(provider)
+    let value: string | undefined
     try {
-      return input.keys?.get(provider)
+      value = input.keys?.get(provider)
     } catch {
-      return undefined
+      value = undefined
     }
+    memo?.keys.set(provider, value)
+    return value
+  }
+  const cliFor = (provider: RenewableProvider, memo?: ReadMemo): string | undefined => {
+    if (!memo) return findCli(provider)
+    if (!memo.cli.has(provider)) memo.cli.set(provider, findCli(provider))
+    return memo.cli.get(provider)
   }
 
   // ----- where each sign-in lives -----
@@ -1249,12 +1292,13 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   function hasPossibleKey(
     provider: UsageLimitProvider,
     envVars: readonly string[],
-    paths: readonly string[]
+    paths: readonly string[],
+    memo?: ReadMemo
   ): boolean {
     return (
-      storedKey(provider) !== undefined ||
+      storedKey(provider, memo) !== undefined ||
       envVars.some((name) => Object.hasOwn(env, name)) ||
-      paths.some((path) => existsSync(path))
+      paths.some((path) => cachedExists(path, memo))
     )
   }
 
@@ -1275,25 +1319,45 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return keys
   }
 
-  const usesKeychain = () => platform === 'darwin' && !existsSync(claudeFile())
+  /** Whether a connected provider has any usable key, stopping before reading every source. */
+  function providerHasKey(provider: keyof typeof providerKeySources, memo?: ReadMemo): boolean {
+    const stored = storedKey(provider, memo)
+    if (typeof stored === 'string' && stored.trim()) return true
+    if (!hostSignIns) return false
+    const options = providerKeySources[provider]
+    for (const name of options.envVars) {
+      const value = env[name]
+      if (typeof value === 'string' && value.trim()) return true
+    }
+    for (const path of providerAuthPaths(options))
+      if (readAuthFileKeys(path, options.authNames, memo).length > 0) return true
+    return false
+  }
 
-  async function detected(provider: UsageLimitProvider, connected: boolean): Promise<boolean> {
+  const usesKeychain = (memo?: ReadMemo) =>
+    platform === 'darwin' && !cachedExists(claudeFile(), memo)
+
+  async function detected(
+    provider: UsageLimitProvider,
+    connected: boolean,
+    memo?: ReadMemo
+  ): Promise<boolean> {
     // An isolated profile looks only at what was pasted into it: no Keychain item, file or
     // environment key of the real install is even checked for.
-    if (!hostSignIns) return storedKey(provider) !== undefined
+    if (!hostSignIns) return storedKey(provider, memo) !== undefined
     switch (provider) {
       case 'claude':
-        return usesKeychain() ? keychainHas(CLAUDE_KEYCHAIN) : existsSync(claudeFile())
+        return usesKeychain(memo) ? keychainHas(CLAUDE_KEYCHAIN) : cachedExists(claudeFile(), memo)
       case 'codex':
-        return existsSync(codexAuth())
+        return cachedExists(codexAuth(), memo)
       case 'antigravity':
-        return findCli('antigravity') !== undefined
+        return cliFor('antigravity', memo) !== undefined
       case 'grok':
-        return existsSync(grokAuth()) && findCli('grok') !== undefined
+        return cachedExists(grokAuth(), memo) && cliFor('grok', memo) !== undefined
       case 'opencode':
         return connected
-          ? openCodeKey() !== undefined
-          : hasPossibleKey(provider, openCodeKeyEnv, [openCodeAuth()])
+          ? openCodeHasKey(memo)
+          : hasPossibleKey(provider, openCodeKeyEnv, [openCodeAuth()], memo)
       case 'minimax':
       case 'deepseek':
       case 'openrouter':
@@ -1301,8 +1365,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       case 'kilo': {
         const options = providerKeySources[provider]
         return connected
-          ? providerApiKeys(provider).length > 0
-          : hasPossibleKey(provider, options.envVars, providerAuthPaths(options))
+          ? providerHasKey(provider, memo)
+          : hasPossibleKey(provider, options.envVars, providerAuthPaths(options), memo)
       }
     }
   }
@@ -1312,23 +1376,37 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
    * OpenCode's own login (its Go key before its Zen key). The usage endpoint answers only a key of
    * a workspace with Go, so each is tried until one is accepted.
    */
-  function openCodeKeys(): string[] {
+  function openCodeKeys(memo?: ReadMemo): string[] {
     const keys: string[] = []
     const add = (value: unknown) => {
       const key = typeof value === 'string' ? value.trim() : ''
       if (key && !keys.includes(key)) keys.push(key)
     }
-    add(storedKey('opencode'))
+    add(storedKey('opencode', memo))
     if (!hostSignIns) return keys
     for (const name of openCodeKeyEnv) add(env[name])
-    const auth = readJsonFile(openCodeAuth())
+    const auth = readJsonFile(openCodeAuth(), memo)
     for (const name of ['opencode-go', 'opencode']) {
       const entry = auth?.[name]
       if (isObject(entry)) add(entry.key)
     }
     return keys
   }
-  const openCodeKey = (): string | undefined => openCodeKeys()[0]
+  function openCodeHasKey(memo?: ReadMemo): boolean {
+    const stored = storedKey('opencode', memo)
+    if (typeof stored === 'string' && stored.trim()) return true
+    if (!hostSignIns) return false
+    for (const name of openCodeKeyEnv) {
+      const value = env[name]
+      if (typeof value === 'string' && value.trim()) return true
+    }
+    const auth = readJsonFile(openCodeAuth(), memo)
+    for (const name of ['opencode-go', 'opencode']) {
+      const entry = auth?.[name]
+      if (isObject(entry) && typeof entry.key === 'string' && entry.key.trim()) return true
+    }
+    return false
+  }
 
   /**
    * A sign-in read with no click: the token file Codex keeps, Claude Code's credentials file (Linux
@@ -1336,12 +1414,18 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
    * goes only to its own provider, so Home shows these as soon as they exist (docs/privacy.md). The
    * macOS Keychain item and an OpenCode key wait for Connect.
    */
-  function readsWithoutConsent(provider: UsageLimitProvider): boolean {
-    if (!hostSignIns) return false
-    if (provider === 'codex') return existsSync(codexAuth())
-    if (provider === 'claude') return !usesKeychain() && existsSync(claudeFile())
-    if (provider === 'grok') return existsSync(grokAuth()) && findCli('grok') !== undefined
-    return false
+  function readsWithoutConsent(provider: UsageLimitProvider, memo?: ReadMemo): boolean {
+    if (memo?.withoutConsent.has(provider)) return memo.withoutConsent.get(provider)!
+    let result = false
+    if (hostSignIns) {
+      if (provider === 'codex') result = cachedExists(codexAuth(), memo)
+      else if (provider === 'claude')
+        result = !usesKeychain(memo) && cachedExists(claudeFile(), memo)
+      else if (provider === 'grok')
+        result = cachedExists(grokAuth(), memo) && cliFor('grok', memo) !== undefined
+    }
+    memo?.withoutConsent.set(provider, result)
+    return result
   }
 
   /**
@@ -1349,10 +1433,10 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
    * survives restarts and updates). Otherwise on for a pasted key and for a sign-in that needs no
    * consent, and off for the rest until Connect.
    */
-  function isConnected(provider: UsageLimitProvider, stored: Stored): boolean {
+  function isConnected(provider: UsageLimitProvider, stored: Stored, memo?: ReadMemo): boolean {
     const choice = stored.connected?.[provider]
     if (choice !== undefined) return choice
-    return storedKey(provider) !== undefined || readsWithoutConsent(provider)
+    return storedKey(provider, memo) !== undefined || readsWithoutConsent(provider, memo)
   }
 
   // ----- requests -----
@@ -1767,10 +1851,10 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     kilo: readKilo,
   }
 
-  function fetchProvider(provider: UsageLimitProvider): Promise<Cached> {
+  function fetchProvider(provider: UsageLimitProvider, memo?: ReadMemo): Promise<Cached> {
     const running = inFlight.get(provider)
     if (running) return running
-    const accountKey = signedInKey(provider)
+    const accountKey = signedInKey(provider, memo)
     const job: Promise<Cached> = readers[provider]()
       .catch((error): Reading => ({
         state: 'error',
@@ -1806,24 +1890,25 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
 
   async function read(options?: Readonly<{ refresh?: boolean }>) {
     const stored = readStored()
+    const memo = newReadMemo()
     const own = await Promise.all(
       USAGE_LIMIT_PROVIDERS.map(async (provider): Promise<UsageLimitAccount> => {
-        const connected = isConnected(provider, stored)
-        const found = await detected(provider, connected)
+        const connected = isConnected(provider, stored, memo)
+        const found = await detected(provider, connected, memo)
         const base = {
           provider,
           kind: KINDS[provider],
           family: FAMILIES[provider],
           label: LABELS[provider],
-          source: sourceLabel(provider),
+          source: sourceLabel(provider, memo),
           detected: found,
           connected,
           needsConsent:
             stored.connected?.[provider] !== true &&
-            storedKey(provider) === undefined &&
-            !readsWithoutConsent(provider),
+            storedKey(provider, memo) === undefined &&
+            !readsWithoutConsent(provider, memo),
           acceptsKey: ACCEPTS_KEY.has(provider),
-          hasKey: storedKey(provider) !== undefined,
+          hasKey: storedKey(provider, memo) !== undefined,
         }
         if (!found) {
           // Grok Build's file is never opened, so nothing says whether the next sign-in is the same
@@ -1832,24 +1917,24 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           return {
             ...base,
             state: 'missing',
-            ...renewOffer(provider, 'missing'),
-            ...installOffer(provider),
-            message: missingText(provider),
+            ...renewOffer(provider, 'missing', memo),
+            ...installOffer(provider, memo),
+            message: missingText(provider, memo),
             windows: [],
           }
         }
         if (!connected) return { ...base, state: 'off', windows: [] }
-        const identity = identityFields(provider)
+        const identity = identityFields(provider, memo)
         let entry = cache.get(provider)
         // Signed in to another account since: the old one's figures are not this one's.
-        if (entry && !sameAccount(entry, signedInKey(provider))) {
+        if (entry && !sameAccount(entry, identity.accountKey)) {
           entry = undefined
           accountSince.set(provider, now())
           cache.delete(provider)
           inFlight.delete(provider)
         }
         if (!entry || now() >= nextReadAt(entry)) {
-          const job = fetchProvider(provider)
+          const job = fetchProvider(provider, memo)
           // Due but present: answer now and let the next read pick up the new figures.
           if (!entry || options?.refresh) entry = await job
         }
@@ -1864,7 +1949,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         return {
           ...base,
           state: reading.state,
-          ...renewOffer(provider, reading.state),
+          ...renewOffer(provider, reading.state, memo),
           ...(plan ? { plan } : {}),
           ...(reading.message ? { message: reading.message } : {}),
           windows: resetPassed((good?.reading ?? reading).windows, now()),
@@ -1880,29 +1965,36 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
       })
     )
     const profiles = await Promise.all(
-      (input.profiles?.() ?? []).map((profile) => readProfile(profile, stored, options))
+      (input.profiles?.() ?? []).map((profile) => readProfile(profile, stored, options, memo))
     )
     return markSameAccounts([...own, ...profiles])
   }
 
   /** The machine's own Claude Code or Codex sign-in's account, from the tool's own files. */
-  function systemIdentity(provider: 'claude' | 'codex'): ProviderAccountIdentity {
+  function systemIdentity(provider: 'claude' | 'codex', memo?: ReadMemo): ProviderAccountIdentity {
     if (!hostSignIns) return { state: 'unverified' }
-    return provider === 'codex'
-      ? codexAccountIdentity(codexAuth())
-      : claudeAccountIdentity(
-          env.CLAUDE_CONFIG_DIR
-            ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
-            : join(home, '.claude.json')
-        )
+    const cached = memo?.identity.get(provider)
+    if (cached) return cached
+    const identity =
+      provider === 'codex'
+        ? codexAccountIdentity(codexAuth())
+        : claudeAccountIdentity(
+            env.CLAUDE_CONFIG_DIR
+              ? join(env.CLAUDE_CONFIG_DIR, '.claude.json')
+              : join(home, '.claude.json')
+          )
+    memo?.identity.set(provider, identity)
+    return identity
   }
   /** The account a provider's cached figures belong to, where its tool says which. */
-  const signedInKey = (provider: UsageLimitProvider) => identityFields(provider).accountKey
+  const signedInKey = (provider: UsageLimitProvider, memo?: ReadMemo) =>
+    identityFields(provider, memo).accountKey
   function identityFields(
-    provider: UsageLimitProvider
+    provider: UsageLimitProvider,
+    memo?: ReadMemo
   ): Pick<UsageLimitAccount, 'identity' | 'accountKey'> {
     if (provider !== 'claude' && provider !== 'codex') return {}
-    const identity = systemIdentity(provider)
+    const identity = systemIdentity(provider, memo)
     return identity.state === 'verified'
       ? { identity: 'verified', accountKey: identity.accountKey }
       : { identity: 'unverified' }
@@ -1913,8 +2005,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const profileCache = new Map<string, Cached>()
   const profileInFlight = new Map<string, Promise<Cached>>()
 
-  async function profileDetected(profile: UsageProfileSource): Promise<boolean> {
-    if (existsSync(profileFile(profile))) return true
+  async function profileDetected(profile: UsageProfileSource, memo?: ReadMemo): Promise<boolean> {
+    if (cachedExists(profileFile(profile), memo)) return true
     return (
       profile.family === 'claude-code' &&
       platform === 'darwin' &&
@@ -1960,13 +2052,14 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   async function readProfile(
     profile: UsageProfileSource,
     stored: Stored,
-    options?: Readonly<{ refresh?: boolean }>
+    options?: Readonly<{ refresh?: boolean }>,
+    memo?: ReadMemo
   ): Promise<UsageLimitAccount> {
     const provider: UsageLimitProvider = profile.family === 'codex' ? 'codex' : 'claude'
-    const found = await profileDetected(profile)
+    const found = await profileDetected(profile, memo)
     // A file sign-in reads with no click; a macOS Keychain item waits for Connect, as the
     // machine's own does.
-    const noConsent = existsSync(profileFile(profile))
+    const noConsent = cachedExists(profileFile(profile), memo)
     const connected = stored.profiles?.[profile.id] ?? noConsent
     const identity =
       profile.family === 'codex'
@@ -2027,19 +2120,20 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   /** The sign-in button a row offers: only for a tool found here that can renew or sign in. */
   function renewOffer(
     provider: UsageLimitProvider,
-    state: UsageLimitState
+    state: UsageLimitState,
+    memo?: ReadMemo
   ): { renew?: UsageLimitRenew } {
     // Renewing runs the real install's own tool on its real sign-in: never from an isolated profile.
     if (!hostSignIns) return {}
     if (!isRenewable(provider) || (state !== 'expired' && state !== 'missing')) return {}
-    if (!findCli(provider)) return {}
+    if (!cliFor(provider, memo)) return {}
     // Claude Code renews an expired token by itself; anything else needs its browser sign-in.
     return { renew: provider === 'claude' && state === 'expired' ? 'renew' : 'sign_in' }
   }
 
   /** Where to get a tool that is not here, for a row that has no other way to connect. */
-  function installOffer(provider: UsageLimitProvider): { installUrl?: string } {
-    return provider === 'grok' && hostSignIns && !findCli('grok')
+  function installOffer(provider: UsageLimitProvider, memo?: ReadMemo): { installUrl?: string } {
+    return provider === 'grok' && hostSignIns && !cliFor('grok', memo)
       ? { installUrl: GROK_INSTALL_URL }
       : {}
   }
@@ -2096,8 +2190,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return read()
   }
 
-  function sourceLabel(provider: UsageLimitProvider): string {
-    if (ACCEPTS_KEY.has(provider) && storedKey(provider)) return 'API key'
+  function sourceLabel(provider: UsageLimitProvider, memo?: ReadMemo): string {
+    if (ACCEPTS_KEY.has(provider) && storedKey(provider, memo)) return 'API key'
     return {
       claude: 'Claude Code sign-in',
       codex: 'Codex sign-in',
@@ -2112,21 +2206,31 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     }[provider]
   }
 
-  function missingText(provider: UsageLimitProvider): string {
+  function missingText(provider: UsageLimitProvider, memo?: ReadMemo): string {
     if (!hostSignIns)
       return ACCEPTS_KEY.has(provider) ? 'Paste a key for this profile' : 'Not read in this profile'
-    return {
-      claude: findCli('claude') ? 'Sign in to Claude Code' : 'Install Claude Code to sign in',
-      codex: findCli('codex') ? 'Sign in to Codex with ChatGPT' : 'Install Codex to sign in',
-      antigravity: 'Install and sign in to Antigravity',
-      grok: findCli('grok') ? 'Sign in to Grok Build' : 'Install Grok Build to sign in',
-      opencode: 'Add an OpenCode key',
-      minimax: 'Add a MiniMax API key',
-      deepseek: 'Add a DeepSeek API key',
-      openrouter: 'Add an OpenRouter API key',
-      moonshot: 'Add a Moonshot API key',
-      kilo: 'Add a Kilo API key',
-    }[provider]
+    switch (provider) {
+      case 'claude':
+        return cliFor('claude', memo) ? 'Sign in to Claude Code' : 'Install Claude Code to sign in'
+      case 'codex':
+        return cliFor('codex', memo) ? 'Sign in to Codex with ChatGPT' : 'Install Codex to sign in'
+      case 'antigravity':
+        return 'Install and sign in to Antigravity'
+      case 'grok':
+        return cliFor('grok', memo) ? 'Sign in to Grok Build' : 'Install Grok Build to sign in'
+      case 'opencode':
+        return 'Add an OpenCode key'
+      case 'minimax':
+        return 'Add a MiniMax API key'
+      case 'deepseek':
+        return 'Add a DeepSeek API key'
+      case 'openrouter':
+        return 'Add an OpenRouter API key'
+      case 'moonshot':
+        return 'Add a Moonshot API key'
+      case 'kilo':
+        return 'Add a Kilo API key'
+    }
   }
 
   async function connect(

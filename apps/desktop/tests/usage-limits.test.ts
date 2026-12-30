@@ -780,6 +780,194 @@ describe('the host', () => {
     expect(requests).toHaveLength(1)
   })
 
+  test('a cached warm poll reads each sign-in, file and key once', async () => {
+    const home = tempDir()
+    const stateDir = join(home, 'usage')
+    write(join(home, '.claude', '.credentials.json'), {
+      claudeAiOauth: {
+        accessToken: ['claude', 'token'].join('-'),
+        expiresAt: NOW + 3_600_000,
+        subscriptionType: 'max',
+      },
+    })
+    write(join(home, '.claude.json'), {
+      oauthAccount: {
+        accountUuid: '00000000-0000-4000-8000-000000000011',
+        organizationUuid: '00000000-0000-4000-8000-000000000012',
+      },
+      projects: { filler: 'x'.repeat(20_000) },
+    })
+    write(join(home, '.codex', 'auth.json'), {
+      tokens: {
+        access_token: ['codex', 'token'].join('-'),
+        account_id: 'acct-1',
+        id_token: jwt({
+          'https://api.openai.com/auth': {
+            chatgpt_user_id: 'user-codex',
+            chatgpt_account_id: 'acct-1',
+          },
+        }),
+      },
+    })
+    write(join(home, '.grok', 'auth.json'), { token: ['grok', 'token'].join('-') })
+    write(join(home, '.local', 'share', 'opencode', 'auth.json'), {
+      'opencode-go': { key: ['oc', 'secret'].join('-') },
+    })
+    write(join(home, '.local', 'share', 'kilo', 'auth.json'), {
+      kilo: { key: ['kilo', 'secret'].join('-') },
+    })
+    write(join(home, '.pi', 'agent', 'auth.json'), {
+      deepseek: { key: ['deepseek', 'secret'].join('-') },
+      openrouter: { key: ['openrouter', 'secret'].join('-') },
+      moonshot: { key: ['moonshot', 'secret'].join('-') },
+      minimax: { key: ['minimax', 'secret'].join('-') },
+    })
+    const claudeProfile = {
+      id: '00000000-0000-4000-8000-000000000101',
+      family: 'claude-code' as const,
+      label: 'Work',
+      home: join(home, 'provider-profiles', '00000000-0000-4000-8000-000000000101'),
+    }
+    const codexProfile = {
+      id: '00000000-0000-4000-8000-000000000102',
+      family: 'codex' as const,
+      label: 'Team',
+      home: join(home, 'provider-profiles', '00000000-0000-4000-8000-000000000102'),
+    }
+    write(join(claudeProfile.home, '.credentials.json'), {
+      claudeAiOauth: {
+        accessToken: ['profile', 'claude', 'token'].join('-'),
+        expiresAt: NOW + 3_600_000,
+      },
+    })
+    write(join(claudeProfile.home, '.claude.json'), {
+      oauthAccount: { accountUuid: '00000000-0000-4000-8000-000000000201' },
+    })
+    write(join(codexProfile.home, 'auth.json'), {
+      tokens: {
+        access_token: ['profile', 'codex', 'token'].join('-'),
+        account_id: 'acct-profile',
+        id_token: jwt({
+          'https://api.openai.com/auth': {
+            chatgpt_user_id: 'user-profile',
+            chatgpt_account_id: 'acct-profile',
+          },
+        }),
+      },
+    })
+    const keys = new Map<string, string>([
+      ['opencode', ['oc', 'secret'].join('-')],
+      ['minimax', ['minimax', 'secret'].join('-')],
+      ['deepseek', ['deepseek', 'secret'].join('-')],
+      ['openrouter', ['openrouter', 'secret'].join('-')],
+      ['moonshot', ['moonshot', 'secret'].join('-')],
+      ['kilo', ['kilo', 'secret'].join('-')],
+    ])
+    let keyGets = 0
+    let findCliCalls = 0
+    let fetches = 0
+    const host = createUsageLimitsHost({
+      stateDir,
+      home,
+      platform: 'linux',
+      env: {},
+      now: () => NOW,
+      keys: {
+        get: (provider) => {
+          keyGets += 1
+          return keys.get(provider)
+        },
+        set: (provider, value) => void keys.set(provider, value),
+        delete: (provider) => void keys.delete(provider),
+      },
+      findCli: (provider) => {
+        findCliCalls += 1
+        return provider === 'claude'
+          ? '/bin/claude'
+          : provider === 'codex'
+            ? '/bin/codex'
+            : undefined
+      },
+      profiles: () => [claudeProfile, codexProfile],
+      fetch: async (url) => {
+        fetches += 1
+        const hostname = new URL(url).hostname
+        if (hostname === 'api.anthropic.com')
+          return { status: 200, json: async () => ({ five_hour: { utilization: 20 } }) }
+        if (hostname === 'chatgpt.com')
+          return {
+            status: 200,
+            json: async () => ({
+              rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18_000 } },
+            }),
+          }
+        if (hostname === 'opencode.ai')
+          return { status: 200, json: async () => ({ usage: { rolling: { percent: 5 } } }) }
+        if (hostname === 'api.deepseek.com')
+          return {
+            status: 200,
+            json: async () => ({ balance_infos: [{ currency: 'USD', total_balance: '1' }] }),
+          }
+        if (hostname === 'openrouter.ai')
+          return { status: 200, json: async () => ({ data: { limit: 10, usage: 1 } }) }
+        if (hostname === 'api.moonshot.ai')
+          return { status: 200, json: async () => ({ data: { available_balance: 2 } }) }
+        if (hostname === 'api.minimax.io')
+          return { status: 200, json: async () => ({ model_remains: [] }) }
+        if (hostname === 'api.kilo.ai')
+          return { status: 200, json: async () => ({ data: { balance: 2 } }) }
+        return { status: 404 }
+      },
+    })
+    const first = await host.read({ refresh: true })
+    expect(first).toHaveLength(12)
+    const spy = spyOn(fs, 'readFileSync')
+    keyGets = 0
+    findCliCalls = 0
+    fetches = 0
+    let warm: Awaited<ReturnType<typeof host.read>>
+    let readPaths: string[]
+    try {
+      warm = await host.read()
+      readPaths = spy.mock.calls.map((call) => String(call[0]).slice(home.length))
+    } finally {
+      spy.mockRestore()
+    }
+    expect(warm).toEqual(first)
+    // Per poll, not per provider: the store, each sign-in's own files, and each profile once.
+    expect(readPaths.toSorted()).toEqual(
+      [
+        '/.claude.json',
+        '/.codex/auth.json',
+        '/usage/limits.json',
+        `/provider-profiles/${claudeProfile.id}/.claude.json`,
+        `/provider-profiles/${codexProfile.id}/auth.json`,
+      ].toSorted()
+    )
+    // One key-store read per provider (was once per lookup) and one CLI probe per missing tool.
+    expect(keyGets).toBe(10)
+    expect(findCliCalls).toBe(2)
+    expect(fetches).toBe(0)
+    // A later poll is not served from the previous poll's memo: sign-in and key changes show up.
+    write(join(home, '.claude.json'), {
+      oauthAccount: { accountUuid: '00000000-0000-4000-8000-000000000099' },
+    })
+    keys.delete('deepseek')
+    const later = await host.read()
+    const claude = later.find(
+      (account) => account.provider === 'claude' && account.profileId === undefined
+    )!
+    expect(claude.identity).toBe('verified')
+    expect(claude.accountKey).not.toBe(
+      first.find((account) => account.provider === 'claude' && account.profileId === undefined)!
+        .accountKey
+    )
+    expect(later.find((account) => account.provider === 'deepseek')).toMatchObject({
+      hasKey: false,
+      state: 'off',
+    })
+  })
+
   test('a cached reading whose window reset since shows it unused, with no reset time', async () => {
     let at = NOW
     const ctx = setup({ now: () => at })
