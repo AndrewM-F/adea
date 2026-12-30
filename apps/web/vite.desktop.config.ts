@@ -12,8 +12,11 @@ import {
   CLIENT_ASSET_MANIFEST_FILE,
   clientAssetAssetEvidenceKey,
   clientAssetChunkEvidenceKey,
-  createClientAssetManifest,
 } from '@adea-ai/app-framework/client-asset-manifest'
+import {
+  createDesktopClientAssetManifest,
+  desktopClientAssetSourceEvidenceKey,
+} from './start/desktop-client-manifest.ts'
 import {
   betterAuthBrowserEnv,
   clientCodeSplitting,
@@ -49,12 +52,16 @@ function clientAssetManifest() {
   // resolved output callbacks and the plugin can come from different copies,
   // so the evidence lives on one process-wide map, cleared at each client build.
   const evidenceKey = Symbol.for('adea.desktop.client-asset-naming-evidence')
+  const sourceEvidenceKey = Symbol.for('adea.desktop.client-asset-source-evidence')
   const shared = globalThis as typeof globalThis & { [key: symbol]: Map<string, number> }
   const namingEvidence = (shared[evidenceKey] ??= new Map<string, number>())
+  const sourceEvidence = (shared[sourceEvidenceKey] ??= new Map<string, number>())
   const record = (key: string) => namingEvidence.set(key, (namingEvidence.get(key) ?? 0) + 1)
   const output = {
-    assetFileNames(asset: { name?: string | null }) {
+    assetFileNames(asset: { name?: string | null; source: string | Uint8Array }) {
       record(clientAssetAssetEvidenceKey(asset))
+      const sourceKey = desktopClientAssetSourceEvidenceKey(asset)
+      if (sourceKey) sourceEvidence.set(sourceKey, (sourceEvidence.get(sourceKey) ?? 0) + 1)
       return CLIENT_ASSET_ASSET_PATTERN
     },
     chunkFileNames(chunk: ChunkNaming) {
@@ -78,19 +85,12 @@ function clientAssetManifest() {
     },
     buildStart() {
       namingEvidence.clear()
+      sourceEvidence.clear()
       const config = this.environment.config
       outputDirectory = resolve(config.root, config.build.outDir)
     },
     async writeBundle(options, bundle) {
-      const candidate = createClientAssetManifest(
-        bundle,
-        {
-          assetFileNames: CLIENT_ASSET_ASSET_PATTERN,
-          chunkFileNames: CLIENT_ASSET_CHUNK_PATTERN,
-          entryFileNames: CLIENT_ASSET_CHUNK_PATTERN,
-        },
-        namingEvidence
-      )
+      const candidate = createDesktopClientAssetManifest(bundle, namingEvidence, sourceEvidence)
       const directory = options.dir ? resolve(options.dir) : outputDirectory
       if (!directory) throw new Error('The client asset output directory is unavailable')
       // Hash what was written, after every plugin's final transform.

@@ -13,6 +13,7 @@ import {
   assertClientBundleBudgets,
   inspectClientBundle,
 } from '../../../scripts/build/client-bundle-budgets.ts'
+import { assertDesktopClientAssetManifestCovers } from './desktop-client-manifest.ts'
 
 // The default run checks the web output (apps/web/dist). `--desktop` checks the desktop lane's own
 // output (apps/web/dist-desktop) and enforces the workspace budgets: those measure that graph, and
@@ -150,6 +151,14 @@ if (desktop) {
   // The workspace budgets, against the ceilings in scripts/build/client-bundle-budgets.ts.
   // The report prints before the caps are compared, so a failing run still shows every measurement.
   const bundle = inspectClientBundle(chunks)
+  const emittedAssetPaths = (await filesUnder(join(clientDirectory, 'assets')))
+    .map((path) => '/' + relative(clientDirectory, path).replaceAll('\\', '/'))
+    .filter((path) => /\.(?:js|css)$/.test(path))
+  assertDesktopClientAssetManifestCovers(
+    await readFile(join(clientDirectory, 'client-assets-manifest.json'), 'utf8'),
+    emittedAssetPaths,
+    bundle.startup.files.map((file) => '/' + file)
+  )
   console.log(
     JSON.stringify({
       clientJavaScriptFiles: bundle.total.fileCount,
