@@ -1,6 +1,7 @@
 package dev.adea.octy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -30,8 +31,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 /**
- * The widget and the notification that stays, on a phone or an emulator, against a server in this
- * test: `./gradlew connectedDebugAndroidTest` with a dev build, the only one that opens plain http.
+ * The widget and the notification that stays, against a server in this test. It runs twice: on this
+ * computer (`./gradlew testDebugUnitTest`), and on a phone or an emulator (`./gradlew
+ * connectedDebugAndroidTest`, with a dev build, the only one that opens plain http).
  */
 @RunWith(AndroidJUnit4.class)
 public class GlanceTest {
@@ -120,6 +122,36 @@ public class GlanceTest {
     }
 
     @Test
+    public void theBarSaysThatATaskRunsAndNothingAboutHowFar() {
+        answer(1, 1);
+        shows("1 task needs you, 1 task working");
+        assertTrue(shown().extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE));
+        answer(0, 1);
+        shows("1 task needs you");
+        assertFalse(shown().extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE));
+    }
+
+    @Test
+    public void whatWasKeptIsShownAgainAfterARestart() {
+        answer(1, 0);
+        shows("1 task working");
+        context.getSystemService(NotificationManager.class).cancelAll();
+        showsNothing();
+        server.status = 503;
+        Glance.refresh(context, server.origin());
+        shows("1 task working");
+    }
+
+    @Test
+    public void nothingItShowsCanHoldMoreThanTheCounts() {
+        server.body = "{\"working\":1,\"needsYou\":0,\"title\":\"Secret plan\"}";
+        Glance.refresh(context, server.origin());
+        shows("1 task working");
+        assertFalse(shown().extras.toString().contains("Secret"));
+        assertFalse(kept().getAll().toString().contains("Secret"));
+    }
+
+    @Test
     public void oldCountsSayHowOldTheyAre() {
         answer(1, 1);
         assertTrue(age().startsWith("As of "));
@@ -129,34 +161,37 @@ public class GlanceTest {
         Glance.refresh(context, server.origin());
         shows("1 task needs you, 1 task working");
         assertTrue(age(), age().startsWith("Not updated since "));
+        assertFalse(shown().extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE));
     }
 
     @Test
     public void theWidgetShowsTheCountsOrAsksToOpenOcty() {
         long now = System.currentTimeMillis();
-        View signedIn = draw(true, 2, 1, now);
+        Glance.Counts counts = Glance.Counts.of(2, 1, now, now);
+        View signedIn = draw(counts, Glance.Size.FULL);
         assertEquals("2", text(signedIn, R.id.glance_working));
         assertEquals("1", text(signedIn, R.id.glance_needs_you));
         assertTrue(text(signedIn, R.id.glance_age).startsWith("As of "));
-        assertTrue(
-            String.valueOf(signedIn.findViewById(android.R.id.background).getContentDescription())
-                .startsWith("1 task needs you, 2 tasks working. As of ")
-        );
-        View signedOut = draw(false, 0, 0, 0);
-        assertEquals(View.GONE, signedOut.findViewById(R.id.glance_counts).getVisibility());
-        assertEquals("Open Octy to see your tasks", text(signedOut, R.id.glance_age));
+        assertEquals("1 needs you", text(draw(counts, Glance.Size.LINE), R.id.glance_title));
+        assertEquals("1 needs you, 2 working", text(draw(counts, Glance.Size.WIDE_LINE), R.id.glance_title));
+        for (Glance.Size size : Glance.Size.values()) {
+            assertTrue(says(draw(counts, size)).startsWith("1 task needs you, 2 tasks working. As of "));
+            assertEquals("Open Octy to see your tasks", says(draw(Glance.Counts.none(), size)));
+        }
     }
 
-    private View draw(boolean known, int working, int needsYou, long at) {
+    private View draw(Glance.Counts counts, Glance.Size size) {
         View[] drawn = new View[1];
         InstrumentationRegistry.getInstrumentation()
             .runOnMainSync(() ->
-                drawn[0] = Glance.widget(context, known, false, working, needsYou, at).apply(
-                    context,
-                    new FrameLayout(context)
-                )
+                drawn[0] = Glance.widget(context, counts, size).apply(context, new FrameLayout(context))
             );
         return drawn[0];
+    }
+
+    /** What a screen reader says. */
+    private static String says(View widget) {
+        return String.valueOf(widget.findViewById(android.R.id.background).getContentDescription());
     }
 
     private static String text(View view, int id) {

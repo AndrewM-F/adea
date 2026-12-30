@@ -2,6 +2,7 @@ package dev.adea.octy;
 
 import android.Manifest;
 import android.app.AlarmManager;
+import android.app.Notification;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
@@ -12,9 +13,12 @@ import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.format.DateFormat;
 import android.text.format.DateUtils;
+import android.util.ArrayMap;
+import android.util.SizeF;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.widget.RemoteViews;
@@ -62,6 +66,61 @@ final class Glance {
     private static final String AT = "at";
     private static final String PROGRESS = "progress";
     private static final String DISMISSED = "dismissed";
+
+    /** What is known now, and whether it is old: all a surface is drawn from. */
+    static final class Counts {
+
+        final boolean known;
+        final boolean stale;
+        final int working;
+        final int needsYou;
+        final long at;
+
+        private Counts(boolean known, boolean stale, int working, int needsYou, long at) {
+            this.known = known;
+            this.stale = stale;
+            this.working = working;
+            this.needsYou = needsYou;
+            this.at = at;
+        }
+
+        static Counts none() {
+            return new Counts(false, false, 0, 0, 0);
+        }
+
+        static Counts of(int working, int needsYou, long at, long now) {
+            // A clock set back makes a time from the future, which says nothing about now.
+            return new Counts(true, at > now || now - at > STALE_MS, working, needsYou, at);
+        }
+
+        boolean some() {
+            return known && working + needsYou > 0;
+        }
+    }
+
+    /** What the widget draws, from the smallest size in dp that has room for it. */
+    enum Size {
+        LINE(110, 50, R.layout.glance_widget_line),
+        WIDE_LINE(200, 50, R.layout.glance_widget_line),
+        TALL(110, 110, R.layout.glance_widget_tall),
+        FULL(200, 110, R.layout.glance_widget);
+
+        final int width;
+        final int height;
+        final int layout;
+
+        Size(int width, int height, int layout) {
+            this.width = width;
+            this.height = height;
+            this.layout = layout;
+        }
+
+        static Size within(int width, int height) {
+            Size fits = LINE;
+            for (Size size : values()) if (width >= size.width && height >= size.height) fits = size;
+            return fits;
+        }
+    }
 
     /** Raised by every sign-out, so an answer asked for before it is dropped. */
     private static int generation = 0;
@@ -183,62 +242,77 @@ final class Glance {
     }
 
     /** Draws what is kept, without asking for anything. */
-    private static void draw(Context context) {
+    static synchronized void draw(Context context) {
         SharedPreferences store = store(context);
         long at = store.getLong(AT, 0);
-        long now = System.currentTimeMillis();
-        boolean known = store.getBoolean(ACTIVE, false) && at > 0;
-        // A clock set back makes a time from the future, which says nothing about now.
-        boolean stale = known && (at > now || now - at > STALE_MS);
-        int working = store.getInt(WORKING, 0);
-        int needsYou = store.getInt(NEEDS_YOU, 0);
+        Counts counts =
+            store.getBoolean(ACTIVE, false) && at > 0
+                ? Counts.of(
+                      store.getInt(WORKING, 0),
+                      store.getInt(NEEDS_YOU, 0),
+                      at,
+                      System.currentTimeMillis()
+                  )
+                : Counts.none();
 
         AppWidgetManager widgets = AppWidgetManager.getInstance(context);
-        ComponentName provider = new ComponentName(context, GlanceWidget.class);
-        if (widgets != null && widgets.getAppWidgetIds(provider).length > 0)
-            widgets.updateAppWidget(provider, widget(context, known, stale, working, needsYou, at));
+        if (widgets != null)
+            for (int id : widgets.getAppWidgetIds(new ComponentName(context, GlanceWidget.class)))
+                widgets.updateAppWidget(id, widget(context, counts, widgets.getAppWidgetOptions(id)));
 
         boolean ongoing =
-            known &&
-            working + needsYou > 0 &&
-            store.getBoolean(PROGRESS, false) &&
-            !store.getBoolean(DISMISSED, false);
-        if (ongoing) ongoing = notify(context, stale, working, needsYou, at);
+            counts.some() && store.getBoolean(PROGRESS, false) && !store.getBoolean(DISMISSED, false);
+        if (ongoing) ongoing = notify(context, counts);
         else NotificationManagerCompat.from(context).cancel(NOTIFICATION);
         askAgainLater(context, ongoing);
     }
 
-    static RemoteViews widget(
-        Context context,
-        boolean known,
-        boolean stale,
-        int working,
-        int needsYou,
-        long at
-    ) {
+    /** From Android 12 the home screen picks the size itself, also while the person drags it. */
+    private static RemoteViews widget(Context context, Counts counts, Bundle options) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            // Held upright, a widget has its smallest width and its largest height.
+            int width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, Size.FULL.width);
+            int height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, Size.FULL.height);
+            return widget(context, counts, Size.within(width, height));
+        }
+        ArrayMap<SizeF, RemoteViews> sizes = new ArrayMap<>();
+        for (Size size : Size.values())
+            sizes.put(new SizeF(size.width, size.height), widget(context, counts, size));
+        return new RemoteViews(sizes);
+    }
+
+    static RemoteViews widget(Context context, Counts counts, Size size) {
         Resources text = context.getResources();
-        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.glance_widget);
-        views.setViewVisibility(R.id.glance_counts, known ? View.VISIBLE : View.GONE);
-        views.setTextViewText(
-            R.id.glance_age,
-            known ? age(context, stale, at) : text.getString(R.string.glance_signed_out)
+        int layout = counts.known ? size.layout : R.layout.glance_widget_start;
+        RemoteViews views = new RemoteViews(context.getPackageName(), layout);
+        views.setOnClickPendingIntent(android.R.id.background, open(context, counts.known ? "tasks" : "home"));
+        if (!counts.known) {
+            String signedOut = text.getString(R.string.glance_signed_out);
+            boolean room = size != Size.LINE;
+            views.setTextViewText(R.id.glance_title, room ? signedOut : text.getString(R.string.glance_open));
+            views.setContentDescription(android.R.id.background, signedOut);
+            return views;
+        }
+        int main = counts.stale ? R.color.glance_muted : R.color.glance_text;
+        int first = !counts.stale && counts.needsYou > 0 ? R.color.glance_accent : main;
+        views.setTextViewText(R.id.glance_age, age(context, counts, size == Size.LINE));
+        if (size.layout == R.layout.glance_widget_line) {
+            views.setTextViewText(
+                R.id.glance_title,
+                size == Size.LINE ? shortSummary(text, counts) : shortSummaries(text, counts)
+            );
+            views.setViewVisibility(R.id.glance_mark, size == Size.LINE ? View.GONE : View.VISIBLE);
+            color(context, views, R.id.glance_title, first);
+        } else {
+            views.setTextViewText(R.id.glance_needs_you, figure(text, counts.needsYou));
+            views.setTextViewText(R.id.glance_working, figure(text, counts.working));
+            color(context, views, R.id.glance_needs_you, first);
+            color(context, views, R.id.glance_working, main);
+        }
+        views.setContentDescription(
+            android.R.id.background,
+            summary(text, counts) + ". " + age(context, counts, false)
         );
-        if (known) {
-            views.setTextViewText(R.id.glance_needs_you, String.valueOf(needsYou));
-            views.setTextViewText(R.id.glance_working, String.valueOf(working));
-            color(context, views, R.id.glance_working, stale ? R.color.glance_muted : R.color.glance_text);
-            color(
-                context,
-                views,
-                R.id.glance_needs_you,
-                stale ? R.color.glance_muted : needsYou > 0 ? R.color.glance_accent : R.color.glance_text
-            );
-            views.setContentDescription(
-                android.R.id.background,
-                summary(text, working, needsYou) + ". " + age(context, stale, at)
-            );
-        } else views.setContentDescription(android.R.id.background, text.getString(R.string.glance_signed_out));
-        views.setOnClickPendingIntent(android.R.id.background, open(context, known ? "tasks" : "home"));
         return views;
     }
 
@@ -249,55 +323,102 @@ final class Glance {
     }
 
     /** False when the person does not allow Octy to notify. */
-    private static boolean notify(Context context, boolean stale, int working, int needsYou, long at) {
+    private static boolean notify(Context context, Counts counts) {
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
         boolean allowed =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED;
         if (!allowed || !manager.areNotificationsEnabled()) return false;
-        Resources text = context.getResources();
         manager.createNotificationChannel(
             new NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
-                .setName(text.getString(R.string.glance_progress))
+                .setName(context.getString(R.string.glance_progress))
                 .setShowBadge(false)
                 .build()
         );
-        Intent dismissed = new Intent(context, GlanceWidget.class).setAction(ACTION_DISMISSED);
+        manager.notify(NOTIFICATION, notification(context, counts));
+        return true;
+    }
+
+    static Notification notification(Context context, Counts counts) {
+        Resources text = context.getResources();
+        PendingIntent dismissed = broadcast(
+            context,
+            new Intent(context, GlanceWidget.class).setAction(ACTION_DISMISSED)
+        );
         NotificationCompat.Builder notification = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_octy)
             .setColor(context.getColor(R.color.glance_accent))
-            .setContentTitle(summary(text, working, needsYou))
-            .setContentText(age(context, stale, at))
+            .setContentTitle(summary(text, counts))
+            .setContentText(age(context, counts, false))
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open(context, "tasks"))
-            .setDeleteIntent(broadcast(context, dismissed))
+            .setDeleteIntent(dismissed)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setLocalOnly(true)
             .setShowWhen(false)
             // Android 16 keeps it in the status bar and on the lock screen, where the person lets it.
-            .setRequestPromotedOngoing(!stale)
-            .setShortCriticalText(String.valueOf(needsYou > 0 ? needsYou : working));
-        manager.notify(NOTIFICATION, notification.build());
-        return true;
+            .setRequestPromotedOngoing(!counts.stale)
+            .setShortCriticalText(figure(text, counts.needsYou > 0 ? counts.needsYou : counts.working));
+        // Nobody knows how far a task is, so the bar only says that one runs, while that is known.
+        if (counts.working > 0 && !counts.stale) notification.setProgress(0, 0, true);
+        // Before Android 14 a notification that stays cannot be swiped away.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            notification.addAction(0, text.getString(R.string.glance_hide), dismissed);
+        return notification.build();
     }
 
-    private static String summary(Resources text, int working, int needsYou) {
-        String works = text.getQuantityString(R.plurals.glance_working, working, working);
-        String waits = text.getQuantityString(R.plurals.glance_needs_you, needsYou, needsYou);
-        if (needsYou == 0) return works;
-        return working == 0 ? waits : text.getString(R.string.glance_both, waits, works);
+    private static String summary(Resources text, Counts counts) {
+        if (!counts.some()) return text.getString(R.string.glance_none);
+        String works = text.getQuantityString(R.plurals.glance_working, counts.working, counts.working);
+        if (counts.needsYou == 0) return works;
+        String waits = text.getQuantityString(R.plurals.glance_needs_you, counts.needsYou, counts.needsYou);
+        return counts.working == 0 ? waits : text.getString(R.string.glance_both, waits, works);
     }
 
-    private static String age(Context context, boolean stale, long at) {
-        Date date = new Date(at);
-        String time = DateUtils.isToday(at)
-            ? DateFormat.getTimeFormat(context).format(date)
-            : DateFormat.getMediumDateFormat(context).format(date);
-        return context.getString(stale ? R.string.glance_stale : R.string.glance_as_of, time);
+    /** What waits on the person comes before what runs by itself. */
+    private static String shortSummary(Resources text, Counts counts) {
+        if (!counts.some()) return text.getString(R.string.glance_none_short);
+        return counts.needsYou > 0 ? shortWaits(text, counts) : shortWorks(text, counts);
+    }
+
+    /** "1 needs you, 2 working" */
+    private static String shortSummaries(Resources text, Counts counts) {
+        return counts.needsYou > 0 && counts.working > 0
+            ? text.getString(R.string.glance_both, shortWaits(text, counts), shortWorks(text, counts))
+            : summary(text, counts);
+    }
+
+    private static String shortWaits(Resources text, Counts counts) {
+        return text.getQuantityString(
+            R.plurals.glance_needs_you_short,
+            counts.needsYou,
+            figure(text, counts.needsYou)
+        );
+    }
+
+    private static String shortWorks(Resources text, Counts counts) {
+        return text.getString(R.string.glance_working_short, figure(text, counts.working));
+    }
+
+    /** A count with room for two digits. */
+    private static String figure(Resources text, int count) {
+        return count > 99 ? text.getString(R.string.glance_many) : String.valueOf(count);
+    }
+
+    private static String age(Context context, Counts counts, boolean small) {
+        String time = DateUtils.isToday(counts.at)
+            ? DateFormat.getTimeFormat(context).format(new Date(counts.at))
+            : DateUtils.formatDateTime(
+                  context,
+                  counts.at,
+                  DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_ABBREV_MONTH
+              );
+        if (!counts.stale) return context.getString(R.string.glance_as_of, time);
+        return context.getString(small ? R.string.glance_stale_short : R.string.glance_stale, time);
     }
 
     /** Opens one of Octy's own pages, by the link the web client already checks. */
