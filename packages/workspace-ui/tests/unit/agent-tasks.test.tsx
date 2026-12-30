@@ -2135,6 +2135,53 @@ test('an open sidebar asks one question a tick, whatever the number of In progre
   expect(others).toBe(0)
 })
 
+test('a poll that finds the same waiting turns does not project the list again', async () => {
+  let polls = 0
+  let noteCalls = 0
+  const client = {
+    ...quietClient,
+    getAwaitingLeadTurns: async () => ({ leadTurns: [] }),
+    getChannelLeadTurns: async () => ({ leadTurns: [] }),
+    getFollowedLeadTurns: async () => {
+      polls += 1
+      return {
+        leadTurns: [
+          {
+            channelId: 'c-ask',
+            intentId: 'i-ask',
+            dispatchId: 'd-ask',
+            messageId: 'm-ask',
+            state: 'awaiting_input',
+          },
+        ],
+        latest: [],
+      }
+    },
+    getLeadTurnStatus: async () => ({
+      leadTurn: { intentId: 'i-ask', state: 'awaiting_input' },
+    }),
+  }
+  const { tasks } = source(Array.from({ length: 80 }, (_, index) => task({ id: `task-${index}` })))
+  mount({
+    client: client as never,
+    tasks: {
+      ...tasks,
+      note: () => {
+        noteCalls += 1
+        return undefined
+      },
+    },
+  })
+  await until(() => polls === 1 && row('task-0') !== null, 'the first poll and the list')
+  await promisesSettled()
+  noteCalls = 0
+  window.dispatchEvent(new Event('online'))
+  await until(() => polls === 2, 'the next poll')
+  await promisesSettled()
+  expect(noteCalls).toBe(0)
+  expect(row('task-0')).not.toBeNull()
+})
+
 test('an Adea that refuses the one question is asked the older way from then on', async () => {
   let refused = 0
   const client = {
