@@ -56,7 +56,7 @@ import { RecoveryKeySection, UseRecoveryKey } from './recovery-key-section'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { PairPhoneSection } from './pair-phone'
 import { RelaySessionPanel } from './relay-session-panel'
-import { visibleInterval } from './visible-interval'
+import { visibleClock, visibleInterval } from './visible-interval'
 import type {
   NativeSessionInventoryDiagnosticService,
   RelayApprovalService,
@@ -655,17 +655,12 @@ function RuntimeNodesContent(props: {
     }
   })
   // Age the displayed observations without issuing background discovery calls.
-  // The clock stops while the window is hidden or idle and catches up on return.
+  // The display clock stops while hidden, but must age observations without input.
   const tick = () => {
     if (document.visibilityState !== 'hidden') setNow(Date.now())
   }
   onSettled(() => {
-    const stopClock = visibleInterval(tick, 1_000)
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      stopClock()
-      document.removeEventListener('visibilitychange', tick)
-    }
+    return visibleClock(tick, 1_000)
   })
   // The machines stay listed while they are read again: taking every row off the page, on Refresh
   // or on a change to any machine, took the focus and place of whoever was in the list with it.

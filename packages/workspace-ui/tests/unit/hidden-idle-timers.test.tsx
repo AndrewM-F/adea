@@ -1,6 +1,6 @@
 // The runtime-node enrollment read and observation clock, and the Synced surface's stale clock, use
-// the shared `visibleInterval`: hidden or idle pages keep no timer and read nothing, attention
-// catches up once and resumes the cadence, and unmounting clears its timers and listeners.
+// shared timer helpers: hidden pages stop clocks and polls; visible idle pages stop polls only,
+// and display clocks continue aging observations. Unmounting clears timers and listeners.
 import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -131,7 +131,7 @@ function snapshot() {
   }
 }
 
-function mountRuntime() {
+function mountRuntime(expiresAt?: string) {
   let reads = 0
   const host = document.createElement('div')
   document.body.append(host)
@@ -147,7 +147,7 @@ function mountRuntime() {
           workspaceId="w-hidden-timers"
           pendingEnrollment={async () => {
             reads += 1
-            return null
+            return expiresAt ? { code: 'AAAA-BBBB', expiresAt } : null
           }}
         />
       </AgentHqQueryProvider>
@@ -157,7 +157,7 @@ function mountRuntime() {
   return { reads: () => reads }
 }
 
-function mountSynced() {
+function mountSynced(staleAfterMs?: number) {
   let refreshes = 0
   const host = document.createElement('div')
   document.body.append(host)
@@ -180,6 +180,7 @@ function mountSynced() {
         }
         machines={[]}
         refreshMs={3_600_000}
+        staleAfterMs={staleAfterMs}
       />
     ),
     host
@@ -216,7 +217,7 @@ test('hidden runtime nodes create no poll or clock timer, and showing reads once
   expect(intervals.wakesFor(5_000)).toBe(6)
 })
 
-test('an idle runtime nodes pane keeps no poll or clock timer, reads nothing more, and catches up', async () => {
+test('an idle runtime nodes pane keeps its display clock, reads nothing more, and catches up', async () => {
   jest.useFakeTimers()
   // Past the shared idle threshold (ten minutes without input), while visible.
   jest.setSystemTime(Date.UTC(9999, 0, 1))
@@ -225,13 +226,13 @@ test('an idle runtime nodes pane keeps no poll or clock timer, reads nothing mor
   const runtime = mountRuntime()
   await settle()
   expect(runtime.reads()).toBe(1)
-  expect(intervals.createdFor(1_000)).toBe(0)
+  expect(intervals.createdFor(1_000)).toBe(1)
   expect(intervals.createdFor(5_000)).toBe(0)
-  expect(intervals.liveFor(1_000)).toBe(0)
+  expect(intervals.liveFor(1_000)).toBe(1)
   expect(intervals.liveFor(5_000)).toBe(0)
   const readsAtIdle = runtime.reads()
   await advance(60_000)
-  expect(intervals.wakesFor(1_000)).toBe(0)
+  expect(intervals.wakesFor(1_000)).toBe(60)
   expect(intervals.wakesFor(5_000)).toBe(0)
   expect(runtime.reads()).toBe(readsAtIdle)
 
@@ -297,7 +298,7 @@ test('hidden Synced surface keeps its stale clock stopped, and showing catches u
   expect(synced.refreshes()).toBe(2)
 })
 
-test('an idle Synced surface keeps no stale clock, reads nothing more, and catches up', async () => {
+test('an idle Synced surface ages status, reads nothing more, and catches up', async () => {
   jest.useFakeTimers()
   jest.setSystemTime(Date.UTC(9999, 0, 1))
   setVisibility('visible')
@@ -305,11 +306,11 @@ test('an idle Synced surface keeps no stale clock, reads nothing more, and catch
   const synced = mountSynced()
   await settle()
   expect(synced.refreshes()).toBe(1)
-  expect(intervals.createdFor(15_000)).toBe(0)
-  expect(intervals.liveFor(15_000)).toBe(0)
+  expect(intervals.createdFor(15_000)).toBe(1)
+  expect(intervals.liveFor(15_000)).toBe(1)
   const refreshesAtIdle = synced.refreshes()
   await advance(60_000)
-  expect(intervals.wakesFor(15_000)).toBe(0)
+  expect(intervals.wakesFor(15_000)).toBe(4)
   expect(synced.refreshes()).toBe(refreshesAtIdle)
 
   jest.setSystemTime(0)
@@ -318,7 +319,7 @@ test('an idle Synced surface keeps no stale clock, reads nothing more, and catch
   expect(synced.refreshes()).toBe(refreshesAtIdle + 1)
   expect(intervals.liveFor(15_000)).toBe(1)
   await advance(60_000)
-  expect(intervals.wakesFor(15_000)).toBe(4)
+  expect(intervals.wakesFor(15_000)).toBe(8)
 })
 
 test('unmounting the Synced surface clears its timers and visibility listeners', async () => {
@@ -346,4 +347,30 @@ test('unmounting the Synced surface clears its timers and visibility listeners',
   await settle()
   expect(intervals.wakesFor(15_000)).toBe(0)
   expect(synced.refreshes()).toBe(refreshesAtUnmount)
+})
+
+test('passively visible Synced surface stops polling but truthfully ages its status', async () => {
+  const later = Date.now() + 11 * 60_000
+  jest.useFakeTimers()
+  jest.setSystemTime(later)
+  setVisibility('visible')
+  const synced = mountSynced(20_000)
+  await settle()
+  expect(document.body.textContent).toContain('Up to date')
+  await advance(60_000)
+  expect(synced.refreshes()).toBe(1)
+  expect(document.body.textContent).toContain('Out of date')
+})
+
+test('passively visible runtime enrollment truthfully expires without a poll', async () => {
+  const later = Date.now() + 11 * 60_000
+  jest.useFakeTimers()
+  jest.setSystemTime(later)
+  setVisibility('visible')
+  const runtime = mountRuntime(new Date(later + 20_000).toISOString())
+  await settle()
+  expect(document.body.textContent).toContain('Waiting for approval')
+  await advance(60_000)
+  expect(runtime.reads()).toBe(1)
+  expect(document.body.textContent).toContain('Code expired, asking again')
 })

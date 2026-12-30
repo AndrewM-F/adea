@@ -15,7 +15,7 @@ import {
   notify,
   type NotifyTone,
 } from '@adea-ai/app-ui/lib/notify'
-import { visibleInterval } from '@adea-ai/state/visible-interval'
+import { visibleClock, visibleInterval } from './visible-interval'
 import {
   Empty,
   EmptyContent,
@@ -582,7 +582,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     const stopRefreshing = visibleInterval(() => {
       if (isOnline()) void refresh()
     }, props.refreshMs ?? SYNCED_REFRESH_MS)
-    const stopStaleTick = visibleInterval(() => setNow(Date.now()), STALE_TICK_MS)
+    const stopStaleTick = visibleClock(() => setNow(Date.now()), STALE_TICK_MS)
     if (typeof window !== 'undefined') {
       window.addEventListener('offline', wentOffline)
       window.addEventListener('online', cameOnline)
