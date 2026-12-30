@@ -258,7 +258,7 @@ export async function setGroupChannelParticipantsFromSelection(
       workspaceId,
     })
     if (!validation.ok) throw new GroupCreationError(validation.rejections)
-    const replaced = await setGroupChannelParticipantsInTransaction(
+    const { removedUserIds, ...replaced } = await setGroupChannelParticipantsInTransaction(
       transaction,
       workspaceId,
       channelId,
@@ -271,12 +271,14 @@ export async function setGroupChannelParticipantsFromSelection(
       }
     )
     // Someone just added learns of the group from this event, and every open roster of its version.
+    // Someone just removed is told to drop what their window still shows (event-visibility.ts).
     await appendWorkspaceEvent(transaction, {
       eventType: 'channel.updated',
       payload: {
         actorUserId: principal.userId,
         channelId,
         previousVisibility: replaced.channel.visibility,
+        ...(removedUserIds.length ? { removedUserIds } : {}),
         visibility: replaced.channel.visibility,
         version: replaced.channel.version,
       },
@@ -474,7 +476,7 @@ export async function convertDirectConversationToGroup(
       workspaceId,
     })
     if (!validation.ok) throw new GroupCreationError(validation.rejections)
-    const result = await setGroupChannelParticipantsInTransaction(
+    const { removedUserIds: _none, ...result } = await setGroupChannelParticipantsInTransaction(
       transaction,
       workspaceId,
       channelId,

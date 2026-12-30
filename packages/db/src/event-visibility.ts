@@ -34,8 +34,9 @@ type Database = AgentHqDatabase | AgentHqTransaction
  * - `redacted`: an access change that removes something from the subscriber's
  *   view. They need to refresh, so the type is kept, but the payload, aggregate
  *   id and actor are dropped.
- * - `audience_changed`: a formerly public conversation is now inaccessible.
- *   Only the sequence travels; the client clears cached content and selection.
+ * - `audience_changed`: a conversation this subscriber could read is now inaccessible: it was
+ *   public, or they were removed from the group. Only the sequence travels; the client clears
+ *   cached content and selection.
  * - `withheld`: the event belongs to a project the subscriber cannot see. Only
  *   its sequence is sent, so the client advances its cursor without reading a
  *   gap as lost history.
@@ -56,6 +57,11 @@ const ACCESS_CHANGE_EVENTS = new Set([
 function stringField(payload: Readonly<Record<string, unknown>>, key: string) {
   const value = payload[key]
   return typeof value === 'string' ? value : null
+}
+
+/** The people a group's `channel.updated` removed; read here and never sent to anyone. */
+function removedUserIds(payload: Readonly<Record<string, unknown>>): readonly unknown[] {
+  return Array.isArray(payload.removedUserIds) ? payload.removedUserIds : []
 }
 
 function projectOf(rows: readonly { id: string; projectId: string | null }[]) {
@@ -300,14 +306,15 @@ async function classifyWorkspaceEventsForUserInSnapshot(
     ) {
       // A formerly workspace-visible channel may already be in this reader's
       // cache. Its revocation must clear that cache, but no now-private event
-      // identity or payload may travel. Private-from-creation channels and
-      // hidden projects continue to disclose only a withheld sequence.
+      // identity or payload may travel. The same goes for someone this very
+      // change removed from a group. To everyone else, private-from-creation
+      // channels and hidden projects disclose only a withheld sequence.
       const channelId = references.channelIds.length === 1 ? references.channelIds[0] : null
       if (
         eventType === 'channel.updated' &&
         event.schemaVersion === 2 &&
-        payload.previousVisibility === 'workspace' &&
-        payload.visibility === 'participants' &&
+        ((payload.previousVisibility === 'workspace' && payload.visibility === 'participants') ||
+          removedUserIds(payload).includes(userId)) &&
         channelId &&
         event.aggregateType === 'channel' &&
         event.aggregateId === channelId &&
@@ -319,6 +326,10 @@ async function classifyWorkspaceEventsForUserInSnapshot(
       )
         return { kind: 'audience_changed', workspaceSequence: event.workspaceSequence }
       return { kind: 'withheld', workspaceSequence: event.workspaceSequence }
+    }
+    if (eventType === 'channel.updated' && 'removedUserIds' in payload) {
+      const { removedUserIds: _removed, ...rest } = payload
+      return { event: { ...event, payload: rest }, kind: 'deliver' }
     }
     if (eventType === 'project.reordered' && Array.isArray(payload.projectIds)) {
       return {
