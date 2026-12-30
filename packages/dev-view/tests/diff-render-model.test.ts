@@ -13,10 +13,13 @@ import type { DiffHunk } from '@adea-ai/types/dev-runtime'
 import {
   computeDiffRender,
   createDiffRenderModel,
+  decodeDiffRenderReply,
+  renderDiffWire,
   type DiffRenderRequest,
   type DiffWorkerFactory,
   type DiffWorkerHandle,
 } from '../src/source-control/diff-render-model'
+import { encodeDiffRenderRequest } from '../src/source-control/diff-render-protocol'
 
 function hunk(relativePath: string, oldStart: number, lineCount = 2): DiffHunk {
   return {
@@ -64,7 +67,7 @@ function scriptedWorker() {
       terminated = true
     },
     succeed(request) {
-      replyHandler?.({ id: request.id, ok: true, files: computeDiffRender(request) })
+      replyHandler?.(renderDiffWire(request))
     },
     refuse(request) {
       replyHandler?.({ id: request.id, ok: false })
@@ -91,6 +94,18 @@ function scriptedFactory(...workers: (DiffWorkerHandle | undefined)[]): {
     factory: () => workers[index++],
     spawnCount: () => index,
   }
+}
+
+function objectCount(value: unknown): number {
+  if (value === null || typeof value !== 'object') return 0
+  if (Array.isArray(value)) return 1 + value.reduce((sum, item) => sum + objectCount(item), 0)
+  return (
+    1 +
+    Object.values(value as Record<string, unknown>).reduce(
+      (sum, item) => sum + objectCount(item),
+      0
+    )
+  )
 }
 
 function page(fileCount: number, hunksPerFile: number): DiffHunk[] {
@@ -240,5 +255,45 @@ describe('diff render worker boundary', () => {
     const viaGroups = direct
     expect(viaGroups).toEqual(computeDiffRender({ hunks, budgetLines: 512 }))
     expect(direct.flatMap((group) => group.hunks).length).toBe(12 * 9)
+  })
+
+  test('the compact wire protocol matches the pure compute for every grouping and budget edge', () => {
+    const empty = hunk('src/empty.ts', 1, 0)
+    const nonContiguous = [
+      hunk('src/a.ts', 1, 5),
+      empty,
+      hunk('src/b.ts', 9, 1),
+      hunk('src/a.ts', 20, 3),
+    ]
+    const unicode = {
+      ...hunk('src/uni.ts', 4, 3),
+      lines: [
+        { kind: 'context' as const, text: '' },
+        { kind: 'delete' as const, text: '\t東京 🦊\r' },
+        { kind: 'add' as const, text: '+already prefixed' },
+      ],
+    }
+    const hunks = [...nonContiguous, unicode]
+    for (const budgetLines of [0, 1, 2, 3, 5, 4_000]) {
+      const request = encodeDiffRenderRequest(7, hunks, budgetLines)
+      const reply = renderDiffWire(request)
+      expect(reply).toMatchObject({ id: 7, ok: true })
+      if (reply.ok) {
+        expect(decodeDiffRenderReply(reply)).toEqual(computeDiffRender({ hunks, budgetLines }))
+      }
+    }
+    const emptyReply = renderDiffWire(encodeDiffRenderRequest(8, [], 4_000))
+    expect(emptyReply).toMatchObject({ id: 8, ok: true })
+    if (emptyReply.ok) expect(decodeDiffRenderReply(emptyReply)).toEqual([])
+  })
+
+  test('the wire messages hold a constant number of objects regardless of page size', () => {
+    const hunks = page(40, 25)
+    const request = encodeDiffRenderRequest(1, hunks, 4_000)
+    const reply = renderDiffWire(request)
+    // Only the message record and its primitive-string/number arrays cross the boundary: no
+    // object per hunk, path or line (1,000 hunks / 2,000 lines would otherwise clone thousands).
+    expect(objectCount(request)).toBe(5)
+    expect(objectCount(reply)).toBe(6)
   })
 })

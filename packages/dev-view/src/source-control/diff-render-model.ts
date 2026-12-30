@@ -6,6 +6,8 @@
  *
  * - the worker is constructed lazily through an injectable factory, so model
  *   tests drive success, error, timeout and refusal cases without a DOM;
+ * - the page crosses the boundary as compact strings and primitive arrays
+ *   (`encodeDiffRenderRequest`), not one cloned object per hunk and line;
  * - a worker that cannot be constructed, errors mid-flight, misses its
  *   deadline, or replies with a malformed frame degrades EXACTLY ONCE to the
  *   typed main-thread path — the same pure compute, so the fallback result is
@@ -15,34 +17,150 @@
  */
 import type { DiffHunk } from '@adea-ai/types/dev-runtime'
 import type { DiffRenderReply, DiffRenderRequest, RenderedFileGroup } from './diff-render-protocol'
-import { isDiffRenderReply } from './diff-render-protocol'
-import { renderUnifiedDiff, splitFileHunks } from './source-control-model'
+import { encodeDiffRenderRequest, isDiffRenderReply } from './diff-render-protocol'
+import type { RenderedDiffLine } from './source-control-model'
 
-/** The pure compute the worker performs: group the page into per-file hunk
+export type { DiffRenderReply, DiffRenderRequest, RenderedFileGroup } from './diff-render-protocol'
+
+function diffPrefix(kind: 'context' | 'add' | 'delete'): string {
+  return kind === 'add' ? '+' : kind === 'delete' ? '-' : ' '
+}
+
+/** The pure compute for a structured page: group the page into per-file hunk
  *  lists and render each hunk's line payload under the budget. Shared by the
- *  worker entry and the main-thread fallback so results cannot drift. */
-export function computeDiffRender(
-  request: Pick<DiffRenderRequest, 'hunks' | 'budgetLines'>
+ *  main-thread fallback and tests as the exact result the worker must match. */
+export function computeDiffRender(request: {
+  hunks: readonly DiffHunk[]
+  budgetLines: number
+}): readonly RenderedFileGroup[] {
+  const { hunks, budgetLines } = request
+  const maxLines = Math.max(0, budgetLines - 1)
+  const groups = new Map<string, RenderedFileGroup['hunks'][number][]>()
+  for (let index = 0; index < hunks.length; index += 1) {
+    const hunk = hunks[index]!
+    const lines = hunk.lines
+    const take = Math.min(lines.length, maxLines)
+    const rendered: RenderedDiffLine[] = []
+    for (let at = 0; at < take; at += 1) {
+      const line = lines[at]!
+      rendered.push({
+        kind: line.kind,
+        text: `${diffPrefix(line.kind)}${line.text}`,
+      })
+    }
+    const entry = {
+      index,
+      lines: rendered,
+      truncated: lines.length + 1 > budgetLines,
+    }
+    const path = hunk.path.relativePath
+    const group = groups.get(path)
+    if (group) group.push(entry)
+    else groups.set(path, [entry])
+  }
+  const files: RenderedFileGroup[] = []
+  for (const [path, group] of groups) files.push({ path, hunks: group })
+  return files
+}
+
+/** The first `count` newline-separated lines of an encoded hunk body. */
+function takeBodyLines(body: string, count: number): string {
+  if (count <= 0) return ''
+  let at = 0
+  for (let line = 1; line < count; line += 1) {
+    const newline = body.indexOf('\n', at)
+    if (newline < 0) return body
+    at = newline + 1
+  }
+  const end = body.indexOf('\n', at)
+  return end < 0 ? body : body.slice(0, end)
+}
+
+/** The worker's pure compute over the compact wire request: groups hunks by
+ *  path in first-seen order and truncates each body without expanding the
+ *  lines to objects. `decodeDiffRenderReply` on the main thread produces the
+ *  exact same `RenderedFileGroup[]` as `computeDiffRender`. */
+export function renderDiffWire(request: DiffRenderRequest): DiffRenderReply {
+  const { id, budgetLines, paths, hunkPaths, hunkLineCounts, bodies } = request
+  const maxLines = Math.max(0, budgetLines - 1)
+  const groupOfPath = new Map<number, number>()
+  const groups: number[][] = []
+  for (let index = 0; index < hunkPaths.length; index += 1) {
+    const pathId = hunkPaths[index]!
+    let group = groupOfPath.get(pathId)
+    if (group === undefined) {
+      group = groups.length
+      groupOfPath.set(pathId, group)
+      groups.push([])
+    }
+    groups[group]!.push(index)
+  }
+  const outPaths: string[] = []
+  const hunkCounts: number[] = []
+  const indices: number[] = []
+  const truncated: boolean[] = []
+  const outBodies: string[] = []
+  for (const members of groups) {
+    outPaths.push(paths[hunkPaths[members[0]!]!]!)
+    hunkCounts.push(members.length)
+    for (const index of members) {
+      const count = hunkLineCounts[index]!
+      indices.push(index)
+      truncated.push(count + 1 > budgetLines)
+      const body = bodies[index]!
+      outBodies.push(count <= maxLines ? body : takeBodyLines(body, maxLines))
+    }
+  }
+  return {
+    id,
+    ok: true,
+    paths: outPaths,
+    hunkCounts,
+    indices,
+    truncated,
+    bodies: outBodies,
+  }
+}
+
+function splitBodyLines(body: string): readonly RenderedDiffLine[] {
+  if (body.length === 0) return []
+  const lines: RenderedDiffLine[] = []
+  let start = 0
+  for (;;) {
+    const end = body.indexOf('\n', start)
+    const text = end < 0 ? body.slice(start) : body.slice(start, end)
+    const first = text.charCodeAt(0)
+    lines.push({
+      kind: first === 43 ? 'add' : first === 45 ? 'delete' : 'context',
+      text,
+    })
+    if (end < 0) break
+    start = end + 1
+  }
+  return lines
+}
+
+/** Expands a validated worker reply into the pane's exact rendered payload. */
+export function decodeDiffRenderReply(
+  reply: Extract<DiffRenderReply, { ok: true }>
 ): readonly RenderedFileGroup[] {
-  const groups = splitFileHunks(request.hunks)
-  const flatIndex = new Map<DiffHunk, number>()
-  request.hunks.forEach((hunk, index) => {
-    if (!flatIndex.has(hunk)) flatIndex.set(hunk, index)
-  })
-  return groups.map((group) => ({
-    path: group.path,
-    hunks: group.hunks.map((hunk) => {
-      const rendered = renderUnifiedDiff([hunk], request.budgetLines)
-      const body = rendered.slice(1)
-      // The header shares the budget, so a hunk truncates when its header
-      // plus lines cannot fit — not when the render happens to fill it.
-      return {
-        index: flatIndex.get(hunk) ?? -1,
-        lines: body,
-        truncated: hunk.lines.length + 1 > request.budgetLines,
-      }
-    }),
-  }))
+  const { paths, hunkCounts, indices, truncated, bodies } = reply
+  const files: RenderedFileGroup[] = []
+  let flat = 0
+  for (let file = 0; file < paths.length; file += 1) {
+    const count = hunkCounts[file]!
+    const hunks: RenderedFileGroup['hunks'][number][] = []
+    for (let hunk = 0; hunk < count; hunk += 1) {
+      hunks.push({
+        index: indices[flat]!,
+        lines: splitBodyLines(bodies[flat]!),
+        truncated: truncated[flat]!,
+      })
+      flat += 1
+    }
+    files.push({ path: paths[file]!, hunks })
+  }
+  return files
 }
 
 /** How the last render was actually produced. `worker` is the off-thread
@@ -184,14 +302,14 @@ export function createDiffRenderModel(options?: {
         flushPendingToMainThread()
         return
       }
-      const reply: DiffRenderReply = raw
+      const reply = raw
       const waiting = pending.get(reply.id)
       if (!waiting) return
       pending.delete(reply.id)
       clearTimeout(waiting.timer)
       if (reply.ok) {
         currentMode = 'worker'
-        waiting.resolve({ files: reply.files, mode: 'worker' })
+        waiting.resolve({ files: decodeDiffRenderReply(reply), mode: 'worker' })
       } else {
         // The worker refused the page: degrade once, answer on the thread.
         degrade()
@@ -207,23 +325,24 @@ export function createDiffRenderModel(options?: {
   }
 
   function render(hunks: readonly DiffHunk[], budgetLines = 4_000): Promise<DiffRenderOutcome> {
-    const request: DiffRenderRequest = { id: nextRequestId++, hunks, budgetLines }
+    const id = nextRequestId++
     const target = ensureWorker()
     if (disposed || !target) return Promise.resolve(renderOnMainThread(hunks, budgetLines))
+    const request = encodeDiffRenderRequest(id, hunks, budgetLines)
     return new Promise<DiffRenderOutcome>((resolve) => {
       const timer = setTimeout(() => {
         // A wedged worker degrades the boundary permanently; this request
         // still answers, from the main thread, at the deadline.
-        if (pending.delete(request.id)) {
+        if (pending.delete(id)) {
           degrade()
           resolve(renderOnMainThread(hunks, budgetLines))
         }
       }, timeoutMs)
-      pending.set(request.id, { resolve, timer, hunks, budgetLines })
+      pending.set(id, { resolve, timer, hunks, budgetLines })
       try {
         target.post(request)
       } catch {
-        if (pending.delete(request.id)) {
+        if (pending.delete(id)) {
           clearTimeout(timer)
           degrade()
           resolve(renderOnMainThread(hunks, budgetLines))

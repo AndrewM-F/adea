@@ -70,6 +70,8 @@ import {
   commitHint,
   listCheckState,
   moveChangeFocus,
+  sameDiffHunks,
+  sameDiffLines,
   stageAllPaths,
   type ChangeEntry,
 } from './source-control-model'
@@ -1296,15 +1298,22 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const at = composer()
     if (at?.kind !== 'lines') return
     const own = diffHunks()[at.hunk]
-    const lines = JSON.stringify(own?.lines)
-    const same = next.flatMap((hunk, index) =>
-      JSON.stringify(hunk.lines) === lines ? [index] : []
-    )
     // Staging moves neither the file's own line numbers nor, for a staged hunk, HEAD's.
     const start = diffMode() === 'worktree' ? 'newStart' : 'oldStart'
-    const hunk = same.find((index) => next[index]?.[start] === own?.[start]) ?? same[0]
+    let firstSame = -1
+    let hunk = -1
+    for (let index = 0; index < next.length; index += 1) {
+      const candidate = next[index]!
+      if (!sameDiffLines(candidate.lines, own?.lines)) continue
+      if (firstSame < 0) firstSame = index
+      if (candidate[start] === own?.[start]) {
+        hunk = index
+        break
+      }
+    }
+    if (hunk < 0) hunk = firstSame
     // Its lines are gone from this side: the text stays for the lines picked next.
-    setComposer(hunk === undefined ? undefined : { ...at, hunk })
+    setComposer(hunk < 0 ? undefined : { ...at, hunk })
   }
 
   /** Renders a diff page. The heavy grouping is the worker's job; the pane only states the typed
@@ -1359,7 +1368,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       limit: 2000,
     }).catch(() => undefined)
     if (!page || !isCurrent() || worktree() !== context || noteInHand()) return
-    if (JSON.stringify(page.items) !== JSON.stringify(diffHunks())) drawDiff(page.items)
+    if (!sameDiffHunks(page.items, diffHunks())) drawDiff(page.items)
   }
 
   /** Per-hunk staging (#399 residue): plan/commit a `git apply --cached`

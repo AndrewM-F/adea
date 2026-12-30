@@ -18,6 +18,8 @@ import {
   moveChangeFocus,
   hunkHeader,
   renderUnifiedDiff,
+  sameDiffHunks,
+  sameDiffLines,
   splitFileHunks,
   statusLabel,
 } from '../src/source-control/source-control-model'
@@ -33,6 +35,18 @@ function entry(relativePath: string, staged: string, unstaged: string, untracked
     unstaged,
     untracked,
   }
+}
+
+function trackedLines(count: number, changedAt = -1) {
+  let reads = 0
+  const lines = Array.from({ length: count }, (_, index) => ({
+    kind: 'context' as const,
+    get text() {
+      reads += 1
+      return index === changedAt ? 'changed' : `line-${index}`
+    },
+  }))
+  return { lines, reads: () => reads }
 }
 
 function hunkOf(relativePath: string, oldStart: number): DiffHunk {
@@ -219,6 +233,119 @@ describe('source control model', () => {
     expect(groups[0]?.hunks.map((hunk) => hunk.oldStart)).toEqual([1, 10, 20])
     expect(groups[1]?.hunks.map((hunk) => hunk.oldStart)).toEqual([4])
     expect(splitFileHunks([])).toEqual([])
+  })
+
+  test('sameDiffHunks compares every structural field without serializing', () => {
+    const base: DiffHunk = {
+      path: {
+        worktreeId: 'wt',
+        rootIdentity: { mtimeNs: '1', size: '1', contentSha256: 'abc' },
+        relativePath: 'src/a.ts',
+      },
+      oldPath: {
+        worktreeId: 'wt',
+        rootIdentity: { mtimeNs: '1', size: '1', contentSha256: 'abc' },
+        relativePath: 'src/old.ts',
+      },
+      oldStart: 2,
+      oldLines: 1,
+      newStart: 2,
+      newLines: 2,
+      lines: [
+        { kind: 'context', text: 'keep' },
+        { kind: 'add', text: 'new' },
+      ],
+    }
+    const copy = (): DiffHunk => JSON.parse(JSON.stringify(base)) as DiffHunk
+    expect(sameDiffHunks([base], [copy()])).toBe(true)
+    expect(sameDiffHunks([], [])).toBe(true)
+    expect(sameDiffHunks([base], [base])).toBe(true)
+    expect(sameDiffHunks([base], [])).toBe(false)
+    expect(sameDiffHunks([base], [{ ...copy(), oldStart: 3 }])).toBe(false)
+    expect(sameDiffHunks([base], [{ ...copy(), oldPath: undefined }])).toBe(false)
+    expect(
+      sameDiffHunks([base], [{ ...copy(), path: { ...base.path, relativePath: 'src/b.ts' } }])
+    ).toBe(false)
+    expect(
+      sameDiffHunks(
+        [base],
+        [
+          {
+            ...copy(),
+            path: {
+              ...base.path,
+              rootIdentity: { ...base.path.rootIdentity, mtimeNs: '2' },
+            },
+          },
+        ]
+      )
+    ).toBe(false)
+    expect(
+      sameDiffHunks(
+        [base],
+        [{ ...copy(), lines: [base.lines[0]!, { kind: 'add', text: 'different' }] }]
+      )
+    ).toBe(false)
+    expect(
+      sameDiffHunks(
+        [base],
+        [{ ...copy(), lines: [base.lines[0]!, { kind: 'delete', text: 'new' }] }]
+      )
+    ).toBe(false)
+  })
+
+  test('diff equality never calls JSON serialization and reads each line at most once', () => {
+    let serialized = 0
+    const withToJSON = <T extends object>(value: T): T => ({
+      ...value,
+      toJSON() {
+        serialized += 1
+        return value
+      },
+    })
+    const make = () => {
+      const path = withToJSON({
+        worktreeId: 'wt',
+        rootIdentity: withToJSON({ mtimeNs: '1', size: '1' }),
+        relativePath: 'src/a.ts',
+      })
+      return withToJSON({
+        path,
+        oldStart: 1,
+        oldLines: 1,
+        newStart: 1,
+        newLines: 1,
+        lines: [
+          withToJSON({ kind: 'context' as const, text: 'keep' }),
+          withToJSON({ kind: 'add' as const, text: 'new' }),
+        ],
+      }) as unknown as DiffHunk
+    }
+    const left = make()
+    const right = make()
+    expect(sameDiffHunks([left], [right])).toBe(true)
+    expect(sameDiffLines(left.lines, right.lines)).toBe(true)
+    expect(serialized).toBe(0)
+
+    const equalLeft = trackedLines(1_000)
+    const equalRight = trackedLines(1_000)
+    expect(sameDiffLines(equalLeft.lines, equalRight.lines)).toBe(true)
+    expect(equalLeft.reads()).toBe(1_000)
+    expect(equalRight.reads()).toBe(1_000)
+    const changedLeft = trackedLines(1_000)
+    const changedRight = trackedLines(1_000, 400)
+    expect(sameDiffLines(changedLeft.lines, changedRight.lines)).toBe(false)
+    // Stops at the first differing line instead of scanning (or serializing) the rest.
+    expect(changedLeft.reads()).toBe(401)
+    expect(changedRight.reads()).toBe(401)
+    const earlyLines = trackedLines(1_000)
+    const changedRange: DiffHunk = {
+      ...left,
+      oldStart: 2,
+      lines: earlyLines.lines as DiffHunk['lines'],
+    }
+    expect(sameDiffHunks([left], [changedRange])).toBe(false)
+    expect(earlyLines.reads()).toBe(0)
   })
 
   test('hunkHeader derives the @@ header from the structural ranges', () => {
