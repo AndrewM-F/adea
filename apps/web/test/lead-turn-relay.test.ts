@@ -19,6 +19,7 @@ import {
   withoutRelayTurnFields,
 } from '../src/server/lead-turn-relay'
 import { LeadRuntimeRefusal } from '../src/server/lead-runtime-refusal'
+import { forgetVerifiedRelayKeyrings } from '../src/server/pi-device-relay-primary'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const deviceId = `rnr_${'2'.repeat(26)}`
@@ -114,7 +115,7 @@ async function world() {
     return { operation, result, plaintext: encodeBase64Url(plaintext) }
   }
   const primary = { primaryDeviceId: deviceId, primarySigningPublicKey: machine.publicKey }
-  return { keyring, answer, primary, session, laptop }
+  return { keyring, answer, primary, session, laptop, machine }
 }
 
 const check = (input: Partial<Parameters<typeof attestedLeadAnswers>[0]> & { answers: unknown }) =>
@@ -297,6 +298,65 @@ test('Adea records only answers the workspace machine signed, recently, with the
   expect(
     await check({ answers: [status, status], keyring: w.keyring, primary: w.primary })
   ).toBeUndefined()
+})
+
+test('a repeated relay poll reuses the verified stored keyring without weakening attestation', async () => {
+  forgetVerifiedRelayKeyrings()
+  const w = await world()
+  const status = await w.answer('pi-durable.lead.status', {
+    status: 200,
+    body: { data: { ok: 1 } },
+  })
+  const subtle = crypto.subtle
+  const original = subtle.verify
+  let verifies = 0
+  subtle.verify = function (this: SubtleCrypto, ...args: Parameters<SubtleCrypto['verify']>) {
+    verifies += 1
+    return original.apply(this, args)
+  } as SubtleCrypto['verify']
+  try {
+    verifies = 0
+    const first = await check({ answers: [status], keyring: w.keyring, primary: w.primary })
+    expect(first?.deviceId).toBe(deviceId)
+    // The first step verifies the keyring and then the machine's answer.
+    expect(verifies).toBe(2)
+
+    // Each relay step carries a fresh parse of the stored keyring. The verified keyring is reused
+    // by its bytes, anchor and workspace, so only the answer's own signature is checked again.
+    verifies = 0
+    const again = await check({
+      answers: [status],
+      keyring: structuredClone(w.keyring),
+      primary: w.primary,
+    })
+    expect(again).toEqual(first)
+    expect(verifies).toBe(1)
+
+    // A new keyring revision has new bytes and is verified on its own.
+    const { signature: _signature, ...body } = structuredClone(w.keyring)
+    const revised = await signAuthorizedSenderKeyring({ ...body, revision: 3 }, w.machine)
+    verifies = 0
+    expect(
+      (await check({ answers: [status], keyring: revised, primary: w.primary }))?.deviceId
+    ).toBe(deviceId)
+    expect(verifies).toBe(2)
+
+    // Tampered bytes fail closed, and do not poison the cached answer for the valid keyring.
+    const tampered = JSON.parse(JSON.stringify(w.keyring))
+    tampered.entries[0].approvedAt = '2026-10-30T10:00:01.000Z'
+    verifies = 0
+    expect(
+      await check({ answers: [status], keyring: tampered, primary: w.primary })
+    ).toBeUndefined()
+    expect(verifies).toBe(1)
+    verifies = 0
+    expect(await check({ answers: [status], keyring: w.keyring, primary: w.primary })).toEqual(
+      first
+    )
+    expect(verifies).toBe(1)
+  } finally {
+    subtle.verify = original
+  }
 })
 
 test('a relayed refusal keeps only the agreed readiness reason', async () => {
