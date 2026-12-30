@@ -32,14 +32,7 @@ const OFFLINE_TOAST = 'octy-offline'
 const UNSENT_TOAST = 'octy-unsent'
 
 /** The pages kept for offline use, besides the one already on screen. */
-const OFFLINE_ROUTES = [
-  '/home',
-  '/agents',
-  '/tasks',
-  '/machines',
-  '/connections',
-  '/settings',
-] as const
+const OFFLINE_ROUTES = ['/agents', '/tasks', '/machines', '/connections', '/settings'] as const
 
 /** Coming back to Octy asks who is signed in no more often than this. */
 const ACCOUNT_CHECK_MS = 60_000
@@ -169,7 +162,14 @@ export function RemoteBackground() {
             )
           )
         },
-        { signal }
+        {
+          signal,
+          // Home is the offline fallback document, not an optional route.
+          preloadCore: () =>
+            onRoute('/home', window.location.pathname)
+              ? Promise.resolve()
+              : router.preloadRoute({ to: '/home' }),
+        }
       )
     })
     let checkedAt = Date.now()

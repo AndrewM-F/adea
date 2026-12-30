@@ -1,5 +1,4 @@
-// Offline warmup waits for the browser to be idle, keeps the current page's files first, and
-// still runs after a fallback or a failed optional load.
+// Core offline warmup is ready without waiting for idle; optional routes remain deferred.
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -173,7 +172,7 @@ function mountBackground() {
   return { dispose, preloads }
 }
 
-test('current page files warm at the first idle moment; other pages wait for a later one', async () => {
+test('core assets and Home warm once the worker controls the page; optional pages wait for idle', async () => {
   installIdle()
   installWorker()
   const performanceSpy = spyOn(performance, 'getEntriesByType').mockReturnValue(entries(assets))
@@ -185,17 +184,10 @@ test('current page files warm at the first idle moment; other pages wait for a l
   try {
     await tick()
     expect(idleQueue).toHaveLength(1)
-    expect(assetCalls).toEqual([])
-    expect(preloads).toEqual([])
-    expect(homeCalls()).toBe(0)
-    expect(cachePuts).toEqual([])
-
-    fireIdle()
-    await tick()
     expect(assetCalls.map(({ url }) => url)).toEqual(assets)
     expect(preloads).toEqual([])
-    expect(homeCalls()).toBe(0)
-    expect(idleQueue).toHaveLength(1)
+    expect(homeCalls()).toBe(1)
+    expect(cachePuts).toEqual([`${origin}/home`])
 
     fireIdle()
     await tick()
@@ -226,20 +218,16 @@ test('unmount cancels pending and in-flight warmup work', async () => {
     const stopped = scheduleOfflineWarmup(async () => {
       preloads.push(1)
     })
-    await tick()
-    expect(idleQueue).toHaveLength(1)
+    // Cancel even before control resolves.
     stopped()
-    expect(idleQueue).toEqual([])
-    fireIdle()
     await tick()
+    expect(idleQueue).toEqual([])
     expect(assetCalls).toEqual([])
     expect(preloads).toEqual([])
 
     const running = scheduleOfflineWarmup(async () => {
       preloads.push(2)
     })
-    await tick()
-    fireIdle()
     await tick()
     expect(assetCalls).toHaveLength(assets.length)
     expect(assetCalls.every(({ signal }) => signal && !signal.aborted)).toBe(true)
@@ -250,7 +238,7 @@ test('unmount cancels pending and in-flight warmup work', async () => {
     fireIdle()
     await tick()
     expect(preloads).toEqual([])
-    expect(homeCalls()).toBe(0)
+    expect(homeCalls()).toBe(1)
   } finally {
     performanceSpy.mockRestore()
   }
@@ -308,15 +296,9 @@ test('without requestIdleCallback warmup falls back to bounded timers and keeps 
   })
   try {
     await tick()
-    expect(assetCalls).toEqual([])
-    expect(fallbackDelays).toEqual([1_000])
-
-    const [current] = timers.entries()
-    timers.delete(current[0])
-    current[1].run()
-    await tick()
     expect(assetCalls.map(({ url }) => url)).toEqual(assets)
-    expect(fallbackDelays).toEqual([1_000, 2_000])
+    expect(homeCalls()).toBe(1)
+    expect(fallbackDelays).toEqual([2_000])
 
     const [deferred] = timers.entries()
     timers.delete(deferred[0])
@@ -331,7 +313,7 @@ test('without requestIdleCallback warmup falls back to bounded timers and keeps 
   }
 })
 
-test('RemoteBackground registers the worker promptly and leaves warmup until idle', async () => {
+test('RemoteBackground registers promptly, keeps Home and current assets, and defers optional routes', async () => {
   installIdle()
   const worker = installWorker()
   const performanceSpy = spyOn(performance, 'getEntriesByType').mockReturnValue(entries(assets))
@@ -340,17 +322,10 @@ test('RemoteBackground registers the worker promptly and leaves warmup until idl
   try {
     await tick(20)
     expect(worker.registerCalls()).toBe(1)
-    expect(assetCalls).toEqual([])
-    expect(preloads).toEqual([])
-    expect(homeCalls()).toBe(0)
-    expect(cachePuts).toEqual([])
-    expect(idleQueue).toHaveLength(1)
-
-    fireIdle()
-    await tick(20)
     expect(assetCalls.map(({ url }) => url)).toEqual(assets)
-    expect(preloads).toEqual([])
-    expect(homeCalls()).toBe(0)
+    expect(preloads).toEqual(['/home'])
+    expect(homeCalls()).toBe(1)
+    expect(cachePuts).toEqual([`${origin}/home`])
     expect(idleQueue).toHaveLength(1)
 
     fireIdle()
@@ -389,11 +364,117 @@ test('unmounting RemoteBackground cancels pending warmup', async () => {
     expect(idleQueue).toEqual([])
     fireIdle()
     await tick(30)
-    expect(assetCalls).toEqual([])
-    expect(preloads).toEqual([])
-    expect(homeCalls()).toBe(0)
-    expect(cachePuts).toEqual([])
+    expect(assetCalls).toHaveLength(assets.length)
+    expect(preloads).toEqual(['/home'])
+    expect(homeCalls()).toBe(1)
+    expect(cachePuts).toEqual([`${origin}/home`])
   } finally {
     performanceSpy.mockRestore()
+  }
+})
+
+test('a fresh controlled page keeps core files and Home fallback before optional idle work runs', async () => {
+  installIdle()
+  installWorker()
+  const performanceSpy = spyOn(performance, 'getEntriesByType').mockReturnValue(entries(assets))
+  const { answerDocument, answerFile } = await import('../src/service-worker/shell')
+  const cachesByName = new Map<string, Map<string, Response>>()
+  define('caches', {
+    open: async (name: string) => {
+      let kept = cachesByName.get(name)
+      if (!kept) cachesByName.set(name, (kept = new Map()))
+      return {
+        put: async (key: string, response: Response) => {
+          kept!.set(key, response.clone())
+        },
+        match: async (key: string) => kept!.get(key)?.clone(),
+        delete: async (key: string) => kept!.delete(key),
+        keys: async () => [...kept!.keys()].map((url) => ({ url })),
+      }
+    },
+  })
+  const assetReads: string[] = []
+  let online = true
+  const environment = {
+    origin,
+    caches: globalThis.caches,
+    fetch: async (request: Request) => {
+      if (!online) throw new TypeError('offline')
+      assetReads.push(request.url)
+      const response = new Response('script')
+      const clone = response.clone.bind(response)
+      Object.defineProperty(response, 'type', { value: 'basic' })
+      Object.defineProperty(response, 'clone', { value: clone })
+      return response
+    },
+  }
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/home') {
+      if (!online) throw new TypeError('offline')
+      return new Response('<html>Home frame</html>')
+    }
+    return answerFile(environment, new Request(url), 'hashed-file')
+  }) as typeof fetch
+  const optional: number[] = []
+  const stop = scheduleOfflineWarmup(async () => {
+    optional.push(1)
+  })
+  try {
+    await tick(50)
+    online = false
+    const response = await answerDocument(environment, new Request(`${origin}/tasks`))
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(`${origin}/home?open=%2Ftasks`)
+    const file = await answerFile(environment, new Request(assets[0]!), 'hashed-file')
+    expect(await file.text()).toBe('script')
+    expect(assetReads).toEqual(assets)
+    expect(optional).toEqual([])
+    fireIdle()
+    await tick()
+    expect(optional).toEqual([1])
+  } finally {
+    stop()
+    performanceSpy.mockRestore()
+  }
+})
+
+test('hidden offline warmup failures leave the kept Home intact and can be cancelled', async () => {
+  installIdle()
+  installWorker()
+  const savedVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+  const performanceSpy = spyOn(performance, 'getEntriesByType').mockReturnValue(entries(assets))
+  const kept = new Map([[`${origin}/home`, new Response('previous Home')]])
+  define('caches', {
+    open: async () => ({
+      put: async (key: string, response: Response) => {
+        kept.set(key, response.clone())
+      },
+      match: async (key: string) => kept.get(key)?.clone(),
+    }),
+  })
+  globalThis.fetch = (async () => {
+    throw new TypeError('offline')
+  }) as typeof fetch
+  const optional: number[] = []
+  const stop = scheduleOfflineWarmup(async () => {
+    optional.push(1)
+    throw new TypeError('offline')
+  })
+  try {
+    await tick()
+    expect(idleQueue).toHaveLength(1)
+    expect(await kept.get(`${origin}/home`)?.text()).toBe('previous Home')
+    stop()
+    fireIdle()
+    await tick()
+    expect(optional).toEqual([])
+    expect(idleQueue).toEqual([])
+  } finally {
+    stop()
+    performanceSpy.mockRestore()
+    if (savedVisibility) Object.defineProperty(document, 'visibilityState', savedVisibility)
+    else Reflect.deleteProperty(document, 'visibilityState')
   }
 })

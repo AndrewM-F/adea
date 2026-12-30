@@ -146,12 +146,12 @@ export async function startServiceWorker(): Promise<ServiceWorkerRegistration | 
 const ignore = (event: Event) => event.preventDefault()
 
 /** Warmup options shared by the immediate and idle-scheduled passes. */
-export type OfflineWarmupOptions = Readonly<{ signal?: AbortSignal }>
+export type OfflineWarmupOptions = Readonly<{
+  signal?: AbortSignal
+  preloadCore?: () => Promise<unknown>
+}>
 
-/** The current page's own files are worth keeping even if the person leaves soon. */
-const CURRENT_IDLE_TIMEOUT_MS = 2_000
-const CURRENT_FALLBACK_MS = 1_000
-/** Other route trees and Home's document can wait for a quieter moment. */
+/** Optional route trees can wait for a quieter moment. */
 const DEFERRED_IDLE_TIMEOUT_MS = 5_000
 const DEFERRED_FALLBACK_MS = 2_000
 
@@ -200,7 +200,7 @@ async function keepLoadedFiles(signal?: AbortSignal): Promise<void> {
   await Promise.allSettled(loaded.map((name) => (signal ? fetch(name, { signal }) : fetch(name))))
 }
 
-/** Preloads the app's other pages and refreshes Home's document. */
+/** Preloads route trees without making a failed optional load reload the current page. */
 async function keepPreloadedPages(
   preload: () => Promise<unknown>,
   signal?: AbortSignal
@@ -219,6 +219,9 @@ async function keepPreloadedPages(
     signal?.removeEventListener('abort', stopListening)
     stopListening()
   }
+}
+
+async function keepHomeDocument(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted || typeof fetch !== 'function' || typeof location === 'undefined') return
   // Home's document is where every page opens from when its own was never visited. It is kept anew
   // each time: the files an old one names make room for newer ones.
@@ -242,6 +245,7 @@ export async function keepPagesForOffline(
   await keepLoadedFiles(options.signal)
   if (options.signal?.aborted) return
   await keepPreloadedPages(preload, options.signal)
+  await keepHomeDocument(options.signal)
 }
 
 /** Runs `work` at the browser's next idle moment, after paint, or after a bounded fallback. */
@@ -275,9 +279,9 @@ function scheduleIdle(work: () => void, timeout: number, fallbackMs: number): ()
 }
 
 /**
- * Warms offline pages without competing with first paint: once the worker controls the page, the
- * files this page already loaded are kept at the first idle moment; other route trees and Home's
- * document wait for a later idle slot. Registration still starts immediately. Returns a cleanup
+ * Once the worker controls this page, keep its loaded assets and Home's fallback document/route
+ * without waiting for idle: the network may disappear before the next idle slot. Other route
+ * trees wait for idle. Registration still starts immediately. Returns a cleanup
  * that cancels pending idle work and in-flight requests.
  */
 export function scheduleOfflineWarmup(
@@ -287,42 +291,34 @@ export function scheduleOfflineWarmup(
   if (!canKeepPages() || options.signal?.aborted) return () => undefined
   const life = new AbortController()
   let stopped = false
-  let cancelCurrent: (() => void) | undefined
   let cancelDeferred: (() => void) | undefined
   const stop = () => {
     if (stopped) return
     stopped = true
     life.abort()
-    cancelCurrent?.()
     cancelDeferred?.()
-    cancelCurrent = cancelDeferred = undefined
+    cancelDeferred = undefined
     options.signal?.removeEventListener('abort', stop)
   }
   options.signal?.addEventListener('abort', stop, { once: true })
   void whenControlled(life.signal)
-    .then((controlled) => {
+    .then(async (controlled) => {
       if (!controlled || stopped || life.signal.aborted) return
-      const queueDeferred = () => {
-        if (stopped || life.signal.aborted) return
-        cancelDeferred = scheduleIdle(
-          () => {
-            cancelDeferred = undefined
-            if (stopped || life.signal.aborted) return
-            void keepPreloadedPages(preload, life.signal).catch(() => undefined)
-          },
-          DEFERRED_IDLE_TIMEOUT_MS,
-          DEFERRED_FALLBACK_MS
-        )
-      }
-      cancelCurrent = scheduleIdle(
+      // Start only the core warmup as soon as the worker can keep the current page.
+      await Promise.allSettled([
+        keepLoadedFiles(life.signal),
+        keepHomeDocument(life.signal),
+        ...(options.preloadCore ? [keepPreloadedPages(options.preloadCore, life.signal)] : []),
+      ])
+      if (stopped || life.signal.aborted) return
+      cancelDeferred = scheduleIdle(
         () => {
-          cancelCurrent = undefined
+          cancelDeferred = undefined
           if (stopped || life.signal.aborted) return
-          void keepLoadedFiles(life.signal).catch(() => undefined)
-          queueDeferred()
+          void keepPreloadedPages(preload, life.signal).catch(() => undefined)
         },
-        CURRENT_IDLE_TIMEOUT_MS,
-        CURRENT_FALLBACK_MS
+        DEFERRED_IDLE_TIMEOUT_MS,
+        DEFERRED_FALLBACK_MS
       )
     })
     .catch(() => undefined)
