@@ -9,18 +9,20 @@
 import {
   chordOfEvent,
   effectiveShortcuts,
-  isShortcutOff,
   isShortcutChanged,
+  subscribeShortcuts,
+  type ShortcutScope,
+} from '@adea-ai/dev-view/shortcuts'
+import { shortcutRows } from '@adea-ai/dev-view/shortcuts'
+import {
+  isShortcutOff,
   resetShortcuts,
   setShortcutChord,
   setShortcutRecording,
   shortcutConflicts,
-  shortcutRows,
   shortcutScopeLabels,
   shortcutSystemConflict,
-  subscribeShortcuts,
-  type ShortcutScope,
-} from '@adea-ai/dev-view/shortcuts'
+} from '@adea-ai/dev-view/shortcut-settings'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'

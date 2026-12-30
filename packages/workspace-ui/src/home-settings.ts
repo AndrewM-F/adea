@@ -3,6 +3,8 @@ import { zonedDateFormat } from '@adea-ai/workspace-nav/model'
 import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import { storeHome } from './home-storage'
 
+export { homeOpensOnLaunch } from './home-open-on-launch'
+
 /**
  * Home's local settings: the background, the widgets and the header. They are
  * per device, so they live in local storage and never reach a workspace.
@@ -543,9 +545,6 @@ export function mergeHomeSettings(
 }
 
 /** Whether the app should open on Home: read once at launch, before the first route settles. */
-export function homeOpensOnLaunch(storage: () => StorageLike | undefined): boolean {
-  return readHomeSettings(storage).openOnLaunch
-}
 
 export type HomeBackground =
   | Readonly<{ kind: 'image'; src: string; name: string }>

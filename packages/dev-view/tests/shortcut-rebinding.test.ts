@@ -9,16 +9,18 @@ import {
   defaultShortcuts,
   effectiveShortcuts,
   isShortcutChanged,
-  isShortcutOff,
   matchShortcut,
-  resetShortcuts,
-  setShortcutChord,
   setShortcutPlatform,
   shortcutRows,
-  shortcutSystemConflict,
   shortcutsForView,
   subscribeShortcuts,
 } from '../src/shortcuts'
+import {
+  isShortcutOff,
+  resetShortcuts,
+  setShortcutChord,
+  shortcutSystemConflict,
+} from '../src/shortcut-settings'
 
 const KEY = 'adea:shortcut-overrides:v2'
 const LEGACY_KEY = 'adea:shortcut-overrides:v1'
@@ -200,7 +202,7 @@ describe('rebinding shortcuts', () => {
     })
     const fresh = await reload('mac', 'mac')
     expect(fresh.isShortcutChanged('dev.focus-mode')).toBe(true)
-    expect(fresh.isShortcutOff('dev.close-pane')).toBe(true)
+    expect(isShortcutOff('dev.close-pane')).toBe(true)
     expect(fresh.matchShortcut({ key: 'y', metaKey: true }, 'dev.focus-mode')).toBe(true)
   })
 
@@ -245,7 +247,7 @@ describe('rebinding shortcuts', () => {
     const broken = await reload('broken', 'linux')
     expect(broken.effectiveShortcuts()).toEqual(broken.defaultShortcuts('linux'))
     // Choices that do not read are kept beside the ones that replace them.
-    expect(broken.setShortcutChord('app.search', null)).toEqual({ ok: true })
+    expect(setShortcutChord('app.search', null)).toEqual({ ok: true })
     expect(memory.get(`${KEY}:quarantine:v1`)).toBe('not json')
   })
 
@@ -254,15 +256,15 @@ describe('rebinding shortcuts', () => {
     const record = (version: number) =>
       JSON.stringify({ version, platform: 'linux', bindings: newer })
     memory.set(KEY, record(2))
-    const same = await reload('newer-id', 'linux')
-    expect(same.setShortcutChord('app.search', null)).toEqual({ ok: true })
+    await reload('newer-id', 'linux')
+    expect(setShortcutChord('app.search', null)).toEqual({ ok: true })
     expect(JSON.parse(memory.get(KEY)!).bindings).toEqual({ ...newer, 'app.search': null })
-    same.resetShortcuts()
+    resetShortcuts()
     expect(memory.has(KEY)).toBe(false)
     // Another format is kept beside the choices that replace it.
     memory.set(KEY, record(3))
-    const later = await reload('newer-format', 'linux')
-    expect(later.setShortcutChord('app.search', null)).toEqual({ ok: true })
+    await reload('newer-format', 'linux')
+    expect(setShortcutChord('app.search', null)).toEqual({ ok: true })
     expect(memory.get(`${KEY}:quarantine:v1`)).toBe(record(3))
   })
 

@@ -12,7 +12,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('@solidjs/web')
 const { createSignal, flush } = await import('solid-js')
-const { resetShortcuts, setShortcutChord } = await import('../src/shortcuts')
+const { resetShortcuts, setShortcutChord } = await import('../src/shortcut-settings')
 const { FilesPane } = await import('../src/files/files-pane')
 const { SourceControlPane } = await import('../src/source-control/source-control-pane')
 const { FileSourceControlSlot } = await import('../src/sidebar/file-source-control-slot')

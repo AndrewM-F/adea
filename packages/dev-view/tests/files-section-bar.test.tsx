@@ -10,7 +10,7 @@ const { render } = await import('@solidjs/web')
 const { flush } = await import('solid-js')
 const { TooltipProvider } = await import('@adea-ai/ui/components/ui/tooltip')
 const { FilesSectionBar } = await import('../src/sidebar/files-section-bar')
-const { resetShortcuts, setShortcutChord } = await import('../src/shortcuts')
+const { resetShortcuts, setShortcutChord } = await import('../src/shortcut-settings')
 const { shortcutTooltip } = await import('../src/shortcut-tooltip')
 const { pause } = await import('./until')
 

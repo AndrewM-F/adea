@@ -7,7 +7,8 @@ import {
   isEditableTarget,
   terminalYieldsChord,
 } from '../src/keyboard'
-import { resetShortcuts, setShortcutChord, setShortcutPlatform } from '../src/shortcuts'
+import { setShortcutPlatform } from '../src/shortcuts'
+import { resetShortcuts, setShortcutChord } from '../src/shortcut-settings'
 import type { DevShortcutActions } from '../src/keyboard'
 import { setDevSessionLayout } from '../src/layout/session-layout'
 

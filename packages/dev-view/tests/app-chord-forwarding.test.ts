@@ -7,14 +7,12 @@ GlobalRegistrator.register()
 
 const {
   forwardMovedAppChords,
-  isShortcutOff,
   matchShortcut,
-  resetShortcuts,
-  setShortcutChord,
   shortcutBindings,
   shortcutTaken,
   subscribeShortcuts,
 } = await import('../src/shortcuts')
+const { isShortcutOff, resetShortcuts, setShortcutChord } = await import('../src/shortcut-settings')
 
 let stop: (() => void) | undefined
 const seen: Array<{ key: string; mod: boolean; prevented: boolean }> = []

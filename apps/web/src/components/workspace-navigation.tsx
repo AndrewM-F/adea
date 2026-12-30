@@ -295,7 +295,7 @@ import {
 import { ADEA_SOURCE_URL, adeaFeedbackUrl } from '../lib/feedback'
 import { notifyLoadFailed } from '@adea-ai/app-ui/lib/lazy-surface'
 import lazyComponent from './lazy-component'
-import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
+import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-open-on-launch'
 import {
   createRoamRequests,
   createRoamRuns,
