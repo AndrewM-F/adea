@@ -98,7 +98,8 @@ export function GroupLeadTurnRun(props: {
               sent={props.sent}
               sentAt={() => props.askedAt}
               onTimelineChange={props.onTimelineChange}
-              agentAvatar={props.agentAvatar}
+              // Empty for an Agent without a picture: absent would show Octy's face as its own.
+              agentAvatar={props.agentAvatar ?? ''}
             />
           </Loading>
         )}
