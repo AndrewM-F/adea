@@ -787,6 +787,7 @@ export function ConventionalWorkspaceShell(props: {
         ? controller.startGroup(start.groupAgentIds, {
             requestId: `group:${start.submission.idempotencyKey}`,
             title: newConversationTitle(start.submission.bodyText),
+            ...(start.groupUserIds ? { userIds: start.groupUserIds } : {}),
           })
         : controller.startAgentTopic(
             start.agentId,
@@ -1544,6 +1545,7 @@ export function ConventionalWorkspaceShell(props: {
                         agents={controller.agents}
                         artifacts={controller.artifacts}
                         client={controller.client}
+                        currentUserId={sessionIdentity()}
                         draft={drafts()[NEW_CONVERSATION_DRAFT] ?? ''}
                         start={newConversationStart()}
                         onDraftChange={(value) =>

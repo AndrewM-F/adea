@@ -108,11 +108,16 @@ export function newConversationAgents(agents: readonly AgentSummary[]): readonly
  * provider only one whose provider can take part in a group and that is still linked.
  */
 export function newConversationGroupAgents(
-  agents: readonly AgentSummary[]
+  agents: readonly AgentSummary[],
+  currentUserId?: string
 ): readonly AgentSummary[] {
   return agents.filter(
-    (agent) =>
-      !agent.external || (agent.external.groups === true && agent.external.state !== 'revoked')
+    ({ external }) =>
+      !external ||
+      (external.groups === true &&
+        external.state !== 'revoked' &&
+        // Only whoever linked an outside agent can add it, as in Manage group.
+        (external.ownerUserId === undefined || external.ownerUserId === currentUserId))
   )
 }
 

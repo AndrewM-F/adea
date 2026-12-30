@@ -1,5 +1,10 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { keptData, useArtifactOlderPages } from '@adea-ai/data'
+import {
+  keptData,
+  settledData,
+  useArtifactOlderPages,
+  useWorkspaceMembersQuery,
+} from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
@@ -20,7 +25,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import { ComposerEffortPill, ComposerMenuPill } from '@adea-ai/dev-view/chat/composer-controls'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -41,6 +46,12 @@ import { type JSX } from '@solidjs/web'
 
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { readCostLatencyPreference } from './cost-latency-preference'
+import {
+  audienceChoices,
+  canManageGroup,
+  describeHumans,
+  outsideAgentNotice,
+} from './group-audience-model'
 import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { octyDefaultPayer } from './octy-payer'
@@ -94,6 +105,8 @@ export type NewConversationStart = Readonly<{
    * The opening message addresses them all.
    */
   groupAgentIds?: readonly string[]
+  /** The coworkers a new group starts with, beside the person starting it. */
+  groupUserIds?: readonly string[]
   /** The active project the conversation starts in; absent starts it outside any project. */
   projectId?: string
   /** The model the lead runs on, picked or by default; absent for another Agent or a group. */
@@ -138,6 +151,7 @@ export function NewConversationSurface(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]
   client: AgentHqApiClient
+  currentUserId?: string
   draft: string
   /**
    * How the surface was asked for, a new object each time: `agentId` is the Agent it starts with
@@ -173,15 +187,49 @@ export function NewConversationSurface(props: {
     if (found) talkedTo.add(found.id)
     return found ?? (asked && talkedTo.has(asked) ? undefined : choices()[0])
   })
-  // This machine's own workspace can start a group: several of its Agents in one conversation.
-  const groupChoices = createMemo(() =>
-    props.client.hasLocalAgent(props.workspaceId)
-      ? newConversationGroupAgents(choices()).filter(({ id }) => id !== agent()?.id)
-      : []
+  // This machine's own workspace can start a group: several of its Agents in one conversation. In a
+  // signed-in workspace its owners and admins can, with coworkers too, as in Add people or agents.
+  const keptHere = () => props.client.hasLocalAgent(props.workspaceId)
+  const membersQuery = useWorkspaceMembersQuery(props.client, () =>
+    keptHere() ? undefined : props.workspaceId
   )
+  const members = () => settledData(membersQuery)?.members ?? []
+  const startsGroups = () => keptHere() || canManageGroup(members(), props.currentUserId)
+  const groupChoices = createMemo(() => {
+    const first = agent()
+    const able = newConversationGroupAgents(choices(), props.currentUserId)
+    // A conversation with an outside agent that cannot be in a group stays with it alone.
+    return startsGroups() && first && able.includes(first)
+      ? able.filter(({ id }) => id !== first.id)
+      : []
+  })
+  const people = createMemo(() => {
+    const first = agent()
+    if (keptHere() || !startsGroups() || !first) return []
+    if (!newConversationGroupAgents([first], props.currentUserId).length) return []
+    const { humans } = audienceChoices({
+      agents: [],
+      excludeUserId: props.currentUserId,
+      members: members(),
+      workspaces: [],
+    })
+    return describeHumans(humans).map(({ choice, detail, label }) => ({
+      id: choice.userId,
+      name: label,
+      roleSummary: detail,
+    }))
+  })
   const [alsoIds, setAlsoIds] = createSignal<readonly string[]>([])
   const also = createMemo(() => groupChoices().filter(({ id }) => alsoIds().includes(id)))
-  const grouped = () => also().length > 0
+  const alsoPeople = createMemo(() => people().filter(({ id }) => alsoIds().includes(id)))
+  const toggleAlso = (id: string, checked: boolean) =>
+    setAlsoIds((current) => [...current.filter((other) => other !== id), ...(checked ? [id] : [])])
+  const grouped = () => also().length > 0 || alsoPeople().length > 0
+  // What an outside agent's provider gets from a group, said before the group exists.
+  const outsideAgents = () =>
+    !keptHere() && grouped() && agent()
+      ? [agent()!, ...also()].filter(({ external }) => external)
+      : []
   const isLead = () => agent()?.isWorkspaceLead === true && !grouped()
   const [leadPick, setLeadPick] = createSignal<ApiModelChoice>()
   // Model choices exist only for the lead; another Agent runs on its own profile.
@@ -367,7 +415,9 @@ export function NewConversationSurface(props: {
   }
 
   const name = () =>
-    agent() ? [agent()!, ...also()].map((entry) => entry.name).join(', ') : 'an Agent'
+    agent()
+      ? [agent()!, ...also(), ...alsoPeople()].map((entry) => entry.name).join(', ')
+      : 'an Agent'
   // Octy greets each new conversation, as its own message. Drawn here only: it is not stored and
   // never sent to the model.
   const welcomeText = untrack(() => nextOctyWelcome())
@@ -433,7 +483,7 @@ export function NewConversationSurface(props: {
           draft={props.draft}
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
-          submissionContext={`${agent()?.id ?? ''}|${also()
+          submissionContext={`${agent()?.id ?? ''}|${[...also(), ...alsoPeople()]
             .map(({ id }) => id)
             .join(
               ','
@@ -442,13 +492,15 @@ export function NewConversationSurface(props: {
           onSubmit={async (submission) => {
             const chosen = agent()
             if (!chosen) return { clearDraft: false }
-            const projectId = project()?.id
+            const projectId = grouped() ? undefined : project()?.id
             const groupAgentIds = grouped() ? [chosen.id, ...also().map(({ id }) => id)] : undefined
+            const groupUserIds = alsoPeople().map(({ id }) => id)
             const model = leadModel()
             await start({
               agentId: chosen.id,
               ...(model ? { leadModel: model } : {}),
               ...(groupAgentIds ? { groupAgentIds } : {}),
+              ...(groupUserIds.length ? { groupUserIds } : {}),
               ...(projectId ? { projectId } : {}),
               requestedChoices: requestedChoices(),
               // A new group's opening message addresses every Agent in it.
@@ -471,7 +523,7 @@ export function NewConversationSurface(props: {
                 value={agent() ? name() : 'No Agent'}
               >
                 <MenuSearch
-                  items={choices()}
+                  items={[...choices(), ...people()]}
                   text={(choice) => `${choice.name} ${choice.roleSummary ?? ''}`}
                 >
                   {(shown) => (
@@ -482,7 +534,10 @@ export function NewConversationSurface(props: {
                           value={agent()?.id ?? ''}
                           onChange={(id: string) => setChosenAgentId(id)}
                         >
-                          <For each={shown()} keyed={(choice) => choice.id}>
+                          <For
+                            each={choices().filter((choice) => shown().includes(choice))}
+                            keyed={(choice) => choice.id}
+                          >
                             {(choice) => (
                               <DropdownMenuRadioItem value={choice().id}>
                                 <span class="flex min-w-0 flex-col">
@@ -510,15 +565,29 @@ export function NewConversationSurface(props: {
                               <DropdownMenuCheckboxItem
                                 checked={alsoIds().includes(choice().id)}
                                 closeOnSelect={false}
-                                onChange={(checked) =>
-                                  setAlsoIds((current) =>
-                                    checked
-                                      ? [...current.filter((id) => id !== choice().id), choice().id]
-                                      : current.filter((id) => id !== choice().id)
-                                  )
-                                }
+                                onChange={(checked) => toggleAlso(choice().id, checked)}
                               >
                                 <span class="truncate">{choice().name}</span>
+                              </DropdownMenuCheckboxItem>
+                            )}
+                          </For>
+                        </DropdownMenuGroup>
+                      </Show>
+                      <Show when={people().some((person) => shown().includes(person))}>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuLabel>With coworkers</DropdownMenuLabel>
+                          <For
+                            each={people().filter((person) => shown().includes(person))}
+                            keyed={(person) => person.id}
+                          >
+                            {(person) => (
+                              <DropdownMenuCheckboxItem
+                                checked={alsoIds().includes(person().id)}
+                                closeOnSelect={false}
+                                onChange={(checked) => toggleAlso(person().id, checked)}
+                              >
+                                <span class="truncate">{person().name}</span>
                               </DropdownMenuCheckboxItem>
                             )}
                           </For>
@@ -553,7 +622,8 @@ export function NewConversationSurface(props: {
                   }
                 />
               </Show>
-              <Show when={projectChoices().length}>
+              {/* A group starts outside any project. */}
+              <Show when={projectChoices().length && !grouped()}>
                 <ComposerPill
                   label="Project"
                   title="Project"
@@ -590,6 +660,13 @@ export function NewConversationSurface(props: {
         <Show when={isLead()}>
           <ModelSetupLine setup={setup} />
         </Show>
+        <For each={outsideAgents()}>
+          {(outside) => (
+            <Text variant="caption" tone="muted" role="status" data-group-outside-agent="">
+              {outsideAgentNotice(outside.name, outside.external?.sharedContext === true)}
+            </Text>
+          )}
+        </For>
         <Show when={props.promptLinkUrl && props.draft.trim() ? props.promptLinkUrl : undefined}>
           {(webUrl) => (
             <div class="flex justify-end">
