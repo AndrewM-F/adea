@@ -5,7 +5,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hasPlanner, stage } from './package-channels.ts'
-import { observe, wingetCommand } from './windows-channel-native.ts'
+import {
+  extractStandalonePayload,
+  observe,
+  observeFixtureRepro,
+  wingetCommand,
+  wingetValidateCommand,
+} from './windows-channel-native.ts'
 import {
   acceptReceipt,
   ARTIFACT_PREFIX,
@@ -146,11 +152,15 @@ test('a downloaded receipt is kept only for its own channel and tag', () => {
   expect(acceptReceipt('other.json', { tag }, tag)).toBeFalse()
 })
 
-test('only WinGet install accepts package agreements and both commands run unattended', () => {
+test('only WinGet install accepts package agreements and commands run unattended', () => {
   const install = wingetCommand({ manifestDir: "C:\\Runner's Files\\Adea" })
+  const validate = wingetValidateCommand("C:\\Runner's Files\\Adea")
   const remove = wingetCommand('uninstall')
   expect(install).toContain("winget install --manifest 'C:\\Runner''s Files\\Adea'")
   expect(install).toContain('--accept-package-agreements')
+  expect(validate).toBe(
+    "winget validate --manifest 'C:\\Runner''s Files\\Adea' --disable-interactivity"
+  )
   expect(remove).toStartWith('winget uninstall --name Adea --exact ')
   expect(remove).not.toContain('--accept-package-agreements')
   for (const command of [install, remove]) {
@@ -158,6 +168,63 @@ test('only WinGet install accepts package agreements and both commands run unatt
     expect(command).toContain('--accept-source-agreements')
     expect(command).toContain('--disable-interactivity')
   }
+})
+
+function buildSyntheticStandalonePe(
+  setup: Buffer,
+  metadata: Buffer,
+  archive: Buffer,
+  marker = 'ADEA-WIN-SETUP01'
+): Buffer {
+  const payload = Buffer.concat([Buffer.from(marker), setup, metadata, archive])
+  const peOffset = 0x80
+  const optionalSize = 0xf0
+  const sectionHeaderOffset = peOffset + 24 + optionalSize
+  const payloadOffset = 0x200
+  const buf = Buffer.alloc(payloadOffset + payload.length)
+  buf.write('MZ', 0, 'utf8')
+  buf.writeUInt32LE(peOffset, 60)
+  buf.write('PE\0\0', peOffset, 'utf8')
+  buf.writeUInt16LE(1, peOffset + 6)
+  buf.writeUInt16LE(optionalSize, peOffset + 20)
+  buf.write('.afsetup', sectionHeaderOffset, 'utf8')
+  buf.writeUInt32LE(payload.length, sectionHeaderOffset + 8)
+  buf.writeUInt32LE(payloadOffset, sectionHeaderOffset + 20)
+  payload.copy(buf, payloadOffset)
+  return buf
+}
+
+test('extractStandalonePayload recovers byte-exact Setup, metadata and archive from .afsetup PE section', () => {
+  const setup = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(80, 0x41)])
+  const metadata = Buffer.from(
+    '{\n  "identifier": "dev.adea.desktop",\n  "name": "Adea",\n  "channel": "stable"\n}\n'
+  )
+  const archive = Buffer.from('verified-tar-zst-payload-bytes')
+  const archiveSha = createHash('sha256').update(archive).digest('hex')
+  const pe = buildSyntheticStandalonePe(setup, metadata, archive)
+
+  const extracted = extractStandalonePayload(pe, archive.length, archiveSha)
+  expect(extracted.setup.equals(setup)).toBeTrue()
+  expect(extracted.metadata.equals(metadata)).toBeTrue()
+  expect(extracted.archive.equals(archive)).toBeTrue()
+
+  expect(() => extractStandalonePayload(pe, archive.length, '0'.repeat(64))).toThrow(
+    'Extracted archive SHA-256'
+  )
+  expect(() =>
+    extractStandalonePayload(
+      buildSyntheticStandalonePe(setup, metadata, archive, 'WRONG-MARKER-000'),
+      archive.length,
+      archiveSha
+    )
+  ).toThrow('Unexpected .afsetup payload marker')
+  expect(() =>
+    extractStandalonePayload(
+      buildSyntheticStandalonePe(Buffer.alloc(80, 0x42), metadata, archive),
+      archive.length,
+      archiveSha
+    )
+  ).toThrow('not a Windows PE executable')
 })
 
 // Exercise the actual observer with a stateful PowerShell double. No OS commands run.
@@ -202,16 +269,23 @@ function rehearsal(
       if (script.includes('Stop-Process') && !script.includes('Start-Process'))
         return result('close')
       if (script.includes('Get-Process') && !script.includes('Start-Process')) return result('open')
+      if (script.startsWith('winget validate ')) {
+        if (script.includes("'previous'")) phase = 'previous'
+        return result('validate')
+      }
       if (script.startsWith('winget install ')) {
         if (script.includes("'previous'")) phase = 'previous'
         else if (phase === 'previous') phase = 'upgraded'
         removed = false
         return result('install')
       }
+      if (script.startsWith('winget list ')) return result('list')
       if (script.startsWith('winget uninstall ')) {
         removed = true
         return result('uninstall')
       }
+      if (script.includes('Resources\\version.json'))
+        return result('bundleVersion', phase === 'previous' ? '0.166.0' : '0.167.0')
       if (script.includes('DisplayVersion')) {
         if (removed)
           return result(
@@ -227,6 +301,9 @@ function rehearsal(
         )
       if (script.includes('Start-Process')) {
         expect(script).toContain('-PassThru -ErrorAction Stop')
+        expect(script).toContain('MainWindowHandle')
+        expect(script).toContain('ADEA_SHELL_PORT')
+        expect(script).toContain('updaterWrites')
         return result('launch')
       }
       if (script.includes('qualification-sentinel'))
@@ -246,19 +323,27 @@ test('the native observer checks ownership and launch at the correct install pha
   expect(events).toEqual([
     'fresh:host',
     'fresh:allow',
+    'fresh:validate',
     'fresh:install',
     'fresh:version',
+    'fresh:list',
+    'fresh:bundleVersion',
     'fresh:owner',
     'fresh:launch',
     'fresh:uninstall',
     'fresh:registration',
     'fresh:path',
+    'previous:validate',
     'previous:install',
     'previous:version',
+    'previous:list',
+    'previous:bundleVersion',
     'previous:owner',
     'previous:seed',
     'upgraded:install',
     'upgraded:version',
+    'upgraded:list',
+    'upgraded:bundleVersion',
     'upgraded:owner',
     'upgraded:launch',
     'upgraded:profile',
@@ -330,12 +415,19 @@ test('a Server run reports whether its checks held, and still makes no passing r
 
 test('no WinGet failure can be hidden by a successful fresh install or later cleanup', () => {
   for (const [failure, field] of [
+    ['fresh:validate', 'freshInstall'],
+    ['fresh:list', 'freshInstall'],
+    ['fresh:bundleVersion', 'freshInstall'],
     ['fresh:launch', 'launch'],
     ['fresh:uninstall', 'uninstall'],
     ['fresh:owner', 'managerOwnsUpdates'],
+    ['previous:validate', 'upgrade'],
+    ['previous:list', 'upgrade'],
     ['previous:owner', 'managerOwnsUpdates'],
     ['previous:version', 'upgrade'],
     ['previous:seed', 'profileRetained'],
+    ['upgraded:list', 'upgrade'],
+    ['upgraded:bundleVersion', 'upgrade'],
     ['upgraded:owner', 'managerOwnsUpdates'],
     ['upgraded:launch', 'launch'],
     ['upgraded:profile', 'profileRetained'],
@@ -385,6 +477,8 @@ test('the qualification workflow runs on the free hosted Windows runner and need
   expect(workflow).toContain(`name: ${ARTIFACT_PREFIX}`)
   expect(workflow).not.toMatch(/secrets\.|WINDOWS_SIGNING|AZURE_/)
   expect(workflow).toContain('contents: read')
+  expect(workflow).toContain('path: qualification/receipts/*.json')
+  expect(workflow).toContain('path: qualification/diagnostics/fixture-upgrade.json')
 })
 
 /** The assets of one release that the package channels use. */
@@ -674,6 +768,117 @@ test.skipIf(!hasPlanner())(
         'Expected --previous to name a release older than'
       )
       expect(readdirSync(out)).toEqual([])
+    }
+  }
+)
+
+test('fixture diagnostics only match the known symptom and never infer the cause', () => {
+  const matches = observeFixtureRepro(
+    {
+      ok: false,
+      out: '',
+      diagnostics: 'Starting package install\r\nInstaller failed with exit code: 1\r\n',
+    },
+    true
+  )
+  expect(matches).toMatchObject({
+    attempted: true,
+    matchingPriorSymptom: true,
+    installerExit1Reported: true,
+    appStillOpen: true,
+    cause: 'unclassified',
+    reproducedOpenAppFailure: false,
+  })
+  for (const out of [
+    'Installer hash does not match',
+    'Manifest validation failed',
+    'Download failed',
+    'Installer failed with exit code: 1603',
+    'Installer failed with exit code: 10',
+    'process failed with exit code: 1',
+  ]) {
+    expect(observeFixtureRepro({ ok: false, out }, true)).toMatchObject({
+      matchingPriorSymptom: false,
+      reproducedOpenAppFailure: false,
+      cause: 'unclassified',
+    })
+  }
+  expect(
+    observeFixtureRepro({ ok: false, out: 'Installer failed with exit code: 1' }, false)
+      .matchingPriorSymptom
+  ).toBeFalse()
+  expect(
+    observeFixtureRepro({ ok: true, out: 'Installer failed with exit code: 1' }, true)
+      .matchingPriorSymptom
+  ).toBeFalse()
+  expect(observeFixtureRepro(undefined, false).attempted).toBeFalse()
+})
+
+test.skipIf(!hasPlanner())(
+  'fixture throw or result never suppresses ordinary receipts or changes qualification status',
+  async () => {
+    const native = await import('./windows-channel-native.ts')
+    const observed = spyOn(native, 'observe')
+    const fixture = spyOn(native, 'rehearseBootstrapUpgrade')
+    const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+    try {
+      for (const ordinaryPass of [true, false]) {
+        for (const fixtureThrows of [true, false]) {
+          const out = scratch('windows-fixture-observer-')
+          const seen = structuredClone(allGood)
+          seen.winget.upgrade = ordinaryPass
+          observed.mockReturnValue(seen)
+          const result = {
+            mode: 'isolated-fixture',
+            reproducedOpenAppFailure: false,
+            reproObservation: observeFixtureRepro({ ok: false, out: 'hash mismatch' }, true),
+          } as Awaited<ReturnType<typeof native.rehearseBootstrapUpgrade>>
+          fixture.mockImplementation(async () => {
+            // Ordinary receipts must already exist before optional fixture work begins.
+            expect(readdirSync(join(out, 'receipts')).toSorted()).toEqual([
+              'scoop.json',
+              'winget.json',
+            ])
+            if (fixtureThrows) throw new Error('fixture compile failed')
+            return result
+          })
+          await withMirror(
+            (requested) => {
+              const release = /\/(v[0-9.]+)\/release\.json$/.exec(requested)?.[1]
+              if (release) return Response.json(feedRelease(release))
+              if (requested.endsWith('/index.json'))
+                return Response.json({ releases: [{ tag: 'v0.166.0' }] })
+              return Response.json({ commit: { id: 'd'.repeat(40) } })
+            },
+            async () => {
+              expect(await main(['run', tag, out, '--fixture-upgrade'])).toBe(ordinaryPass ? 0 : 1)
+              expect(readdirSync(join(out, 'receipts')).toSorted()).toEqual([
+                'scoop.json',
+                'winget.json',
+              ])
+              const scoop = JSON.parse(readFileSync(join(out, 'receipts/scoop.json'), 'utf8'))
+              const winget = JSON.parse(readFileSync(join(out, 'receipts/winget.json'), 'utf8'))
+              expect(scoop.passed).toBeTrue()
+              expect(wingetPassed(winget)).toBe(ordinaryPass)
+              const diagnostic = JSON.parse(
+                readFileSync(join(out, 'diagnostics/fixture-upgrade.json'), 'utf8')
+              )
+              expect(diagnostic).toEqual(
+                fixtureThrows
+                  ? { status: 'error', message: 'fixture compile failed' }
+                  : { status: 'completed', result }
+              )
+            }
+          )
+        }
+      }
+      expect(observed).toHaveBeenCalledTimes(4)
+      expect(fixture).toHaveBeenCalledTimes(4)
+    } finally {
+      Object.defineProperty(process, 'platform', savedPlatform)
+      observed.mockRestore()
+      fixture.mockRestore()
     }
   }
 )

@@ -397,7 +397,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(JSON.stringify({ tag, previous: previous?.tag ?? null, ...files }, null, 2))
     if (command === 'plan') return 0
     if (process.platform !== 'win32') throw new Error('run needs Windows')
-    const { observe } = await import('./windows-channel-native.ts')
+    const { observe, rehearseBootstrapUpgrade } = await import('./windows-channel-native.ts')
     const seen = observe(plan, files, previous)
     const receipts = join(out, 'receipts')
     mkdirSync(receipts, { recursive: true })
@@ -406,6 +406,32 @@ export async function main(argv: readonly string[]): Promise<number> {
     writeFileSync(join(receipts, 'scoop.json'), JSON.stringify(scoop, null, 2) + '\n')
     writeFileSync(join(receipts, 'winget.json'), JSON.stringify(winget, null, 2) + '\n')
     console.log(JSON.stringify({ scoop, winget, setup: seen.setup }, null, 2))
+    // The optional fixture is diagnostic only. Preserve the ordinary receipts and their
+    // exit status regardless of download, compilation or observer failures in the fixture.
+    if (argv.includes('--fixture-upgrade')) {
+      let diagnostic: unknown
+      try {
+        diagnostic = { status: 'completed', result: await rehearseBootstrapUpgrade(plan, files) }
+      } catch (error) {
+        diagnostic = {
+          status: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        }
+      }
+      console.log(JSON.stringify({ fixtureUpgrade: diagnostic }, null, 2))
+      try {
+        const diagnostics = join(out, 'diagnostics')
+        mkdirSync(diagnostics, { recursive: true })
+        writeFileSync(
+          join(diagnostics, 'fixture-upgrade.json'),
+          JSON.stringify(diagnostic, null, 2) + '\n'
+        )
+      } catch (error) {
+        console.error(
+          `Could not keep the optional fixture diagnostic: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
     if (clientVersion(seen.windows) === undefined) {
       const held = smokePassed(seen)
       console.log(
@@ -416,7 +442,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     return scoop.passed && wingetPassed(winget) && Object.values(seen.setup).every(Boolean) ? 0 : 1
   }
   console.error(
-    'Usage: windows-channel-qualification.ts plan|run <tag|daily> <out> [--previous <tag>] | fetch-receipts <tag> <dir>'
+    'Usage: windows-channel-qualification.ts plan|run <tag|daily> <out> [--previous <tag>] [--fixture-upgrade] | fetch-receipts <tag> <dir>'
   )
   return 2
 }

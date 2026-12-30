@@ -17,6 +17,11 @@ on:
         description: Release to upgrade from (default the newest older one in the ledger)
         required: false
         type: string
+      fixture_upgrade:
+        description: Run isolated bootstrap upgrade rehearsal over open Adea (diagnostic only)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -58,12 +63,14 @@ jobs:
         env:
           REQUESTED: ${{ steps.release.outputs.requested }}
           PREVIOUS: ${{ inputs.previous_tag }}
+          FIXTURE_UPGRADE: ${{ inputs.fixture_upgrade }}
         run: |
           set -euo pipefail
-          previous=()
-          if [ -n "${PREVIOUS:-}" ]; then previous=(--previous "$PREVIOUS"); fi
+          extra=()
+          if [ -n "${PREVIOUS:-}" ]; then extra+=(--previous "$PREVIOUS"); fi
+          if [ "${FIXTURE_UPGRADE:-}" = "true" ]; then extra+=(--fixture-upgrade); fi
           status=0
-          bun scripts/release/windows-channel-qualification.ts run "$REQUESTED" qualification "${previous[@]}" || status=$?
+          bun scripts/release/windows-channel-qualification.ts run "$REQUESTED" qualification "${extra[@]}" || status=$?
           echo "tag=$(cat qualification/tag.txt)" >> "$GITHUB_OUTPUT"
           exit "$status"
       # Kept even when a check fails: the receipts record which one, and stage takes only passing ones.
@@ -74,5 +81,15 @@ jobs:
           name: windows-channel-receipts-${{ steps.qualify.outputs.tag }}
           path: qualification/receipts/*.json
           if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Keep the optional fixture diagnostic
+        if: always() && inputs.fixture_upgrade == true && steps.qualify.outputs.tag != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-channel-fixture-${{ steps.qualify.outputs.tag }}
+          path: qualification/diagnostics/fixture-upgrade.json
+          if-no-files-found: warn
           retention-days: 90
           overwrite: true
