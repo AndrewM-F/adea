@@ -212,7 +212,35 @@ const RELAY_WAIT_MS = 30 * 60_000
 const RELAY_RETRY_MS = 15_000
 /** Grok's routine body has no documented cap; this keeps every message well under MCP Events' 256 KiB. */
 const PAYLOAD_MAX_BYTES = 200 * 1024
-const HISTORY_MAX = 20
+/** Keep recentHistory compact so webhook receivers that truncate large bodies never lose context. */
+const HISTORY_MAX = 8
+const HISTORY_ENTRY_MAX_CHARS = 400
+const HISTORY_MAX_BYTES = 4 * 1024
+
+function truncateHistoryText(text: string): Readonly<{ text: string; truncated: boolean }> {
+  if (text.length <= HISTORY_ENTRY_MAX_CHARS) return { text, truncated: false }
+  return {
+    text: `${text.slice(0, HISTORY_ENTRY_MAX_CHARS - 1).trimEnd()}…`,
+    truncated: true,
+  }
+}
+
+function fitRecentHistory(
+  entries: readonly ExternalAgentHistoryEntry[]
+): Readonly<{ history: ExternalAgentHistoryEntry[]; trimmed: boolean }> {
+  let trimmed = entries.length > HISTORY_MAX
+  let history = entries.slice(-HISTORY_MAX).map((entry) => {
+    const fitted = truncateHistoryText(entry.text)
+    if (fitted.truncated) trimmed = true
+    return fitted.truncated ? { ...entry, text: fitted.text } : entry
+  })
+  const encoder = new TextEncoder()
+  while (history.length && encoder.encode(JSON.stringify(history)).byteLength > HISTORY_MAX_BYTES) {
+    history = history.slice(1)
+    trimmed = true
+  }
+  return { history, trimmed }
+}
 const WEBHOOK_KEY_MAX = 1024
 const PING_TEXT =
   'ADEA is checking the link to you, and wants to show you under your own name. Answer through the ' +
@@ -403,29 +431,33 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
           ? await options.messageText(delivery.messageId)
           : undefined
     if (text === undefined) return { failureCode: 'MESSAGE_UNAVAILABLE' }
-    let history =
+    const rawHistory =
       delivery.purpose === 'message' && delivery.channelId && delivery.messageId
-        ? (await options.history(delivery.channelId, delivery.messageId)).slice(-HISTORY_MAX)
+        ? await options.history(delivery.channelId, delivery.messageId)
         : []
+    let { history, trimmed } = fitRecentHistory(rawHistory)
     const compose = () => ({
       from: 'adea',
       schemaVersion: 'adea-external-message/v1',
       kind: delivery.purpose,
-      conversationRef,
-      messageId: delivery.messageId ?? delivery.deliveryKey,
       claim: delivery.claim,
       text,
-      recentHistory: history,
+      messageId: delivery.messageId ?? delivery.deliveryKey,
+      conversationRef,
       howToReply: HOW_TO_REPLY,
       ...(group ? { group } : {}),
+      ...(trimmed ? { recentHistoryTrimmed: true } : {}),
+      recentHistory: history,
     })
+    const encoder = new TextEncoder()
     let body = JSON.stringify(compose())
     // The oldest history goes first; the message itself is never cut.
-    while (new TextEncoder().encode(body).byteLength > PAYLOAD_MAX_BYTES && history.length) {
+    while (encoder.encode(body).byteLength > PAYLOAD_MAX_BYTES && history.length) {
       history = history.slice(1)
+      trimmed = true
       body = JSON.stringify(compose())
     }
-    return new TextEncoder().encode(body).byteLength > PAYLOAD_MAX_BYTES
+    return encoder.encode(body).byteLength > PAYLOAD_MAX_BYTES
       ? { failureCode: 'MESSAGE_TOO_LARGE' }
       : body
   }
