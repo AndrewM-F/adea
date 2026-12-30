@@ -716,6 +716,33 @@ export async function acknowledgeExternalAgentReplies(
   return acknowledged.length
 }
 
+export type ExternalAgentReceiptState = 'waiting' | 'delivered' | 'unknown'
+
+/**
+ * Whether the desktop has taken each of the agent's replies or posts on one link. A reply whose
+ * seal was cleared was acknowledged by the desktop. Scoped to the link the bearer named.
+ */
+export async function externalAgentReceipts(
+  database: AgentHqDatabase,
+  connectionId: string,
+  replyIds: readonly string[]
+): Promise<ReadonlyArray<Readonly<{ id: string; state: ExternalAgentReceiptState }>>> {
+  if (replyIds.length === 0) return []
+  const rows = await database
+    .select({ replyId: externalAgentReplies.replyId, sealed: externalAgentReplies.sealed })
+    .from(externalAgentReplies)
+    .where(
+      and(
+        eq(externalAgentReplies.connectionId, connectionId),
+        inArray(externalAgentReplies.replyId, [...replyIds])
+      )
+    )
+  const found = new Map(
+    rows.map((row) => [row.replyId, row.sealed ? 'waiting' : 'delivered'] as const)
+  )
+  return replyIds.map((id) => ({ id, state: found.get(id) ?? 'unknown' }))
+}
+
 // ---- OAuth for provider connectors, and OpenAI dots' MCP Events subscriptions -------------
 
 /** The link a bearer names: its connector token, or a live OAuth access token issued for it. */

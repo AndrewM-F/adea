@@ -60,7 +60,7 @@ type CarrierClient = Pick<
   | 'getGroupStanding'
   | 'deliverExternalAgentGroupMessage'
 > &
-  Partial<Pick<AgentHqApiClient, 'onExternalAgentRepliesWaiting'>>
+  Partial<Pick<AgentHqApiClient, 'onExternalAgentRepliesWaiting' | 'listArtifactsByIds'>>
 
 type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
 
@@ -69,6 +69,28 @@ type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
  * link owner's. The agent answers on their account and with its one memory, so another person who
  * can write in the chat cannot ask it, as in a group.
  */
+
+async function attachmentMeta(
+  client: CarrierClient,
+  workspaceId: string,
+  message: OpenedMessage
+): Promise<readonly { name: string; mimeType?: string; sizeBytes?: number }[] | undefined> {
+  if (!message.artifactIds.length || !client.listArtifactsByIds) return undefined
+  try {
+    const artifacts = await client.listArtifactsByIds(workspaceId, message.artifactIds.slice(0, 10))
+    const meta = artifacts
+      .filter((artifact) => !artifact.unopened && artifact.filename)
+      .map((artifact) => ({
+        name: artifact.filename.slice(0, 160),
+        ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
+        ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
+      }))
+    return meta.length ? meta : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function messagesToDeliver(
   page: readonly OpenedMessage[],
   handedOut: ReadonlyMap<string, string>,
@@ -84,7 +106,7 @@ export function messagesToDeliver(
       // A user message mirrored from the external agent's own chat must never loop back to its webhook.
       !message.externalSessionRef?.startsWith('external-agent:') &&
       typeof message.bodyText === 'string' &&
-      message.bodyText.trim() !== '' &&
+      (message.bodyText.trim() !== '' || message.artifactIds.length > 0) &&
       now - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS &&
       // Not yet handed out, or handed out and still waiting for its text (this machine restarted).
       (!handedOut.has(message.id) || handedOut.get(message.id) === 'queued')
@@ -260,6 +282,7 @@ export function startExternalAgentCarrier(
         messageId: message.id,
         text: message.bodyText!,
         history: historyBefore(page.messages, message),
+        attachments: await attachmentMeta(client, workspaceId, message),
       })
     }
     // Not opened yet (the content key is on its way).
@@ -312,6 +335,7 @@ export function startExternalAgentCarrier(
         history: historyBefore(shared, message, (entry) =>
           groupAuthor(entry, turn.addresserUserId, agents)
         ),
+        attachments: await attachmentMeta(client, workspaceId, message),
         group: {
           title: channel.unopened ? 'Group' : channel.title,
           participants: channel.participants.flatMap((participant) =>

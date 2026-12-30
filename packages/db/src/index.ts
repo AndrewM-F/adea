@@ -784,6 +784,7 @@ export {
   settleExternalAgentDelivery,
   ownedExternalAgentConnection,
   storeExternalAgentPost,
+  externalAgentReceipts,
   storeExternalAgentReply,
   type ExternalAgentBearerLink,
   type ExternalAgentIssuedTokens,

@@ -126,6 +126,12 @@ export type ExternalAgentReplyPlaintext = Readonly<{
   role?: ExternalAgentPostRole
   /** Optional HTTPS attachment links included by the agent. */
   attachments?: readonly ExternalAgentReplyAttachment[]
+  /** Optional 1-based position of this part in a multi-part answer. Older desktops ignore it. */
+  sequence?: number
+  /** Optional total number of parts, when the agent knows it. */
+  of?: number
+  /** Optional id shared by the parts of one multi-part answer. */
+  sequenceId?: string
 }>
 
 /** Sentinel delivery key and conversation ref for link-level posts that carry no claim. */
@@ -290,6 +296,84 @@ export async function openExternalAgentReply(
   return parsed as ExternalAgentReplyPlaintext
 }
 
+export const EXTERNAL_AGENT_SEQUENCE_MAX = 50
+export const EXTERNAL_AGENT_SEQUENCE_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+export type ExternalAgentSequence = Readonly<{
+  sequence: number
+  of?: number
+  sequenceId?: string
+}>
+
+/**
+ * Optional multi-part ordering on `reply` and `post`. `sequence` (or `part`) is the 1-based
+ * position. Absent fields are fine; a present but invalid field is refused.
+ */
+export function parseExternalAgentSequence(
+  args: Readonly<Record<string, unknown>>
+):
+  | Readonly<{ ok: true; sequence: ExternalAgentSequence | undefined }>
+  | Readonly<{ ok: false; reason: string }> {
+  const raw = args.sequence !== undefined ? args.sequence : args.part
+  if (raw === undefined && args.of === undefined && args.sequence_id === undefined)
+    return { ok: true, sequence: undefined }
+  if (raw === undefined)
+    return { ok: false, reason: 'sequence (or part) is required when of or sequence_id is set.' }
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < 1 ||
+    raw > EXTERNAL_AGENT_SEQUENCE_MAX
+  )
+    return {
+      ok: false,
+      reason: `sequence must be an integer from 1 to ${EXTERNAL_AGENT_SEQUENCE_MAX}.`,
+    }
+  let of: number | undefined
+  if (args.of !== undefined) {
+    if (
+      typeof args.of !== 'number' ||
+      !Number.isInteger(args.of) ||
+      args.of < raw ||
+      args.of > EXTERNAL_AGENT_SEQUENCE_MAX
+    )
+      return {
+        ok: false,
+        reason: `of must be an integer from sequence to ${EXTERNAL_AGENT_SEQUENCE_MAX}.`,
+      }
+    of = args.of
+  }
+  let sequenceId: string | undefined
+  if (args.sequence_id !== undefined) {
+    if (typeof args.sequence_id !== 'string' || !EXTERNAL_AGENT_SEQUENCE_ID.test(args.sequence_id))
+      return {
+        ok: false,
+        reason: 'sequence_id must be 1 to 128 letters, digits, dot, dash, colon or underscore.',
+      }
+    sequenceId = args.sequence_id
+  }
+  return {
+    ok: true,
+    sequence: {
+      sequence: raw,
+      ...(of !== undefined ? { of } : {}),
+      ...(sequenceId ? { sequenceId } : {}),
+    },
+  }
+}
+
+/** Reads sequence metadata back from an opened reply; invalid metadata is ignored. */
+export function externalAgentSequenceOf(
+  value: Readonly<{ sequence?: unknown; of?: unknown; sequenceId?: unknown }>
+): ExternalAgentSequence | undefined {
+  const parsed = parseExternalAgentSequence({
+    sequence: value.sequence,
+    of: value.of,
+    sequence_id: value.sequenceId,
+  })
+  return parsed.ok ? parsed.sequence : undefined
+}
+
 export const EXTERNAL_AGENT_ATTACHMENTS_MAX = 10
 export const EXTERNAL_AGENT_ATTACHMENT_URL_MAX = 2048
 export const EXTERNAL_AGENT_ATTACHMENT_NAME_MAX = 160
@@ -415,6 +499,30 @@ export const EXTERNAL_AGENT_REPLY_TOOL = Object.freeze({
         description:
           'A unique id for this answer: letters, digits, dot, dash, colon or underscore.',
       }),
+      sequence: Object.freeze({
+        type: 'integer',
+        description:
+          'Optional 1-based position of this part when one answer is sent as several messages. Parts of the same answer are shown in this order.',
+        minimum: 1,
+        maximum: 50,
+      }),
+      part: Object.freeze({
+        type: 'integer',
+        description: 'Alias of sequence.',
+        minimum: 1,
+        maximum: 50,
+      }),
+      of: Object.freeze({
+        type: 'integer',
+        description: 'Optional total number of parts in this answer.',
+        minimum: 1,
+        maximum: 50,
+      }),
+      sequence_id: Object.freeze({
+        type: 'string',
+        description:
+          'Optional id shared by the parts of one answer. Needed on post, which has no claim to group parts. On reply, parts of one claim are grouped together when this is omitted.',
+      }),
       attachments: ATTACHMENT_INPUT_SCHEMA,
     }),
     required: Object.freeze(['claim', 'text', 'reply_id']),
@@ -458,6 +566,30 @@ export const EXTERNAL_AGENT_POST_TOOL = Object.freeze({
         type: 'string',
         description:
           'A unique id for this message: letters, digits, dot, dash, colon or underscore.',
+      }),
+      sequence: Object.freeze({
+        type: 'integer',
+        description:
+          'Optional 1-based position of this part when one answer is sent as several messages. Parts of the same answer are shown in this order.',
+        minimum: 1,
+        maximum: 50,
+      }),
+      part: Object.freeze({
+        type: 'integer',
+        description: 'Alias of sequence.',
+        minimum: 1,
+        maximum: 50,
+      }),
+      of: Object.freeze({
+        type: 'integer',
+        description: 'Optional total number of parts in this answer.',
+        minimum: 1,
+        maximum: 50,
+      }),
+      sequence_id: Object.freeze({
+        type: 'string',
+        description:
+          'Optional id shared by the parts of one answer. Needed on post, which has no claim to group parts. On reply, parts of one claim are grouped together when this is omitted.',
       }),
       attachments: ATTACHMENT_INPUT_SCHEMA,
     }),
@@ -566,6 +698,43 @@ export const EXTERNAL_AGENT_STATUS_TOOL = Object.freeze({
   }),
   annotations: Object.freeze({
     readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  }),
+})
+
+export const EXTERNAL_AGENT_RECEIPTS_MAX = 50
+
+/**
+ * The MCP tool the agent calls to see whether ADEA's desktop has taken each reply or post.
+ * `delivered` means the desktop acknowledged it (in a signed-in chat, once it is posted there).
+ * There is no read receipt: ADEA does not report whether the person has seen it.
+ */
+export const EXTERNAL_AGENT_RECEIPTS_TOOL = Object.freeze({
+  name: 'receipts',
+  title: 'Check ADEA delivery receipts',
+  description:
+    'Check whether replies or posts you sent reached the ADEA desktop. Pass up to 50 reply_id or ' +
+    'message_id values as ids. Each comes back as waiting (stored, not yet taken by the desktop), ' +
+    'delivered (the desktop took it), or unknown (no such id on this link). ADEA does not report ' +
+    'whether the person has read it.',
+  inputSchema: Object.freeze({
+    type: 'object',
+    properties: Object.freeze({
+      ids: Object.freeze({
+        type: 'array',
+        description: 'reply_id or message_id values to check, up to 50.',
+        minItems: 1,
+        maxItems: EXTERNAL_AGENT_RECEIPTS_MAX,
+        items: Object.freeze({ type: 'string' }),
+      }),
+    }),
+    required: Object.freeze(['ids']),
+    additionalProperties: false,
+  }),
+  annotations: Object.freeze({
+    readOnlyHint: true,
     destructiveHint: false,
     idempotentHint: true,
     openWorldHint: false,

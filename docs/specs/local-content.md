@@ -876,3 +876,21 @@ unreadable directory instead of leaving it out. The engine writes its state file
 the clock) only when it changed, and acknowledges a cursor only after that write.
 
 Tests: `tests/pi-device-sync.test.ts` and `tests/pi-sync-*.test.ts` in `apps/desktop`.
+
+### Connecting a Grok Bot
+
+Any person connects their own Bot the same way:
+
+1. In ADEA, connect a Grok Bot and copy the connector URL and connection key.
+2. In the Bot, add a custom MCP server named ADEA at that URL. It signs in with OAuth. If OAuth is unavailable, the key is sent as `Authorization: Bearer <key>` and is never pasted into the chat.
+3. Create a routine named ADEA with a webhook trigger, and paste that webhook URL and its key back into ADEA.
+4. Use Test connection. ADEA sends a check and shows whether the Bot answered, and how long it took.
+
+The connector offers these tools:
+
+- `reply` — answer the message. Arguments: `claim`, `text`, `reply_id`, and optionally `attachments` (https links with `url`, `name`, `mimeType`), plus `sequence` (or `part`), `of` and `sequence_id` when one answer is several messages.
+- `post` — post without a claim. Arguments: `role` (`assistant` or `user`), `text`, `message_id`, and the same optional `attachments` and sequence fields. Use it when the claim was refused or expired, and pass `sequence_id` so parts of one posted answer stay together.
+- `status` — show a short working line. Argument: `text` (1 to 160 characters). It clears on the next reply or post, or after 2 minutes.
+- `receipts` — read delivery receipts. Argument: `ids`, up to 50 `reply_id` or `message_id` values. Each is `waiting`, `delivered` or `unknown`. ADEA does not report whether the person has read the message.
+
+A message from ADEA may include optional `attachments` metadata (`name`, `mimeType`, `sizeBytes`). That tells the agent a file was attached. The file itself is not sent: ADEA seals files on the device, and octy.ink does not hold the keys.

@@ -287,3 +287,33 @@ describe('desktop external agent push stream and link posts', () => {
     expect(sockets).toHaveLength(3)
   })
 })
+
+import {
+  externalAgentPartGroup,
+  orderExternalAgentParts,
+} from '../shell/src/local-agent/external-agents'
+
+test('multi-part replies sort by sequence within their answer and keep other messages in place', () => {
+  const items = [
+    { id: 'b2', deliveryKey: 'msg-b', sequence: 2 },
+    { id: 'other', deliveryKey: 'msg-c' },
+    { id: 'b1', deliveryKey: 'msg-b', sequence: 1 },
+    {
+      id: 'p2',
+      deliveryKey: EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
+      sequence: 2,
+      sequenceId: 'ans',
+    },
+    {
+      id: 'p1',
+      deliveryKey: EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
+      sequence: 1,
+      sequenceId: 'ans',
+    },
+    { id: 'loose', deliveryKey: EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY, sequence: 1 },
+  ]
+  const ordered = orderExternalAgentParts(items, (item) =>
+    externalAgentPartGroup(item.deliveryKey, item)
+  )
+  expect(ordered.map((item) => item.id)).toEqual(['b1', 'other', 'b2', 'p1', 'p2', 'loose'])
+})

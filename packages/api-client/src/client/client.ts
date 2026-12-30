@@ -1801,6 +1801,8 @@ export class AgentHqApiClient {
       messageId: string
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
+      /** Optional file metadata (name, type, size). Never the file itself. */
+      attachments?: readonly Readonly<{ name: string; mimeType?: string; sizeBytes?: number }>[]
     }>
   ): Promise<ApiExternalAgentDeliveryStatus> {
     return this.externalCall(
@@ -1810,7 +1812,8 @@ export class AgentHqApiClient {
       input.channelId,
       input.messageId,
       input.text,
-      input.history
+      input.history,
+      ...(input.attachments?.length ? [input.attachments] : [])
     )
   }
 
@@ -1824,6 +1827,7 @@ export class AgentHqApiClient {
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
       group: ApiExternalAgentGroup
+      attachments?: readonly Readonly<{ name: string; mimeType?: string; sizeBytes?: number }>[]
     }>
   ): Promise<ApiExternalAgentDeliveryStatus> {
     return this.externalCall(
@@ -1834,7 +1838,8 @@ export class AgentHqApiClient {
       input.messageId,
       input.text,
       input.history,
-      input.group
+      input.group,
+      ...(input.attachments?.length ? [input.attachments] : [])
     )
   }
 
