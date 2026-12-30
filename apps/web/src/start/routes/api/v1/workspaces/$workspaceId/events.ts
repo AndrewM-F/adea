@@ -357,7 +357,8 @@ async function get(
         if (Date.now() - lastReauthorize >= STREAM_REAUTHORIZE_MS) {
           lastReauthorize = Date.now()
           // A quiet stream is most of an open window's database use, so this one read also looks for
-          // news: a desktop session with its membership, any other subscriber's membership alone.
+          // news: a desktop session with its membership, or a cookie principal's membership and
+          // events together, in one statement.
           const companion = desktopSessionCompanion((db, lookup) =>
             resolveDesktopSessionWithMembershipAndEvents(db, lookup, workspaceId, lastSequence)
           )
@@ -365,6 +366,7 @@ async function get(
             database,
             desktopSessionRead: companion.desktopSessionRead,
             environment: runtimeEnvironment(),
+            workspaceEventsAfter: lastSequence,
           })
           // A subscriber that left while the principal resolved gets no
           // further database work on its behalf.
@@ -372,6 +374,7 @@ async function get(
           const read =
             current &&
             (companion.for(current.principal) ??
+              current.workspaceAccess ??
               (await findWorkspaceMembershipAndEvents(
                 database,
                 workspaceId,

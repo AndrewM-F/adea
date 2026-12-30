@@ -12,7 +12,7 @@ import {
   resolveDesktopSessionWithMembershipAndScope,
   resolveTemporaryUserSession,
   type PrincipalWorkspaceAccess,
-  type WorkspaceMembershipAndScope,
+  type PrincipalWorkspaceRead,
 } from '@adea-ai/db'
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 
@@ -73,6 +73,12 @@ export type WorkspacePrincipalResolution = Readonly<{
   sessionId?: string
   sessionRotated: boolean
   temporary: boolean
+  /**
+   * The workspace membership and event check read in the same statement as a cookie principal,
+   * when the caller asked for `workspaceEventsAfter` and the path read the membership. Absent for
+   * paths that read it separately, such as a claimed guest credential.
+   */
+  workspaceAccess?: PrincipalWorkspaceRead & Readonly<{ eventsWaiting: boolean }>
 }>
 
 /**
@@ -180,6 +186,11 @@ export function resolveWorkspacePrincipalEffect(
     createTemporary?: boolean
     dependencies?: WorkspacePrincipalDependencies
     desktopSessionRead?: DesktopSessionRead
+    /**
+     * When set, a cookie principal's membership statement also checks whether the workspace's
+     * event log holds an event after this sequence, reported as `workspaceAccess`.
+     */
+    workspaceEventsAfter?: number
   }> = {}
 ): Effect.Effect<WorkspacePrincipalResolution | null> {
   return Effect.gen(function* () {
@@ -212,6 +223,7 @@ function resolvePrincipalEffect(
     createTemporary?: boolean
     dependencies: WorkspacePrincipalDependencies
     desktopSessionRead?: DesktopSessionRead
+    workspaceEventsAfter?: number
   }>
 ): Effect.Effect<WorkspacePrincipalResolution | null> {
   return Effect.gen(function* () {
@@ -223,18 +235,25 @@ function resolvePrincipalEffect(
     // A route under a workspace checks this principal's membership of it next: the principal's own
     // lookup reads it too, and `workspace-access-read.ts` hands it to that one check.
     const workspaceId = requestWorkspaceId(request)
-    const { auditGrant } = options
-    const reads = new Map<string, WorkspaceMembershipAndScope>()
+    const { auditGrant, workspaceEventsAfter } = options
+    const reads = new Map<string, PrincipalWorkspaceRead>()
+    let workspaceAccess: (PrincipalWorkspaceRead & Readonly<{ eventsWaiting: boolean }>) | undefined
     const access: PrincipalWorkspaceAccess | undefined = workspaceId
       ? {
           ...(auditGrant ? { audit: { permission: auditGrant } } : {}),
+          ...(workspaceEventsAfter === undefined ? {} : { afterSequence: workspaceEventsAfter }),
           onRead: (userId, read) => reads.set(userId, read),
           workspaceId,
         }
       : undefined
     const withAccess = (principal: UserPrincipalRef): UserPrincipalRef => {
       const read = reads.get(principal.userId)
-      if (workspaceId && read) holdWorkspaceAccess(principal, workspaceId, read)
+      if (workspaceId && read) {
+        holdWorkspaceAccess(principal, workspaceId, read)
+        const eventsWaiting = read.eventsWaiting
+        if (workspaceEventsAfter !== undefined && eventsWaiting !== undefined)
+          workspaceAccess = Object.freeze({ ...read, eventsWaiting })
+      }
       return principal
     }
     if (request.headers.get('authorization')?.startsWith('Desktop ')) {
@@ -261,17 +280,18 @@ function resolvePrincipalEffect(
         Effect.map((principal) => {
           // Tightening the account allowlist also revokes already-issued desktop sessions.
           if (principal && !allowed(principal.email)) return null
-          return principal
-            ? Object.freeze({
-                clearTemporaryCredential: false,
-                email: principal.email ?? null,
-                principal: withAccess(
-                  Object.freeze({ kind: 'user' as const, userId: principal.userId })
-                ),
-                sessionRotated: false,
-                temporary: false,
-              })
-            : null
+          if (!principal) return null
+          const resolved = withAccess(
+            Object.freeze({ kind: 'user' as const, userId: principal.userId })
+          )
+          return Object.freeze({
+            clearTemporaryCredential: false,
+            email: principal.email ?? null,
+            principal: resolved,
+            sessionRotated: false,
+            temporary: false,
+            ...(workspaceAccess ? { workspaceAccess } : {}),
+          })
         }),
         Effect.catchDefect((error) =>
           error instanceof DesktopSessionRefusedError ? Effect.succeed(null) : Effect.die(error)
@@ -347,16 +367,17 @@ function resolvePrincipalEffect(
         desktopPrincipalMapping(dependencies.database, access),
         async () => sameAccount(authentication, await confirmFresh())
       )
-      return principal
-        ? Object.freeze({
-            clearTemporaryCredential: Boolean(credential),
-            email: authentication.profile.email ?? null,
-            principal: withAccess(principal),
-            sessionId: authentication.session.id,
-            sessionRotated: false,
-            temporary: false,
-          })
-        : null
+      if (!principal) return null
+      const resolved = withAccess(principal)
+      return Object.freeze({
+        clearTemporaryCredential: Boolean(credential),
+        email: authentication.profile.email ?? null,
+        principal: resolved,
+        sessionId: authentication.session.id,
+        sessionRotated: false,
+        temporary: false,
+        ...(workspaceAccess ? { workspaceAccess } : {}),
+      })
     }
     if (credential) {
       if (allowlisted) return null
@@ -364,13 +385,16 @@ function resolvePrincipalEffect(
       const principal = yield* settledStep(() =>
         resolveTemporaryUserSession(database, digest, undefined, access)
       )
-      if (principal)
+      if (principal) {
+        const resolved = withAccess(principal)
         return Object.freeze({
           clearTemporaryCredential: false,
-          principal: withAccess(principal),
+          principal: resolved,
           sessionRotated: false,
           temporary: true,
+          ...(workspaceAccess ? { workspaceAccess } : {}),
         })
+      }
     }
     if (!options.createTemporary || allowlisted) return null
     const budget = yield* dependencies.takeGuestCreation(request)

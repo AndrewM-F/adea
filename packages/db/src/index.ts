@@ -195,6 +195,7 @@ export {
   resolveTemporaryUserSession,
   type TemporaryUserSessionInput,
   type PrincipalWorkspaceAccess,
+  type PrincipalWorkspaceRead,
   type TemporaryUserSessionRecord,
 } from './identity'
 export {
