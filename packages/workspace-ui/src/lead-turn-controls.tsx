@@ -194,12 +194,16 @@ export function LeadTurnControls(props: {
   const [confirmed, setConfirmed] = createSignal(false)
   const [sendingAgain, setSendingAgain] = createSignal(false)
   const [now, setNow] = createSignal(Date.now())
+  const readScope = () => ({
+    workspaceId: props.workspaceId,
+    channelId: props.channelId,
+    audienceEpoch: props.audienceEpoch,
+  })
+  // An answer can land after this view is gone, and a group taken away takes these props with it.
+  let lastScope: ReturnType<typeof readScope> | undefined
+  let gone = false
   const controller = createLeadTurnViewController({
-    scope: () => ({
-      workspaceId: props.workspaceId,
-      channelId: props.channelId,
-      audienceEpoch: props.audienceEpoch,
-    }),
+    scope: () => (gone && lastScope ? lastScope : (lastScope = readScope())),
     changed: setView,
     port: {
       latest: (scope) => props.client.getChannelLeadTurn(scope.workspaceId, scope.channelId),
@@ -213,7 +217,7 @@ export function LeadTurnControls(props: {
       start: (scope, intentId) => props.client.dispatchLeadTurn(scope.workspaceId, intentId),
       cancel: (scope, intentId) => props.client.cancelLeadTurn(scope.workspaceId, intentId),
     },
-    describe: () => leadTurnRoute(props.client, props.workspaceId),
+    describe: () => (gone ? {} : leadTurnRoute(props.client, props.workspaceId)),
   })
   /** The newest message already looked up, or there when the turn on show was read. */
   let looked: string | undefined
@@ -647,6 +651,7 @@ export function LeadTurnControls(props: {
     { defer: true }
   )
   onCleanup(() => {
+    gone = true
     replacedTurns.clear()
     controller.dispose()
   })
