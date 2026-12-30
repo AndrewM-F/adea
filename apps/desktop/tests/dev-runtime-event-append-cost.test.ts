@@ -37,6 +37,12 @@ const events: Record<string, (index: number) => Partial<SessionEventInput>> = {
       context: { used: index, total: 200_000 },
     },
   }),
+  'assistant deltas': (index) => ({
+    kind: 'turn.assistant_delta',
+    confidence: 'authoritative',
+    classification: 'workspace_private',
+    payload: { messageId: 'message-1', deltaIndex: index - 1, text: `chunk ${index}` },
+  }),
 }
 
 for (const [name, eventOf] of Object.entries(events)) {
@@ -120,4 +126,136 @@ test('loading the log decodes only the events it still holds', () => {
   for (let index = 11; index <= 60; index += 1) append(index)
   expect(full).toBeGreaterThan(0)
   expect(reflectionsOfALoad()).toBe(full)
+})
+
+test('assistant delta append stays flat through retention eviction and keeps replay and dedupe exact', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-event-retention-cost-'))
+  directories.push(dataDir)
+  const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
+  const maxPerSession = 32
+  const log = createSessionEventLog({ dataDir, scope, maxPerSession })
+  const base = {
+    runtimeSessionId: 'session-1',
+    generation: 1,
+    source: 'acp' as const,
+    confidence: 'authoritative' as const,
+    classification: 'workspace_private' as const,
+  }
+  let message1 = 0
+  let message2 = 0
+  const inputs: SessionEventInput[] = []
+  for (let index = 0; index < 140; index += 1) {
+    const sourceEventId = `event-${index + 1}`
+    switch (index % 6) {
+      case 0:
+      case 3:
+        inputs.push({
+          ...base,
+          harnessRunId: 'run-1',
+          kind: 'turn.assistant_delta',
+          sourceEventId,
+          payload: { messageId: 'message-1', deltaIndex: message1++, text: `one ${message1}` },
+        })
+        break
+      case 1:
+        inputs.push({
+          ...base,
+          harnessRunId: 'run-1',
+          kind: 'turn.assistant_delta',
+          sourceEventId,
+          payload: { messageId: 'message-2', deltaIndex: message2++, text: `two ${message2}` },
+        })
+        break
+      case 2:
+        inputs.push({
+          ...base,
+          harnessRunId: 'run-1',
+          kind: 'tool.completed',
+          classification: 'restricted_local',
+          sourceEventId,
+          payload: {
+            schemaVersion: 1,
+            callId: `call-${index}`,
+            phase: 'completed',
+            permissionEligibility: 'unknown',
+            output: { type: 'inline', value: { text: 'done' } },
+          },
+        })
+        break
+      case 4:
+        inputs.push({
+          ...base,
+          kind: 'usage.observed',
+          sourceEventId,
+          payload: {
+            schemaVersion: 1,
+            model: { providerId: 'provider-a', modelId: 'model-a' },
+            generation: 1,
+            context: { used: index, total: 200_000 },
+          },
+        })
+        break
+      default:
+        inputs.push({
+          runtimeSessionId: 'session-1',
+          generation: 1,
+          source: 'host',
+          sourceEventId,
+          kind: 'run.ready',
+          payload: {},
+        })
+    }
+  }
+  const reflectionsPerAppend = (input: SessionEventInput) => {
+    const reflected = spyOn(Reflect, 'ownKeys')
+    const described = spyOn(Object, 'getOwnPropertyDescriptor')
+    try {
+      log.append(input)
+      return reflected.mock.calls.length + described.mock.calls.length
+    } finally {
+      reflected.mockRestore()
+      described.mockRestore()
+    }
+  }
+
+  for (const input of inputs.slice(0, 6)) log.append(input)
+  const early = reflectionsPerAppend(inputs[6]!)
+  for (const input of inputs.slice(7, 126)) log.append(input)
+  const late = reflectionsPerAppend(inputs[126]!)
+  for (const input of inputs.slice(127)) log.append(input)
+
+  expect(early).toBeGreaterThan(0)
+  expect(late).toBe(early)
+  const kept = log.events()
+  expect(kept).toHaveLength(maxPerSession)
+  expect(kept.map((event) => event.seq)).toEqual(
+    Array.from({ length: maxPerSession }, (_, index) => String(140 - maxPerSession + index + 1))
+  )
+  expect(log.read('session-1', { limit: 500 })).toEqual(kept)
+  const reopened = createSessionEventLog({ dataDir, scope, maxPerSession })
+  expect(reopened.events()).toEqual(kept)
+  expect(reopened.read('session-1', { limit: 500 })).toEqual(kept)
+
+  const retainedDelta = inputs.at(-1)!
+  expect(log.append(retainedDelta)).toBeUndefined()
+  expect(reopened.append(retainedDelta)).toBeUndefined()
+  expect(() =>
+    log.append({
+      ...retainedDelta,
+      payload: { ...(retainedDelta.payload as object), text: 'changed' },
+    })
+  ).toThrow()
+  const next = log.append({
+    ...retainedDelta,
+    sourceEventId: 'event-next',
+    payload: { messageId: 'message-2', deltaIndex: message2, text: 'next' },
+  })
+  expect(next).toBeDefined()
+  expect(() =>
+    log.append({
+      ...retainedDelta,
+      sourceEventId: 'event-stale',
+      payload: { messageId: 'message-2', deltaIndex: message2 - 1, text: 'stale' },
+    })
+  ).toThrow()
 })

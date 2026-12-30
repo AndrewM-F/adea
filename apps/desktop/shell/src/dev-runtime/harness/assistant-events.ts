@@ -2,6 +2,7 @@ import {
   decodeRuntimeAssistantPayload,
   encodeCbor,
   isRuntimeAssistantEventKind,
+  type RuntimeAssistantEventKind,
   type RuntimeEvent,
 } from '../../../../../../packages/types/src/dev-runtime-wire'
 
@@ -25,55 +26,155 @@ export function assertAssistantEventFitsFrame(event: RuntimeEvent): void {
     )
 }
 
-const confidenceRank = { untrusted_hint: 0, bounded_projection: 1, authoritative: 2 } as const
+function confidenceRankOf(confidence: string): number | undefined {
+  if (confidence === 'untrusted_hint') return 0
+  if (confidence === 'bounded_projection') return 1
+  if (confidence === 'authoritative') return 2
+  return undefined
+}
+
+export type AssistantMessageState = {
+  confidence: [number, number, number]
+  results: number
+  finals: number
+  deltas: number
+  deltaIndexes: Map<number, number>
+  maxDeltaIndex: number | undefined
+}
+
+export type AssistantEventIndex = Map<string, AssistantMessageState>
+
+export type IndexedAssistantEvent = Readonly<{
+  key: string
+  kind: RuntimeAssistantEventKind
+  rank: number | undefined
+  deltaIndex: number | undefined
+}>
+
+function assistantMessageKey(event: RuntimeEvent, messageId: string): string {
+  return JSON.stringify([
+    event.generation,
+    typeof event.harnessRunId,
+    event.harnessRunId,
+    typeof event.source,
+    event.source,
+    messageId,
+  ])
+}
+
+/** Index one retained event; malformed legacy payloads establish no fence. */
+export function addAssistantEvent(
+  index: AssistantEventIndex,
+  event: RuntimeEvent
+): IndexedAssistantEvent | undefined {
+  if (!isRuntimeAssistantEventKind(event.kind)) return undefined
+  let payload: ReturnType<typeof decodeRuntimeAssistantPayload>
+  try {
+    payload = decodeRuntimeAssistantPayload(event.kind, event.payload)
+  } catch {
+    return undefined
+  }
+  const key = assistantMessageKey(event, payload.messageId)
+  const rank = confidenceRankOf(event.confidence)
+  let state = index.get(key)
+  if (!state) {
+    state = {
+      confidence: [0, 0, 0],
+      results: 0,
+      finals: 0,
+      deltas: 0,
+      deltaIndexes: new Map(),
+      maxDeltaIndex: undefined,
+    }
+    index.set(key, state)
+  }
+  if (rank !== undefined) state.confidence[rank]! += 1
+  let deltaIndex: number | undefined
+  if (event.kind === 'turn.result') state.results += 1
+  else if (event.kind === 'turn.assistant_message') state.finals += 1
+  else {
+    deltaIndex = (payload as { deltaIndex: number }).deltaIndex
+    state.deltas += 1
+    state.deltaIndexes.set(deltaIndex, (state.deltaIndexes.get(deltaIndex) ?? 0) + 1)
+    if (state.maxDeltaIndex === undefined || deltaIndex > state.maxDeltaIndex)
+      state.maxDeltaIndex = deltaIndex
+  }
+  return { key, kind: event.kind, rank, deltaIndex }
+}
+
+export function removeAssistantEvent(
+  index: AssistantEventIndex,
+  entry: IndexedAssistantEvent
+): void {
+  const state = index.get(entry.key)
+  if (!state) return
+  if (entry.rank !== undefined) state.confidence[entry.rank]! -= 1
+  if (entry.kind === 'turn.result') state.results -= 1
+  else if (entry.kind === 'turn.assistant_message') state.finals -= 1
+  else {
+    state.deltas -= 1
+    const deltaIndex = entry.deltaIndex!
+    const count = state.deltaIndexes.get(deltaIndex) ?? 0
+    if (count <= 1) {
+      state.deltaIndexes.delete(deltaIndex)
+      if (state.maxDeltaIndex === deltaIndex) {
+        let max: number | undefined
+        for (const candidate of state.deltaIndexes.keys())
+          if (max === undefined || candidate > max) max = candidate
+        state.maxDeltaIndex = max
+      }
+    } else state.deltaIndexes.set(deltaIndex, count - 1)
+  }
+  if (
+    state.results === 0 &&
+    state.finals === 0 &&
+    state.deltas === 0 &&
+    state.confidence[0] === 0 &&
+    state.confidence[1] === 0 &&
+    state.confidence[2] === 0
+  )
+    index.delete(entry.key)
+}
 
 /** Guard new appends, not replay reads: a replay may legitimately start at a final. */
 export function assertAssistantEventOrder(
-  records: readonly RuntimeEvent[],
+  index: ReadonlyMap<string, AssistantMessageState>,
   candidate: RuntimeEvent
 ): void {
   if (!isRuntimeAssistantEventKind(candidate.kind)) return
   const payload = decodeRuntimeAssistantPayload(candidate.kind, candidate.payload)
-  const sameMessage = records.filter((event) => {
-    if (
-      event.runtimeSessionId !== candidate.runtimeSessionId ||
-      event.generation !== candidate.generation ||
-      event.harnessRunId !== candidate.harnessRunId ||
-      event.source !== candidate.source ||
-      !isRuntimeAssistantEventKind(event.kind)
-    )
-      return false
-    // A legacy row's messageId alone is not identity evidence. Validate the
-    // kind-specific payload before it can establish any lifecycle fence.
-    try {
-      return (
-        decodeRuntimeAssistantPayload(event.kind, event.payload).messageId === payload.messageId
-      )
-    } catch {
-      return false
+  const state = index.get(assistantMessageKey(candidate, payload.messageId))
+  if (!state) {
+    if (candidate.kind !== 'turn.assistant_delta') return
+    if ((payload as { deltaIndex: number }).deltaIndex !== 0) {
+      throw {
+        code: 'resync_required',
+        retryable: true,
+        message: 'assistant delta gap; recover missing source events before appending',
+      }
     }
-  })
-  if (
-    sameMessage.some(
-      (event) => confidenceRank[event.confidence] > confidenceRank[candidate.confidence]
-    )
-  ) {
+    return
+  }
+  const rank = confidenceRankOf(candidate.confidence)
+  let maxRank = -1
+  for (let candidateRank = 0; candidateRank < 3; candidateRank += 1)
+    if (state.confidence[candidateRank]! > 0) maxRank = candidateRank
+  if (rank !== undefined && maxRank > rank) {
     throw {
       code: 'invalid_state',
       retryable: false,
       message: 'a weaker assistant observation cannot replace or close stronger text',
     }
   }
-  if (sameMessage.some((event) => event.kind === 'turn.result')) {
+  if (state.results > 0) {
     throw {
       code: 'invalid_state',
       retryable: false,
       message: 'assistant message already has a result',
     }
   }
-  const settled = sameMessage.some((event) => event.kind === 'turn.assistant_message')
   if (candidate.kind === 'turn.result') return
-  if (settled) {
+  if (state.finals > 0) {
     throw {
       code: 'invalid_state',
       retryable: false,
@@ -81,11 +182,8 @@ export function assertAssistantEventOrder(
     }
   }
   if (candidate.kind !== 'turn.assistant_delta') return
-  const delta = decodeRuntimeAssistantPayload(candidate.kind, candidate.payload)
-  const indexes = sameMessage
-    .filter((event) => event.kind === 'turn.assistant_delta')
-    .map((event) => decodeRuntimeAssistantPayload('turn.assistant_delta', event.payload).deltaIndex)
-  const expectedIndex = indexes.length === 0 ? 0 : Math.max(...indexes) + 1
+  const delta = payload as { deltaIndex: number }
+  const expectedIndex = state.deltas === 0 ? 0 : (state.maxDeltaIndex ?? -1) + 1
   if (delta.deltaIndex < expectedIndex) {
     throw {
       code: 'idempotency_conflict',

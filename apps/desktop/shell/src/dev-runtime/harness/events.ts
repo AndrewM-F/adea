@@ -45,7 +45,14 @@ import { createJsonlJournal, removeLegacyFile } from '../jsonl-journal'
 import { createSessionHistoryReader, type RuntimeHistoryRead } from './history'
 import type { RuntimeEventHistoryPage } from '../../../../../../packages/types/src/dev-runtime-history'
 
-import { assertAssistantEventFitsFrame, assertAssistantEventOrder } from './assistant-events'
+import {
+  addAssistantEvent,
+  assertAssistantEventFitsFrame,
+  assertAssistantEventOrder,
+  removeAssistantEvent,
+  type AssistantEventIndex,
+  type IndexedAssistantEvent,
+} from './assistant-events'
 import { admitRuntimeActivityEvent } from './activity-events'
 import {
   snapshotInteractionEvent,
@@ -53,8 +60,13 @@ import {
   validateInteractionCorrelation,
 } from './interactions'
 import {
+  addCallEvent,
+  createCallEventIndex,
+  removeCallEvent,
   snapshotCallEvent,
   validateCallEventAdmission,
+  type CallEventFact,
+  type CallEventIndex,
   type VerifyCallPermissionEligibility,
 } from './call-events'
 import {
@@ -111,24 +123,32 @@ export class RuntimeEventRecoveryRequiredError extends Error {
   }
 }
 
-/** Decoded usage per retained event: they are frozen, and every append and read asks for them all. */
+/** Decoded usage per retained event: they are frozen, and every read asks for them all. */
 const decodedUsage = new WeakMap<RuntimeEvent, RuntimeEvent>()
+const unreplayableUsage = new WeakSet<RuntimeEvent>()
+
+function decodeUsageEvent(event: RuntimeEvent): RuntimeEvent | undefined {
+  if (event.kind !== 'usage.observed') return event
+  const decoded = decodedUsage.get(event)
+  if (decoded !== undefined) return decoded
+  if (unreplayableUsage.has(event)) return undefined
+  try {
+    const fresh = decodeRuntimeEvent(event, { source: event.source })
+    decodedUsage.set(event, fresh)
+    return fresh
+  } catch {
+    unreplayableUsage.add(event)
+    return undefined
+  }
+}
 
 function assertUsageReplayable(events: readonly RuntimeEvent[]): RuntimeEvent[] {
   return events.map((event) => {
-    if (event.kind !== 'usage.observed') return event
-    try {
-      let decoded = decodedUsage.get(event)
-      if (!decoded) {
-        decoded = decodeRuntimeEvent(event, { source: event.source })
-        decodedUsage.set(event, decoded)
-      }
-      return decoded
-    } catch {
-      // Logical quarantine: preserve the original record and refuse the whole
-      // selected generation. Never drop a sequence or fabricate a replacement.
-      throw new RuntimeEventRecoveryRequiredError()
-    }
+    const decoded = decodeUsageEvent(event)
+    // Logical quarantine: preserve the original record and refuse the whole
+    // selected generation. Never drop a sequence or fabricate a replacement.
+    if (decoded === undefined) throw new RuntimeEventRecoveryRequiredError()
+    return decoded
   })
 }
 
@@ -201,18 +221,6 @@ function compareRetentionOrder(left: RuntimeEvent, right: RuntimeEvent): number 
   const rightSequence = seqOf(right)
   if (leftSequence !== rightSequence) return leftSequence < rightSequence ? -1 : 1
   return left.eventId.localeCompare(right.eventId)
-}
-
-function sameSourceEvent(
-  left: Pick<RuntimeEvent, 'runtimeSessionId' | 'generation' | 'source' | 'sourceEventId'>,
-  right: Pick<RuntimeEvent, 'runtimeSessionId' | 'generation' | 'source' | 'sourceEventId'>
-): boolean {
-  return (
-    left.runtimeSessionId === right.runtimeSessionId &&
-    left.generation === right.generation &&
-    left.source === right.source &&
-    left.sourceEventId === right.sourceEventId
-  )
 }
 
 export type SessionEventInput = Readonly<{
@@ -307,8 +315,33 @@ export function createSessionEventLog(input: {
     return event
   }
 
-  /** One runtime session's records in this scope, in append order, with their projections. */
-  type SessionIndex = { records: StoredEvent[]; events: RuntimeEvent[] }
+  type SessionNode = {
+    record: StoredEvent
+    event: RuntimeEvent
+    seq: bigint
+    sourceKey: string
+    orderPrev?: SessionNode
+    orderNext?: SessionNode
+    scopePrev?: SessionNode
+    scopeNext?: SessionNode
+    assistant?: IndexedAssistantEvent
+    call?: CallEventFact
+    usageInvalid?: boolean
+  }
+
+  /** One runtime session's retained records, indexed for append admission and retention. */
+  type SessionIndex = {
+    nodes: Map<StoredEvent, SessionNode>
+    orderHead?: SessionNode
+    orderTail?: SessionNode
+    latestSeq: Map<number, { value: bigint; text: string; record: StoredEvent }>
+    sourceEvents: Map<string, SessionNode[]>
+    assistantMessages: AssistantEventIndex
+    invalidUsage: Map<number, number>
+    calls: CallEventIndex
+    /** Append-order projections, built on read and dropped on change. */
+    rendered?: RuntimeEvent[]
+  }
   /**
    * The log as last read or written. This scope's records are projected once and indexed per
    * runtime session, so an append reads its own session and never passes over the whole scope.
@@ -330,6 +363,9 @@ export function createSessionEventLog(input: {
     byId: Map<string, StoredEvent[]>
     /** This scope's records by runtime session. */
     sessions: Map<string, SessionIndex>
+    /** This scope's records in append order, for the total bound. */
+    scopeHead?: SessionNode
+    scopeTail?: SessionNode
     /** What the live records' journal lines take; compaction starts at COMPACT_RATIO times it. */
     liveBytes: number
     /** `scoped` projected to the wire DTO, in order; built on demand and dropped on change. */
@@ -350,9 +386,79 @@ export function createSessionEventLog(input: {
     }
   }
 
-  const NO_EVENTS: readonly RuntimeEvent[] = []
-  const sessionEventsOf = (state: Snapshot, runtimeSessionId: string): readonly RuntimeEvent[] =>
-    state.sessions.get(runtimeSessionId)?.events ?? NO_EVENTS
+  function sourceEventKey(
+    event: Pick<RuntimeEvent, 'generation' | 'source' | 'sourceEventId'>
+  ): string {
+    return JSON.stringify([
+      typeof event.generation,
+      event.generation,
+      typeof event.source,
+      event.source,
+      typeof event.sourceEventId,
+      event.sourceEventId,
+    ])
+  }
+
+  function compareSessionNodes(left: SessionNode, right: SessionNode): number {
+    if (left.event.generation !== right.event.generation)
+      return left.event.generation < right.event.generation ? -1 : 1
+    if (left.seq !== right.seq) return left.seq < right.seq ? -1 : 1
+    return left.event.eventId.localeCompare(right.event.eventId)
+  }
+
+  function linkOrdered(session: SessionIndex, node: SessionNode): void {
+    let after = session.orderTail
+    while (after && compareSessionNodes(after, node) > 0) after = after.orderPrev
+    if (!after) {
+      node.orderNext = session.orderHead
+      if (session.orderHead) session.orderHead.orderPrev = node
+      else session.orderTail = node
+      session.orderHead = node
+    } else {
+      node.orderPrev = after
+      node.orderNext = after.orderNext
+      if (after.orderNext) after.orderNext.orderPrev = node
+      else session.orderTail = node
+      after.orderNext = node
+    }
+  }
+
+  function unlinkOrdered(session: SessionIndex, node: SessionNode): void {
+    if (node.orderPrev) node.orderPrev.orderNext = node.orderNext
+    else session.orderHead = node.orderNext
+    if (node.orderNext) node.orderNext.orderPrev = node.orderPrev
+    else session.orderTail = node.orderPrev
+  }
+
+  function linkScope(state: Snapshot, node: SessionNode): void {
+    node.scopePrev = state.scopeTail
+    if (state.scopeTail) state.scopeTail.scopeNext = node
+    else state.scopeHead = node
+    state.scopeTail = node
+  }
+
+  function unlinkScope(state: Snapshot, node: SessionNode): void {
+    if (node.scopePrev) node.scopePrev.scopeNext = node.scopeNext
+    else state.scopeHead = node.scopeNext
+    if (node.scopeNext) node.scopeNext.scopePrev = node.scopePrev
+    else state.scopeTail = node.scopePrev
+  }
+
+  function recomputeLatestSeq(session: SessionIndex, generation: number): void {
+    let latest = 0n
+    let text = '0'
+    let record: StoredEvent | undefined
+    for (const candidate of session.nodes.values()) {
+      if (candidate.event.generation !== generation) continue
+      if (candidate.seq > latest) {
+        latest = candidate.seq
+        text = candidate.event.seq
+        record = candidate.record
+      }
+    }
+    if (record && latest > 0n) session.latestSeq.set(generation, { value: latest, text, record })
+    else session.latestSeq.delete(generation)
+  }
 
   /** Adds one record at the end; this scope's records are projected (and refused) here. */
   function addRecord(state: Snapshot, record: StoredEvent): void {
@@ -362,40 +468,96 @@ export function createSessionEventLog(input: {
       return
     }
     const event = projectionFor(record)
+    const seq = seqOf(event)
     state.scoped.set(record, event)
     const same = state.byId.get(record.eventId)
     if (same) same.push(record)
     else state.byId.set(record.eventId, [record])
     let session = state.sessions.get(record.runtimeSessionId)
     if (!session) {
-      session = { records: [], events: [] }
+      session = {
+        nodes: new Map(),
+        latestSeq: new Map(),
+        sourceEvents: new Map(),
+        assistantMessages: new Map(),
+        invalidUsage: new Map(),
+        calls: createCallEventIndex(),
+      }
       state.sessions.set(record.runtimeSessionId, session)
     }
-    session.records.push(record)
-    session.events.push(event)
+    const node: SessionNode = { record, event, seq, sourceKey: sourceEventKey(event) }
+    session.nodes.set(record, node)
+    linkOrdered(session, node)
+    linkScope(state, node)
+    const generation = event.generation
+    if (seq > 0n) {
+      const latest = session.latestSeq.get(generation)
+      if (!latest || seq > latest.value)
+        session.latestSeq.set(generation, { value: seq, text: event.seq, record })
+    }
+    let sourceNodes = session.sourceEvents.get(node.sourceKey)
+    if (!sourceNodes) {
+      sourceNodes = []
+      session.sourceEvents.set(node.sourceKey, sourceNodes)
+    }
+    sourceNodes.push(node)
+    const assistant = addAssistantEvent(session.assistantMessages, event)
+    if (assistant) node.assistant = assistant
+    const call = addCallEvent(session.calls, event)
+    if (call) node.call = call
+    if (event.kind === 'usage.observed' && decodeUsageEvent(event) === undefined) {
+      node.usageInvalid = true
+      session.invalidUsage.set(generation, (session.invalidUsage.get(generation) ?? 0) + 1)
+    }
+    session.rendered = undefined
     state.projected = undefined
     state.replayable = undefined
   }
 
+  function removeSessionNode(
+    state: Snapshot,
+    runtimeSessionId: string,
+    session: SessionIndex,
+    node: SessionNode
+  ): void {
+    unlinkOrdered(session, node)
+    unlinkScope(state, node)
+    session.nodes.delete(node.record)
+    const sourceNodes = session.sourceEvents.get(node.sourceKey)
+    if (sourceNodes) {
+      const at = sourceNodes.indexOf(node)
+      if (at >= 0) sourceNodes.splice(at, 1)
+      if (sourceNodes.length === 0) session.sourceEvents.delete(node.sourceKey)
+    }
+    if (node.assistant) removeAssistantEvent(session.assistantMessages, node.assistant)
+    if (node.call) removeCallEvent(session.calls, node.call)
+    if (node.usageInvalid) {
+      const generation = node.event.generation
+      const count = session.invalidUsage.get(generation) ?? 0
+      if (count <= 1) session.invalidUsage.delete(generation)
+      else session.invalidUsage.set(generation, count - 1)
+    }
+    const latest = session.latestSeq.get(node.event.generation)
+    if (latest?.record === node.record) recomputeLatestSeq(session, node.event.generation)
+    session.rendered = undefined
+    if (session.nodes.size === 0) state.sessions.delete(runtimeSessionId)
+  }
+
   /** Drops this scope's records with the given ids. */
   function dropScoped(state: Snapshot, ids: ReadonlySet<string>): void {
-    const touched = new Set<string>()
+    let touched = false
     for (const id of ids) {
       for (const record of state.byId.get(id) ?? []) {
         state.liveBytes -= bytesOf(record)
         state.scoped.delete(record)
-        touched.add(record.runtimeSessionId)
+        const session = state.sessions.get(record.runtimeSessionId)
+        const node = session?.nodes.get(record)
+        if (session && node) removeSessionNode(state, record.runtimeSessionId, session, node)
+        touched = true
       }
       state.byId.delete(id)
     }
-    for (const runtimeSessionId of touched) {
-      const session = state.sessions.get(runtimeSessionId)!
-      const keep = session.records.map((record) => !ids.has(record.eventId))
-      session.records = session.records.filter((_, index) => keep[index])
-      session.events = session.events.filter((_, index) => keep[index])
-      if (session.records.length === 0) state.sessions.delete(runtimeSessionId)
-    }
-    if (touched.size > 0) {
+    if (touched) {
       state.projected = undefined
       state.replayable = undefined
     }
@@ -564,8 +726,16 @@ export function createSessionEventLog(input: {
     return latestText
   }
 
+  const EMPTY_ASSISTANT_MESSAGES: AssistantEventIndex = new Map()
+  const EMPTY_CALL_EVENTS: CallEventIndex = createCallEventIndex()
+
+  function recordsOf(session: SessionIndex | undefined): readonly RuntimeEvent[] {
+    if (!session) return []
+    return (session.rendered ??= [...session.nodes.values()].map((node) => node.event))
+  }
+
   const select = (runtimeSessionId: string, generation?: number): RuntimeEvent[] => {
-    const selected = sessionEventsOf(current(), runtimeSessionId).filter(
+    const selected = recordsOf(current().sessions.get(runtimeSessionId)).filter(
       (event) => generation === undefined || event.generation === generation
     )
     const replayable = assertUsageReplayable(selected)
@@ -596,17 +766,13 @@ export function createSessionEventLog(input: {
       }
     }
     const state = current()
-    // Every admission check reads the appended event's own session only, so it is given that
-    // session's records (in append order) instead of the whole scope.
-    const records = sessionEventsOf(state, sessionInput.runtimeSessionId)
-    assertUsageReplayable(records.filter((event) => event.generation === sessionInput.generation))
-    validateRuntimeResponseReferences(
-      sessionInput.kind,
-      sessionInput.payload,
-      sessionInput.source ?? 'host'
-    )
+    // Every admission check reads the appended event's own session only.
+    const session = state.sessions.get(sessionInput.runtimeSessionId)
+    if ((session?.invalidUsage.get(sessionInput.generation) ?? 0) > 0)
+      throw new RuntimeEventRecoveryRequiredError()
     const source = sessionInput.source ?? 'host'
     const confidence = sessionInput.confidence ?? 'authoritative'
+    validateRuntimeResponseReferences(sessionInput.kind, sessionInput.payload, source)
     const queuePayload = decodeQueueUpdate({
       kind: sessionInput.kind,
       runtimeSessionId: sessionInput.runtimeSessionId,
@@ -615,7 +781,6 @@ export function createSessionEventLog(input: {
       confidence,
       payload: sessionInput.payload ?? {},
     })
-    validateRuntimeResponseReferences(sessionInput.kind, sessionInput.payload, source)
     const effectiveProvenance = provenance ?? { source }
     let candidate: RuntimeEvent = {
       schemaVersion: 1,
@@ -627,7 +792,7 @@ export function createSessionEventLog(input: {
       generation: sessionInput.generation,
       // Validate source content before allocating the next cursor, so an
       // exact retry remains a no-op even when this generation is exhausted.
-      seq: latestSeqOf(records, sessionInput.runtimeSessionId, sessionInput.generation),
+      seq: session?.latestSeq.get(sessionInput.generation)?.text ?? '0',
       occurredAt: sessionInput.occurredAt ?? new Date().toISOString(),
       receivedAt: new Date().toISOString(),
       source,
@@ -659,14 +824,14 @@ export function createSessionEventLog(input: {
       const admission = admitRuntimeActivityEvent(
         candidate,
         effectiveProvenance,
-        records,
+        recordsOf(session),
         sessionInput.occurredAt !== undefined,
         false
       )
       if (admission.duplicate) return undefined
       candidate = admission.event
     }
-    const duplicate = records.find((event) => sameSourceEvent(event, candidate))
+    const duplicate = session?.sourceEvents.get(sourceEventKey(candidate))?.[0]?.event
     if (duplicate) {
       const identical =
         duplicate.kind === candidate.kind &&
@@ -678,7 +843,11 @@ export function createSessionEventLog(input: {
       if (identical) {
         if (isVersionedCall(candidate)) {
           const replay = snapshotCallEvent(duplicate)
-          validateCallEventAdmission(replay, records, input.verifyCallPermissionEligibility)
+          validateCallEventAdmission(
+            replay,
+            session?.calls ?? EMPTY_CALL_EVENTS,
+            input.verifyCallPermissionEligibility
+          )
         }
         return undefined
       }
@@ -689,13 +858,19 @@ export function createSessionEventLog(input: {
           'a different event already exists under this (session, generation, source, sourceEventId) key',
       }
     }
-    if (interaction) validateInteractionCorrelation(candidate, interaction, records)
+    if (interaction) validateInteractionCorrelation(candidate, interaction, recordsOf(session))
     if (isRuntimeCallEventKind(candidate.kind) && !isVersionedCall(candidate))
       throw new TypeError(
         'event.payload.schemaVersion: new call records require versioned payloads'
       )
-    assertVisibleSummaryAppend(candidate, records, input.scope, input.verifyVisibleSummary)
-    assertAssistantEventOrder(records, candidate)
+    if (isRuntimeVisibleSummaryKind(candidate.kind))
+      assertVisibleSummaryAppend(
+        candidate,
+        recordsOf(session),
+        input.scope,
+        input.verifyVisibleSummary
+      )
+    assertAssistantEventOrder(session?.assistantMessages ?? EMPTY_ASSISTANT_MESSAGES, candidate)
     const nextSequence = BigInt(candidate.seq) + 1n
     if (nextSequence > 18_446_744_073_709_551_615n) {
       throw {
@@ -709,7 +884,11 @@ export function createSessionEventLog(input: {
     candidate = snapshotInteractionEvent(candidate) ?? candidate
     if (isRuntimeCallEventKind(candidate.kind)) {
       candidate = snapshotCallEvent(candidate)
-      validateCallEventAdmission(candidate, records, input.verifyCallPermissionEligibility)
+      validateCallEventAdmission(
+        candidate,
+        session?.calls ?? EMPTY_CALL_EVENTS,
+        input.verifyCallPermissionEligibility
+      )
     }
     if (isRuntimeActivityEventKind(candidate.kind)) Object.freeze(candidate)
     assertRuntimeEventFrameSize(candidate)
@@ -725,18 +904,18 @@ export function createSessionEventLog(input: {
       throw new TypeError('event.runtimeSessionId: admission changed the runtime session')
     // The ids of this scope's records the bounds evict.
     const drop: string[] = []
-    if (records.length + 1 > maxPerSession) {
-      for (const event of records
-        .toSorted(compareRetentionOrder)
-        .slice(0, records.length + 1 - maxPerSession))
-        drop.push(event.eventId)
+    const sessionSize = session?.nodes.size ?? 0
+    if (sessionSize + 1 > maxPerSession) {
+      const toDrop = sessionSize + 1 - maxPerSession
+      let node = session?.orderHead
+      for (let count = 0; count < toDrop && node; count += 1, node = node.orderNext)
+        drop.push(node.record.eventId)
     }
     const evicted = new Set(drop)
     let excess = state.scoped.size - evicted.size + 1 - maxTotal
-    for (const event of state.scoped.values()) {
-      if (excess <= 0) break
-      if (evicted.has(event.eventId)) continue
-      drop.push(event.eventId)
+    for (let node = state.scopeHead; excess > 0 && node; node = node.scopeNext) {
+      if (evicted.has(node.record.eventId)) continue
+      drop.push(node.record.eventId)
       excess -= 1
     }
     // Persist one journal line: the new record, plus the ids of this scope's records the bounds
