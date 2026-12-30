@@ -1,14 +1,24 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { hasPlanner, stage } from './package-channels.ts'
 import {
   extractStandalonePayload,
   observe,
   observeFixtureRepro,
+  rehearseBootstrapUpgrade,
   wingetCommand,
   wingetValidateCommand,
 } from './windows-channel-native.ts'
@@ -879,6 +889,186 @@ test.skipIf(!hasPlanner())(
       Object.defineProperty(process, 'platform', savedPlatform)
       observed.mockRestore()
       fixture.mockRestore()
+    }
+  }
+)
+
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+
+/**
+ * The upgrade rehearsal with its Windows parts replaced: a compiler that writes a known file, and
+ * PowerShell answers by script. `failure` names the one step that fails.
+ */
+async function bootstrapRehearsal(failure = '') {
+  const temp = scratch('windows-bootstrap-test-')
+  const archive = Buffer.from('verified-tar-zst-payload-bytes')
+  const setupExe = buildSyntheticStandalonePe(
+    Buffer.concat([Buffer.from('MZ'), Buffer.alloc(80, 0x41)]),
+    Buffer.from('{"identifier":"dev.adea.desktop","name":"Adea"}\n'),
+    archive
+  )
+  const release = {
+    tag,
+    winget: { ...exe, sha256: failure === 'digest' ? '0'.repeat(64) : digest(setupExe) },
+    scoop: { ...zst, size: archive.length, sha256: digest(archive) },
+  }
+  const compiler = join(temp, 'gcc')
+  writeFileSync(
+    compiler,
+    `#!/bin/sh
+[ "$1" = --version ] && exit 0
+[ '${failure}' = compile ] && { echo 'no such header' >&2; exit 1; }
+for output; do :; done
+grep -q close_open_app bootstrap.c && cat setup.bin metadata.bin archive.bin > "$output"
+`
+  )
+  chmodSync(compiler, 0o755)
+
+  const steps: string[] = []
+  const manifests: string[] = []
+  let work = ''
+  let installed = ''
+  // The published Setup cannot replace an open Adea, so its own install is the one that fails.
+  const answer = (step: string, out = '') => {
+    steps.push(step)
+    return { ok: step !== failure && step !== 'repro', out }
+  }
+  const run = (script: string) => {
+    if (script.includes('ModRiskFileTypes'))
+      return answer(script.includes('New-Item') ? 'allow' : 'restore')
+    if (script.includes('Invoke-WebRequest') && !script.includes('Start-Process')) {
+      writeFileSync(join(temp, exe.name), setupExe)
+      return answer('download')
+    }
+    const manifest = /--manifest '([^']+)'/.exec(script)?.[1]
+    if (script.startsWith('winget validate ')) {
+      work = dirname(manifest!)
+      manifests.push(readFileSync(join(manifest!, 'Adea.Adea.installer.yaml'), 'utf8'))
+      return answer('validate')
+    }
+    if (script.startsWith('winget install ')) {
+      installed = manifest === 'target' ? 'base' : manifest!.includes('repro') ? 'repro' : 'fixture'
+      return answer(installed)
+    }
+    if (script.startsWith('winget list ')) return answer('list')
+    if (script.startsWith('winget uninstall ')) {
+      installed = ''
+      return answer('uninstall')
+    }
+    if (script.includes('version.json')) return answer('bundleVersion')
+    if (script.includes('DisplayVersion'))
+      return answer('version', installed ? '0.167.0' : 'absent')
+    if (script.startsWith('Test-Path -LiteralPath')) return answer('path', 'False')
+    if (script.includes('Start-Process')) return answer('launch')
+    if (script.includes('Set-Content')) return answer('seed')
+    if (script.includes('qualification-sentinel')) return answer('profile')
+    if (script.includes('.package-manager')) return answer('owner')
+    if (script.includes('.Count -gt 0')) return answer('still open')
+    throw new Error('Unexpected rehearsal command: ' + script)
+  }
+
+  const saved = { PATH: process.env.PATH, TEMP: process.env.TEMP }
+  process.env.PATH = temp + delimiter + saved.PATH
+  process.env.TEMP = temp
+  try {
+    const result = await rehearseBootstrapUpgrade(
+      release,
+      { scoopManifest: 'bucket', wingetDir: 'target' },
+      run
+    ).catch((error: Error) => error.message)
+    return { result, steps, manifests, release, work }
+  } finally {
+    process.env.PATH = saved.PATH
+    if (saved.TEMP === undefined) delete process.env.TEMP
+    else process.env.TEMP = saved.TEMP
+  }
+}
+
+test.skipIf(!hasPlanner() || process.platform === 'win32')(
+  'the bootstrap rehearsal upgrades over an open Adea and reports what it saw',
+  async () => {
+    const { result, steps, manifests, release, work } = await bootstrapRehearsal()
+    expect(result).toEqual({
+      mode: 'isolated-fixture',
+      baseTag: tag,
+      reproVersion: '0.167.1',
+      fixtureVersion: '0.167.2',
+      reproducedOpenAppFailure: false,
+      reproObservation: observeFixtureRepro({ ok: false, out: '' }, true),
+      manifestValidated: true,
+      closedOpenAppUpgrade: true,
+      versionReported: true,
+      profileRetained: true,
+      managerOwnsUpdates: true,
+      launch: true,
+      uninstall: true,
+    })
+    expect(steps).toEqual([
+      'allow',
+      'download',
+      'validate',
+      'validate',
+      'base',
+      'seed',
+      'repro',
+      'still open',
+      'fixture',
+      'version',
+      'list',
+      'bundleVersion',
+      'owner',
+      'profile',
+      'launch',
+      'uninstall',
+      'version',
+      'path',
+      'restore',
+    ])
+    // The first manifest offers the published Setup, the second the one just compiled, served here.
+    const [published, compiled] = manifests
+    expect(published).toContain('PackageVersion: "0.167.1"')
+    expect(published).toContain(`https://adea.dev/releases/adea/${tag}/${exe.name}`)
+    expect(published).toContain(`InstallerSha256: ${release.winget.sha256.toUpperCase()}`)
+    expect(compiled).toContain('PackageVersion: "0.167.2"')
+    expect(compiled).toMatch(/InstallerUrl: "http:\/\/127\.0\.0\.1:\d+\/Adea-v0\.167\.2-/)
+    expect(compiled).not.toContain(release.winget.sha256.toUpperCase())
+    expect(existsSync(work)).toBeFalse()
+  }
+)
+
+test.skipIf(!hasPlanner() || process.platform === 'win32')(
+  'a rehearsal step that fails is reported, and the installer policy is always restored',
+  async () => {
+    for (const [failure, message] of [
+      ['download', `Could not download ${exe.name}`],
+      ['digest', `Downloaded ${exe.name} SHA-256 mismatch`],
+      ['compile', 'Fixture bootstrap compile failed: no such header'],
+    ] as const) {
+      const { result, steps } = await bootstrapRehearsal(failure)
+      expect(result, failure).toStartWith(message)
+      expect(steps, failure).toEqual(['allow', 'download', 'restore'])
+    }
+    // Adea that never opened leaves nothing to upgrade over, so no upgrade is tried or claimed.
+    const closed = await bootstrapRehearsal('seed')
+    expect(closed.steps).not.toContain('fixture')
+    expect(closed.result).toMatchObject({
+      reproObservation: { attempted: false },
+      closedOpenAppUpgrade: false,
+      launch: false,
+      uninstall: true,
+    })
+    for (const [failure, field] of [
+      ['validate', 'manifestValidated'],
+      ['fixture', 'closedOpenAppUpgrade'],
+      ['bundleVersion', 'versionReported'],
+      ['profile', 'profileRetained'],
+      ['owner', 'managerOwnsUpdates'],
+      ['launch', 'launch'],
+      ['uninstall', 'uninstall'],
+    ] as const) {
+      const { result, steps } = await bootstrapRehearsal(failure)
+      expect(result, failure).toMatchObject({ [field]: false })
+      expect(steps.at(-1), failure).toBe('restore')
     }
   }
 )
