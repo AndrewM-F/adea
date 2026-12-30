@@ -101,7 +101,7 @@ test('a message taken back in one tab is not sent by another', async () => {
   const here = tab()
   await writeOffline(here, typed('a'), typed('b'))
   const there = tab()
-  await settle()
+  await until(() => there.waiting().length === 2)
   expect(there.waiting()).toEqual(['a', 'b'])
   here.unsent.backToDraft(here.unsent.waiting()[0]!)
   await settle()
