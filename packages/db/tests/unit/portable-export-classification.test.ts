@@ -54,6 +54,8 @@ const excluded: Readonly<Record<string, string>> = {
   external_agent_connections: 'credentials',
   external_agent_deliveries: 'runtime_execution_state',
   external_agent_replies: 'runtime_execution_state',
+  // Copies of attached files, kept about 15 minutes so a linked agent can download them.
+  external_agent_shared_files: 'artifact_bytes_and_locations',
   external_agent_oauth_clients: 'credentials',
   external_agent_oauth_grants: 'credentials',
   external_agent_subscriptions: 'credentials',

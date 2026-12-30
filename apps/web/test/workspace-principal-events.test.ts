@@ -5,8 +5,6 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Effect } from 'effect'
 
-import { createDatabase } from '@adea-ai/db'
-
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const USER_ID = '00000000-0000-4000-8000-0000000000a1'
 const CONTROL_PLANE_ID = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -30,6 +28,7 @@ mock.module('@tanstack/solid-start/server', () => ({
   getRequest: () => undefined,
   setCookie: () => undefined,
 }))
+const { createDatabase } = await import('@adea-ai/db')
 const actualAuthServer = await import('@adea-ai/auth/server')
 mock.module('@adea-ai/auth/server', () => ({
   ...actualAuthServer,
