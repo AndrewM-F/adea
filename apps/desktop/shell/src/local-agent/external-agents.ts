@@ -18,6 +18,7 @@ import {
   EXTERNAL_AGENT_EVENT_MAX_BYTES,
   EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
   externalAgentConversationRef,
+  formatExternalAgentReplyBody,
   type ExternalAgentPostRole,
   mcpEventHeaders,
   newExternalAgentClaim,
@@ -714,7 +715,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         if (options.appendPost) {
           await options.appendPost(
             link,
-            opened.text,
+            formatExternalAgentReplyBody(opened.text, opened.attachments),
             opened.replyId,
             role,
             options.holdReplies ? { relayReplyId: reply.id } : undefined
@@ -760,14 +761,23 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         if (delivery.state !== 'cancelled') {
           // Its hand-over was not confirmed, but it is answered: it is not sent again meanwhile.
           if (delivery.state === 'queued') settleLocal(delivery, { state: 'sent' })
-          await options.appendReply(delivery, opened.text, opened.replyId, {
-            relayReplyId: reply.id,
-            late: reply.late,
-          })
+          await options.appendReply(
+            delivery,
+            formatExternalAgentReplyBody(opened.text, opened.attachments),
+            opened.replyId,
+            {
+              relayReplyId: reply.id,
+              late: reply.late,
+            }
+          )
         } else store.rememberReplyAcknowledgement(link.connectionId, reply.id)
         continue
       } else if (delivery.state !== 'cancelled') {
-        await options.appendReply(delivery, opened.text, opened.replyId)
+        await options.appendReply(
+          delivery,
+          formatExternalAgentReplyBody(opened.text, opened.attachments),
+          opened.replyId
+        )
         completeReply(delivery, reply.id, reply.late)
       } else store.rememberReplyAcknowledgement(link.connectionId, reply.id)
     }

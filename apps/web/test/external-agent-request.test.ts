@@ -1480,3 +1480,72 @@ test('MCP status tool is listed, seals transient working status, and pushes over
   )
   expect(((await bad.json()) as { result: { isError: boolean } }).result.isError).toBe(true)
 })
+
+test('reply and post seal optional https attachments and reject non-https urls', async () => {
+  const memory = memoryStore()
+  const link = await connect(memory)
+  const bad = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'post',
+        arguments: {
+          role: 'assistant',
+          text: 'See file',
+          message_id: 'att-bad',
+          attachments: [{ url: 'http://example.com/file.txt' }],
+        },
+      },
+    }),
+    memory.store
+  )
+  expect(
+    ((await bad.json()) as { result: { structuredContent: unknown } }).result.structuredContent
+  ).toEqual({
+    refused: 'attachments_invalid',
+  })
+
+  const ok = await externalAgentMcpResponse(
+    mcp(link.token, {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'post',
+        arguments: {
+          role: 'assistant',
+          text: 'Here is the chart',
+          message_id: 'att-ok',
+          attachments: [
+            { url: 'https://example.com/chart.png', name: 'Chart', mimeType: 'image/png' },
+          ],
+        },
+      },
+    }),
+    memory.store
+  )
+  expect(((await ok.json()) as { result: { isError?: boolean } }).result.isError).toBeUndefined()
+  const listed = await externalAgentRepliesResponse(
+    json('/r', {}),
+    memory.store,
+    owner,
+    link.connection.id
+  )
+  const { replies } = (await listed.json()) as {
+    replies: {
+      deliveryKey: string
+      replyId: string
+      sealed: { enc: string; ciphertext: string }
+    }[]
+  }
+  const opened = await openExternalAgentReply({
+    privateKey: link.device.privateKey,
+    connectionId: link.connection.id,
+    reply: replies[0]!,
+  })
+  expect(opened.attachments).toEqual([
+    { url: 'https://example.com/chart.png', name: 'Chart', mimeType: 'image/png' },
+  ])
+})
