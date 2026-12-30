@@ -204,6 +204,7 @@ function fakeWebhook() {
     received: [] as { authorization: string | null; body: any }[],
     dotStatus: 200,
     dot: [] as { headers: Headers; raw: string; body: any }[],
+    hold: undefined as Promise<void> | undefined,
   }
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
     if (String(url) === DOT_CALLBACK) {
@@ -212,6 +213,7 @@ function fakeWebhook() {
       return new Response('{}', { status: hook.dotStatus })
     }
     expect(String(url)).toBe('https://grok.test/routines/abc/webhook')
+    if (hook.hold) await hook.hold
     hook.received.push({
       authorization: new Headers(init?.headers).get('authorization'),
       body: JSON.parse(String(init?.body)),
@@ -534,6 +536,45 @@ describe('chatting with a linked agent', () => {
     })
   }
 
+  test('a message sent while a pass is busy with a slow webhook goes as soon as that pass ends', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    let release: () => void = () => {}
+    context.hook.hold = new Promise<void>((resolve) => (release = resolve))
+    await post(context, channel.id, 'msg-slow', 'slow webhook')
+    await new Promise((r) => setTimeout(r, 30))
+    const pass = context.local.externalAgents!.tick()
+    const before = context.hook.received.length
+    await post(context, channel.id, 'msg-race', 'hello during send')
+    context.hook.hold = undefined
+    release()
+    await pass
+    // No further pass and no interval: the pass asked for while it was busy runs right after it.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(context.hook.received.slice(before).map((x: any) => x.body.messageId)).toEqual([
+      'msg-slow',
+      'msg-race',
+    ])
+  })
+
+  test('a rate-limited webhook is tried again later, and fails only after too many tries', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    context.hook.status = 429
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    const state = async () =>
+      (await context.call('GET', `/channels/${channel.id}/external-deliveries`)).body.deliveries[0]
+    expect(await state()).toMatchObject({ messageId: 'msg-1', state: 'queued' })
+    // The provider takes it on a later try: the message goes, once.
+    context.hook.status = 200
+    setSystemTime(new Date(Date.now() + 10 * 60_000))
+    await context.settle()
+    expect(await state()).toMatchObject({ state: 'sent' })
+    expect(context.hook.received.filter((x: any) => x.body.messageId === 'msg-1')).toHaveLength(2)
+    setSystemTime()
+  })
+
   test('a message goes to the provider, not this machine, and its answer lands as the agent', async () => {
     const context = setup()
     const { agentId, channel } = await readyChat(context)
@@ -598,17 +639,35 @@ describe('chatting with a linked agent', () => {
     expect(context.hook.received[1]!.body).toMatchObject({ messageId: 'msg-1', text: 'hi' })
   })
 
-  test('a refused or rate-limited webhook fails the message with its reason, once', async () => {
+  test('a refused webhook fails the message with its reason, once', async () => {
+    const context = setup()
+    const { channel } = await readyChat(context)
+    context.hook.status = 401
+    await post(context, channel.id, 'msg-1', 'hi')
+    await context.settle()
+    const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
+      .body.deliveries
+    expect(delivery).toMatchObject({ state: 'failed', failureCode: 'WEBHOOK_REFUSED' })
+    expect(context.relay.deliveries.get('msg-1')!.state).toBe('failed')
+    expect(context.hook.received).toHaveLength(2)
+  })
+
+  test('a webhook that stays rate-limited fails the message with its reason once it was tried too often', async () => {
     const context = setup()
     const { channel } = await readyChat(context)
     context.hook.status = 429
     await post(context, channel.id, 'msg-1', 'hi')
     await context.settle()
+    for (let tries = 0; tries < 6; tries++) {
+      setSystemTime(new Date(Date.now() + 10 * 60_000))
+      await context.settle()
+    }
+    setSystemTime()
     const [delivery] = (await context.call('GET', `/channels/${channel.id}/external-deliveries`))
       .body.deliveries
     expect(delivery).toMatchObject({ state: 'failed', failureCode: 'RATE_LIMITED' })
     expect(context.relay.deliveries.get('msg-1')!.state).toBe('failed')
-    expect(context.hook.received).toHaveLength(2)
+    expect(context.hook.received.filter((x: any) => x.body.messageId === 'msg-1')).toHaveLength(5)
   })
 
   test('an answer to a message whose hand-over was never confirmed lands, and is not asked for again', async () => {

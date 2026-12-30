@@ -298,6 +298,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
   /** What each agent called itself in its last answered check, by agent. */
   const reportedNames = new Map<string, string | null>()
   let ticking: Promise<void> | undefined
+  /** A pass was asked for while one was under way: it runs once more after that one. */
+  let again = false
   let timer: ReturnType<typeof setInterval> | undefined
 
   const view = (link: StoredExternalLink): ExternalAgentLinkView => {
@@ -542,7 +544,9 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       return fail(delivery, 'SUBSCRIPTION_GONE')
     if (response.status === 413) return fail(delivery, 'MESSAGE_TOO_LARGE')
     if (response.ok) return sent(delivery)
-    if (response.status === 429) return fail(delivery, 'RATE_LIMITED')
+    // A rate limit is the provider asking for a pause, not a refusal: the message waits and goes
+    // again, as after a provider outage, and fails only once it has been tried too often.
+    if (response.status === 429) return later(delivery, 'RATE_LIMITED')
     if (response.status >= 500) return later(delivery, 'WEBHOOK_UNAVAILABLE')
     return fail(delivery, 'WEBHOOK_REFUSED')
   }
@@ -997,9 +1001,23 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
   /** One pass: send what is queued and due, collect what was answered. Never two at once. */
   function tick(): Promise<void> {
-    ticking ??= tickOnce().finally(() => {
-      ticking = undefined
-    })
+    if (ticking) {
+      // The pass under way may already have looked for queued messages: one queued since then
+      // (a message sent while a webhook or the relay was slow to answer) goes right after it,
+      // not at the next interval, which can be a minute away.
+      again = true
+      return ticking
+    }
+    ticking = (async () => {
+      try {
+        do {
+          again = false
+          await tickOnce()
+        } while (again)
+      } finally {
+        ticking = undefined
+      }
+    })()
     return ticking
   }
 
