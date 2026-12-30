@@ -31,7 +31,10 @@ import {
   parseQuickOpenQuery,
   replaceDirectoryListing,
   tintMap,
-  visibleRows,
+  isNodeVisible,
+  resolveActiveRowId,
+  treeItemForRow,
+  visibleProjection,
   withRecentFirst,
   type FileTreeNode,
   type ModificationMarker,
@@ -1415,8 +1418,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // was never rendered. With a query active the row list is only read for
   // `rowSlice().total`, which nothing displays while the list is hidden, so it
   // is measured from the unfiltered tree.
+  // Visible rows and their Tree descriptors come from one traversal. Descriptor
+  // objects are cached per node and expansion state, so expand/collapse and
+  // refresh only rebuild two reference arrays instead of every row's descriptor.
+  const projection = createMemo(() => visibleProjection(nodes(), expanded()))
+  const treeItems = createMemo(() => projection().items)
   const rows = createMemo((): readonly VisibleRow[] => {
-    const shown = visibleRows(nodes(), expanded())
+    const shown = projection().rows
     const pending = creating()
     if (!pending) return shown
     // The inline name row goes first inside its folder, where the new entry will appear.
@@ -1430,47 +1438,26 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       depth,
       hasChildren: false,
     }
-    return [...shown.slice(0, at + 1), row, ...shown.slice(at + 1)]
+    const next = shown.slice()
+    next.splice(at + 1, 0, row)
+    return next
   })
   const rowGeometryModel = new RowGeometry()
   const [geometryRevision, setGeometryRevision] = createSignal(0)
   const rowGeometry = createMemo(() => {
-    rowGeometryModel.replaceItems(rows().map((row) => row.node.relativePath))
+    rowGeometryModel.replaceRows(rows())
     return rowGeometryModel
   })
-  const treeItems = createMemo(() =>
-    rows()
-      .filter((row) => row.node.relativePath !== PENDING_ROW_ID)
-      .map((row): TreeItemDescriptor => {
-        const id = row.node.relativePath
-        const parentEnd = id.lastIndexOf('/')
-        return {
-          id,
-          parentId: parentEnd === -1 ? null : id.slice(0, parentEnd),
-          level: row.depth + 1,
-          expandable: row.hasChildren,
-          expanded: row.hasChildren && expanded().has(id),
-        }
-      })
-  )
-  const treeItemById = createMemo(() => new Map(treeItems().map((item) => [item.id, item])))
   // The active row, or once something outside the pane removed it, the row that took its place. The
   // tree would fall back to its first row, and scroll there.
   let listedBefore: readonly TreeItemDescriptor[] = []
+  const rowIsVisible = (id: string) => isNodeVisible(nodeIndex(), expanded(), id)
   const activeRowId = createMemo((previous: string | null | undefined): string | null => {
     const wanted = wantedRowId()
     const items = treeItems()
-    const present = treeItemById()
     const before = listedBefore
     listedBefore = items
-    if (wanted === null || present.has(wanted)) return wanted
-    if (previous != null && previous !== wanted && present.has(previous)) return previous
-    const at = before.findIndex((item) => item.id === (previous ?? wanted))
-    if (at === -1) return wanted
-    const near =
-      before.slice(at + 1).find((item) => present.has(item.id)) ??
-      before.slice(0, at).findLast((item) => present.has(item.id))
-    return near?.id ?? wanted
+    return resolveActiveRowId(wanted, previous, before, rowIsVisible)
   })
   // The composite syncs the host's active row to its effective default (the
   // first row) on mount, so "active" alone must not pin the window — that
@@ -2157,7 +2144,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                         >
                           <TreeRow
                             class="min-h-6"
-                            item={treeItemById().get(row.node.relativePath)!}
+                            item={treeItemForRow(row, expanded())}
                             draggable={renaming() !== row.node.relativePath ? 'true' : 'false'}
                             onDragStart={(event: DragEvent) => dragRow(row.node, event)}
                             data-git-tint={tints().get(row.node.relativePath)}

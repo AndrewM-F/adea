@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test'
-import { createQuickOpenIndex, type FileTreeNode, visibleRows } from '../src/files/files-model'
+import {
+  createQuickOpenIndex,
+  indexNodes,
+  isNodeVisible,
+  resolveActiveRowId,
+  treeItemForRow,
+  visibleProjection,
+  visibleRows,
+  type FileTreeNode,
+} from '../src/files/files-model'
 
 const file = (relativePath: string): FileTreeNode => ({
   name: relativePath,
@@ -7,6 +16,34 @@ const file = (relativePath: string): FileTreeNode => ({
   kind: 'file',
   children: [],
 })
+
+function hierarchy(): readonly FileTreeNode[] {
+  const main: FileTreeNode = {
+    name: 'main.ts',
+    relativePath: 'src/lib/main.ts',
+    kind: 'file',
+    children: [],
+  }
+  const lib: FileTreeNode = {
+    name: 'lib',
+    relativePath: 'src/lib',
+    kind: 'directory',
+    children: [main],
+  }
+  const index: FileTreeNode = {
+    name: 'index.ts',
+    relativePath: 'src/index.ts',
+    kind: 'file',
+    children: [],
+  }
+  const src: FileTreeNode = {
+    name: 'src',
+    relativePath: 'src',
+    kind: 'directory',
+    children: [lib, index],
+  }
+  return [src, { name: 'README.md', relativePath: 'README.md', kind: 'file', children: [] }]
+}
 
 test('expanded rows keep sibling order, starting depth and identity through a collapse', () => {
   const leaf = file('src/lib/main.ts')
@@ -25,6 +62,72 @@ test('expanded rows keep sibling order, starting depth and identity through a co
   expect(collapsed[2]).toBe(rows[3])
   expect(collapsed[3]).toBe(rows[4])
   expect(visibleRows(tree, open, 3)[2]).toBe(rows[2])
+})
+
+test('visible projection emits exact cached descriptors in one traversal', () => {
+  const tree = hierarchy()
+  const open = new Set(['src'])
+  const projection = visibleProjection(tree, open)
+  const listed = visibleRows(tree, open)
+  expect(projection.rows.map((row) => row.node.relativePath)).toEqual([
+    'src',
+    'src/lib',
+    'src/index.ts',
+    'README.md',
+  ])
+  expect(projection.items).toEqual([
+    { id: 'src', parentId: null, level: 1, expandable: true, expanded: true },
+    { id: 'src/lib', parentId: 'src', level: 2, expandable: true, expanded: false },
+    { id: 'src/index.ts', parentId: 'src', level: 2, expandable: false, expanded: false },
+    { id: 'README.md', parentId: null, level: 1, expandable: false, expanded: false },
+  ])
+  for (let index = 0; index < projection.rows.length; index += 1) {
+    expect(projection.rows[index]).toBe(listed[index])
+    expect(treeItemForRow(projection.rows[index]!, open)).toBe(projection.items[index]!)
+  }
+  const collapsed = visibleProjection(tree, new Set())
+  expect(collapsed.items.map((item) => item.id)).toEqual(['src', 'README.md'])
+  expect(collapsed.items[0]).not.toBe(projection.items[0])
+  expect(collapsed.items[1]).toBe(projection.items[3])
+  const openLib = visibleProjection(tree, new Set(['src', 'src/lib']))
+  expect(openLib.items[0]).toBe(projection.items[0])
+  expect(openLib.items[1]).toEqual({
+    id: 'src/lib',
+    parentId: 'src',
+    level: 2,
+    expandable: true,
+    expanded: true,
+  })
+  expect(treeItemForRow(openLib.rows[3]!, new Set(['src', 'src/lib']))).toBe(projection.items[2])
+  expect(visibleProjection(tree, new Set()).items[0]).toBe(collapsed.items[0])
+})
+
+test('active row visibility follows expanded ancestors and nearest fallback', () => {
+  const tree = hierarchy()
+  const index = indexNodes(tree)
+  expect(isNodeVisible(index, new Set(['src']), 'src/index.ts')).toBe(true)
+  expect(isNodeVisible(index, new Set(['src']), 'src/lib/main.ts')).toBe(false)
+  expect(isNodeVisible(index, new Set(['src', 'src/lib']), 'src/lib/main.ts')).toBe(true)
+  expect(isNodeVisible(index, new Set(['src']), 'missing')).toBe(false)
+  const before = visibleProjection(tree, new Set(['src'])).items
+  const collapsed = new Set<string>()
+  expect(
+    resolveActiveRowId('src/index.ts', undefined, before, (id) =>
+      isNodeVisible(index, collapsed, id)
+    )
+  ).toBe('README.md')
+  expect(
+    resolveActiveRowId('src/index.ts', 'src', before, (id) => isNodeVisible(index, collapsed, id))
+  ).toBe('src')
+  expect(resolveActiveRowId(null, 'src', before, (id) => isNodeVisible(index, collapsed, id))).toBe(
+    null
+  )
+  const withoutReadme = indexNodes(tree.slice(0, 1))
+  expect(
+    resolveActiveRowId('README.md', 'README.md', before, (id) =>
+      isNodeVisible(withoutReadme, collapsed, id)
+    )
+  ).toBe('src')
 })
 
 test('quick open preserves boundary, basename and consecutive bonuses as the query changes', () => {

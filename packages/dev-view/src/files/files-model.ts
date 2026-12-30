@@ -20,6 +20,20 @@ export type VisibleRow = Readonly<{
   hasChildren: boolean
 }>
 
+/** One visible row's Tree contract metadata, cached per node and expansion state. */
+export type FileTreeItemDescriptor = {
+  id: string
+  parentId: string | null
+  level: number
+  expandable: boolean
+  expanded: boolean
+}
+
+export type VisibleProjection = Readonly<{
+  rows: readonly VisibleRow[]
+  items: readonly FileTreeItemDescriptor[]
+}>
+
 /** Merge one paged directory listing into the tree. Listing entries carry
  *  worktree-relative paths; directories sort before files, then by name —
  *  the same order the provider lists in.
@@ -177,20 +191,16 @@ function sortNodesInPlace(level: MutableNode[]): MutableNode[] {
 }
 
 /**
- * One row object per tree node. A row is a pure function of its node (the
- * depth follows from the node's path), and the tree is copy-on-write, so a
- * node that an expand, collapse or listing did not touch keeps its row object
- * and the keyed row list keeps its DOM instead of remounting every row.
+ * One row object and its collapsed/expanded descriptors per tree node. The
+ * tree is copy-on-write, so a node that an expand, collapse or listing did not
+ * touch keeps its row, descriptors and DOM instead of being rebuilt.
  */
-const rowByNode = new WeakMap<FileTreeNode, VisibleRow>()
-
-function rowFor(node: FileTreeNode, depth: number): VisibleRow {
-  const known = rowByNode.get(node)
-  if (known && known.depth === depth) return known
-  const row: VisibleRow = { node, depth, hasChildren: node.kind === 'directory' }
-  rowByNode.set(node, row)
-  return row
-}
+type NodeProjection = Readonly<{
+  depth: number
+  row: VisibleRow
+  collapsed: FileTreeItemDescriptor
+  expanded?: FileTreeItemDescriptor
+}>
 
 /**
  * The node at `relativePath`, found by walking its path segments: each level
@@ -234,18 +244,111 @@ export function visibleRows(
   return rows
 }
 
+const projectionByNode = new WeakMap<FileTreeNode, NodeProjection>()
+
+function projectionFor(node: FileTreeNode, depth: number): NodeProjection {
+  const known = projectionByNode.get(node)
+  const hasChildren = node.kind === 'directory'
+  if (known && known.depth === depth && known.row.hasChildren === hasChildren) return known
+  const row: VisibleRow = { node, depth, hasChildren }
+  const id = node.relativePath
+  const parentEnd = id.lastIndexOf('/')
+  const base = {
+    id,
+    parentId: parentEnd === -1 ? null : id.slice(0, parentEnd),
+    level: depth + 1,
+    expandable: hasChildren,
+  }
+  const entry: NodeProjection = {
+    depth,
+    row,
+    collapsed: { ...base, expanded: false },
+    ...(hasChildren ? { expanded: { ...base, expanded: true } } : {}),
+  }
+  projectionByNode.set(node, entry)
+  return entry
+}
+
+function descriptorFor(
+  entry: NodeProjection,
+  expanded: ReadonlySet<string>
+): FileTreeItemDescriptor {
+  return entry.expanded && expanded.has(entry.row.node.relativePath)
+    ? entry.expanded
+    : entry.collapsed
+}
+
+/** The cached Tree descriptor for one visible row under the current expansion set. */
+export function treeItemForRow(
+  row: VisibleRow,
+  expanded: ReadonlySet<string>
+): FileTreeItemDescriptor {
+  return descriptorFor(projectionFor(row.node, row.depth), expanded)
+}
+
+/** Visible rows and their Tree descriptors in one traversal. */
+export function visibleProjection(
+  nodes: readonly FileTreeNode[],
+  expanded: ReadonlySet<string>,
+  depth = 0
+): VisibleProjection {
+  const rows: VisibleRow[] = []
+  const items: FileTreeItemDescriptor[] = []
+  appendVisibleRows(nodes, expanded, depth, rows, items)
+  return { rows, items }
+}
+
+/** Whether `relativePath` is visible: its node exists and every ancestor folder is expanded. */
+export function isNodeVisible(
+  index: ReadonlyMap<string, FileTreeNode>,
+  expanded: ReadonlySet<string>,
+  relativePath: string
+): boolean {
+  if (!index.has(relativePath)) return false
+  for (let at = relativePath.indexOf('/'); at !== -1; at = relativePath.indexOf('/', at + 1))
+    if (!expanded.has(relativePath.slice(0, at))) return false
+  return true
+}
+
+/**
+ * The active row after a projection change: keep it when visible, else the prior
+ * row or the nearest visible row in the prior list.
+ */
+export function resolveActiveRowId(
+  wanted: string | null,
+  previous: string | null | undefined,
+  before: readonly FileTreeItemDescriptor[],
+  isVisible: (id: string) => boolean
+): string | null {
+  if (wanted === null || isVisible(wanted)) return wanted
+  if (previous != null && previous !== wanted && isVisible(previous)) return previous
+  const at = before.findIndex((item) => item.id === (previous ?? wanted))
+  if (at === -1) return wanted
+  for (let index = at + 1; index < before.length; index += 1) {
+    const id = before[index]!.id
+    if (isVisible(id)) return id
+  }
+  for (let index = at - 1; index >= 0; index -= 1) {
+    const id = before[index]!.id
+    if (isVisible(id)) return id
+  }
+  return wanted
+}
+
 // Append directly to the final list so a row is never copied through its ancestors.
 function appendVisibleRows(
   nodes: readonly FileTreeNode[],
   expanded: ReadonlySet<string>,
   depth: number,
-  rows: VisibleRow[]
+  rows: VisibleRow[],
+  items?: FileTreeItemDescriptor[]
 ): void {
   for (const node of nodes) {
-    const row = rowFor(node, depth)
-    rows.push(row)
-    if (row.hasChildren && expanded.has(node.relativePath))
-      appendVisibleRows(node.children, expanded, depth + 1, rows)
+    const entry = projectionFor(node, depth)
+    rows.push(entry.row)
+    if (items !== undefined) items.push(descriptorFor(entry, expanded))
+    if (entry.row.hasChildren && expanded.has(node.relativePath))
+      appendVisibleRows(node.children, expanded, depth + 1, rows, items)
   }
 }
 
