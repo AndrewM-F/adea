@@ -913,11 +913,10 @@ describe('a group on this machine', () => {
     }
     for (const id of ['msg-1', 'msg-2', 'msg-3']) await post(context, group.id, id, id, [grok.id])
     await sent(1)
-    const first = context.local.externalAgents!.tick()
+    const pass = context.local.externalAgents!.tick()
     await Bun.sleep(5)
+    // The pass under way sends the second right after the first.
     reply(200)
-    await first
-    const second = context.local.externalAgents!.tick()
     await sent(2)
     await Bun.sleep(5)
     const read = async () => (await context.call('GET', `/channels/${group.id}/turns`)).body.turns
@@ -930,7 +929,7 @@ describe('a group on this machine', () => {
     // The provider refuses the second, already on its way when it was stopped.
     context.webhook.answer = async () => 200
     reply(429)
-    await second
+    await pass
     await context.settle()
     expect(context.received.map(({ text }) => text)).toEqual(['msg-1', 'msg-2'])
     expect((await read()).map(({ state }: any) => state)).toEqual([
