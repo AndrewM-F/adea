@@ -31,6 +31,8 @@ mock.module(TOAST_MODULE, () => ({
 const { render } = await import('@solidjs/web')
 const { ProjectActionsDialog } = await import('../src/project-actions/project-actions-dialog')
 const { pause } = await import('./until')
+const { advanceInSteps, countIntervals, trackVisibilityListeners } =
+  await import('./timer-wake-count')
 
 // Timers run on a fake clock that `pause` moves, so nothing here waits in real time.
 beforeEach(() => {
@@ -60,7 +62,11 @@ const refused = {
 }
 
 /** One approved action with a run going, on a host that refuses to stop it. */
-function open(cancel: () => Promise<unknown>, others: readonly unknown[] = []) {
+function open(
+  cancel: () => Promise<unknown>,
+  others: readonly unknown[] = [],
+  onRuns?: () => void
+) {
   const host = {
     execute: async (command: { operation: string }) => {
       switch (command.operation) {
@@ -87,6 +93,7 @@ function open(cancel: () => Promise<unknown>, others: readonly unknown[] = []) {
             },
           }
         case 'dev.action.runs':
+          onRuns?.()
           return {
             ok: true,
             value: [
@@ -120,6 +127,21 @@ function open(cancel: () => Promise<unknown>, others: readonly unknown[] = []) {
 
 const stop = () =>
   [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Stop')!
+
+/** Makes the document hidden (or visible again) and tells the listeners so. */
+function setPageHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => (hidden ? 'hidden' : 'visible'),
+  })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+function clearPageHidden() {
+  delete (document as { hidden?: unknown }).hidden
+  delete (document as { visibilityState?: unknown }).visibilityState
+}
 
 describe('Project actions (adea#396)', () => {
   test('opens on the action it shows, with its command shown as finished', async () => {
@@ -175,6 +197,120 @@ describe('Project actions (adea#396)', () => {
       expect(detail.textContent).not.toContain('Generating')
     } finally {
       close()
+    }
+  })
+
+  test('a running action is polled every second while the dialog is attended', async () => {
+    const intervals = countIntervals()
+    let reads = 0
+    const close = open(
+      async () => refused,
+      [],
+      () => {
+        reads += 1
+      }
+    )
+    try {
+      await settle()
+      const before = reads
+      intervals.resetWakes()
+      await advanceInSteps(60_000)
+      expect(intervals.wakesFor(1_000)).toBe(60)
+      expect(reads - before).toBe(60)
+    } finally {
+      close()
+      intervals.restore()
+    }
+  })
+
+  test('a hidden dialog keeps no timer and reads nothing, then catches up when shown', async () => {
+    const intervals = countIntervals()
+    let reads = 0
+    const close = open(
+      async () => refused,
+      [],
+      () => {
+        reads += 1
+      }
+    )
+    try {
+      await settle()
+      const beforeHidden = reads
+      setPageHidden(true)
+      await settle()
+      expect(intervals.liveFor(1_000)).toBe(0)
+      intervals.resetWakes()
+      await advanceInSteps(60_000)
+      expect(intervals.wakesFor(1_000)).toBe(0)
+      expect(reads).toBe(beforeHidden)
+
+      setPageHidden(false)
+      await settle()
+      expect(reads).toBe(beforeHidden + 1)
+      expect(intervals.liveFor(1_000)).toBe(1)
+      await advanceInSteps(2_000)
+      expect(reads).toBe(beforeHidden + 3)
+    } finally {
+      clearPageHidden()
+      close()
+      intervals.restore()
+    }
+  })
+
+  test('a visible dialog keeps polling while someone watches without input', async () => {
+    const intervals = countIntervals()
+    let reads = 0
+    const close = open(
+      async () => refused,
+      [],
+      () => {
+        reads += 1
+      }
+    )
+    try {
+      await settle()
+      const before = reads
+      intervals.resetWakes()
+      // Ten minutes without input is still a visible, passively watched live run.
+      jest.setSystemTime(Date.UTC(9999, 0, 1))
+      await advanceInSteps(60_000)
+      expect(intervals.wakesFor(1_000)).toBe(60)
+      expect(reads - before).toBe(60)
+    } finally {
+      close()
+      intervals.restore()
+    }
+  })
+
+  test('unmounting the dialog clears its poll timer and visibility listeners', async () => {
+    const intervals = countIntervals()
+    const listeners = trackVisibilityListeners()
+    let reads = 0
+    const close = open(
+      async () => refused,
+      [],
+      () => {
+        reads += 1
+      }
+    )
+    let closed = false
+    try {
+      await settle()
+      expect(intervals.liveFor(1_000)).toBe(1)
+      expect(listeners.active()).toBeGreaterThan(0)
+      const beforeClose = reads
+      close()
+      closed = true
+      expect(intervals.liveFor(1_000)).toBe(0)
+      expect(listeners.active()).toBe(0)
+      intervals.resetWakes()
+      await advanceInSteps(60_000)
+      expect(intervals.wakesFor(1_000)).toBe(0)
+      expect(reads).toBe(beforeClose)
+    } finally {
+      if (!closed) close()
+      intervals.restore()
+      listeners.restore()
     }
   })
 })
