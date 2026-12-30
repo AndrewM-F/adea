@@ -10,6 +10,8 @@ export type ExternalAgentWaiting = Readonly<{
   channelId: string
   messageId?: string
   phase: 'sending' | 'queued' | 'sent'
+  /** Optional transient status pushed by the agent while it works. */
+  workingText?: string
 }>
 
 /** As long as the desktop waits before it calls an answer late; one may still come. */
@@ -24,6 +26,8 @@ export function ExternalAgentWaitingRow(props: {
   phase: ExternalAgentWaiting['phase']
   /** When the message was written; without it no time shows. */
   since?: string
+  /** Optional transient status line pushed by the agent while working. */
+  workingText?: string
 }) {
   const since = () => {
     const at = Date.parse(props.since ?? '')
@@ -40,11 +44,13 @@ export function ExternalAgentWaitingRow(props: {
       lines={
         late()
           ? lateLines()
-          : props.phase === 'sending'
-            ? SENDING
-            : props.phase === 'queued'
-              ? QUEUED
-              : undefined
+          : props.workingText
+            ? [props.workingText]
+            : props.phase === 'sending'
+              ? SENDING
+              : props.phase === 'queued'
+                ? QUEUED
+                : undefined
       }
       since={since()}
       still={late()}

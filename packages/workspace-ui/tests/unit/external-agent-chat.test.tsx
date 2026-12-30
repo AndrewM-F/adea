@@ -42,6 +42,7 @@ function mount(initial: readonly ApiExternalAgentDeliveryStatus[]) {
     timeline: undefined as Promise<unknown> | undefined,
     waiting: undefined as ExternalAgentWaiting | undefined,
     retried: [] as string[],
+    workingStatus: undefined as { text: string; at: string; expiresAt: string } | undefined,
   }
   const [sent, setSent] = createSignal(0)
   const [channel, setChannel] = createSignal('channel-1')
@@ -53,7 +54,9 @@ function mount(initial: readonly ApiExternalAgentDeliveryStatus[]) {
             channelExternalDeliveries: async () => {
               state.reads += 1
               if (state.failing) throw new Error('bridge unavailable')
-              return { deliveries: state.deliveries }
+              return state.workingStatus
+                ? { deliveries: state.deliveries, workingStatus: state.workingStatus }
+                : { deliveries: state.deliveries }
             },
             retryExternalDelivery: async (_ws: string, _ch: string, messageId: string) => {
               state.retried.push(messageId)
@@ -302,4 +305,26 @@ test('a failed delivery shows a Retry button that resends the same messageId', a
   await pass(3_000)
   expect(text()).toContain('Answered')
   expect(document.body.querySelector('button')).toBeNull()
+})
+
+test('transient workingStatus shows in waiting row and clears once answered', async () => {
+  const chat = mount([delivery('m-work', 'sent')])
+  await pass()
+  chat.state.workingStatus = {
+    text: 'Checking CI logs…',
+    at: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  }
+  await pass(3_000)
+  expect(chat.state.waiting).toEqual({
+    channelId: 'channel-1',
+    messageId: 'm-work',
+    phase: 'sent',
+    workingText: 'Checking CI logs…',
+  })
+  chat.state.workingStatus = undefined
+  chat.state.deliveries = [delivery('m-work', 'answered')]
+  await pass(3_000)
+  expect(chat.state.waiting).toBeUndefined()
+  expect(text()).toContain('Answered')
 })

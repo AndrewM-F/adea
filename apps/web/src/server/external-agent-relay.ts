@@ -73,12 +73,12 @@ export class ExternalAgentRelayHub<
     this.#state.acceptWebSocket(server)
   }
 
-  /** Sends a content-free nudge to every connected desktop socket; returns how many were nudged. */
-  nudge(): number {
+  /** Sends a frame to every connected desktop socket; returns how many received it. */
+  broadcast(frame: string): number {
     let sent = 0
     for (const socket of this.#state.getWebSockets()) {
       try {
-        socket.send(EXTERNAL_AGENT_NUDGE_FRAME)
+        socket.send(frame)
         sent += 1
       } catch {
         try {
@@ -89,6 +89,11 @@ export class ExternalAgentRelayHub<
       }
     }
     return sent
+  }
+
+  /** Sends a content-free nudge to every connected desktop socket; returns how many were nudged. */
+  nudge(): number {
+    return this.broadcast(EXTERNAL_AGENT_NUDGE_FRAME)
   }
 
   /** Closes every connected desktop socket because the link was revoked. */
@@ -125,11 +130,11 @@ export class ExternalAgentRelayHub<
   }
 }
 
-export function handleExternalAgentRelayRequest<Socket extends ExternalAgentRelaySocket>(
+export async function handleExternalAgentRelayRequest<Socket extends ExternalAgentRelaySocket>(
   hub: ExternalAgentRelayHub<Socket>,
   request: Request,
   makePair: () => Readonly<{ client: WebSocket; server: Socket }>
-): Response {
+): Promise<Response> {
   const { pathname } = new URL(request.url)
   if (request.method === 'GET' && pathname === '/connect') {
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
@@ -143,11 +148,38 @@ export function handleExternalAgentRelayRequest<Socket extends ExternalAgentRela
     const nudged = hub.nudge()
     return Response.json({ nudged }, { status: 200, headers: { 'cache-control': 'no-store' } })
   }
+  if (request.method === 'POST' && pathname === '/status') {
+    const frame = await request.text()
+    if (!frame || frame.length > 8192) return new Response('Invalid status frame', { status: 400 })
+    const sent = hub.broadcast(frame)
+    return Response.json({ sent }, { status: 200, headers: { 'cache-control': 'no-store' } })
+  }
   if (request.method === 'POST' && pathname === '/revoke') {
     const closed = hub.revoke()
     return Response.json({ closed }, { status: 200, headers: { 'cache-control': 'no-store' } })
   }
   return new Response('Not Found', { status: 404 })
+}
+
+/** Pushes a sealed transient working-status frame to a link's connected desktop(s). Best-effort. */
+export async function pushExternalAgentRelayStatus(
+  namespace: ExternalAgentRelayNamespace | undefined,
+  connectionId: string,
+  frame: string
+): Promise<void> {
+  if (!namespace) return
+  try {
+    const stub = namespace.get(namespace.idFromName(connectionId) as never)
+    await stub.fetch(
+      new Request('https://external-agent-relay/status', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: frame,
+      })
+    )
+  } catch {
+    // Working status is transient; ignore delivery failures.
+  }
 }
 
 /** Wakes a link's relay object after storing a reply or post. Best-effort: never throws. */

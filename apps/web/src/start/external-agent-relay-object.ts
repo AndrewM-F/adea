@@ -18,7 +18,7 @@ export class ExternalAgentRelay extends DurableObject {
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
   }
 
-  override fetch(request: Request): Response {
+  override fetch(request: Request): Promise<Response> {
     return handleExternalAgentRelayRequest(this.#hub, request, () => {
       const pair = new WebSocketPair()
       return { client: pair[0], server: pair[1] }

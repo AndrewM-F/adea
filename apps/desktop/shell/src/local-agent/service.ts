@@ -3205,8 +3205,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
             return ok(200, await cancelGroupTurn(workspaceId, channel, fourth))
           return ok(405, { code: 'method_not_allowed' })
         }
-        if (third === 'external-deliveries' && segments.length === 3 && method === 'GET')
-          return ok(200, { deliveries: external?.deliveries(channel.id) ?? [] })
+        if (third === 'external-deliveries' && segments.length === 3 && method === 'GET') {
+          const workingStatus = external?.workingStatus(channel.id, channel.agentId ?? undefined)
+          return ok(200, {
+            deliveries: external?.deliveries(channel.id) ?? [],
+            ...(workingStatus ? { workingStatus } : {}),
+          })
+        }
         if (
           third === 'external-deliveries' &&
           segments.length === 5 &&

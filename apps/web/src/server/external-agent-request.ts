@@ -26,6 +26,10 @@ import {
   EXTERNAL_AGENT_LABEL_MAX_CHARS,
   EXTERNAL_AGENT_LINK_POST_DELIVERY_KEY,
   EXTERNAL_AGENT_POST_TOOL,
+  EXTERNAL_AGENT_STATUS_MAX_CHARS,
+  EXTERNAL_AGENT_STATUS_TOOL,
+  EXTERNAL_AGENT_STATUS_TTL_MS,
+  sealExternalAgentStatus,
   EXTERNAL_AGENT_REPLY_ID,
   EXTERNAL_AGENT_REPLY_MAX_CHARS,
   EXTERNAL_AGENT_REPLY_TOOL,
@@ -565,7 +569,8 @@ const REFUSAL_TEXT: Record<ExternalAgentReplyRefusal, string> = {
   connection_revoked: 'The person disconnected this agent in ADEA; replies are no longer accepted.',
   claim_unknown:
     'That claim does not belong to a message sent to you. Pass it exactly as received.',
-  claim_expired: 'That message is too old to answer; the person can send it again.',
+  claim_expired:
+    'That claim has expired. Use the post tool (role "assistant") with a new message_id to deliver your answer instead.',
   delivery_cancelled: 'The person withdrew that message.',
   reply_id_conflict: 'That reply id already belongs to a different message.',
   reply_limit: 'That message already has as many replies as ADEA takes for one.',
@@ -802,7 +807,8 @@ export async function externalAgentMcpResponse(
   store: ExternalAgentMcpStore,
   now: () => Date = () => new Date(),
   fetchImpl: typeof fetch = fetch,
-  nudge?: (connectionId: string) => Promise<void> | void
+  nudge?: (connectionId: string) => Promise<void> | void,
+  pushStatus?: (connectionId: string, frame: string) => Promise<void> | void
 ): Promise<Response> {
   const bearer = BEARER.exec(request.headers.get('authorization') ?? '')?.[1]
   if (!bearer || !(EXTERNAL_AGENT_TOKEN.test(bearer) || EXTERNAL_AGENT_ACCESS_TOKEN.test(bearer)))
@@ -883,7 +889,12 @@ export async function externalAgentMcpResponse(
     case 'ping':
       return respond({})
     case 'tools/list':
-      return respond({ tools: [EXTERNAL_AGENT_REPLY_TOOL, EXTERNAL_AGENT_POST_TOOL] }, true)
+      return respond(
+        {
+          tools: [EXTERNAL_AGENT_REPLY_TOOL, EXTERNAL_AGENT_POST_TOOL, EXTERNAL_AGENT_STATUS_TOOL],
+        },
+        true
+      )
     case 'events/list':
       return respond({ events: link.provider === 'openai_dot' ? [EXTERNAL_AGENT_EVENT] : [] })
     case 'events/subscribe':
@@ -899,6 +910,51 @@ export async function externalAgentMcpResponse(
     }
     case 'tools/call': {
       const args = isRecord(params.arguments) ? params.arguments : {}
+      if (params.name === EXTERNAL_AGENT_STATUS_TOOL.name) {
+        if (link.state === 'revoked')
+          return respond(
+            toolText(REFUSAL_TEXT.connection_revoked, true, { refused: 'connection_revoked' })
+          )
+        const text = typeof args.text === 'string' ? args.text.trim() : ''
+        if (!text || text.length > EXTERNAL_AGENT_STATUS_MAX_CHARS)
+          return respond(
+            toolText(
+              `Status text must be 1 to ${EXTERNAL_AGENT_STATUS_MAX_CHARS} characters.`,
+              true,
+              { refused: 'text_invalid' }
+            )
+          )
+        const at = now()
+        const statusId = crypto.randomUUID()
+        const expiresAt = new Date(at.getTime() + EXTERNAL_AGENT_STATUS_TTL_MS).toISOString()
+        const sealed = await sealExternalAgentStatus({
+          recipientKey: link.recipientKey,
+          connectionId: link.id,
+          status: {
+            schemaVersion: 'external-agent-status/v1',
+            statusId,
+            text,
+            at: at.toISOString(),
+            expiresAt,
+          },
+        })
+        if (pushStatus) {
+          try {
+            await pushStatus(
+              link.id,
+              JSON.stringify({ type: 'status', statusId, sealed, expiresAt })
+            )
+          } catch {
+            // Working status is transient; never fail the tool call.
+          }
+        }
+        return respond(
+          toolText('Working status sent to ADEA.', false, {
+            outcome: 'sent',
+            expiresAt,
+          })
+        )
+      }
       if (params.name === EXTERNAL_AGENT_POST_TOOL.name) {
         if (link.state === 'revoked')
           return respond(

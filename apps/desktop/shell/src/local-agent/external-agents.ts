@@ -23,6 +23,7 @@ import {
   newExternalAgentClaim,
   newExternalAgentRecipientKeyPair,
   openExternalAgentReply,
+  openExternalAgentStatus,
   openExternalAgentSubscription,
   sha256Hex,
   type ApiExternalAgentConnectionCreated,
@@ -690,6 +691,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     }
     if (listed.status !== 200 || !isRecord(listed.body) || !Array.isArray(listed.body.replies))
       return
+    if (listed.body.replies.length > 0) workingStatuses.delete(link.agentId)
     const privateKey = secrets.get(replyKeyAccount(link.connectionId))
     if (!privateKey) return
     const awaitingAcknowledgement = new Set(store.pendingReplyAcknowledgements(link.connectionId))
@@ -797,6 +799,10 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     revoked?: boolean
   }
   const streams = new Map<string, StreamEntry>()
+  const workingStatuses = new Map<
+    string,
+    Readonly<{ text: string; at: string; expiresAt: string }>
+  >()
   const collecting = new Map<string, { promise: Promise<void>; again: boolean }>()
   let running = false
 
@@ -886,8 +892,44 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       if (streams.get(connectionId) !== entry || entry.socket !== socket) return
       if (typeof event.data !== 'string') return
       try {
-        const parsed = JSON.parse(event.data) as { type?: unknown }
-        if (parsed?.type === 'replies_waiting') void collectForConnection(connectionId)
+        const parsed = JSON.parse(event.data) as {
+          type?: unknown
+          statusId?: unknown
+          sealed?: unknown
+        }
+        if (parsed?.type === 'replies_waiting') {
+          void collectForConnection(connectionId)
+        } else if (
+          parsed?.type === 'status' &&
+          typeof parsed.statusId === 'string' &&
+          isRecord(parsed.sealed) &&
+          typeof parsed.sealed.enc === 'string' &&
+          typeof parsed.sealed.ciphertext === 'string'
+        ) {
+          const link = store
+            .externalLinks()
+            .find((item) => item.connectionId === connectionId && item.state !== 'revoked')
+          const privateKey = link ? secrets.get(replyKeyAccount(connectionId)) : undefined
+          if (link && privateKey) {
+            void openExternalAgentStatus({
+              privateKey,
+              connectionId,
+              statusId: parsed.statusId,
+              sealed: { enc: parsed.sealed.enc, ciphertext: parsed.sealed.ciphertext },
+            })
+              .then((opened) => {
+                if (Date.parse(opened.expiresAt) > now().getTime()) {
+                  workingStatuses.set(link.agentId, {
+                    text: opened.text,
+                    at: opened.at,
+                    expiresAt: opened.expiresAt,
+                  })
+                  changed(undefined)
+                }
+              })
+              .catch(() => undefined)
+          }
+        }
       } catch {
         // Ignore non-JSON frames such as pong.
       }
@@ -1324,6 +1366,22 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
 
     deliveries: (channelId: string, limit = 50) =>
       store.channelExternalDeliveries(channelId, limit).map(deliveryView),
+
+    /** Current non-expired transient working status for a chat's external agent, if any. */
+    workingStatus(
+      channelId: string,
+      fallbackAgentId?: string
+    ): Readonly<{ text: string; at: string; expiresAt: string }> | undefined {
+      const agentId = store.channelExternalDeliveries(channelId, 1)[0]?.agentId ?? fallbackAgentId
+      if (!agentId) return undefined
+      const status = workingStatuses.get(agentId)
+      if (!status) return undefined
+      if (Date.parse(status.expiresAt) <= now().getTime()) {
+        workingStatuses.delete(agentId)
+        return undefined
+      }
+      return status
+    },
 
     /** Re-queues a failed message delivery under its original messageId and claim (idempotent). */
     retry(

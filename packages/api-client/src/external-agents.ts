@@ -368,6 +368,106 @@ export const EXTERNAL_AGENT_POST_TOOL = Object.freeze({
   }),
 })
 
+/** Maximum length of a transient working status line shown while the agent works. */
+export const EXTERNAL_AGENT_STATUS_MAX_CHARS = 160
+/** How long a transient working status stays visible if no reply or newer status arrives. */
+export const EXTERNAL_AGENT_STATUS_TTL_MS = 2 * 60_000
+
+/** A transient working status sealed to the person's device and pushed over the relay WebSocket. */
+export type ExternalAgentStatusPlaintext = Readonly<{
+  schemaVersion: 'external-agent-status/v1'
+  statusId: string
+  text: string
+  at: string
+  expiresAt: string
+}>
+
+/** Seals a transient working status to the device's public key for the link. */
+export async function sealExternalAgentStatus(
+  input: Readonly<{
+    recipientKey: string
+    connectionId: string
+    status: ExternalAgentStatusPlaintext
+  }>
+): Promise<ExternalAgentSeal> {
+  const recipientPublicKey = await suite.kem.deserializePublicKey(
+    fromBase64url(input.recipientKey).buffer
+  )
+  const sender = await suite.createSenderContext({ recipientPublicKey, info: SEAL_INFO })
+  const ciphertext = await sender.seal(
+    new TextEncoder().encode(JSON.stringify(input.status)).buffer as ArrayBuffer,
+    sealAad(input.connectionId, 'status', input.status.statusId).buffer as ArrayBuffer
+  )
+  return {
+    enc: base64url(new Uint8Array(sender.enc)),
+    ciphertext: base64url(new Uint8Array(ciphertext)),
+  }
+}
+
+/** Opens a transient working status pushed over the relay WebSocket on the device. */
+export async function openExternalAgentStatus(
+  input: Readonly<{
+    privateKey: string
+    connectionId: string
+    statusId: string
+    sealed: ExternalAgentSeal
+  }>
+): Promise<ExternalAgentStatusPlaintext> {
+  const recipientKey = await suite.kem.deserializePrivateKey(fromBase64url(input.privateKey).buffer)
+  const recipient = await suite.createRecipientContext({
+    recipientKey,
+    enc: fromBase64url(input.sealed.enc).buffer,
+    info: SEAL_INFO,
+  })
+  const plaintext = await recipient.open(
+    fromBase64url(input.sealed.ciphertext).buffer,
+    sealAad(input.connectionId, 'status', input.statusId).buffer as ArrayBuffer
+  )
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(plaintext))
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    (parsed as Record<string, unknown>).schemaVersion !== 'external-agent-status/v1' ||
+    (parsed as Record<string, unknown>).statusId !== input.statusId ||
+    typeof (parsed as Record<string, unknown>).text !== 'string' ||
+    typeof (parsed as Record<string, unknown>).at !== 'string' ||
+    typeof (parsed as Record<string, unknown>).expiresAt !== 'string'
+  )
+    throw new Error('EXTERNAL_AGENT_STATUS_INVALID')
+  return parsed as ExternalAgentStatusPlaintext
+}
+
+/**
+ * The MCP tool the provider's agent calls to show a transient working indicator in ADEA while
+ * handling a multi-step task. Older desktops ignore it gracefully.
+ */
+export const EXTERNAL_AGENT_STATUS_TOOL = Object.freeze({
+  name: 'status',
+  title: 'Show working status in ADEA',
+  description:
+    'Show a short transient working indicator (for example "Checking CI logs…") in your linked ' +
+    'ADEA chat while you work on a multi-step task. Clears automatically when you send your next ' +
+    'reply or post, or after 2 minutes. Ignored gracefully by older ADEA desktop versions.',
+  inputSchema: Object.freeze({
+    type: 'object',
+    properties: Object.freeze({
+      text: Object.freeze({
+        type: 'string',
+        description: 'Short working status line shown to the person (1 to 160 characters).',
+        maxLength: EXTERNAL_AGENT_STATUS_MAX_CHARS,
+      }),
+    }),
+    required: Object.freeze(['text']),
+    additionalProperties: false,
+  }),
+  annotations: Object.freeze({
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  }),
+})
+
 // ---- OpenAI dots: MCP Events and OAuth (#387) ----------------------------------------------
 //
 // A dot is reached through MCP Events: the person asks it to subscribe to Adea's event, ChatGPT

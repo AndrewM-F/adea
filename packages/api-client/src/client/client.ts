@@ -86,6 +86,7 @@ import type {
   ApiAgentMemoryReview,
   ApiExternalAgentConnected,
   ApiExternalAgentDeliveryStatus,
+  ApiExternalAgentWorkingStatus,
   ApiExternalAgentGroup,
   ApiExternalAgentHistoryEntry,
   ApiHeldExternalAgentReply,
@@ -1976,9 +1977,27 @@ export class AgentHqApiClient {
   async channelExternalDeliveries(
     workspaceId: string,
     channelId: string
-  ): Promise<Readonly<{ deliveries: readonly ApiExternalAgentDeliveryStatus[] }>> {
-    if (this.signedInExternal(workspaceId))
-      return { deliveries: await this.externalCall(workspaceId, 'deliveries', channelId) }
+  ): Promise<
+    Readonly<{
+      deliveries: readonly ApiExternalAgentDeliveryStatus[]
+      workingStatus?: ApiExternalAgentWorkingStatus
+    }>
+  > {
+    if (this.signedInExternal(workspaceId)) {
+      const [deliveries, workingStatus] = await Promise.all([
+        this.externalCall<readonly ApiExternalAgentDeliveryStatus[]>(
+          workspaceId,
+          'deliveries',
+          channelId
+        ),
+        this.externalCall<ApiExternalAgentWorkingStatus | undefined>(
+          workspaceId,
+          'workingStatus',
+          channelId
+        ).catch(() => undefined),
+      ])
+      return workingStatus ? { deliveries, workingStatus } : { deliveries }
+    }
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/external-deliveries`
     )
