@@ -57,7 +57,12 @@ import { isDevChordInTerminal } from '../keyboard'
 import { isImeComposing, isSurfacePasteKey, routePaneKey } from './pane-keys'
 import { attachLazyWebgl, createLazySearch } from './lazy-addons'
 import { createRendererPolicy, surfaceShown } from './renderer-policy'
-import { createAttachGate, createTerminalRepaint, logTerminalPaint } from './terminal-paint'
+import {
+  createAttachGate,
+  createTaskCoalescer,
+  createTerminalRepaint,
+  logTerminalPaint,
+} from './terminal-paint'
 import {
   createSearchState,
   searchClose,
@@ -443,6 +448,15 @@ export function TerminalPane(props: TerminalPaneProps) {
     return started === 'adea' || started === 'shell' ? started : toolbarPreferences().view
   })
   const [scrollVersion, setScrollVersion] = createSignal(0)
+  // xterm emits onScroll for every line of a burst as the viewport follows the output, so a
+  // reaction per event recomputes the sticky header and block actions thousands of times per
+  // write. Coalesce them into one update per task, before the next paint, and skip the update
+  // entirely when no block interface reads it (Shell view or a wrapperless grid).
+  let scrollUiActive = false
+  const scrollUpdates = createTaskCoalescer(() => setScrollVersion((version) => version + 1), {
+    enabled: () => scrollUiActive,
+  })
+  onCleanup(() => scrollUpdates.dispose())
   const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
   const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
   const [steppedBlock, setSteppedBlock] = createSignal<number | undefined>()
@@ -524,6 +538,14 @@ export function TerminalPane(props: TerminalPaneProps) {
   }
   /** Adea view with blocks: the wrapper is live and the screen is the normal one. */
   const gridBlocks = () => view() === 'adea' && shellReports()
+  createEffect(
+    () => !terminalDisposed && gridBlocks(),
+    (active) => {
+      scrollUiActive = active
+      // Switching back to the blocks view reads the viewport as it is now.
+      if (active) scrollUpdates.schedule()
+    }
+  )
   /**
    * The ADEA view keeps its command input fixed above the bottom toolbar, the way an agent CLI
    * keeps its own: it stays in place while a command runs (so the screen above never resizes) and
@@ -1808,7 +1830,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       setAltScreen(buffer.type === 'alternate')
       setHover(undefined)
     })
-    const scrolled = terminal.onScroll(() => setScrollVersion((version) => version + 1))
+    const scrolled = terminal.onScroll(() => scrollUpdates.schedule())
     let growFrame = 0
     const written = terminal.onWriteParsed(() => {
       readKeyModes()
@@ -1817,7 +1839,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       growFrame = requestAnimationFrame(() => {
         growFrame = 0
         blockTracker.refreshCurrent()
-        setScrollVersion((version) => version + 1)
+        scrollUpdates.schedule()
       })
     })
     const resized = terminal.onResize(() => {

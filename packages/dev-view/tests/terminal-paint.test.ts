@@ -6,6 +6,7 @@ import { expect, test } from 'bun:test'
 
 import {
   createAttachGate,
+  createTaskCoalescer,
   createTerminalRepaint,
   describeTerminalPaint,
 } from '../src/terminal/terminal-paint'
@@ -184,6 +185,43 @@ test('a pane gone before the gate opens never starts its stream', () => {
   expect(timers.count()).toBe(0)
   gate.ready('font')
   expect(starts).toBe(0)
+})
+
+test('a flood of scroll notifications coalesces into one update per task', async () => {
+  let runs = 0
+  const coalescer = createTaskCoalescer(() => runs++)
+  for (let i = 0; i < 10_000; i++) coalescer.schedule()
+  expect(runs).toBe(0)
+  await Promise.resolve()
+  expect(runs).toBe(1)
+  coalescer.schedule()
+  coalescer.schedule()
+  await Promise.resolve()
+  expect(runs).toBe(2)
+  coalescer.dispose()
+  coalescer.schedule()
+  await Promise.resolve()
+  expect(runs).toBe(2)
+})
+
+test('a disabled coalescer drops its schedules and a queued run that turns disabled', async () => {
+  let runs = 0
+  let enabled = false
+  const coalescer = createTaskCoalescer(() => runs++, { enabled: () => enabled })
+  coalescer.schedule()
+  await Promise.resolve()
+  expect(runs).toBe(0)
+  enabled = true
+  coalescer.schedule()
+  enabled = false
+  await Promise.resolve()
+  expect(runs).toBe(0)
+  enabled = true
+  coalescer.schedule()
+  coalescer.schedule()
+  await Promise.resolve()
+  expect(runs).toBe(1)
+  coalescer.dispose()
 })
 
 test('the paint diagnostic counts xterms and canvases on the page', () => {

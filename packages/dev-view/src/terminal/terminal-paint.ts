@@ -67,6 +67,34 @@ export function createTerminalRepaint(options: {
 }
 
 /**
+ * Coalesces a burst of synchronous notifications (xterm emits onScroll per line while output
+ * floods) into one run on the next microtask, before paint. A disabled gate or disposal drops a
+ * queued run.
+ */
+export function createTaskCoalescer(
+  run: () => void,
+  options: { enabled?: () => boolean } = {}
+): { schedule: () => void; dispose: () => void } {
+  const enabled = options.enabled
+  let queued = false
+  let disposed = false
+  return {
+    schedule(): void {
+      if (queued || disposed || (enabled && !enabled())) return
+      queued = true
+      queueMicrotask(() => {
+        queued = false
+        if (!disposed && (!enabled || enabled())) run()
+      })
+    },
+    dispose(): void {
+      disposed = true
+      queued = false
+    },
+  }
+}
+
+/**
  * Holds the stream's start until each named condition is ready, or until `maxWaitMs` passed,
  * whichever is first. `start` runs once.
  */
