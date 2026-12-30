@@ -75,6 +75,10 @@ export type MetricsHistory = Readonly<{
     fromMs?: number
     toMs?: number
   }): ResourceMetric[]
+  /** Bumped when an append breaks the monotonic-clock listing order. A timestamp
+   * delta cursor can miss a back-dated point, so consumers holding one use this
+   * as a history-epoch discriminator and fall back to a full listing. */
+  orderingRevision?(): number
 }>
 
 /** Bound on the un-flushed listing delta so memory stays bounded even when
@@ -113,9 +117,13 @@ export function createMetricsHistory(input: MetricsHistoryInput = {}): MetricsHi
   let pendingEvictions: ResourceMetric[] = []
   let needsFullRebuild = false
   let lastAppendAt = Number.NEGATIVE_INFINITY
+  let orderingRevision = 0
 
   function noteAppend(entry: PendingListingEntry): void {
-    if (entry.at < lastAppendAt) needsFullRebuild = true
+    if (entry.at < lastAppendAt) {
+      needsFullRebuild = true
+      orderingRevision += 1
+    }
     if (entry.at > lastAppendAt) lastAppendAt = entry.at
     // Keep the pending delta itself in listing order: insert after every
     // entry it must follow ((at, ownerSeq) ascending). With a monotonic
@@ -354,6 +362,10 @@ export function createMetricsHistory(input: MetricsHistoryInput = {}): MetricsHi
         }
       }
       return matches.toSorted((left, right) => left.observedAt.localeCompare(right.observedAt))
+    },
+
+    orderingRevision() {
+      return orderingRevision
     },
   }
 }

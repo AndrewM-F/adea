@@ -466,3 +466,106 @@ test('figures the host was still refreshing are read again while the tab shows t
   await new Promise((resolve) => setTimeout(resolve, 2_300))
   expect(reads).toBe(settled)
 }, 15_000)
+
+const metricPoint = (at: number, residentBytes: number) => ({
+  ownerId: 'p-1',
+  processRecordId: 'p-1',
+  generation: 1,
+  residentBytes: String(residentBytes),
+  observedAt: new Date(at).toISOString(),
+  confidence: 'measured' as const,
+})
+
+test('the sheet asks for a metrics delta after its first snapshot and merges the reply', async () => {
+  const bodies: Record<string, unknown>[] = []
+  const initial = {
+    ...snapshotWith('wt-1')(),
+    metricsEpoch: 'epoch-1',
+    observedAt: new Date(2_000).toISOString(),
+    metrics: [metricPoint(1_000, 1024)],
+  }
+  let reads = 0
+  open(
+    runtimeWith(
+      {
+        'dev.resources.snapshot': (body) => {
+          bodies.push(body)
+          reads += 1
+          if (reads === 1) return initial
+          return {
+            ...initial,
+            observedAt: new Date(4_000).toISOString(),
+            // Boundary duplicate at the cursor plus the new point.
+            metrics: [metricPoint(1_000, 1024), metricPoint(3_000, 2048)],
+          }
+        },
+        'dev.worktree.list': () => ({ items: [listed('wt-1')] }),
+      },
+      []
+    )
+  )
+  await waitFor(() => text().includes('Server · web'), 'the server')
+  expect(bodies).toEqual([{}])
+  expect(text()).toContain('1 KB')
+  document.querySelector<HTMLButtonElement>('[aria-label="Refresh resources"]')!.click()
+  await waitFor(() => reads === 2, 'the delta read')
+  expect(bodies[1]).toEqual({
+    metricsSince: initial.metrics[0]!.observedAt,
+    metricsEpoch: 'epoch-1',
+  })
+  await waitFor(() => text().includes('2 KB'), 'the merged metric')
+})
+
+test('a host that rejects the delta fields is retried with a full snapshot', async () => {
+  const bodies: Record<string, unknown>[] = []
+  const initial = {
+    ...snapshotWith('wt-1')(),
+    metricsEpoch: 'epoch-1',
+    observedAt: new Date(2_000).toISOString(),
+    metrics: [metricPoint(1_000, 1024)],
+  }
+  const updated = {
+    ...initial,
+    observedAt: new Date(4_000).toISOString(),
+    metrics: [metricPoint(1_000, 1024), metricPoint(3_000, 2048)],
+  }
+  let fullReads = 0
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => scope,
+    execute: async (command: { operation: string; body: Record<string, unknown> }) => {
+      if (command.operation === 'dev.resources.snapshot') {
+        bodies.push(command.body)
+        if (command.body.metricsSince !== undefined) {
+          return {
+            ok: false,
+            error: {
+              code: 'invalid_state',
+              message: 'command.body.metricsSince: unknown key',
+              retryable: false,
+            },
+          }
+        }
+        fullReads += 1
+        return { ok: true, value: fullReads === 1 ? initial : updated }
+      }
+      if (command.operation === 'dev.worktree.list')
+        return { ok: true, value: { items: [listed('wt-1')] } }
+      return {
+        ok: false,
+        error: { code: 'invalid_state', message: 'refused', retryable: false },
+      }
+    },
+  } as unknown as Runtime
+  open(runtime)
+  await waitFor(() => text().includes('Server · web'), 'the server')
+  document.querySelector<HTMLButtonElement>('[aria-label="Refresh resources"]')!.click()
+  await waitFor(() => bodies.length === 3, 'the full fallback read')
+  expect(bodies[1]?.metricsSince).toBe(initial.metrics[0]!.observedAt)
+  expect(bodies[2]).toEqual({})
+  await waitFor(() => text().includes('2 KB'), 'the fallback metric')
+  // The rejected delta is remembered: the next refresh stays on full snapshots.
+  document.querySelector<HTMLButtonElement>('[aria-label="Refresh resources"]')!.click()
+  await waitFor(() => bodies.length === 4, 'the next full read')
+  expect(bodies[3]).toEqual({})
+})

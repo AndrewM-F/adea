@@ -1671,6 +1671,9 @@ type ResourceSnapshot = {
   // "Machine-wide inventory and foreign stop".
   foreign?: ForeignProcessRecord[] // at most 512
   machine?: MachineResourceSummary
+  // Opaque host-history identity; a restart or out-of-order history append
+  // changes it so a delta caller replaces its retained metrics.
+  metricsEpoch?: string
   observedAt: string
 }
 // A process Adea did not launch. Never carries a ProcessRecord id and never
@@ -10340,6 +10343,18 @@ listing without a source is truthful-empty rather than fabricated:
   under the monotonic sampler clock and reads fold only the delta since the
   last read — so host read cost tracks the bounded sample delta instead of
   re-deriving every retained point (#596).
+  `dev.resources.snapshot` keeps returning the full retained listing (and the
+  pre-delta reply shape) for `{}`. An optional `metricsSince` requests only
+  points at or after that timestamp (inclusive, preserving host order), with
+  optional `metricsEpoch` identifying the caller's retained history. A delta
+  reply carries the current `metricsEpoch`; a restart, an out-of-order clock
+  append, or a mismatched epoch replies with the full listing plus the current
+  epoch. The resources sheet reads full once, then requests deltas and
+  merges/prunes to the same 720-point/24-hour bounds, replacing its metrics on
+  an epoch change or a full reply (including a host that ignores the delta
+  fields), and falls back to full `{}` reads for the pane's lifetime if a delta
+  request is rejected as an unknown body key. Sampling still precedes every
+  read.
 - Usage adapters are sequenced by a cache service with exponential backoff
   plus jitter, per-provider in-flight dedup, and the 60-second manual-refresh
   floor. A failed poll stores an explicit typed-failure row (quantity

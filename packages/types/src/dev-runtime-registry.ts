@@ -1997,7 +1997,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.resources.snapshot': {
-    body: '{ runtimeSessionId?: string; worktreeId?: string }',
+    body: '{ runtimeSessionId?: string; worktreeId?: string; metricsSince?: timestamp; metricsEpoch?: string(1..128) }',
     capabilities: ['dev.resources.read'],
     reply: 'ResourceSnapshot',
     resource: null,

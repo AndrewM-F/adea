@@ -8,6 +8,7 @@ import {
   type ForeignProcessRecord,
   type ResourcePreferences,
 } from '../src/dev-runtime'
+import { devOperationDefinitions } from '../src/dev-runtime-registry'
 
 /** Decodes a success value through the full reply envelope, the way the
  * transport does. */
@@ -102,6 +103,50 @@ describe('machine-wide resource DTOs', () => {
     }
     const full = snapshotWith({ foreign: [foreign], machine })
     expect(decode(full)).toEqual(full)
+  })
+
+  test('snapshot requests carry optional metric delta fields strictly', () => {
+    const request = devOperationDecoders['dev.resources.snapshot'].request
+    const since = '2026-10-06T09:20:00.000Z'
+    expect(request({})).toEqual({})
+    expect(request({ metricsSince: since, metricsEpoch: 'host-epoch:0' })).toEqual({
+      metricsSince: since,
+      metricsEpoch: 'host-epoch:0',
+    })
+    expect(request({ runtimeSessionId: 's-1', worktreeId: 'wt-1' })).toEqual({
+      runtimeSessionId: 's-1',
+      worktreeId: 'wt-1',
+    })
+    expect(() => request({ metricsSince: 'not-a-timestamp' })).toThrow('expected UTC timestamp')
+    expect(() => request({ metricsSince: since, metricsEpoch: '' })).toThrow(
+      'expected string length 1..128'
+    )
+    expect(() => request({ metricsEpoch: 'x'.repeat(129) })).toThrow(
+      'expected string length 1..128'
+    )
+    expect(() => request({ metricsEpoch: 1 })).toThrow()
+    expect(() => request({ extraDelta: true })).toThrow('unknown key')
+    expect(devOperationDefinitions['dev.resources.snapshot']).toMatchObject({
+      capabilities: ['dev.resources.read'],
+      reply: 'ResourceSnapshot',
+      resource: null,
+    })
+  })
+
+  test('a snapshot reply carries an optional bounded metricsEpoch', () => {
+    const decode = replyDecoder('dev.resources.snapshot')
+    const withEpoch = snapshotWith({ metricsEpoch: 'host-epoch:3' })
+    expect(decode(withEpoch)).toEqual(withEpoch)
+    expect(() => decode(snapshotWith({ metricsEpoch: '' }))).toThrow(
+      'expected string length 1..128'
+    )
+    expect(() => decode(snapshotWith({ metricsEpoch: 'x'.repeat(129) }))).toThrow(
+      'expected string length 1..128'
+    )
+    expect(() => decode(snapshotWith({ metricsEpoch: 3 }))).toThrow()
+    expect(() => decode(snapshotWith({ metricsEpoch: 'host-epoch', extra: true }))).toThrow(
+      'unknown key'
+    )
   })
 
   test("the machine summary splits Adea's memory by component, one entry each", () => {

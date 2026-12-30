@@ -2755,6 +2755,10 @@ export type ResourceSnapshot = Readonly<{
    * launch. They never carry a ProcessRecord id or ride the owned stop path. */
   foreign?: readonly ForeignProcessRecord[]
   machine?: MachineResourceSummary
+  /** Opaque host-history identity for incremental metric reads: a restart or an
+   * out-of-order history append changes it, telling a delta caller to replace
+   * its retained metrics with the full reply. */
+  metricsEpoch?: string
   observedAt: string
 }>
 
@@ -4139,7 +4143,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['processes', 'ports', 'metrics', 'retainedData', 'observedAt'],
-      ['foreign', 'machine'],
+      ['foreign', 'machine', 'metricsEpoch'],
       path
     )
     if (!Array.isArray(item.processes)) fail(`${path}.processes`, 'expected array')
@@ -4162,6 +4166,8 @@ function namedType(name: string, value: unknown, path: string): unknown {
     }
     if (item.machine !== undefined)
       namedType('MachineResourceSummary', item.machine, `${path}.machine`)
+    if (item.metricsEpoch !== undefined)
+      stringValue(item.metricsEpoch, `${path}.metricsEpoch`, 1, 128)
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }
