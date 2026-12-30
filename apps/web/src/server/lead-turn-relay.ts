@@ -2,10 +2,6 @@ import {
   AuthenticatedRelayResultEnvelopeSchema,
   attestAuthenticatedRelayResult,
   decodeBase64Url,
-  relaySigningKeyId,
-  AuthorizedSenderKeyringSchema,
-  keyringHead,
-  verifyAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { createHash } from 'node:crypto'
 import { Effect } from 'effect'
@@ -16,13 +12,15 @@ import { isRecord } from './is-record'
 import type { LeadSdkCall } from './lead-turn-composition'
 import { LeadRuntimeRefusal, leadRefusalReason } from './lead-runtime-refusal'
 import { parseLeadSdkResponse } from './lead-turn-sdk-port'
-import type { RelayPrimaryDevice } from './pi-device-relay-primary'
+import { verifiedStoredRelayKeyring, type RelayPrimaryDevice } from './pi-device-relay-primary'
 
 /** A relayed answer older than this is not taken as the device's current word. */
 export const RELAY_LEAD_ANSWER_MAX_AGE_MS = 120_000
 const MAX_ANSWERS = 16
 const OPERATION = /^[a-z][a-z.-]{2,63}$/
 const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
+/** Decodes relayed plaintext; a new decoder per answer is pure allocation. */
+const RELAY_ANSWER_TEXT = new TextDecoder()
 
 /** Answers about one child are kept per child, so one step can carry several children's. */
 function answerKey(operation: string, delegationId: unknown) {
@@ -206,27 +204,14 @@ export function attestedLeadAnswersEffect(input: {
       input.answers.length > MAX_ANSWERS
     )
       return undefined
-    const keyring = yield* Effect.gen(function* () {
-      // Adea's stored keyring, verified against the one before when it was published, is checked
-      // from its own head, so a compacted manager chain still verifies.
-      const parsed = AuthorizedSenderKeyringSchema.parse(input.keyring)
-      const head = yield* settledStep(() => keyringHead(parsed))
-      const keyId = yield* settledStep(() =>
-        relaySigningKeyId('device', input.primary!.primarySigningPublicKey)
-      )
-      return yield* settledStep(() =>
-        verifyAuthorizedSenderKeyring({
-          keyring: parsed,
-          head,
-          workspaceId: input.workspaceId,
-          pinned: {
-            primaryDeviceId: input.primary!.primaryDeviceId,
-            keyId,
-            publicKey: input.primary!.primarySigningPublicKey,
-          },
-        })
-      )
-    }).pipe(Effect.catchDefect(() => Effect.succeed(undefined)))
+    // Adea's stored keyring, verified against the one before when it was published, is checked
+    // from its own head, so a compacted manager chain still verifies. Verification is a pure
+    // function of the keyring bytes, anchor and workspace, and the isolate keeps its answers
+    // (`verifiedStoredRelayKeyring`): every relay step polling this path would otherwise walk
+    // the manager chain and hash every entry again.
+    const keyring = yield* settledStep(() =>
+      verifiedStoredRelayKeyring(input.keyring, input.primary, input.workspaceId)
+    ).pipe(Effect.catchDefect(() => Effect.succeed(null)))
     if (!keyring) return undefined
     const answers = new Map<string, RelayLeadAnswer>()
     const evidence = new Map<
@@ -275,7 +260,7 @@ export function attestedLeadAnswersEffect(input: {
       if (!plaintext) return undefined
       let answer: unknown
       try {
-        answer = JSON.parse(new TextDecoder().decode(plaintext))
+        answer = JSON.parse(RELAY_ANSWER_TEXT.decode(plaintext))
       } catch {
         return undefined
       }
