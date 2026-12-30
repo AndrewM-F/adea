@@ -1,12 +1,13 @@
 // Appearance › Window Opacity, the shell half: the stored pick, Omarchy's own choice, and the
 // Hyprland commands that fade the window. Nothing touches a real desktop: Omarchy is a throwaway
 // folder and `hyprctl` is scripted.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
+import * as flatpakHost from '../shell/src/flatpak-host'
 import {
   createHyprlandOpacityApplier,
   createWindowOpacityHost,
@@ -96,10 +97,32 @@ describe('Omarchy window opacity', () => {
 
   test('an Omarchy without the command, or no Omarchy, keeps no choice', () => {
     const home = scratch()
-    mkdirSync(join(home, '.local', 'state', 'omarchy', 'toggles', 'hypr'), { recursive: true })
-    expect(readOmarchyWindowOpacity({ PATH: '', OMARCHY_PATH: join(home, 'none') }, home)).toBe(
-      null
+    const systemOmarchy = join(home, 'system-omarchy')
+    const originalFromHost = flatpakHost.fromHost
+    // Redirect only the real system install probe; the fixture's files still use real fs.
+    const hostPath = spyOn(flatpakHost, 'fromHost').mockImplementation((path) =>
+      path === '/usr/share/omarchy' ? systemOmarchy : originalFromHost(path)
     )
+    const toggles = join(home, '.local', 'state', 'omarchy', 'toggles', 'hypr')
+    const oldOmarchy = join(home, 'old-omarchy')
+    try {
+      // Neither a per-home nor a system Omarchy exists.
+      expect(readOmarchyWindowOpacity({ PATH: '' }, home)).toBe(null)
+      // An older Omarchy may have toggles but no opacity command.
+      mkdirSync(toggles, { recursive: true })
+      mkdirSync(join(oldOmarchy, 'bin'), { recursive: true })
+      writeFileSync(join(toggles, 'window-glassy.lua'), '-- toggle\n')
+      expect(readOmarchyWindowOpacity({ PATH: '', OMARCHY_PATH: oldOmarchy }, home)).toBe(null)
+      // The same fallback must still recognize an installation which has the command.
+      mkdirSync(join(systemOmarchy, 'bin'), { recursive: true })
+      const command = join(systemOmarchy, 'bin', 'omarchy-hyprland-window-transparency')
+      writeFileSync(command, '#!/bin/sh\n')
+      chmodSync(command, 0o755)
+      expect(readOmarchyWindowOpacity({ PATH: '', OMARCHY_PATH: oldOmarchy }, home)).toBe('glassy')
+    } finally {
+      hostPath.mockRestore()
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   test('opaque wins when both toggles are present, as in Omarchy', () => {
