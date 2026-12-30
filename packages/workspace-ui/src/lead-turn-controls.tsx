@@ -183,7 +183,7 @@ export function LeadTurnControls(props: {
    * steered into its run instead of waiting behind it.
    */
   onTurnChange?: (turn: ApiLeadTurnStatus | null) => void
-  /** The image of the agent that answers; absent, Octy's. */
+  /** The image of the agent that answers; empty when it has none, and absent, Octy's. */
   agentAvatar?: string
 }) {
   const agentMark = () => (

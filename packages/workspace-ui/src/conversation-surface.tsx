@@ -2397,7 +2397,7 @@ export function ConversationSurface(props: {
                             onSendRefused={sendRefused}
                             onSendAgain={sendAgain}
                             onTurnChange={setShownLeadTurn}
-                            agentAvatar={agentAvatarSrc(directAgent())}
+                            agentAvatar={directAgent() && (agentAvatarSrc(directAgent()) ?? '')}
                           />
                         </Loading>
                       )}

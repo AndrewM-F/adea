@@ -235,3 +235,56 @@ test('a poll of the group’s turns reads a message’s request only until none 
   await poll()
   expect(reads).toBe(2)
 })
+
+const running = (intentId: string) =>
+  ({
+    ...admitted,
+    dispatchId: `dispatch_${intentId}`,
+    intentId,
+    state: 'running',
+  }) as unknown as ApiLeadTurnStatus
+const runOf = (intentId: string) => document.querySelector(`[data-group-lead-turn="${intentId}"]`)!
+
+test('two Agents answering at once each show their own picture, never Octy’s for both', async () => {
+  const client = {
+    getLeadTurnProgress: async (_workspaceId: string, intentId: string) => ({
+      events: [],
+      leadTurn: running(intentId),
+      nextSequence: 0,
+    }),
+    getLeadTurnStatus: async (_workspaceId: string, intentId: string) => ({
+      leadTurn: running(intentId),
+    }),
+    hasLocalAgent: () => false,
+    leadTurnEvents: () => undefined,
+    localAgentPort: () => undefined,
+  } as unknown as AgentHqApiClient
+  const run = (intentId: string, agentLabel: string, agentAvatar?: string) => (
+    <GroupLeadTurnRun
+      client={client}
+      workspaceId="workspace-1"
+      channelId="channel-1"
+      audienceEpoch={1}
+      intentId={intentId}
+      sent={false}
+      agentLabel={agentLabel}
+      agentAvatar={agentAvatar}
+      onTimelineChange={() => undefined}
+    />
+  )
+  dispose = render(
+    () => (
+      <>
+        {run('intent-1', 'Octy', '/octy.png')}
+        {run('intent-2', 'Rhea')}
+      </>
+    ),
+    document.body
+  )
+  await until(
+    () => ['intent-1', 'intent-2'].every((id) => runOf(id).textContent?.includes('Thinking')),
+    'both Agents at work'
+  )
+  expect(runOf('intent-1').querySelector('img')?.getAttribute('src')).toBe('/octy.png')
+  expect(runOf('intent-2').querySelector('img')).toBeNull()
+})
