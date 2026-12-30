@@ -56,6 +56,7 @@ import { RecoveryKeySection, UseRecoveryKey } from './recovery-key-section'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { PairPhoneSection } from './pair-phone'
 import { RelaySessionPanel } from './relay-session-panel'
+import { visibleInterval } from './visible-interval'
 import type {
   NativeSessionInventoryDiagnosticService,
   RelayApprovalService,
@@ -643,25 +644,26 @@ function RuntimeNodesContent(props: {
     }
     refreshEnrollment = refresh
     void refresh()
-    const timer = setInterval(() => void refresh(), 5_000)
+    // No timer while the window is hidden or idle; showing it again still reads at once.
+    const stopPolling = visibleInterval(refresh, 5_000)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       mounted = false
       refreshEnrollment = undefined
-      clearInterval(timer)
+      stopPolling()
       document.removeEventListener('visibilitychange', refresh)
     }
   })
   // Age the displayed observations without issuing background discovery calls.
-  // The clock stops while the window is hidden and catches up on return.
+  // The clock stops while the window is hidden or idle and catches up on return.
   const tick = () => {
     if (document.visibilityState !== 'hidden') setNow(Date.now())
   }
   onSettled(() => {
-    const timer = setInterval(tick, 1_000)
+    const stopClock = visibleInterval(tick, 1_000)
     document.addEventListener('visibilitychange', tick)
     return () => {
-      clearInterval(timer)
+      stopClock()
       document.removeEventListener('visibilitychange', tick)
     }
   })
