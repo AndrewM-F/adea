@@ -43,6 +43,7 @@ import {
   Compartment,
   EditorState,
   RangeSet,
+  RangeSetBuilder,
   StateEffect,
   StateField,
   Transaction,
@@ -484,11 +485,21 @@ type GitGutterState = Readonly<{
 
 function gitMarkers(base: readonly string[] | undefined, doc: Text): RangeSet<GutterMarker> {
   if (!base) return RangeSet.empty
-  const changes = diffLineChanges(base, doc.toString().split('\n'))
-  return RangeSet.of(
-    changes.map((change) => changeMarkers[change.kind].range(doc.line(change.line + 1).from)),
-    true
-  )
+  const lines = doc.toJSON()
+  const changes = diffLineChanges(base, lines)
+  const markers = new RangeSetBuilder<GutterMarker>()
+  let line = 0
+  let offset = 0
+  // Changes are ordered by line, so one forward pass over the lines finds every offset without
+  // walking the document tree again for each marker.
+  for (const change of changes) {
+    while (line < change.line) {
+      offset += lines[line]!.length + 1
+      line += 1
+    }
+    markers.add(offset, offset, changeMarkers[change.kind])
+  }
+  return markers.finish()
 }
 
 const gitGutterField = StateField.define<GitGutterState>({

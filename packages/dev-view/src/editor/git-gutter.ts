@@ -53,6 +53,26 @@ export type LineChange = Readonly<{ line: number; kind: LineChangeKind }>
 /** Past this many edits the changed middle is marked as one modified block. */
 const MAX_EDIT_DISTANCE = 600
 
+/** Smallest edit distance probed before spending work on a lower-bound check. */
+const PROBE_EDIT_DISTANCE = 128
+
+/** Upper bound on lines sampled by the multiset lower bound before giving up. */
+const LOWER_BOUND_SCAN_LIMIT = 4096
+
+/** Counts of each line in a base array, cached by array identity across keystrokes. */
+const baseLineCounts = new WeakMap<readonly string[], ReadonlyMap<string, number>>()
+
+function lineCountsFor(lines: readonly string[]): ReadonlyMap<string, number> {
+  let counts = baseLineCounts.get(lines)
+  if (!counts) {
+    const built = new Map<string, number>()
+    for (const line of lines) built.set(line, (built.get(line) ?? 0) + 1)
+    counts = built
+    baseLineCounts.set(lines, built)
+  }
+  return counts
+}
+
 /** Where `base` and `current` differ: the lines both start with, and the edits after them up to
  *  the lines both end with. */
 export function changedMiddle(
@@ -69,11 +89,90 @@ export function changedMiddle(
   }
   const oldMiddle = base.slice(start, baseEnd)
   const newMiddle = current.slice(start, currentEnd)
-  const script = editScript(oldMiddle, newMiddle) ?? [
-    ...oldMiddle.map(() => '-' as const),
-    ...newMiddle.map(() => '+' as const),
-  ]
+  const script =
+    editScriptWithinBudget(oldMiddle, newMiddle, base) ?? fallbackScript(oldMiddle, newMiddle)
   return { start, script }
+}
+
+function fallbackScript(oldMiddle: readonly string[], newMiddle: readonly string[]): EditOp[] {
+  const script: EditOp[] = []
+  for (let at = 0; at < oldMiddle.length; at++) script.push('-')
+  for (let at = 0; at < newMiddle.length; at++) script.push('+')
+  return script
+}
+
+function editScriptWithinBudget(
+  a: readonly string[],
+  b: readonly string[],
+  base: readonly string[]
+): EditOp[] | undefined {
+  const n = a.length
+  const m = b.length
+  // Every edit changes the length by at most one line.
+  if (Math.abs(n - m) > MAX_EDIT_DISTANCE) return undefined
+  // A short middle cannot exceed the budget, and a quick probe settles small edits without a scan.
+  if (n + m > MAX_EDIT_DISTANCE && editDistanceWithin(a, b, PROBE_EDIT_DISTANCE) === undefined) {
+    if (exceedsEditBudget(a.length, b, base)) return undefined
+  }
+  return editScript(a, b)
+}
+
+/** A lower bound on the shortest edit distance is above MAX_EDIT_DISTANCE. */
+function exceedsEditBudget(
+  oldLength: number,
+  newMiddle: readonly string[],
+  base: readonly string[]
+): boolean {
+  const n = oldLength
+  const m = newMiddle.length
+  const counts = lineCountsFor(base)
+  const seen = new Map<string, number>()
+  let matched = 0
+  const scan = Math.min(m, LOWER_BOUND_SCAN_LIMIT)
+  for (let at = 0; at < scan; at++) {
+    const line = newMiddle[at]!
+    const total = counts.get(line)
+    if (total !== undefined) {
+      const used = seen.get(line) ?? 0
+      if (used < total) {
+        seen.set(line, used + 1)
+        matched += 1
+      }
+    }
+    // Every remaining line can match at most once; if even that leaves more than the budget, stop.
+    const remaining = m - at - 1
+    if (n + m - 2 * (matched + remaining) > MAX_EDIT_DISTANCE) return true
+  }
+  return false
+}
+
+/** Myers' forward frontier with no trace, returning the shortest distance within `maxDistance`. */
+function editDistanceWithin(
+  a: readonly string[],
+  b: readonly string[],
+  maxDistance: number
+): number | undefined {
+  const n = a.length
+  const m = b.length
+  const limit = Math.min(n + m, maxDistance)
+  const offset = limit + 1
+  const v = new Int32Array(2 * limit + 3)
+  for (let d = 0; d <= limit; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x =
+        k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)
+          ? v[offset + k + 1]!
+          : v[offset + k - 1]! + 1
+      let y = x - k
+      while (x < n && y < m && a[x] === b[y]) {
+        x += 1
+        y += 1
+      }
+      v[offset + k] = x
+      if (x >= n && y >= m) return d
+    }
+  }
+  return undefined
 }
 
 /**
