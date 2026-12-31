@@ -9,10 +9,10 @@ export function agentLabels<Agent extends { id: string }>(
   labelOf: (agent: Agent) => string
 ): readonly string[] {
   const labels = agents.map(labelOf)
+  const counts = new Map<string, number>()
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1)
   return agents.map(({ id }, index) => {
     const label = labels[index]!
-    return labels.indexOf(label) === labels.lastIndexOf(label)
-      ? label
-      : `${label} · ${agentCode(id)}`
+    return counts.get(label) === 1 ? label : `${label} · ${agentCode(id)}`
   })
 }
