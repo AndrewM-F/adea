@@ -981,12 +981,15 @@ export function createDeviceSync(options: DeviceSyncOptions) {
   /** Takes one queued write through upload, commit and append; every step can be retried. */
   async function deliver(
     queued: QueuedSyncWrite,
-    key: ContentKey
+    key: ContentKey,
+    remember?: (write: QueuedSyncWrite) => void
   ): Promise<{ seq: number; write: QueuedSyncWrite }> {
     let write = await resealIfStale(queued, key)
+    remember?.(write)
     const advance = async (next: Partial<QueuedSyncWrite>) => {
       write = { ...write, ...next }
       await outbox.save(write)
+      remember?.(write)
     }
     for (let rehomed = 0; ;) {
       const object = write.object
@@ -1028,6 +1031,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         } catch (error) {
           if (codeOf(error) !== 'SYNC_OBJECT_NOT_COMMITTED' || rehomed++ >= 2) throw error
           write = await rehome(write, key)
+          remember?.(write)
           continue
         }
         await advance({ stage: 'committed' })
@@ -1044,6 +1048,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         // Adea appends only entries whose object is committed, so this entry is not in the log.
         if (!object || codeOf(error) !== 'SYNC_OBJECT_NOT_COMMITTED' || rehomed++ >= 2) throw error
         write = await rehome(write, key)
+        remember?.(write)
       }
     }
   }
@@ -1058,14 +1063,28 @@ export function createDeviceSync(options: DeviceSyncOptions) {
 
   type Delivered = DeviceSyncFlush['delivered'][number]
 
-  /** Saves what a delivery found on the write's latest row. */
-  async function mark(entryId: string, next: Partial<QueuedSyncWrite>) {
+  type OutboxRows = Map<string, QueuedSyncWrite>
+
+  /** Saves what a delivery found on the write's latest persisted row. */
+  async function mark(entryId: string, next: Partial<QueuedSyncWrite>, rows?: OutboxRows) {
+    // Another client sharing this store may have settled or dropped the row while delivery ran;
+    // re-read it so a failure never resurrects a completed write. The working map is only a cache.
     const latest = (await outbox.list()).find((write) => write.entryId === entryId)
-    if (latest) await outbox.save({ ...latest, ...next })
+    if (!latest) {
+      rows?.delete(entryId)
+      return
+    }
+    const updated = { ...latest, ...next }
+    await outbox.save(updated)
+    rows?.set(entryId, updated)
   }
 
   /** Removes a completed or dismissed change without making an older replay eligible again. */
-  async function dropWithOriginals(entryId: string, queued?: readonly QueuedSyncWrite[]) {
+  async function dropWithOriginals(
+    entryId: string,
+    queued?: readonly QueuedSyncWrite[],
+    rows?: OutboxRows
+  ) {
     const writes = queued ?? (await outbox.list())
     const removed = new Set([entryId])
     // A replay can itself have been replayed after another re-approval. Remove every linked
@@ -1080,6 +1099,10 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     }
     removed.delete(entryId)
     await outbox.drop(entryId, [...removed])
+    if (rows) {
+      rows.delete(entryId)
+      for (const id of removed) rows.delete(id)
+    }
   }
 
   /**
@@ -1088,19 +1111,33 @@ export function createDeviceSync(options: DeviceSyncOptions) {
    * Older refused writes of the same item that are not replayed leave too: its newer version
    * landed.
    */
-  async function settle(write: QueuedSyncWrite, seq: number) {
-    const original = (await outbox.list()).find((old) => old.replayedAs === write.entryId)
-    if (original)
-      await outbox.land(write.entryId, { ...original, landedAs: write.entryId, landedSeq: seq })
-    else await outbox.drop(write.entryId)
-    for (const old of unsettledSyncWrites(await outbox.list()))
+  async function settle(
+    write: QueuedSyncWrite,
+    seq: number,
+    rows: OutboxRows,
+    originals: ReadonlyMap<string, string>,
+    hasRefused: boolean
+  ) {
+    const originalId = originals.get(write.entryId)
+    const original = originalId === undefined ? undefined : rows.get(originalId)
+    if (original) {
+      const landed = { ...original, landedAs: write.entryId, landedSeq: seq }
+      await outbox.land(write.entryId, landed)
+      rows.delete(write.entryId)
+      rows.set(original.entryId, landed)
+    } else {
+      await outbox.drop(write.entryId)
+      rows.delete(write.entryId)
+    }
+    if (!hasRefused) return
+    for (const old of unsettledSyncWrites([...rows.values()]))
       if (
         old.refused &&
         old.namespace === write.namespace &&
         old.itemId === write.itemId &&
         old.queuedAt <= write.queuedAt
       )
-        await dropWithOriginals(old.entryId)
+        await dropWithOriginals(old.entryId, [...rows.values()], rows)
   }
 
   /**
@@ -1121,14 +1158,23 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       const queued = await outbox.list()
       if (!queued.some(sendable)) return { delivered, refused, pending: queued.length }
       const key = await currentKey()
+      // Settle against one working view of the queue: delivery only mutates the current row, so
+      // scanning the whole outbox after every write was O(n^2) deep copies and scans.
+      const rows: OutboxRows = new Map(queued.map((write) => [write.entryId, write]))
+      const remember = (write: QueuedSyncWrite) => rows.set(write.entryId, write)
+      const originals = new Map<string, string>()
+      for (const write of queued)
+        if (write.replayedAs && !originals.has(write.replayedAs))
+          originals.set(write.replayedAs, write.entryId)
+      let hasRefused = queued.some((write) => write.refused !== undefined)
       for (const write of queued) {
         if (!sendable(write)) {
           if (write.entryId === until) break
           continue
         }
         try {
-          const landed = await deliver(write, key)
-          await settle(landed.write, landed.seq)
+          const landed = await deliver(write, key, remember)
+          await settle(landed.write, landed.seq, rows, originals, hasRefused)
           delivered.push({
             entryId: landed.write.entryId,
             seq: landed.seq,
@@ -1136,15 +1182,20 @@ export function createDeviceSync(options: DeviceSyncOptions) {
           })
         } catch (error) {
           const outcome = syncDeliveryOutcome(error)
-          await mark(write.entryId, {
-            attempts: write.attempts + 1,
-            lastCode: outcome.code,
-            ...(outcome.refused ? { refused: outcome.code } : {}),
-          })
+          await mark(
+            write.entryId,
+            {
+              attempts: write.attempts + 1,
+              lastCode: outcome.code,
+              ...(outcome.refused ? { refused: outcome.code } : {}),
+            },
+            rows
+          )
           if (!outcome.refused) throw error
           refused.push({ entryId: write.entryId, code: outcome.code })
+          hasRefused = true
           // An item's newer change refused for the same reason is listed in place of the older.
-          for (const old of unsettledSyncWrites(await outbox.list()))
+          for (const old of unsettledSyncWrites([...rows.values()]))
             if (
               old.entryId !== write.entryId &&
               old.refused === outcome.code &&
@@ -1152,11 +1203,13 @@ export function createDeviceSync(options: DeviceSyncOptions) {
               old.itemId === write.itemId &&
               old.queuedAt <= write.queuedAt
             )
-              await dropWithOriginals(old.entryId)
+              await dropWithOriginals(old.entryId, [...rows.values()], rows)
           if (outcome.code === 'SYNC_AUTHOR_REVOKED') {
             for (const rest of await outbox.list())
               if (sendable(rest)) {
-                await outbox.save({ ...rest, lastCode: outcome.code, refused: outcome.code })
+                const next = { ...rest, lastCode: outcome.code, refused: outcome.code }
+                await outbox.save(next)
+                remember(next)
                 refused.push({ entryId: rest.entryId, code: outcome.code })
               }
             break

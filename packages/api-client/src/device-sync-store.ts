@@ -140,9 +140,19 @@ function rebasedSyncLog(
 }
 
 function copyWrite(write: QueuedSyncWrite): QueuedSyncWrite {
+  const blob = write.object?.blob
+  // A full private ArrayBuffer clones to the same exact range in one copy; a sliced or shared view
+  // keeps its whole backing buffer across structuredClone, so normalize it to its exact bytes first.
+  if (
+    blob === undefined ||
+    (blob.byteOffset === 0 &&
+      blob.byteLength === blob.buffer.byteLength &&
+      blob.buffer instanceof ArrayBuffer)
+  )
+    return structuredClone(write)
   return structuredClone({
     ...write,
-    ...(write.object ? { object: { ...write.object, blob: copyBytes(write.object.blob) } } : {}),
+    object: { ...write.object!, blob: copyBytes(blob) },
   })
 }
 
@@ -172,7 +182,9 @@ export function mergeSyncLog(
 /** An index held in memory: the default, and what tests use. It forgets everything on reload. */
 export function createMemorySyncIndex(): DeviceSyncIndex {
   let log: DeviceSyncLogSnapshot = { cursor: 0, entries: [] }
-  let writes: QueuedSyncWrite[] = []
+  // A Map keeps insertion order on replace (save) and drops rows in place, so queue updates are not
+  // full-array scans and copies.
+  let writes = new Map<string, QueuedSyncWrite>()
   return {
     log: {
       read: async () => structuredClone(log),
@@ -185,29 +197,22 @@ export function createMemorySyncIndex(): DeviceSyncIndex {
       },
     },
     outbox: {
-      list: async () => writes.map(copyWrite),
+      list: async () => [...writes.values()].map(copyWrite),
       async save(write) {
-        const index = writes.findIndex((candidate) => candidate.entryId === write.entryId)
-        if (index < 0) writes = [...writes, copyWrite(write)]
-        else writes = writes.with(index, copyWrite(write))
+        writes.set(write.entryId, copyWrite(write))
       },
       async drop(entryId, relatedEntryIds = []) {
-        const ids = new Set([entryId, ...relatedEntryIds])
-        writes = writes.filter((write) => !ids.has(write.entryId))
+        writes.delete(entryId)
+        for (const id of relatedEntryIds) writes.delete(id)
       },
       async land(entryId, original) {
-        writes = writes.flatMap((write) =>
-          write.entryId === entryId
-            ? []
-            : write.entryId === original.entryId
-              ? [copyWrite(original)]
-              : [write]
-        )
+        if (writes.has(original.entryId)) writes.set(original.entryId, copyWrite(original))
+        writes.delete(entryId)
       },
     },
     async clear() {
       log = { cursor: 0, entries: [] }
-      writes = []
+      writes = new Map()
     },
   }
 }
