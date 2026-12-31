@@ -185,8 +185,11 @@ const accountKeyOf = (account: UsageLimitAccount) =>
     ? `${account.provider}:${account.accountKey}`
     : undefined
 
-const newer = (left: UsageLimitAccount, right: UsageLimitAccount) =>
-  Date.parse(left.fetchedAt ?? '') > Date.parse(right.fetchedAt ?? '')
+const newer = (left: UsageLimitAccount, right: UsageLimitAccount) => {
+  const leftAt = left.fetchedAt ?? ''
+  const rightAt = right.fetchedAt ?? ''
+  return leftAt !== rightAt && Date.parse(leftAt) > Date.parse(rightAt)
+}
 
 /** One row folded into the row that already shows its account. */
 function fold(owner: UsageLimitAccount, other: UsageLimitAccount, name: string): UsageLimitAccount {
@@ -197,7 +200,7 @@ function fold(owner: UsageLimitAccount, other: UsageLimitAccount, name: string):
     owner.state !== 'off' &&
     hasFigures(other) &&
     (!hasFigures(owner) || (owner.readOn !== undefined && newer(other, owner)))
-  if (!adopt) return { ...owner, alsoOn }
+  if (!adopt) return alsoOn === owner.alsoOn ? owner : { ...owner, alsoOn }
   return {
     ...owner,
     state: other.state,
