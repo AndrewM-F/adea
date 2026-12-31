@@ -15,6 +15,7 @@ import {
   relaySigningKeyPairFromSeed,
   signAuthorizedSenderKeyring,
   verifyAuthorizedSenderKeyring,
+  type AuthorizedSenderKey,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
@@ -28,6 +29,7 @@ import {
   keyringBackupPath,
   keyringHeadPath,
   keyringPathFrom,
+  managedKeyring,
   publishManagedRelayKeyring,
   seedPairingKeyringHead,
   verifiedRelayKeyring,
@@ -302,6 +304,321 @@ describe('manager device keyring on disk', () => {
       const after = cloud()
       expect(await publish(statePath, { fetchImpl: after.fetchImpl })).toBe('published')
       expect(`${String(after.sent[0]!.init.body)}\n`).toBe(good)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('an unchanged fetched keyring is verified once, while tampered, rotated and revoked ones are checked', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-fetched-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const signer = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+      const issuedAt = '2026-12-02T10:00:00.000Z'
+      const entries: AuthorizedSenderKey[] = []
+      for (let index = 0; index < 24; index += 1) {
+        if (index === 0) {
+          const encryption = await relayEncryptionKeyPairFromPrivateKey(
+            identity.relaySecrets.encryptionPrivateKey
+          )
+          entries.push({
+            senderKeyId: signer.keyId,
+            kind: 'device',
+            principalId: pairing.relay.principalId,
+            deviceId: NODE_REF,
+            signingPublicKey: signer.publicKey,
+            encryptionKeyId: encryption.keyId,
+            encryptionPublicKey: encryption.publicKey,
+            approvedAt: issuedAt,
+          })
+          continue
+        }
+        const kind = index % 4 === 0 ? 'device' : 'session'
+        const signing = await relaySigningKeyPairFromSeed(
+          kind,
+          encodeBase64Url(new Uint8Array(32).fill(index))
+        )
+        const encryption = await relayEncryptionKeyPairFromPrivateKey(
+          encodeBase64Url(new Uint8Array(32).fill(100 + index))
+        )
+        entries.push({
+          senderKeyId: signing.keyId,
+          kind,
+          principalId: `user:member-${index % 3}`,
+          ...(kind === 'device'
+            ? { deviceId: `rnr_01JENTRY${String(index).padStart(8, '0')}` }
+            : {}),
+          signingPublicKey: signing.publicKey,
+          encryptionKeyId: encryption.keyId,
+          encryptionPublicKey: encryption.publicKey,
+          approvedAt: issuedAt,
+        })
+      }
+      const v1 = await signAuthorizedSenderKeyring(
+        {
+          keyringVersion: 1,
+          workspaceId: CP_WORKSPACE,
+          revision: 3,
+          issuedAt,
+          primaryDeviceId: NODE_REF,
+          primarySigningKeyId: signer.keyId,
+          entries,
+        },
+        signer
+      )
+      const certificate = await certifyKeyringManagers({
+        keyring: v1,
+        revision: 4,
+        managers: [
+          { deviceId: NODE_REF, signingKeyId: signer.keyId, signingPublicKey: signer.publicKey },
+        ],
+        signer,
+      })
+      const signed = await signAuthorizedSenderKeyring(
+        {
+          keyringVersion: 2,
+          workspaceId: CP_WORKSPACE,
+          revision: 4,
+          previousKeyringDigest: await keyringDigest(v1),
+          issuedAt,
+          genesisDeviceId: NODE_REF,
+          genesisSigningKeyId: signer.keyId,
+          signerKeyId: signer.keyId,
+          managerChain: [certificate],
+          entries,
+        },
+        signer
+      )
+      const text = `${JSON.stringify(signed)}\n`
+      writeFileSync(statePath, text)
+      writeFileSync(keyringBackupPath(statePath), text)
+      writeFileSync(keyringHeadPath(statePath), `${JSON.stringify(await keyringHead(signed))}\n`)
+      let served: unknown = signed
+      const input = {
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE,
+        pairing,
+        identity,
+        statePath,
+        fetchImpl: (async (url: string, init: RequestInit = {}) => {
+          if (new URL(url).pathname.endsWith('/relay/keyring') && init.method !== 'PUT')
+            return Response.json({ keyring: served })
+          return Response.json({})
+        }) as unknown as typeof fetch,
+      }
+      expect((await verifiedRelayKeyring(input)).revision).toBe(4)
+      const digest = spyOn(globalThis.crypto.subtle, 'digest')
+      const verify = spyOn(globalThis.crypto.subtle, 'verify')
+      const importKey = spyOn(globalThis.crypto.subtle, 'importKey')
+      try {
+        for (let index = 0; index < 3; index += 1)
+          expect(await verifiedRelayKeyring(input)).toEqual(signed)
+        expect(digest.mock.calls.length).toBe(0)
+        expect(verify.mock.calls.length).toBe(0)
+        expect(importKey.mock.calls.length).toBe(0)
+
+        // A tampered or malformed answer is still checked and refused, never cached or kept.
+        for (const bad of [
+          { ...signed, revision: 5 },
+          { keyringVersion: 2, revision: 5 },
+        ]) {
+          served = bad
+          expect((await verifiedRelayKeyring(input)).revision).toBe(4)
+          expect(digest.mock.calls.length).toBeGreaterThan(0)
+          expect(readFileSync(statePath, 'utf8')).toBe(text)
+        }
+
+        // A genuine newer revision is verified, kept, and then reused while unchanged.
+        const extraSigning = await relaySigningKeyPairFromSeed(
+          'session',
+          encodeBase64Url(new Uint8Array(32).fill(200))
+        )
+        const extraEncryption = await relayEncryptionKeyPairFromPrivateKey(
+          encodeBase64Url(new Uint8Array(32).fill(201))
+        )
+        const { signature: _signature, ...body } = signed
+        const extra: AuthorizedSenderKey = {
+          senderKeyId: extraSigning.keyId,
+          kind: 'session',
+          principalId: pairing.relay.principalId,
+          signingPublicKey: extraSigning.publicKey,
+          encryptionKeyId: extraEncryption.keyId,
+          encryptionPublicKey: extraEncryption.publicKey,
+          approvedAt: '2026-12-02T11:00:00.000Z',
+        }
+        const r5 = await signAuthorizedSenderKeyring(
+          {
+            ...(body as never),
+            revision: 5,
+            previousKeyringDigest: await keyringDigest(signed),
+            issuedAt: '2026-12-02T11:00:00.000Z',
+            entries: [...entries, extra],
+          },
+          signer
+        )
+        served = r5
+        digest.mockClear()
+        verify.mockClear()
+        expect((await verifiedRelayKeyring(input)).revision).toBe(5)
+        expect(digest.mock.calls.length).toBeGreaterThan(0)
+        expect(verify.mock.calls.length).toBeGreaterThan(0)
+        expect(JSON.parse(readFileSync(statePath, 'utf8'))).toEqual(r5)
+        // The accepted copy now anchors the same revision, so that verification is cached in turn.
+        expect((await verifiedRelayKeyring(input)).revision).toBe(5)
+        digest.mockClear()
+        verify.mockClear()
+        expect((await verifiedRelayKeyring(input)).revision).toBe(5)
+        expect(digest.mock.calls.length).toBe(0)
+        expect(verify.mock.calls.length).toBe(0)
+
+        // A revocation is kept; an older revision cannot pass from another trust/head context.
+        const { signature: _signature5, ...body5 } = r5
+        const r6 = await signAuthorizedSenderKeyring(
+          {
+            ...(body5 as never),
+            revision: 6,
+            previousKeyringDigest: await keyringDigest(r5),
+            issuedAt: '2026-12-02T12:00:00.000Z',
+            entries: body5.entries.map((entry) =>
+              entry.senderKeyId === extraSigning.keyId
+                ? {
+                    ...entry,
+                    revokedAt: '2026-12-02T12:00:00.000Z',
+                    revokedInRevision: 6,
+                  }
+                : entry
+            ),
+          },
+          signer
+        )
+        served = r6
+        const revoked = await verifiedRelayKeyring(input)
+        expect(revoked.revision).toBe(6)
+        expect(
+          revoked.entries.find((entry) => entry.senderKeyId === extraSigning.keyId)
+        ).toMatchObject({ revokedAt: '2026-12-02T12:00:00.000Z', revokedInRevision: 6 })
+        served = r5
+        expect((await verifiedRelayKeyring(input)).revision).toBe(6)
+        expect(JSON.parse(readFileSync(statePath, 'utf8'))).toEqual(r6)
+      } finally {
+        digest.mockRestore()
+        verify.mockRestore()
+        importKey.mockRestore()
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  async function overlapRevisions() {
+    const signer = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+    const encryption = await relayEncryptionKeyPairFromPrivateKey(
+      identity.relaySecrets.encryptionPrivateKey
+    )
+    const entry: AuthorizedSenderKey = {
+      senderKeyId: signer.keyId,
+      kind: 'device',
+      principalId: pairing.relay.principalId,
+      deviceId: NODE_REF,
+      signingPublicKey: signer.publicKey,
+      encryptionKeyId: encryption.keyId,
+      encryptionPublicKey: encryption.publicKey,
+      approvedAt: '2026-12-02T10:00:00.000Z',
+    }
+    const revision = (number: number) =>
+      signAuthorizedSenderKeyring(
+        {
+          keyringVersion: 1,
+          workspaceId: CP_WORKSPACE,
+          revision: number,
+          issuedAt: '2026-12-02T10:00:00.000Z',
+          primaryDeviceId: NODE_REF,
+          primarySigningKeyId: signer.keyId,
+          entries: [entry],
+        },
+        signer
+      )
+    return { r3: await revision(3), r4: await revision(4), r5: await revision(5) }
+  }
+
+  function overlapInput(statePath: string, replies: Array<(response: Response) => void>) {
+    return {
+      cloudOrigin: 'https://octy.ink',
+      shellOrigin: 'http://127.0.0.1:4789',
+      session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+      workspaceId: WORKSPACE,
+      pairing,
+      identity,
+      statePath,
+      fetchImpl: (async () => {
+        return await new Promise<Response>((resolve) => replies.push(resolve))
+      }) as unknown as typeof fetch,
+    }
+  }
+
+  async function writeAccepted(statePath: string, keyring: unknown) {
+    const text = `${JSON.stringify(keyring)}\n`
+    writeFileSync(statePath, text)
+    writeFileSync(keyringBackupPath(statePath), text)
+    writeFileSync(
+      keyringHeadPath(statePath),
+      `${JSON.stringify(await keyringHead(keyring as never))}\n`
+    )
+  }
+
+  test('overlapping verified reads keep the newer accepted keyring when the older reply lands last', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-overlap-verified-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const { r3, r4, r5 } = await overlapRevisions()
+      await writeAccepted(statePath, r3)
+      const replies: Array<(response: Response) => void> = []
+      const input = overlapInput(statePath, replies)
+      const newer = verifiedRelayKeyring(input)
+      const older = verifiedRelayKeyring(input)
+      for (let wait = 0; replies.length < 2 && wait < 1000; wait += 1) await Bun.sleep(1)
+      expect(replies).toHaveLength(2)
+      replies[0]!(Response.json({ keyring: r5 }))
+      expect((await newer).revision).toBe(5)
+      replies[1]!(Response.json({ keyring: r4 }))
+      // The older reply is checked against the head the newer read kept and is not accepted.
+      expect((await older).revision).toBe(3)
+      const expected = `${JSON.stringify(r5)}\n`
+      expect(readFileSync(statePath, 'utf8')).toBe(expected)
+      expect(readFileSync(keyringBackupPath(statePath), 'utf8')).toBe(expected)
+      expect(JSON.parse(readFileSync(keyringHeadPath(statePath), 'utf8'))).toEqual(
+        await keyringHead(r5)
+      )
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('overlapping managed reads keep the newer accepted keyring when the older reply lands last', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-overlap-managed-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const { r3, r4, r5 } = await overlapRevisions()
+      await writeAccepted(statePath, r3)
+      const replies: Array<(response: Response) => void> = []
+      const input = overlapInput(statePath, replies)
+      const newer = managedKeyring(input)
+      const older = managedKeyring(input)
+      for (let wait = 0; replies.length < 2 && wait < 1000; wait += 1) await Bun.sleep(1)
+      expect(replies).toHaveLength(2)
+      replies[0]!(Response.json({ keyring: r5 }))
+      expect(await newer).toMatchObject({ keyring: { revision: 5 } })
+      replies[1]!(Response.json({ keyring: r4 }))
+      // The older reply is checked against the head the newer read kept and is not accepted.
+      expect(await older).toMatchObject({ keyring: { revision: 3 } })
+      const expected = `${JSON.stringify(r5)}\n`
+      expect(readFileSync(statePath, 'utf8')).toBe(expected)
+      expect(readFileSync(keyringBackupPath(statePath), 'utf8')).toBe(expected)
+      expect(JSON.parse(readFileSync(keyringHeadPath(statePath), 'utf8'))).toEqual(
+        await keyringHead(r5)
+      )
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
