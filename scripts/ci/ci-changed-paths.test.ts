@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { pullRequestChangedPaths, pushChangedPaths } from './ci-changed-paths.ts'
+import {
+  mergeRequestChangedPaths,
+  pullRequestChangedPaths,
+  pushChangedPaths,
+} from './ci-changed-paths.ts'
 const gitTimeout = 60_000
 
 function fixture(
@@ -158,6 +162,39 @@ test(
       ]
       expect(paths(directory, base, head)).toEqual(expected)
       expect(paths(directory, base, head, '', true)).toEqual(expected)
+    })
+  },
+  gitTimeout
+)
+
+test(
+  'a merge request compares its own head with its diff base, and never guesses a missing one',
+  () => {
+    fixture((directory, git, commit) => {
+      const base = git('rev-parse', 'HEAD')
+      git('checkout', '-qb', 'topic')
+      const head = commit('packages/auth/session.ts')
+      const previous = process.cwd()
+      try {
+        process.chdir(directory)
+        expect(
+          mergeRequestChangedPaths({ CI_MERGE_REQUEST_DIFF_BASE_SHA: base, CI_COMMIT_SHA: head })
+        ).toEqual(['packages/auth/session.ts'])
+        for (const env of [
+          {},
+          { CI_COMMIT_SHA: head },
+          { CI_MERGE_REQUEST_DIFF_BASE_SHA: base },
+          { CI_MERGE_REQUEST_DIFF_BASE_SHA: base.slice(0, 8), CI_COMMIT_SHA: head },
+          { CI_MERGE_REQUEST_DIFF_BASE_SHA: 'main', CI_COMMIT_SHA: head },
+        ])
+          expect(() => mergeRequestChangedPaths(env)).toThrow('immutable pull request refs')
+        // A new branch's first push has an all-zero "before": it cannot be compared either.
+        expect(() => pushChangedPaths({ before: '0'.repeat(40), after: head })).toThrow(
+          'immutable push refs'
+        )
+      } finally {
+        process.chdir(previous)
+      }
     })
   },
   gitTimeout

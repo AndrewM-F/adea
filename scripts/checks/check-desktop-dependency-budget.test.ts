@@ -82,6 +82,13 @@ test('runs a real check if change detection or lock parsing is unavailable', () 
       () => '{}'
     )
   ).toBe(true)
+  // A lockfile row in a shape this reader does not know is not "nothing changed".
+  expect(
+    needsDesktopDependencyBudget(
+      () => ['bun.lock'],
+      () => JSON.stringify({ packages: { '@adea-ai/ui': '@adea-ai/ui@0.180.17' } })
+    )
+  ).toBe(true)
   expect(
     desktopDependencySignature(readFileSync(new URL('../../bun.lock', import.meta.url), 'utf8'))
   ).toContain('@adea-ai/ui')

@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { junitTarget, mergeReports, run, testCommand } from './dev-view-test-junit.ts'
+import { junitTarget, main, mergeReports, run, testCommand } from './dev-view-test-junit.ts'
 import { parseJunit } from '../evidence/evidence-manifest.ts'
 
 const xml = (file: string, detail = '') => `<?xml version="1.0" encoding="UTF-8"?>
@@ -74,6 +74,26 @@ test('runs both shards and atomically publishes one complete report with the rea
     expect(status).toBe(23)
     expect(parseJunit(readFileSync(dest, 'utf8'))).toMatchObject({ passCount: 1, failCount: 1 })
   } finally {
+    rmSync(directory, { force: true, recursive: true })
+  }
+})
+
+test('the command fails with the reason when a shard leaves no report, even if both shards exit 0', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dev-view-tests-'))
+  const error = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const dest = join(directory, 'unit-dev-view.xml')
+    expect(
+      main(argsFor(dest), (args) => {
+        writeFileSync(junitTarget(args.slice(1))!, args[0] === '--shard=1/2' ? xml(a) : 'cut off')
+        return 0
+      })
+    ).toBe(1)
+    expect(error).toHaveBeenCalledWith('Invalid Dev View JUnit shard report')
+    expect(existsSync(dest)).toBe(false)
+    expect(main(['--test-name-pattern=menu'], () => 5)).toBe(5)
+  } finally {
+    error.mockRestore()
     rmSync(directory, { force: true, recursive: true })
   }
 })

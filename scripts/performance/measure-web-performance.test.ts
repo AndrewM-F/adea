@@ -4,6 +4,7 @@ import {
   measureScriptedInteractions,
   sampleResponseHeaders,
   summarizeInteractionEvidence,
+  type PagePerformanceSample,
 } from './web-performance-samplers.ts'
 
 test('header timing excludes a slow response body while still draining it', async () => {
@@ -53,6 +54,39 @@ function pageFixture({
     evaluate: async () => ({ lcpMs: 100, cls: 0, events, eventTimingSupported: supported }),
   }
 }
+
+const inPage = (buffer: unknown) =>
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { __perfBuffer: buffer },
+  })
+
+test('the sample is read from the buffer the page recorded, and an absent buffer claims nothing', async () => {
+  const page = {
+    ...pageFixture({}),
+    evaluate: async (read: () => PagePerformanceSample) => read(),
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  try {
+    inPage({ lcp: 812.6, cls: 0.123456, events: [40, 96, 24], eventTimingSupported: true })
+    expect(await measureScriptedInteractions(page)).toMatchObject({
+      lcpMs: 813,
+      cls: 0.1235,
+      interactionStatus: 'measured',
+      interactionWorstMs: 96,
+    })
+    inPage(undefined)
+    expect(await measureScriptedInteractions(page)).toMatchObject({
+      lcpMs: 0,
+      cls: 0,
+      interactionStatus: 'unavailable',
+      interactionWorstMs: null,
+    })
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})
 
 test('a missing required Search target cannot produce a successful latency sample', async () => {
   const page = pageFixture({ missingTarget: 'search' })

@@ -38,6 +38,8 @@ function runLane(options: {
   buildRootEntries?: Record<string, string[]>
   present?: readonly string[]
   proofStatus?: number | null
+  /** The proof that is stopped, by script name, and the signal that stopped it. */
+  stoppedProof?: { script: string; signal: NodeJS.Signals }
 }) {
   const spawns: SpawnCall[] = []
   const summaries: Array<{ lane: string; summary: Record<string, unknown> }> = []
@@ -60,6 +62,9 @@ function runLane(options: {
       spawns.push({ command, args })
       // The first spawn is the build; every later spawn is a packaged proof.
       const isBuild = args.includes('shell:build')
+      const stopped = options.stoppedProof
+      if (!isBuild && stopped && args[0]?.endsWith(stopped.script))
+        return { status: null, signal: stopped.signal }
       return { status: isBuild ? buildStatus : (options.proofStatus ?? 0), signal: null }
     },
     writeSummary: async (lane: string, summary: Record<string, unknown>) => {
@@ -224,5 +229,42 @@ describe('the packaged lane still launches its proofs when the bundle is usable'
     const summary = lane.summaries.at(-1)?.summary as { status: string }
     expect(summary.status).toBe('passed')
     expect(lane.exitCode).toBe(0)
+  })
+
+  const usable = {
+    buildStatus: 0,
+    buildRootEntries: { [BUILD_ROOT]: ['dev-macos-arm64'], [CHANNEL]: ['Adea-dev.app'] },
+    present: [BUNDLE],
+  }
+  type FailedSummary = {
+    status: string
+    details: { proofs: { name: string; exitCode: number; passed: boolean; timedOut: boolean }[] }
+  }
+
+  test('a failed required proof fails the lane with its own exit code and stops there', async () => {
+    const lane = runLane({ ...usable, proofStatus: 3 })
+    await lane.settled()
+    expect(lane.spawns).toHaveLength(2)
+    const summary = lane.summaries.at(-1)?.summary as FailedSummary
+    expect(summary.status).toBe('failed')
+    expect(summary.details.proofs).toMatchObject([
+      { name: 'terminal-core', exitCode: 3, passed: false, timedOut: false },
+    ])
+    expect(lane.exitCode).toBe(3)
+  })
+
+  test('a proof stopped at its time limit is reported as timed out, never as passed', async () => {
+    const lane = runLane({
+      ...usable,
+      stoppedProof: { script: 'packaged-worktree-smoke.ts', signal: 'SIGTERM' },
+    })
+    await lane.settled()
+    const summary = lane.summaries.at(-1)?.summary as FailedSummary
+    expect(summary.status).toBe('failed')
+    expect(summary.details.proofs).toMatchObject([
+      { name: 'terminal-core', passed: true },
+      { name: 'worktree-containment', exitCode: 124, passed: false, timedOut: true },
+    ])
+    expect(lane.exitCode).toBe(124)
   })
 })

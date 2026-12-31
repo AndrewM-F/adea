@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkMigration, guardedTags, LAST_UNGUARDED } from './check-migration-safety.ts'
+import {
+  checkMigration,
+  guardedTags,
+  guardMigrations,
+  LAST_UNGUARDED,
+} from './check-migration-safety.ts'
 
 const drizzle = join(import.meta.dir, '../../packages/db/drizzle')
 const messages = (sql: string) => checkMigration('m.sql', sql).map(({ message }) => message)
@@ -77,4 +83,46 @@ test('it reads the migrations that already did this as risky, and guards everyth
     '0101_next',
   ])
   expect(() => guardedTags('{"entries":[]}')).toThrow(LAST_UNGUARDED)
+})
+
+test('a checkout is refused for a risky pending migration, and an old or reasoned one is left alone', () => {
+  const repository = mkdtempSync(join(tmpdir(), 'adea-migration-guard-'))
+  const migrations = join(repository, 'packages/db/drizzle')
+  const write = (files: Record<string, string>) => {
+    mkdirSync(join(migrations, 'meta'), { recursive: true })
+    for (const [tag, sql] of Object.entries(files))
+      writeFileSync(join(migrations, `${tag}.sql`), sql)
+    writeFileSync(
+      join(migrations, 'meta/_journal.json'),
+      JSON.stringify({ entries: Object.keys(files).map((tag) => ({ tag })) })
+    )
+  }
+  try {
+    write({
+      [LAST_UNGUARDED]: 'DROP TABLE "app"."already_live";',
+      '0101_adds': 'ALTER TABLE "app"."a" ADD COLUMN "b" text;',
+      '0102_drops': '-- cleanup\nALTER TABLE "app"."a" DROP COLUMN "b";\nTRUNCATE "app"."a";',
+    })
+    const refused = guardMigrations(repository)
+    expect(refused.passed).toBe(false)
+    expect(refused.report.split('\n').slice(0, 3)).toEqual([
+      'packages/db/drizzle/0102_drops.sql:2: drops something the running version may still use',
+      'packages/db/drizzle/0102_drops.sql:3: deletes rows',
+      '',
+    ])
+    expect(refused.report).toContain('-- safe-to-release: <reason>')
+
+    write({
+      [LAST_UNGUARDED]: 'DROP TABLE "app"."already_live";',
+      '0101_adds': 'ALTER TABLE "app"."a" ADD COLUMN "b" text;',
+      '0102_drops':
+        '-- safe-to-release: no released version has read this column since 0.170.0\nALTER TABLE "app"."a" DROP COLUMN "b";',
+    })
+    expect(guardMigrations(repository)).toEqual({
+      passed: true,
+      report: `Migration guard passed (2 migration(s) after ${LAST_UNGUARDED})`,
+    })
+  } finally {
+    rmSync(repository, { recursive: true, force: true })
+  }
 })

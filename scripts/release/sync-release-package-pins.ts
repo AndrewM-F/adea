@@ -248,7 +248,21 @@ export function syncReceipt(
   return runHostEffect(syncReceiptEffect(current, manifests, (url) => fetchImpl(url)))
 }
 
-function mainEffect(argv: string[]): Effect.Effect<number, HostOperationFailure | Error> {
+/** Where the command keeps its receipt and how it reaches the registry; a test hands it its own. */
+export interface PinSyncPorts {
+  readonly receiptPath: string
+  readonly fetch: SignalFetch
+}
+
+const defaultPorts: PinSyncPorts = {
+  receiptPath: RECEIPT_PATH,
+  fetch: (url, signal) => fetch(url, { signal }),
+}
+
+function mainEffect(
+  argv: readonly string[],
+  ports: PinSyncPorts = defaultPorts
+): Effect.Effect<number, HostOperationFailure | Error> {
   return Effect.gen(function* () {
     const check = argv.includes('--check')
     const unknown = argv.filter((arg) => arg !== '--check')
@@ -256,12 +270,10 @@ function mainEffect(argv: string[]): Effect.Effect<number, HostOperationFailure 
       console.error('usage: bun scripts/release/sync-release-package-pins.ts [--check]')
       return 2
     }
-    const before = yield* hostSync(() => readFileSync(RECEIPT_PATH, 'utf8'))
+    const before = yield* hostSync(() => readFileSync(ports.receiptPath, 'utf8'))
     const parsed = yield* hostSync(() => parseReceipt(before))
     const manifests = yield* readWorkspaceManifestsEffect()
-    const synced = yield* syncReceiptEffect(parsed, manifests, (url, signal) =>
-      fetch(url, { signal })
-    )
+    const synced = yield* syncReceiptEffect(parsed, manifests, ports.fetch)
     const next = formatReceipt(synced)
     if (next === before) {
       console.log('release-package-pins.json matches the declared, published versions.')
@@ -274,10 +286,15 @@ function mainEffect(argv: string[]): Effect.Effect<number, HostOperationFailure 
       console.error(next)
       return 1
     }
-    yield* hostSync(() => writeFileSync(RECEIPT_PATH, next))
+    yield* hostSync(() => writeFileSync(ports.receiptPath, next))
     console.log('Updated release-package-pins.json from verified registry bytes.')
     return 0
   })
+}
+
+/** Runs one command line; its value is the process exit code. */
+export function main(argv: readonly string[], ports?: PinSyncPorts): Promise<number> {
+  return runHostEffect(mainEffect(argv, ports))
 }
 
 if (import.meta.main) {

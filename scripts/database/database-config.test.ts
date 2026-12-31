@@ -202,4 +202,56 @@ describe('inspectDatabaseConfiguration', () => {
       runtimeRole: 'agent_hq_prod_app',
     })
   })
+
+  test('refuses an unusable, mismatched or misassigned connection and never prints its password', () => {
+    const app = localEnvironment.DATABASE_URL
+    const migration = localEnvironment.DATABASE_MIGRATION_URL
+    const refusals: [Record<string, string>, string][] = [
+      [{ DATABASE_URL: '' }, 'DATABASE_URL is required'],
+      [{ DATABASE_MIGRATION_URL: '' }, 'DATABASE_MIGRATION_URL is required'],
+      [{ DATABASE_URL: 'local-password' }, 'DATABASE_URL must be a valid PostgreSQL URL'],
+      [
+        { DATABASE_URL: app.replace('postgresql:', 'https:') },
+        'DATABASE_URL must use the PostgreSQL protocol',
+      ],
+      [
+        { DATABASE_URL: app.replace(':local-password@', '@') },
+        'DATABASE_URL must include role, password, host, and database',
+      ],
+      [
+        { DATABASE_URL: app.replace('/adea?', '/?') },
+        'DATABASE_URL must include role, password, host, and database',
+      ],
+      [
+        { DATABASE_URL: app.replace('adea_local_app', 'adea_local_admin') },
+        'Database roles must use the _app and _migration conventions',
+      ],
+      [
+        { DATABASE_MIGRATION_URL: migration.replace('/adea?', '/adea_other?') },
+        'must target the same database',
+      ],
+      [
+        {
+          DATABASE_MIGRATION_URL: migration
+            .replace('127.0.0.1', 'prod.example.com')
+            .replace('disable', 'require'),
+        },
+        'must target the same environment type',
+      ],
+      [
+        { DATABASE_URL_UNPOOLED: migration },
+        'DATABASE_URL_UNPOOLED must use the runtime role and database',
+      ],
+    ]
+    for (const [change, message] of refusals) {
+      let refusal: unknown
+      try {
+        inspectDatabaseConfiguration({ ...localEnvironment, ...change })
+      } catch (error) {
+        refusal = error
+      }
+      expect((refusal as Error | undefined)?.message).toContain(message)
+      expect((refusal as Error).message).not.toContain('local-password')
+    }
+  })
 })

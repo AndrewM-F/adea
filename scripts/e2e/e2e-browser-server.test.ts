@@ -1,8 +1,15 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { failAfterCleanup, run, startBrowserServer, type RunOptions } from './e2e-browser-server.ts'
+import { Effect, Fiber } from 'effect'
+import {
+  failAfterCleanup,
+  run,
+  runEffect,
+  startBrowserServer,
+  type RunOptions,
+} from './e2e-browser-server.ts'
 
 test('startup failure removes only the named browser and remains a failure', async () => {
   const startup = new Error('startup failed')
@@ -92,4 +99,50 @@ test('interrupting a pending docker run stops its process and removes its named 
   expect(name).toStartWith('adea-e2e-browser-')
   expect(calls[1]).toEqual(['rm', '-f', name])
   await rm(directory, { recursive: true, force: true })
+})
+
+test('an already interrupted start creates no container at all', async () => {
+  const calls: string[][] = []
+  await expect(
+    startBrowserServer(AbortSignal.abort(), async (_command: string, args: string[]) => {
+      calls.push(args)
+    })
+  ).rejects.toThrow('Browser startup interrupted')
+  expect(calls).toEqual([])
+})
+
+test('a browser that never becomes ready is removed, and the start fails with that reason', async () => {
+  const calls: string[][] = []
+  await expect(
+    startBrowserServer(
+      undefined,
+      async (_command: string, args: string[]) => {
+        calls.push(args)
+      },
+      async () => {
+        throw new Error('Playwright server did not start')
+      }
+    )
+  ).rejects.toThrow('Playwright server did not start')
+  const name = calls[0][calls[0].indexOf('--name') + 1]
+  expect(calls.slice(1)).toEqual([['rm', '-f', name]])
+})
+
+test('interrupting the run stops its child and waits until it has left', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'adea-browser-interrupt-'))
+  const pidFile = join(directory, 'pid')
+  const script = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
+  try {
+    const running = Effect.runFork(runEffect(process.execPath, ['-e', script]))
+    const deadline = Date.now() + 5_000
+    while (!(await stat(pidFile).catch(() => undefined))?.size) {
+      if (Date.now() > deadline) throw new Error('the child never started')
+      await Bun.sleep(10)
+    }
+    const pid = Number(await readFile(pidFile, 'utf8'))
+    await Effect.runPromise(Fiber.interrupt(running))
+    expect(() => process.kill(pid, 0)).toThrow('ESRCH')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })
