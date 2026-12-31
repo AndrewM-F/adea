@@ -58,6 +58,11 @@ export function AgentRulesSection(props: {
   const formOpen = createMemo(() => editing() !== undefined)
   const rulesById = createMemo(() => indexRules(rules() ?? []))
   const details = createRuleDetailCache()
+  const [detailContext, setDetailContext] = createSignal(0)
+  const detail = (rule: OctyRule) => {
+    detailContext()
+    return details.detail(rule)
+  }
   const [busy, markBusy] = createSignal(false)
   let addButton: HTMLButtonElement | undefined
   const setBusy = keepFocusWhile(markBusy, () => addButton)
@@ -67,6 +72,7 @@ export function AgentRulesSection(props: {
   onCleanup(() => (alive = false))
   /** Shows the rules as just read, and closes the editor of one that is gone. */
   const show = (next: readonly OctyRule[]) => {
+    if (details.refreshContext()) setDetailContext((value) => value + 1)
     const previous = untrack(rules)
     const result = reconcileActiveRules(
       previous,
@@ -303,7 +309,7 @@ export function AgentRulesSection(props: {
                       }
                     >
                       <ItemTitle>{rule.label}</ItemTitle>
-                      <ItemDescription>{details.detail(rule)}</ItemDescription>
+                      <ItemDescription>{detail(rule)}</ItemDescription>
                     </ItemGroupEntry>
                   )}
                 </For>
