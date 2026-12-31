@@ -1,4 +1,4 @@
-import { matchesSearch } from '@adea-ai/ui/lib/text'
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   createNoticeToast,
@@ -91,12 +91,98 @@ const followApp = (id: string) =>
     target?.focus()
   })
 
+/** The fields of `AppPackage`; an unknown field from a newer shell falls back to JSON equality. */
+const APP_PACKAGE_FIELDS: ReadonlySet<string> = new Set([
+  'id',
+  'name',
+  'publisher',
+  'description',
+  'kind',
+  'source',
+  'verified',
+  'origin',
+  'icon',
+  'iconKind',
+  'permissions',
+  'available',
+  'installed',
+  'installedPermissions',
+  'fullAccess',
+  'runtime',
+  'publisherTrusted',
+  'updateAvailable',
+  'damaged',
+  'progress',
+])
+
+function sameList<T>(left: readonly T[] | undefined, right: readonly T[] | undefined): boolean {
+  if (left === right) return true
+  if (!left || !right || left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1)
+    if (left[index] !== right[index]) return false
+  return true
+}
+
+const sameAvailable = (left: AppPackage['available'], right: AppPackage['available']): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.version === right.version &&
+    left.bytes === right.bytes &&
+    left.unpackedBytes === right.unpackedBytes)
+
+const sameInstalled = (left: AppPackage['installed'], right: AppPackage['installed']): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.version === right.version &&
+    sameList(left.grants, right.grants))
+
+const sameProgress = (left: AppPackage['progress'], right: AppPackage['progress']): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.bytes === right.bytes &&
+    left.total === right.total)
+
+const hasUnknownAppPackageField = (app: AppPackage): boolean => {
+  for (const key in app) if (Object.hasOwn(app, key) && !APP_PACKAGE_FIELDS.has(key)) return true
+  return false
+}
+
 /**
  * Every field counts, since the dialogs a tile opens are about its row's app: one left out would
- * show what was true before (a publisher trusted since, a permission granted).
+ * show what was true before (a publisher trusted since, a permission granted). Comparing fields
+ * directly avoids serializing every row with JSON.stringify on each unchanged poll.
  */
-function sameAppPackage(left: AppPackage, right: AppPackage): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+export function sameAppPackage(left: AppPackage, right: AppPackage): boolean {
+  if (left === right) return true
+  if (
+    left.id !== right.id ||
+    left.name !== right.name ||
+    left.publisher !== right.publisher ||
+    left.description !== right.description ||
+    left.kind !== right.kind ||
+    left.source !== right.source ||
+    left.verified !== right.verified ||
+    left.origin !== right.origin ||
+    left.icon !== right.icon ||
+    left.iconKind !== right.iconKind ||
+    !sameList(left.permissions, right.permissions) ||
+    !sameAvailable(left.available, right.available) ||
+    !sameInstalled(left.installed, right.installed) ||
+    !sameList(left.installedPermissions, right.installedPermissions) ||
+    left.fullAccess !== right.fullAccess ||
+    left.runtime !== right.runtime ||
+    left.publisherTrusted !== right.publisherTrusted ||
+    left.updateAvailable !== right.updateAvailable ||
+    left.damaged !== right.damaged ||
+    !sameProgress(left.progress, right.progress)
+  )
+    return false
+  if (hasUnknownAppPackageField(left) || hasUnknownAppPackageField(right))
+    return JSON.stringify(left) === JSON.stringify(right)
+  return true
 }
 
 function AppPackageTile(props: {
@@ -477,6 +563,12 @@ const DISCOVERY_SECTIONS = [
   },
 ] as const
 
+const DISCOVERY_KINDS: ReadonlySet<string | undefined> = new Set(
+  DISCOVERY_SECTIONS.map((section) => section.kind)
+)
+const LINK_HOST_KINDS = [...DISCOVERY_SECTIONS.map((section) => section.kind), 'added'] as const
+const EMPTY_APPS: readonly AppPackage[] = []
+
 /**
  * The App Library's installable apps: what the owner's app sources offer and nothing else. An app
  * leaves these lists once it is installed and loaded, since it is then a tile in the Library's own
@@ -508,8 +600,8 @@ export function AppPackagesSection(props: {
   const [reading, setReading] = createSignal(true)
   const [running, setBusy] = createSignal<string>()
   /** An install this view didn't start: it was closed and opened again, or another window did. */
-  const elsewhere = () => state()?.apps.find((app) => app.progress)?.id
-  const busy = () => running() ?? elsewhere()
+  const elsewhere = createMemo(() => state()?.apps.find((app) => app.progress)?.id)
+  const busy = createMemo(() => running() ?? elsewhere())
   const [consent, setConsent] = createSignal<Consent>()
   const [linkOpen, setLinkOpen] = createSignal(false)
   const [link, setLink] = createSignal('')
@@ -923,50 +1015,75 @@ export function AppPackagesSection(props: {
       }
     )
 
+  const searchFolded = createMemo(() => foldSearchText(props.search.trim()))
+  const sourceIndex = createMemo(() => {
+    const kinds = new Map<string, string>()
+    const ready = new Set<string>()
+    for (const source of state()?.sources ?? []) {
+      if (!kinds.has(source.id)) kinds.set(source.id, source.kind)
+      if (source.status === 'ready') ready.add(source.kind)
+    }
+    return { kinds, ready }
+  })
   /**
    * What the lists show: apps to install, and installed ones that aren't in the grid (one that
-   * failed to load), so they can still be updated or removed.
+   * failed to load), so they can still be updated or removed. One pass over the shell's list per
+   * state or search change filters, groups by source and picks the Added catalogs' apps.
    */
-  const apps = createMemo(() =>
-    (state()?.apps ?? []).filter(
-      (app) =>
-        !(app.installed && props.isLoaded?.(app.id)) &&
-        matchesSearch(`${app.name} ${app.publisher} ${app.description}`, props.search)
-    )
-  )
-  const appSourceKind = (app: AppPackage) =>
-    state()?.sources.find((source) => source.id === app.source)?.kind
-  const isAdeaSource = (app: AppPackage) => app.source === 'adea' || appSourceKind(app) === 'adea'
-  const added = () =>
-    apps().filter(
-      (app) =>
-        !isAdeaSource(app) &&
-        !DISCOVERY_SECTIONS.some((section) => section.kind === appSourceKind(app))
-    )
+  const projection = createMemo(() => {
+    const query = searchFolded()
+    const { kinds } = sourceIndex()
+    const filtered: AppPackage[] = []
+    const byKind = new Map<string | undefined, AppPackage[]>()
+    const installedKinds = new Set<string | undefined>()
+    const addedApps: AppPackage[] = []
+    for (const app of state()?.apps ?? []) {
+      if (app.installed && props.isLoaded?.(app.id)) continue
+      if (
+        query !== '' &&
+        !foldSearchText(`${app.name} ${app.publisher} ${app.description}`).includes(query)
+      )
+        continue
+      filtered.push(app)
+      const kind = kinds.get(app.source)
+      let bucket = byKind.get(kind)
+      if (!bucket) {
+        bucket = []
+        byKind.set(kind, bucket)
+      }
+      bucket.push(app)
+      if (app.installed !== undefined) installedKinds.add(kind)
+      if (app.source !== 'adea' && kind !== 'adea' && !DISCOVERY_KINDS.has(kind))
+        addedApps.push(app)
+    }
+    return { apps: filtered, added: addedApps, byKind, installedKinds }
+  })
+  const apps = () => projection().apps
+  const added = () => projection().added
   /** The catalogs the owner added, listed so each can be removed, one that doesn't answer too. */
-  const addedSources = () =>
-    props.service.removeSource
-      ? (state()?.sources ?? []).filter(
-          (source) => source.kind === 'private' && matchesSearch(source.name, props.search)
-        )
-      : []
+  const addedSources = createMemo(() => {
+    if (!props.service.removeSource) return []
+    const query = searchFolded()
+    return (state()?.sources ?? []).filter(
+      (source) =>
+        source.kind === 'private' && (query === '' || foldSearchText(source.name).includes(query))
+    )
+  })
   const listed = () => props.listed !== false
-  const sectionShown = (kind: string) =>
-    listed() &&
-    (kind === 'added'
-      ? added().length > 0 || addedSources().length > 0
-      : state()?.sources.some((source) => source.kind === kind && source.status === 'ready') ||
-        // An installed app that isn't in the grid must stay removable while its source is down.
-        apps().some(
-          (app) =>
-            (kind === 'third-party' || app.installed !== undefined) && appSourceKind(app) === kind
-        ))
+  const sectionShown = (kind: string) => {
+    if (!listed()) return false
+    if (kind === 'added') return added().length > 0 || addedSources().length > 0
+    if (sourceIndex().ready.has(kind)) return true
+    // An installed app that isn't in the grid must stay removable while its source is down.
+    const view = projection()
+    if (kind === 'third-party') return (view.byKind.get(kind)?.length ?? 0) > 0
+    return view.installedKinds.has(kind)
+  }
   /**
    * Install from link rides the Community heading (where outside apps are found), else the first
    * section's, and stands alone when no section shows.
    */
-  const linkHost = () =>
-    [...DISCOVERY_SECTIONS.map((section) => section.kind), 'added'].find(sectionShown)
+  const linkHost = createMemo(() => LINK_HOST_KINDS.find((kind) => sectionShown(kind)))
 
   const safeModeOn = () => state()?.safeMode?.on === true
   const setSafeMode = (on: boolean) =>
@@ -1094,7 +1211,7 @@ export function AppPackagesSection(props: {
 
       <For each={DISCOVERY_SECTIONS}>
         {(section) => {
-          const listings = () => apps().filter((app) => appSourceKind(app) === section.kind)
+          const listings = () => projection().byKind.get(section.kind) ?? EMPTY_APPS
           const headingId = `workspace-app-library-${section.kind}`
           return (
             <Show when={sectionShown(section.kind)}>
