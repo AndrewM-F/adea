@@ -7,8 +7,10 @@ import type {
   AgentSetupComponent,
   AgentSetupContext,
   AgentSetupIssue,
+  AgentSetupItem,
   AgentSetupItemStatus,
   AgentSetupPlan,
+  AgentSetupPreview,
   AgentSetupSource,
 } from '@adea-ai/types/agent-setup'
 import type { AgentSummary } from '@adea-ai/types'
@@ -66,6 +68,30 @@ export const AGENT_SETUP_STATUS_LABELS: Readonly<Record<AgentSetupItemStatus, st
   comes_over: 'Comes over',
   needs_setup: 'Needs setup',
   cannot_run: 'Can’t run here',
+}
+
+/** The reviewed parts a person can see, grouped by status and keeping the preview's order. */
+export type AgentSetupItemGroups = Readonly<Record<AgentSetupItemStatus, readonly AgentSetupItem[]>>
+
+/**
+ * Splits the preview into the three status lists in one pass, skipping parts the person left out.
+ * The dialog calls this once per checkbox press instead of filtering the whole list again for each
+ * status (and for each reactive read of that status).
+ */
+export function groupAgentSetupItems(
+  preview: AgentSetupPreview,
+  kept: ReadonlySet<AgentSetupComponent>
+): AgentSetupItemGroups {
+  const groups: Record<AgentSetupItemStatus, AgentSetupItem[]> = {
+    comes_over: [],
+    needs_setup: [],
+    cannot_run: [],
+  }
+  for (const item of preview.items) {
+    if (item.component !== 'name' && !kept.has(item.component)) continue
+    groups[item.status].push(item)
+  }
+  return groups
 }
 
 /** The toast for a refused file. It never repeats what the file held. */
@@ -131,12 +157,13 @@ export function createAgentSetupService(deps: AgentSetupDeps): AgentSetupService
   const drafts = deps.drafts
   return {
     async source(agent) {
-      const automations =
-        agent.isWorkspaceLead && deps.automations && (await automationsAvailable())
-          ? (await deps.automations.list())
-              .filter(exportableAutomation)
-              .map((automation) => automation.spec)
-          : undefined
+      let automations: AgentSetupAutomation[] | undefined
+      if (agent.isWorkspaceLead && deps.automations && (await automationsAvailable())) {
+        const hosted = await deps.automations.list()
+        automations = []
+        for (const automation of hosted)
+          if (exportableAutomation(automation)) automations.push(automation.spec)
+      }
       const own =
         agent.profileSettings && deps.profile
           ? (await deps.profile.read(agent.id)).settings
