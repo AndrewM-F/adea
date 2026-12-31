@@ -22,7 +22,17 @@ const HANDOFF_LINES = 4
 
 /** Whether the lead's brief is long enough to start clamped. */
 export function isLongHandoff(text: string): boolean {
-  return text.length > HANDOFF_CHARS || text.split('\n').length > HANDOFF_LINES
+  if (text.length > HANDOFF_CHARS) return true
+  let lines = 1
+  let from = 0
+  while (lines <= HANDOFF_LINES) {
+    const newline = text.indexOf('\n', from)
+    if (newline === -1) return false
+    lines += 1
+    if (lines > HANDOFF_LINES) return true
+    from = newline + 1
+  }
+  return false
 }
 
 /**
@@ -31,15 +41,25 @@ export function isLongHandoff(text: string): boolean {
  */
 function Handoff(props: { name: string; text: string }) {
   const [open, setOpen] = createSignal(false)
-  const long = () => isLongHandoff(props.text)
+  // The brief text is the same string across unchanged refreshes; measure it once per text.
+  let measured: string | undefined
+  let measuredLong = false
+  const long = createMemo(() => {
+    const text = props.text
+    if (text === measured) return measuredLong
+    measured = text
+    measuredLong = isLongHandoff(text)
+    return measuredLong
+  })
+  const clamped = () => long() && !open()
   return (
     <figure class="workspace-subtask__handoff" aria-label="Handoff from Octy">
       <figcaption class="truncate text-xs text-muted-foreground">
         Octy asked {props.name}
       </figcaption>
       <blockquote
-        class={`m-0 text-xs wrap-anywhere whitespace-pre-line ${long() && !open() ? 'line-clamp-4' : ''}`}
-        data-clamped={long() && !open() ? '' : undefined}
+        class={`m-0 text-xs wrap-anywhere whitespace-pre-line ${clamped() ? 'line-clamp-4' : ''}`}
+        data-clamped={clamped() ? '' : undefined}
       >
         {props.text}
       </blockquote>
@@ -102,7 +122,32 @@ export function AgentSubtask(props: {
   cancel: Readonly<{ available: true }> | Readonly<{ available: false; reason: string }>
   onCancel: () => void
 }) {
-  const name = () => leadChildName(props.child)
+  // A poll delivers fresh child objects even when its fields did not change; keep the formatted
+  // name and status, and every consumer that depends on them, stable while the fields hold.
+  let namedTitle: string | undefined
+  let namedRole: string | undefined
+  let hasName = false
+  let cachedName = ''
+  const name = createMemo(() => {
+    const child = props.child
+    if (hasName && child.title === namedTitle && child.role === namedRole) return cachedName
+    namedTitle = child.title
+    namedRole = child.role
+    hasName = true
+    cachedName = leadChildName(child)
+    return cachedName
+  })
+  let labelledState: ApiLeadTurnChild['state'] | undefined
+  let hasStateLabel = false
+  let cachedStateLabel = ''
+  const stateLabel = createMemo(() => {
+    const state = props.child.state
+    if (hasStateLabel && state === labelledState) return cachedStateLabel
+    labelledState = state
+    hasStateLabel = true
+    cachedStateLabel = leadChildStateLabel(state)
+    return cachedStateLabel
+  })
   // A memo, so a poll that re-reads the same child keeps its stream.
   const runtimeSessionId = createMemo(() => props.child.runtimeSessionId)
   const messageId = createMemo(() => props.messageId)
@@ -121,7 +166,8 @@ export function AgentSubtask(props: {
   const [error, setError] = createSignal<string | null>(null)
   createNoticeToast(error, { key: 'agent-child-reply-error' })
   let attempt: Readonly<{ text: string; requestId: string }> | undefined
-  const replyable = () => REPLYABLE.has(props.child.state)
+  const replyable = createMemo(() => REPLYABLE.has(props.child.state))
+  const hasDraft = createMemo(() => draft().trim().length > 0)
   const send = async () => {
     const text = draft().trim()
     if (!text) return
@@ -148,7 +194,7 @@ export function AgentSubtask(props: {
         <span class="min-w-0 truncate text-sm font-medium" title={name()}>
           {name()}
         </span>
-        <Badge variant="outline">{leadChildStateLabel(props.child.state)}</Badge>
+        <Badge variant="outline">{stateLabel()}</Badge>
         <span class="workspace-subtask__actions">
           <Show when={props.onOpenSession && runtimeSessionId()}>
             {(sessionId) => (
@@ -195,7 +241,7 @@ export function AgentSubtask(props: {
         </Show>
       </div>
       {/* A reply being written when the job ends keeps its box: sending it says where to ask. */}
-      <Show when={replyable() || draft().trim()}>
+      <Show when={replyable() || hasDraft()}>
         <ChatInput
           label={`Reply to ${name()}`}
           value={draft()}
