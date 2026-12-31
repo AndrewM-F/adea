@@ -150,6 +150,13 @@ const observedAtOf = (data: Record<string, unknown>) =>
 const childrenKey = (intentId: string, page: ApiLeadTurnChildrenQuery) =>
   `${intentId}:${JSON.stringify(page)}`
 
+/** Whether two decoded title maps carry the same delegation titles. */
+const sameTitles = (left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>) => {
+  if (left.size !== right.size) return false
+  for (const [delegationId, title] of left) if (right.get(delegationId) !== title) return false
+  return true
+}
+
 function keepNewest<T>(held: Map<string, T>, key: string, value: T) {
   held.delete(key)
   held.set(key, value)
@@ -371,7 +378,12 @@ export function createRelayLeadTurn(options: {
   /** The same for a page of children, by turn and page: the page as relayed and Adea's answer. */
   const relayedChildren = new Map<
     string,
-    Readonly<{ at: number; page: string; answer: ApiLeadTurnChildrenResponse }>
+    Readonly<{
+      at: number
+      page: string
+      titles: ReadonlyMap<string, string>
+      answer: ApiLeadTurnChildrenResponse
+    }>
   >()
   const fresh = (at: number) => {
     if (options.recordUnchanged) return false
@@ -887,7 +899,10 @@ export function createRelayLeadTurn(options: {
       const answers = await answered([
         async () => {
           const reply = await options.lead.children(dispatchId, page, privately)
-          read = JSON.stringify(reply.data)
+          // The machine seals the job titles afresh on every read, with a new nonce. The seal is
+          // not a change to the page when the titles it opens to are the same.
+          const { jobTitles: _seal, ...pageData } = reply.data
+          read = JSON.stringify(pageData)
           titles = await titled.read(current.messageId, reply.data)
           return reply
         },
@@ -895,7 +910,7 @@ export function createRelayLeadTurn(options: {
       const key = childrenKey(intentId, page)
       const kept = relayedChildren.get(key)
       // The same jobs in the same states: Adea has them, and would answer as it did.
-      if (kept && read === kept.page && fresh(kept.at))
+      if (kept && read === kept.page && sameTitles(titles, kept.titles) && fresh(kept.at))
         return current.availability === 'available' && !current.reasonCode
           ? { ...kept.answer, leadTurn: current }
           : kept.answer
@@ -908,7 +923,7 @@ export function createRelayLeadTurn(options: {
         titles
       )
       if (read !== undefined && recorded.childObservations?.availability === 'available')
-        keepNewest(relayedChildren, key, { at, page: read, answer: recorded })
+        keepNewest(relayedChildren, key, { at, page: read, titles, answer: recorded })
       else relayedChildren.delete(key)
       return recorded
     },
