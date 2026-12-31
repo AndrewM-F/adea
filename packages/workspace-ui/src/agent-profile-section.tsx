@@ -8,6 +8,7 @@ import type {
   ApiAgentProfilePreview,
   ApiAgentProfileSaveInput,
   ApiAgentProfileView,
+  ApiAgentSkillState,
 } from '@adea-ai/api-client'
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary } from '@adea-ai/types'
@@ -28,7 +29,7 @@ import {
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import {
   affectedLine,
@@ -52,6 +53,74 @@ export const AGENT_INSTRUCTIONS_MAX = 2_000
 const AGENT_SKILLS_MAX = 24
 /** How long the draft rests before it is previewed. */
 const PREVIEW_DELAY_MS = 300
+const NO_RENEW_SKILL_IDS: readonly string[] = []
+
+type ProfileSkillRow = Readonly<{
+  id: string
+  name: string
+  description?: string
+  state: 'ready' | 'invalid' | 'missing'
+}>
+
+const sameChoices = (
+  left: readonly AgentProfileChoice[],
+  right: readonly AgentProfileChoice[]
+): boolean => {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index++) {
+    const before = left[index]!
+    const after = right[index]!
+    if (
+      before.value !== after.value ||
+      before.label !== after.label ||
+      before.detail !== after.detail
+    )
+      return false
+  }
+  return true
+}
+
+const sameSkillRows = (
+  left: readonly ProfileSkillRow[],
+  right: readonly ProfileSkillRow[]
+): boolean => {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index++) {
+    const before = left[index]!
+    const after = right[index]!
+    if (
+      before.id !== after.id ||
+      before.name !== after.name ||
+      before.description !== after.description ||
+      before.state !== after.state
+    )
+      return false
+  }
+  return true
+}
+
+const sameIds = (left: readonly string[], right: readonly string[]): boolean => {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+function sameSet<Value>(left: ReadonlySet<Value>, right: ReadonlySet<Value>): boolean {
+  if (left.size !== right.size) return false
+  for (const value of left) if (!right.has(value)) return false
+  return true
+}
+
+function sameMap<Key, Value>(
+  left: ReadonlyMap<Key, Value>,
+  right: ReadonlyMap<Key, Value>
+): boolean {
+  if (left.size !== right.size) return false
+  for (const [key, value] of left) if (!right.has(key) || right.get(key) !== value) return false
+  return true
+}
 
 /** What the section needs of the workspace's client. */
 export type AgentProfileService = Readonly<{
@@ -76,6 +145,11 @@ export function AgentProfileSection(props: {
   const [preview, setPreview] = createSignal<ApiAgentProfilePreview>()
   const [previewing, setPreviewing] = createSignal(false)
   const [saving, setSavingSignal] = createSignal(false)
+  const dirty = createMemo(() => {
+    const current = draft()
+    const saved = view()
+    return Boolean(current && saved && draftChanged(current, saved.settings))
+  })
   let profile: HTMLElement | undefined
   // Save and Discard leave with the preview they stand in: focus goes back to the settings.
   const firstSetting = () =>
@@ -156,20 +230,15 @@ export function AgentProfileSection(props: {
   const change = (patch: Partial<ApiAgentProfileDraft>) => {
     const current = draft()
     if (!current) return
-    setDraft({ ...current, ...patch })
+    const next = { ...current, ...patch }
+    setDraft(next)
     setPreview(undefined)
     setPreviewFailed(false)
     previewRequest++
     if (timer) clearTimeout(timer)
     const saved = view()
-    if (saved && !draftChanged({ ...current, ...patch }, saved.settings)) return
+    if (saved && !draftChanged(next, saved.settings)) return
     schedulePreview()
-  }
-
-  const dirty = () => {
-    const current = draft()
-    const saved = view()
-    return Boolean(current && saved && draftChanged(current, saved.settings))
   }
 
   /** Someone else saved first: theirs is read, and what the person changed is kept on top of it. */
@@ -213,10 +282,10 @@ export function AgentProfileSection(props: {
       const typed = draft()
       if (typed && typed !== current) {
         // Changed while this was saving: that is kept, unsaved, and previewed over what was saved.
-        const renewed = current.renewSkillIds ?? []
+        const renewed = new Set(current.renewSkillIds ?? [])
         const kept = {
           ...typed,
-          renewSkillIds: (typed.renewSkillIds ?? []).filter((id) => !renewed.includes(id)),
+          renewSkillIds: (typed.renewSkillIds ?? []).filter((id) => !renewed.has(id)),
         }
         setDraft(kept)
         previewRequest++
@@ -289,29 +358,90 @@ export function AgentProfileSection(props: {
         const options = () => loaded().options
         const settings = () => loaded().settings
         const current = () => draft() ?? draftOfSettings(loaded().settings)
-        const skillState = (id: string) =>
-          (preview()?.effective ?? loaded().effective).skills.find((skill) => skill.id === id)
-            ?.state
+        const skillIndex = createMemo(
+          (previous?: { optionIds: ReadonlySet<string>; names: ReadonlyMap<string, string> }) => {
+            const optionIds = new Set<string>()
+            const names = new Map<string, string>()
+            for (const skill of options().skills) {
+              if (!optionIds.has(skill.id)) optionIds.add(skill.id)
+              if (!names.has(skill.id)) names.set(skill.id, skill.name)
+            }
+            for (const skill of settings().skills) {
+              if (!names.has(skill.id)) names.set(skill.id, skill.name)
+            }
+            if (
+              previous &&
+              sameSet(previous.optionIds, optionIds) &&
+              sameMap(previous.names, names)
+            )
+              return previous
+            return { optionIds, names }
+          }
+        )
         // A saved skill that was uninstalled since is still on, so it is listed to be turned off.
-        const listed = () => [
-          ...options().skills,
-          ...settings()
-            .skills.filter(({ id }) => !options().skills.some((skill) => skill.id === id))
-            .map(({ id, name }) => ({
-              id,
-              name,
-              state: 'missing' as const,
-              description: 'Not installed',
-            })),
-        ]
-        const turnedOn = () =>
-          current().skillIds.map((id) => ({
-            id,
-            name:
-              options().skills.find((skill) => skill.id === id)?.name ??
-              settings().skills.find((skill) => skill.id === id)?.name ??
-              id,
-          }))
+        const listed = createMemo((previous?: readonly ProfileSkillRow[]) => {
+          const optionIds = skillIndex().optionIds
+          const rows: ProfileSkillRow[] = [...options().skills]
+          for (const skill of settings().skills) {
+            if (!optionIds.has(skill.id))
+              rows.push({
+                id: skill.id,
+                name: skill.name,
+                state: 'missing',
+                description: 'Not installed',
+              })
+          }
+          if (previous && sameSkillRows(previous, rows)) return previous
+          return rows
+        })
+        const draftSkillIds = createMemo((previous?: readonly string[]) => {
+          const next = current().skillIds
+          return previous && sameIds(previous, next) ? previous : next
+        })
+        const draftSkillIdSet = createMemo(() => new Set(draftSkillIds()))
+        const renewSkillIds = createMemo((previous?: readonly string[]) => {
+          const next = current().renewSkillIds ?? NO_RENEW_SKILL_IDS
+          return previous && sameIds(previous, next) ? previous : next
+        })
+        const renewSkillIdSet = createMemo(() => new Set(renewSkillIds()))
+        const turnedOn = createMemo(() => {
+          const names = skillIndex().names
+          return draftSkillIds().map((id) => ({ id, name: names.get(id) ?? id }))
+        })
+        const skillStates = createMemo((previous?: ReadonlyMap<string, ApiAgentSkillState>) => {
+          const source = preview()?.effective ?? loaded().effective
+          const states = new Map<string, ApiAgentSkillState>()
+          for (const skill of source.skills) {
+            if (!states.has(skill.id)) states.set(skill.id, skill.state)
+          }
+          if (previous && sameMap(previous, states)) return previous
+          return states
+        })
+        const skillState = (id: string) => skillStates().get(id)
+        const currentModel = createMemo(() => current().model)
+        const currentEffort = createMemo(() => current().effort)
+        const currentRunsOn = createMemo(() => current().runsOn)
+        const selectedModelKey = createMemo(() => modelKey(currentModel()))
+        const selectedEffort = createMemo(() => currentEffort() ?? '')
+        const selectedRunsOnKey = createMemo(() => runsOnKey(currentRunsOn()))
+        const modelChoiceList = createMemo(
+          (previous?: readonly AgentProfileChoice[]): readonly AgentProfileChoice[] => {
+            const next = modelChoices(options(), settings().model)
+            return previous && sameChoices(previous, next) ? previous : next
+          }
+        )
+        const effortChoiceList = createMemo(
+          (previous?: readonly AgentProfileChoice[]): readonly AgentProfileChoice[] => {
+            const next = effortChoices(options(), selectedModelKey(), settings().effort)
+            return previous && sameChoices(previous, next) ? previous : next
+          }
+        )
+        const runsOnChoiceList = createMemo(
+          (previous?: readonly AgentProfileChoice[]): readonly AgentProfileChoice[] => {
+            const next = runsOnChoices(options(), settings().runsOn)
+            return previous && sameChoices(previous, next) ? previous : next
+          }
+        )
         return (
           <div class="flex min-w-0 flex-col gap-4">
             <section
@@ -323,33 +453,32 @@ export function AgentProfileSection(props: {
               <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <ProfileSelect
                   label="Model"
-                  choices={modelChoices(options(), settings().model)}
-                  value={modelKey(current().model)}
+                  choices={modelChoiceList()}
+                  value={selectedModelKey()}
                   onChange={(value) => {
                     const model = modelOfKey(value)
                     // An effort the new model cannot run at goes back to Auto.
-                    const levels = effortChoices(options(), value, null).map((c) => c.value)
+                    const levels = effortChoices(options(), value, null)
+                    const effort = currentEffort()
                     change({
                       model,
                       effort:
-                        current().effort && levels.includes(current().effort!)
-                          ? current().effort
-                          : null,
+                        effort && levels.some((choice) => choice.value === effort) ? effort : null,
                     })
                   }}
                 />
                 <ProfileSelect
                   label="Effort"
-                  choices={effortChoices(options(), modelKey(current().model), settings().effort)}
-                  value={current().effort ?? ''}
+                  choices={effortChoiceList()}
+                  value={selectedEffort()}
                   onChange={(value) =>
                     change({ effort: (value || null) as ApiModelThinkingLevel | null })
                   }
                 />
                 <ProfileSelect
                   label="Runs on"
-                  choices={runsOnChoices(options(), settings().runsOn)}
-                  value={runsOnKey(current().runsOn)}
+                  choices={runsOnChoiceList()}
+                  value={selectedRunsOnKey()}
                   onChange={(value) => change({ runsOn: runsOnOfKey(value) })}
                 />
               </div>
@@ -373,7 +502,7 @@ export function AgentProfileSection(props: {
             >
               <div class="flex min-w-0 items-center gap-2">
                 <h3 class="min-w-0 flex-1 truncate text-sm font-medium">
-                  {`Skills on for ${props.agent.name} · ${current().skillIds.length} of ${options().skills.length} installed`}
+                  {`Skills on for ${props.agent.name} · ${draftSkillIds().length} of ${options().skills.length} installed`}
                 </h3>
                 <Button
                   type="button"
@@ -389,17 +518,13 @@ export function AgentProfileSection(props: {
               <Show when={!managing() && turnedOn().length}>
                 <div class="flex flex-wrap gap-1.5">
                   <For each={turnedOn()}>
-                    {(skill) => (
-                      <Badge
-                        variant={
-                          skillState(skill.id) && skillState(skill.id) !== 'on'
-                            ? 'warning'
-                            : 'secondary'
-                        }
-                      >
-                        {skill.name}
-                      </Badge>
-                    )}
+                    {(skill) => {
+                      const variant = (): 'warning' | 'secondary' => {
+                        const state = skillState(skill.id)
+                        return state && state !== 'on' ? 'warning' : 'secondary'
+                      }
+                      return <Badge variant={variant()}>{skill.name}</Badge>
+                    }}
                   </For>
                 </div>
               </Show>
@@ -408,11 +533,11 @@ export function AgentProfileSection(props: {
                   <For each={listed()}>
                     {(skill) => {
                       let actions: HTMLDivElement | undefined
-                      const on = () => current().skillIds.includes(skill.id)
+                      const on = () => draftSkillIdSet().has(skill.id)
                       const changed = () =>
                         on() &&
                         skillState(skill.id) === 'changed' &&
-                        !(current().renewSkillIds ?? []).includes(skill.id)
+                        !renewSkillIdSet().has(skill.id)
                       return (
                         <ItemGroupEntry
                           stackTrailing={changed()}
@@ -496,27 +621,31 @@ export function AgentProfileSection(props: {
                     </Show>
                   }
                 >
-                  {(shown) => (
-                    <>
-                      <dl class="flex min-w-0 flex-col gap-1 text-sm">
-                        <For each={effectiveLines(shown().effective)}>
-                          {(line) => (
-                            <div class="flex min-w-0 gap-3">
-                              <dt class="w-20 shrink-0 whitespace-nowrap text-muted-foreground">
-                                {line.label}
-                              </dt>
-                              <dd
-                                class={['min-w-0 truncate', { 'text-destructive': line.problem }]}
-                              >
-                                {line.value}
-                              </dd>
-                            </div>
-                          )}
-                        </For>
-                      </dl>
-                      <p class="text-xs text-muted-foreground">{affectedLine(shown().affected)}</p>
-                    </>
-                  )}
+                  {(shown) => {
+                    const lines = createMemo(() => effectiveLines(shown().effective))
+                    const affected = createMemo(() => affectedLine(shown().affected))
+                    return (
+                      <>
+                        <dl class="flex min-w-0 flex-col gap-1 text-sm">
+                          <For each={lines()}>
+                            {(line) => (
+                              <div class="flex min-w-0 gap-3">
+                                <dt class="w-20 shrink-0 whitespace-nowrap text-muted-foreground">
+                                  {line.label}
+                                </dt>
+                                <dd
+                                  class={['min-w-0 truncate', { 'text-destructive': line.problem }]}
+                                >
+                                  {line.value}
+                                </dd>
+                              </div>
+                            )}
+                          </For>
+                        </dl>
+                        <p class="text-xs text-muted-foreground">{affected()}</p>
+                      </>
+                    )
+                  }}
                 </Show>
                 <div class="flex items-center gap-2">
                   <Button
@@ -567,7 +696,7 @@ function ProfileSelect(props: {
   return (
     <FormField label={props.label}>
       <Select<AgentProfileChoice>
-        options={[...props.choices]}
+        options={props.choices}
         value={selected()}
         onChange={(choice) => choice && props.onChange(choice.value)}
         optionValue="value"

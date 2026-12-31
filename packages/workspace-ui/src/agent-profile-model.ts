@@ -25,12 +25,38 @@ const EFFORT_LABELS: Readonly<Record<ApiModelThinkingLevel, string>> = {
 export const effortLabel = (level: ApiModelThinkingLevel | undefined | null) =>
   level ? EFFORT_LABELS[level] : 'Auto'
 
+// Model and provider ids repeat across every Agent's profile and every preview. Their readable
+// names depend only on the id, so formatting each id once removes the regex and catalog scan from
+// the render path.
+const modelNameCache = new Map<string, string>()
+const providerNameCache = new Map<string, string>()
+
+export function modelDisplayNameCached(id: string): string {
+  const cached = modelNameCache.get(id)
+  if (cached !== undefined) return cached
+  const name = modelDisplayName(id)
+  modelNameCache.set(id, name)
+  return name
+}
+
+export function providerNameCached(id: string): string {
+  const cached = providerNameCache.get(id)
+  if (cached !== undefined) return cached
+  const name = providerName(id)
+  providerNameCache.set(id, name)
+  return name
+}
+
 const MODEL_KEY_SEPARATOR = '\u0000'
 export const modelKey = (pick: { connectionRef: string; providerModel: string } | null) =>
   pick ? `${pick.connectionRef}${MODEL_KEY_SEPARATOR}${pick.providerModel}` : ''
 
 export function modelOfKey(key: string): ApiAgentProfileDraft['model'] {
-  const [connectionRef, providerModel] = key.split(MODEL_KEY_SEPARATOR)
+  const separator = key.indexOf(MODEL_KEY_SEPARATOR)
+  if (separator < 0) return null
+  const end = key.indexOf(MODEL_KEY_SEPARATOR, separator + 1)
+  const connectionRef = key.slice(0, separator)
+  const providerModel = key.slice(separator + 1, end < 0 ? undefined : end)
   return connectionRef && providerModel ? { connectionRef, providerModel } : null
 }
 
@@ -55,21 +81,26 @@ export function modelChoices(
       value: '',
       label: 'Default',
       ...(options.workspaceModel
-        ? { detail: modelDisplayName(options.workspaceModel.providerModel) }
+        ? { detail: modelDisplayNameCached(options.workspaceModel.providerModel) }
         : {}),
     },
-    ...options.models
-      .filter((model) => model.ready)
-      .map((model) => ({
-        value: modelKey(model),
-        label: modelDisplayName(model.providerModel),
-        detail: providerName(model.provider),
-      })),
   ]
-  if (saved && !choices.some((choice) => choice.value === modelKey(saved)))
+  const savedKey = saved ? modelKey(saved) : ''
+  let listedSaved = false
+  for (const model of options.models) {
+    if (!model.ready) continue
+    const value = modelKey(model)
     choices.push({
-      value: modelKey(saved),
-      label: modelDisplayName(saved.providerModel),
+      value,
+      label: modelDisplayNameCached(model.providerModel),
+      detail: providerNameCached(model.provider),
+    })
+    if (saved && value === savedKey) listedSaved = true
+  }
+  if (saved && !listedSaved)
+    choices.push({
+      value: savedKey,
+      label: modelDisplayNameCached(saved.providerModel),
       detail: 'Not available',
     })
   return choices
@@ -97,9 +128,13 @@ export function effortChoices(
         ? { detail: effortLabel(options.workspaceModel.thinkingLevel) }
         : {}),
     },
-    ...levels.map((level) => ({ value: level, label: effortLabel(level) })),
   ]
-  if (saved && !levels.includes(saved))
+  let listedSaved = false
+  for (const level of levels) {
+    choices.push({ value: level, label: effortLabel(level) })
+    if (saved && level === saved) listedSaved = true
+  }
+  if (saved && !listedSaved)
     choices.push({ value: saved, label: effortLabel(saved), detail: 'Not available' })
   return choices
 }
@@ -112,22 +147,30 @@ export function runsOnChoices(
   const choices: AgentProfileChoice[] = [
     { value: 'default', label: 'Default', detail: options.defaultMachine },
     { value: 'this_machine', label: 'This machine' },
-    ...options.machines.map((machine) => ({
-      value: `machine:${machine.id}`,
+  ]
+  const savedKey = saved.kind === 'machine' ? runsOnKey(saved) : undefined
+  let listedSaved = false
+  for (const machine of options.machines) {
+    const value = `machine:${machine.id}`
+    choices.push({
+      value,
       label: machine.name,
       ...(machine.usable ? {} : { detail: 'Not available' }),
-    })),
-  ]
-  if (saved.kind === 'machine' && !choices.some((choice) => choice.value === runsOnKey(saved)))
-    choices.push({ value: runsOnKey(saved), label: 'A removed machine', detail: 'Not available' })
+    })
+    if (savedKey !== undefined && value === savedKey) listedSaved = true
+  }
+  if (savedKey !== undefined && !listedSaved)
+    choices.push({ value: savedKey, label: 'A removed machine', detail: 'Not available' })
   return choices
 }
 
 /** The saved settings as a draft. */
 export function draftOfSettings(settings: ApiAgentProfileSettings): ApiAgentProfileDraft {
+  const skillIds: string[] = []
+  for (const skill of settings.skills) skillIds.push(skill.id)
   return {
     instructions: settings.instructions,
-    skillIds: settings.skills.map((skill) => skill.id),
+    skillIds,
     model: settings.model,
     effort: settings.effort,
     runsOn: settings.runsOn,
@@ -143,27 +186,51 @@ export function draftOnto(
   from: ApiAgentProfileSettings,
   onto: ApiAgentProfileSettings
 ): ApiAgentProfileDraft {
-  const before = draftOfSettings(from)
-  const latest = draftOfSettings(onto)
-  const skillIds = [
-    ...latest.skillIds.filter((id) => !before.skillIds.includes(id) || draft.skillIds.includes(id)),
-    ...draft.skillIds.filter(
-      (id) => !before.skillIds.includes(id) && !latest.skillIds.includes(id)
-    ),
-  ]
-  const modelPicked = modelKey(draft.model) !== modelKey(before.model)
+  const beforeSkillIds = new Set<string>()
+  for (const skill of from.skills) beforeSkillIds.add(skill.id)
+  const draftSkillIds = new Set(draft.skillIds)
+  const latestSkillIds = new Set<string>()
+  for (const skill of onto.skills) latestSkillIds.add(skill.id)
+  const skillIds: string[] = []
+  for (const skill of onto.skills) {
+    const id = skill.id
+    if (!beforeSkillIds.has(id) || draftSkillIds.has(id)) skillIds.push(id)
+  }
+  for (const id of draft.skillIds) {
+    if (!beforeSkillIds.has(id) && !latestSkillIds.has(id)) skillIds.push(id)
+  }
+  const keptSkillIds = new Set(skillIds)
+  const modelPicked = modelKey(draft.model) !== modelKey(from.model)
   return {
     instructions:
-      (draft.instructions?.trim() || null) === before.instructions
-        ? latest.instructions
+      (draft.instructions?.trim() || null) === from.instructions
+        ? onto.instructions
         : draft.instructions,
     skillIds,
-    renewSkillIds: (draft.renewSkillIds ?? []).filter((id) => skillIds.includes(id)),
-    model: modelPicked ? draft.model : latest.model,
+    renewSkillIds: (draft.renewSkillIds ?? []).filter((id) => keptSkillIds.has(id)),
+    model: modelPicked ? draft.model : onto.model,
     // An effort goes with the model it was picked for.
-    effort: modelPicked || draft.effort !== before.effort ? draft.effort : latest.effort,
-    runsOn: runsOnKey(draft.runsOn) === runsOnKey(before.runsOn) ? latest.runsOn : draft.runsOn,
+    effort: modelPicked || draft.effort !== from.effort ? draft.effort : onto.effort,
+    runsOn: runsOnKey(draft.runsOn) === runsOnKey(from.runsOn) ? onto.runsOn : draft.runsOn,
   }
+}
+
+const joinedSkillsOfPicks = (skills: readonly { id: string }[]) => {
+  let joined = ''
+  for (let index = 0; index < skills.length; index++) {
+    if (index) joined += '\n'
+    joined += skills[index]?.id ?? ''
+  }
+  return joined
+}
+
+const joinedSkillIds = (skillIds: readonly string[]) => {
+  let joined = ''
+  for (let index = 0; index < skillIds.length; index++) {
+    if (index) joined += '\n'
+    joined += skillIds[index]! ?? ''
+  }
+  return joined
 }
 
 /** Whether a draft says something other than the saved settings. */
@@ -171,14 +238,13 @@ export function draftChanged(
   draft: ApiAgentProfileDraft,
   settings: ApiAgentProfileSettings
 ): boolean {
-  const saved = draftOfSettings(settings)
   return (
-    (draft.instructions?.trim() || null) !== saved.instructions ||
-    draft.skillIds.join('\n') !== saved.skillIds.join('\n') ||
+    (draft.instructions?.trim() || null) !== settings.instructions ||
     Boolean(draft.renewSkillIds?.length) ||
-    modelKey(draft.model) !== modelKey(saved.model) ||
-    draft.effort !== saved.effort ||
-    runsOnKey(draft.runsOn) !== runsOnKey(saved.runsOn)
+    modelKey(draft.model) !== modelKey(settings.model) ||
+    draft.effort !== settings.effort ||
+    runsOnKey(draft.runsOn) !== runsOnKey(settings.runsOn) ||
+    joinedSkillIds(draft.skillIds) !== joinedSkillsOfPicks(settings.skills)
   )
 }
 
@@ -197,10 +263,22 @@ const unavailable = (state: string) =>
 export function effectiveLines(
   effective: ApiAgentProfileEffective
 ): readonly Readonly<{ label: string; value: string; problem: boolean }>[] {
-  const lines = [
+  let skillsValue = 'None'
+  let skillsProblem = false
+  if (effective.skills.length) {
+    skillsValue = ''
+    for (let index = 0; index < effective.skills.length; index++) {
+      const skill = effective.skills[index]!
+      if (index) skillsValue += ', '
+      skillsValue +=
+        skill.state === 'on' ? skill.name : `${skill.name} (${SKILL_STATE_TEXT[skill.state]})`
+      if (skill.state !== 'on') skillsProblem = true
+    }
+  }
+  return [
     {
       label: 'Model',
-      value: `${effective.model.providerModel ? modelDisplayName(effective.model.providerModel) : 'Default'}${inherited(effective.model.source)}${unavailable(effective.model.state)}`,
+      value: `${effective.model.providerModel ? modelDisplayNameCached(effective.model.providerModel) : 'Default'}${inherited(effective.model.source)}${unavailable(effective.model.state)}`,
       problem: effective.model.state === 'unavailable',
     },
     {
@@ -215,17 +293,10 @@ export function effectiveLines(
     },
     {
       label: 'Skills',
-      value: effective.skills.length
-        ? effective.skills
-            .map((skill) =>
-              skill.state === 'on' ? skill.name : `${skill.name} (${SKILL_STATE_TEXT[skill.state]})`
-            )
-            .join(', ')
-        : 'None',
-      problem: effective.skills.some((skill) => skill.state !== 'on'),
+      value: skillsValue,
+      problem: skillsProblem,
     },
   ]
-  return lines
 }
 
 /** The preview's last line: which chats take the change, and which running turns keep theirs. */
