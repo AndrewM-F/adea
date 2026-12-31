@@ -68,6 +68,7 @@ import {
   type SessionExecutionContext,
 } from '../../../../../../../packages/types/src/execution-mode'
 import type { PrerequisiteStatus } from '../../../../../../../packages/types/src/dev-runtime-prerequisites'
+import { RUNTIME_SESSION_WORK_FILES_MAX } from '../../../../../../../packages/types/src/dev-runtime'
 import {
   LOCKED_GUEST_PROBE,
   LOCKED_PROOF_MESSAGES,
@@ -355,11 +356,8 @@ export function parseSbxList(stdout: string): readonly SbxListEntry[] {
   return readSbxList(stdout) ?? []
 }
 
-/**
- * The same, undefined for an answer that cannot be read: that proves no sandbox gone, and one
- * read as missing is deleted without saving its work.
- */
-function readSbxList(stdout: string): readonly SbxListEntry[] | undefined {
+/** The raw entries of `sbx ls --json`, undefined for an answer that is not a list. */
+function readSbxListItems(stdout: string): readonly unknown[] | undefined {
   let parsed: unknown
   try {
     parsed = JSON.parse(stdout.trim() || '[]')
@@ -374,27 +372,69 @@ function readSbxList(stdout: string): readonly SbxListEntry[] | undefined {
         )?.[1]
       : parsed
   const items = listing === null ? [] : listing
-  if (!Array.isArray(items)) return undefined
+  return Array.isArray(items) ? (items as unknown[]) : undefined
+}
+
+/** One listed sandbox's fields, including its mounts. */
+function parseSbxEntry(record: Record<string, unknown>, name: string): SbxListEntry {
+  const status = record.status ?? record.state ?? record.Status ?? record.State
+  const text = typeof status === 'string' ? status.toLowerCase() : ''
+  const mounts = parseSbxMounts(record.mounts ?? record.Mounts)
+  return {
+    name,
+    ...(mounts ? { mounts } : {}),
+    state: /running|^up\b/.test(text)
+      ? 'running'
+      : /stopped|exited|created|^down\b/.test(text)
+        ? 'stopped'
+        : 'other',
+  }
+}
+
+/**
+ * The same, undefined for an answer that cannot be read: that proves no sandbox gone, and one
+ * read as missing is deleted without saving its work.
+ */
+function readSbxList(stdout: string): readonly SbxListEntry[] | undefined {
+  const items = readSbxListItems(stdout)
+  if (!items) return undefined
   const entries: SbxListEntry[] = []
-  for (const item of items as unknown[]) {
+  for (const item of items) {
     if (typeof item !== 'object' || item === null) continue
     const record = item as Record<string, unknown>
     const name = record.name ?? record.Name
-    const status = record.status ?? record.state ?? record.Status ?? record.State
     if (typeof name !== 'string') continue
-    const text = typeof status === 'string' ? status.toLowerCase() : ''
-    const mounts = parseSbxMounts(record.mounts ?? record.Mounts)
-    entries.push({
-      name,
-      ...(mounts ? { mounts } : {}),
-      state: /running|^up\b/.test(text)
-        ? 'running'
-        : /stopped|exited|created|^down\b/.test(text)
-          ? 'stopped'
-          : 'other',
-    })
+    entries.push(parseSbxEntry(record, name))
   }
   return entries
+}
+
+/** One named sandbox from `sbx ls --json`, without parsing every other entry's mounts. */
+function findSbxEntry(stdout: string, name: string): SbxListEntry | 'missing' | 'unknown' {
+  const items = readSbxListItems(stdout)
+  if (!items) return 'unknown'
+  for (const item of items) {
+    if (typeof item !== 'object' || item === null) continue
+    const record = item as Record<string, unknown>
+    const entryName = record.name ?? record.Name
+    if (entryName !== name) continue
+    return parseSbxEntry(record, name)
+  }
+  return 'missing'
+}
+
+/** The names `sbx ls --json` lists, for reconcile, without reading states or mounts. */
+function readSbxListNames(stdout: string): ReadonlySet<string> | undefined {
+  const items = readSbxListItems(stdout)
+  if (!items) return undefined
+  const names = new Set<string>()
+  for (const item of items) {
+    if (typeof item !== 'object' || item === null) continue
+    const record = item as Record<string, unknown>
+    const name = record.name ?? record.Name
+    if (typeof name === 'string') names.add(name)
+  }
+  return names
 }
 
 /** Why an `sbx` step failed, as a provider code the UI can label. */
@@ -1028,33 +1068,50 @@ const SUBMODULES_TAR_SCRIPT = [
 const exportBytes = (stdout: string) => Buffer.from(stdout, 'latin1')
 
 /** The work the status script found, or undefined for an answer it cannot read. */
-export function parseWorkStatus(stdout: string):
-  | (SessionWorkState &
-      Readonly<{
-        uncommitted: number
-        untracked: number
-        commits: number
-        untrackedPaths: string[]
-      }>)
-  | undefined {
+type ParsedWorkStatus = SessionWorkState &
+  Readonly<{
+    uncommitted: number
+    untracked: number
+    commits: number
+    untrackedPaths: string[]
+  }>
+
+export function parseWorkStatus(stdout: string): ParsedWorkStatus | undefined {
+  return parseWorkStatusOutput(stdout, true)
+}
+
+/**
+ * Reads the status script's answer in one pass. Callers that only count work (workState, delete
+ * confirm) pass false for `collectPaths`: they drop the paths, so unquoting every untracked file is
+ * wasted on a very large checkout.
+ */
+function parseWorkStatusOutput(
+  stdout: string,
+  collectPaths: boolean
+): ParsedWorkStatus | undefined {
   const at = stdout.lastIndexOf('@@')
   if (at < 0) return undefined
   const commits = Number.parseInt(stdout.slice(at + 2).trim(), 10)
   if (!Number.isFinite(commits) || commits < 0) return undefined
-  const lines = stdout
-    .slice(0, at)
-    .split(/\r?\n/)
-    .filter((line) => line.trim() !== '')
-  const untrackedPaths = lines
-    .filter((line) => line.startsWith('?? '))
-    .map((line) => unquoteGitPath(line.slice(3)))
-  const uncommitted = lines.length - untrackedPaths.length
-  const files = porcelainPaths(lines)
+  const untrackedPaths: string[] = []
+  const firstLines: string[] = []
+  let lines = 0
+  let untracked = 0
+  for (const line of stdout.slice(0, at).split(/\r?\n/)) {
+    if (line.trim() === '') continue
+    lines += 1
+    if (line.startsWith('?? ')) {
+      untracked += 1
+      if (collectPaths) untrackedPaths.push(unquoteGitPath(line.slice(3)))
+    }
+    if (firstLines.length < RUNTIME_SESSION_WORK_FILES_MAX) firstLines.push(line)
+  }
+  const files = porcelainPaths(firstLines)
   return {
-    dirty: lines.length > 0,
+    dirty: lines > 0,
     unpushed: commits > 0,
-    uncommitted,
-    untracked: untrackedPaths.length,
+    uncommitted: lines - untracked,
+    untracked,
     commits,
     untrackedPaths,
     ...(files.length ? { files } : {}),
@@ -1641,9 +1698,7 @@ export function createSandboxExecutionProvider(
       return 'unknown'
     }
     if (result.exitCode !== 0) return 'unknown'
-    const entries = readSbxList(result.stdout)
-    if (!entries) return 'unknown'
-    return entries.find((entry) => entry.name === name) ?? 'missing'
+    return findSbxEntry(result.stdout, name)
   }
 
   /** The counts of `OTHER_COMMITS_SCRIPT`; undefined when the guest does not answer them. */
@@ -1705,9 +1760,8 @@ export function createSandboxExecutionProvider(
       return []
     }
     if (result.exitCode !== 0) return []
-    const entries = readSbxList(result.stdout)
-    if (!entries) return []
-    const present = new Set(entries.map((entry) => entry.name))
+    const present = readSbxListNames(result.stdout)
+    if (!present) return []
     const gone: string[] = []
     for (const record of pending) {
       if (inFlight.has(record.sessionId)) continue
@@ -3002,7 +3056,7 @@ export function createSandboxExecutionProvider(
       if (!record.guestPath) return undefined
       const result = await readWork(record)
       if (result.exitCode !== 0) return undefined
-      const work = parseWorkStatus(result.stdout)
+      const work = parseWorkStatusOutput(result.stdout, false)
       if (!work) return undefined
       const { untrackedPaths: _paths, ...state } = work
       return state
@@ -3035,7 +3089,7 @@ export function createSandboxExecutionProvider(
           await stopSandbox(record).catch(() => undefined)
         }
         if (result.exitCode !== 0) return undefined
-        const work = parseWorkStatus(result.stdout)
+        const work = parseWorkStatusOutput(result.stdout, false)
         if (!work || !more) return undefined
         const { untrackedPaths: _paths, ...state } = work
         const commits = (kept ? 0 : work.commits) + more.others
