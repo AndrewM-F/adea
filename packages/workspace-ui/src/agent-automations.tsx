@@ -49,6 +49,7 @@ import {
   latestRuns,
   missedText,
   nextOccurrences,
+  reconcileRecords,
   runLink,
   runOutcome,
   scheduleText,
@@ -88,12 +89,19 @@ const RECENT_RUNS = 10
 const OPEN_STORAGE_PREFIX = 'adea:agent-automations-open:v1:'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+const SHORT_TIME = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
+const SHORT_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 /** `8:00 AM` today, `Dec 12` before. */
 function shortWhen(iso: string, now = new Date()): string {
   const at = new Date(iso)
-  return at.toDateString() === now.toDateString()
-    ? at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-    : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const sameDay = at.toDateString() === now.toDateString()
+  try {
+    return sameDay ? SHORT_TIME.format(at) : SHORT_DATE.format(at)
+  } catch {
+    return sameDay
+      ? at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+      : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  }
 }
 
 const RUN_TONES: Readonly<Record<RunTone, StatusTone>> = {
@@ -193,9 +201,10 @@ export function AgentAutomations(props: {
         service.runs(workspaceId).catch(() => [] as readonly AutomationRun[]),
       ])
       if (!current(asked, askedScope)) return
-      setAutomations(list)
+      // Keep the records already shown when a poll returns the same values as fresh objects.
+      setAutomations((shown) => reconcileRecords(shown, list, (entry) => entry.automationId))
       setUnread(undefined)
-      setAllRuns(every)
+      setAllRuns((shown) => reconcileRecords(shown, every, (entry) => entry.runId))
       const open = openId()
       if (open && !list.some((entry) => entry.automationId === open)) show(undefined)
     } catch (failure) {
@@ -212,7 +221,9 @@ export function AgentAutomations(props: {
     try {
       const answer = await props.service.runs(workspaceId, automationId)
       if (current(asked, askedScope) && openId() === automationId)
-        setRuns(answer.slice(0, RECENT_RUNS))
+        setRuns((shown) =>
+          reconcileRecords(shown, answer.slice(0, RECENT_RUNS), (entry) => entry.runId)
+        )
     } catch (failure) {
       if (current(asked, askedScope) && openId() === automationId) {
         setRuns((shown) => shown ?? [])
@@ -317,9 +328,10 @@ export function AgentAutomations(props: {
 
   const grouped = createMemo(() => groupAutomations(automations() ?? []))
   const lastRuns = createMemo(() => latestRuns(allRuns()))
-  const openAutomation = createMemo(() =>
-    automations()?.find((entry) => entry.automationId === openId())
-  )
+  const openAutomation = createMemo(() => {
+    const id = openId()
+    return id === undefined ? undefined : automations()?.find((entry) => entry.automationId === id)
+  })
 
   // A change answered after a switch belongs to the agent or workspace it was made in: dropped.
   const act = async <T,>(key: string, change: () => Promise<T>): Promise<T | undefined> => {
@@ -824,11 +836,10 @@ function cadenceText(automation: Automation): string {
   const schedule = automation.spec.schedule
   const state = automationSwitch(automation)
   if (!schedule) return automation.webhook ? 'When a webhook arrives' : 'Run by hand'
-  const cadence = `${scheduleText(schedule)} · ${schedule.timeZone}`
-  if (state === 'off') return `Off · ${cadence}`
+  if (state === 'off') return `Off · ${scheduleText(schedule)} · ${schedule.timeZone}`
   return automation.nextRunAt
     ? `Next ${zonedTime(automation.nextRunAt, schedule.timeZone)} · ${scheduleText(schedule)}`
-    : cadence
+    : `${scheduleText(schedule)} · ${schedule.timeZone}`
 }
 
 function AutomationRow(props: {
