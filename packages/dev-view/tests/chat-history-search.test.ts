@@ -169,6 +169,138 @@ describe('searchConversationHistory', () => {
       virtualSearchRows([...page.items, ...next.items], { start: 1, visible: 1, overscan: 0 })
     ).toHaveLength(1)
   })
+
+  test('reuses ordered rows across equivalent inputs and rebuilds when records change', () => {
+    const mutableSession = { ...session, displayName: 'Deploy planning' }
+    const secondSession = { ...session, id: 'session-2', displayName: 'Second search title' }
+    const mutableRun = { ...run }
+    const firstEvents = [event({ eventId: 'a-1', seq: '1', payload: { text: 'deploy alpha' } })]
+    const secondEvents = [
+      event({
+        runtimeSessionId: secondSession.id,
+        eventId: 'b-1',
+        seq: '1',
+        occurredAt: '2026-09-22T10:00:20.000Z',
+        payload: { text: 'deploy beta' },
+      }),
+    ]
+    const events = new Map<string, RuntimeEvent[]>([
+      [mutableSession.id, firstEvents],
+      [secondSession.id, secondEvents],
+    ])
+    const input = {
+      sessions: [mutableSession, secondSession],
+      runs: [mutableRun],
+      events,
+      query: 'deploy',
+      limit: 10,
+    }
+    const initial = searchConversationHistory(input)
+    expect(initial.totalMatches).toBe(3)
+    const wrapped = searchConversationHistory({
+      ...input,
+      sessions: [...input.sessions],
+      runs: [...input.runs],
+      events: new Map(events),
+    })
+    expect(wrapped.items.map((row) => row.id)).toEqual(initial.items.map((row) => row.id))
+    expect(wrapped.items.every((row, index) => row === initial.items[index])).toBe(true)
+
+    firstEvents.push(
+      event({
+        eventId: 'a-2',
+        seq: '2',
+        occurredAt: '2026-09-22T10:00:30.000Z',
+        payload: { text: 'deploy gamma' },
+      })
+    )
+    expect(searchConversationHistory(input).items[0]?.id).toBe('event:a-2')
+    firstEvents.pop()
+    expect(searchConversationHistory(input).items.map((row) => row.id)).toEqual(
+      initial.items.map((row) => row.id)
+    )
+
+    mutableSession.displayName = 'Renamed release title'
+    events.set(secondSession.id, [
+      event({
+        runtimeSessionId: secondSession.id,
+        eventId: 'b-2',
+        seq: '2',
+        occurredAt: '2026-09-22T10:00:40.000Z',
+        payload: { text: 'deploy delta' },
+      }),
+      ...secondEvents,
+    ])
+    expect(searchConversationHistory({ ...input, query: 'release' }).totalMatches).toBe(2)
+    expect(
+      searchConversationHistory({ ...input, query: 'delta', matchOn: 'preview' }).items.map(
+        (row) => row.id
+      )
+    ).toEqual(['event:b-2'])
+
+    mutableRun.state = 'cancelled'
+    mutableRun.startedAt = undefined
+    expect(
+      searchConversationHistory({ ...input, query: 'cancelled', matchOn: 'preview' }).items.map(
+        (row) => row.id
+      )
+    ).toEqual(['run:run-2'])
+  })
+
+  test('keeps tie order, unicode folding and literal queries across cached searches', () => {
+    const events = new Map([
+      [
+        session.id,
+        [
+          event({
+            eventId: 'c',
+            seq: '3',
+            occurredAt: '2026-09-22T10:00:10.000Z',
+            payload: { text: 'éclair λambda [.* deploy' },
+          }),
+          event({
+            eventId: 'a',
+            seq: '1',
+            occurredAt: '2026-09-22T10:00:10.000Z',
+            payload: { text: 'éclair λambda [.* deploy' },
+          }),
+          event({
+            eventId: 'b',
+            seq: '2',
+            occurredAt: '2026-09-22T10:00:10.000Z',
+            payload: { text: 'éclair λambda [.* deploy' },
+          }),
+          event({
+            eventId: 'bad',
+            seq: 'not-a-number',
+            occurredAt: '2026-09-22T10:00:05.000Z',
+            payload: { text: 'éclair λambda [.* deploy' },
+          }),
+        ],
+      ],
+    ])
+    const input = {
+      sessions: [session],
+      runs: [],
+      events,
+      query: 'ÉCLAIR',
+      matchOn: 'preview' as const,
+      limit: 1,
+    }
+    const first = searchConversationHistory(input)
+    expect(first.totalMatches).toBe(4)
+    expect(first.items.map((row) => row.id)).toEqual(['event:c'])
+    const next = searchConversationHistory({ ...input, cursor: first.nextCursor })
+    expect(next.items.map((row) => row.id)).toEqual(['event:b'])
+    expect(searchConversationHistory({ ...input, query: 'ΛAMBDA' }).totalMatches).toBe(4)
+    const literal = searchConversationHistory({ ...input, query: '[.*', limit: 10 })
+    expect(literal.items.map((row) => row.id)).toEqual([
+      'event:c',
+      'event:b',
+      'event:a',
+      'event:bad',
+    ])
+  })
 })
 
 describe('exportTranscriptWindow', () => {
