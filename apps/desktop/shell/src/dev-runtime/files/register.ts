@@ -2012,20 +2012,28 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw error
       })
       // Attach the live file identity where the file still exists; a match
-      // whose file vanished between match and identity fill is dropped.
+      // whose file vanished between match and identity fill is dropped. Every
+      // match in one file shares its path proof and identity read: a page of
+      // 10,000 matches across 1,000 files otherwise resolves, guards, and
+      // lstats every path once per match instead of once per file.
       const resolved: SearchMatch[] = []
+      const fileProofs = new Map<string, { identity: FileIdentity } | null>()
       for (const match of matches) {
-        try {
-          const absolute = resolveTargetPath(canonicalRoot, match.path.relativePath)
-          guardPath(absolute)
-          const stats = bigintLstat(absolute)
-          resolved.push({
-            ...match,
-            identity: stats ? fileIdentityOf(stats) : { ...ABSENT_IDENTITY },
-          })
-        } catch {
-          // Vanished; drop.
+        const relativePath = match.path.relativePath
+        let proof = fileProofs.get(relativePath)
+        if (proof === undefined) {
+          try {
+            const absolute = resolveTargetPath(canonicalRoot, relativePath)
+            guardPath(absolute)
+            const stats = bigintLstat(absolute)
+            proof = { identity: stats ? fileIdentityOf(stats) : { ...ABSENT_IDENTITY } }
+          } catch {
+            proof = null
+          }
+          fileProofs.set(relativePath, proof)
         }
+        if (proof === null) continue
+        resolved.push({ ...match, identity: { ...proof.identity } })
       }
       const hasMore = resolved.length > start + limit
       const page: SearchPage = {
