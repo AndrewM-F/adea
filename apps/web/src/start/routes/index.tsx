@@ -11,31 +11,29 @@ import { startExternalLinkHandoff } from '../../lib/desktop-external-links'
 import { ENTRY_ACCESS_HEADER } from '../http-policy.ts'
 import { workspaceMount } from '../workspace-mount-lazy'
 import { WorkspaceEntryLoading } from '../../components/workspace-entry-loading'
+import { afterFirstPaint } from '../../lib/startup-marks'
 
 // The desktop app and local development render the workspace here. The deployed site is Octy
 // alone: the worker sends its root to /home, and its build carries no workspace at all.
 const WorkspaceMount = workspaceMount(WorkspaceEntryLoading)
 
-// Packaged desktop only: the workspace sits several lazy chunks below this
-// route (mount, navigation entry, desktop entry, then the default Agent view),
-// and each one is otherwise found only after the one above it has loaded and
-// rendered. Starting them all at once lets them download and evaluate in
-// parallel with the startup RPCs instead of one after another; nothing else is
-// on screen yet, so there is no first paint to protect. The specifiers match
-// the lazy boundaries, so the module map deduplicates the later imports. The
-// build-time constant lets the server and web builds drop these imports.
+// Packaged desktop only: warm the workspace shell after the loading placeholder
+// has painted, so the document's first frame is not held behind parsing the
+// next lazy chunks. The chosen app region is warmed by workspace-entry from the
+// stored rail preference; loading both Agent and Home here would fetch a view
+// the launch does not open. The specifiers match the lazy boundaries, so the
+// module map deduplicates the later imports.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 if (__ADEA_DESKTOP_COMPONENTS__ && !import.meta.env.SSR && isDesktopRuntime()) {
-  void import('../workspace-mount')
-  void import('../../components/workspace-navigation-entry')
-  void import('../../components/desktop-workspace-entry')
-  // The Agent app's own region loader: the import its region mounts with.
-  void import('@adea-ai/apps').then(({ agentApp }) => agentApp.main?.())
-  void import('@adea-ai/workspace-ui/home-view')
   startRendererStorageCarryOver()
   startExternalLinkHandoff()
   startDropGuard()
   if (import.meta.env.DEV) startDevControlBridge()
+  afterFirstPaint(() => {
+    void import('../workspace-mount').catch(() => undefined)
+    void import('../../components/workspace-navigation-entry').catch(() => undefined)
+    void import('../../components/desktop-workspace-entry').catch(() => undefined)
+  })
 }
 
 /**

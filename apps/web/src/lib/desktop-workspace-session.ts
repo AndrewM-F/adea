@@ -460,6 +460,11 @@ export async function openDesktopWorkspaceForStartup(options: {
   wait?(ms: number): Promise<void>
   /** Resolves when the connection may be back. Absent: the delays are all there is. */
   reconnected?(): Promise<void>
+  /**
+   * Resolves once the local workspace has painted. A saved sign-in is checked behind the local
+   * workspace only after this, so its network read never competes with the first local frame.
+   */
+  waitForFirstPaint?(): Promise<void>
 }): Promise<{ signedIn?: Promise<void> }> {
   if (!options.requestIsCurrent()) return {}
   const opened = await options.openLocal().catch(() => false)
@@ -482,9 +487,12 @@ async function restoreSignInBehindLocal(options: {
   retryDelaysMs?: readonly number[]
   wait?(ms: number): Promise<void>
   reconnected?(): Promise<void>
+  waitForFirstPaint?(): Promise<void>
 }): Promise<void> {
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   const delays = options.retryDelaysMs ?? STARTUP_RESTORE_RETRY_MS
+  await options.waitForFirstPaint?.().catch(() => undefined)
+  if (!options.requestIsCurrent()) return
   let restored = await options.restore().catch(() => undefined)
   // Offline: the sign-in is kept but unchecked, so it is checked again a few times.
   // Unreadable: the local workspace stays exactly as it is.

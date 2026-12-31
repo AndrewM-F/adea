@@ -28,6 +28,7 @@ window.happyDOM.setURL('https://adea.test/?view=virtual&roomDesigner=1&character
 const warmTargets = [
   'workspace-navigation-entry',
   'conventional-workspace-entry',
+  'home-app-view',
   'workspace-shell',
   'room-designer-entry',
   'character-designer-entry',
@@ -35,11 +36,12 @@ const warmTargets = [
 
 /** The chunk imports the entry actually performed, in request order. */
 const requested: string[] = []
-// The Agent and Virtual views are their apps' main regions in packages/apps (as built, which is
-// what the entry's `@adea-ai/apps` import resolves to here); the rest are web components.
+// The Agent, Home and Virtual views are their apps' main regions in packages/apps (as built, which
+// is what the entry's `@adea-ai/apps` import resolves to here); the rest are web components.
 const appViews: Record<string, string> = {
   'conventional-workspace-entry':
     '../../../packages/apps/dist/agent/conventional-workspace-entry.js',
+  'home-app-view': '../../../packages/apps/dist/home/home-app-view.js',
   'workspace-shell': '../../../packages/apps/dist/virtual/workspace-shell.js',
 }
 const specifier = (name: string) =>

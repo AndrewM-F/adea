@@ -608,10 +608,12 @@ keyring.
 - Every save or clear of the signed-in session (a sign-in, a refresh, a sign-out) reconciles the
   machine's Pi device manager once the store has it (`desktop-session-writes.ts`), so its relay
   rounds present the rotated credential at once; Adea refuses the retired one.
-- A startup restore that cannot check the saved sign-in (offline, or the vault did not answer
-  within its startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds, then each
-  minute and as soon as the computer reports a connection, for as long as the window is open. A
-  workspace that did not open behind the local one is tried again the same way.
+- A startup restore behind an opened local workspace begins only after that workspace has painted
+  ready, so reading and refreshing the saved sign-in never competes with the local first frame. A
+  restore that cannot check the saved sign-in (offline, or the vault did not answer within its
+  startup timeout) keeps it and checks again after 3, 10, 30 and 60 seconds, then each minute and
+  as soon as the computer reports a connection, for as long as the window is open. A workspace that
+  did not open behind the local one is tried again the same way.
 - Finishing a sign-in gives the code exchange 30 seconds; after that it ends as an unreachable
   server does, with a toast and Sign in.
 - A window opening its cloud workspace gives each request 15 seconds; a connection that hangs then

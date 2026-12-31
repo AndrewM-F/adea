@@ -84,6 +84,59 @@ test('eligible local workspace opens before a saved Adea login is read or refres
   expect(fixture.state().clears).toBe(0)
 })
 
+test('a saved sign-in behind the local workspace waits for its first painted frame', async () => {
+  let releasePaint!: () => void
+  const painted = new Promise<void>((resolve) => (releasePaint = resolve))
+  const calls: string[] = []
+  const { signedIn } = await openDesktopWorkspaceForStartup({
+    requestIsCurrent: () => true,
+    openLocal: async () => {
+      calls.push('local')
+      return true
+    },
+    waitForFirstPaint: async () => {
+      calls.push('wait')
+      await painted
+      calls.push('painted')
+    },
+    restore: async () => {
+      calls.push('restore')
+      return { status: 'unauthenticated' }
+    },
+    openRestored: async () => undefined,
+  })
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(calls).toEqual(['local', 'wait'])
+  releasePaint()
+  await signedIn
+  expect(calls).toEqual(['local', 'wait', 'painted', 'restore'])
+})
+
+test('a refused local scope does not wait for a first paint before restoring', async () => {
+  const calls: string[] = []
+  const task = openDesktopWorkspaceForStartup({
+    requestIsCurrent: () => true,
+    openLocal: async () => {
+      calls.push('local')
+      return false
+    },
+    waitForFirstPaint: async () => {
+      calls.push('wait')
+      throw new Error('must not wait')
+    },
+    restore: async () => {
+      calls.push('restore')
+      return { status: 'unauthenticated' }
+    },
+    openRestored: async () => {
+      calls.push('opened')
+    },
+  })
+  await task
+  expect(calls).toEqual(['local', 'restore', 'opened'])
+})
+
 test('a delayed saved sign-in does not unmount a local workspace already in use', async () => {
   const fixture = restoring()
   const opened: string[] = []
