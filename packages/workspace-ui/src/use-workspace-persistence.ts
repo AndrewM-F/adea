@@ -17,9 +17,10 @@ import { createWorkspaceStatePersister } from './workspace-state-persister'
 import {
   browserWorkspacePersistenceStorage,
   conflictsInvolving,
+  createWorkspacePersistenceReadCache,
   createWorkspacePersistenceWriter,
   emptyPersistedWorkspaceState,
-  readWorkspacePersistenceSnapshot,
+  readWorkspacePersistenceSnapshotCached,
   workspacePersistenceRecordPrefix,
   type PersistedWorkspaceState,
   type WorkspacePersistenceOwner,
@@ -107,18 +108,20 @@ export function resolveWorkspacePersistenceOwner(
   return id ? { kind: 'principal', id } : undefined
 }
 
-// From a plain snapshot of the state (a store listener's, or `workspaceStore.snapshot()`).
+// From a plain snapshot of the state (a store listener's, or `workspaceStore.snapshot()`). The
+// nested collections are immutable in Solid snapshots; the storage writer copies them only on an
+// actual write, so debounced/unchanged saves do not clone a large drafts map.
 function persistedState(state: WorkspaceState): PersistedWorkspaceState {
   return {
     activeSurface: state.activeSurface,
-    collapsedProjectIds: [...state.collapsedProjectIds],
-    drafts: { ...state.drafts },
+    collapsedProjectIds: state.collapsedProjectIds,
+    drafts: state.drafts,
     selectedAgentId: state.selectedAgentId,
     selectedChannelId: state.selectedChannelId,
     selectedProjectId: state.selectedProjectId,
     selectedTaskId: state.selectedTaskId,
     selectedWorkspaceId: state.selectedWorkspaceId,
-    sidebarGroupBy: { ...state.sidebarGroupBy },
+    sidebarGroupBy: state.sidebarGroupBy,
     threadRootMessageId: state.threadRootMessageId,
   }
 }
@@ -172,8 +175,11 @@ function createPersistenceCoordinator() {
     for (const lease of leases.values()) lease.setStatus(visibleStatus)
   }
 
-  const hasRunnableRetiredSessions = () =>
-    [...retiredSessions.values()].some((session) => session.ownerKey !== sessionOnlyOwnerKey)
+  const hasRunnableRetiredSessions = () => {
+    for (const session of retiredSessions.values())
+      if (session.ownerKey !== sessionOnlyOwnerKey) return true
+    return false
+  }
 
   const cancelRetiredRetryIfPaused = () => {
     if (hasRunnableRetiredSessions() || retiredRetry === undefined) return
@@ -230,13 +236,16 @@ function createPersistenceCoordinator() {
     }
   }
 
-  const hasRetiredOwner = (key: string) =>
-    [...retiredSessions.values()].some((session) => session.ownerKey === key)
+  const hasRetiredOwner = (key: string) => {
+    for (const session of retiredSessions.values()) if (session.ownerKey === key) return true
+    return false
+  }
 
   const activate = (owner: WorkspacePersistenceOwner, key: string): boolean => {
     resetPersistedState()
     const storage = browserWorkspacePersistenceStorage()
-    const snapshot = readWorkspacePersistenceSnapshot(storage, owner)
+    const readCache = createWorkspacePersistenceReadCache()
+    const snapshot = readWorkspacePersistenceSnapshotCached(storage, owner, readCache)
     if (!storage || snapshot.problem === 'storage-read-failed') {
       // Do not restore defaults or write a fresh record when local storage is
       // unavailable or the owner's records could not be read: a newer empty
@@ -261,7 +270,8 @@ function createPersistenceCoordinator() {
       storage,
       owner,
       writerId,
-      workspaceStore.snapshot().drafts
+      snapshot.state.drafts,
+      { readCache, initialSnapshot: snapshot }
     )
     let sessionActive = true
     let remainingWriteRetries = ACTIVE_WRITE_RETRY_LIMIT
@@ -275,8 +285,8 @@ function createPersistenceCoordinator() {
         persister.flush()
       }, STORAGE_READ_RETRY_MS)
     }
-    persister = createWorkspaceStatePersister<PersistedWorkspaceState>((state) => {
-      const result = write(state)
+    persister = createWorkspaceStatePersister<PersistedWorkspaceState>((pending) => {
+      const result = write(persistedState(pending as WorkspaceState))
       if (sessionActive) {
         publishStatus({
           conflicts: conflictsInvolving(result.conflicts, writerId),
@@ -291,12 +301,12 @@ function createPersistenceCoordinator() {
       }
       return result.saved
     })
-    const writeNow = (state: WorkspaceState) => {
+    const writeNow = (state: WorkspaceState | PersistedWorkspaceState) => {
       remainingWriteRetries = ACTIVE_WRITE_RETRY_LIMIT
       cancelActiveWriteRetry()
-      persister.save(persistedState(state))
+      persister.save(state)
     }
-    writeNow(workspaceStore.snapshot())
+    writeNow(snapshot.state)
     // The store owns the subscription, so a lease may reconcile from an onSettled or an effect
     // (where no primitive may be made); `unsubscribe` ends it with the session.
     const unsubscribe = workspaceStore.subscribe(writeNow)
@@ -305,6 +315,7 @@ function createPersistenceCoordinator() {
       return persister.flush()
     }
     if (typeof window !== 'undefined') {
+      const recordPrefix = workspacePersistenceRecordPrefix(owner)
       const flushWhenHidden = () => {
         if (document.visibilityState === 'hidden') {
           flushLatest()
@@ -322,11 +333,11 @@ function createPersistenceCoordinator() {
           activeOwnerKey !== key ||
           sessionOnlyOwnerKey === key ||
           event.storageArea !== storage ||
-          (event.key !== null && !event.key.startsWith(workspacePersistenceRecordPrefix(owner)))
+          (event.key !== null && !event.key.startsWith(recordPrefix))
         )
           return
 
-        const latest = readWorkspacePersistenceSnapshot(storage, owner)
+        const latest = readWorkspacePersistenceSnapshotCached(storage, owner, readCache)
         if (latest.problem) {
           publishStatus({
             ...currentStatus,
