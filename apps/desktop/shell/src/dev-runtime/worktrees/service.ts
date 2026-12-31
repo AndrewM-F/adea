@@ -455,6 +455,111 @@ export function repoCommonDirFor(repo: Pick<RepoRecord, 'canonicalRoot' | 'layou
   return repo.layout === 'bare_managed' ? repo.canonicalRoot : join(repo.canonicalRoot, '.git')
 }
 
+async function observeBranchFacts(input: {
+  branch?: string
+  headSha?: string
+  cwd: string
+}): Promise<{
+  headSha?: string
+  upstreamKnown: boolean
+  ahead: number | null
+  behind: number | null
+  unpushedCommits: number | null
+}> {
+  let headSha = input.headSha
+  let upstreamKnown = false
+  let ahead: number | null = null
+  let behind: number | null = null
+  const branch = input.branch
+  // Only measured without an upstream (`ahead` covers the upstream case);
+  // null when it cannot be measured, so cleanup fails closed.
+  let unpushedCommits: number | null = branch ? 0 : null
+  if (!branch)
+    return {
+      ...(headSha !== undefined ? { headSha } : {}),
+      upstreamKnown,
+      ahead,
+      behind,
+      unpushedCommits,
+    }
+  const cwdRepo = { cwd: input.cwd }
+  let upstream = ''
+  let combinedRead = false
+  if (branch.startsWith('refs/')) {
+    // The branch tip and its upstream ref come from the same ref-store read. Full refnames only:
+    // a short name also means a tag, a file or a folder called the same.
+    const info = await runGit(
+      ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(upstream)', branch],
+      cwdRepo
+    )
+    if (info.exitCode === 0) {
+      const line = info.stdout.split('\n').find((entry) => entry.startsWith(`${branch}\u0000`))
+      if (line !== undefined) {
+        const fields = line.split('\u0000')
+        const [, objectname, upstreamRef] = fields
+        if (fields.length === 3 && objectname !== undefined && objectname !== '') {
+          // The branch as it is now: the record keeps the commit the worktree was made from.
+          headSha = objectname
+          upstream = (upstreamRef ?? '').trim()
+          combinedRead = true
+        }
+      }
+    }
+  }
+  if (!combinedRead) {
+    // Only the complete combined row is trusted; a failed or incomplete probe falls back to the
+    // prior separate reads so a stale recorded HEAD is never reported as current.
+    const tip = await runGit(['rev-parse', '--verify', '--quiet', branch], cwdRepo)
+    if (tip.exitCode === 0) headSha = tip.stdout.trim()
+    upstream = (
+      await runGit(['for-each-ref', '--format=%(upstream)', branch], cwdRepo)
+    ).stdout.trim()
+  }
+  upstreamKnown =
+    upstream !== '' &&
+    (await runGit(['rev-parse', '--verify', '--quiet', upstream], cwdRepo)).exitCode === 0
+  if (upstreamKnown) {
+    const count = await runGit(
+      ['rev-list', '--left-right', '--count', `${branch}...${upstream}`, '--'],
+      cwdRepo
+    )
+    if (count.exitCode === 0) {
+      const [left, right] = count.stdout.trim().split('\t')
+      ahead = Number(left)
+      behind = Number(right)
+    }
+  } else {
+    // A branch that only points to another one keeps nothing once that one is deleted.
+    const links = await runGit(
+      ['for-each-ref', '--format=%(if)%(symref)%(then)%(refname:lstrip=2)%(end)', 'refs/heads'],
+      cwdRepo
+    )
+    const skipped = [branch.replace(/^refs\/heads\//, ''), ...links.stdout.trim().split(/\n+/)]
+    const unpushed = await runGit(
+      [
+        'rev-list',
+        '--count',
+        branch,
+        '--not',
+        '--remotes',
+        ...skipped.filter((name) => name !== '').map((name) => `--exclude=${name}`),
+        '--branches',
+        '--',
+      ],
+      cwdRepo
+    )
+    const count = unpushed.stdout.trim()
+    unpushedCommits = unpushed.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
+  }
+  return {
+    ...(headSha !== undefined ? { headSha } : {}),
+    upstreamKnown,
+    ahead,
+    behind,
+    unpushedCommits,
+  }
+}
+
 async function observeGitFacts(input: {
   record: WorktreeRecord
   repo: RepoRecord
@@ -478,71 +583,48 @@ async function observeGitFacts(input: {
     )
   const { dirty, untracked, conflicted } = parsePorcelainStatus(statusOut.stdout)
   const branch = input.record.branchRef
-  const cwdRepo = { cwd: input.repo.canonicalRoot }
-  let headSha = input.record.headSha
-  let upstreamKnown = false
-  let ahead: number | null = null
-  let behind: number | null = null
-  // Only measured without an upstream (`ahead` covers the upstream case);
-  // null when it cannot be measured, so cleanup fails closed.
-  let unpushedCommits: number | null = branch ? 0 : null
-  if (branch) {
-    // Always the full refname: a short name also means a tag, a file or a folder called the same.
-    const tip = await runGit(['rev-parse', '--verify', '--quiet', branch], cwdRepo)
-    // The branch as it is now: the record keeps the commit the worktree was made from.
-    if (tip.exitCode === 0) headSha = tip.stdout.trim()
-    const upstream = (
-      await runGit(['for-each-ref', '--format=%(upstream)', branch], cwdRepo)
-    ).stdout.trim()
-    upstreamKnown =
-      upstream !== '' &&
-      (await runGit(['rev-parse', '--verify', '--quiet', upstream], cwdRepo)).exitCode === 0
-    if (upstreamKnown) {
-      const count = await runGit(
-        ['rev-list', '--left-right', '--count', `${branch}...${upstream}`, '--'],
-        cwdRepo
-      )
-      if (count.exitCode === 0) {
-        const [left, right] = count.stdout.trim().split('\t')
-        ahead = Number(left)
-        behind = Number(right)
-      }
-    } else {
-      // A branch that only points to another one keeps nothing once that one is deleted.
-      const links = await runGit(
-        ['for-each-ref', '--format=%(if)%(symref)%(then)%(refname:lstrip=2)%(end)', 'refs/heads'],
-        cwdRepo
-      )
-      const skipped = [branch.replace(/^refs\/heads\//, ''), ...links.stdout.trim().split(/\n+/)]
-      const unpushed = await runGit(
-        [
-          'rev-list',
-          '--count',
-          branch,
-          '--not',
-          '--remotes',
-          ...skipped.filter((name) => name !== '').map((name) => `--exclude=${name}`),
-          '--branches',
-          '--',
-        ],
-        cwdRepo
-      )
-      const count = unpushed.stdout.trim()
-      unpushedCommits = unpushed.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
-    }
+  // The status read is the one gate that must fail before anything else runs:
+  // every probe below is read-only, so they overlap once it has answered.
+  const launch = <T>(promise: Promise<T>): Promise<T> => {
+    promise.catch(() => undefined)
+    return promise
   }
-  const entries = await discoverWorktrees(input.repo.canonicalRoot)
+  const branchFacts = launch(
+    observeBranchFacts({
+      ...(branch !== undefined ? { branch } : {}),
+      ...(input.record.headSha !== undefined ? { headSha: input.record.headSha } : {}),
+      cwd: input.repo.canonicalRoot,
+    })
+  )
+  const entriesPromise = launch(discoverWorktrees(input.repo.canonicalRoot))
+  const registration = launch(proveWorktreeRegistration(input.record.canonicalRoot))
+  const detachedPromise = launch(
+    folderMissing
+      ? entriesPromise.then((entries) => {
+          // Git still names the commit a deleted folder was at, until its registration goes.
+          const listed = entries.find((entry) => samePath(entry.path, input.record.canonicalRoot))
+          return listed?.head ? countDetachedCommits(input.repo.canonicalRoot, listed.head) : 0
+        })
+      : countDetachedCommits(cwd)
+  )
+  const submodulePromise = launch(
+    folderMissing ? Promise.resolve([]) : listSubmoduleWork(cwd, input.record.baseSha, registration)
+  )
+  const hiddenPromise = launch(folderMissing ? Promise.resolve([]) : listHiddenChanges(cwd))
+
+  const branchState = await branchFacts
+  const entries = await entriesPromise
   // ADEA's own prepared checkouts (`.adea-prepared`, locked) are never a person's worktree: a
-  // base directory inside the checkout must not read them as nested work (#348 Q05). A row whose
-  // folder is gone holds no work either.
+  // base directory inside the checkout must not read them as nested work (#348 Q05). Membership
+  // checks come before `existsSync`: unrelated siblings must not be stat'ed.
   const nested = entries
     .map((entry) => entry.path)
     .filter(
       (path) =>
         !isPreparedPath(path) &&
-        existsSync(path) &&
         !samePath(path, input.record.canonicalRoot) &&
-        isPathInside(input.record.canonicalRoot, path)
+        isPathInside(input.record.canonicalRoot, path) &&
+        existsSync(path)
     )
   const headBranch = input.record.branchRef?.replace('refs/heads/', '')
   const isDefaultBranch =
@@ -553,33 +635,30 @@ async function observeGitFacts(input: {
     headBranch !== undefined && (input.protectedBranches ?? []).includes(headBranch)
   let gitdirProven = false
   try {
-    gitdirProven = (await proveWorktreeRegistration(input.record.canonicalRoot)) !== null
+    gitdirProven = (await registration) !== null
   } catch {
     gitdirProven = false
   }
   const listed = entries.find((entry) => samePath(entry.path, input.record.canonicalRoot))
-  // Git still names the commit a deleted folder was at, until its registration goes.
-  const detachedCommits = folderMissing
-    ? listed?.head
-      ? await countDetachedCommits(input.repo.canonicalRoot, listed.head)
-      : 0
-    : await countDetachedCommits(cwd)
+  const detachedCommits = await detachedPromise
+  const submoduleWork = await submodulePromise
+  const hiddenChanges = await hiddenPromise
   return {
-    ...(headSha !== undefined ? { headSha } : {}),
+    ...(branchState.headSha !== undefined ? { headSha: branchState.headSha } : {}),
     dirty,
     untracked,
     conflicted,
-    upstreamKnown,
-    ahead,
-    behind,
-    unpushedCommits,
+    upstreamKnown: branchState.upstreamKnown,
+    ahead: branchState.ahead,
+    behind: branchState.behind,
+    unpushedCommits: branchState.unpushedCommits,
     detachedCommits,
     isDefaultBranch,
     isProtectedBranch,
     nestedWorktrees: nested,
     gitdirProven,
-    submoduleWork: folderMissing ? [] : await listSubmoduleWork(cwd, input.record.baseSha),
-    hiddenChanges: folderMissing ? [] : await listHiddenChanges(cwd),
+    submoduleWork,
+    hiddenChanges,
     locked: listed?.locked ?? false,
     folderMissing,
   }
@@ -614,7 +693,11 @@ async function listHiddenChanges(cwd: string): Promise<string[] | null> {
  * committed as a plain folder, which `.gitmodules` does not name. Removing the worktree removes them
  * too, and git shows none of it when `submodule.<name>.ignore` is set.
  */
-async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[] | null> {
+async function listSubmoduleWork(
+  cwd: string,
+  baseSha?: string,
+  registration?: Promise<Awaited<ReturnType<typeof proveWorktreeRegistration>>>
+): Promise<string[] | null> {
   // Filtered by git's own shell: the whole index of a large repository is more than a child may print.
   const links = await runGit(
     [
@@ -682,7 +765,7 @@ async function listSubmoduleWork(cwd: string, baseSha?: string): Promise<string[
       work.push(path)
   }
   // A submodule the checked-out branch no longer has keeps its commits here all the same.
-  const gitDir = (await proveWorktreeRegistration(cwd))?.gitDir
+  const gitDir = (await (registration ?? proveWorktreeRegistration(cwd)))?.gitDir
   for (const { name, dir } of gitDir ? submoduleGitDirs(join(gitDir, 'modules')) : []) {
     if (work.includes(name) || [...read].some((known) => isPathInside(known, dir))) continue
     const env = { GIT_DIR: dir, GIT_WORK_TREE: '.' }
@@ -773,14 +856,18 @@ function folderDeleted(path: string): boolean {
  * so no branch, tag or remote keeps them once the worktree goes. Null when it cannot be measured.
  */
 async function countDetachedCommits(cwd: string, head = 'HEAD'): Promise<number | null> {
-  // A branch with no commit yet has nothing to strand.
-  if ((await runGit(['rev-parse', '--verify', '--quiet', head], { cwd })).exitCode !== 0) return 0
   const stranded = await runGit(
     ['rev-list', '--count', head, '--not', '--branches', '--tags', '--remotes'],
     { cwd }
   )
-  const count = stranded.stdout.trim()
-  return stranded.exitCode === 0 && /^\d+$/.test(count) ? Number(count) : null
+  if (stranded.exitCode === 0) {
+    const count = stranded.stdout.trim()
+    return /^\d+$/.test(count) ? Number(count) : null
+  }
+  // An unborn or missing head has nothing to strand; any other failure fails closed.
+  return (await runGit(['rev-parse', '--verify', '--quiet', head], { cwd })).exitCode !== 0
+    ? 0
+    : null
 }
 
 async function currentBranchRef(worktreeRoot: string): Promise<string | undefined> {
