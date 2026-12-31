@@ -1,6 +1,10 @@
 // The workspace client's Agent memory routes, as the memory section uses them (#440). Kept apart
 // from the section so the shell can hand it over without loading the section's UI.
-import type { AgentHqApiClient, ApiAgentMemoryResponse } from '@adea-ai/api-client'
+import type {
+  AgentHqApiClient,
+  ApiAgentMemoryEntry,
+  ApiAgentMemoryResponse,
+} from '@adea-ai/api-client'
 
 import { createSignal } from 'solid-js'
 
@@ -12,10 +16,12 @@ const [agentMemoryDecisions, setDecisions] = createSignal(0)
 export { agentMemoryDecisions }
 export const agentMemoryDecided = (): void => void setDecisions((count) => count + 1)
 
+const NO_PROPOSALS: readonly ApiAgentMemoryEntry[] = []
+
 /** An older host answers facts only: nothing of it waits for review. */
 export const agentMemoryViewOf = (response: ApiAgentMemoryResponse): AgentMemoryView => ({
   memory: response.memory,
-  proposals: response.proposals ?? [],
+  proposals: response.proposals ?? NO_PROPOSALS,
 })
 
 export function agentMemoryService(

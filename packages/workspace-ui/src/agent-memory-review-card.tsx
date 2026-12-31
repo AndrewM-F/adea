@@ -8,9 +8,10 @@ import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ItemGroup, ItemGroupEntry } from '@adea-ai/ui/components/ui/item'
 import { Sparkles } from '@lucide/solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 
 import { agentMemoryDecisions } from './agent-memory-service'
+import { reconcileMemoryEntries } from './agent-memory-projection'
 import { firstPress } from './first-press'
 import {
   UNREADABLE_COPY,
@@ -23,9 +24,12 @@ export function conversationProposals(
   proposals: readonly ApiAgentMemoryEntry[],
   channelId: string
 ): ApiAgentMemoryEntry[] {
-  return proposals.filter(
-    (entry) => entry.status === 'pending' && entry.source?.channelId === channelId
-  )
+  const matches: ApiAgentMemoryEntry[] = []
+  for (let index = 0; index < proposals.length; index += 1) {
+    const entry = proposals[index]!
+    if (entry.status === 'pending' && entry.source?.channelId === channelId) matches.push(entry)
+  }
+  return matches
 }
 
 export function AgentMemoryReviewCard(props: {
@@ -40,6 +44,26 @@ export function AgentMemoryReviewCard(props: {
   const [read, setRead] = createSignal<readonly ApiAgentMemoryEntry[]>([])
   const proposals = createMemo(() => conversationProposals(read(), props.channelId))
   const [busy, markBusy] = createSignal(false)
+  // One effect flips all row actions when busy changes, instead of one busy subscriber per button.
+  const rowActions = new Set<HTMLButtonElement>()
+  const trackRowAction = (
+    button: HTMLButtonElement,
+    previous: HTMLButtonElement | undefined
+  ): HTMLButtonElement => {
+    if (previous) rowActions.delete(previous)
+    rowActions.add(button)
+    const disabled = untrack(busy)
+    if (button.disabled !== disabled) button.disabled = disabled
+    return button
+  }
+  createEffect(
+    () => busy(),
+    (disabled) => {
+      for (const button of rowActions) {
+        if (button.disabled !== disabled) button.disabled = disabled
+      }
+    }
+  )
   let card: HTMLElement | undefined
   // A decided proposal leaves with its buttons: the next one has focus after, or the message field.
   const setBusy = keepFocusWhile(markBusy, () =>
@@ -61,16 +85,19 @@ export function AgentMemoryReviewCard(props: {
     const view = await work()
     if (!alive || mine < shown) return
     shown = mine
-    setRead(view.proposals)
+    setRead((previous) => reconcileMemoryEntries(previous, view.proposals))
   }
   // A memo: an effect alone runs again on each poll of the turn, even when its key is unchanged.
-  const readKey = createMemo(() =>
-    [props.agentId, props.channelId, props.refreshKey, agentMemoryDecisions()].join('\u0000')
-  )
-  createEffect(readKey, (key) => {
+  let readAgentId = props.agentId
+  const readKey = createMemo(() => {
+    readAgentId = props.agentId
+    return [props.agentId, props.channelId, props.refreshKey, agentMemoryDecisions()].join('\u0000')
+  })
+  createEffect(readKey, () => {
     // A read that fails leaves the card as it was: memory never gets in the chat's way.
     const service = props.service
-    void ask(() => service.list(key.split('\u0000')[0]!)).catch(() => undefined)
+    const agentId = readAgentId
+    void ask(() => service.list(agentId)).catch(() => undefined)
   })
   const decide = async (entry: ApiAgentMemoryEntry, decision: 'accept' | 'reject') => {
     if (busy() || entry.revision === undefined) return
@@ -101,44 +128,58 @@ export function AgentMemoryReviewCard(props: {
         </header>
         <ItemGroup listLabel={`${props.agentName} wants to remember`}>
           <For each={proposals()} keyed={(entry) => entry.id}>
-            {(entry) => (
-              <ItemGroupEntry
-                stackTrailing
-                trailing={
-                  <>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={busy()}
-                      aria-label={entry().unreadable ? undefined : `Reject: ${entry().text}`}
-                      onClick={firstPress(() => void decide(entry(), 'reject'))}
-                    >
-                      Reject
-                    </Button>
-                    <Show when={!entry().unreadable}>
+            {(entry) => {
+              let rejectButton: HTMLButtonElement | undefined
+              let saveButton: HTMLButtonElement | undefined
+              onCleanup(() => {
+                if (rejectButton) rowActions.delete(rejectButton)
+                if (saveButton) rowActions.delete(saveButton)
+              })
+              return (
+                <ItemGroupEntry
+                  stackTrailing
+                  trailing={
+                    <>
                       <Button
+                        ref={(element) => {
+                          rejectButton = trackRowAction(element, rejectButton)
+                        }}
                         type="button"
                         size="xs"
-                        variant="outline"
-                        disabled={busy()}
-                        aria-label={`Save: ${entry().text}`}
-                        onClick={firstPress(() => void decide(entry(), 'accept'))}
+                        variant="ghost"
+                        aria-label={entry().unreadable ? undefined : `Reject: ${entry().text}`}
+                        onClick={firstPress(() => void decide(entry(), 'reject'))}
                       >
-                        Save
+                        Reject
                       </Button>
-                    </Show>
-                  </>
-                }
-              >
-                <Show
-                  when={!entry().unreadable}
-                  fallback={<p class="text-muted-foreground min-w-0 text-sm">{UNREADABLE_COPY}</p>}
+                      <Show when={!entry().unreadable}>
+                        <Button
+                          ref={(element) => {
+                            saveButton = trackRowAction(element, saveButton)
+                          }}
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          aria-label={`Save: ${entry().text}`}
+                          onClick={firstPress(() => void decide(entry(), 'accept'))}
+                        >
+                          Save
+                        </Button>
+                      </Show>
+                    </>
+                  }
                 >
-                  <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry().text}</p>
-                </Show>
-              </ItemGroupEntry>
-            )}
+                  <Show
+                    when={!entry().unreadable}
+                    fallback={
+                      <p class="text-muted-foreground min-w-0 text-sm">{UNREADABLE_COPY}</p>
+                    }
+                  >
+                    <p class="min-w-0 text-sm break-words whitespace-pre-wrap">{entry().text}</p>
+                  </Show>
+                </ItemGroupEntry>
+              )
+            }}
           </For>
         </ItemGroup>
       </section>
