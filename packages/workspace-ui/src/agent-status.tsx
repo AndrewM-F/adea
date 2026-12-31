@@ -2,8 +2,11 @@ import { createMemo } from 'solid-js'
 import type { AgentSummary } from '@adea-ai/types'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import type { StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { agentProfileStateNotice } from './agent-profile-state'
-import { EXTERNAL_PROVIDER_LABELS } from './external-agent-labels'
+import {
+  createAgentStatusProjection,
+  type AgentStatusConfiguration,
+  type AgentStatusModel,
+} from './agent-status-projection'
 
 const TONES: Record<string, StatusTone> = {
   ready: 'success',
@@ -19,6 +22,8 @@ const LIFECYCLE_LABELS: Readonly<Record<AgentSummary['lifecycleState'], string>>
   draft: 'Draft',
 }
 
+const statusProjection = createAgentStatusProjection()
+
 /** An Agent's lifecycle as a person reads it, for a list row. */
 export function agentLifecycleLabel(state: AgentSummary['lifecycleState']): string {
   return LIFECYCLE_LABELS[state]
@@ -29,60 +34,24 @@ export function agentLifecycleLabel(state: AgentSummary['lifecycleState']): stri
  * Runtime availability and execution activity are not reported, so they are not
  * shown at all rather than as permanent "unknown" chips.
  */
-export function agentStatusModel(agent: AgentSummary) {
-  const { external, lifecycleState, profile } = agent
-  const archived = lifecycleState === 'archived'
-  const configurationError = lifecycleState === 'configuration_error'
-  const draft = lifecycleState === 'draft'
-  if (external && !archived) {
-    const provider = EXTERNAL_PROVIDER_LABELS[external.provider]
-    const externalState =
-      external.state === 'ready'
-        ? { label: 'Connected', short: 'Connected', tone: 'ready' as const, detail: 'Connected' }
-        : external.state === 'pending'
-          ? {
-              label: 'Waiting',
-              short: 'Waiting',
-              tone: 'warning' as const,
-              detail: 'Waiting for its first answer',
-            }
-          : { label: 'Unlinked', short: 'Unlinked', tone: 'muted' as const, detail: 'Unlinked' }
-    return Object.freeze({
-      configuration: Object.freeze({
-        ...externalState,
-        detail: `${provider}: ${externalState.detail}`,
-      }),
+export function agentStatusModel(agent: AgentSummary): AgentStatusModel {
+  return statusProjection.project(agent)
+}
+
+const blockedStatuses = new Map<string, AgentStatusConfiguration>()
+
+function blockedStatus(blocked: string): AgentStatusConfiguration {
+  let status = blockedStatuses.get(blocked)
+  if (!status) {
+    status = Object.freeze({
+      label: 'Needs setup',
+      short: 'Needs setup',
+      tone: 'warning' as const,
+      detail: blocked,
     })
+    blockedStatuses.set(blocked, status)
   }
-  const configuration = archived
-    ? { label: 'Archived', short: 'Archived', tone: 'muted' as const }
-    : draft
-      ? { label: 'Draft', short: 'Draft', tone: 'muted' as const }
-      : profile.state === 'unavailable'
-        ? {
-            label: 'Profile unavailable',
-            short: 'Profile unavailable',
-            tone: 'unknown' as const,
-          }
-        : configurationError || profile.state !== 'available'
-          ? {
-              label: 'Needs configuration',
-              short: 'Needs setup',
-              tone: 'warning' as const,
-            }
-          : { label: 'Configured', short: 'Ready', tone: 'ready' as const }
-  return Object.freeze({
-    configuration: Object.freeze({
-      ...configuration,
-      detail: archived
-        ? 'Archived Agent.'
-        : draft
-          ? 'Imported setup. Off until you enable it in Customize.'
-          : configurationError
-            ? 'Review configuration.'
-            : agentProfileStateNotice(profile),
-    }),
-  })
+  return status
 }
 
 /**
@@ -95,10 +64,9 @@ export function AgentStatusBadge(props: {
   blocked?: string | undefined
 }) {
   const status = createMemo(() => {
-    const { configuration } = agentStatusModel(props.agent)
-    return props.blocked && configuration.tone === 'ready'
-      ? { label: 'Needs setup', short: 'Needs setup', tone: 'warning', detail: props.blocked }
-      : configuration
+    const configuration = agentStatusModel(props.agent).configuration
+    const blocked = props.blocked
+    return blocked && configuration.tone === 'ready' ? blockedStatus(blocked) : configuration
   })
   return (
     <StatusChip
