@@ -724,7 +724,7 @@ export function NewConversationSurface(props: {
           onSubmit={async (submission) => {
             const chosen = agent()
             if (!chosen) return { clearDraft: false }
-            const projectId = grouped() ? undefined : project()?.id
+            const projectId = project()?.id
             const groupAgentIds = grouped() ? [chosen.id, ...also().map(({ id }) => id)] : undefined
             const groupUserIds = alsoPeople().map(({ id }) => id)
             const model = leadModel()
@@ -795,8 +795,7 @@ export function NewConversationSurface(props: {
                   }
                 />
               </Show>
-              {/* A group starts outside any project. */}
-              <Show when={projectChoices().length && !grouped()}>
+              <Show when={projectChoices().length}>
                 <ComposerPill
                   label="Project"
                   title="Project"
@@ -829,6 +828,14 @@ export function NewConversationSurface(props: {
         />
         <Show when={isLead()}>
           <ModelSetupLine setup={setup} />
+        </Show>
+        {/* A coworker who can't see the project would be in the group and never find it. */}
+        <Show when={alsoPeople().length ? project() : undefined}>
+          {(chosen) => (
+            <Text variant="caption" tone="muted" role="status" data-group-project="">
+              {`Only people who can see ${chosen().name} can read this group.`}
+            </Text>
+          )}
         </Show>
         <For each={outsideAgents()}>
           {(outside) => (

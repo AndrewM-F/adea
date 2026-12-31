@@ -798,6 +798,7 @@ export function ConventionalWorkspaceShell(props: {
             requestId: `group:${start.submission.idempotencyKey}`,
             title: newConversationTitle(start.submission.bodyText),
             ...(start.groupUserIds ? { userIds: start.groupUserIds } : {}),
+            ...(start.projectId ? { projectId: start.projectId } : {}),
           })
         : controller.startAgentTopic(
             start.agentId,

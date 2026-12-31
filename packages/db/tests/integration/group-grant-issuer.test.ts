@@ -23,6 +23,7 @@ import {
   groupCreationCandidatesFromGrants,
 } from '../../src/group-participation-store'
 import { createTemporaryUserSession } from '../../src/identity'
+import { createProject } from '../../src/projects'
 import * as schema from '../../src/schema'
 import {
   addWorkspaceMembership,
@@ -150,6 +151,45 @@ describe.skipIf(!connectionUrl)('server-side group grant issuance', () => {
       selection: { agents: selection.agents ?? [], humans: selection.humans ?? [] },
       title: 'Selected group',
     })
+
+  test('a group starts in its project, where only people who can see the project read it', async () => {
+    const f = await fixture()
+    const project = await createProject(connection.db, f.workspace.id, f.owner, {
+      iconKey: 'engineering',
+      name: 'Launch',
+    })
+    const input = {
+      idempotencyKey: crypto.randomUUID(),
+      now: NOW,
+      projectId: project.id,
+      selection: { agents: [], humans: [f.member.userId] },
+      title: 'Launch group',
+    }
+    const start = (as = f.owner, over: Partial<typeof input> = {}) =>
+      createGroupChannelFromSelection(connection.db, f.workspace.id, as, { ...input, ...over })
+    const { channel } = await start()
+    expect(channel).toMatchObject({ kind: 'group', projectId: project.id })
+    // Asked again it is the same group; the same key for another project is another request.
+    expect((await start()).channel.id).toBe(channel.id)
+    const { projectId: _project, ...outside } = input
+    await expect(
+      createGroupChannelFromSelection(connection.db, f.workspace.id, f.owner, outside)
+    ).rejects.toThrow('Channel idempotency conflict')
+    await say(f, channel.id, 'Ready?')
+    expect(await seenBy(f, channel.id, f.member)).toEqual(['Ready?'])
+    // Shared with nobody but its owner, the project hides the group from its other member.
+    await connection.db
+      .update(schema.projects)
+      .set({ visibility: 'members' })
+      .where(eq(schema.projects.id, project.id))
+    await expect(seenBy(f, channel.id, f.member)).rejects.toThrow()
+    await expect(start(f.member, { idempotencyKey: crypto.randomUUID() })).rejects.toThrow(
+      'Project unavailable'
+    )
+    await expect(
+      start(f.owner, { idempotencyKey: crypto.randomUUID(), projectId: crypto.randomUUID() })
+    ).rejects.toThrow('Project unavailable')
+  })
 
   const replace = (
     f: Fixture,

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { AgentSummary } from '@adea-ai/types'
+import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 
 import type { NewConversationStart } from '../../src/new-conversation'
 
@@ -217,7 +217,7 @@ const member = (userId: string, displayName: string, role: string) => ({
 })
 
 /** The start page in a signed-in workspace, for somebody with `role` in it. */
-function mountSignedIn(role: string) {
+function mountSignedIn(role: string, projects: readonly ProjectSummary[] = []) {
   const starts: NewConversationStart[] = []
   const client = new Proxy(
     {
@@ -246,7 +246,7 @@ function mountSignedIn(role: string) {
           draft={draft()}
           onDraftChange={setDraft}
           onStart={async (start) => void starts.push(start)}
-          projects={[]}
+          projects={projects}
           workspaceId="workspace-1"
         />
       </QueryClientProvider>
@@ -257,6 +257,10 @@ function mountSignedIn(role: string) {
 }
 const checks = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
 const check = (name: string) => checks().find((item) => item.textContent === name)
+const launch = () =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+    ({ textContent }) => textContent === 'Launch'
+  )
 const openTalkingTo = () =>
   document.querySelector<HTMLElement>('[data-new-conversation-pill="Talking to"] button')!.click()
 
@@ -283,6 +287,36 @@ test('an owner starts a group with Agents and coworkers, told what an outside ag
     .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))
   await until(() => starts.length === 1, 'the start')
   expect(starts[0]).toMatchObject({ groupAgentIds: ['octy', 'grok'], groupUserIds: ['dana'] })
+})
+
+test('a group starts in the project picked for it, and says who can read it there', async () => {
+  const starts = mountSignedIn('owner', [
+    { id: 'launch', lifecycleState: 'active', name: 'Launch' } as ProjectSummary,
+  ])
+  await until(() => talkingTo() === 'Message Octy…', 'the lead')
+  openTalkingTo()
+  await until(() => check('Dana') !== undefined, 'the coworkers')
+  choose(check('Dana')!)
+  await until(() => talkingTo() === 'Message Octy, Dana…', 'the group')
+  expect(document.querySelector('[data-group-project]')).toBeNull()
+  document.querySelector<HTMLElement>('[data-new-conversation-pill="Project"] button')!.click()
+  await until(() => launch() !== undefined, 'the projects')
+  choose(launch()!)
+  await until(
+    () =>
+      document.querySelector('[data-group-project]')?.textContent ===
+      'Only people who can see Launch can read this group.',
+    'who can read it'
+  )
+  document
+    .querySelector('textarea')!
+    .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))
+  await until(() => starts.length === 1, 'the start')
+  expect(starts[0]).toMatchObject({
+    groupAgentIds: ['octy'],
+    groupUserIds: ['dana'],
+    projectId: 'launch',
+  })
 })
 
 test('a plain member, who cannot manage groups, is offered one conversation at a time', async () => {

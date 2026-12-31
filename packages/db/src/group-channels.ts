@@ -78,7 +78,7 @@ import type { LeadTurnRuntimeBinding } from './lead-turn-runtime'
 import { parseRequestedPayer } from './lead-model-selections'
 import type { RequestedPayer, RequestedRoleModelSelections } from './lead-model-selections'
 import { createMessageInGroupFence, getMessageForUser, listMessagesForUser } from './conversations'
-import { holdMessageAuthor } from './conversations/shared'
+import { holdMessageAuthor, requireActiveProject } from './conversations/shared'
 import { evaluateGroupGrantWindow, validateGroupCreation } from './group-participation-policy'
 import {
   admissionForParticipant,
@@ -134,6 +134,7 @@ import {
 } from './schema'
 import { leadTurnIntents } from './schema/lead-turns'
 import { leadTurnRuntime } from './schema/lead-turn-runtime'
+import { requireProjectAccessScope, requireProjectWrite } from './project-access'
 import { storableChannelTitle } from './sealed-text'
 import { appendWorkspaceEvent, inTransaction } from './transactions'
 
@@ -846,6 +847,8 @@ export type GroupChannelCreateInput = Readonly<{
   channelId?: string
   idempotencyKey: string
   now: string
+  /** The active project the group starts in. Only people who can see the project can read it. */
+  projectId?: string
   title: string
 }>
 
@@ -880,10 +883,18 @@ export async function createGroupChannelWithGrants(
   })
   if (!validation.ok) throw new GroupCreationError(validation.rejections)
   const roster = validation.roster
-  const payloadHash = groupCreationPayloadHash(title, workspaceId, roster)
+  const payloadHash = groupCreationPayloadHash(title, workspaceId, roster, input.projectId)
 
   return database.transaction(async (transaction) => {
     await requireGroupMembership(transaction, workspaceId, principal)
+    if (input.projectId) {
+      requireProjectWrite(
+        await requireProjectAccessScope(transaction, workspaceId, principal, 'Project unavailable'),
+        input.projectId,
+        'Project unavailable'
+      )
+      await requireActiveProject(transaction, workspaceId, input.projectId)
+    }
     // Standing is proven per authority: humans through host membership,
     // Agents through their own source workspace (never host equality).
     for (const [candidateIndex, candidate] of input.candidates.entries()) {
@@ -909,6 +920,7 @@ export async function createGroupChannelWithGrants(
         id: channelId,
         idempotencyKey,
         kind: 'group',
+        projectId: input.projectId ?? null,
         sortOrder: await nextGroupChannelSortOrder(transaction, workspaceId),
         title,
         visibility: 'participants',

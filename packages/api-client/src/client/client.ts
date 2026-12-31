@@ -2419,6 +2419,8 @@ export class AgentHqApiClient {
     input: Readonly<{
       channelId?: string
       idempotencyKey: string
+      /** One of the workspace's active projects; without it the group starts outside any. */
+      projectId?: string
       /** Who else is in the group, by qualified identity. The server issues every grant. */
       selection?: ApiGroupSelection
       title: string

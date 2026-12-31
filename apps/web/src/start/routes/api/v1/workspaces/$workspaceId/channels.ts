@@ -213,8 +213,10 @@ function post(request: Request, { params }: Context) {
         // carries grant bodies of its own is rejected, never honoured.
         if (
           body.taskId !== undefined ||
+          // By id; the database checks that it is active and that the creator can write to it.
+          (body.projectId !== undefined && !isConversationUuid(body.projectId)) ||
           Object.keys(body).some(
-            (key) => !['kind', 'title', 'channelId', 'selection'].includes(key)
+            (key) => !['kind', 'title', 'channelId', 'projectId', 'selection'].includes(key)
           )
         )
           return yield* invalid()
@@ -238,6 +240,7 @@ function post(request: Request, { params }: Context) {
               ...(channelId ? { channelId } : {}),
               idempotencyKey,
               now,
+              ...(isConversationUuid(body.projectId) ? { projectId: body.projectId } : {}),
               selection,
               title,
             }

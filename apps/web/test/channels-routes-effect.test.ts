@@ -350,6 +350,7 @@ describe('channel list and create (channels.ts)', () => {
           body: {
             channelId: CHANNEL_ID,
             kind: 'group',
+            projectId: PROJECT_ID,
             selection: { humans: [USER_ID] },
             title: 'Team',
           },
@@ -364,6 +365,7 @@ describe('channel list and create (channels.ts)', () => {
     expect(call?.args[3]).toMatchObject({
       channelId: CHANNEL_ID,
       idempotencyKey: 'key-1',
+      projectId: PROJECT_ID,
       selection: { agents: [], humans: [USER_ID] },
       title: 'Team',
     })
@@ -384,6 +386,7 @@ describe('channel list and create (channels.ts)', () => {
     // Its id then follows from the idempotency key, so a request sent again finds the same group.
     expect(call?.args[3]).toMatchObject({ idempotencyKey: 'key-1' })
     expect(call?.args[3]).not.toHaveProperty('channelId')
+    expect(call?.args[3]).not.toHaveProperty('projectId')
   })
 
   test('POST refuses malformed input with 400 and writes nothing', async () => {
@@ -404,6 +407,7 @@ describe('channel list and create (channels.ts)', () => {
       },
       { body: { kind: 'group', selection: { humans: ['bad'] }, title: 'Team' }, headers: IDEM },
       { body: { kind: 'group', taskId: TASK_ID, title: 'Team' }, headers: IDEM },
+      { body: { kind: 'group', projectId: 'bad', title: 'Team' }, headers: IDEM },
       { body: { kind: 'group', grants: [], title: 'Team' }, headers: IDEM },
       { body: { agentId: 'bad', kind: 'direct_agent', title: 'Ada' }, headers: IDEM },
       {

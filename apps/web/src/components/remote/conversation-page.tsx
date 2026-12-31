@@ -258,6 +258,16 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
     try {
       const name = title()
       const people = new Map((agents.data ?? []).map((agent) => [agent.id, agent.name]))
+      // The copy is still worth having when the member list can't be read.
+      const coworkers = new Map(
+        channel()?.kind === 'group'
+          ? await client.listWorkspaceMembers(props.workspaceId).then(
+              ({ members }) =>
+                members.map((member) => [member.userId, member.displayName] as const),
+              () => []
+            )
+          : []
+      )
       const text = conversationMarkdown(
         name,
         await readConversation(client, props.workspaceId, props.channelId),
@@ -267,7 +277,7 @@ function Conversation(props: ConversationProps & Readonly<{ userId: string | und
             : sender.kind === 'user'
               ? sender.userId === props.userId
                 ? 'You'
-                : 'Teammate'
+                : coworkers.get(sender.userId)?.trim() || 'Teammate'
               : 'Octy'
       )
       if (!text) return void notifyInfo('Nothing to save yet', { key: COPY_TOAST })
