@@ -12,7 +12,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { modelConnectionsQueryKeys } from '@adea-ai/data/model-connections'
 import { useQueryClient } from '@tanstack/solid-query'
-import { createEffect, Loading, Show } from 'solid-js'
+import { createEffect, createMemo, Loading, Show } from 'solid-js'
 import { lazy } from '@adea-ai/app-ui/lib/lazy-surface'
 
 import type { WorkspacePlatformServices } from './platform'
@@ -107,6 +107,12 @@ const RoamWorkspaceTools = lazy(() =>
 /** The Machines pages a workspace's Overrides send the person to. */
 export type MachineSetupSection = 'machine-agents' | 'machine-providers' | 'machine-connections'
 
+const ARCHIVE_HOME_DESCRIPTION = 'Home can’t be archived or deleted.'
+const ARCHIVE_HOME_LOCAL_DESCRIPTION =
+  'Home can’t be archived or deleted. It lives on this computer.'
+const DELETE_DESCRIPTION = "Permanent delete isn't available yet."
+const DELETE_PENDING_DESCRIPTION = "Deletion is pending. Permanent delete isn't available yet."
+
 /**
  * The body of one workspace-scoped settings section (identity, Machines, Overrides or Memory) for
  * one workspace. The app Settings dialog mounts it under
@@ -136,39 +142,52 @@ export function WorkspaceSettingsSectionBody(props: {
    */
   hosted?: boolean
 }) {
-  const hosted = () => props.hosted !== false
-  const deviceClient = () => props.client ?? props.services?.client
-  const apiClient = () => (hosted() ? deviceClient() : undefined)
+  // A pane describes the same workspace across refreshes: derived booleans, copy, ids and
+  // clients keep their identity so unchanged rows do not read or update again.
+  const hosted = createMemo(() => props.hosted !== false)
+  const deviceClient = createMemo(() => props.client ?? props.services?.client)
+  const apiClient = createMemo(() => (hosted() ? deviceClient() : undefined))
   // Archive needs a client and an owner's non-Home workspace; the server repeats both checks.
-  const archiveClient = () =>
+  const archiveClient = createMemo(() =>
     !props.workspace.isPersonal && props.workspace.canArchive ? apiClient() : undefined
+  )
+  const workspaceId = createMemo(() => props.workspace.id)
+  const homeBackupService = createMemo(() => (!hosted() ? props.services?.homeBackup : undefined))
+  const canDelete = createMemo(() => !props.workspace.isPersonal && props.workspace.canDelete)
+  const archiveDescription = createMemo(() =>
+    props.workspace.isPersonal
+      ? hosted()
+        ? ARCHIVE_HOME_DESCRIPTION
+        : ARCHIVE_HOME_LOCAL_DESCRIPTION
+      : undefined
+  )
+  const deleteDescription = createMemo(() =>
+    props.workspace.deletionPending ? DELETE_PENDING_DESCRIPTION : DELETE_DESCRIPTION
+  )
   return (
     <>
       <Show when={props.section === 'general'}>
         {/* Each workspace gets its own rows: a draft or a save outcome never moves to the next. */}
-        <Show when={props.workspace.id} keyed>
+        <Show when={workspaceId()} keyed>
           <WorkspaceIdentitySettings
             workspace={props.workspace}
-            {...(props.onUpdateWorkspace ? { onUpdate: props.onUpdateWorkspace } : {})}
+            onUpdate={props.onUpdateWorkspace}
           />
         </Show>
         <Show when={apiClient()}>
           {(client) => (
             <SettingsSection title="Backup">
-              <Show when={props.workspace.id} keyed>
+              <Show when={workspaceId()} keyed>
                 <WorkspaceExportSettings client={client()} workspace={props.workspace} />
               </Show>
-              <WorkspaceRestoreSettings
-                client={client()}
-                {...(props.onOpenWorkspace ? { onOpenWorkspace: props.onOpenWorkspace } : {})}
-              />
+              <WorkspaceRestoreSettings client={client()} onOpenWorkspace={props.onOpenWorkspace} />
             </SettingsSection>
           )}
         </Show>
         <Show when={apiClient()}>
           {(client) => (
             <Loading>
-              <GuestLinkSettings client={client()} workspaceId={props.workspace.id} />
+              <GuestLinkSettings client={client()} workspaceId={workspaceId()} />
             </Loading>
           )}
         </Show>
@@ -179,29 +198,17 @@ export function WorkspaceSettingsSectionBody(props: {
             </Loading>
           )}
         </Show>
-        <Show when={!hosted() && props.services?.homeBackup}>
-          {(service) => <HomeBackupSettings service={service()} workspaceId={props.workspace.id} />}
+        <Show when={homeBackupService()}>
+          {(service) => <HomeBackupSettings service={service()} workspaceId={workspaceId()} />}
         </Show>
-        <SettingsSection
-          title="Archive"
-          {...(props.workspace.isPersonal
-            ? {
-                description: hosted()
-                  ? 'Home can’t be archived or deleted.'
-                  : 'Home can’t be archived or deleted. It lives on this computer.',
-              }
-            : {})}
-        >
+        <SettingsSection title="Archive" description={archiveDescription()}>
           <Show when={!hosted()}>
             <SettingsRow label="Archived workspaces" help="Workspaces you archive show up here.">
               <span class="text-sm text-muted-foreground">None</span>
             </SettingsRow>
           </Show>
-          <Show when={!props.workspace.isPersonal && props.workspace.canDelete}>
-            <SettingsRow
-              label="Delete workspace"
-              description={`${props.workspace.deletionPending ? 'Deletion is pending. ' : ''}Permanent delete isn't available yet.`}
-            >
+          <Show when={canDelete()}>
+            <SettingsRow label="Delete workspace" description={deleteDescription()}>
               <Button variant="destructive" disabled>
                 Delete workspace
               </Button>
@@ -224,9 +231,9 @@ export function WorkspaceSettingsSectionBody(props: {
       <Show when={props.section === 'memory'}>
         <Loading fallback={<LoadingBar label="Loading memory" />}>
           {/* Its draft and its saves belong to one workspace. */}
-          <Show when={props.workspace.id} keyed>
-            {(workspaceId) => (
-              <MemoryPane service={props.services?.memory} workspaceId={workspaceId} />
+          <Show when={workspaceId()} keyed>
+            {(currentWorkspaceId) => (
+              <MemoryPane service={props.services?.memory} workspaceId={currentWorkspaceId} />
             )}
           </Show>
         </Loading>
@@ -235,8 +242,8 @@ export function WorkspaceSettingsSectionBody(props: {
         <Loading fallback={<LoadingBar label="Loading machines" />}>
           <WorkspaceMachinesPane
             runtime={props.services?.devRuntime}
-            workspaceId={props.workspace.id}
-            {...(props.onOpenMachines ? { onOpenMachines: props.onOpenMachines } : {})}
+            workspaceId={workspaceId()}
+            onOpenMachines={props.onOpenMachines}
           />
         </Loading>
       </Show>
@@ -257,7 +264,7 @@ export function WorkspaceSettingsSectionBody(props: {
         </Show>
         <Loading fallback={<LoadingSkeleton label="Loading connections" />}>
           {/* The service answers for the workspace that is open, so another one reads it again. */}
-          <Show when={props.workspace.id} keyed>
+          <Show when={workspaceId()} keyed>
             {(_workspaceId) => <ConnectionsPane part="git" service={props.services?.connections} />}
           </Show>
         </Loading>
@@ -340,24 +347,25 @@ export function MachineProvidersBody(props: {
     () => (props.services?.roam ? undefined : props.services?.roamHost),
     (host) => void host?.('begin').catch(() => {})
   )
+  const roamService = createMemo(() => props.services?.roam)
+  const roamHost = createMemo(() => props.services?.roamHost)
+  const connections = createMemo(() => props.services?.connections)
+  const usageLimits = createMemo(() => props.services?.usageLimits)
   return (
     <>
-      <Show when={props.services?.roam}>
+      <Show when={roamService()}>
         {(roam) => (
           <Loading fallback={<LoadingSkeleton label="Loading providers" count={2} />}>
             <RoamProviders
               connection={roam() as unknown as RoamConnection<RoamProviderOps & RoamSpendOps>}
-              host={props.services?.roamHost}
+              host={roamHost()}
               workspaceId={props.workspace.id}
             />
           </Loading>
         )}
       </Show>
       <Loading fallback={<LoadingBar label="Loading providers" />}>
-        <UsageLimitsSection
-          {...(props.services?.connections ? { connections: props.services.connections } : {})}
-          {...(props.services?.usageLimits ? { usageLimits: props.services.usageLimits } : {})}
-        />
+        <UsageLimitsSection connections={connections()} usageLimits={usageLimits()} />
       </Loading>
       <Show when={props.services?.providerProfiles}>
         {(service) => (
@@ -394,7 +402,30 @@ export function MachineOctyBody(props: {
   /** The workspace lead, whose background work the Automations section can pause (adea#442). */
   lead?: AgentSummary
 }) {
-  const client = () => props.client ?? props.services?.client
+  const client = createMemo(() => props.client ?? props.services?.client)
+  const workspaceId = createMemo(() => props.workspace.id)
+  const selfRelaySession = createMemo(() => props.services?.selfRelaySession)
+  const thisMachineModels = createMemo(() => props.services?.thisMachineModels)
+  const thisDevice = createMemo(() => props.services?.relayApprovals?.thisDevice)
+  const devRuntime = createMemo(() => props.services?.devRuntime)
+  const roamService = createMemo(() => props.services?.roam)
+  const roamHost = createMemo(() => props.services?.roamHost)
+  // One stable projection per lead: the Automations pane and its background card read it often.
+  const leadAgent = createMemo(
+    () => {
+      const lead = props.lead
+      return lead ? { id: lead.id, name: lead.name, isWorkspaceLead: true } : undefined
+    },
+    {
+      equals: (previous, next) =>
+        previous === next ||
+        (previous !== undefined &&
+          next !== undefined &&
+          previous.id === next.id &&
+          previous.name === next.name &&
+          previous.isWorkspaceLead === next.isWorkspaceLead),
+    }
+  )
   return (
     <>
       <Show when={client()} keyed>
@@ -402,42 +433,33 @@ export function MachineOctyBody(props: {
           <Loading fallback={<LoadingBar label="Loading Octy" />}>
             <WorkspaceMachineLink
               client={current}
-              workspaceId={props.workspace.id}
-              {...(props.services?.selfRelaySession
-                ? { selfRelaySession: props.services.selfRelaySession }
-                : {})}
-              {...(props.services?.thisMachineModels
-                ? { thisMachineModels: props.services.thisMachineModels }
-                : {})}
+              workspaceId={workspaceId()}
+              selfRelaySession={selfRelaySession()}
+              thisMachineModels={thisMachineModels()}
             />
             <OctySettings
               client={current}
-              workspaceId={props.workspace.id}
-              {...(props.services?.relayApprovals?.thisDevice
-                ? { thisDevice: props.services.relayApprovals.thisDevice }
-                : {})}
-              {...(props.onAddMachine ? { onAddMachine: props.onAddMachine } : {})}
+              workspaceId={workspaceId()}
+              thisDevice={thisDevice()}
+              onAddMachine={props.onAddMachine}
               machines={() => (
                 <Loading fallback={<LoadingSkeleton label="Loading Octy’s machines" count={2} />}>
-                  <OctyMachinesSettings
-                    runtime={props.services?.devRuntime}
-                    workspaceId={props.workspace.id}
-                  />
+                  <OctyMachinesSettings runtime={devRuntime()} workspaceId={workspaceId()} />
                 </Loading>
               )}
             />
-            <Show when={props.services?.roam}>
+            <Show when={roamService()}>
               {(roam) => (
                 <RoamModelToolsSettings
                   connection={roam() as unknown as RoamConnection<RoamModelToolsOps>}
-                  host={props.services?.roamHost}
+                  host={roamHost()}
                 />
               )}
             </Show>
           </Loading>
         )}
       </Show>
-      <Show when={props.services?.roam}>
+      <Show when={roamService()}>
         {(roam) => (
           <Loading fallback={<LoadingSkeleton label="Loading agent messages" />}>
             <SettingsSection title="Agent messages">
@@ -451,19 +473,7 @@ export function MachineOctyBody(props: {
       <Show when={props.services?.automations}>
         {(service) => (
           <Loading fallback={<LoadingSkeleton label="Loading automations" />}>
-            <AutomationsPane
-              service={service()}
-              workspaceId={props.workspace.id}
-              {...(props.lead
-                ? {
-                    agent: {
-                      id: props.lead.id,
-                      name: props.lead.name,
-                      isWorkspaceLead: true,
-                    },
-                  }
-                : {})}
-            />
+            <AutomationsPane service={service()} workspaceId={workspaceId()} agent={leadAgent()} />
           </Loading>
         )}
       </Show>
@@ -519,13 +529,29 @@ export function MachineConnectionsBody(props: {
 }
 
 /** The install of Adea this window runs in: Adea Desktop and its version, on the desktop only. */
+const desktopInstalls = new Map<string, Readonly<{ kind: 'desktop'; version: string }>>()
+const MAX_DESKTOP_INSTALLS = 8
+let lastDesktopInstallVersion: string | undefined
+let lastDesktopInstall: Readonly<{ kind: 'desktop'; version: string }> | undefined
+
 export function thisInstall(
   services: WorkspacePlatformServices | undefined
 ): Readonly<{ kind: 'desktop'; version: string }> | undefined {
   const app = services?.app
-  return app?.platform === 'desktop' && app.version
-    ? { kind: 'desktop', version: app.version }
-    : undefined
+  if (app?.platform !== 'desktop' || !app.version) return undefined
+  if (lastDesktopInstallVersion === app.version && lastDesktopInstall) return lastDesktopInstall
+  let install = desktopInstalls.get(app.version)
+  if (!install) {
+    install = { kind: 'desktop', version: app.version }
+    if (desktopInstalls.size >= MAX_DESKTOP_INSTALLS) {
+      const oldest = desktopInstalls.keys().next().value
+      if (oldest !== undefined) desktopInstalls.delete(oldest)
+    }
+    desktopInstalls.set(app.version, install)
+  }
+  lastDesktopInstallVersion = app.version
+  lastDesktopInstall = install
+  return install
 }
 
 /**
@@ -550,9 +576,21 @@ export function PairedMachinesBody(props: {
   directory?: RuntimeNodeDirectory | undefined
   onLinkedEntries?: ((entryIds: ReadonlySet<string>) => void) | undefined
 }) {
-  const relay = () => props.services?.relayApprovals
-  const client = () =>
+  const relay = createMemo(() => props.services?.relayApprovals)
+  const client = createMemo(() =>
     props.accountInventory === false ? undefined : (props.client ?? props.services?.client)
+  )
+  const workspaceId = createMemo(() => props.workspace.id)
+  const selfRelaySession = createMemo(() => props.services?.selfRelaySession)
+  const selfApprovesRelaySession = createMemo(() => selfRelaySession() !== undefined)
+  const phoneOrigin = createMemo(() =>
+    selfRelaySession() ? props.services?.guestShares?.linkOrigin : undefined
+  )
+  const install = createMemo(() => thisInstall(props.services))
+  const nativeSessionInventoryDiagnostics = createMemo(
+    () => props.services?.nativeSessionInventoryDiagnostics
+  )
+  const signInOffer = createMemo(() => (client() === undefined ? props.signIn : undefined))
   return (
     <Loading fallback={<LoadingBar label="Loading machines" />}>
       {/* The account's machines reach the directory (and their pages) over the connected machine. */}
@@ -560,16 +598,14 @@ export function PairedMachinesBody(props: {
         {(current) => (
           <WorkspaceMachineLink
             client={current}
-            workspaceId={props.workspace.id}
-            {...(props.services?.selfRelaySession
-              ? { selfRelaySession: props.services.selfRelaySession }
-              : {})}
+            workspaceId={workspaceId()}
+            selfRelaySession={selfRelaySession()}
           />
         )}
       </Show>
       <RuntimeNodesPane
         client={client()}
-        nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
+        nativeSessionInventoryDiagnostics={nativeSessionInventoryDiagnostics()}
         pendingEnrollment={relay()?.pendingEnrollment}
         retryEnrollment={relay()?.retryEnrollment}
         setDeviceManager={relay()?.setDeviceManager}
@@ -579,21 +615,19 @@ export function PairedMachinesBody(props: {
         recoveryKeyStatus={relay()?.recoveryKeyStatus}
         createRecoveryKey={relay()?.createRecoveryKey}
         useRecoveryKey={relay()?.useRecoveryKey}
-        selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
-        phoneOrigin={
-          props.services?.selfRelaySession ? props.services.guestShares?.linkOrigin : undefined
-        }
+        selfApprovesRelaySession={selfApprovesRelaySession()}
+        phoneOrigin={phoneOrigin()}
         frame={props.frame}
         thisNodeId={props.thisNodeId}
         thisDevice={relay()?.thisDevice}
-        thisInstall={thisInstall(props.services)}
+        thisInstall={install()}
         onSelfNode={props.onSelfNode}
         pageLinks={props.pageLinks}
         directory={props.directory}
         onLinkedEntries={props.onLinkedEntries}
-        workspaceId={props.workspace.id}
+        workspaceId={workspaceId()}
       />
-      <Show when={client() === undefined && props.signIn}>
+      <Show when={signInOffer()}>
         {(signIn) => (
           // Add machine › Adea Connect scrolls to this id.
           <SettingsSection id="machines-paired" title="ADEA Connect">
