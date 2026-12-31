@@ -5,10 +5,10 @@
  * rest of the app uses. Pure, so each widget's shaping is tested here.
  */
 import {
-  DEFAULT_TASK_OVERVIEW_QUERY,
-  groupTaskOverview,
+  sortTaskOverview,
   TASK_OVERVIEW_STATUS_LABELS,
   taskOverviewItem,
+  type TaskOverviewItem,
   type TaskOverviewStatus,
 } from '@adea-ai/workspace-ui/task-overview-model'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
@@ -238,6 +238,16 @@ const TASK_TONES: Readonly<Record<TaskOverviewStatus, NonNullable<HomeRow['tone'
 /** What this window's runner says about a task: a run that stopped waits for the person. */
 type TaskNote = (taskId: string) => NonNullable<Parameters<typeof taskOverviewItem>[1]>['note']
 
+type OpenTaskRowsEntry = Readonly<{
+  items: readonly TaskOverviewItem[]
+  notes: readonly (ReturnType<TaskNote> | undefined)[]
+  waiting: readonly boolean[]
+  rows: HomeRow[]
+}>
+
+/** Home's task rows over the previous projection of the same list, across unchanged polls. */
+const openTaskRowsCache = new WeakMap<readonly TaskSummary[], OpenTaskRowsEntry>()
+
 /** Tasks: the open ones, worded and ordered as the Tasks list has them (task-overview-model). */
 export function openTaskRows(
   tasks: readonly TaskSummary[],
@@ -245,22 +255,61 @@ export function openTaskRows(
   /** The conversations whose lead turn waits on the person: their tasks do too. */
   waiting: ReadonlySet<string> = new Set()
 ): HomeRow[] {
-  const { important } = groupTaskOverview(
-    tasks.map((task) => {
-      const note = noteOf?.(task.id)
-      return taskOverviewItem(task, {
-        ...(note ? { note } : {}),
-        ...(waiting.has(task.conversation.channelId ?? '') ? { turn: 'awaiting_input' } : {}),
-      })
-    }),
-    DEFAULT_TASK_OVERVIEW_QUERY
-  )
-  return important.map(({ id, title, status }) => ({
+  // Polls that leave the task list, its notes and the waiting conversations unchanged (the Dev and
+  // usage polls do, every 30 s) reuse the previous rows instead of projecting and sorting every Task
+  // again. A task's overview update text is not in a HomeRow, so a scheduled follow-up's changing
+  // age needs no projection; every field a row reads comes from the immutable Task record.
+  const cached = openTaskRowsCache.get(tasks)
+  if (cached && cached.items.length === tasks.length) {
+    let unchanged = true
+    for (let index = 0; index < tasks.length; index++) {
+      const task = tasks[index]!
+      if (
+        cached.items[index]!.task !== task ||
+        cached.notes[index] !== noteOf?.(task.id) ||
+        cached.waiting[index] !== waiting.has(task.conversation.channelId ?? '')
+      ) {
+        unchanged = false
+        break
+      }
+    }
+    if (unchanged) return cached.rows
+  }
+  const items: TaskOverviewItem[] = []
+  const notes: (ReturnType<TaskNote> | undefined)[] = []
+  const waitingFlags: boolean[] = []
+  // Home lists only the open tasks: resolved ones are left out before the priority sort rather
+  // than sorted and dropped.
+  const open: TaskOverviewItem[] = []
+  for (let index = 0; index < tasks.length; index++) {
+    const task = tasks[index]!
+    const note = noteOf?.(task.id)
+    const isWaiting = waiting.has(task.conversation.channelId ?? '')
+    notes.push(note)
+    waitingFlags.push(isWaiting)
+    let item: TaskOverviewItem | undefined
+    if (
+      cached &&
+      cached.items[index]?.task === task &&
+      cached.notes[index] === note &&
+      cached.waiting[index] === isWaiting
+    )
+      item = cached.items[index]
+    item ??= taskOverviewItem(task, {
+      ...(note ? { note } : {}),
+      ...(isWaiting ? { turn: 'awaiting_input' } : {}),
+    })
+    items.push(item)
+    if (item.status !== 'resolved') open.push(item)
+  }
+  const rows = sortTaskOverview(open, 'priority').map(({ id, title, status }) => ({
     id,
     title,
     status: TASK_OVERVIEW_STATUS_LABELS[status],
     tone: TASK_TONES[status],
   }))
+  openTaskRowsCache.set(tasks, { items, notes, waiting: waitingFlags, rows })
+  return rows
 }
 
 const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`
@@ -472,11 +521,24 @@ export function homeData(sources: {
   }
 }
 
-const waitingSince = ({ since }: HomeApproval) => Date.parse(since ?? '') || 0
+type WaitingSince = Readonly<{ since: string | undefined; at: number }>
+const parsedWaitingSince = new WeakMap<HomeApproval, WaitingSince>()
+
+/** Each item's `since` is parsed once, not twice per comparison in every sort. */
+function waitingSince(item: HomeApproval): number {
+  const since = item.since
+  const cached = parsedWaitingSince.get(item)
+  if (cached !== undefined && cached.since === since) return cached.at
+  const at = Date.parse(since ?? '') || 0
+  parsedWaitingSince.set(item, { since, at })
+  return at
+}
 
 /** Needs you's order, by the age it draws; items of one age keep the order they came in. */
 export function newestFirst(items: readonly HomeApproval[]): HomeApproval[] {
-  return items.toSorted((a, b) => waitingSince(b) - waitingSince(a))
+  const order = items.map((item) => ({ item, since: waitingSince(item) }))
+  order.sort((a, b) => b.since - a.since)
+  return order.map(({ item }) => item)
 }
 
 /**
@@ -493,11 +555,12 @@ export function stampNeedsYou(
 ): HomeApproval[] {
   const live = new Set(items.map((item) => item.id))
   for (const id of firstSeen.keys()) if (!live.has(id) && !answered?.has(id)) firstSeen.delete(id)
+  let at: string | undefined
   const stamped = items.map((item) => {
     if (item.since) return item
     let since = firstSeen.get(item.id)
     if (!since) {
-      since = new Date(now).toISOString()
+      since = at ??= new Date(now).toISOString()
       firstSeen.set(item.id, since)
     }
     return { ...item, since }
