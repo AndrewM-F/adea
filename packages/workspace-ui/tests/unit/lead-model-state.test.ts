@@ -9,6 +9,7 @@ import {
   MODEL_READINESS_REASON_CODES,
   blockedFundingMessage,
   modelDefaultsChoices,
+  modelReadinessReady,
   modelReadinessRemedy,
   projectModelFunding,
   projectModelReadiness,
@@ -114,6 +115,50 @@ test('unknown reasons, contradictory readiness and provider error text never qua
     reasonCode: 'READY',
     remedy: null,
   })
+})
+
+test('the fast ready predicate matches the projected readiness and keeps unsafe inputs closed', () => {
+  const cases: unknown[] = [
+    null,
+    undefined,
+    'READY',
+    [],
+    {},
+    { ready: true },
+    { ready: false },
+    { ready: true, reasonCode: 'READY' },
+    { ready: false, reasonCode: 'READY' },
+    { ready: true, reasonCode: 'CREDENTIAL_EXPIRED' },
+    { ready: true, reasonCode: 'secret upstream failure' },
+    { ready: false, reasonCode: 'CREDENTIAL_EXPIRED', remedy: { message: 'hidden' } },
+    ...MODEL_READINESS_REASON_CODES.flatMap((reasonCode) => [
+      { ready: reasonCode === 'READY', reasonCode },
+      { ready: reasonCode !== 'READY', reasonCode },
+    ]),
+  ]
+  for (const value of cases)
+    expect(modelReadinessReady(value)).toBe(projectModelReadiness(value).ready)
+  const first = projectModelReadiness({ ready: false, reasonCode: 'CREDENTIAL_REVOKED' })
+  if (first.remedy) (first.remedy as { message: string }).message = 'changed'
+  expect(
+    projectModelReadiness({ ready: false, reasonCode: 'CREDENTIAL_REVOKED' }).remedy?.message
+  ).not.toBe('changed')
+})
+
+test('model text validation keeps Unicode, rejects control characters and trims exactly', () => {
+  const original = connections.connections[0]!
+  const withModel = (providerModel: string) => ({
+    ...connections,
+    connections: [
+      {
+        ...original,
+        models: [{ ...original.models[0]!, providerModel }],
+      },
+    ],
+  })
+  expect(projectSelectableModels(withModel('provider/模型-🚀'))).toHaveLength(1)
+  for (const bad of ['', ' lead', 'lead ', 'bad\u0000model', 'bad\u007fmodel', 'bad\u0085model'])
+    expect(projectSelectableModels(withModel(bad))).toEqual([])
 })
 
 test('lead, child and direct defaults remain independent, and malformed overrides never fall back', () => {
