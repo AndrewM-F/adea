@@ -182,6 +182,10 @@ function sameProjectArray(a: readonly ProjectSummary[], b: readonly ProjectSumma
   return true
 }
 
+function sameResultArray(a: readonly AgentResult[], b: readonly AgentResult[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
 export function AgentResults(props: {
   port: AgentResultsPort
   workspaceId: string | undefined
@@ -196,6 +200,8 @@ export function AgentResults(props: {
 }) {
   const scope = createMemo(() => resultsScopeKey(props.workspaceId, props.agent, props.channelId))
   const [read, setRead] = createSignal<Read>()
+  // A successful existing poll also advances the displayed clock, even when its rows are equal.
+  const [displayNow, setDisplayNow] = createSignal(new Date())
   const [failed, setFailed] = createSignal(false)
   const [loadingOlder, setLoadingOlder] = createSignal(false)
   const [error, setError] = createSignal<string>()
@@ -261,6 +267,7 @@ export function AgentResults(props: {
       const named = await resolveListed(port, workspaceId, agent, channelId, page.artifacts, tasks)
       if (!current(asked, askedScope) || turn < answered) return
       answered = turn
+      setDisplayNow(new Date())
       const last = read()
       const pageSame = last ? sameArtifactArray(last.page, page.artifacts) : false
       const namedSame = last ? sameArtifactArray(last.named, named) : false
@@ -312,6 +319,7 @@ export function AgentResults(props: {
         limit: PAGE,
       })
       if (!current(asked, askedScope)) return
+      setDisplayNow(new Date())
       setRead((last) => {
         if (!last) return last
         const { next: _done, ...rest } = last
@@ -454,7 +462,14 @@ export function AgentResults(props: {
       projectId: shownProject().value,
     })
   )
-  const byWeek = createMemo(() => groupResultsByWeek(shown()))
+  const byWeek = createMemo((previous?: ReturnType<typeof groupResultsByWeek>) => {
+    const next = groupResultsByWeek(shown(), displayNow())
+    return previous &&
+      sameResultArray(previous.thisWeek, next.thisWeek) &&
+      sameResultArray(previous.earlier, next.earlier)
+      ? previous
+      : next
+  })
   const filtering = createMemo(
     () => query().trim() !== '' || shownGroup() !== 'all' || shownProject() !== ALL_PROJECTS
   )
@@ -563,6 +578,7 @@ export function AgentResults(props: {
               <ResultGroupSection
                 label="This week"
                 items={byWeek().thisWeek}
+                now={displayNow()}
                 open={weekOpen()}
                 onToggle={() => setWeekOpen((open) => !open)}
                 onOpenTask={props.onOpenTask}
@@ -573,6 +589,7 @@ export function AgentResults(props: {
               <ResultGroupSection
                 label="Earlier"
                 items={byWeek().earlier}
+                now={displayNow()}
                 open={earlierOpen()}
                 onToggle={() => setEarlierOpen((open) => !open)}
                 onOpenTask={props.onOpenTask}
@@ -602,6 +619,7 @@ export function AgentResults(props: {
 function ResultGroupSection(props: {
   label: string
   items: readonly AgentResult[]
+  now: Date
   open: boolean
   onToggle: () => void
   onOpenTask?: (taskId: string) => void
@@ -630,6 +648,7 @@ function ResultGroupSection(props: {
             {(result) => (
               <ResultRow
                 result={result()}
+                now={props.now}
                 onOpenTask={props.onOpenTask}
                 onOpenConversation={props.onOpenConversation}
               />
