@@ -104,6 +104,7 @@ import {
   type DevNavPeer,
   type DevNavPeerTarget,
   type DevNavProjectFolder,
+  type DevNavSource,
   type DevNavRun,
   type DevNavTerminal,
   type DevNavWorkspaceInput,
@@ -690,6 +691,88 @@ function samePlainRows<T>(left: readonly T[], right: readonly T[]): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
+/** Plain projection data is JSON-like: equal contents mean the rendered rows did not change. */
+function samePlainValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
+    return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1)
+      if (!samePlainValue(left[index], right[index])) return false
+    return true
+  }
+  if (left instanceof Map || right instanceof Map) {
+    if (!(left instanceof Map) || !(right instanceof Map) || left.size !== right.size) return false
+    const leftEntries = left.entries()
+    for (const [key, value] of right) {
+      const next = leftEntries.next()
+      if (next.done || next.value[0] !== key || !samePlainValue(next.value[1], value)) return false
+    }
+    return leftEntries.next().done === true
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord)
+  if (leftKeys.length !== Object.keys(rightRecord).length) return false
+  for (const key of leftKeys)
+    if (!Object.hasOwn(rightRecord, key) || !samePlainValue(leftRecord[key], rightRecord[key]))
+      return false
+  return true
+}
+
+/**
+ * A rebuild that changed nothing keeps the previous nav source. Every row reads the source it
+ * renders from, so a fresh object for equal data re-derived every row's leading mark, label and
+ * menu on each poll and projection reload.
+ */
+export function sameDevNavSource(left: DevNavSource, right: DevNavSource): boolean {
+  if (left === right) return true
+  if (left.tree !== right.tree) return false
+  return (
+    samePlainValue(left.targets, right.targets) &&
+    samePlainValue(left.projects, right.projects) &&
+    samePlainValue(left.hiddenBindingIds, right.hiddenBindingIds) &&
+    samePlainValue(left.locationTargets, right.locationTargets) &&
+    samePlainValue(left.machineHosts, right.machineHosts) &&
+    samePlainValue(left.peerTargets, right.peerTargets) &&
+    samePlainValue(left.peerProjects, right.peerProjects) &&
+    samePlainValue(left.instanceRows, right.instanceRows)
+  )
+}
+
+type LeafMenuDeps = Readonly<{
+  source: DevNavSource
+  production: boolean
+  groups: readonly SessionGroup[] | undefined
+  runs: readonly DevNavRun[] | undefined
+  wake: DevWorkspaceSidebarProps['onWakeSession']
+  openInNewWindow: DevWorkspaceSidebarProps['openInNewWindow']
+  editor: Readonly<{ id: string; label: string }> | undefined
+  terminal: Readonly<{ id: string; label: string }> | undefined
+  sandboxStopped: boolean
+  folders: readonly DevNavProjectFolder[] | undefined
+}>
+
+const sameMenuChoice = (
+  left: Readonly<{ id: string; label: string }> | undefined,
+  right: Readonly<{ id: string; label: string }> | undefined
+) =>
+  left === right ||
+  (left !== undefined && right !== undefined && left.id === right.id && left.label === right.label)
+
+const sameLeafMenuDeps = (left: LeafMenuDeps, right: LeafMenuDeps) =>
+  left.source === right.source &&
+  left.production === right.production &&
+  left.groups === right.groups &&
+  left.runs === right.runs &&
+  left.wake === right.wake &&
+  left.openInNewWindow === right.openInNewWindow &&
+  left.sandboxStopped === right.sandboxStopped &&
+  left.folders === right.folders &&
+  sameMenuChoice(left.editor, right.editor) &&
+  sameMenuChoice(left.terminal, right.terminal)
+
 function sameDiffCounts(
   left: ReadonlyMap<string, { added: number; removed: number }>,
   right: ReadonlyMap<string, { added: number; removed: number }>
@@ -1103,13 +1186,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     })
   })
   // Rebuilds that change nothing keep the rendered rows (and their focus).
-  const source = createMemo<ReturnType<typeof buildDevNavSource>>((previous) => {
-    const next = built()
-    return {
-      ...next,
-      tree: stabilizeNavTree(previous?.tree, applyDevNavMarks(next.tree, marks())),
-    }
-  })
+  const source = createMemo<DevNavSource>(
+    (previous) => {
+      const next = built()
+      return {
+        ...next,
+        tree: stabilizeNavTree(previous?.tree, applyDevNavMarks(next.tree, marks())),
+      }
+    },
+    { equals: sameDevNavSource }
+  )
 
   // ─── One project per machine and folder (adea#326) ───────────────────────
   /** A row's machine and folder; undefined for machine rows and rows on controlled machines. */
@@ -1300,7 +1386,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   )
 
   // ─── Session groups (adea#397) ───────────────────────────────────────────
-  const [sessionGroups, setSessionGroups] = createSignal<readonly SessionGroup[]>([])
+  const [sessionGroups, setSessionGroups] = createSignal<readonly SessionGroup[]>([], {
+    equals: samePlainRows,
+  })
   const [collapsedGroups, setCollapsedGroups] = createSignal<ReadonlySet<string>>(new Set())
   /** The member a row stands for: its one session, here or on a paired machine. */
   const memberOfLeaf = (leafId: string): SessionGroupMember | undefined => {
@@ -1722,6 +1810,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // ─── Adapter and menus ────────────────────────────────────────────────────
   const baseAdapter = createViewAdapter()
+  // The chosen editor and terminal are the same for every row: resolve them once, not per menu.
+  const editorChoice = createMemo(() => props.openInEditor?.(), {
+    equals: (left, right) => left?.id === right?.id && left?.label === right?.label,
+  })
+  const terminalChoice = createMemo(() => props.openInTerminal?.(), {
+    equals: (left, right) => left?.id === right?.id && left?.label === right?.label,
+  })
   const projectMenu = (project: NavProject): readonly NavMenuItem[] => {
     const entry = source().projects.get(project.id)
     const host = props.host
@@ -1737,8 +1832,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     props.openInNewWindow ? [{ id: 'open-in-new-window', label: 'Open in new window' }] : []
   /** The checkout folder's actions: on each session row and on the project row (Worktrees OFF). */
   const checkoutFolderMenu = (): readonly NavMenuItem[] => {
-    const editor = props.openInEditor?.()
-    const terminal = props.openInTerminal?.()
+    const editor = editorChoice()
+    const terminal = terminalChoice()
     return [
       { id: 'copy-path', label: 'Copy path' },
       { id: 'open-in-finder', label: openInFileManagerLabel() },
@@ -1766,21 +1861,66 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       ? [{ id: 'sleep', label: 'Sleep', disabled: true, tooltip: SLEEP_BUSY_TOOLTIP }]
       : []
   }
+  const leafMenuCache = new WeakMap<
+    NavLeaf,
+    Readonly<{ deps: LeafMenuDeps; menu: readonly NavMenuItem[] }>
+  >()
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
+    const currentSource = source()
+    const location = currentSource.locationTargets.get(leaf.id)?.project !== undefined
+    const session = !location && isSessionLeafId(leaf.id)
+    const currentProduction = location ? false : production()
+    const groups = currentProduction ? sessionGroups() : undefined
+    const wake = location ? undefined : props.onWakeSession
+    const runsNow = wake && currentProduction ? runs() : undefined
+    const hasSession =
+      session || (!location && Boolean(currentSource.targets.get(leaf.id)?.sessions[0]))
+    const openInNewWindow = session || hasSession ? props.openInNewWindow : undefined
+    const editor = !location && !session ? editorChoice() : undefined
+    const terminal = !location && !session ? terminalChoice() : undefined
+    const sandboxStopped = session ? sandboxStoppedOn(leaf.id) : false
+    const folders =
+      currentProduction && !session && leaf.kind === 'checkout' ? projectFolders() : undefined
+    const deps: LeafMenuDeps = {
+      source: currentSource,
+      production: currentProduction,
+      groups,
+      runs: runsNow,
+      wake,
+      openInNewWindow,
+      editor,
+      terminal,
+      sandboxStopped,
+      folders,
+    }
+    const cached = leafMenuCache.get(leaf)
+    if (cached && sameLeafMenuDeps(cached.deps, deps)) return cached.menu
+    const menu = computeLeafMenu(leaf, { location, session, sandboxStopped, editor, terminal })
+    leafMenuCache.set(leaf, { deps, menu })
+    return menu
+  }
+  const computeLeafMenu = (
+    leaf: NavLeaf,
+    state: Readonly<{
+      location: boolean
+      session: boolean
+      sandboxStopped: boolean
+      editor: Readonly<{ id: string; label: string }> | undefined
+      terminal: Readonly<{ id: string; label: string }> | undefined
+    }>
+  ): readonly NavMenuItem[] => {
     // A project's folder on another machine: its path, and taking it out of the project.
-    if (source().locationTargets.get(leaf.id)?.project)
+    if (state.location)
       return [
         { id: 'copy-path', label: 'Copy path' },
         { id: 'remove-folder', label: 'Remove from project', separatorBefore: true },
       ]
     // A session row (Worktrees OFF) runs in the project's checkout: it is renamed, pinned and
     // archived as a session, and the checkout's folder actions sit on its project row.
-    if (isSessionLeafId(leaf.id))
+    if (state.session)
       return [
         // A Sandbox session whose sandbox stopped (a Docker Sandboxes restart) starts it again here.
-        ...(sandboxStoppedOn(leaf.id)
-          ? [{ id: 'restart-session' as const, label: 'Restart' }]
-          : []),
+        ...(state.sandboxStopped ? [{ id: 'restart-session' as const, label: 'Restart' }] : []),
         { id: 'rename', label: 'Rename' },
         pinItem(leaf.pinned),
         unreadItem(leaf),
@@ -1794,8 +1934,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         { id: 'archive', label: 'Archive', separatorBefore: true },
         soon('delete', 'Permanently delete', { destructive: true }),
       ]
-    const editor = props.openInEditor?.()
-    const terminal = props.openInTerminal?.()
+    const editor = state.editor
+    const terminal = state.terminal
     // Leaf sharing ships separately; until then Share stays out of the worktree menu.
     const items = baseAdapter
       .leafMenu(leaf)
@@ -2030,11 +2170,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           if (session.state !== 'archived') seen.set(session.id, session)
       return [...seen.values()]
     }
-    return (
-      props.bindings
-        .find((binding) => binding.id === projectId)
-        ?.sessions.filter((session) => session.state !== 'archived') ?? []
-    )
+    const binding =
+      source().projects.get(projectId)?.binding ??
+      props.bindings.find((candidate) => candidate.id === projectId)
+    return binding?.sessions.filter((session) => session.state !== 'archived') ?? []
   }
 
   const archiveSessions = async (
