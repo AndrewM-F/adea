@@ -9,15 +9,20 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
+    /**
+     * Android starts the app again with its old intent after a text size change or from the recent
+     * apps. The link in it was already followed, so only a new launch may open one.
+     */
+    static Intent launchIntent(Intent launch, boolean restored) {
+        boolean again = restored
+            || (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        return again && launch.getData() != null ? new Intent(launch).setData(null) : launch;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GlancePlugin.class);
-        // Android starts the app again with its old intent after a text size change or from the recent
-        // apps. The link in it was already followed, so only a new launch may open one.
-        Intent launch = getIntent();
-        boolean again = savedInstanceState != null
-            || (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (again && launch.getData() != null) setIntent(new Intent(launch).setData(null));
+        setIntent(launchIntent(getIntent(), savedInstanceState != null));
         super.onCreate(savedInstanceState);
         // Octy's pages answer the back button themselves. Sign-in and the offline page do not, so
         // without this the button would do nothing there. The last callback added is asked first.
