@@ -5,7 +5,6 @@ import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { ApiAgentModelProfile, ApiAgentModelProfileInput } from '@adea-ai/api-client'
 import type { ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import { createNoticeToast, notifySuccess } from '@adea-ai/app-ui/lib/notify'
-import { modelDisplayName, providerName } from '@adea-ai/types/model-providers'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,6 +30,12 @@ import {
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createMemo, createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
+import {
+  modelProfileChoiceValue,
+  projectModelProfileChoices,
+  type ModelProfileChoice,
+  type ModelProfileChoicesProjection,
+} from './agent-model-profile-projection'
 import { effortLabel } from './agent-profile-model'
 import type { SelectableModel } from './lead-model-state'
 
@@ -47,56 +52,76 @@ export type AgentModelProfilesService = Readonly<{
   remove(profileId: string): Promise<readonly ApiAgentModelProfile[]>
 }>
 
-type ModelChoice = Readonly<{
-  value: string
-  label: string
-  detail: string
-  connectionRef: string
-  providerModel: string
-  levels: readonly ApiModelThinkingLevel[]
-}>
+type ModelChoice = ModelProfileChoice
 type EffortChoice = Readonly<{ value: ApiModelThinkingLevel | ''; label: string }>
 
-const SEPARATOR = '\u0000'
-const choiceOf = (model: SelectableModel): ModelChoice => ({
-  value: `${model.choice.connectionRef}${SEPARATOR}${model.choice.providerModel}`,
-  label: modelDisplayName(model.choice.providerModel),
-  detail: providerName(model.provider),
-  connectionRef: model.choice.connectionRef,
-  providerModel: model.choice.providerModel,
-  levels: model.thinkingLevels ?? [],
-})
+const NO_MODELS: readonly SelectableModel[] = []
+const NO_LEVELS: readonly ApiModelThinkingLevel[] = []
 
 /** The model choices: the machine's models, and a saved one it no longer lists, kept as is. */
 export function modelProfileChoices(
   models: readonly SelectableModel[],
   saved?: Pick<ApiAgentModelProfile, 'connectionRef' | 'providerModel' | 'thinkingLevel'>
 ): ModelChoice[] {
-  const choices = models.map(choiceOf)
-  if (
-    saved &&
-    !choices.some(
-      (choice) =>
-        choice.connectionRef === saved.connectionRef && choice.providerModel === saved.providerModel
-    )
-  )
-    choices.push({
-      value: `${saved.connectionRef}${SEPARATOR}${saved.providerModel}`,
-      label: modelDisplayName(saved.providerModel),
-      detail: 'Not available',
-      connectionRef: saved.connectionRef,
-      providerModel: saved.providerModel,
-      levels: saved.thinkingLevel ? [saved.thinkingLevel] : [],
-    })
-  return choices
+  return projectModelProfileChoices(models, saved).choices
 }
 
 /** The effort choices for a model: Auto (the model's default) and each level it runs at. */
 export function effortChoices(levels: readonly ApiModelThinkingLevel[]): EffortChoice[] {
-  return [
-    { value: '', label: effortLabel(null) },
-    ...levels.map((level) => ({ value: level, label: effortLabel(level) })),
-  ]
+  const choices: EffortChoice[] = [{ value: '', label: effortLabel(null) }]
+  const count = levels.length
+  for (let index = 0; index < count; index++) {
+    const level = levels[index]!
+    choices.push({ value: level, label: effortLabel(level) })
+  }
+  return choices
+}
+
+function reconcileEffortChoices(
+  previous: readonly EffortChoice[] | undefined,
+  levels: readonly ApiModelThinkingLevel[],
+  extra: ApiModelThinkingLevel | undefined
+): readonly EffortChoice[] {
+  const count = levels.length + (extra ? 1 : 0)
+  if (previous && previous.length === count + 1) {
+    let same = previous[0]!.value === '' && previous[0]!.label === effortLabel(null)
+    for (let index = 0; same && index < levels.length; index++) {
+      const level = levels[index]!
+      const choice = previous[index + 1]!
+      if (choice.value !== level || choice.label !== effortLabel(level)) same = false
+    }
+    if (same && extra) {
+      const choice = previous[levels.length + 1]
+      if (!choice || choice.value !== extra || choice.label !== effortLabel(extra)) same = false
+    }
+    if (same) return previous
+  }
+  const priorByValue = new Map<string, EffortChoice>()
+  for (const choice of previous ?? []) {
+    if (!priorByValue.has(choice.value)) priorByValue.set(choice.value, choice)
+  }
+  const choiceFor = (value: ApiModelThinkingLevel | ''): EffortChoice => {
+    const label = value === '' ? effortLabel(null) : effortLabel(value)
+    const prior = priorByValue.get(value)
+    return prior && prior.label === label ? prior : { value, label }
+  }
+  const choices: EffortChoice[] = [choiceFor('')]
+  for (let index = 0; index < levels.length; index++) choices.push(choiceFor(levels[index]!))
+  if (extra) choices.push(choiceFor(extra))
+  return choices
+}
+
+function profileIdMatchingName(
+  profiles: readonly ApiAgentModelProfile[],
+  name: string
+): string | null {
+  const target = name.toLowerCase()
+  const count = profiles.length
+  for (let index = 0; index < count; index++) {
+    const profile = profiles[index]!
+    if (profile.name.toLowerCase() === target) return profile.id ?? null
+  }
+  return null
 }
 
 const refusalCode = (error: unknown) =>
@@ -138,7 +163,7 @@ export function AgentModelProfileDialog(props: {
   const [modelValue, setModelValue] = createSignal(
     untrack(() =>
       props.profile
-        ? `${props.profile.connectionRef}${SEPARATOR}${props.profile.providerModel}`
+        ? modelProfileChoiceValue(props.profile.connectionRef, props.profile.providerModel)
         : ''
     )
   )
@@ -164,19 +189,49 @@ export function AgentModelProfileDialog(props: {
         setFailure('Couldn’t load the models on your machine. Try again.')
       })
   })
-  const choices = createMemo(() => modelProfileChoices(models() ?? [], props.profile))
-  const chosenModel = () => choices().find((choice) => choice.value === modelValue())
-  const efforts = createMemo(() => {
-    // A saved effort the machine doesn't list for the model stays, rather than saving as Auto.
-    const level = effort()
-    const levels = chosenModel()?.levels ?? []
-    return effortChoices(level && !levels.includes(level) ? [...levels, level] : levels)
+  // A profile refresh can hand over a fresh object with the same pick; only a changed pick
+  // needs to rebuild the model choices and the Select's nodes.
+  const savedModelProfile = createMemo<ApiAgentModelProfile | undefined>(() => props.profile, {
+    equals: (previous, next) =>
+      previous === next ||
+      (previous !== undefined &&
+        next !== undefined &&
+        previous.connectionRef === next.connectionRef &&
+        previous.providerModel === next.providerModel &&
+        previous.thinkingLevel === next.thinkingLevel),
   })
-  const chosenEffort = () => efforts().find((choice) => choice.value === effort()) ?? efforts()[0]!
-  const ready = () => Boolean(name().trim() && chosenModel())
+  const projection = createMemo<ModelProfileChoicesProjection>((previous) =>
+    projectModelProfileChoices(models() ?? NO_MODELS, savedModelProfile(), previous)
+  )
+  const choices = () => projection().choices
+  const chosenModel = createMemo<ModelChoice | undefined>(() =>
+    projection().choiceByValue.get(modelValue())
+  )
+  const trimmedName = createMemo(() => name().trim())
+  const modelLevels = createMemo(() => chosenModel()?.levels ?? NO_LEVELS)
+  // A saved effort the machine doesn't list for the model stays, rather than saving as Auto.
+  const unlistedEffort = createMemo(() => {
+    const level = effort()
+    if (!level) return undefined
+    return modelLevels().includes(level) ? undefined : level
+  })
+  const efforts = createMemo<readonly EffortChoice[]>((previous) =>
+    reconcileEffortChoices(previous, modelLevels(), unlistedEffort())
+  )
+  const chosenEffort = createMemo<EffortChoice>(() => {
+    const level = effort()
+    const choicesForModel = efforts()
+    const count = choicesForModel.length
+    for (let index = 0; index < count; index++) {
+      const choice = choicesForModel[index]!
+      if (choice.value === level) return choice
+    }
+    return choicesForModel[0]!
+  })
+  const ready = () => Boolean(trimmedName() && chosenModel())
   const run = async (
     work: () => Promise<readonly ApiAgentModelProfile[]>,
-    savedId: (profiles: readonly ApiAgentModelProfile[]) => string | null,
+    savedName: string | null,
     profileName: string,
     action: 'saved' | 'deleted'
   ) => {
@@ -186,7 +241,10 @@ export function AgentModelProfileDialog(props: {
     try {
       const profiles = await work()
       notifySuccess(`${profileName} was ${action}`, { key: 'agent-model-profile-saved' })
-      props.onSaved(profiles, savedId(profiles))
+      props.onSaved(
+        profiles,
+        savedName === null ? null : profileIdMatchingName(profiles, savedName)
+      )
     } catch (error) {
       props.onRefused?.()
       if (alive) setFailure(modelProfileErrorCopy(error, action))
@@ -196,36 +254,28 @@ export function AgentModelProfileDialog(props: {
   }
   const save = () => {
     const model = chosenModel()
-    if (!model || !name().trim()) return
+    const inputName = trimmedName()
+    if (!model || !inputName) return
     const input: ApiAgentModelProfileInput = {
-      name: name().trim(),
+      name: inputName,
       connectionRef: model.connectionRef,
       providerModel: model.providerModel,
       thinkingLevel: chosenEffort().value || null,
     }
     const current = editing()
-    const byName = (profiles: readonly ApiAgentModelProfile[]) =>
-      profiles.find((profile) => profile.name.toLowerCase() === input.name.toLowerCase())?.id ??
-      null
     void run(
       () =>
         current
           ? props.service.update(current.id, { ...input, expectedRevision: current.revision })
           : props.service.create(input),
-      byName,
-      input.name,
+      inputName,
+      inputName,
       'saved'
     )
   }
   const remove = () => {
     const current = editing()
-    if (current)
-      void run(
-        () => props.service.remove(current.id),
-        () => null,
-        current.name,
-        'deleted'
-      )
+    if (current) void run(() => props.service.remove(current.id), null, current.name, 'deleted')
   }
   return (
     <ModalDialog
