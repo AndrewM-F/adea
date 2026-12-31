@@ -591,9 +591,10 @@ export function groupWorkspacePlugins(plugins: readonly WorkspacePlugin[]) {
   // counts on every catalog change.
   const buckets = new Map<string, WorkspacePlugin[]>()
   for (const plugin of plugins) {
-    const bucket = buckets.get(plugin.category)
+    const category = plugin.category
+    const bucket = buckets.get(category)
     if (bucket) bucket.push(plugin)
-    else buckets.set(plugin.category, [plugin])
+    else buckets.set(category, [plugin])
   }
   return [...buckets.keys()]
     .toSorted(

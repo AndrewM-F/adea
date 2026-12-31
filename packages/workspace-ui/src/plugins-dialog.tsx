@@ -104,8 +104,18 @@ function CategorySwitch(props: {
   )
 }
 
+/**
+ * One catalog record per plugin object. The browser's rows are keyed by entry
+ * identity, so rebuilding these on every search or filter replaced every row
+ * (and its logo) even when the plugin was unchanged. Plugin records are
+ * immutable, so the projection is cached by identity, as the search haystack is.
+ */
+const catalogEntries = new WeakMap<WorkspacePlugin, CatalogBrowserEntry<WorkspacePlugin>>()
+
 function toCatalogEntry(plugin: WorkspacePlugin): CatalogBrowserEntry<WorkspacePlugin> {
-  return {
+  const cached = catalogEntries.get(plugin)
+  if (cached) return cached
+  const entry: CatalogBrowserEntry<WorkspacePlugin> = {
     id: plugin.id,
     value: plugin,
     name: plugin.name,
@@ -114,6 +124,8 @@ function toCatalogEntry(plugin: WorkspacePlugin): CatalogBrowserEntry<WorkspaceP
     publisher: plugin.publisher,
     installed: plugin.installed,
   }
+  catalogEntries.set(plugin, entry)
+  return entry
 }
 
 /**
