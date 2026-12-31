@@ -1,4 +1,4 @@
-import { matchesSearch } from '@adea-ai/ui/lib/text'
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import {
   SEALED_TEXT_PLACEHOLDERS,
   type AgentSummary,
@@ -235,6 +235,17 @@ const OBJECTIVE_LIMIT = 20_000
 /** How many unlinked tasks the dependency list shows; search reaches the rest. */
 const DEPENDENCY_PAGE = 50
 const NONE = ''
+
+// A task's title is folded once for dependency search and kept with the row until it is replaced.
+const foldedTaskTitles = new WeakMap<TaskSummary, string>()
+const foldedTaskTitle = (task: TaskSummary): string => {
+  let folded = foldedTaskTitles.get(task)
+  if (folded === undefined) {
+    folded = foldSearchText(task.title)
+    foldedTaskTitles.set(task, folded)
+  }
+  return folded
+}
 
 type PickerOption = Readonly<{
   value: string
@@ -679,28 +690,38 @@ export function TaskPanel(props: CreateProps | EditProps) {
   ])
 
   // The tasks that wait on this one, directly or through others: linking one would be a cycle,
-  // which the server refuses.
+  // which the server refuses. Index each dependency's dependents once per task list update so a
+  // long chain does not scan every task for every node it reaches.
   const dependents = createMemo(() => {
     const found = new Set<string>()
     if (!initial) return found
+    const byDependency = new Map<string, TaskSummary[]>()
+    for (const task of props.tasks)
+      for (const dependencyId of task.dependencyIds) {
+        const waiting = byDependency.get(dependencyId)
+        if (waiting) waiting.push(task)
+        else byDependency.set(dependencyId, [task])
+      }
     const pending = [initial.id]
     for (let id = pending.pop(); id; id = pending.pop())
-      for (const task of props.tasks)
-        if (task.dependencyIds.includes(id) && !found.has(task.id)) {
+      for (const task of byDependency.get(id) ?? [])
+        if (!found.has(task.id)) {
           found.add(task.id)
           pending.push(task.id)
         }
     return found
   })
-  const dependencyCandidates = createMemo(() =>
-    props.tasks.filter(
+  const dependencySearch = createMemo(() => foldSearchText(dependencyQuery().trim()))
+  const dependencyCandidates = createMemo(() => {
+    const needle = dependencySearch()
+    return props.tasks.filter(
       (task) =>
         task.id !== initial?.id &&
         !dependents().has(task.id) &&
         task.lifecycleState !== 'archived' &&
-        matchesSearch(task.title, dependencyQuery())
+        (needle === '' || foldedTaskTitle(task).includes(needle))
     )
-  )
+  })
   // Saved links lead, and a page of the rest follows: a large board has thousands of tasks. The
   // order follows the saved links, so a row stays put when it is pressed.
   const dependencyPage = createMemo(() => {
