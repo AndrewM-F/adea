@@ -15,7 +15,7 @@ import {
   moreHarnesses,
   preferredHarnesses,
 } from '@adea-ai/dev-view/harness-install'
-import { For, Show, createSignal, onSettled } from 'solid-js'
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
 
 import { HarnessMark } from './harness-mark'
 
@@ -43,8 +43,13 @@ type PaneState =
 
 type Notice = Readonly<{ tone: 'status' | 'alert'; text: string }>
 
-const installedIds = (snapshot: WorkspaceConnectionsSnapshot): ReadonlySet<string> =>
-  new Set(harnessAccountRows(snapshot).map((row) => row.harnessId))
+const EMPTY_INSTALLED: ReadonlySet<string> = new Set()
+
+const installedIds = (snapshot: WorkspaceConnectionsSnapshot): ReadonlySet<string> => {
+  const ids = new Set<string>()
+  for (const harness of snapshot.connections.availableHarnesses) ids.add(harness.harnessId)
+  return ids
+}
 
 /** An installed harness's first control, for focus whose own button left the page. */
 const harnessControl = (harnessId: string) =>
@@ -68,6 +73,23 @@ export function ConnectionsPane(props: {
   const [notice, setNotice] = createSignal<Notice>()
   const [busy, markBusy] = createSignal(false)
   const setBusy = keepFocusWhile(markBusy)
+
+  const readySnapshot = (): WorkspaceConnectionsSnapshot | undefined => {
+    const current = state()
+    return current.kind === 'ready' ? current.snapshot : undefined
+  }
+  const gitRows = createMemo(() => {
+    const snapshot = readySnapshot()
+    return snapshot && showGit() ? gitHostingRows(snapshot) : []
+  })
+  const accountRows = createMemo(() => {
+    const snapshot = readySnapshot()
+    return snapshot && showHarnesses() ? harnessAccountRows(snapshot) : []
+  })
+  const installed = createMemo(() => {
+    const snapshot = readySnapshot()
+    return snapshot ? installedIds(snapshot) : EMPTY_INSTALLED
+  })
 
   const load = async (): Promise<WorkspaceConnectionsSnapshot | undefined> => {
     const service = props.service
@@ -186,9 +208,9 @@ export function ConnectionsPane(props: {
   // An install started before this page was last closed still runs: its row follows it.
   const resumeInstalls = (snapshot: WorkspaceConnectionsSnapshot | undefined) => {
     if (!snapshot || !showHarnesses() || !props.service?.installHarness) return
-    const installed = installedIds(snapshot)
+    const installedHarnesses = installedIds(snapshot)
     for (const { id } of [...preferredHarnesses(), ...moreHarnesses()])
-      if (!installed.has(id)) void installer.resume(id)
+      if (!installedHarnesses.has(id)) void installer.resume(id)
   }
   onSettled(
     () =>
@@ -240,11 +262,11 @@ export function ConnectionsPane(props: {
         </SettingsSection>
       }
     >
-      {(ready) => (
+      {(_ready) => (
         <>
           <Show when={showGit()}>
             <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
-              <For each={gitHostingRows(ready().snapshot)} keyed={(row) => row.host}>
+              <For each={gitRows()} keyed={(row) => row.host}>
                 {(row) => (
                   <ServiceRow serviceId={gitHostMark(row().host)} name={row().host}>
                     <NativeSelect
@@ -265,22 +287,18 @@ export function ConnectionsPane(props: {
               help="Found on this computer. The top one starts new sessions."
             >
               <Show
-                when={harnessAccountRows(ready().snapshot).length > 0}
+                when={accountRows().length > 0}
                 fallback={<EmptyDescription role="status">No harness installed.</EmptyDescription>}
               >
                 <HarnessAccountsList
-                  rows={harnessAccountRows(ready().snapshot)}
+                  rows={accountRows()}
                   busy={busy()}
                   updating={updating()}
                   onUpdate={props.service?.updateHarness ? updateHarness : undefined}
                 />
               </Show>
               <Show when={props.service?.installHarness}>
-                <For
-                  each={preferredHarnesses().filter(
-                    (entry) => !installedIds(ready().snapshot).has(entry.id)
-                  )}
-                >
+                <For each={preferredHarnesses().filter((entry) => !installed().has(entry.id))}>
                   {(entry) => (
                     <div
                       data-slot="harness-install-row"
@@ -327,16 +345,13 @@ export function ConnectionsPane(props: {
                   open={picking()}
                   onOpenChange={setPicking}
                   controller={installer}
-                  installed={installedIds(ready().snapshot)}
+                  installed={installed()}
                 />
               </Show>
             </SettingsSection>
             <Show when={props.service?.launchDefaults}>
               {(launchDefaults) => (
-                <HarnessLaunchDefaults
-                  service={launchDefaults()}
-                  rows={harnessAccountRows(ready().snapshot)}
-                />
+                <HarnessLaunchDefaults service={launchDefaults()} rows={accountRows()} />
               )}
             </Show>
           </Show>
