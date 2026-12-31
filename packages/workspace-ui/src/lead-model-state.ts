@@ -108,14 +108,28 @@ const remedies = {
   },
 } as const satisfies Record<Exclude<ModelReadinessReasonCode, 'READY'>, ModelReadinessRemedy>
 
+const readinessReasonCodes: ReadonlySet<string> = new Set(MODEL_READINESS_REASON_CODES)
+
 function reasonCode(value: unknown): ModelReadinessReasonCode {
-  return enumValue(value, MODEL_READINESS_REASON_CODES) ? value : 'READINESS_UNAVAILABLE'
+  return typeof value === 'string' && readinessReasonCodes.has(value)
+    ? (value as ModelReadinessReasonCode)
+    : 'READINESS_UNAVAILABLE'
 }
 
 /** Never render arbitrary upstream remedy copy or provider error text. */
 export function modelReadinessRemedy(reason: unknown): ModelReadinessRemedy | null {
   const code = reasonCode(reason)
   return code === 'READY' ? null : { ...remedies[code] }
+}
+
+/** Whether a model's readiness qualifies, without allocating its projected remedy copy. */
+export function modelReadinessReady(value: unknown): boolean {
+  const assessment = record(value)
+  return (
+    assessment !== null &&
+    assessment.ready === true &&
+    reasonCode(assessment.reasonCode) === 'READY'
+  )
 }
 
 export function projectModelReadiness(value: unknown): ProjectedModelReadiness {
@@ -129,9 +143,13 @@ export function projectModelReadiness(value: unknown): ProjectedModelReadiness {
     return {
       ready: false,
       reasonCode: 'READINESS_UNAVAILABLE',
-      remedy: modelReadinessRemedy('READINESS_UNAVAILABLE'),
+      remedy: { ...remedies.READINESS_UNAVAILABLE },
     }
-  return { ready: assessment.ready, reasonCode: code, remedy: modelReadinessRemedy(code) }
+  return {
+    ready: assessment.ready,
+    reasonCode: code,
+    remedy: code === 'READY' ? null : { ...remedies[code] },
+  }
 }
 
 const sameModelChoice = (left: ApiModelChoice, right: ApiModelChoice) =>
@@ -200,14 +218,21 @@ export function projectSelectableModels(value: unknown): readonly SelectableMode
     !Array.isArray(response.connections)
   )
     return []
-  const refCounts = counts(response.connections.map((entry) => record(entry)?.connectionRef))
+  const seenRefs = new Set<unknown>()
+  const duplicateRefs = new Set<unknown>()
+  for (const entry of response.connections) {
+    const ref = record(entry)?.connectionRef
+    if (seenRefs.has(ref)) duplicateRefs.add(ref)
+    else seenRefs.add(ref)
+  }
   const selectable: SelectableModel[] = []
   for (const entry of response.connections) {
     const connection = record(entry)
+    if (!connection) continue
+    const ref = connection.connectionRef
     if (
-      !connection ||
-      !connectionRef(connection.connectionRef) ||
-      refCounts.get(connection.connectionRef) !== 1 ||
+      !connectionRef(ref) ||
+      duplicateRefs.has(ref) ||
       !revision(connection.revision) ||
       connection.status !== 'active' ||
       !text(connection.provider) ||
@@ -217,24 +242,35 @@ export function projectSelectableModels(value: unknown): readonly SelectableMode
       !Array.isArray(connection.models)
     )
       continue
-    const modelCounts = counts(connection.models.map((model) => record(model)?.providerModel))
+    const seenModels = new Set<unknown>()
+    const duplicateModels = new Set<unknown>()
+    for (const item of connection.models) {
+      const providerModel = record(item)?.providerModel
+      if (seenModels.has(providerModel)) duplicateModels.add(providerModel)
+      else seenModels.add(providerModel)
+    }
+    const provider = connection.provider
+    const accountRef = connection.accountRef
+    const authKind = connection.authKind
+    const fundingSource = connection.fundingSource
     for (const item of connection.models) {
       const model = record(item)
+      if (!model) continue
+      const providerModel = model.providerModel
       if (
-        !model ||
-        !text(model.providerModel) ||
-        modelCounts.get(model.providerModel) !== 1 ||
-        !projectModelReadiness(model.readiness).ready
+        !text(providerModel) ||
+        duplicateModels.has(providerModel) ||
+        !modelReadinessReady(model.readiness)
       )
         continue
       const costLatency = projectCostLatency(model.costLatency)
       const thinkingLevels = thinkingLevelsProjection(model.thinkingLevels)
       selectable.push({
-        choice: { connectionRef: connection.connectionRef, providerModel: model.providerModel },
-        provider: connection.provider,
-        accountRef: connection.accountRef,
-        authKind: connection.authKind,
-        fundingSource: connection.fundingSource,
+        choice: { connectionRef: ref, providerModel },
+        provider,
+        accountRef,
+        authKind,
+        fundingSource,
         ...(costLatency ? { costLatency } : {}),
         ...(thinkingLevels ? { thinkingLevels } : {}),
       })
@@ -243,12 +279,21 @@ export function projectSelectableModels(value: unknown): readonly SelectableMode
   return selectable
 }
 
+const costLatencyKeys = [
+  'priceMicrosPerMillionTokens',
+  'latencyMs',
+  'latencySource',
+  'qualityTier',
+] as const
+const modelChoiceKeys = ['connectionRef', 'providerModel'] as const
+const modelChoiceThinkingKeys = ['connectionRef', 'providerModel', 'thinkingLevel'] as const
+
 /** Ranking input only: a row that is not exactly the agreed shape is left out, never repaired. */
 function projectCostLatency(value: unknown): ApiModelCostLatency | undefined {
   const row = record(value)
   if (
     !row ||
-    !exactKeys(row, ['priceMicrosPerMillionTokens', 'latencyMs', 'latencySource', 'qualityTier']) ||
+    !exactKeys(row, costLatencyKeys) ||
     typeof row.priceMicrosPerMillionTokens !== 'number' ||
     !Number.isSafeInteger(row.priceMicrosPerMillionTokens) ||
     row.priceMicrosPerMillionTokens < 0 ||
@@ -456,16 +501,19 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 function text(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= 512 &&
-    value.trim() === value &&
-    Array.from(value).every((character) => {
-      const code = character.codePointAt(0)!
-      return code > 31 && (code < 127 || code > 159)
-    })
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 512 ||
+    value.trim() !== value
   )
+    return false
+  for (let index = 0; index < value.length;) {
+    const code = value.codePointAt(index)!
+    if (code <= 31 || (code >= 127 && code <= 159)) return false
+    index += code > 0xffff ? 2 : 1
+  }
+  return true
 }
 
 function revision(value: unknown, allowZero = false): value is number {
@@ -496,10 +544,7 @@ function modelChoice(value: unknown): ApiModelChoice | null {
   const choice = record(value)
   // A saved default may name its effort too (Settings › Octy › Agent models); the model is the
   // same either way. Refusing it made "Default" read "None set yet" for a configured lead.
-  const keys =
-    choice?.thinkingLevel === undefined
-      ? ['connectionRef', 'providerModel']
-      : ['connectionRef', 'providerModel', 'thinkingLevel']
+  const keys = choice?.thinkingLevel === undefined ? modelChoiceKeys : modelChoiceThinkingKeys
   if (
     !choice ||
     !exactKeys(choice, keys) ||
@@ -513,13 +558,9 @@ function modelChoice(value: unknown): ApiModelChoice | null {
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const actual = Object.keys(value)
-  return actual.length === keys.length && actual.every((key) => keys.includes(key))
-}
-
-function counts(values: readonly unknown[]): Map<unknown, number> {
-  const result = new Map<unknown, number>()
-  for (const value of values) result.set(value, (result.get(value) ?? 0) + 1)
-  return result
+  if (actual.length !== keys.length) return false
+  for (const key of actual) if (!keys.includes(key)) return false
+  return true
 }
 
 function executionTarget(value: unknown): boolean {
