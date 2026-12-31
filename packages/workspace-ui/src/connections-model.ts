@@ -19,6 +19,7 @@ const DEVICE_DEFAULT_LABEL = 'Use computer default'
 
 /** Git hosts every workspace offers even before a credential exists. */
 const DEFAULT_GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'] as const
+const DEFAULT_GIT_HOST_SET: ReadonlySet<string> = new Set(DEFAULT_GIT_HOSTS)
 /** Provider API hosts belong to harness accounts, never to git hosting. */
 const PROVIDER_HOSTS: ReadonlySet<string> = new Set(['api.anthropic.com', 'api.openai.com'])
 
@@ -57,76 +58,164 @@ function usable(ref: CredentialRef): boolean {
   return ref.state === 'ready' && ref.kind !== 'ssh_key'
 }
 
-/** The bound value is always present as an option, so a binding to a
- *  reference that became unusable renders truthfully instead of vanishing. */
-function withBound(
-  options: ConnectionOption[],
-  boundId: string | undefined,
-  boundLabel: (id: string) => string
-): ConnectionOption[] {
-  if (boundId === undefined || options.some((option) => option.value === boundId)) return options
-  return [...options, { value: boundId, label: boundLabel(boundId), disabled: true }]
-}
-
-function refLabel(refs: readonly CredentialRef[], id: string): string {
-  const ref = refs.find((entry) => entry.id === id)
-  return ref ? `${ref.label} (${ref.state})` : 'Unavailable credential'
-}
-
 export function gitHostingRows(snapshot: WorkspaceConnectionsSnapshot): GitHostingRow[] {
   const { connections, credentialRefs } = snapshot
-  const accountHosts = new Set(
-    connections.availableHarnesses.flatMap((harness) => harness.accountHosts)
-  )
-  const hosts = new Set<string>(DEFAULT_GIT_HOSTS)
-  for (const binding of connections.gitHosting) hosts.add(binding.host)
+  const accountHosts = new Set<string>()
+  for (const harness of connections.availableHarnesses) {
+    for (const host of harness.accountHosts) accountHosts.add(host)
+  }
+  const extraHosts = new Set<string>()
+  const bindingsByHost = new Map<string, (typeof connections.gitHosting)[number]>()
+  for (const binding of connections.gitHosting) {
+    if (!bindingsByHost.has(binding.host)) bindingsByHost.set(binding.host, binding)
+    if (!DEFAULT_GIT_HOST_SET.has(binding.host)) extraHosts.add(binding.host)
+  }
+  const refsById = new Map<string, (typeof credentialRefs)[number]>()
+  const usableRefsByHost = new Map<string, Array<(typeof credentialRefs)[number]>>()
   for (const ref of credentialRefs) {
+    if (!refsById.has(ref.id)) refsById.set(ref.id, ref)
     const host = ref.host.toLowerCase()
-    if (ref.kind !== 'ssh_key' && !PROVIDER_HOSTS.has(host) && !accountHosts.has(host))
-      hosts.add(host)
+    if (ref.kind !== 'ssh_key' && !PROVIDER_HOSTS.has(host) && !accountHosts.has(host)) {
+      if (!DEFAULT_GIT_HOST_SET.has(host)) extraHosts.add(host)
+    }
+    if (!usable(ref)) continue
+    let list = usableRefsByHost.get(host)
+    if (!list) {
+      list = []
+      usableRefsByHost.set(host, list)
+    }
+    list.push(ref)
   }
   // The hosts every workspace offers come first, in their own order; the rest follow by name.
-  const defaults: readonly string[] = DEFAULT_GIT_HOSTS
-  const ordered = [...defaults, ...[...hosts].filter((host) => !defaults.includes(host)).toSorted()]
-  return ordered.map((host) => {
-    const bound = connections.gitHosting.find((binding) => binding.host === host)
-    const options = withBound(
-      [
-        { value: DEVICE_DEFAULT_VALUE, label: DEVICE_DEFAULT_LABEL },
-        ...credentialRefs
-          .filter((ref) => ref.host.toLowerCase() === host && usable(ref))
-          .map((ref) => ({ value: ref.id, label: ref.label })),
-      ],
-      bound?.credentialRefId,
-      (id) => refLabel(credentialRefs, id)
-    )
-    return {
-      host,
-      value: bound?.credentialRefId ?? DEVICE_DEFAULT_VALUE,
-      options,
+  const ordered = [...DEFAULT_GIT_HOSTS, ...[...extraHosts].toSorted()]
+  const rows: GitHostingRow[] = []
+  for (const host of ordered) {
+    const bound = bindingsByHost.get(host)
+    const boundId = bound?.credentialRefId
+    const options: ConnectionOption[] = [
+      { value: DEVICE_DEFAULT_VALUE, label: DEVICE_DEFAULT_LABEL },
+    ]
+    let includesBound = boundId === DEVICE_DEFAULT_VALUE
+    for (const ref of usableRefsByHost.get(host) ?? []) {
+      options.push({ value: ref.id, label: ref.label })
+      if (ref.id === boundId) includesBound = true
     }
-  })
+    // The bound value is always present as an option, so a binding to a reference
+    // that became unusable renders truthfully instead of vanishing.
+    if (boundId !== undefined && !includesBound) {
+      const ref = refsById.get(boundId)
+      options.push({
+        value: boundId,
+        label: ref ? `${ref.label} (${ref.state})` : 'Unavailable credential',
+        disabled: true,
+      })
+    }
+    rows.push({
+      host,
+      value: boundId ?? DEVICE_DEFAULT_VALUE,
+      options,
+    })
+  }
+  return rows
 }
 
 export function harnessAccountRows(snapshot: WorkspaceConnectionsSnapshot): HarnessAccountRow[] {
   const { connections, profiles, credentialRefs } = snapshot
-  return connections.availableHarnesses.map((harness) => {
-    const bound = connections.harnessAccounts.find(
-      (binding) => binding.harnessId === harness.harnessId
-    )
-    const own = profiles.filter((profile) => profile.harnessId === harness.harnessId)
-    const options = withBound(
-      [
-        { value: DEVICE_DEFAULT_VALUE, label: DEVICE_DEFAULT_LABEL },
-        ...own.map((profile) => ({ value: profile.id, label: profile.label })),
-      ],
-      bound?.profileId,
-      () => 'Unavailable account'
-    )
+  const bindingsByHarness = new Map<string, (typeof connections.harnessAccounts)[number]>()
+  for (const binding of connections.harnessAccounts) {
+    if (!bindingsByHarness.has(binding.harnessId)) {
+      bindingsByHarness.set(binding.harnessId, binding)
+    }
+  }
+  const profilesByHarness = new Map<string, Array<(typeof profiles)[number]>>()
+  for (const profile of profiles) {
+    let list = profilesByHarness.get(profile.harnessId)
+    if (!list) {
+      list = []
+      profilesByHarness.set(profile.harnessId, list)
+    }
+    list.push(profile)
+  }
+  // Usable credentials grouped by their lowercased host once, keeping credential order.
+  const usableRefsByHost = new Map<
+    string,
+    Array<{ ref: (typeof credentialRefs)[number]; index: number }>
+  >()
+  for (let index = 0; index < credentialRefs.length; index += 1) {
+    const ref = credentialRefs[index]!
+    if (!usable(ref)) continue
+    const host = ref.host.toLowerCase()
+    let list = usableRefsByHost.get(host)
+    if (!list) {
+      list = []
+      usableRefsByHost.set(host, list)
+    }
+    list.push({ ref, index })
+  }
+  const rows: HarnessAccountRow[] = []
+  for (const harness of connections.availableHarnesses) {
+    const bound = bindingsByHarness.get(harness.harnessId)
+    const own = profilesByHarness.get(harness.harnessId) ?? []
+    const boundId = bound?.profileId
+    const options: ConnectionOption[] = [
+      { value: DEVICE_DEFAULT_VALUE, label: DEVICE_DEFAULT_LABEL },
+    ]
+    let includesBound = boundId === DEVICE_DEFAULT_VALUE
+    for (const profile of own) {
+      options.push({ value: profile.id, label: profile.label })
+      if (profile.id === boundId) includesBound = true
+    }
+    if (boundId !== undefined && !includesBound) {
+      options.push({ value: boundId, label: 'Unavailable account', disabled: true })
+    }
+    // Match the credential order even when a harness accepts several hosts: its
+    // matching per-host groups are merged by their original credential index.
+    const accountCredentials: ConnectionOption[] = []
+    const hosts = harness.accountHosts
+    if (hosts.length > 0) {
+      const seenHosts = new Set<string>()
+      const lists: Array<Array<{ ref: (typeof credentialRefs)[number]; index: number }>> = []
+      for (const host of hosts) {
+        if (seenHosts.has(host)) continue
+        seenHosts.add(host)
+        const list = usableRefsByHost.get(host)
+        if (list && list.length > 0) lists.push(list)
+      }
+      if (lists.length === 1) {
+        for (const match of lists[0]!) {
+          accountCredentials.push({
+            value: match.ref.id,
+            label: `${match.ref.label} · ${match.ref.host}`,
+          })
+        }
+      } else if (lists.length > 1) {
+        const positions = lists.map(() => 0)
+        for (;;) {
+          let bestList = -1
+          let bestIndex = Number.POSITIVE_INFINITY
+          for (let listIndex = 0; listIndex < lists.length; listIndex += 1) {
+            const position = positions[listIndex]!
+            const list = lists[listIndex]!
+            if (position >= list.length) continue
+            const match = list[position]!
+            if (match.index < bestIndex) {
+              bestIndex = match.index
+              bestList = listIndex
+            }
+          }
+          if (bestList < 0) break
+          const match = lists[bestList]![positions[bestList]!]!
+          positions[bestList] = positions[bestList]! + 1
+          accountCredentials.push({
+            value: match.ref.id,
+            label: `${match.ref.label} · ${match.ref.host}`,
+          })
+        }
+      }
+    }
     // The host names account hosts only for a family that takes a workspace account.
-    const accountFamily =
-      harness.accountHosts.length > 0 ? (harness.harnessId as HarnessAccountFamily) : undefined
-    return {
+    const accountFamily = hosts.length > 0 ? (harness.harnessId as HarnessAccountFamily) : undefined
+    rows.push({
       harnessId: harness.harnessId,
       ...(accountFamily ? { accountFamily } : {}),
       ...(harness.version ? { version: harness.version } : {}),
@@ -136,13 +225,12 @@ export function harnessAccountRows(snapshot: WorkspaceConnectionsSnapshot): Harn
         ? { outdated: isNewerHarnessVersion(harness.latestVersion, harness.version) }
         : {}),
       displayName: harness.displayName,
-      value: bound?.profileId ?? DEVICE_DEFAULT_VALUE,
+      value: boundId ?? DEVICE_DEFAULT_VALUE,
       options,
-      accountCredentials: credentialRefs
-        .filter((ref) => harness.accountHosts.includes(ref.host.toLowerCase()) && usable(ref))
-        .map((ref) => ({ value: ref.id, label: `${ref.label} · ${ref.host}` })),
-    }
-  })
+      accountCredentials,
+    })
+  }
+  return rows
 }
 
 /**
