@@ -33,7 +33,7 @@ test('the event time index updates in place for appends and evictions', () => {
   )
   // Appending a new event updates the lookup without replacing the index.
   const appended = [...first, event(3, '2026-12-11T10:00:03.000Z')]
-  index.update(appended)
+  expect(index.update(appended)).toBe(false)
   expect(appended.map((item) => index.get(item.eventId))).toEqual(
     appended.map((item) => item.occurredAt)
   )
@@ -49,7 +49,7 @@ test('the event time index updates in place for appends and evictions', () => {
   // An unchanged event object stays the same, and a changed time for the same id is overwritten.
   index.update(slid)
   const retimed = [slid[0]!, slid[1]!, event(4, '2026-12-11T11:00:00.000Z')]
-  index.update(retimed)
+  expect(index.update(retimed)).toBe(true)
   expect(index.get('t-4')).toBe('2026-12-11T11:00:00.000Z')
 })
 

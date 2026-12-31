@@ -43,6 +43,7 @@ import {
 } from './platform'
 import { focusWithAttentionOnMount } from './focus-attention'
 import { ProviderMark } from './provider-mark'
+import { createTickingClock } from './ticking-clock'
 
 export {
   machineUsageSummary,
@@ -79,8 +80,12 @@ const KEY_LABELS: Partial<Record<UsageLimitProvider, string>> = {
 function UsageRowSummary(props: {
   account: UsageLimitAccount
   connectedElsewhere?: ReadonlySet<UsageLimitProvider>
+  /** The clock its ages and resets are read against, in milliseconds. */
+  now: number
 }) {
-  const model = createMemo(() => usageRowProjection(props.account, props.connectedElsewhere))
+  const model = createMemo(() =>
+    usageRowProjection(props.account, props.connectedElsewhere, props.now)
+  )
   return (
     <div class="flex min-w-0 flex-auto items-center gap-3">
       <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
@@ -139,7 +144,7 @@ function UsageRowSummary(props: {
 }
 
 /** Another machine's name and status, then its rows: read only, nothing here changes them. */
-function MachineUsageRows(props: { machine: MergedMachineUsage }) {
+function MachineUsageRows(props: { machine: MergedMachineUsage; now: number }) {
   return (
     <>
       <div
@@ -150,7 +155,7 @@ function MachineUsageRows(props: { machine: MergedMachineUsage }) {
       >
         <span class="truncate text-sm font-medium">On {props.machine.name}</span>
         <span class="text-sm text-pretty text-muted-foreground contain-inline-size">
-          {machineUsageSummary(props.machine)}
+          {machineUsageSummary(props.machine, props.now)}
         </span>
       </div>
       <For each={props.machine.accounts}>
@@ -161,7 +166,7 @@ function MachineUsageRows(props: { machine: MergedMachineUsage }) {
             data-machine-id={props.machine.machineId}
             class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4"
           >
-            <UsageRowSummary account={account} />
+            <UsageRowSummary account={account} now={props.now} />
           </div>
         )}
       </For>
@@ -214,6 +219,9 @@ export function UsageLimitsPane(props: {
   connectedElsewhere?: ReadonlySet<UsageLimitProvider>
 }) {
   const [accounts, setAccounts] = createSignal<readonly UsageLimitAccount[]>()
+  // Rows that did not change keep their objects, so what they say of time ("Read 2 h ago", a limit
+  // that has since reset) moves with this clock and not with a new answer.
+  const now = createTickingClock()
   /** The rows whose change is being saved. */
   const [busy, setBusy] = createSignal<readonly string[]>([])
   const [error, setError] = createSignal<string>()
@@ -402,6 +410,7 @@ export function UsageLimitsPane(props: {
                 >
                   <UsageRowSummary
                     account={account()}
+                    now={now()}
                     {...(props.connectedElsewhere
                       ? { connectedElsewhere: props.connectedElsewhere }
                       : {})}
@@ -598,7 +607,9 @@ export function UsageLimitsPane(props: {
             )
           }}
         </For>
-        <For each={view().machines}>{(machine) => <MachineUsageRows machine={machine} />}</For>
+        <For each={view().machines}>
+          {(machine) => <MachineUsageRows machine={machine} now={now()} />}
+        </For>
       </Show>
     </SettingsSection>
   )

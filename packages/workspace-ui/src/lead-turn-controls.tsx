@@ -77,7 +77,7 @@ import {
 import type { OctyRuleProposal } from './octy-rules-model'
 import { ProviderMark } from './provider-mark'
 import { useViewActive } from './view-active'
-import { visibleInterval } from './visible-interval'
+import { visibleFollow, visibleInterval } from './visible-interval'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
   neutral: 'bg-muted-foreground',
@@ -660,9 +660,10 @@ export function LeadTurnControls(props: {
   const childJobsObserved = createMemo(() =>
     leadChildJobsObservedCount(turnState(), viewCursor(), subagentObserved())
   )
-  // The turn is followed only while it is on screen and the page is visible and attended
-  // (`visibleInterval`): a hidden or idle page keeps no timer, and a covered view skips its
-  // ticks. It catches up once when the view, window or attention comes back.
+  // The turn is followed only while it is on screen: a hidden window keeps no timer and a covered
+  // view skips its ticks, and each catches up once when it is shown again. A window left open with
+  // nobody at it goes on, more slowly: the window that follows a turn is what records its answer,
+  // and what collects one from a machine that was offline.
   const active = useViewActive()
   const tick = () => {
     if (!active() || document.visibilityState === 'hidden') return
@@ -692,7 +693,7 @@ export function LeadTurnControls(props: {
       void followReplaced()
     }
   )
-  onSettled(() => visibleInterval(tick, 5_000))
+  onSettled(() => visibleFollow(tick, 5_000))
   createEffect(
     active,
     () => {

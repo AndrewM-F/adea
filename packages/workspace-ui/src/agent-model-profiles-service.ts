@@ -10,7 +10,12 @@ import type { SelectableModel } from './lead-model-state'
 // One lazy module load for every dialog opening after the first; the projection is
 // pure over an immutable machine response, so an unchanged response object reuses it.
 let leadModelState: Promise<typeof import('./lead-model-state')> | undefined
-const loadLeadModelState = () => (leadModelState ??= import('./lead-model-state'))
+const loadLeadModelState = () =>
+  (leadModelState ??= import('./lead-model-state').catch((error: unknown) => {
+    // Not remembered: the next opening asks for the file again.
+    leadModelState = undefined
+    throw error
+  }))
 const modelProjections = new WeakMap<object, readonly SelectableModel[]>()
 
 export function agentModelProfilesService(

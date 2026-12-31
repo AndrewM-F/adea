@@ -1,6 +1,7 @@
-// The shared Home clock and the notifications/roam ticking clock are display clocks: hidden or idle
-// pages keep no timer and show no ticks, attention catches up once and resumes the 15-second cadence,
-// and unmounting clears both their interval and their attention listeners.
+// The shared Home clock and the notifications/roam ticking clock are display clocks: a hidden page
+// keeps no timer and shows no ticks, showing it catches up once and resumes the 15-second cadence, a
+// page left on screen with nobody at it goes on telling the time, and unmounting clears both their
+// interval and their visibility listener.
 import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -193,32 +194,19 @@ for (const clock of clocks) {
     expect(intervals.wakesFor(15_000)).toBe(4)
   })
 
-  test(`idle ${clock.name} keeps no timer or updates, and attention catches up once then resumes`, async () => {
+  test(`${clock.name} goes on telling the time on a page left on screen`, async () => {
     jest.useFakeTimers()
-    // Past the shared ten-minute idle threshold while visible.
+    // Past the shared ten-minute idle threshold while visible, as on a second monitor.
     jest.setSystemTime(Date.UTC(9999, 0, 1))
     setVisibility('visible')
     const intervals = countIntervals()
     dispose = render(clock.mount, document.body)
     await settle()
-    const mountedAt = String(Date.now())
-    expect(readClock()).toBe(mountedAt)
-    expect(intervals.createdFor(15_000)).toBe(0)
-    expect(intervals.liveFor(15_000)).toBe(0)
-
-    expect(await advance(60_000)).toBe(0)
-    expect(intervals.wakesFor(15_000)).toBe(0)
-    expect(readClock()).toBe(mountedAt)
-
-    jest.setSystemTime(0)
-    document.dispatchEvent(new Event('visibilitychange'))
-    await settle()
-    expect(readClock()).toBe('0')
-    expect(intervals.createdFor(15_000)).toBe(1)
+    const mountedAt = Date.now()
     expect(intervals.liveFor(15_000)).toBe(1)
 
     expect(await advance(60_000)).toBe(4)
-    expect(intervals.wakesFor(15_000)).toBe(4)
+    expect(readClock()).toBe(String(mountedAt + 60_000))
   })
 
   test(`unmounting ${clock.name} clears its timer and attention listeners`, async () => {

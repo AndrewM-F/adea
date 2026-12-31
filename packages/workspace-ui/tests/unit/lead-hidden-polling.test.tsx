@@ -1,6 +1,7 @@
-// Lead turn controls poll every 5 s while visible and attended. The poll is the shared
-// `visibleInterval`: it stops while the window is hidden or the page is idle, catches up once when
-// attention returns, and removes its timer and listener on unmount or when polling stops.
+// Lead turn controls poll every 5 s while the page is used, and every 30 s while it is left on
+// screen with nobody at it, because the window that follows a turn is what records its answer. The
+// poll stops while the window is hidden, catches up once when it is shown or used again, and removes
+// its timer and listener on unmount.
 import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -211,7 +212,7 @@ test('unmounting lead turn controls clears the poll timer and visibility listene
   expect(turn.reads()).toBe(turnReads)
 })
 
-test('idle lead turn controls clear their timer, keep quiet, and catch up when attended again', async () => {
+test('lead turn controls left on screen go on following the turn, slower, and catch up on return', async () => {
   jest.useFakeTimers()
   // Earlier than any real input timestamp, so the page starts attended.
   jest.setSystemTime(0)
@@ -226,21 +227,17 @@ test('idle lead turn controls clear their timer, keep quiet, and catch up when a
   jest.setSystemTime(Date.UTC(9999, 0, 1))
   document.dispatchEvent(new Event('visibilitychange'))
   await settle()
-  expect(intervals.liveFor(5_000)).toBe(0)
+  expect(intervals.liveFor(5_000)).toBe(1)
   const turnReads = turn.reads()
-  intervals.resetWakes()
 
-  await advance(60_000)
-  expect(intervals.wakesFor(5_000)).toBe(0)
-  expect(turn.reads()).toBe(turnReads)
+  await advance(120_000)
+  expect(turn.reads()).toBe(turnReads + 4)
 
-  // Attended again: the next attention notification reads once and reschedules the poll.
+  // Attended again: the next attention notification reads once and the usual pace returns.
   jest.setSystemTime(0)
   document.dispatchEvent(new Event('visibilitychange'))
   await settle()
-  expect(turn.reads()).toBe(turnReads + 1)
-  expect(intervals.liveFor(5_000)).toBe(1)
+  expect(turn.reads()).toBe(turnReads + 5)
   await advance(10_000)
-  expect(turn.reads()).toBe(turnReads + 3)
-  expect(intervals.wakesFor(5_000)).toBe(2)
+  expect(turn.reads()).toBe(turnReads + 7)
 })

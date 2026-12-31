@@ -62,6 +62,50 @@ test('a conversation with an agent names it over its reply, with both times', ()
   host.remove()
 })
 
+const retimedEvent = (seq: number, kind: string, text: string, occurredAt: string) =>
+  ({
+    ...nativeClaudeTurnEvents[0]!,
+    eventId: `retimed-${seq}`,
+    sourceEventId: `retimed-source-${seq}`,
+    seq: String(seq),
+    kind,
+    payload: { text },
+    occurredAt,
+    receivedAt: occurredAt,
+  }) as unknown as (typeof nativeClaudeTurnEvents)[number]
+
+test('an answer that takes its own time once it is done shows that time', async () => {
+  const { createSignal } = await import('solid-js')
+  const asked = retimedEvent(1, 'turn.user_input', 'How long?', '2026-12-31T10:00:00.000Z')
+  // While it streams, Octy's answer carries the time of the question; done, it has its own.
+  const answer = (at: string) => retimedEvent(2, 'turn.assistant_message', 'Three minutes.', at)
+  const [events, setEvents] = createSignal([asked, answer('2026-12-31T10:00:00.000Z')])
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(
+    () => (
+      <ChatTranscript
+        events={events()}
+        resetKey="native:retimed"
+        repliesAs={{ name: 'Octy', avatar: () => <i data-face="" /> }}
+        inline
+      />
+    ),
+    host
+  )
+  const shown = () =>
+    host
+      .querySelector('[data-message-role="assistant"] time, [data-role="assistant"] time')
+      ?.getAttribute('datetime')
+  await settle()
+  expect(shown()).toBe('2026-12-31T10:00:00.000Z')
+  setEvents([asked, answer('2026-12-31T10:03:00.000Z')])
+  await settle()
+  expect(shown()).toBe('2026-12-31T10:03:00.000Z')
+  dispose()
+  host.remove()
+})
+
 describe('a native Claude Code turn', () => {
   test('a Bash call is named by its own description, with the command beside it', () => {
     const facts = classifyToolCall({
