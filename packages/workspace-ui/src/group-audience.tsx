@@ -1,4 +1,4 @@
-import { matchesSearch } from '@adea-ai/ui/lib/text'
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import type { ApiGroupSelection } from '@adea-ai/api-client'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -47,6 +47,7 @@ import {
   agentCode,
   applyDraft,
   audienceChoices,
+  audienceDirectory,
   canManageGroup,
   concurrentChangeNotice,
   conflictAfterUnclearSave,
@@ -61,7 +62,7 @@ import {
   outsideAgentNotice,
   groupGrantCopy,
   participantKey,
-  participantLabel,
+  participantLabelFrom,
   rebaseDraft,
   rosterChange,
   runGroupSave,
@@ -204,15 +205,32 @@ function MemberPicker(props: {
     )
   )
   const chosen = createMemo(() => new Set(props.selected))
-  const matches = (label: string, detail: string) => matchesSearch(`${label} ${detail}`, query())
-  const shownHumans = createMemo(() =>
-    humans().filter(({ detail, label }) => matches(label, detail))
+  const foldedQuery = createMemo(() => foldSearchText(query().trim()))
+  // Fold every choice once when the picker opens, then only the typed query per keystroke.
+  const searchableHumans = createMemo(() =>
+    humans().map((item) => ({ folded: foldSearchText(`${item.label} ${item.detail}`), item }))
   )
-  const shownAgents = createMemo(() =>
-    agents().filter(({ choice, detail, label }) =>
-      matches(label, `${detail} ${agentCode(choice.agentId)}`)
-    )
+  const searchableAgents = createMemo(() =>
+    agents().map((item) => ({
+      folded: foldSearchText(`${item.label} ${item.detail} ${agentCode(item.choice.agentId)}`),
+      item,
+    }))
   )
+  const shownHumans = createMemo(() => {
+    const folded = foldedQuery()
+    const entries = searchableHumans()
+    return folded === ''
+      ? humans()
+      : entries.filter((entry) => entry.folded.includes(folded)).map((entry) => entry.item)
+  })
+  const shownAgents = createMemo(() => {
+    const folded = foldedQuery()
+    const entries = searchableAgents()
+    return folded === ''
+      ? agents()
+      : entries.filter((entry) => entry.folded.includes(folded)).map((entry) => entry.item)
+  })
+  const notOffered = createMemo(() => notOfferedNotes(props.choices.agents, props.present))
   const tokens = createMemo(() =>
     [
       ...humans().map((item) => ({ ...item, kind: 'user' as const })),
@@ -371,7 +389,7 @@ function MemberPicker(props: {
               <For each={agentRows()}>{(entry) => row('agent', entry.item)}</For>
             </ul>
           </Show>
-          <For each={notOfferedNotes(props.choices.agents, props.present)}>
+          <For each={notOffered()}>
             {(note) => (
               <span class="px-2 pb-1">
                 <Text variant="caption" tone="muted" data-agent-not-offered="">
@@ -473,6 +491,7 @@ export function GroupManageDialog(props: {
       workspaces: props.audience.workspaces,
     })
   )
+  const directory = createMemo(() => audienceDirectory(choices()))
   const context = createMemo(
     () => `${props.audience.workspaceId}|${props.audience.currentUserId ?? ''}|${props.channel.id}`
   )
@@ -634,12 +653,7 @@ export function GroupManageDialog(props: {
   const changes = createMemo(() =>
     rosterChange(rosterAtReview(), props.channel.participants, draft())
   )
-  const labelOf = (key: string) => {
-    const found = [...describeHumans(choices().humans), ...describeAgents(choices().agents)].find(
-      ({ choice }) => choice.key === key
-    )
-    return found?.label ?? 'Someone'
-  }
+  const labelOf = (key: string) => directory().labelByKey.get(key) ?? 'Someone'
   // What happens while the dialog is open is told in toasts, so the roster keeps its place. A group
   // that is gone fills the dialog in place instead, since nothing else is shown then.
   const whileOpen = (text: () => string | false | null | undefined) => () =>
@@ -674,25 +688,32 @@ export function GroupManageDialog(props: {
     { key: 'group-grant-note', tone: 'success' }
   )
   const roleOf = (userId: string) => {
-    const role = choices().humans.find((human) => human.userId === userId)?.role
+    const role = directory().humanByUserId.get(userId)?.role
     return role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Member'
   }
-  const workspaceOf = (agentId: string) =>
-    choices().agents.find((agent) => agent.agentId === agentId)?.workspaceLabel
+  const workspaceOf = (agentId: string) => directory().agentByAgentId.get(agentId)?.workspaceLabel
+  // Parsed and formatted once per standing map, not once per row on every draft or roster change.
+  const standingDetails = createMemo(() => {
+    const details = new Map<string, string | undefined>()
+    for (const [key, view] of standing() ?? []) details.set(key, standingDetail(view))
+    return details
+  })
 
   const rows = createMemo<readonly MemberRowView[]>(() => {
+    const directoryNow = directory()
+    const details = standingDetails()
     const removing = new Set(draft().remove)
     const joined = new Set(stale() ? changes().joined : [])
     const current = props.channel.participants.map((participant): MemberRowView => {
       const key = participantKey(participant)
-      const access = standingDetail(standing()?.get(key))
+      const access = details.get(key)
       const kind = participant.kind === 'user' ? roleOf(participant.userId) : 'Agent'
       return {
-        agent: choices().agents.find((choice) => choice.key === key),
+        agent: directoryNow.agentByKey.get(key)?.choice,
         code: participant.kind === 'agent' ? agentCode(participant.agentId) : undefined,
         key,
         kind: participant.kind,
-        label: participantLabel(participant, choices(), props.audience.currentUserId),
+        label: participantLabelFrom(participant, directoryNow, props.audience.currentUserId),
         problem: failure()?.perParticipant[key],
         sub: [kind, access].filter(Boolean).join(' · '),
         tag: removing.has(key) ? 'removing' : joined.has(key) ? 'new' : undefined,
@@ -702,14 +723,14 @@ export function GroupManageDialog(props: {
     const adding = draft()
       .add.filter((key) => !present.has(key))
       .map((key): MemberRowView => {
-        const human = choices().humans.find((choice) => choice.key === key)
-        const agent = choices().agents.find((choice) => choice.key === key)
+        const human = directoryNow.humanByKey.get(key)?.choice
+        const agent = directoryNow.agentByKey.get(key)?.choice
         return {
           agent,
           code: agent ? agentCode(agent.agentId) : undefined,
           key,
           kind: human ? 'user' : 'agent',
-          label: labelOf(key),
+          label: directoryNow.labelByKey.get(key) ?? 'Someone',
           problem: failure()?.perParticipant[key],
           sub: human
             ? roleOf(human.userId)
@@ -721,8 +742,17 @@ export function GroupManageDialog(props: {
   })
 
   // Keyed: each draft change and each re-read brings new objects, and a rebuilt row would drop the
-  // focus its menu gives back.
-  const memberRows = keyedRows(rows, ({ key }) => key)
+  // focus its menu gives back. Field equality skips row updates whose content did not change.
+  const sameMemberRow = (previous: MemberRowView, next: MemberRowView) =>
+    previous.agent === next.agent &&
+    previous.code === next.code &&
+    previous.key === next.key &&
+    previous.kind === next.kind &&
+    previous.label === next.label &&
+    previous.problem === next.problem &&
+    previous.sub === next.sub &&
+    previous.tag === next.tag
+  const memberRows = keyedRows(rows, ({ key }) => key, sameMemberRow)
   // Revoking swaps the row's menu for its confirmation, and back once it is answered.
   createEffect(
     confirmRevoke,
@@ -766,10 +796,10 @@ export function GroupManageDialog(props: {
     const unknown: string[] = []
     for (const participant of participants) {
       if (participant.kind !== 'agent') continue
-      const known = choices().agents.find(({ agentId }) => agentId === participant.agentId)
+      const known = directory().agentByAgentId.get(participant.agentId)
       const workspaceId = known?.workspaceId ?? props.audience.agentHomes?.get(participant.agentId)
       if (workspaceId) agents.push({ agentId: participant.agentId, workspaceId })
-      else unknown.push(participantLabel(participant, choices()))
+      else unknown.push(participantLabelFrom(participant, directory()))
     }
     if (unknown.length) {
       setLocal(
@@ -820,9 +850,7 @@ export function GroupManageDialog(props: {
     props.onSaved?.(outcome.value)
   }
 
-  const adds = () =>
-    draft().add.filter((key) => !props.channel.participants.some((p) => participantKey(p) === key))
-      .length
+  const adds = createMemo(() => draft().add.filter((key) => !present().has(key)).length)
   const summary = () => {
     const removes = draft().remove.length
     if (adds() === 0 && removes === 0) return groupAudienceCopy.joinPointHistory

@@ -11,6 +11,7 @@ import {
   agentKey,
   applyDraft,
   audienceChoices,
+  audienceDirectory,
   canManageGroup,
   describeAgents,
   describeHumans,
@@ -20,6 +21,7 @@ import {
   humanKey,
   notOfferedNotes,
   participantLabel,
+  participantLabelFrom,
   rebaseDraft,
   rosterChange,
   runGroupSave,
@@ -155,6 +157,109 @@ describe('audience choices', () => {
     expect(participantLabel({ agentId: 'ffff0000-unknown', kind: 'agent' }, choices)).toContain(
       'Another workspace'
     )
+  })
+
+  test('a directory resolves labels, roles and Agents exactly like the list helpers', () => {
+    const directory = audienceDirectory(choices)
+    const participants = [
+      { kind: 'user' as const, userId: me },
+      { kind: 'user' as const, userId: userA },
+      { kind: 'user' as const, userId: 'ffff0000-unknown' },
+      { kind: 'agent' as const, agentId: ariaAcme },
+      { kind: 'agent' as const, agentId: ariaGlobex },
+      { kind: 'agent' as const, agentId: 'ffff0000-unknown' },
+    ]
+    for (const participant of participants) {
+      expect(participantLabelFrom(participant, directory, me)).toBe(
+        participantLabel(participant, choices, me)
+      )
+      expect(participantLabelFrom(participant, directory)).toBe(
+        participantLabel(participant, choices)
+      )
+    }
+    expect(directory.humanByUserId.get(userA)?.role).toBe('member')
+    expect(directory.humanByKey.get(humanKey(userB))?.label).toBe(
+      describeHumans(choices.humans)[1]!.label
+    )
+    expect(directory.agentByAgentId.get(ariaGlobex)?.workspaceLabel).toBe('Globex')
+    expect(directory.agentByKey.get(agentKey(ariaAcme))?.label).toBe(
+      describeAgents(choices.agents)[0]!.label
+    )
+    expect(directory.labelByKey.get(agentKey(ariaGlobex))).toBe('Aria · Globex')
+  })
+
+  test('a directory keeps the first entry for duplicate keys, like the list scans it replaces', () => {
+    const duplicated = audienceChoices({
+      agents: [
+        agent(ariaAcme, acme, 'First'),
+        agent(ariaAcme, globex, 'Second'),
+        agent(ariaGlobex, globex, 'Other'),
+      ],
+      members: [
+        { displayName: 'First', role: 'member', userId: userA },
+        { displayName: 'Second', role: 'owner', userId: userA },
+        { displayName: 'Other', role: 'member', userId: userB },
+      ],
+      workspaces,
+    })
+    const directory = audienceDirectory(duplicated)
+    expect(directory.humanByUserId.get(userA)?.displayName).toBe('First')
+    expect(directory.humanByUserId.get(userA)?.role).toBe('member')
+    expect(directory.agentByAgentId.get(ariaAcme)?.name).toBe('First')
+    expect(directory.labelByKey.get(humanKey(userA))).toBe(
+      describeHumans(duplicated.humans)[0]!.label
+    )
+    expect(directory.labelByKey.get(agentKey(ariaAcme))).toBe(
+      describeAgents(duplicated.agents)[0]!.label
+    )
+  })
+
+  test('a directory reads each list a bounded number of times and lookups scan nothing', () => {
+    const reads = { agents: 0, humans: 0 }
+    const counted = <T extends object>(items: T[], key: keyof typeof reads): T[] =>
+      new Proxy(items, {
+        get(target, property, receiver) {
+          if (typeof property === 'string' && /^\d+$/.test(property)) reads[key] += 1
+          return Reflect.get(target, property, receiver)
+        },
+      })
+    const manyAgents = counted(
+      Array.from({ length: 400 }, (_, i) => {
+        const id = `66666666-0000-4000-8000-${String(i).padStart(12, '0')}`
+        return {
+          agentId: id,
+          key: agentKey(id),
+          kind: 'agent' as const,
+          name: `Agent ${i}`,
+          workspaceId: acme,
+          workspaceLabel: 'Acme',
+        }
+      }),
+      'agents'
+    )
+    const manyMembers = counted(
+      Array.from({ length: 400 }, (_, i) => {
+        const userId = `77777777-0000-4000-8000-${String(i).padStart(12, '0')}`
+        return {
+          displayName: `Person ${i}`,
+          key: humanKey(userId),
+          kind: 'human' as const,
+          role: 'member' as const,
+          userId,
+        }
+      }),
+      'humans'
+    )
+    const directory = audienceDirectory({ agents: manyAgents, humans: manyMembers } as never)
+    // The labeling pass is linear in each list; a per-row scan would be quadratic.
+    expect(reads.agents).toBeLessThanOrEqual(400 * 12)
+    expect(reads.humans).toBeLessThanOrEqual(400 * 12)
+    const before = reads.agents + reads.humans
+    for (let i = 0; i < 400; i += 1) {
+      const userId = `77777777-0000-4000-8000-${String(i).padStart(12, '0')}`
+      expect(directory.humanByKey.get(humanKey(userId))?.label).toContain(`Person ${i}`)
+    }
+    expect(reads.agents + reads.humans).toBe(before)
   })
 
   test('manage can read the person asking only from the workspace’s own member list', () => {
