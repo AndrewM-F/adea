@@ -79,7 +79,9 @@ export async function advanceDiagnosticsTail<Item extends { id: string }>(
 ): Promise<DiagnosticsTail<Item>> {
   let newest = previous?.items.at(-1)
   if (previous === undefined || newest === undefined) return readRingFromStart(read)
-  const items = [...previous.items]
+  // Copied only once rows actually arrived: an idle poll keeps the previous tail and its rows
+  // intact, so its readers keep the same list and reproject nothing.
+  let copied: Item[] | undefined
   let taken = previous.taken
   for (let index = 0; index < MAX_PAGES; index += 1) {
     // Starts at the newest row taken, which must come back first: any other row means the ring moved.
@@ -87,13 +89,14 @@ export async function advanceDiagnosticsTail<Item extends { id: string }>(
     if (!page) break
     if (page.epoch !== previous.epoch || page.items[0]?.id !== newest.id)
       return readRingFromStart(read)
+    if (page.items.length <= 1) break
     const fresh = page.items.slice(1)
-    if (fresh.length === 0) break
-    items.push(...fresh)
+    copied ??= [...previous.items]
+    copied.push(...fresh)
     taken += fresh.length
     newest = fresh[fresh.length - 1]!
-    if (items.length > DIAGNOSTICS_SHOWN) items.splice(0, items.length - DIAGNOSTICS_SHOWN)
+    if (copied.length > DIAGNOSTICS_SHOWN) copied.splice(0, copied.length - DIAGNOSTICS_SHOWN)
     if (!page.nextCursor) break
   }
-  return { items, taken, epoch: previous.epoch }
+  return copied === undefined ? previous : { items: copied, taken, epoch: previous.epoch }
 }

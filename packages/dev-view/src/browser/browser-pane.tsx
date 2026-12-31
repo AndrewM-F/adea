@@ -556,12 +556,12 @@ export function BrowserPane(props: BrowserPaneProps) {
     return fences.capture('session')
   }
 
-  const utilityContextKey = () => {
+  const utilityContextKey = createMemo(() => {
     const current = utilityContext()
     return current.runtime.state().status === 'ready' && hasDevUtilitySession(current)
       ? devUtilityContextKey(current)
       : undefined
-  }
+  })
   const [lanes, { refetch: refetchLanes }] = createShownResource(
     utilityContextKey,
     async (key): Promise<LanePage> => {
@@ -586,23 +586,28 @@ export function BrowserPane(props: BrowserPaneProps) {
     }
   )
 
-  const activeLane = () => {
-    const current = utilityContext()
-    if (!hasDevUtilitySession(current)) return undefined
-    const page = lanes()
-    const items = page && page.contextKey === utilityContextKey() ? page.items : []
-    const scoped = items.filter(
-      (lane) =>
-        lane.runtimeSessionId === current.runtimeSessionId && sameScope(lane.scope, current.scope)
-    )
-    // The embedded lane cannot be driven yet (no CDP handle in the packaged shell), so the pane
-    // shows a session-owned lane by default.
-    return (
-      scoped.find((lane) => lane.id === activeLaneId()) ??
-      scoped.find((lane) => lane.kind !== 'human_embedded') ??
-      scoped[0]
-    )
-  }
+  const activeLane = createMemo(
+    () => {
+      const current = utilityContext()
+      if (!hasDevUtilitySession(current)) return undefined
+      const page = lanes()
+      const items = page && page.contextKey === utilityContextKey() ? page.items : []
+      const scoped = items.filter(
+        (lane) =>
+          lane.runtimeSessionId === current.runtimeSessionId && sameScope(lane.scope, current.scope)
+      )
+      // The embedded lane cannot be driven yet (no CDP handle in the packaged shell), so the pane
+      // shows a session-owned lane by default.
+      return (
+        scoped.find((lane) => lane.id === activeLaneId()) ??
+        scoped.find((lane) => lane.kind !== 'human_embedded') ??
+        scoped[0]
+      )
+    },
+    // A lanes/context change still notifies readers of the lane, even when the selected lane
+    // object is reused; only unrelated updates (diagnostics, targets) skip the lane scan.
+    { equals: false }
+  )
 
   // The live page and the cookie panel are keyed on the lane they serve. A re-read of the lanes
   // (Take over, Release) hands back a new object for the same lane, which would remount both and
@@ -611,50 +616,6 @@ export function BrowserPane(props: BrowserPaneProps) {
     equals: (previous, next) =>
       previous?.id === next?.id && previous?.generation === next?.generation,
   })
-
-  const laneItems = () =>
-    lanes()?.contextKey === utilityContextKey() ? (lanes()?.items ?? []) : []
-
-  const targetItems = () =>
-    targets()?.contextKey === utilityContextKey() ? (targets()?.items ?? []) : []
-
-  const diagnosticItems = () => {
-    const lane = activeLane()
-    const page = diagnostics()
-    return lane &&
-      page &&
-      page.contextKey === utilityContextKey() &&
-      page.laneId === lane.id &&
-      page.laneGeneration === lane.generation
-      ? page.items
-      : []
-  }
-
-  const activePageTarget = () => {
-    const lane = activeLane()
-    if (!lane) return undefined
-    const page = targets()
-    if (!page || page.contextKey !== utilityContextKey()) return undefined
-    return page.items.find(
-      (target) =>
-        target.type === 'page' &&
-        target.browserLaneId === lane.id &&
-        target.generation === lane.generation
-    )
-  }
-
-  const activeHistory = () => {
-    const lane = activeLane()
-    return (lane && histories().get(lane.id)) || EMPTY_BROWSER_HISTORY
-  }
-
-  const viewportForActiveLane = () => {
-    const lane = activeLane()
-    const viewport = lane ? appliedViewports().get(lane.id) : undefined
-    return lane && viewport?.laneId === lane.id && viewport.generation === lane.generation
-      ? viewport
-      : undefined
-  }
 
   function invalidateInspection(): void {
     inspectionRequest.invalidate()
@@ -783,6 +744,74 @@ export function BrowserPane(props: BrowserPaneProps) {
     sameKey
   )
 
+  const EMPTY_LANES: readonly BrowserLane[] = []
+  const EMPTY_TARGETS: readonly BrowserTarget[] = []
+  const EMPTY_DIAGNOSTICS: DiagnosticsPage['items'] = []
+
+  const laneItems = createMemo(() => {
+    const page = lanes()
+    return page?.contextKey === utilityContextKey() ? (page?.items ?? EMPTY_LANES) : EMPTY_LANES
+  })
+
+  const targetItems = createMemo(() => {
+    const page = targets()
+    return page?.contextKey === utilityContextKey() ? (page?.items ?? EMPTY_TARGETS) : EMPTY_TARGETS
+  })
+
+  const diagnosticItems = createMemo(
+    () => {
+      const lane = activeLane()
+      const page = diagnostics()
+      return lane &&
+        page &&
+        page.contextKey === utilityContextKey() &&
+        page.laneId === lane.id &&
+        page.laneGeneration === lane.generation
+        ? page.items
+        : EMPTY_DIAGNOSTICS
+    },
+    // An unchanged ring returns the same rows: keep the list identity so the rows are not
+    // reconciled again on every poll.
+    {
+      equals: (previous, next) =>
+        previous === next ||
+        (previous.length === next.length &&
+          previous.every((entry, index) => entry === next[index])),
+    }
+  )
+
+  const activePageTarget = createMemo(() => {
+    const lane = activeLane()
+    if (!lane) return undefined
+    const page = targets()
+    if (!page || page.contextKey !== utilityContextKey()) return undefined
+    return page.items.find(
+      (target) =>
+        target.type === 'page' &&
+        target.browserLaneId === lane.id &&
+        target.generation === lane.generation
+    )
+  })
+
+  const activeHistory = createMemo(
+    () => {
+      const lane = activeLane()
+      return (lane && histories().get(lane.id)) || EMPTY_BROWSER_HISTORY
+    },
+    { equals: false }
+  )
+
+  const viewportForActiveLane = createMemo(() => {
+    const lane = activeLane()
+    const viewport = lane ? appliedViewports().get(lane.id) : undefined
+    return lane &&
+      viewport &&
+      viewport.laneId === lane.id &&
+      viewport.generation === lane.generation
+      ? viewport
+      : undefined
+  })
+
   // Console and network rows arrive as the page runs: while the console tool is open and both the
   // page and the pane are visible, read again. A hidden page or pane reads nothing; its rows are
   // taken once it shows again.
@@ -805,7 +834,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     }
   )
 
-  const portRows = (): readonly PreviewableServer[] =>
+  const portRows = createMemo((): readonly PreviewableServer[] =>
     mergeServers({
       scanner: (ports()?.contextKey === utilityContextKey() ? (ports()?.items ?? []) : [])
         .filter(
@@ -828,6 +857,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         })),
       configuredUrls: [],
     })
+  )
 
   const portNavigationRequest = (row: PreviewableServer) =>
     buildPortNavigationRequest(row, laneItems(), activeLane())

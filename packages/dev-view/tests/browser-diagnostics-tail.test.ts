@@ -119,6 +119,27 @@ describe('console tool diagnostics tail, kept between reads', () => {
     expect(second.items.every((row, index) => row === first.items[index])).toBe(true)
   })
 
+  test('an idle read returns the held tail without copying or scanning its rows', async () => {
+    const lane = ring(300)
+    const first = await advanceDiagnosticsTail(undefined, lane.read)
+    let itemReads = 0
+    const held = new Proxy(first.items, {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && /^\d+$/.test(property)) itemReads += 1
+        return Reflect.get(target, property, receiver)
+      },
+    })
+    const previous: DiagnosticsTail<{ id: string }> = { ...first, items: held }
+    lane.reads.length = 0
+    const second = await advanceDiagnosticsTail(previous, lane.read)
+    expect(lane.reads).toEqual(['299'])
+    // Same tail and row array: downstream rows need no reconciliation. Reading the newest row
+    // (one slot) is enough to place the cursor; the other 199 rows are not touched.
+    expect(second).toBe(previous)
+    expect(second.items).toBe(held)
+    expect(itemReads).toBeLessThanOrEqual(1)
+  })
+
   test('rows past one page are taken across pages without losing the place', async () => {
     const lane = ring(300)
     const first = await advanceDiagnosticsTail(undefined, lane.read)

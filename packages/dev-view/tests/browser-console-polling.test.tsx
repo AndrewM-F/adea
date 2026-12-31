@@ -92,7 +92,8 @@ function fakeRuntime(
   beforeDiagnosticsReply?: (
     cursor: string | undefined,
     page: ReturnType<ReturnType<typeof hostRing>['page']>
-  ) => Promise<void> | undefined
+  ) => Promise<void> | undefined,
+  observedLanes?: readonly unknown[]
 ) {
   const commands: DevCommand[] = []
   const lane = {
@@ -125,7 +126,7 @@ function fakeRuntime(
         }) as DevReply
       switch (command.operation) {
         case 'dev.browser.lanes':
-          return ok({ items: [lane] })
+          return ok({ items: observedLanes ?? [lane] })
         case 'dev.browser.attach':
         case 'dev.browser.input':
           return ok({ id: `grant-${command.requestId}`, expiresAt: '2099-01-01T00:00:00Z' })
@@ -336,6 +337,71 @@ describe('console tool reads its lane diagnostics while it is shown', () => {
       await until(() => shown().at(-1)?.includes('rebuilt 4') === true)
       expect(shown()).toHaveLength(4)
       expect(shown().every((row) => row.includes('rebuilt'))).toBe(true)
+    } finally {
+      dispose()
+    }
+  })
+
+  test('an unchanged poll does not rescan lanes, reproject rows, or skip the next update', async () => {
+    const ring = hostRing(2_200)
+    const reads = new Map<string, number>()
+    const observe = (id: string, lane: Record<string, unknown>) =>
+      new Proxy(lane, {
+        get(target, property, receiver) {
+          reads.set(id, (reads.get(id) ?? 0) + 1)
+          return Reflect.get(target, property, receiver)
+        },
+      })
+    const laneBase = {
+      scope: SCOPE,
+      runtimeSessionId: 'session-1',
+      kind: 'task_owned',
+      state: 'ready',
+      generation: 1,
+      automationOwner: 'agent',
+      profileId: 'profile-000000000000000000',
+    }
+    const active = observe('active', { ...laneBase, id: 'lane-1' })
+    const inactive = Array.from({ length: 6 }, (_, index) =>
+      observe(`inactive-${index}`, { ...laneBase, id: `lane-inactive-${index}` })
+    )
+    const { runtime, commands } = fakeRuntime(ring, undefined, [active, ...inactive])
+    const { container, dispose } = mountPane(runtime)
+    const diagnosticsReads = () =>
+      commands.filter((command) => command.operation === 'dev.browser.diagnostics').length
+    const shown = () =>
+      [...container.querySelectorAll('.dev-browser__diagnostic')].map(
+        (row) => row.textContent ?? ''
+      )
+    try {
+      for (let tick = 0; tick < 5; tick += 1) await settle()
+      await openConsole(container)
+      await until(() => shown().at(-1)?.includes('row 2200') === true)
+      const beforeRows = [...container.querySelectorAll('.dev-browser__diagnostic')]
+      expect(beforeRows).toHaveLength(200)
+      expect(shown().at(-1)).toContain('row 2200')
+
+      // An unchanged poll still reads one row on cadence, but the pane keeps its list and
+      // never scans the other lanes to find the active one.
+      reads.clear()
+      const baseline = diagnosticsReads()
+      await jest.advanceTimersByTimeAsync(1_700)
+      await until(() => diagnosticsReads() > baseline)
+      for (let tick = 0; tick < 3; tick += 1) await settle()
+      expect(diagnosticsReads()).toBe(baseline + 1)
+      expect([...reads.keys()].filter((id) => id.startsWith('inactive-'))).toEqual([])
+      expect(reads.get('active') ?? 0).toBeLessThanOrEqual(24)
+      const afterRows = [...container.querySelectorAll('.dev-browser__diagnostic')]
+      expect(afterRows).toHaveLength(200)
+      afterRows.forEach((row, index) => expect(row).toBe(beforeRows[index]))
+      expect(shown().at(-1)).toContain('row 2200')
+
+      // A real update still lands: the oldest row leaves and the new one is rendered.
+      ring.append(1)
+      await until(() => shown().at(-1)?.includes('row 2201') === true)
+      expect(shown()).toHaveLength(200)
+      expect(shown()[0]).toContain('row 2002')
+      expect(shown()[0]).not.toContain('row 2001')
     } finally {
       dispose()
     }
