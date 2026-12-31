@@ -1,8 +1,7 @@
 import type { ApiAgentModelProfile } from '@adea-ai/api-client'
 import { DEVICE_LEAD_PROFILE_PIN, isDeviceLeadProfilePin, type AgentSummary } from '@adea-ai/types'
-import { modelDisplayName } from '@adea-ai/types/model-providers'
 
-import { effortLabel } from './agent-profile-model'
+import { effortLabel, modelDisplayNameCached } from './agent-profile-model'
 
 /** One choice in the Agent profile dropdown: a pinned profile version, named for people. */
 export type AgentProfileOption = Readonly<{
@@ -47,69 +46,65 @@ export function agentProfileOptions(
   modelProfiles?: ModelProfileList,
   modelProfileId?: string
 ): readonly AgentProfileOption[] {
-  const named = modelProfiles
-    ? modelProfiles.profiles.map((profile) => modelProfileOption(profile, current))
-    : []
+  const profileId = current?.id ?? DEVICE_LEAD_PROFILE_PIN.profileId
+  const profileVersion = current?.version ?? DEVICE_LEAD_PROFILE_PIN.profileVersion
+  const options: AgentProfileOption[] = [
+    modelProfiles ? { ...OCTY_PROFILE_OPTION, modelProfileId: null } : OCTY_PROFILE_OPTION,
+  ]
+  let listedModelProfile = false
+  if (modelProfiles) {
+    for (const profile of modelProfiles.profiles) {
+      options.push({
+        profileId,
+        profileVersion,
+        value: `model:${profile.id}`,
+        label: profile.name,
+        detail: modelProfileDetail(profile),
+        modelProfileId: profile.id,
+      })
+      if (modelProfileId && profile.id === modelProfileId) listedModelProfile = true
+    }
+    if (modelProfiles.state !== 'ready' && modelProfileId && !listedModelProfile)
+      options.push({
+        profileId,
+        profileVersion,
+        value: `model:${modelProfileId}`,
+        label: modelProfiles.state === 'failed' ? 'Couldn’t load' : 'Loading…',
+        detail: '',
+        modelProfileId,
+        unread: true,
+      })
+  }
   if (
-    modelProfiles &&
-    modelProfiles.state !== 'ready' &&
-    modelProfileId &&
-    !named.some((option) => option.modelProfileId === modelProfileId)
+    current &&
+    !isDeviceLeadProfilePin({ profileId: current.id, profileVersion: current.version })
   )
-    named.push({
-      ...pinOf(current),
-      value: `model:${modelProfileId}`,
-      label: modelProfiles.state === 'failed' ? 'Couldn’t load' : 'Loading…',
-      detail: '',
-      modelProfileId,
-      unread: true,
-    })
-  const octy = modelProfiles
-    ? { ...OCTY_PROFILE_OPTION, modelProfileId: null }
-    : OCTY_PROFILE_OPTION
-  if (
-    !current ||
-    isDeviceLeadProfilePin({ profileId: current.id, profileVersion: current.version })
-  )
-    return [octy, ...named]
-  return [
-    octy,
-    ...named,
-    {
+    options.push({
       value: optionValue(current.id, current.version),
       label: 'Current profile',
       detail: current.state === 'available' ? 'pinned' : current.state,
       profileId: current.id,
       profileVersion: current.version,
       ...(modelProfiles ? { modelProfileId: null } : {}),
-    },
-  ]
+    })
+  return options
 }
+
+// Named profiles repeat across every Agent's picker; their detail line depends only on the model
+// and effort they name.
+const profileDetailCache = new Map<string, Map<string, string>>()
 
 /** What a named model profile runs: its model, and its effort when it sets one. */
 export function modelProfileDetail(profile: ApiAgentModelProfile): string {
-  const model = modelDisplayName(profile.providerModel)
-  return profile.thinkingLevel ? `${model} · ${effortLabel(profile.thinkingLevel)}` : model
-}
-
-/** The Agent's own pin, or Octy's for a new Agent. */
-const pinOf = (current: AgentSummary['profile'] | undefined) => ({
-  profileId: current?.id ?? DEVICE_LEAD_PROFILE_PIN.profileId,
-  profileVersion: current?.version ?? DEVICE_LEAD_PROFILE_PIN.profileVersion,
-})
-
-/** A named model profile as a choice; it keeps the Agent's own pin. */
-function modelProfileOption(
-  profile: ApiAgentModelProfile,
-  current: AgentSummary['profile'] | undefined
-): AgentProfileOption {
-  return {
-    ...pinOf(current),
-    value: `model:${profile.id}`,
-    label: profile.name,
-    detail: modelProfileDetail(profile),
-    modelProfileId: profile.id,
-  }
+  const thinking = profile.thinkingLevel ?? ''
+  const byThinking = profileDetailCache.get(profile.providerModel)
+  const cached = byThinking?.get(thinking)
+  if (cached !== undefined) return cached
+  const model = modelDisplayNameCached(profile.providerModel)
+  const detail = profile.thinkingLevel ? `${model} · ${effortLabel(profile.thinkingLevel)}` : model
+  if (byThinking) byThinking.set(thinking, detail)
+  else profileDetailCache.set(profile.providerModel, new Map([[thinking, detail]]))
+  return detail
 }
 
 /**
