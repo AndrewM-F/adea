@@ -15,7 +15,6 @@ import type {
   ApiModelThinkingLevel,
 } from '@adea-ai/api-client/model-connections'
 import type { AgentSummary, ArtifactSummary, ProjectSummary } from '@adea-ai/types'
-import { MenuSearch } from '@adea-ai/ui/components/ui/menu-search'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import {
   DropdownMenuCheckboxItem,
@@ -41,17 +40,13 @@ import {
   onCleanup,
   Show,
   untrack,
+  type Accessor,
 } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { readCostLatencyPreference } from './cost-latency-preference'
-import {
-  audienceChoices,
-  canManageGroup,
-  describeHumans,
-  outsideAgentNotice,
-} from './group-audience-model'
+import { canManageGroup, outsideAgentNotice } from './group-audience-model'
 import { HarnessMark } from './harness-mark'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { octyDefaultPayer } from './octy-payer'
@@ -59,9 +54,9 @@ import { rankSelectableModels } from './lead-model-ranking'
 import { accountLabel } from './lead-payer'
 import {
   leadEffortLevel,
-  pickedModel,
-  projectRoleModel,
   projectSelectableModels,
+  roleModelChoice,
+  type SelectableModel,
 } from './lead-model-state'
 import { WorkspaceMachinePicker } from './machine-picker'
 import {
@@ -80,15 +75,44 @@ import {
   NEW_CONVERSATION_DRAFT,
   NEW_CONVERSATION_SUGGESTIONS,
   groupStartSubmission,
-  newConversationAgents,
-  newConversationGroupAgents,
-  newConversationProjects,
   nextOctyWelcome,
 } from './new-conversation-model'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 
+import {
+  CachedMenuSearch,
+  EMPTY_AGENTS,
+  EMPTY_ARTIFACTS,
+  EMPTY_MEMBERS,
+  EMPTY_PEOPLE,
+  EMPTY_PROJECT_DIRECTORY,
+  EMPTY_STRINGS,
+  createMemberPeopleCache,
+  groupChoicesExcluding,
+  pickedModelFallback,
+  projectAgentDirectory,
+  projectGroupAudience,
+  projectProjectDirectory,
+  reconcileSelectableModels,
+  sameItemList,
+  selectableModelKey,
+  type AgentDirectory,
+  type GroupAudienceProjection,
+  type PersonRow,
+  type ProjectDirectory,
+} from './new-conversation-support'
+
 const DEFAULT_MODEL = 'workspace-default'
 const NO_PROJECT = ''
+const DEFAULT_MODEL_OPTION: ModelOption = {
+  id: DEFAULT_MODEL,
+  label: 'Default',
+  provider: 'Automatic',
+  description: 'The workspace’s lead model setup decides.',
+}
+type ProjectMenuChoice = Readonly<{ id: string; name: string }>
+const projectMenuSearchText = (choice: ProjectMenuChoice) => choice.name
+type TalkingChoice = Readonly<{ name: string; roleSummary?: string }>
 
 /** The lead conversation's marks: the workspace default runs on Pi Durable, so it wears Pi's. */
 const providerIcon = (provider: string, providerId = provider) =>
@@ -142,6 +166,106 @@ function ComposerPill(props: {
   )
 }
 
+function TalkingToMenuContents(props: {
+  shown: Accessor<readonly (AgentSummary | PersonRow)[]>
+  choices: Accessor<readonly AgentSummary[]>
+  groupChoices: Accessor<readonly AgentSummary[]>
+  people: Accessor<readonly PersonRow[]>
+  agentId: Accessor<string | undefined>
+  defaultAgentId: Accessor<string | undefined>
+  alsoIds: Accessor<ReadonlySet<string>>
+  onChoose: (id: string) => void
+  onToggle: (id: string, checked: boolean) => void
+}) {
+  const choiceSet = createMemo(() => new Set(props.choices()))
+  const groupChoiceSet = createMemo(() => new Set(props.groupChoices()))
+  const peopleSet = createMemo(() => new Set(props.people()))
+  // The search result is already in choices-then-people order; narrow it by the stable catalogs
+  // instead of rescanning every catalog and building the shown Set on each keystroke.
+  const shownChoices = createMemo(
+    () => {
+      const members = choiceSet()
+      return props.shown().filter((item): item is AgentSummary => members.has(item as AgentSummary))
+    },
+    { equals: sameItemList }
+  )
+  const shownGroupChoices = createMemo(
+    () => {
+      const members = groupChoiceSet()
+      return shownChoices().filter((choice) => members.has(choice))
+    },
+    { equals: sameItemList }
+  )
+  const shownPeople = createMemo(
+    () => {
+      const members = peopleSet()
+      return props.shown().filter((item): item is PersonRow => members.has(item as PersonRow))
+    },
+    { equals: sameItemList }
+  )
+  const isDefault = (choice: AgentSummary) => choice.id === props.defaultAgentId()
+  return (
+    <>
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>Who you’re talking to</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={props.agentId() ?? ''}
+          onChange={(id: string) => props.onChoose(id)}
+        >
+          <For each={shownChoices()} keyed={(choice) => choice.id}>
+            {(choice) => (
+              <DropdownMenuRadioItem value={choice().id}>
+                <span class="flex min-w-0 flex-col">
+                  <span class="truncate">{choice().name}</span>
+                  <Show when={isDefault(choice()) || choice().roleSummary}>
+                    <span class="text-muted-foreground truncate text-xs">
+                      {isDefault(choice()) ? 'Default' : choice().roleSummary}
+                    </span>
+                  </Show>
+                </span>
+              </DropdownMenuRadioItem>
+            )}
+          </For>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuGroup>
+      <Show when={shownGroupChoices().length}>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Also in this conversation</DropdownMenuLabel>
+          <For each={shownGroupChoices()} keyed={(choice) => choice.id}>
+            {(choice) => (
+              <DropdownMenuCheckboxItem
+                checked={props.alsoIds().has(choice().id)}
+                closeOnSelect={false}
+                onChange={(checked) => props.onToggle(choice().id, checked)}
+              >
+                <span class="truncate">{choice().name}</span>
+              </DropdownMenuCheckboxItem>
+            )}
+          </For>
+        </DropdownMenuGroup>
+      </Show>
+      <Show when={shownPeople().length}>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>With coworkers</DropdownMenuLabel>
+          <For each={shownPeople()} keyed={(person) => person.id}>
+            {(person) => (
+              <DropdownMenuCheckboxItem
+                checked={props.alsoIds().has(person().id)}
+                closeOnSelect={false}
+                onChange={(checked) => props.onToggle(person().id, checked)}
+              >
+                <span class="truncate">{person().name}</span>
+              </DropdownMenuCheckboxItem>
+            )}
+          </For>
+        </DropdownMenuGroup>
+      </Show>
+    </>
+  )
+}
+
 /**
  * New conversation: an empty chat with the workspace lead (Octy). Nothing exists on the server until the
  * first message is sent; sending creates the conversation with the chosen Agent and hands the message to
@@ -170,8 +294,11 @@ export function NewConversationSurface(props: {
   workspaceId: string
 }) {
   const artifactPager = useArtifactOlderPages(props.client, () => props.workspaceId)
-  const choices = createMemo(() => newConversationAgents(props.agents))
-  const isDefault = (choice: AgentSummary) => choice.id === choices()[0]?.id
+  const agentDirectory = createMemo<AgentDirectory>((previous) =>
+    projectAgentDirectory(previous, props.agents)
+  )
+  const choices = () => agentDirectory().choices
+  const defaultAgentId = createMemo(() => choices()[0]?.id)
   const [chosenAgentId, setChosenAgentId] = createSignal<string>()
   // Starting again (the sidebar's New conversation menu) replaces a pick made here.
   createEffect(
@@ -183,125 +310,196 @@ export function NewConversationSurface(props: {
   const talkedTo = new Set<string>()
   const agent = createMemo(() => {
     const asked = chosenAgentId() ?? props.start?.agentId
-    const found = choices().find(({ id }) => id === asked)
+    const found = asked === undefined ? undefined : agentDirectory().choiceById.get(asked)
     if (found) talkedTo.add(found.id)
     return found ?? (asked && talkedTo.has(asked) ? undefined : choices()[0])
   })
   // This machine's own workspace can start a group: several of its Agents in one conversation. In a
   // signed-in workspace its owners and admins can, with coworkers too, as in Add people or agents.
-  const keptHere = () => props.client.hasLocalAgent(props.workspaceId)
+  const keptHere = createMemo(() => props.client.hasLocalAgent(props.workspaceId))
   const membersQuery = useWorkspaceMembersQuery(props.client, () =>
     keptHere() ? undefined : props.workspaceId
   )
-  const members = () => settledData(membersQuery)?.members ?? []
-  const startsGroups = () => keptHere() || canManageGroup(members(), props.currentUserId)
+  const members = createMemo(() => settledData(membersQuery)?.members ?? EMPTY_MEMBERS, {
+    lazy: true,
+  })
+  const startsGroups = createMemo(
+    () => keptHere() || canManageGroup(members(), props.currentUserId),
+    { lazy: true }
+  )
+  const groupAudience = createMemo<GroupAudienceProjection>((previous) =>
+    projectGroupAudience(previous, choices(), props.currentUserId)
+  )
   const groupChoices = createMemo(() => {
     const first = agent()
-    const able = newConversationGroupAgents(choices(), props.currentUserId)
+    if (!startsGroups() || !first) return EMPTY_AGENTS
+    const audience = groupAudience()
     // A conversation with an outside agent that cannot be in a group stays with it alone.
-    return startsGroups() && first && able.includes(first)
-      ? able.filter(({ id }) => id !== first.id)
-      : []
+    if (!audience.eligibleSet.has(first)) return EMPTY_AGENTS
+    return groupChoicesExcluding(audience, first)
   })
+  const peopleCache = createMemberPeopleCache()
   const people = createMemo(() => {
     const first = agent()
-    if (keptHere() || !startsGroups() || !first) return []
-    if (!newConversationGroupAgents([first], props.currentUserId).length) return []
-    const { humans } = audienceChoices({
-      agents: [],
-      excludeUserId: props.currentUserId,
-      members: members(),
-      workspaces: [],
-    })
-    return describeHumans(humans).map(({ choice, detail, label }) => ({
-      id: choice.userId,
-      name: label,
-      roleSummary: detail,
-    }))
+    if (keptHere() || !startsGroups() || !first) return EMPTY_PEOPLE
+    if (!groupAudience().eligibleSet.has(first)) return EMPTY_PEOPLE
+    return peopleCache.read(members(), props.currentUserId)
   })
   const [alsoIds, setAlsoIds] = createSignal<readonly string[]>([])
-  const also = createMemo(() => groupChoices().filter(({ id }) => alsoIds().includes(id)))
-  const alsoPeople = createMemo(() => people().filter(({ id }) => alsoIds().includes(id)))
+  const alsoIdSet = createMemo(() => new Set(alsoIds()))
+  const also = createMemo(
+    () => {
+      const selected = alsoIdSet()
+      return groupChoices().filter(({ id }) => selected.has(id))
+    },
+    { equals: sameItemList }
+  )
+  const alsoPeople = createMemo(
+    () => {
+      const selected = alsoIdSet()
+      return people().filter(({ id }) => selected.has(id))
+    },
+    { equals: sameItemList }
+  )
   const toggleAlso = (id: string, checked: boolean) =>
     setAlsoIds((current) => [...current.filter((other) => other !== id), ...(checked ? [id] : [])])
-  const grouped = () => also().length > 0 || alsoPeople().length > 0
+  const grouped = createMemo(() => also().length > 0 || alsoPeople().length > 0)
   // What an outside agent's provider gets from a group, said before the group exists.
-  const outsideAgents = () =>
-    !keptHere() && grouped() && agent()
-      ? [agent()!, ...also()].filter(({ external }) => external)
-      : []
-  const isLead = () => agent()?.isWorkspaceLead === true && !grouped()
+  const outsideAgents = createMemo(
+    () => {
+      if (keptHere() || !grouped()) return EMPTY_AGENTS
+      const first = agent()
+      if (!first) return EMPTY_AGENTS
+      let outside: AgentSummary[] | undefined
+      if (first.external) outside = [first]
+      for (const candidate of also()) {
+        if (!candidate.external) continue
+        if (!outside) outside = []
+        outside.push(candidate)
+      }
+      return outside ?? EMPTY_AGENTS
+    },
+    { equals: sameItemList }
+  )
+  const isLead = createMemo(() => agent()?.isWorkspaceLead === true && !grouped())
   const [leadPick, setLeadPick] = createSignal<ApiModelChoice>()
   // Model choices exist only for the lead; another Agent runs on its own profile.
   const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId, isLead)
+  const inventoryData = createMemo(() => keptData(inventory))
+  const selectableModels = createMemo<readonly SelectableModel[]>((previous) =>
+    reconcileSelectableModels(previous, projectSelectableModels(inventoryData()))
+  )
   const models = createMemo(() =>
-    rankSelectableModels(projectSelectableModels(keptData(inventory)), readCostLatencyPreference())
+    rankSelectableModels(selectableModels(), readCostLatencyPreference())
   )
   // Why the lead has no model (Pi Roam isn't running, no provider yet), with its one-click fix.
   const setup = useModelSetup(props.client, () => props.workspaceId)
-  const setupFooter = () => {
-    const action = isLead() ? setup.block()?.action : undefined
-    return action ? { label: action.label, onSelect: () => void setup.run(action.kind) } : undefined
-  }
-  /** Provider names back to ids, for the marks. */
-  const providerIds = createMemo(
-    () => new Map(models().map((model) => [providerName(model.provider), model.provider]))
-  )
-  const modelOptions = createMemo<ModelOption[]>(() => [
-    {
-      id: DEFAULT_MODEL,
-      label: 'Default',
-      provider: 'Automatic',
-      description: 'The workspace’s lead model setup decides.',
+  const setupFooter = createMemo(
+    () => {
+      const action = isLead() ? setup.block()?.action : undefined
+      return action
+        ? { label: action.label, onSelect: () => void setup.run(action.kind) }
+        : undefined
     },
-    ...models().map((model) => ({
-      id: modelChoiceId(model.choice),
-      label: modelDisplayName(model.choice.providerModel),
-      provider: providerName(model.provider),
-      description: accountLabel(model),
-    })),
-    ...(setup.block()
-      ? [
-          {
-            id: `setup:${setup.block()!.kind}`,
-            label: setup.block()!.text,
-            provider: 'Setup',
-            // The label is the reason: naming it again would show it twice in the row.
-            disabledReason: '',
-          },
-        ]
-      : []),
-  ])
+    { lazy: true }
+  )
+  type ModelPresentation = Readonly<{
+    options: ModelOption[]
+    providerIds: ReadonlyMap<string, string>
+    choiceById: ReadonlyMap<string, ApiModelChoice>
+    optionsById: Map<string, ModelOption>
+  }>
+  /** Model menu options, provider marks and the pick lookup, built once per models change. */
+  const modelPresentation = createMemo<ModelPresentation>((previous) => {
+    const options: ModelOption[] = [DEFAULT_MODEL_OPTION]
+    const providerIds = new Map<string, string>()
+    const choiceById = new Map<string, ApiModelChoice>()
+    const optionsById = new Map<string, ModelOption>()
+    for (const model of models()) {
+      const id = modelChoiceId(model.choice)
+      const provider = providerName(model.provider)
+      providerIds.set(provider, model.provider)
+      if (!choiceById.has(id)) choiceById.set(id, model.choice)
+      const label = modelDisplayName(model.choice.providerModel)
+      const description = accountLabel(model)
+      const cached = previous?.optionsById.get(id)
+      const option =
+        cached &&
+        cached.label === label &&
+        cached.provider === provider &&
+        cached.description === description
+          ? cached
+          : { id, label, provider, description }
+      optionsById.set(id, option)
+      options.push(option)
+    }
+    const block = setup.block()
+    if (block)
+      options.push({
+        id: `setup:${block.kind}`,
+        label: block.text,
+        provider: 'Setup',
+        // The label is the reason: naming it again would show it twice in the row.
+        disabledReason: '',
+      })
+    return { options, providerIds, choiceById, optionsById }
+  })
+  /** Provider names back to ids, for the marks. */
+  const providerIds = () => modelPresentation().providerIds
+  const modelOptions = () => modelPresentation().options
+  const selectableByChoice = createMemo(
+    () => {
+      const map = new Map<string, SelectableModel>()
+      for (const model of selectableModels()) {
+        const key = selectableModelKey(model.choice)
+        if (!map.has(key)) map.set(key, model)
+      }
+      return map
+    },
+    { lazy: true }
+  )
   // The pick on the connection that serves it now (its provider's key may have been replaced).
   const chosenModel = createMemo(() => {
     const pick = leadPick()
-    return pick ? (pickedModel(keptData(inventory), pick) ?? undefined) : undefined
+    if (!pick) return undefined
+    const exact = selectableByChoice().get(selectableModelKey(pick))
+    if (exact) return exact
+    return pickedModelFallback(selectableModels(), inventoryData(), pick) ?? undefined
   })
   /** What the pill names is what is sent: a pick that is gone reads as Default again. */
-  const leadChoice = () => {
+  const leadChoice = createMemo(() => {
     const model = chosenModel()
     return model ? modelChoiceId(model.choice) : DEFAULT_MODEL
-  }
-  const setLeadChoice = (id: string) =>
-    setLeadPick(models().find((model) => modelChoiceId(model.choice) === id)?.choice)
+  })
+  const setLeadChoice = (id: string) => setLeadPick(modelPresentation().choiceById.get(id))
   // Reasoning: always a real level, pre-selected from the workspace default's level or Pi's own.
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
-  const workspaceDefaults = () => {
-    const page = keptData(defaults)
-    return page?.availability === 'available' ? page.defaults : undefined
-  }
-  const effectiveModel = () =>
-    chosenModel() ?? projectRoleModel(keptData(inventory), workspaceDefaults(), 'lead')
+  const workspaceDefaults = createMemo(
+    () => {
+      const page = keptData(defaults)
+      return page?.availability === 'available' ? page.defaults : undefined
+    },
+    { lazy: true }
+  )
+  const defaultLeadModel = createMemo(
+    () => {
+      const choice = roleModelChoice(workspaceDefaults(), 'lead')
+      if (!choice) return null
+      return selectableByChoice().get(selectableModelKey(choice)) ?? null
+    },
+    { lazy: true }
+  )
+  const effectiveModel = () => chosenModel() ?? defaultLeadModel()
   // No default the lead can run on (none saved yet, or it is not ready): start on the first ready
   // model rather than "Default", which would send a turn refused with "Nothing ran".
   createEffect(
     () =>
       isLead() &&
       leadChoice() === DEFAULT_MODEL &&
-      keptData(inventory) &&
+      inventoryData() &&
       !defaults.isFetching &&
       keptData(defaults)?.availability === 'available' &&
-      !projectRoleModel(keptData(inventory), workspaceDefaults(), 'lead') &&
+      !defaultLeadModel() &&
       models().length > 0
         ? modelChoiceId(models()[0]!.choice)
         : undefined,
@@ -310,27 +508,40 @@ export function NewConversationSurface(props: {
     }
   )
   const [chosenEffort, setChosenEffort] = createSignal<ApiModelThinkingLevel>()
-  const effort = () =>
-    leadEffortLevel(
-      effectiveModel()?.thinkingLevels,
-      chosenEffort(),
-      chosenModel() ? undefined : workspaceDefaults()?.lead?.thinkingLevel
-    )
-  const effortChoices = () =>
-    (effectiveModel()?.thinkingLevels ?? []).map((id) => ({
-      id,
-      label: id === 'xhigh' ? 'Extra high' : id[0]!.toUpperCase() + id.slice(1),
-    }))
+  const effort = createMemo(
+    () =>
+      leadEffortLevel(
+        effectiveModel()?.thinkingLevels,
+        chosenEffort(),
+        chosenModel() ? undefined : workspaceDefaults()?.lead?.thinkingLevel
+      ),
+    { lazy: true }
+  )
+  const effortChoices = createMemo(
+    () =>
+      (effectiveModel()?.thinkingLevels ?? EMPTY_STRINGS).map((id) => ({
+        id,
+        label: id === 'xhigh' ? 'Extra high' : id[0]!.toUpperCase() + id.slice(1),
+      })),
+    { lazy: true, equals: sameItemList }
+  )
   // Who pays: the machine's default from Settings › Machines › Octy, sent with the first message
   // and enforced by Adea at prepare.
   const payer = () => (isLead() ? octyDefaultPayer(props.workspaceId) : undefined)
   // Where it starts: one of the workspace's active projects, or none. This machine's own
   // workspaces keep their topics outside projects.
-  const projectChoices = createMemo(() =>
-    props.client.hasLocalAgent(props.workspaceId) ? [] : newConversationProjects(props.projects)
+  const projectDirectory = createMemo<ProjectDirectory>((previous) =>
+    keptHere()
+      ? EMPTY_PROJECT_DIRECTORY
+      : projectProjectDirectory(previous?.local ? undefined : previous, props.projects)
   )
+  const projectChoices = () => projectDirectory().choices
   const [chosenProjectId, setChosenProjectId] = createSignal<string>(NO_PROJECT)
-  const project = () => projectChoices().find(({ id }) => id === chosenProjectId())
+  const project = () => projectDirectory().byId.get(chosenProjectId())
+  const projectMenuItems = createMemo<readonly ProjectMenuChoice[]>(
+    () => [{ id: NO_PROJECT, name: 'No project' }, ...projectChoices()],
+    { lazy: true }
+  )
   const requestedChoices = (): LeadRequestedChoices => {
     // A picked level pins the model it runs on, as the conversation composer does.
     const picked = chosenEffort()
@@ -386,8 +597,9 @@ export function NewConversationSurface(props: {
     await refresh().catch(() => undefined)
     if (props.workspaceId !== home) return error
     flush()
-    const listed = newConversationAgents(props.agents)
-    const gone = asked.find(({ id }) => !listed.some((entry) => entry.id === id))
+    const listed = choices()
+    const listedById = agentDirectory().choiceById
+    const gone = asked.find(({ id }) => !listedById.has(id))
     if (!gone || !listed.length) return error
     // The default Agent was not picked by name: it is held here all the same.
     if (gone.id === agentId) {
@@ -398,11 +610,15 @@ export function NewConversationSurface(props: {
   }
   const start = (input: NewConversationStart) => {
     const ids = input.groupAgentIds ?? [input.agentId]
-    const asked = props.agents.filter(({ id }) => ids.includes(id))
+    const idsSet = ids.length > 1 ? new Set(ids) : undefined
+    const sourceAgents = props.agents
     const refresh = props.refreshAgents
     return props
       .onStart(input, () => left)
       .catch(async (cause: unknown) => {
+        const asked = idsSet
+          ? sourceAgents.filter(({ id }) => idsSet.has(id))
+          : sourceAgents.filter(({ id }) => id === input.agentId)
         const error = await startFailure(cause, input.agentId, asked, refresh)
         // The composer says why while it is shown; once it was left nothing would.
         if (left)
@@ -414,15 +630,35 @@ export function NewConversationSurface(props: {
       })
   }
 
-  const name = () =>
-    agent()
-      ? [agent()!, ...also(), ...alsoPeople()].map((entry) => entry.name).join(', ')
-      : 'an Agent'
+  const name = createMemo(() => {
+    const first = agent()
+    if (!first) return 'an Agent'
+    let label = first.name
+    for (const entry of also()) label += `, ${entry.name}`
+    for (const entry of alsoPeople()) label += `, ${entry.name}`
+    return label
+  })
+  const talkingTextCache = new WeakMap<object, string>()
+  const talkSearchText = (choice: TalkingChoice) => {
+    let text = talkingTextCache.get(choice)
+    if (text === undefined) {
+      text = `${choice.name} ${choice.roleSummary ?? ''}`
+      talkingTextCache.set(choice, text)
+    }
+    return text
+  }
+  const talkingToItems = createMemo(() => [...choices(), ...people()], { lazy: true })
+  const submissionContext = () => {
+    let selected = ''
+    for (const entry of also()) selected += `${selected ? ',' : ''}${entry.id}`
+    for (const entry of alsoPeople()) selected += `${selected ? ',' : ''}${entry.id}`
+    return `${agent()?.id ?? ''}|${selected}|${leadChoice()}|${chosenEffort() ?? ''}|${payer() ?? ''}|${project()?.id ?? ''}`
+  }
   // Octy greets each new conversation, as its own message. Drawn here only: it is not stored and
   // never sent to the model.
   const welcomeText = untrack(() => nextOctyWelcome())
   const welcomedAt = new Date().toISOString()
-  const agentMap = createMemo(() => new Map(props.agents.map((entry) => [entry.id, entry])))
+  const agentMap = () => agentDirectory().directory
   const welcome = createMemo(() => {
     const lead = agent()
     if (!lead?.isWorkspaceLead) return undefined
@@ -459,7 +695,7 @@ export function NewConversationSurface(props: {
           <>
             <h1 class="visually-hidden">What should we work on?</h1>
             <div class="w-full max-w-180" data-octy-welcome="">
-              <MessageRow agents={agentMap()} artifacts={new Map()} message={message()} />
+              <MessageRow agents={agentMap()} artifacts={EMPTY_ARTIFACTS} message={message()} />
             </div>
           </>
         )}
@@ -475,7 +711,7 @@ export function NewConversationSurface(props: {
         }}
       >
         <MessageComposer
-          agents={props.agents}
+          agents={agentDirectory().agents}
           artifacts={props.artifacts}
           artifactPager={artifactPager}
           channelId={NEW_CONVERSATION_DRAFT}
@@ -483,11 +719,7 @@ export function NewConversationSurface(props: {
           draft={props.draft}
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
-          submissionContext={`${agent()?.id ?? ''}|${[...also(), ...alsoPeople()]
-            .map(({ id }) => id)
-            .join(
-              ','
-            )}|${leadChoice()}|${chosenEffort() ?? ''}|${payer() ?? ''}|${project()?.id ?? ''}`}
+          submissionContext={submissionContext()}
           voice={props.voice}
           onSubmit={async (submission) => {
             const chosen = agent()
@@ -522,80 +754,21 @@ export function NewConversationSurface(props: {
                 }
                 value={agent() ? name() : 'No Agent'}
               >
-                <MenuSearch
-                  items={[...choices(), ...people()]}
-                  text={(choice) => `${choice.name} ${choice.roleSummary ?? ''}`}
-                >
+                <CachedMenuSearch items={talkingToItems()} text={talkSearchText}>
                   {(shown) => (
-                    <>
-                      <DropdownMenuGroup>
-                        <DropdownMenuLabel>Who you’re talking to</DropdownMenuLabel>
-                        <DropdownMenuRadioGroup
-                          value={agent()?.id ?? ''}
-                          onChange={(id: string) => setChosenAgentId(id)}
-                        >
-                          <For
-                            each={choices().filter((choice) => shown().includes(choice))}
-                            keyed={(choice) => choice.id}
-                          >
-                            {(choice) => (
-                              <DropdownMenuRadioItem value={choice().id}>
-                                <span class="flex min-w-0 flex-col">
-                                  <span class="truncate">{choice().name}</span>
-                                  <Show when={isDefault(choice()) || choice().roleSummary}>
-                                    <span class="text-muted-foreground truncate text-xs">
-                                      {isDefault(choice()) ? 'Default' : choice().roleSummary}
-                                    </span>
-                                  </Show>
-                                </span>
-                              </DropdownMenuRadioItem>
-                            )}
-                          </For>
-                        </DropdownMenuRadioGroup>
-                      </DropdownMenuGroup>
-                      <Show when={groupChoices().some((choice) => shown().includes(choice))}>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuLabel>Also in this conversation</DropdownMenuLabel>
-                          <For
-                            each={groupChoices().filter((choice) => shown().includes(choice))}
-                            keyed={(choice) => choice.id}
-                          >
-                            {(choice) => (
-                              <DropdownMenuCheckboxItem
-                                checked={alsoIds().includes(choice().id)}
-                                closeOnSelect={false}
-                                onChange={(checked) => toggleAlso(choice().id, checked)}
-                              >
-                                <span class="truncate">{choice().name}</span>
-                              </DropdownMenuCheckboxItem>
-                            )}
-                          </For>
-                        </DropdownMenuGroup>
-                      </Show>
-                      <Show when={people().some((person) => shown().includes(person))}>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuLabel>With coworkers</DropdownMenuLabel>
-                          <For
-                            each={people().filter((person) => shown().includes(person))}
-                            keyed={(person) => person.id}
-                          >
-                            {(person) => (
-                              <DropdownMenuCheckboxItem
-                                checked={alsoIds().includes(person().id)}
-                                closeOnSelect={false}
-                                onChange={(checked) => toggleAlso(person().id, checked)}
-                              >
-                                <span class="truncate">{person().name}</span>
-                              </DropdownMenuCheckboxItem>
-                            )}
-                          </For>
-                        </DropdownMenuGroup>
-                      </Show>
-                    </>
+                    <TalkingToMenuContents
+                      shown={shown}
+                      choices={choices}
+                      groupChoices={groupChoices}
+                      people={people}
+                      agentId={() => agent()?.id}
+                      defaultAgentId={defaultAgentId}
+                      alsoIds={alsoIdSet}
+                      onChoose={(id) => setChosenAgentId(id)}
+                      onToggle={toggleAlso}
+                    />
                   )}
-                </MenuSearch>
+                </CachedMenuSearch>
               </ComposerPill>
               <Show when={isLead()}>
                 <WorkspaceMachinePicker workspaceId={props.workspaceId} />
@@ -630,10 +803,7 @@ export function NewConversationSurface(props: {
                   icon={<Folder aria-hidden="true" />}
                   value={project()?.name ?? 'No project'}
                 >
-                  <MenuSearch
-                    items={[{ id: NO_PROJECT, name: 'No project' }, ...projectChoices()]}
-                    text={(choice) => choice.name}
-                  >
+                  <CachedMenuSearch items={projectMenuItems()} text={projectMenuSearchText}>
                     {(shown) => (
                       <DropdownMenuGroup>
                         <DropdownMenuLabel>Start in a project</DropdownMenuLabel>
@@ -651,7 +821,7 @@ export function NewConversationSurface(props: {
                         </DropdownMenuRadioGroup>
                       </DropdownMenuGroup>
                     )}
-                  </MenuSearch>
+                  </CachedMenuSearch>
                 </ComposerPill>
               </Show>
             </>
