@@ -85,6 +85,7 @@ import {
   nextTaskFollowUp,
   taskOverviewItem,
   taskTurnSignal,
+  type TaskOverviewGroups,
   type TaskOverviewItem,
   type TaskOverviewQuery,
   type TaskOverviewSort,
@@ -218,6 +219,43 @@ function observeWhileAttended(tick: () => void, period: number): () => void {
 
 const sameChannels = (current: ReadonlySet<string>, next: ReadonlySet<string>) =>
   next.size === current.size && [...next].every((channel) => current.has(channel))
+
+const sameOverviewItem = (a: TaskOverviewItem, b: TaskOverviewItem): boolean =>
+  a === b ||
+  (a.id === b.id &&
+    a.title === b.title &&
+    a.status === b.status &&
+    a.update === b.update &&
+    a.priority === b.priority &&
+    a.updatedAt === b.updatedAt &&
+    a.createdAt === b.createdAt &&
+    a.projectId === b.projectId &&
+    a.channelId === b.channelId &&
+    a.note === b.note &&
+    a.task === b.task)
+
+type DrawnTask = {
+  task: TaskSummary
+  channel?: string
+  jobDelegationId?: string
+  jobAwaiting: boolean
+  hasFollowUps: boolean
+  turn: TaskTurnSignal
+  ask?: string
+  note?: TaskRunNote
+  item: TaskOverviewItem
+}
+
+type TimedTask = {
+  index: number
+  task: TaskSummary
+  turn: TaskTurnSignal
+  ask?: string
+  note?: TaskRunNote
+  base: TaskOverviewItem
+}
+
+type DisplayedTimedTask = TimedTask & { now: number; item: TaskOverviewItem }
 
 /** The workspace and the conversations of a follow key. */
 const followed = (key: string) => {
@@ -526,51 +564,190 @@ export function AgentTasks(props: {
   const [now, setNow] = createSignal(Date.now())
   onSettled(() => visibleInterval(() => setNow(Date.now()), 30_000))
   // A re-read list keeps the record of every task that did not change, so the row drawn from it is
-  // kept too: one changed task redraws one row, not all of them. The list itself keeps its identity
-  // while every row does, so a clock tick or an unchanged poll does not filter and sort it again.
-  let drawn = new Map<string, { turn: TaskTurnSignal; ask?: string; item: TaskOverviewItem }>()
-  let drawnList: readonly TaskOverviewItem[] = []
-  const items = createMemo((): readonly TaskOverviewItem[] => {
-    const next: typeof drawn = new Map()
-    const list = (props.tasks?.list() ?? []).map((task) => {
-      const channel = task.job ? undefined : task.conversation.channelId
+  // kept too: one changed task redraws one row, not all of them. Only a task waiting on its
+  // follow-up reads the clock, in its own memo, so a clock tick never scans the whole list or
+  // re-sorts tasks whose displayed time did not change.
+  const drawn = new Map<string, DrawnTask>()
+  let drawnIds: string[] = []
+  let drawnBaseList: readonly TaskOverviewItem[] = []
+  let timedTasks: readonly TimedTask[] = []
+  const baseItems = createMemo((): readonly TaskOverviewItem[] => {
+    const tasks = props.tasks?.list() ?? []
+    const awaitingChannels = awaiting()
+    const turns = turnSignals()
+    const asksByChannel = asks()
+    const asksByJob = jobAsks()
+    let shapeChanged = tasks.length !== drawnIds.length
+    let nextList: TaskOverviewItem[] | undefined
+    const nextTimed: TimedTask[] = []
+    for (let index = 0; index < tasks.length; index += 1) {
+      const task = tasks[index]!
+      const id = task.id
+      if (drawnIds[index] !== id) shapeChanged = true
+      const previous = drawn.get(id)
+      const sameTask = previous && previous.task === task ? previous : undefined
+      const channel = sameTask
+        ? sameTask.channel
+        : task.job
+          ? undefined
+          : task.conversation.channelId
+      const jobAwaiting = sameTask ? sameTask.jobAwaiting : task.job?.state === 'awaiting_input'
+      const jobDelegationId = sameTask
+        ? sameTask.jobDelegationId
+        : jobAwaiting
+          ? task.job!.delegationId
+          : undefined
+      const hasFollowUps = sameTask ? sameTask.hasFollowUps : Boolean(task.followUps?.length)
       const turn =
-        channel && awaiting().has(channel)
+        channel && awaitingChannels.has(channel)
           ? ('awaiting_input' as const)
           : channel
-            ? turnSignals().get(channel)
+            ? turns.get(channel)
             : undefined
-      const ask = task.job
-        ? task.job.state === 'awaiting_input'
-          ? jobAsks().get(task.job.delegationId)
-          : undefined
+      const ask = jobAwaiting
+        ? asksByJob.get(jobDelegationId!)
         : channel && turn === 'awaiting_input'
-          ? asks().get(channel)
+          ? asksByChannel.get(channel)
           : undefined
-      // Only a task with a follow-up reads the clock, so the list is not redrawn every 30s for nothing.
-      const note = props.tasks?.note?.(task.id)
-      const previous = note || task.followUps?.length ? undefined : drawn.get(task.id)
+      const note = props.tasks?.note?.(id)
       const item =
-        previous &&
-        !previous.item.note &&
-        previous.item.task === task &&
-        previous.turn === turn &&
-        previous.ask === ask
-          ? previous.item
+        sameTask && sameTask.turn === turn && sameTask.ask === ask && sameTask.note === note
+          ? sameTask.item
           : taskOverviewItem(task, {
               turn,
               ...(ask ? { ask } : {}),
               ...(note ? { note } : {}),
-              ...(task.followUps?.length ? { now: now() } : {}),
             })
-      next.set(task.id, { turn, ...(ask ? { ask } : {}), item })
-      return item
-    })
-    drawn = next
-    if (list.length === drawnList.length && list.every((item, index) => item === drawnList[index]))
-      return drawnList
-    drawnList = list
-    return list
+      if (hasFollowUps && (item.status === 'ready_for_review' || item.status === 'on_hold'))
+        nextTimed.push({
+          index,
+          task,
+          turn,
+          ...(ask ? { ask } : {}),
+          ...(note ? { note } : {}),
+          base: item,
+        })
+      if (
+        !previous ||
+        !sameTask ||
+        previous.channel !== channel ||
+        previous.jobDelegationId !== jobDelegationId ||
+        previous.jobAwaiting !== jobAwaiting ||
+        previous.hasFollowUps !== hasFollowUps ||
+        previous.turn !== turn ||
+        previous.ask !== ask ||
+        previous.note !== note ||
+        previous.item !== item
+      )
+        drawn.set(id, {
+          task,
+          ...(channel ? { channel } : {}),
+          ...(jobDelegationId ? { jobDelegationId } : {}),
+          jobAwaiting,
+          hasFollowUps,
+          turn,
+          ...(ask ? { ask } : {}),
+          ...(note ? { note } : {}),
+          item,
+        })
+      if (nextList) nextList.push(item)
+      else if (drawnBaseList[index] !== item) {
+        nextList = drawnBaseList.slice(0, index)
+        nextList.push(item)
+      }
+    }
+    if (shapeChanged) {
+      const keep = new Set<string>()
+      for (const task of tasks) keep.add(task.id)
+      for (const id of drawn.keys()) if (!keep.has(id)) drawn.delete(id)
+      drawnIds = tasks.map((task) => task.id)
+    }
+    timedTasks = nextTimed
+    if (!nextList) {
+      if (tasks.length === drawnBaseList.length) return drawnBaseList
+      nextList = drawnBaseList.slice(0, tasks.length)
+    }
+    drawnBaseList = nextList
+    return nextList
+  })
+  let displayedTimed = new Map<string, DisplayedTimedTask>()
+  let lastBase: readonly TaskOverviewItem[] | undefined
+  let drawnList: readonly TaskOverviewItem[] = []
+  const items = createMemo((): readonly TaskOverviewItem[] => {
+    const base = baseItems()
+    const baseChanged = base !== lastBase
+    if (!timedTasks.length) {
+      if (baseChanged) {
+        displayedTimed = new Map()
+        lastBase = base
+      }
+      if (drawnList === base) return drawnList
+      if (
+        drawnList.length === base.length &&
+        base.every((item, index) => item === drawnList[index])
+      )
+        return drawnList
+      drawnList = base
+      return base
+    }
+    const time = now()
+    let nextList: TaskOverviewItem[] | undefined
+    const seen = baseChanged ? new Set<string>() : undefined
+    for (const entry of timedTasks) {
+      seen?.add(entry.task.id)
+      const previous = displayedTimed.get(entry.task.id)
+      let chosen: TaskOverviewItem
+      if (
+        previous &&
+        previous.task === entry.task &&
+        previous.turn === entry.turn &&
+        previous.ask === entry.ask &&
+        previous.note === entry.note &&
+        previous.now === time
+      )
+        chosen = previous.item
+      else {
+        const computed = taskOverviewItem(entry.task, {
+          turn: entry.turn,
+          ...(entry.ask ? { ask: entry.ask } : {}),
+          ...(entry.note ? { note: entry.note } : {}),
+          now: time,
+        })
+        chosen =
+          previous && previous.task === entry.task && sameOverviewItem(previous.item, computed)
+            ? previous.item
+            : sameOverviewItem(entry.base, computed)
+              ? entry.base
+              : computed
+        displayedTimed.set(entry.task.id, { ...entry, now: time, item: chosen })
+      }
+      if (baseChanged) {
+        if (chosen !== entry.base) {
+          nextList ??= base.slice()
+          nextList[entry.index] = chosen
+        }
+      } else if (chosen !== drawnList[entry.index]) {
+        nextList ??= drawnList.slice()
+        nextList[entry.index] = chosen
+      }
+    }
+    if (baseChanged) {
+      if (displayedTimed.size > seen!.size)
+        for (const id of displayedTimed.keys()) if (!seen!.has(id)) displayedTimed.delete(id)
+      lastBase = base
+      const result = nextList ?? base
+      if (
+        result !== drawnList &&
+        result.length === drawnList.length &&
+        result.every((item, index) => item === drawnList[index])
+      )
+        return drawnList
+      drawnList = result
+      return result
+    }
+    if (!nextList) return drawnList
+    drawnList = nextList
+    return nextList
   })
   const [query, setQuery] = createSignal<TaskOverviewQuery>(DEFAULT_TASK_OVERVIEW_QUERY)
   // Only the open conversation's tasks: its own, and the jobs its lead spun off.
@@ -638,11 +815,13 @@ export function AgentTasks(props: {
   /** The open task, for the detail, which is drawn only while there is one. */
   const openEntry = () => openItem() as TaskOverviewItem
   const position = createMemo(() => {
+    const id = openId()
+    if (!id) return { label: 'Important', index: -1, total: 0 }
     const item = openItem()
     const resolved = item?.status === 'resolved'
     const list = resolved ? groups().resolved : groups().important
     // -1 when the filters or the search leave the open task out: Next is then the first one shown.
-    const index = list.findIndex((entry) => entry.id === openId())
+    const index = list.findIndex((entry) => entry.id === id)
     const previous = list[index - 1]
     const next = list[index + 1]
     return {
@@ -834,21 +1013,42 @@ export function AgentTasks(props: {
   }
 
   // The rows as they were before the last change, so a row that leaves names the one after it.
-  let listedBefore: readonly string[] = []
+  let listedBefore: TaskOverviewGroups | undefined
   createEffect(
-    () => [...groups().important, ...groups().resolved].map((item) => item.id),
-    (_listed, before) => {
-      listedBefore = before ?? []
+    () => groups(),
+    (_groups, before) => {
+      listedBefore = before
     }
   )
   const rowInPlaceOf = (id: string) => {
-    const index = listedBefore.indexOf(id)
+    const previous = listedBefore
+    if (!previous) return undefined
     const shown = new Map(rows().map((entry) => [entry.dataset.taskRow, entry]))
-    const near = [
-      ...listedBefore.slice(index + 1),
-      ...listedBefore.slice(0, Math.max(index, 0)).toReversed(),
-    ].find((entry) => entry !== id && shown.has(entry))
-    return near === undefined ? undefined : shown.get(near)
+    const { important, resolved } = previous
+    const importantIndex = important.findIndex((item) => item.id === id)
+    const resolvedIndex = importantIndex < 0 ? resolved.findIndex((item) => item.id === id) : -1
+    const index =
+      importantIndex >= 0
+        ? importantIndex
+        : resolvedIndex >= 0
+          ? important.length + resolvedIndex
+          : -1
+    const length = important.length + resolved.length
+    const at = (slot: number) =>
+      slot < important.length ? important[slot]! : resolved[slot - important.length]!
+    const nearAt = (slot: number) => {
+      const item = at(slot)
+      return item.id === id ? undefined : shown.get(item.id)
+    }
+    for (let slot = index + 1; slot < length; slot += 1) {
+      const near = nearAt(slot)
+      if (near) return near
+    }
+    for (let slot = Math.min(Math.max(index, 0), length) - 1; slot >= 0; slot -= 1) {
+      const near = nearAt(slot)
+      if (near) return near
+    }
+    return undefined
   }
   // A row leaves (done, reopened, archived elsewhere), and a request, suggestion or alert above the
   // list goes once it is decided. The keyboard goes to the row that took the place, or to where a
