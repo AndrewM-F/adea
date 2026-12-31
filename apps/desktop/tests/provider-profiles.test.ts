@@ -297,6 +297,63 @@ describe('isolated provider profiles', () => {
     )
     expect((await profiles.list())[0]!.signedIn).toBe(true)
   })
+
+  test('a listing reads the profile store once and each sign-in file once', async () => {
+    const { profiles, root } = harness({ findCli: () => undefined })
+    const claude = await profiles.add({ family: 'claude-code', label: 'Claude' })
+    const codex = await profiles.add({ family: 'codex', label: 'Codex' })
+    const gemini = await profiles.add({ family: 'gemini', label: 'Gemini' })
+    write(join(root, claude.id, '.credentials.json'), {
+      claudeAiOauth: { accessToken: CANARY, expiresAt: NOW + 3_600_000 },
+    })
+    write(join(root, claude.id, '.claude.json'), {
+      oauthAccount: { accountUuid: 'user-claude', organizationUuid: 'org-claude' },
+    })
+    write(join(root, codex.id, 'auth.json'), {
+      tokens: {
+        access_token: CANARY,
+        account_id: 'acct-1',
+        id_token: jwt({
+          'https://api.openai.com/auth': {
+            chatgpt_user_id: 'user-codex',
+            chatgpt_account_id: 'acct-1',
+          },
+        }),
+      },
+    })
+    write(join(root, gemini.id, '.gemini', 'oauth_creds.json'), {
+      access_token: CANARY,
+      refresh_token: CANARY,
+      id_token: jwt({ sub: 'user-gemini' }),
+    })
+    const store = join(root, 'profiles.json')
+    const reads = spyOn(fs, 'readFileSync')
+    const parses = spyOn(JSON, 'parse')
+    let listed: Awaited<ReturnType<typeof profiles.list>>
+    let readPaths: unknown[] = []
+    let parseCount = 0
+    try {
+      listed = await profiles.list()
+      readPaths = reads.mock.calls.map(([path]) => path)
+      parseCount = parses.mock.calls.length
+    } finally {
+      reads.mockRestore()
+      parses.mockRestore()
+    }
+    expect(listed.map((entry) => [entry.label, entry.signedIn, entry.identity])).toEqual([
+      ['Claude', true, 'verified'],
+      ['Codex', true, 'verified'],
+      ['Gemini', true, 'verified'],
+    ])
+    expect(readPaths.filter((path) => path === store)).toHaveLength(1)
+    // profiles.json and the three sign-in files, once each: no per-profile store re-read for the
+    // account identity and no second read of a credential file it already parsed.
+    expect(
+      readPaths.filter((path) => typeof path === 'string' && path.startsWith(root))
+    ).toHaveLength(4)
+    // The three file parses plus the two JWTs' payloads, not a second parse of each credential.
+    expect(parseCount).toBe(6)
+  })
 })
 
 describe('usage limits per account', () => {

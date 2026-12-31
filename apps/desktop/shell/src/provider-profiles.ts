@@ -124,9 +124,8 @@ function jwtClaims(token: unknown): Record<string, unknown> | undefined {
   }
 }
 
-/** Claude Code's account, from the `.claude.json` beside its sign-in. */
-export function claudeAccountIdentity(claudeJsonPath: string): ProviderAccountIdentity {
-  const account = record(readJson(claudeJsonPath)?.oauthAccount)
+function claudeIdentity(claudeJson: Record<string, unknown> | undefined): ProviderAccountIdentity {
+  const account = record(claudeJson?.oauthAccount)
   const user = nonEmpty(account?.accountUuid)
   if (!user) return { state: 'unverified' }
   const org = nonEmpty(account?.organizationUuid)
@@ -136,25 +135,42 @@ export function claudeAccountIdentity(claudeJsonPath: string): ProviderAccountId
   }
 }
 
-/** Codex's ChatGPT account, from the id token in its `auth.json`. */
-export function codexAccountIdentity(authJsonPath: string): ProviderAccountIdentity {
-  const tokens = record(readJson(authJsonPath)?.tokens)
+/** Claude Code's account, from the `.claude.json` beside its sign-in. */
+export function claudeAccountIdentity(claudeJsonPath: string): ProviderAccountIdentity {
+  return claudeIdentity(readJson(claudeJsonPath))
+}
+
+function codexIdentity(auth: Record<string, unknown> | undefined): ProviderAccountIdentity {
+  const tokens = record(auth?.tokens)
   const claims = jwtClaims(tokens?.id_token)
   // OpenAI keeps the ChatGPT ids in one namespaced claim object; find it by its fields rather than
   // by the namespace's spelling.
-  const auth = Object.values(claims ?? {})
+  const claimsAuth = Object.values(claims ?? {})
     .map(record)
     .find(
       (value) =>
         value !== undefined && ('chatgpt_user_id' in value || 'chatgpt_account_id' in value)
     )
-  const user = nonEmpty(auth?.chatgpt_user_id) ?? nonEmpty(auth?.user_id) ?? nonEmpty(claims?.sub)
+  const user =
+    nonEmpty(claimsAuth?.chatgpt_user_id) ?? nonEmpty(claimsAuth?.user_id) ?? nonEmpty(claims?.sub)
   if (!user) return { state: 'unverified' }
-  const org = nonEmpty(auth?.chatgpt_account_id) ?? nonEmpty(tokens?.account_id)
+  const org = nonEmpty(claimsAuth?.chatgpt_account_id) ?? nonEmpty(tokens?.account_id)
   return {
     state: 'verified',
     accountKey: providerAccountKey('codex', { user, ...(org ? { org } : {}) }),
   }
+}
+
+/** Codex's ChatGPT account, from the id token in its `auth.json`. */
+export function codexAccountIdentity(authJsonPath: string): ProviderAccountIdentity {
+  return codexIdentity(readJson(authJsonPath))
+}
+
+function geminiIdentity(oauthCreds: Record<string, unknown> | undefined): ProviderAccountIdentity {
+  const user = nonEmpty(jwtClaims(oauthCreds?.id_token)?.sub)
+  return user
+    ? { state: 'verified', accountKey: providerAccountKey('gemini', { user }) }
+    : { state: 'unverified' }
 }
 
 /**
@@ -162,10 +178,7 @@ export function codexAccountIdentity(authJsonPath: string): ProviderAccountIdent
  * own subject id, never the cached email; a sign-in without an id token is `unverified`.
  */
 export function geminiAccountIdentity(oauthCredsPath: string): ProviderAccountIdentity {
-  const user = nonEmpty(jwtClaims(readJson(oauthCredsPath)?.id_token)?.sub)
-  return user
-    ? { state: 'verified', accountKey: providerAccountKey('gemini', { user }) }
-    : { state: 'unverified' }
+  return geminiIdentity(readJson(oauthCredsPath))
 }
 
 /** Where a Gemini CLI home keeps its Google sign-in. */
@@ -290,26 +303,51 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     if (removing.has(id)) fail('invalid_state', 'this account is being removed')
   }
 
-  async function signedInAt(profile: ProviderProfileRecord): Promise<boolean> {
+  type SignInState = Readonly<{
+    signedIn: boolean
+    identity(): ProviderAccountIdentity
+  }>
+  const unverified: ProviderAccountIdentity = { state: 'unverified' }
+
+  /**
+   * One profile's sign-in state and account identity from a single read of its own sign-in file.
+   * `identity` is lazy so a launch check or a signed-out listing does not decode a token it ignores.
+   */
+  async function signInState(profile: ProviderProfileRecord): Promise<SignInState> {
     const home = homeOf(profile.id)
     if (profile.family === 'codex') {
-      const tokens = record(readJson(join(home, 'auth.json'))?.tokens)
-      return typeof tokens?.access_token === 'string'
+      const auth = readJson(join(home, 'auth.json'))
+      const tokens = record(auth?.tokens)
+      return {
+        signedIn: typeof tokens?.access_token === 'string',
+        identity: () => codexIdentity(auth),
+      }
     }
     if (profile.family === 'gemini') {
       const creds = readJson(geminiOauthCredsPath(home))
-      return typeof creds?.refresh_token === 'string' || typeof creds?.access_token === 'string'
+      return {
+        signedIn:
+          typeof creds?.refresh_token === 'string' || typeof creds?.access_token === 'string',
+        identity: () => geminiIdentity(creds),
+      }
     }
-    if (existsSync(join(home, '.credentials.json'))) return true
-    if (platform !== 'darwin') return false
+    const claudeJson = () => readJson(join(home, '.claude.json'))
+    if (existsSync(join(home, '.credentials.json')))
+      return { signedIn: true, identity: () => claudeIdentity(claudeJson()) }
+    if (platform !== 'darwin') return { signedIn: false, identity: () => unverified }
     if (
       input.keychainHas &&
       (await input.keychainHas(claudeKeychainService(home)).catch(() => false))
     )
-      return true
+      return { signedIn: true, identity: () => claudeIdentity(claudeJson()) }
     // The Keychain item's name is Claude Code's own detail and could change; the account it writes
     // to `<home>/.claude.json` on sign-in (and clears on sign-out) says the same thing.
-    return claudeAccountIdentity(join(home, '.claude.json')).state === 'verified'
+    const identity = claudeIdentity(claudeJson())
+    return { signedIn: identity.state === 'verified', identity: () => identity }
+  }
+
+  async function signedInAt(profile: ProviderProfileRecord): Promise<boolean> {
+    return (await signInState(profile)).signedIn
   }
   function identityOf(id: string): ProviderAccountIdentity {
     const profile = need(id)
@@ -325,8 +363,10 @@ export function createProviderProfiles(input: ProviderProfilesInput): ProviderPr
     const seen = new Map<string, string>()
     const system = new Map<ProviderProfileFamily, string | undefined>()
     for (const profile of load()) {
-      const signedIn = await signedInAt(profile)
-      const identity = signedIn ? identityOf(profile.id) : ({ state: 'unverified' } as const)
+      // One store read for the list and one credential read per profile, not one of each per profile.
+      const state = await signInState(profile)
+      const signedIn = state.signedIn
+      const identity = signedIn ? state.identity() : unverified
       let sameAsSystemDefault = false
       let sameAsProfileId: string | undefined
       if (identity.state === 'verified') {
