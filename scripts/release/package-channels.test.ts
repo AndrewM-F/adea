@@ -53,9 +53,15 @@ test('every channel leaves upgrades to its package manager and public catalogs f
     expect(rollout.channels.find((channel) => channel.id === id)?.track).toBe('stable')
 })
 
-test('only Scoop and WinGet are live; every other channel still waits on its inputs', async () => {
+test('the Linux repositories, Scoop and WinGet are live; every other channel still waits on its inputs', async () => {
   const { rollout } = await loadPolicies()
-  expect(liveCommands(rollout).map((row) => row.id)).toEqual(['winget', 'scoop'])
+  expect(liveCommands(rollout).map((row) => row.id)).toEqual([
+    'winget',
+    'apt',
+    'pacman',
+    'rpm',
+    'scoop',
+  ])
   for (const channel of rollout.channels)
     if (channel.state === 'live') expect(channel.waitingOn).toEqual([])
     else expect(channel.waitingOn.length).toBeGreaterThan(0)
@@ -63,6 +69,7 @@ test('only Scoop and WinGet are live; every other channel still waits on its inp
 
 test('closing a Windows channel removes its commands even when its recipe is complete', async () => {
   const { rollout } = await loadPolicies()
+  rollout.channels = rollout.channels.filter((row) => ['winget', 'scoop'].includes(row.id))
   const winget = rollout.channels.find((row) => row.id === 'winget')!
   const scoop = rollout.channels.find((row) => row.id === 'scoop')!
   expect(liveCommands(rollout).find((row) => row.id === 'winget')?.upgrade).toBe(
@@ -172,7 +179,7 @@ test('the check rejects drift between the policies', async () => {
       'winget: the package manager must own upgrades',
     ],
     [
-      (p) => void (p.rollout.channels[5]!.waitingOn = []),
+      (p) => void (p.rollout.channels[5]!.state = 'staged'),
       'rpm: a channel that is not live must say what it is waiting on',
     ],
     [
@@ -212,9 +219,7 @@ test('the check rejects drift between the policies', async () => {
       'rpm: keyFingerprint must be 40 upper-case hex',
     ],
     [
-      (p) => {
-        p.rollout.channels[5]!.state = 'live'
-      },
+      (p) => void (p.rollout.channels[5]!.waitingOn = ['a receipt']),
       'rpm: a live channel cannot still be waiting on inputs',
     ],
     [
@@ -538,7 +543,6 @@ test('the dry-run publisher lists every channel with its files and leaves closed
   const rpm = closed.channels.find((row) => row.id === 'rpm')!
   expect(rpm.source).toBe('plan')
   expect(rpm.files.map((file) => file.path)).toEqual(['adea.spec'])
-  expect(rpm.blockedBy[0]).toStartWith('channel is staged: ')
   expect(rpm.blockedBy).toContain('not staged (absent)')
   expect(rpm.blockedBy).toContain('published by the linux-package-feeds job, not this script')
   const winget = closed.channels.find((row) => row.id === 'winget')!
@@ -567,7 +571,7 @@ test('the publish command is a dry run unless asked to execute', async () => {
   const log = console.log
   console.log = (...args: unknown[]) => void logs.push(args.join(' '))
   try {
-    // The shipped policy has no live channel, so even --execute pushes nothing.
+    // The shipped policy keeps Homebrew closed, so even --execute pushes nothing.
     expect(await main(['publish', stageDir, '--execute'])).toBe(0)
     expect(logs.some((line) => line.startsWith('homebrew: blocked (stage, 1 files)'))).toBe(true)
     expect(git(dir, 'ls-remote', remote)).toBe('')
@@ -592,6 +596,9 @@ test('the command line checks, lists, stages and refuses unknown commands', asyn
     expect(await main(['commands'])).toBe(0)
     expect(JSON.parse(logs.pop()!).map((row: { id: string }) => row.id)).toEqual([
       'winget',
+      'apt',
+      'pacman',
+      'rpm',
       'scoop',
     ])
     const { dir, feed, tag, receipts } = feedFixture(true)
@@ -642,6 +649,11 @@ test.skipIf(!hasPlanner())(
     )
     const { rollout } = await loadPolicies()
     for (const row of liveCommands(rollout)) {
+      // Our commands check the key's fingerprint before trusting it; the planner's short ones don't.
+      if (['apt', 'pacman', 'rpm'].includes(row.id)) {
+        expect(stable.channels[row.id].install).toContain(row.install.split(' ').at(-1)!)
+        continue
+      }
       expect(stable.channels[row.id].install).toBe([...row.setup, row.install].join('; '))
     }
     const bucket = JSON.parse(readFileSync(join(out, 'stable/scoop/bucket/adea.json'), 'utf8'))
