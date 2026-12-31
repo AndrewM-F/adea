@@ -330,7 +330,11 @@ function isReadableSession(value: unknown): value is AnyRuntimeSession {
  * Structural decode of a stored record; anything else is `corrupt_state`. `unreadable` names the
  * sessions whose own row was passed over: their owner history is kept.
  */
-function validateStoredRecord(record: AuthorityRecord, unreadable: ReadonlySet<string>): void {
+function validateStoredRecord(
+  record: AuthorityRecord,
+  unreadable: ReadonlySet<string>,
+  sessionsPrevalidated = false
+): void {
   const fail = corruptRecord
   if (!isScope(record.scope)) throw fail()
   if (!Array.isArray(record.projects)) throw fail()
@@ -340,6 +344,7 @@ function validateStoredRecord(record: AuthorityRecord, unreadable: ReadonlySet<s
     if (!Array.isArray(record.remoteOwnerHistory) || record.remoteOwnerHistory.length > 1000)
       throw fail()
     const sessions = new Set<string>()
+    let sessionsById: Map<string, AnyRuntimeSession> | undefined
     for (const history of record.remoteOwnerHistory) {
       if (
         !history ||
@@ -355,7 +360,14 @@ function validateStoredRecord(record: AuthorityRecord, unreadable: ReadonlySet<s
         throw fail()
       sessions.add(history.sessionId)
       if (unreadable.has(history.sessionId)) continue
-      const session = record.sessions.find((item) => item.id === history.sessionId)
+      if (sessionsById === undefined) {
+        sessionsById = new Map<string, AnyRuntimeSession>()
+        for (const item of record.sessions) {
+          if (!item || typeof item !== 'object') continue
+          if (!sessionsById.has(item.id)) sessionsById.set(item.id, item)
+        }
+      }
+      const session = sessionsById.get(history.sessionId)
       if (
         !session ||
         session.kind !== 'control_plane_remote' ||
@@ -404,8 +416,34 @@ function validateStoredRecord(record: AuthorityRecord, unreadable: ReadonlySet<s
     }
   }
   const scope = record.scope
-  const inScope = (candidate: unknown) =>
-    isScope(candidate) && JSON.stringify(candidate) === JSON.stringify(scope)
+  const scopeKeys = Object.keys(scope)
+  const canonicalScope =
+    scopeKeys.length === 3 &&
+    scopeKeys[0] === 'accountId' &&
+    scopeKeys[1] === 'workspaceId' &&
+    scopeKeys[2] === 'runtimeNodeId'
+  let scopeJson: string | undefined
+  const inScope = (candidate: unknown): boolean => {
+    if (!isScope(candidate)) return false
+    if (canonicalScope) {
+      if (
+        candidate.accountId === scope.accountId &&
+        candidate.workspaceId === scope.workspaceId &&
+        candidate.runtimeNodeId === scope.runtimeNodeId
+      ) {
+        const keys = Object.keys(candidate)
+        if (
+          keys.length === 3 &&
+          keys[0] === 'accountId' &&
+          keys[1] === 'workspaceId' &&
+          keys[2] === 'runtimeNodeId'
+        )
+          return true
+      }
+    }
+    scopeJson ??= JSON.stringify(scope)
+    return JSON.stringify(candidate) === scopeJson
+  }
   const positive = (value: unknown) => isPositiveInteger(value)
   for (const project of record.projects) {
     if (
@@ -425,7 +463,8 @@ function validateStoredRecord(record: AuthorityRecord, unreadable: ReadonlySet<s
       throw fail()
   }
   for (const session of record.sessions)
-    if (!isReadableSession(session) || !inScope(session.scope)) throw fail()
+    if ((!sessionsPrevalidated && !isReadableSession(session)) || !inScope(session.scope))
+      throw fail()
   for (const archive of record.archiveRecords) {
     if (
       typeof archive !== 'object' ||
@@ -489,9 +528,9 @@ function withExecutionMode(
   }
 }
 
-function page<T>(items: readonly T[], nextCursor?: string): DevRuntimePage<T> {
+function page<T>(items: T[], nextCursor?: string): DevRuntimePage<T> {
   return {
-    items: [...items],
+    items,
     ...(nextCursor !== undefined ? { nextCursor } : {}),
     observedAt: new Date().toISOString(),
   }
@@ -598,7 +637,7 @@ export function authorityStore(input: Readonly<{ dataDir: string; scope: Scope }
     // The row of a version-3 store holds no sessions; sessions found there are not this format.
     if (rowsFormat && storedRow.sessions.length > 0)
       throw new DevAuthorityError('corrupt_state', 'authority row holds sessions beside its rows')
-    validateStoredRecord(record, unreadable)
+    validateStoredRecord(record, unreadable, rowsFormat)
     if (!sameScope(record.scope, input.scope))
       throw new DevAuthorityError(
         'corrupt_state',
@@ -769,6 +808,7 @@ export function registerProjectSessionRuntime(input: {
    * write while none of its parts was replaced.
    */
   let persistedSessions = new Map<string, AnyRuntimeSession>()
+  let persistedSessionsSource: AuthorityRecord['sessions'] | undefined
   let persistedRow: AuthorityRecord | undefined
   const rowOf = (from: AuthorityRecord): AuthorityRecord => ({ ...from, sessions: [] })
   const rowChanged = (from: AuthorityRecord) =>
@@ -778,7 +818,12 @@ export function registerProjectSessionRuntime(input: {
     ) ||
     (Object.keys(persistedRow) as (keyof AuthorityRecord)[]).some((key) => !(key in from))
   const remember = (from: AuthorityRecord) => {
-    persistedSessions = new Map(from.sessions.map((session) => [session.id, session]))
+    if (from.sessions !== persistedSessionsSource) {
+      const next = new Map<string, AnyRuntimeSession>()
+      for (const session of from.sessions) next.set(session.id, session)
+      persistedSessions = next
+      persistedSessionsSource = from.sessions
+    }
     persistedRow = from
   }
   if (storedRow && !rowsFormat)
@@ -791,19 +836,189 @@ export function registerProjectSessionRuntime(input: {
     })
   if (storedRow) remember(record)
 
+  /**
+   * Derived read views over the immutable record arrays. Records are replaced on every write, so
+   * a cached view keyed by its source array is rebuilt only when that array changes; repeated
+   * unchanged refreshes reuse it without rescanning or resorting.
+   */
+  let sessionsView:
+    | {
+        sessions: AuthorityRecord['sessions']
+        local?: LocalRuntimeSession[]
+        sortedLocal?: LocalRuntimeSession[]
+        sortedLive?: LocalRuntimeSession[]
+        sortedArchived?: LocalRuntimeSession[]
+        emptyArchived?: LocalRuntimeSession[]
+        byProject?: Map<string, LocalRuntimeSession[]>
+        byWorktree?: Map<string, LocalRuntimeSession[]>
+        liveBlockerIds?: string[]
+      }
+    | undefined
+  const currentSessionsView = () => {
+    if (sessionsView?.sessions !== record.sessions) sessionsView = { sessions: record.sessions }
+    return sessionsView
+  }
+  const localSessionEntries = (view = currentSessionsView()): LocalRuntimeSession[] => {
+    if (!view.local)
+      view.local = view.sessions.filter(
+        (entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote'
+      )
+    return view.local
+  }
+  const compareSessionIds = (left: { id: string }, right: { id: string }) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+  const sortedLocalEntries = (view = currentSessionsView()): LocalRuntimeSession[] => {
+    if (!view.sortedLocal) view.sortedLocal = localSessionEntries(view).toSorted(compareSessionIds)
+    return view.sortedLocal
+  }
+  const sortedEntriesByArchive = (archived: boolean, view = currentSessionsView()) => {
+    if (archived) {
+      view.sortedArchived ??= sortedLocalEntries(view).filter((entry) => entry.archived === true)
+      return view.sortedArchived
+    }
+    view.sortedLive ??= sortedLocalEntries(view).filter((entry) => entry.archived === false)
+    return view.sortedLive
+  }
+  const sessionMapByField = (
+    field: 'projectId' | 'worktreeId',
+    view = currentSessionsView()
+  ): Map<string, LocalRuntimeSession[]> => {
+    if (field === 'projectId') {
+      if (!view.byProject) {
+        const map = new Map<string, LocalRuntimeSession[]>()
+        for (const entry of sortedLocalEntries(view)) {
+          const list = map.get(entry.projectId)
+          if (list) list.push(entry)
+          else map.set(entry.projectId, [entry])
+        }
+        view.byProject = map
+      }
+      return view.byProject
+    }
+    if (!view.byWorktree) {
+      const map = new Map<string, LocalRuntimeSession[]>()
+      for (const entry of sortedLocalEntries(view)) {
+        const list = map.get(entry.worktreeId)
+        if (list) list.push(entry)
+        else map.set(entry.worktreeId, [entry])
+      }
+      view.byWorktree = map
+    }
+    return view.byWorktree
+  }
+  const emptyArchivedEntries = (view = currentSessionsView()): LocalRuntimeSession[] => {
+    if (!view.emptyArchived)
+      view.emptyArchived = localSessionEntries(view).filter(
+        (entry) => entry.archived && !worthArchiving(entry)
+      )
+    return view.emptyArchived
+  }
+  const liveBlockerIds = (view = currentSessionsView()): string[] => {
+    if (!view.liveBlockerIds) {
+      const ids: string[] = []
+      for (const entry of view.sessions)
+        if (
+          entry.kind !== 'control_plane_remote' &&
+          !entry.archived &&
+          LIVE_SESSION_STATES.has(entry.lifecycle)
+        )
+          ids.push(entry.id)
+      view.liveBlockerIds = ids
+    }
+    return view.liveBlockerIds
+  }
+
+  let projectsView:
+    | {
+        projects: AuthorityRecord['projects']
+        byId?: Map<string, ProjectBinding>
+        rootBookmarks?: Set<string | undefined>
+        repoBindings?: Map<string, ProjectRepoBindingView[]>
+      }
+    | undefined
+  const currentProjectsView = () => {
+    if (projectsView?.projects !== record.projects) projectsView = { projects: record.projects }
+    return projectsView
+  }
+  const projectsById = (): Map<string, ProjectBinding> => {
+    const view = currentProjectsView()
+    if (!view.byId) {
+      const byId = new Map<string, ProjectBinding>()
+      for (const entry of view.projects)
+        if (!byId.has(entry.projectId)) byId.set(entry.projectId, entry)
+      view.byId = byId
+    }
+    return view.byId
+  }
+  const rootBookmarkIsBound = (rootBookmarkId: string): boolean => {
+    const view = currentProjectsView()
+    if (!view.rootBookmarks) {
+      const bookmarks = new Set<string | undefined>()
+      for (const project of view.projects)
+        for (const repo of project.repos ?? []) bookmarks.add(repo.rootBookmarkId)
+      view.rootBookmarks = bookmarks
+    }
+    return view.rootBookmarks.has(rootBookmarkId)
+  }
+  const repoBindingsByRepoId = (): Map<string, ProjectRepoBindingView[]> => {
+    const view = currentProjectsView()
+    if (!view.repoBindings) {
+      const map = new Map<string, ProjectRepoBindingView[]>()
+      for (const project of view.projects)
+        for (const repo of project.repos ?? []) {
+          if (repo.layout !== undefined) continue
+          const entry: ProjectRepoBindingView = {
+            repoId: repo.repoId,
+            rootBookmarkId: repo.rootBookmarkId,
+            canonicalRoot: repo.canonicalRoot,
+            projectId: project.projectId,
+          }
+          const list = map.get(repo.repoId)
+          if (list) list.push(entry)
+          else map.set(repo.repoId, [entry])
+        }
+      view.repoBindings = map
+    }
+    return view.repoBindings
+  }
+
+  let archivedAtView:
+    | { records: AuthorityRecord['archiveRecords']; map: Map<string, string> }
+    | undefined
+  const archivedAtMap = (): Map<string, string> => {
+    if (archivedAtView?.records !== record.archiveRecords) {
+      const map = new Map<string, string>()
+      for (const archive of record.archiveRecords)
+        if (archive.state === 'archived') map.set(archive.runtimeSessionId, archive.archivedAt)
+      archivedAtView = { records: record.archiveRecords, map }
+    }
+    return archivedAtView.map
+  }
+
+  const sessionEntryById = (id: string): AnyRuntimeSession | undefined => {
+    if (persistedSessions.size === record.sessions.length) return persistedSessions.get(id)
+    return record.sessions.find((entry) => entry.id === id)
+  }
+
   /** Writes only what changed since the last write: the sessions replaced or removed, and the
    *  authority row when any of its other parts was replaced. `next` defaults to the record. A
    *  refused write puts the record back to what the store holds, so a change reported as failed
    *  can be tried again and never reaches the store with a later one. */
   const save = (next: AuthorityRecord = record) => {
     const upserts: { id: string; value: AnyRuntimeSession }[] = []
-    const present = new Set<string>()
-    for (const session of next.sessions) {
-      present.add(session.id)
-      if (persistedSessions.get(session.id) !== session)
-        upserts.push({ id: session.id, value: session })
+    let removes: string[] = []
+    if (
+      next.sessions !== persistedSessionsSource ||
+      persistedSessions.size !== next.sessions.length
+    ) {
+      const present = new Set<string>()
+      for (const session of next.sessions) {
+        present.add(session.id)
+        if (persistedSessions.get(session.id) !== session)
+          upserts.push({ id: session.id, value: session })
+      }
+      removes = [...persistedSessions.keys()].filter((id) => !present.has(id))
     }
-    const removes = [...persistedSessions.keys()].filter((id) => !present.has(id))
     const writeRow = rowChanged(next)
     if (!writeRow && upserts.length === 0 && removes.length === 0) return
     try {
@@ -823,7 +1038,7 @@ export function registerProjectSessionRuntime(input: {
     return { id: projectId, scope: input.scope, ...rest }
   }
   const findBinding = (projectId: string): ProjectBinding => {
-    const binding = record.projects.find((entry) => entry.projectId === projectId)
+    const binding = projectsById().get(projectId)
     if (!binding) throw new DevAuthorityError('not_found', `project ${projectId} is unknown`)
     return binding
   }
@@ -840,7 +1055,7 @@ export function registerProjectSessionRuntime(input: {
   const requireUnboundProjectId = (projectId: string) => {
     if (!UUID_PATTERN.test(projectId))
       throw new DevAuthorityError('identity_mismatch', 'project id must be a lowercase UUID')
-    if (record.projects.some((entry) => entry.projectId === projectId))
+    if (projectsById().has(projectId))
       throw new DevAuthorityError(
         'identity_mismatch',
         `cloud project ${projectId} already has a local binding`
@@ -853,48 +1068,26 @@ export function registerProjectSessionRuntime(input: {
     }
   }
   /** Sessions that still reference execution block archive and unbind. */
-  const liveSessionCount = (projectId: string) =>
-    record.sessions.filter(
-      (session) =>
+  const liveSessionCount = (projectId: string) => {
+    let count = 0
+    for (const session of record.sessions)
+      if (
         session.kind !== 'control_plane_remote' &&
         session.projectId === projectId &&
         !session.archived &&
         LIVE_SESSION_STATES.has(session.lifecycle)
-    ).length
-
-  /** Optimistic-concurrency upsert shared by every entity kind. */
-  const upsert = <T extends { id: string; scope: Scope; version: number; generation?: number }>(
-    list: T[],
-    incoming: T
-  ): T[] => {
-    if (!sameScope(incoming.scope, input.scope))
-      throw new DevAuthorityError('unauthorized', 'record scope is not authorized')
-    const stored = list.find((entry) => entry.id === incoming.id)
-    if (stored) {
-      if (incoming.generation !== undefined && incoming.generation < stored.generation!)
-        throw new DevAuthorityError(
-          'stale_generation',
-          `record ${incoming.id} is owned by generation ${stored.generation}`,
-          incoming.version
-        )
-      if (incoming.version <= stored.version)
-        throw new DevAuthorityError(
-          'stale_version',
-          `record ${incoming.id} version ${incoming.version} does not advance ${stored.version}`,
-          stored.version
-        )
-      return list.map((entry) => (entry.id === incoming.id ? incoming : entry))
-    }
-    return [...list, incoming]
+      )
+        count += 1
+    return count
   }
 
   const findSession = (id: string): LocalRuntimeSession => {
     if (isPiRuntimeSessionId(id))
       throw devError('capability_unavailable', 'Pi sessions are read-only here')
-    const session = record.sessions.find((entry) => entry.id === id)
+    const session = sessionEntryById(id)
     if (!session || session.kind === 'control_plane_remote')
       throw new DevAuthorityError('not_found', `local runtime session ${id} is unknown`)
-    return session
+    return session as LocalRuntimeSession
   }
 
   const requirePiSessions = (): PiSessionResolver => {
@@ -939,9 +1132,7 @@ export function registerProjectSessionRuntime(input: {
    * records go in one write. A session with an unknown record is kept.
    */
   function purgeEmptyArchived(): void {
-    const empty = record.sessions.filter(
-      (entry) => entry.kind !== 'control_plane_remote' && entry.archived && !worthArchiving(entry)
-    )
+    const empty = emptyArchivedEntries()
     if (empty.length === 0) return
     const ids = new Set(empty.map((entry) => entry.id))
     const next = {
@@ -1006,11 +1197,7 @@ export function registerProjectSessionRuntime(input: {
   ): Project {
     // One canonical root is bound once: a second registration for the same
     // bookmark is an identity collision, not a silent duplicate.
-    if (
-      record.projects.some((project) =>
-        project.repos?.some((repo) => repo.rootBookmarkId === rootBookmarkId)
-      )
-    )
+    if (rootBookmarkIsBound(rootBookmarkId))
       throw new DevAuthorityError(
         'identity_mismatch',
         'a project is already bound to this authorized root'
@@ -1097,19 +1284,22 @@ export function registerProjectSessionRuntime(input: {
     if (key !== undefined && !/^[\x20-\x7e]{1,128}$/.test(key))
       throw devError('invalid_state', 'session create idempotency key is invalid')
     const keyHash = key === undefined ? undefined : sha256Text(key)
-    const bodyHash = sha256Text(
-      JSON.stringify({
-        projectId: body.projectId,
-        repoId: body.repoId,
-        worktreeId: body.worktreeId,
-        taskId: body.taskId,
-        agentProfileId: body.agentProfileId,
-        agentProfileVersion: body.agentProfileVersion,
-        harnessInstallationId: body.harnessInstallationId,
-        executionMode: body.executionMode,
-        access: locked ? body.access : undefined,
-      })
-    )
+    const bodyHash =
+      keyHash === undefined
+        ? undefined
+        : sha256Text(
+            JSON.stringify({
+              projectId: body.projectId,
+              repoId: body.repoId,
+              worktreeId: body.worktreeId,
+              taskId: body.taskId,
+              agentProfileId: body.agentProfileId,
+              agentProfileVersion: body.agentProfileVersion,
+              harnessInstallationId: body.harnessInstallationId,
+              executionMode: body.executionMode,
+              access: locked ? body.access : undefined,
+            })
+          )
     const retained = (record.sessionCreates ?? []).filter(
       (entry) => Date.now() - Date.parse(entry.createdAt) <= SESSION_CREATE_RETENTION_MS
     )
@@ -1177,7 +1367,12 @@ export function registerProjectSessionRuntime(input: {
           ? retained
           : [
               ...retained,
-              { keyHash, bodyHash, sessionId: created.id, createdAt: new Date().toISOString() },
+              {
+                keyHash,
+                bodyHash: bodyHash!,
+                sessionId: created.id,
+                createdAt: new Date().toISOString(),
+              },
             ],
     }
     save()
@@ -1600,7 +1795,7 @@ export function registerProjectSessionRuntime(input: {
       return managedUnbind(toProject(project)).then((effect) => {
         // The hook awaited: the binding must still be exactly the one proven,
         // and no session may have gone live meanwhile.
-        const current = record.projects.find((entry) => entry.projectId === projectId)
+        const current = projectsById().get(projectId)
         try {
           if (current !== project)
             throw new DevAuthorityError(
@@ -1660,30 +1855,66 @@ export function registerProjectSessionRuntime(input: {
       // The archive list holds only sessions an agent was prompted in: an empty one archived by
       // any path (a project's Archive all, a close whose delete did not land) is cleared first.
       if (body.archived !== false) purgeEmptyArchived()
-      const matching = record.sessions
-        .filter((entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote')
-        .filter(
-          (entry) =>
-            (body.runtimeSessionId === undefined || entry.id === body.runtimeSessionId) &&
-            (body.projectId === undefined || entry.projectId === body.projectId) &&
-            (body.worktreeId === undefined || entry.worktreeId === body.worktreeId) &&
-            (body.archived === undefined || entry.archived === body.archived)
-        )
-        .toSorted((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+      const matches = (entry: LocalRuntimeSession) =>
+        (body.runtimeSessionId === undefined || entry.id === body.runtimeSessionId) &&
+        (body.projectId === undefined || entry.projectId === body.projectId) &&
+        (body.worktreeId === undefined || entry.worktreeId === body.worktreeId) &&
+        (body.archived === undefined || entry.archived === body.archived)
       const cursor = body.cursor
-      const afterCursor =
-        cursor === undefined ? matching : matching.filter((entry) => entry.id > cursor)
-      const items = afterCursor.slice(0, limit)
-      const nextCursor = afterCursor.length > items.length ? items.at(-1)?.id : undefined
+      let items: LocalRuntimeSession[]
+      let nextCursor: string | undefined
+      const uniqueSessions = persistedSessions.size === record.sessions.length
+      if (body.runtimeSessionId !== undefined && uniqueSessions) {
+        const entry = sessionEntryById(body.runtimeSessionId)
+        const local =
+          entry && entry.kind !== 'control_plane_remote'
+            ? (entry as LocalRuntimeSession)
+            : undefined
+        items =
+          local && matches(local) && (cursor === undefined || local.id > cursor) ? [local] : []
+      } else {
+        let source: readonly LocalRuntimeSession[]
+        if (body.projectId !== undefined) {
+          source = sessionMapByField('projectId').get(body.projectId) ?? []
+        } else if (body.worktreeId !== undefined) {
+          source = sessionMapByField('worktreeId').get(body.worktreeId) ?? []
+        } else if (body.archived === true) {
+          source = sortedEntriesByArchive(true)
+        } else if (body.archived === false) {
+          source = sortedEntriesByArchive(false)
+        } else {
+          source = sortedLocalEntries()
+        }
+        let start = 0
+        if (cursor !== undefined) {
+          let low = 0
+          let high = source.length
+          while (low < high) {
+            const middle = (low + high) >>> 1
+            if (source[middle]!.id > cursor) high = middle
+            else low = middle + 1
+          }
+          start = low
+        }
+        items = []
+        let hasMore = false
+        for (let index = start; index < source.length; index += 1) {
+          const entry = source[index]!
+          if (!matches(entry)) continue
+          if (items.length < limit) items.push(entry)
+          else {
+            hasMore = true
+            break
+          }
+        }
+        nextCursor = hasMore ? items.at(-1)?.id : undefined
+      }
       // An archived session carries when it was archived, from its latest archive record, so
       // Settings › Archived sessions can date and sort it.
-      const archivedAt = new Map<string, string>()
-      for (const archive of record.archiveRecords)
-        if (archive.state === 'archived')
-          archivedAt.set(archive.runtimeSessionId, archive.archivedAt)
+      let archivedAt: Map<string, string> | undefined
       return page(
         items.map((entry) => {
-          const at = entry.archived ? archivedAt.get(entry.id) : undefined
+          const at = entry.archived ? (archivedAt ??= archivedAtMap()).get(entry.id) : undefined
           const branch = input.sessionBranch?.(entry)
           return at || branch
             ? { ...entry, ...(at ? { archivedAt: at } : {}), ...(branch ? { branch } : {}) }
@@ -1815,7 +2046,7 @@ export function registerProjectSessionRuntime(input: {
       if (deleting.has(session.id))
         throw new DevAuthorityError('invalid_state', 'this session is being deleted')
       // No list shows a session without its project, so taking it off the archive would lose it.
-      if (!record.projects.some((project) => project.projectId === session.projectId))
+      if (!projectsById().has(session.projectId))
         throw new DevAuthorityError(
           'invalid_state',
           'This session’s project was removed, so it can’t be opened again.'
@@ -1877,9 +2108,7 @@ export function registerProjectSessionRuntime(input: {
       const body = devOperationDecoders['dev.session.transferInput'].request(command.body)
       if (isPiRuntimeSessionId(body.runtimeSessionId as string))
         throw devError('capability_unavailable', 'Pi sessions do not accept local input')
-      const session = record.sessions.find(
-        (entry) => entry.id === (body.runtimeSessionId as string)
-      )
+      const session = sessionEntryById(body.runtimeSessionId as string)
       if (!session) throw devError('not_found', 'runtime session not found')
       if (session.kind === 'control_plane_remote')
         throw devError('capability_unavailable', 'remote sessions do not accept local input')
@@ -1914,27 +2143,12 @@ export function registerProjectSessionRuntime(input: {
   const runtime: ProjectSessionRuntime = {
     providers,
     workspaceDeletionBlockers() {
-      return record.sessions
-        .filter(
-          (entry) =>
-            entry.kind !== 'control_plane_remote' &&
-            !entry.archived &&
-            LIVE_SESSION_STATES.has(entry.lifecycle)
-        )
-        .map((entry) => entry.id)
+      return liveBlockerIds().slice()
     },
-    workspaceDeletionSessions: () =>
-      record.sessions.filter((entry) => entry.kind !== 'control_plane_remote'),
+    workspaceDeletionSessions: () => localSessionEntries().slice(),
     workspaceDeletionProjects: () => record.projects.map(toProject),
     archiveWorkspaceForDeletion(detachProjects = true) {
-      if (
-        record.sessions.some(
-          (entry) =>
-            entry.kind !== 'control_plane_remote' &&
-            !entry.archived &&
-            LIVE_SESSION_STATES.has(entry.lifecycle)
-        )
-      )
+      if (liveBlockerIds().length > 0)
         throw new DevAuthorityError(
           'invalid_state',
           'stop or archive live sessions before deleting the workspace'
@@ -1974,8 +2188,26 @@ export function registerProjectSessionRuntime(input: {
     upsertProject(project) {
       if (!UUID_PATTERN.test(project.id))
         throw new DevAuthorityError('identity_mismatch', 'project id must be a lowercase UUID')
-      // Scope, generation, and version checks run against the wire projection.
-      upsert(record.projects.map(toProject), project)
+      // Scope, generation, and version checks run against the wire projection without copying it.
+      if (!sameScope(project.scope, input.scope))
+        throw new DevAuthorityError('unauthorized', 'record scope is not authorized')
+      const stored = projectsById().get(project.id)
+      if (stored) {
+        const incomingGeneration = (project as { generation?: number }).generation
+        const storedGeneration = (stored as { generation?: number }).generation
+        if (incomingGeneration !== undefined && incomingGeneration < storedGeneration!)
+          throw new DevAuthorityError(
+            'stale_generation',
+            `record ${project.id} is owned by generation ${storedGeneration}`,
+            project.version
+          )
+        if (project.version <= stored.version)
+          throw new DevAuthorityError(
+            'stale_version',
+            `record ${project.id} version ${project.version} does not advance ${stored.version}`,
+            stored.version
+          )
+      }
       const binding: ProjectBinding = {
         projectId: project.id,
         repoIds: [...project.repoIds],
@@ -1994,10 +2226,9 @@ export function registerProjectSessionRuntime(input: {
         lifecycle: project.lifecycle,
         version: project.version,
       }
-      const exists = record.projects.some((entry) => entry.projectId === project.id)
       record = {
         ...record,
-        projects: exists
+        projects: stored
           ? record.projects.map((entry) => (entry.projectId === project.id ? binding : entry))
           : [...record.projects, binding],
       }
@@ -2021,14 +2252,34 @@ export function registerProjectSessionRuntime(input: {
         )
       // Activity is one-way: a sibling authority writing back a copy it read before the session
       // had any never clears it.
-      const stored = record.sessions.find((entry) => entry.id === session.id)
+      const stored = sessionEntryById(session.id)
       const kept =
         stored?.kind !== 'control_plane_remote' && stored?.hasActivity && !session.hasActivity
           ? { ...session, hasActivity: true }
           : session
+      if (!sameScope(kept.scope, input.scope))
+        throw new DevAuthorityError('unauthorized', 'record scope is not authorized')
+      let sessions: AnyRuntimeSession[]
+      if (stored) {
+        if (kept.generation !== undefined && kept.generation < stored.generation!)
+          throw new DevAuthorityError(
+            'stale_generation',
+            `record ${kept.id} is owned by generation ${stored.generation}`,
+            kept.version
+          )
+        if (kept.version <= stored.version)
+          throw new DevAuthorityError(
+            'stale_version',
+            `record ${kept.id} version ${kept.version} does not advance ${stored.version}`,
+            stored.version
+          )
+        sessions = record.sessions.map((entry) => (entry.id === kept.id ? kept : entry))
+      } else {
+        sessions = [...record.sessions, kept]
+      }
       const next = {
         ...record,
-        sessions: upsert(record.sessions, kept),
+        sessions,
         ...(checkpointRestoreId !== undefined
           ? {
               checkpointRestoreCommits: [
@@ -2053,16 +2304,14 @@ export function registerProjectSessionRuntime(input: {
       return record.checkpointRestoreCommits?.find((entry) => entry.restoreId === restoreId)
     },
     getSession(runtimeSessionId) {
-      const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
+      const session = sessionEntryById(runtimeSessionId)
       return session?.kind === 'control_plane_remote' ? undefined : session
     },
     localSessions() {
-      return record.sessions.filter(
-        (entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote'
-      )
+      return localSessionEntries().slice()
     },
     markSessionActive(runtimeSessionId) {
-      const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
+      const session = sessionEntryById(runtimeSessionId)
       if (!session || session.kind === 'control_plane_remote' || session.hasActivity) return
       const next = {
         ...record,
@@ -2074,7 +2323,7 @@ export function registerProjectSessionRuntime(input: {
       record = next
     },
     getRemoteSession(runtimeSessionId) {
-      const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
+      const session = sessionEntryById(runtimeSessionId)
       // Durable storage is historical identity, not current owner authority.
       // Only attachRemoteSession performs fresh product and owner reads.
       return session?.kind === 'control_plane_remote'
@@ -2190,20 +2439,8 @@ export function registerProjectSessionRuntime(input: {
     findRepoBindings(repoId) {
       // Managed bare clones carry no bookmark and are never adopted through
       // a binding: `dev.project.clone` writes their registry record itself.
-      return record.projects.flatMap((project) =>
-        (project.repos ?? []).flatMap((repo) =>
-          repo.repoId === repoId && repo.layout === undefined
-            ? [
-                {
-                  repoId: repo.repoId,
-                  rootBookmarkId: repo.rootBookmarkId,
-                  canonicalRoot: repo.canonicalRoot,
-                  projectId: project.projectId,
-                },
-              ]
-            : []
-        )
-      )
+      const matches = repoBindingsByRepoId().get(repoId)
+      return matches ? matches.map((entry) => ({ ...entry })) : []
     },
     assertUnboundProjectId: (projectId) => requireUnboundProjectId(projectId),
     bindManagedClone(bind) {
@@ -2231,13 +2468,9 @@ export function registerProjectSessionRuntime(input: {
     archiveRecords: () => [...record.archiveRecords],
     listProjects: () => record.projects.map(toProject),
     addLocalRepo(add) {
-      if (!record.projects.some((entry) => entry.projectId === add.projectId))
+      if (!projectsById().has(add.projectId))
         return importAuthorizedRoot(add.projectId, add.rootBookmarkId, undefined, add.canonicalRoot)
-      if (
-        record.projects.some((project) =>
-          project.repos?.some((repo) => repo.rootBookmarkId === add.rootBookmarkId)
-        )
-      )
+      if (rootBookmarkIsBound(add.rootBookmarkId))
         throw new DevAuthorityError(
           'identity_mismatch',
           'a project is already bound to this authorized root'
