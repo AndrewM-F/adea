@@ -102,8 +102,9 @@ test('a changed note or waiting conversation rebuilds only the affected tasks', 
     parsed.mockClear()
     const noted = openTaskRows(tasks, noteOf, new Set())
     expect(noted).toEqual(cold)
+    // Rebuild the affected row, but reuse its unchanged explicit-zone timestamp.
     expect(counts.updatedAt).toBe(1)
-    expect(parsed).toHaveBeenCalledTimes(1)
+    expect(parsed).not.toHaveBeenCalled()
 
     counts.updatedAt = 0
     parsed.mockClear()
@@ -114,7 +115,27 @@ test('a changed note or waiting conversation rebuilds only the affected tasks', 
     expect(changed?.status).toBe('Needs input')
     // The waiting conversation's one task is rebuilt; every other task keeps its projection.
     expect(counts.updatedAt).toBe(1)
-    expect(parsed).toHaveBeenCalledTimes(1)
+    expect(parsed).not.toHaveBeenCalled()
+
+    // A changed immutable task with a genuinely new timestamp must invalidate its sort key.
+    const newTimestamp = iso(-1234)
+    tasks[6] = measuredTask('task_0006', 'in_progress', newTimestamp, counts, 'channel_6')
+    counts.updatedAt = 0
+    parsed.mockClear()
+    const updated = openTaskRows(tasks, noteOf, new Set(['channel_4']))
+    expect(updated.map(({ id }) => id)).toEqual([
+      'task_0004',
+      'task_0006',
+      ...waiting.filter(({ id }) => id !== 'task_0004' && id !== 'task_0006').map(({ id }) => id),
+    ])
+    expect(counts.updatedAt).toBe(1)
+    expect(parsed.mock.calls).toEqual([[newTimestamp]])
+
+    counts.updatedAt = 0
+    parsed.mockClear()
+    expect(openTaskRows(tasks, noteOf, new Set(['channel_4']))).toBe(updated)
+    expect(counts.updatedAt).toBe(0)
+    expect(parsed).not.toHaveBeenCalled()
   } finally {
     parsed.mockRestore()
   }
