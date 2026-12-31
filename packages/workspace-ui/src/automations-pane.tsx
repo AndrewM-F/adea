@@ -60,12 +60,15 @@ import {
   draftFromSpec,
   draftProblems,
   draftStepIds,
+  createTimestampFormatter,
   emptyDraft,
   failureText,
   newStep,
   outputLines,
   precheckFields,
+  reconcileRecords,
   runFailureText,
+  sameData,
   runIsActive,
   runSkipDetail,
   runSummary,
@@ -92,7 +95,6 @@ import { backgroundWorkNext, backgroundWorkSources } from './background-work-inp
 import type { BackgroundWorkAgent } from './background-work-model'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const when = (iso: string) => new Date(iso).toLocaleString()
 const stepCount = (count: number) => (count === 1 ? '1 step' : `${count} steps`)
 
 const approveLabel = (automation: Automation) =>
@@ -138,11 +140,21 @@ export function AutomationsPane(props: {
   const [webhookSetup, setWebhookSetup] = createSignal<AutomationWebhookSetup>()
   const [worker, setWorker] = createSignal<AutomationStepWorker>()
   const [checkouts, setCheckouts] = createSignal<readonly AutomationCheckout[]>()
+  const timestampFormatter = createTimestampFormatter()
+  const [displayVersion, setDisplayVersion] = createSignal(0)
+  const refreshDisplayContext = () => {
+    if (timestampFormatter.refresh()) setDisplayVersion((version) => version + 1)
+  }
+  const when = (iso: string) => {
+    displayVersion()
+    return timestampFormatter(iso)
+  }
 
   const refresh = async () => {
     try {
       const list = await props.service.list(props.workspaceId)
-      setAutomations(list)
+      refreshDisplayContext()
+      setAutomations((current) => reconcileRecords(current, list, (entry) => entry.automationId))
       setUnread(undefined)
     } catch (failure) {
       if (automations()) setError(automationErrorMessage(failure))
@@ -181,12 +193,15 @@ export function AutomationsPane(props: {
       void props.service
         .runs(props.workspaceId, automationId)
         .then((answer) => {
-          if (historyFor() === automationId) setRuns(answer)
+          if (historyFor() === automationId) {
+            refreshDisplayContext()
+            setRuns((current) => reconcileRecords(current, answer, (entry) => entry.runId))
+          }
         })
         .catch(() => undefined)
       void props.service
         .stepWorker(props.workspaceId)
-        .then(setWorker)
+        .then((status) => setWorker((current) => (sameData(current, status) ? current : status)))
         .catch(() => undefined)
     }, LIVE_HISTORY_MS)
   })
@@ -218,7 +233,10 @@ export function AutomationsPane(props: {
     const answer = await act(`history:${automationId}`, () =>
       props.service.runs(props.workspaceId, automationId)
     )
-    if (historyFor() === automationId) setRuns(answer ?? [])
+    if (historyFor() === automationId) {
+      refreshDisplayContext()
+      setRuns((current) => reconcileRecords(current, answer ?? [], (entry) => entry.runId))
+    }
   }
 
   // Run now passes the payer gate and is followed to its end (automation-run-now.ts).
@@ -486,6 +504,7 @@ export function AutomationsPane(props: {
                       worker={worker()}
                       checkouts={checkouts()}
                       busy={busy() !== undefined}
+                      formatTime={when}
                       onChoose={(worktreeId) => void chooseCheckout(worktreeId)}
                     />
                     <Show
@@ -800,6 +819,7 @@ export function AutomationsPane(props: {
                                               run={run()}
                                               automation={automation()}
                                               busy={busy() !== undefined}
+                                              formatTime={when}
                                               onCancel={() => void cancelRun(run())}
                                               onPause={() => void pauseRun(run())}
                                               onDecide={(step, decision, note) =>
@@ -854,6 +874,7 @@ function StepWorkerRow(props: {
   worker: AutomationStepWorker | undefined
   checkouts: readonly AutomationCheckout[] | undefined
   busy: boolean
+  formatTime: (iso: string) => string
   onChoose: (worktreeId: string | null) => void
 }) {
   const options = () => [
@@ -897,7 +918,7 @@ function StepWorkerRow(props: {
                         last().outcome === 'succeeded'
                           ? 'Done'
                           : `Failed${last().failureCode ? ` (${failureText(last().failureCode!)})` : ''}`
-                      } · ${when(last().at)}`}
+                      } · ${props.formatTime(last().at)}`}
                     </span>
                   )}
                 </Show>
@@ -958,16 +979,20 @@ function RunEntry(props: {
   run: AutomationRun
   automation: Automation
   busy: boolean
+  formatTime: (iso: string) => string
   onCancel: () => void
   onPause: () => void
   onDecide: (step: AutomationStepRun, decision: 'approve' | 'reject', note: string) => void
 }) {
   // The steps as this version declares them; an older run's version is the closest we have.
-  const declared = (stepId: string) =>
-    props.automation.spec.steps.find((step) => step.id === stepId)
+  const declaredSteps = createMemo(
+    () => new Map(props.automation.spec.steps.map((step) => [step.id, step]))
+  )
+  const declared = (stepId: string) => declaredSteps().get(stepId)
   const title = (stepId: string) => declared(stepId)?.title ?? stepId
   const needsReason = (stepId: string) =>
     declared(stepId)?.reasonRequiredOn?.includes('reject') === true
+  const summaryText = createMemo(() => runSummary(props.run, props.formatTime))
   return (
     <li
       data-slot="automation-run"
@@ -992,8 +1017,8 @@ function RunEntry(props: {
           <Show when={props.run.paused && runIsActive(props.run)}>
             <Badge variant="warning">Paused</Badge>
           </Show>
-          <span class="truncate text-muted-foreground" title={runSummary(props.run, when)}>
-            {runSummary(props.run, when)}
+          <span class="truncate text-muted-foreground" title={summaryText()}>
+            {summaryText()}
           </span>
         </span>
         <Show when={runIsActive(props.run)}>
@@ -1092,7 +1117,7 @@ function RunEntry(props: {
                       onInput={(event) => setReason(event.currentTarget.value)}
                     />
                   </Show>
-                  <Show when={stepDetail(step(), when)}>
+                  <Show when={stepDetail(step(), props.formatTime)}>
                     {(detail) => <span class="text-muted-foreground">{detail()}</span>}
                   </Show>
                   <Show when={step().summary}>

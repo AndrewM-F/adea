@@ -481,6 +481,128 @@ const TRIGGER_LABELS: Readonly<Record<AutomationRun['trigger'], string>> = {
   webhook: 'By webhook',
 }
 
+const WHEN_CACHE_LIMIT = 4_096
+const WHEN_OPTIONS: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+}
+
+/** One resolved local display context, keyed by every option the formatter resolved. */
+export type TimestampDisplay = Readonly<{
+  key: string
+  format: (date: Date) => string
+}>
+export type TimestampFormatter = ((iso: string) => string) & {
+  /** Re-resolve the display context; returns true only when it changed and the cache was reset. */
+  refresh: () => boolean
+}
+
+function resolveLocalDateTime(): TimestampDisplay {
+  const formatter = new Intl.DateTimeFormat(undefined, WHEN_OPTIONS)
+  return {
+    key: JSON.stringify(formatter.resolvedOptions()),
+    format: (date) => formatter.format(date),
+  }
+}
+
+const fallbackDateFormat = (date: Date) => date.toLocaleString()
+
+/**
+ * Local date and time for an ISO timestamp, cached per pane instance so a list, a poll or a
+ * re-render formats each timestamp once. Refreshing checks the current Intl display context and
+ * keeps the same formatter and cache while its resolved options are unchanged.
+ */
+export function createTimestampFormatter(
+  resolveDisplay: () => TimestampDisplay = resolveLocalDateTime,
+  limit: number = WHEN_CACHE_LIMIT
+): TimestampFormatter {
+  let displayKey: string | undefined
+  let formatDate: (date: Date) => string = fallbackDateFormat
+  let formatted = new Map<string, string>()
+
+  const refresh = (): boolean => {
+    const display = resolveDisplay()
+    if (display.key === displayKey) return false
+    const changed = displayKey !== undefined
+    displayKey = display.key
+    formatDate = display.format
+    formatted = new Map()
+    return changed
+  }
+  refresh()
+
+  const format = ((iso: string) => {
+    const cached = formatted.get(iso)
+    if (cached !== undefined) return cached
+    const date = new Date(iso)
+    const text = Number.isNaN(date.getTime()) ? date.toLocaleString() : formatDate(date)
+    if (formatted.size >= limit) {
+      const oldest = formatted.keys().next().value
+      if (oldest !== undefined) formatted.delete(oldest)
+    }
+    formatted.set(iso, text)
+    return text
+  }) as TimestampFormatter
+  format.refresh = refresh
+  return format
+}
+
+/** Plain service data equality, so an unchanged poll can keep the objects already shown. */
+export function sameData(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null)
+    return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1)
+      if (!sameData(left[index], right[index])) return false
+    return true
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord)
+  const rightKeys = Object.keys(rightRecord)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (const key of leftKeys)
+    if (!Object.hasOwn(rightRecord, key) || !sameData(leftRecord[key], rightRecord[key]))
+      return false
+  return true
+}
+
+/**
+ * The next read's records, reusing each unchanged record (and the whole list when nothing changed)
+ * so keyed rows do not re-project on a poll that found the same values under fresh objects.
+ */
+export function reconcileRecords<T>(
+  current: readonly T[] | undefined,
+  next: readonly T[],
+  key: (record: T) => string,
+  equal: (left: T, right: T) => boolean = sameData
+): readonly T[] {
+  if (!current) return next
+  if (current.length === next.length) {
+    let unchanged = true
+    for (let index = 0; index < next.length; index += 1) {
+      const before = current[index]!
+      const after = next[index]!
+      if (before !== after && (key(before) !== key(after) || !equal(before, after))) {
+        unchanged = false
+        break
+      }
+    }
+    if (unchanged) return current
+  }
+  const previous = new Map(current.map((record) => [key(record), record]))
+  return next.map((record) => {
+    const before = previous.get(key(record))
+    return before !== undefined && (before === record || equal(before, record)) ? before : record
+  })
+}
+
 /** The run's line in history: when, how it started, and which version ran. */
 export function runSummary(run: AutomationRun, format: (iso: string) => string): string {
   return `${TRIGGER_LABELS[run.trigger]} · v${run.version} · ${format(run.scheduledFor ?? run.createdAt)}`
