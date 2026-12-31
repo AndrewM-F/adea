@@ -261,8 +261,35 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
   const [scopeOverride, setScopeOverride] = createSignal<HistoryScope>()
   const scope = () => scopeOverride() ?? props.scope ?? 'session'
   const [clock, setClock] = createSignal(Date.now())
-  const ticker = setInterval(() => setClock(Date.now()), 60_000)
-  onCleanup(() => clearInterval(ticker))
+  // The relative-time clock only ticks while visible: a hidden window has no
+  // reader to update and no reason to wake every minute. Returning catches up
+  // at once and resumes the same visible cadence.
+  let ticker: ReturnType<typeof setInterval> | undefined
+  const stopTicker = () => {
+    if (ticker !== undefined) clearInterval(ticker)
+    ticker = undefined
+  }
+  const startTicker = () => {
+    stopTicker()
+    ticker = setInterval(() => setClock(Date.now()), 60_000)
+  }
+  const syncTicker = () => {
+    if (typeof document === 'undefined') return
+    if (document.hidden) stopTicker()
+    else {
+      setClock(Date.now())
+      startTicker()
+    }
+  }
+  if (typeof document !== 'undefined') {
+    if (!document.hidden) startTicker()
+    document.addEventListener('visibilitychange', syncTicker)
+  }
+  onCleanup(() => {
+    stopTicker()
+    if (typeof document !== 'undefined')
+      document.removeEventListener('visibilitychange', syncTicker)
+  })
   const nowMs = () => props.nowMs?.() ?? clock()
   const idPrefix = `dev-history-${Math.random().toString(36).slice(2, 8)}`
   const allSessions = () => scope() === 'all' && props.all !== undefined && tab() === 'turns'

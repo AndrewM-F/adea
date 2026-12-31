@@ -134,3 +134,80 @@ test('All sessions over twenty full windows rebuilds within a frame budget', () 
   expect(elapsed(() => buildAllSessionsView(scan, 'word 5', 50))).toBeLessThan(120)
   expect(elapsed(() => buildAllSessionsView(scan, '', 50))).toBeLessThan(120)
 })
+
+const previewsOf = (view: ReturnType<typeof buildAllSessionsView>) =>
+  Object.fromEntries(
+    view.groups.map((group) => [group.runtimeSessionId, group.rows.map((row) => row.preview)])
+  )
+
+function countingWindow(
+  events: RuntimeEvent[],
+  reads: { array: number; event: number }
+): readonly RuntimeEvent[] {
+  const proxied = events.map(
+    (event) =>
+      new Proxy(event, {
+        get(target, prop, receiver) {
+          reads.event += 1
+          return Reflect.get(target, prop, receiver)
+        },
+      })
+  )
+  return new Proxy(proxied, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && (prop === 'length' || /^\d+$/.test(prop))) reads.array += 1
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+
+test('repeating an all-sessions search does not re-read unchanged windows', () => {
+  const reads = { array: 0, event: 0 }
+  const windows = Array.from({ length: 4 }, (_, index) =>
+    countingWindow(windowOf(`s${index}`, 100), reads)
+  )
+  const scan = {
+    sessions: [],
+    runs: [],
+    events: new Map(windows.map((window, index) => [`s${index}`, window])),
+    searched: 4,
+    partial: false,
+    scannedAt: 0,
+  } as unknown as AllSessionsScan
+  const first = buildAllSessionsView(scan, 'word 5', 50)
+  expect(first.total).toBeGreaterThan(0)
+  reads.array = 0
+  reads.event = 0
+  const second = buildAllSessionsView(scan, 'word 5', 50)
+  expect(previewsOf(second)).toEqual(previewsOf(first))
+  expect(reads).toEqual({ array: 0, event: 0 })
+})
+
+test('a live override re-searches only the changed session window', () => {
+  const reads = Array.from({ length: 4 }, () => ({ array: 0, event: 0 }))
+  const windows = Array.from({ length: 4 }, (_, index) =>
+    countingWindow(windowOf(`s${index}`, 100), reads[index]!)
+  )
+  const scan = {
+    sessions: [],
+    runs: [],
+    events: new Map(windows.map((window, index) => [`s${index}`, window])),
+    searched: 4,
+    partial: false,
+    scannedAt: 0,
+  } as unknown as AllSessionsScan
+  const overrideReads = { array: 0, event: 0 }
+  const live = countingWindow(windowOf('s0', 100), overrideReads)
+  buildAllSessionsView(scan, 'word 5', 50, new Map([['s0', live]]))
+  for (const counter of [...reads, overrideReads]) {
+    counter.array = 0
+    counter.event = 0
+  }
+  const nextLive = countingWindow(windowOf('s0', 100), overrideReads)
+  buildAllSessionsView(scan, 'word 5', 50, new Map([['s0', nextLive]]))
+  // Neither the unchanged scan windows nor the old override window is read.
+  expect(reads).toEqual(Array.from({ length: 4 }, () => ({ array: 0, event: 0 })))
+  // Only one 100-event window is scanned, rather than all four and the override.
+  expect(overrideReads.event).toBeGreaterThan(0)
+  expect(overrideReads.event).toBeLessThan(2_000)
+})
