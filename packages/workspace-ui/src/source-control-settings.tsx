@@ -14,13 +14,12 @@ import {
   GitButlerMark,
 } from '@adea-ai/dev-view/gitbutler'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
-import { EXECUTION_MODE_LABELS, type ExecutionMode } from '@adea-ai/types/execution-mode'
+import type { ExecutionMode } from '@adea-ai/types/execution-mode'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { effectiveShortcuts, shortcutRows } from '@adea-ai/dev-view/shortcuts'
+import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { toast } from '@adea-ai/ui/components/ui/toast'
@@ -38,6 +37,16 @@ import {
 } from 'solid-js'
 
 import type { WorkspacePreferences, WorktreeLocation } from './platform'
+import {
+  CHOOSE_FOLDER,
+  EMPTY_WORKTREE_SHORTCUT_KEYS,
+  projectSourceControlView,
+  projectWorktreeFolder,
+  sameSourceControlView,
+  worktreeShortcutKeys,
+} from './source-control-settings-model'
+
+export { effectiveWorktreesOn } from './source-control-settings-model'
 
 /** How often an install in progress re-reads the runtime's GitButler status. */
 export const GITBUTLER_INSTALL_POLL_MS = 700
@@ -75,27 +84,6 @@ export type WorktreeFolderSettingProps = {
   browse?: PathBrowse
 }
 
-/** The two folders ADEA offers, as the runtime places worktrees in them (./location in the shell). */
-const WORKTREE_LOCATION_PATHS: Readonly<Record<Exclude<WorktreeLocation, 'custom'>, string>> = {
-  project: '<project>/.adea/worktrees',
-  home: '~/.adea/worktrees/<project>',
-}
-
-const WORKTREE_LOCATION_LABELS: Readonly<Record<Exclude<WorktreeLocation, 'custom'>, string>> = {
-  project: 'In the project',
-  home: 'In your home folder',
-}
-
-/** The select's last entry: not a location, the action that picks one. */
-const CHOOSE_FOLDER = 'choose'
-
-/** The New worktree chord as the person has it bound (⌘⇧N by default). */
-const newWorktreeKeys = (): readonly string[] =>
-  shortcutRows(
-    effectiveShortcuts().filter((entry) => entry.id === 'dev.new-worktree'),
-    platformModifierKey()
-  ).at(0)?.keys ?? []
-
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback
 
@@ -124,20 +112,33 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
     clearTimeout(pollTimer)
   })
 
+  // One snapshot per state/preference change instead of re-deriving each condition and label
+  // from the runtime state in every reactive expression.
+  const view = createMemo(() =>
+    projectSourceControlView(state(), props.executionMode ?? null, props.worktrees)
+  )
+  const newWorktreeKeys = createMemo(() =>
+    view().worktreesOn ? worktreeShortcutKeys() : EMPTY_WORKTREE_SHORTCUT_KEYS
+  )
+
   /** Shows a reply, toasts a finished install, and keeps polling while one runs. */
   const apply = (next: GitButlerState) => {
     if (disposed) return
-    const wasInstalling = state()?.install.state === 'installing'
-    setState(next)
+    const previous = view()
+    const nextView = projectSourceControlView(next, props.executionMode ?? null, props.worktrees)
+    const wasInstalling = previous.installState === 'installing'
+    // A poll with the same visible status must not re-render the panel: the runtime decodes a
+    // fresh state (with every session branch) on each poll even when nothing visible moved.
+    if (!sameSourceControlView(previous, nextView)) setState(next)
     setLoadFailed(false)
     if (
       wasInstalling &&
-      next.install.state !== 'installing' &&
-      next.gitbutler.state === 'installed'
+      nextView.installState !== 'installing' &&
+      nextView.gitbutlerState === 'installed'
     )
-      toast.success(`GitButler ${next.gitbutler.version} installed`)
+      toast.success(`GitButler ${nextView.installedVersion} installed`)
     clearTimeout(pollTimer)
-    if (next.install.state === 'installing')
+    if (nextView.installState === 'installing')
       pollTimer = setTimeout(() => void refresh(), GITBUTLER_INSTALL_POLL_MS)
   }
 
@@ -179,34 +180,8 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
   const openApp = () => act((gitbutler) => gitbutler.openApp())
   const setMetrics = (choice: 'off' | 'kept') => act((gitbutler) => gitbutler.setMetrics(choice))
 
-  /** Whether sessions get worktrees here: the execution mode, else the legacy switch. */
-  const worktreesOn = () =>
-    effectiveWorktreesOn({
-      executionMode: props.executionMode ?? null,
-      worktrees: props.worktrees,
-      ...(state() ? { state: state()! } : {}),
-    })
-  const modeLabel = () =>
-    props.executionMode
-      ? EXECUTION_MODE_LABELS[props.executionMode]
-      : worktreesOn()
-        ? 'Worktree'
-        : 'Local'
-
-  const installed = () => {
-    const gitbutler = state()?.gitbutler
-    return gitbutler?.state === 'installed' ? gitbutler : undefined
-  }
-  const installing = () => {
-    const progress = state()?.install
-    return progress?.state === 'installing' ? progress : undefined
-  }
-  const installFailed = () => {
-    const progress = state()?.install
-    return progress?.state === 'failed' ? progress : undefined
-  }
   // A failed install is a toast; the row's own button offers Try again.
-  createNoticeToast(() => installFailed()?.message, { key: 'gitbutler-install-failed' })
+  createNoticeToast(() => view().installFailedMessage, { key: 'gitbutler-install-failed' })
 
   return (
     <div class="flex flex-col" data-slot="source-control">
@@ -218,23 +193,19 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="text-sm font-medium">{'GitButler'}</span>
                 <SwitchCase>
-                  <Match when={installed()}>
-                    {(found) => (
-                      <>
-                        <Badge variant="outline" size="sm" data-slot="gitbutler-version">
-                          {found().version}
-                        </Badge>
-                        <Badge
-                          variant={found().supported ? 'success' : 'warning'}
-                          size="sm"
-                          data-slot="gitbutler-status"
-                        >
-                          {found().supported ? 'Ready' : 'Update needed'}
-                        </Badge>
-                      </>
-                    )}
+                  <Match when={view().gitbutlerState === 'installed'}>
+                    <Badge variant="outline" size="sm" data-slot="gitbutler-version">
+                      {view().installedVersion}
+                    </Badge>
+                    <Badge
+                      variant={view().installedSupported ? 'success' : 'warning'}
+                      size="sm"
+                      data-slot="gitbutler-status"
+                    >
+                      {view().installedSupported ? 'Ready' : 'Update needed'}
+                    </Badge>
                   </Match>
-                  <Match when={state()?.gitbutler.state === 'missing'}>
+                  <Match when={view().gitbutlerState === 'missing'}>
                     <Badge variant="secondary" size="sm" data-slot="gitbutler-status">
                       Not installed
                     </Badge>
@@ -242,7 +213,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                       Recommended
                     </Badge>
                   </Match>
-                  <Match when={state()?.gitbutler.state === 'unavailable'}>
+                  <Match when={view().gitbutlerState === 'unavailable'}>
                     <Badge variant="secondary" size="sm" data-slot="gitbutler-status">
                       Not available on Windows
                     </Badge>
@@ -263,24 +234,22 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                   </Show>
                 }
               >
-                <Match when={installed()}>
-                  {(found) => (
-                    <Caption mono title={found().path}>
-                      {found().path}
-                    </Caption>
-                  )}
+                <Match when={view().gitbutlerState === 'installed'}>
+                  <Caption mono title={view().installedPath}>
+                    {view().installedPath}
+                  </Caption>
                 </Match>
-                <Match when={state()?.gitbutler.state === 'missing'}>
+                <Match when={view().gitbutlerState === 'missing'}>
                   <Caption>Every agent gets its own branch in one checkout.</Caption>
                 </Match>
-                <Match when={state()?.gitbutler.state === 'unavailable'}>
+                <Match when={view().gitbutlerState === 'unavailable'}>
                   <Caption>Windows keeps worktrees on.</Caption>
                 </Match>
               </SwitchCase>
             </div>
             <div class="ms-auto shrink-0">
               <SwitchCase>
-                <Match when={installed()}>
+                <Match when={view().gitbutlerState === 'installed'}>
                   <Button
                     type="button"
                     variant="outline"
@@ -291,37 +260,37 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                     Open GitButler
                   </Button>
                 </Match>
-                <Match when={state()?.gitbutler.state === 'missing' && !installing()}>
+                <Match
+                  when={view().gitbutlerState === 'missing' && view().installState !== 'installing'}
+                >
                   <Button type="button" size="sm" disabled={busy()} onClick={() => void install()}>
-                    {installFailed() ? 'Try again' : 'Install'}
+                    {view().installFailed ? 'Try again' : 'Install'}
                   </Button>
                 </Match>
               </SwitchCase>
             </div>
           </div>
-          <Show when={installing()}>
-            {(progress) => (
-              <div class="flex items-center gap-3 px-4 pb-4" data-slot="gitbutler-install">
-                <Progress
-                  class="min-w-0 flex-1"
-                  aria-label="Installing GitButler"
-                  value={progress().percent}
-                  maxValue={100}
-                  getValueLabel={() => `${progress().percent}%`}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy()}
-                  onClick={() => void cancelInstall()}
-                >
-                  Cancel
-                </Button>
-              </div>
-            )}
+          <Show when={view().installState === 'installing'}>
+            <div class="flex items-center gap-3 px-4 pb-4" data-slot="gitbutler-install">
+              <Progress
+                class="min-w-0 flex-1"
+                aria-label="Installing GitButler"
+                value={view().installPercent}
+                maxValue={100}
+                getValueLabel={() => `${view().installPercent}%`}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy()}
+                onClick={() => void cancelInstall()}
+              >
+                Cancel
+              </Button>
+            </div>
           </Show>
-          <Show when={installed() && state()?.metrics === 'pending'}>
+          <Show when={view().metricsPending}>
             <div
               class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3"
               data-slot="gitbutler-metrics"
@@ -382,7 +351,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
         <div class="divide-y divide-border rounded-xl border border-border">
           <SettingsRow
             label="Execution mode"
-            description={`${modeLabel()}. Set per machine in Machines › Execution.`}
+            description={`${view().modeLabel}. Set per machine in Machines › Execution.`}
           >
             <Show when={props.onOpenExecution}>
               {(open) => (
@@ -392,7 +361,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               )}
             </Show>
           </SettingsRow>
-          <Show when={worktreesOn()}>
+          <Show when={view().worktreesOn}>
             <SettingsRow
               label="New worktree"
               description="Creates a worktree and starts a session."
@@ -420,21 +389,6 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
       </div>
     </div>
   )
-}
-
-/**
- * Whether sessions on this computer get worktrees, on every OS: a chosen execution mode
- * decides (Worktree yes, Local and Sandbox no), else the legacy switch, where 'auto' follows the
- * runtime (on without one).
- */
-export function effectiveWorktreesOn(input: {
-  executionMode: ExecutionMode | null
-  worktrees: WorkspacePreferences['worktrees']
-  state?: GitButlerState
-}): boolean {
-  if (input.executionMode) return input.executionMode === 'worktree'
-  if (input.worktrees !== 'auto') return input.worktrees === 'on'
-  return input.state?.worktrees ?? true
 }
 
 /** The panel over a Dev Runtime: the GitButler client is built from the runtime when there is one. */
@@ -470,12 +424,7 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
   onCleanup(() => {
     disposed = true
   })
-  const custom = () =>
-    props.location === 'custom' && props.worktreeFolder ? props.worktreeFolder : ''
-  const pattern = () =>
-    custom()
-      ? `${custom()}/<project>`
-      : WORKTREE_LOCATION_PATHS[props.location === 'home' ? 'home' : 'project']
+  const view = createMemo(() => projectWorktreeFolder(props.location, props.worktreeFolder))
   const [changingFolder, setChangingFolder] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string | null>(null)
   createNoticeToast(folderError, { key: 'worktree-folder-error' })
@@ -523,16 +472,6 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
     }
     if (picked && !disposed) await useFolder(picked)
   }
-  const options = () => [
-    ...(['project', 'home'] as const).map((value) => ({
-      value,
-      label: `${WORKTREE_LOCATION_LABELS[value]} · ${WORKTREE_LOCATION_PATHS[value]}`,
-    })),
-    ...(custom() ? [{ value: 'custom', label: custom() }] : []),
-    { value: CHOOSE_FOLDER, label: 'Choose folder…' },
-  ]
-  /** The select shows the stored location; Choose folder… never stays selected. */
-  const selected = () => (custom() ? 'custom' : props.location === 'home' ? 'home' : 'project')
   return (
     <>
       <SettingsRow
@@ -544,14 +483,14 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
             aria-label="Worktree location"
             size="sm"
             class="w-72 max-w-full"
-            value={selected()}
-            options={options()}
+            value={view().selected}
+            options={view().options}
             disabled={changingFolder() || !props.gitbutler}
             onChange={(event) => {
               const select = event.currentTarget
               const value = select.value
               // Choose folder… is an action: the select falls back to the stored location.
-              if (value === CHOOSE_FOLDER) select.value = selected()
+              if (value === CHOOSE_FOLDER) select.value = view().selected
               void choose(value)
             }}
           />
@@ -571,9 +510,9 @@ export function WorktreeFolderSetting(props: WorktreeFolderSettingProps) {
           <span
             class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
             data-slot="worktree-folder"
-            title={`${pattern()}/<name>`}
+            title={view().folderName}
           >
-            {`${pattern()}/<name>`}
+            {view().folderName}
           </span>
         </div>
       </SettingsRow>
