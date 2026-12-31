@@ -109,6 +109,21 @@ const refusalOf = (turn: ApiLeadTurnStatus) =>
 /** How long a ready payer read of a running turn answers the polls that follow it. */
 const RUNNING_FUNDING_MS = 30_000
 
+/** Repeated ticks render the same timestamps; keep only the last few parsed ones. */
+const PARSED_TIMESTAMP_LIMIT = 32
+const parsedTimestamps = new Map<string, number>()
+function parseTimestamp(value: string): number {
+  const cached = parsedTimestamps.get(value)
+  if (cached !== undefined) return cached
+  const parsed = Date.parse(value)
+  if (parsedTimestamps.size >= PARSED_TIMESTAMP_LIMIT) {
+    const oldest = parsedTimestamps.keys().next().value
+    if (oldest !== undefined) parsedTimestamps.delete(oldest)
+  }
+  parsedTimestamps.set(value, parsed)
+  return parsed
+}
+
 /**
  * `read`, asked at most every {@link RUNNING_FUNDING_MS} by the polls of one running turn: each
  * poll re-read a payer that a run keeps. Any other read (before a start, a prepared turn's) and
@@ -136,7 +151,7 @@ export function runningTurnFunding(
       // The controls read a disclosure again shortly before it lapses: that read goes through.
       if (
         funding.state === 'ready' &&
-        Date.parse(funding.expiresAt) - at > FUNDING_REFRESH_MARGIN_MS + 1_000
+        parseTimestamp(funding.expiresAt) - at > FUNDING_REFRESH_MARGIN_MS + 1_000
       )
         return kept.answer
     }
@@ -224,7 +239,7 @@ const lapsedUnstarted = (turn: ApiLeadTurnStatus, now: number) =>
   turn.state === 'prepared' &&
   !turn.dispatchId &&
   /^prep_[a-f0-9]{32}$/.test(turn.preparationRef ?? '') &&
-  Date.parse(turn.preparationExpiresAt ?? '') <= now
+  parseTimestamp(turn.preparationExpiresAt ?? '') <= now
 
 /** The machine no longer takes the preparation a start named; nothing was sent. */
 const PREPARATION_STALE = 'PI_LEAD_FUNDING_CONFIRMATION_STALE'
@@ -293,11 +308,13 @@ export function leadTurnProviderUnreachable(
   events: readonly ApiLeadTurnProgress[],
   held: boolean
 ): boolean {
-  let unreachable = held
-  for (const event of events)
+  // Only the newest status event answers this; a long turn's earlier deltas never matter.
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
     if (event.type === 'status' && event.state)
-      unreachable = event.state === 'unknown' && event.causeCode === 'provider_error'
-  return unreachable
+      return event.state === 'unknown' && event.causeCode === 'provider_error'
+  }
+  return held
 }
 
 /**
@@ -331,7 +348,7 @@ const ANSWER_OWED_MS = 2 * 60_000
 export function leadTurnAnswerOwed(turn: ApiLeadTurnStatus | null, now: number): boolean {
   if (turn?.state !== 'completed' || turn.publishedMessageId || turn.publicationRefusal)
     return false
-  const since = now - Date.parse(turn.observedAt ?? '')
+  const since = now - parseTimestamp(turn.observedAt ?? '')
   return since < ANSWER_OWED_MS
 }
 
@@ -366,20 +383,38 @@ export function leadTurnCanStop(view: Pick<LeadTurnView, 'turn' | 'busy'>): bool
   )
 }
 
-export function leadPreparationCurrent(turn: ApiLeadTurnStatus | null, now: number): boolean {
+/** Last validated preparation window: the same preparation is checked several times per tick. */
+let lastPreparation: Readonly<{
+  ref: string | undefined
+  expiry: string | undefined
+  parsed: number
+}> | null = null
+
+function preparationExpiry(turn: ApiLeadTurnStatus | null): number {
+  const ref = turn?.preparationRef
   const expiry = turn?.preparationExpiresAt
+  if (lastPreparation && lastPreparation.ref === ref && lastPreparation.expiry === expiry)
+    return lastPreparation.parsed
+  let parsed = Number.NaN
   if (
-    !/^prep_[a-f0-9]{32}$/.test(turn?.preparationRef ?? '') ||
-    !expiry ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(expiry)
-  )
-    return false
-  const parsed = Date.parse(expiry)
-  return (
-    Number.isFinite(parsed) &&
-    parsed > now &&
-    new Date(parsed).toISOString().slice(0, 19) === expiry.slice(0, 19)
-  )
+    /^prep_[a-f0-9]{32}$/.test(ref ?? '') &&
+    expiry &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(expiry)
+  ) {
+    const value = parseTimestamp(expiry)
+    if (
+      Number.isFinite(value) &&
+      new Date(value).toISOString().slice(0, 19) === expiry.slice(0, 19)
+    )
+      parsed = value
+  }
+  lastPreparation = { ref, expiry, parsed }
+  return parsed
+}
+
+export function leadPreparationCurrent(turn: ApiLeadTurnStatus | null, now: number): boolean {
+  const parsed = preparationExpiry(turn)
+  return Number.isFinite(parsed) && parsed > now
 }
 
 /** Exact decimal dollars from integer microunits (1,000,000 microunits = USD 1). */
@@ -438,6 +473,118 @@ export function leadFundingBinding(
   }
 }
 
+const FUNDING_FIELDS = [
+  'schemaVersion',
+  'workspaceId',
+  'executionId',
+  'attemptId',
+  'selectionRef',
+  'selectionRevision',
+  'state',
+  'provider',
+  'providerModel',
+  'accountRef',
+  'authKind',
+  'fundingSource',
+  'authorityRevision',
+  'expiresAt',
+] as const
+const OWNER_FIELDS = ['ownerRef', 'kind', 'displayName', 'revision'] as const
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+type FundingSnapshot = Readonly<{
+  kind: 'none' | 'record'
+  keys: readonly string[]
+  fields: readonly unknown[]
+  ownerKeys: readonly string[] | null
+  ownerFields: readonly unknown[] | null
+  ownerValue: unknown
+}>
+
+type FundingProjectionCache = FundingSnapshot &
+  Readonly<{
+    workspaceId: string
+    executionId: string
+    attemptId: string
+    selectionRef: string
+    selectionRevision: number
+    current: boolean
+    result: ProjectedModelFunding
+    expiresAt: number | null
+    timeIndependent: boolean
+  }>
+
+/** Last funding projection: unchanged ticks reuse its result and identity. */
+let lastFundingProjection: FundingProjectionCache | null = null
+
+function fundingSnapshot(funding: ProjectedModelFunding | null): FundingSnapshot | null {
+  if (!funding || typeof funding !== 'object' || Array.isArray(funding))
+    return {
+      kind: 'none',
+      keys: [],
+      fields: [],
+      ownerKeys: null,
+      ownerFields: null,
+      ownerValue: undefined,
+    }
+  if (!isPlainRecord(funding)) return null
+  const record = funding as unknown as Record<string, unknown>
+  const owner = record.fundingOwner
+  if (owner !== null && typeof owner === 'object' && !isPlainRecord(owner)) return null
+  const keys = Object.keys(record)
+  const fields = FUNDING_FIELDS.map((key) => record[key])
+  if (!isPlainRecord(owner))
+    return { kind: 'record', keys, fields, ownerKeys: null, ownerFields: null, ownerValue: owner }
+  return {
+    kind: 'record',
+    keys,
+    fields,
+    ownerKeys: Object.keys(owner),
+    ownerFields: OWNER_FIELDS.map((key) => owner[key]),
+    ownerValue: undefined,
+  }
+}
+
+function matchesFundingSnapshot(
+  cached: FundingProjectionCache,
+  funding: ProjectedModelFunding | null
+): boolean {
+  if (cached.kind === 'none')
+    return !funding || typeof funding !== 'object' || Array.isArray(funding)
+  if (!isPlainRecord(funding)) return false
+  const record = funding as unknown as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length !== cached.keys.length) return false
+  for (let index = 0; index < keys.length; index += 1)
+    if (keys[index] !== cached.keys[index]) return false
+  for (let index = 0; index < FUNDING_FIELDS.length; index += 1)
+    if (record[FUNDING_FIELDS[index]] !== cached.fields[index]) return false
+  const owner = record.fundingOwner
+  if (cached.ownerKeys === null) return owner === cached.ownerValue
+  if (!isPlainRecord(owner)) return false
+  const ownerKeys = Object.keys(owner)
+  if (ownerKeys.length !== cached.ownerKeys.length) return false
+  for (let index = 0; index < ownerKeys.length; index += 1)
+    if (ownerKeys[index] !== cached.ownerKeys[index]) return false
+  for (let index = 0; index < OWNER_FIELDS.length; index += 1)
+    if (owner[OWNER_FIELDS[index]] !== cached.ownerFields![index]) return false
+  return true
+}
+
+function projectionTimeValid(cached: FundingProjectionCache, now: number): boolean {
+  if (cached.result.state === 'ready')
+    return Number.isFinite(now) && now >= 0 && cached.expiresAt !== null && now < cached.expiresAt
+  if (cached.current !== true) return true
+  if (!Number.isFinite(now) || now < 0) return false
+  if (cached.timeIndependent) return true
+  return cached.expiresAt !== null && now >= cached.expiresAt
+}
+
 /**
  * The payer a turn's controls show, or null when there is none to show. An ended turn
  * (completed, failed, cancelled or timed out) shows no payer at all: its payer is no longer read
@@ -461,31 +608,77 @@ export function leadTurnFunding(input: {
 }): ProjectedModelFunding | null {
   const { turn } = input
   if (!turn || terminal.has(turn.state)) return null
-  const binding = leadFundingBinding(turn)
-  if (!binding) return null
+  const executionId = turn.executionId
+  const attemptId = turn.attemptId
+  const selectionRef = turn.selectionRef
+  const selectionRevision = turn.selectionRevision
+  if (!executionId || !attemptId || !selectionRef || selectionRevision === undefined) return null
   // An expired preparation never asks who pays, so it has no payer to report.
   const preparationCurrent = turn.state !== 'prepared' || leadPreparationCurrent(turn, input.now)
   if (!preparationCurrent) return null
+  const turnFollowed = leadTurnFollowed(turn.state)
+  const current = turnFollowed || (!input.loading && !input.busy)
   // The controller already projected a block with its bounded reason; projecting it again
   // would discard that reason, and a block never needs a freshness proof.
-  const funding =
-    input.funding?.state === 'blocked'
-      ? input.funding
-      : projectModelFunding(
-          input.funding,
-          { workspaceId: input.workspaceId, ...binding },
-          {
-            current: leadTurnFollowed(turn.state) || (!input.loading && !input.busy),
-            now: input.now,
-          }
-        )
+  let projected: ProjectedModelFunding
+  const cached = lastFundingProjection
+  if (input.funding?.state === 'blocked') {
+    projected = input.funding
+  } else if (
+    cached &&
+    cached.workspaceId === input.workspaceId &&
+    cached.executionId === executionId &&
+    cached.attemptId === attemptId &&
+    cached.selectionRef === selectionRef &&
+    cached.selectionRevision === selectionRevision &&
+    cached.current === current &&
+    projectionTimeValid(cached, input.now) &&
+    matchesFundingSnapshot(cached, input.funding)
+  ) {
+    projected = cached.result
+  } else {
+    const snapshot = fundingSnapshot(input.funding)
+    projected = projectModelFunding(
+      input.funding,
+      { workspaceId: input.workspaceId, executionId, attemptId, selectionRef, selectionRevision },
+      { current, now: input.now }
+    )
+    if (!snapshot || (current === true && (!Number.isFinite(input.now) || input.now < 0))) {
+      lastFundingProjection = null
+    } else {
+      let expiresAt: number | null = null
+      let timeIndependent = false
+      if (projected.state === 'ready') {
+        expiresAt = parseTimestamp(projected.expiresAt)
+      } else if (current !== true || snapshot.kind === 'none') {
+        timeIndependent = true
+      } else {
+        const expiry = (input.funding as Record<string, unknown>).expiresAt
+        const candidate = typeof expiry === 'string' ? parseTimestamp(expiry) : Number.NaN
+        if (Number.isFinite(candidate)) expiresAt = candidate
+        else timeIndependent = true
+      }
+      lastFundingProjection = {
+        workspaceId: input.workspaceId,
+        executionId,
+        attemptId,
+        selectionRef,
+        selectionRevision,
+        current,
+        ...snapshot,
+        result: projected,
+        expiresAt,
+        timeIndependent,
+      }
+    }
+  }
   if (
-    (leadTurnFollowed(turn.state) || input.loading || input.busy || input.payerUnread) &&
-    funding.state === 'blocked' &&
-    funding.reasonCode === 'READINESS_UNAVAILABLE'
+    (turnFollowed || input.loading || input.busy || input.payerUnread) &&
+    projected.state === 'blocked' &&
+    projected.reasonCode === 'READINESS_UNAVAILABLE'
   )
     return null
-  return funding
+  return projected
 }
 
 /**
@@ -1227,7 +1420,7 @@ export function payerWindowEnd(
   funding: Readonly<{ expiresAt: string }> | null | undefined
 ): string | undefined {
   const preparation = turn?.preparationExpiresAt
-  if (preparation && Number.isFinite(Date.parse(preparation))) return preparation
+  if (preparation && Number.isFinite(parseTimestamp(preparation))) return preparation
   return funding?.expiresAt
 }
 
@@ -1242,9 +1435,9 @@ export function fundingRefreshAt(
   turn: ApiLeadTurnStatus | null | undefined,
   funding: Readonly<{ expiresAt: string }> | null | undefined
 ): number | undefined {
-  const disclosure = Date.parse(funding?.expiresAt ?? '')
+  const disclosure = parseTimestamp(funding?.expiresAt ?? '')
   if (!Number.isFinite(disclosure)) return undefined
-  const window = Date.parse(turn?.preparationExpiresAt ?? '')
+  const window = parseTimestamp(turn?.preparationExpiresAt ?? '')
   if (Number.isFinite(window) && window <= disclosure) return undefined
   return disclosure - FUNDING_REFRESH_MARGIN_MS
 }
