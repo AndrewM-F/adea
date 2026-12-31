@@ -23,12 +23,20 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 
-import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
+import {
+  deviceSyncBadge,
+  deviceSyncFormat,
+  deviceSyncUsageView,
+  sameDeviceSyncBadge,
+  sameDeviceSyncKinds,
+  sameDeviceSyncStatus,
+  sameDeviceSyncUsage,
+} from './device-sync-projection'
 import type {
   DeviceSyncKind,
   DeviceSyncService,
@@ -41,42 +49,6 @@ export { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
 
 /** How often an open panel re-reads the shell's sync status. */
 const DEVICE_SYNC_REFRESH_MS = 10_000
-
-type BadgeVariant = 'success' | 'warning' | 'destructive' | 'info' | 'secondary'
-
-/** The badge on the status row: one word or two for where sync stands. */
-function deviceSyncBadge(
-  status: DeviceSyncStatus
-): Readonly<{ label: string; variant: BadgeVariant; busy?: boolean }> {
-  switch (status.state) {
-    case 'off':
-      return { label: 'Off', variant: 'secondary' }
-    case 'unavailable':
-      return { label: 'Not running', variant: 'secondary' }
-    case 'starting':
-    case 'syncing':
-      return { label: 'Syncing', variant: 'info', busy: true }
-    case 'waiting_for_key':
-      return { label: 'Paused', variant: 'warning' }
-    case 'waiting_for_approval':
-      return { label: 'Needs approval', variant: 'warning' }
-    case 'storage_full':
-      return {
-        label: status.usage
-          ? `${formatSyncBytes(status.usage.usedBytes)} of ${formatSyncBytes(status.usage.quotaBytes)}`
-          : 'Storage full',
-        variant: 'destructive',
-      }
-    case 'offline':
-      return { label: 'Offline', variant: 'secondary' }
-    case 'failed':
-      return { label: 'Not synced', variant: 'destructive' }
-    case 'synced':
-      return status.refused
-        ? { label: 'Not all synced', variant: 'warning' }
-        : { label: 'Up to date', variant: 'success' }
-  }
-}
 
 /** What a person can turn on, each on its own; `copyOf` names it in the question that comes first. */
 const syncKinds: ReadonlyArray<
@@ -156,12 +128,17 @@ function DeviceSyncControls(props: {
   // Moves on when a change starts and ends: a status read from before then is out of date.
   let changes = 0
 
+  /** Keeps the previous snapshot when a poll reports equal values, so views are not rebuilt. */
+  const publishStatus = (next: DeviceSyncStatus) => {
+    setStatus((previous) => (previous && sameDeviceSyncStatus(previous, next) ? previous : next))
+  }
+
   const refresh = async () => {
     const at = changes
     try {
       const next = await props.service.status()
       if (disposed || at !== changes) return
-      setStatus(next)
+      publishStatus(next)
       setLoadFailed(false)
       setNow(Date.now())
     } catch {
@@ -189,7 +166,7 @@ function DeviceSyncControls(props: {
     try {
       const next = await run()
       changes += 1
-      if (!disposed && next) setStatus(next)
+      if (!disposed && next) publishStatus(next)
     } catch (error) {
       changes += 1
       if (!disposed) setActionError(typeof failure === 'string' ? failure : failure(error))
@@ -223,8 +200,9 @@ function DeviceSyncControls(props: {
   const retry = () => act(() => props.service.syncNow?.(), "Couldn't sync right now.")
 
   /** Deleting needs an account; where the host does not know who is signed in it may still try. */
-  const canDelete = () =>
-    props.service.deleteCopy !== undefined && props.account?.authenticated !== false
+  const canDelete = createMemo(
+    () => props.service.deleteCopy !== undefined && props.account?.authenticated !== false
+  )
 
   const retryButton = (): JSX.Element => (
     <Button type="button" variant="outline" size="xs" disabled={busy()} onClick={retry}>
@@ -242,6 +220,7 @@ function DeviceSyncControls(props: {
       Sign in
     </Button>
   )
+  const signInXs = () => signInButton('xs')
   /** Sync is on and waits only for the person to sign in. */
   const needsSignIn = (current: DeviceSyncStatus) =>
     current.state === 'unavailable' && props.account?.authenticated === false
@@ -257,7 +236,7 @@ function DeviceSyncControls(props: {
     return current?.enabled
       ? deviceSyncStateToast(current, {
           ...(props.service.syncNow ? { retryAction: retryButton } : {}),
-          ...(needsSignIn(current) ? { signInAction: () => signInButton('xs') } : {}),
+          ...(needsSignIn(current) ? { signInAction: signInXs } : {}),
           signedIn: props.account?.authenticated === true,
         })
       : undefined
@@ -277,7 +256,19 @@ function DeviceSyncControls(props: {
       }
     >
       {(current) => {
-        const badge = () => deviceSyncBadge(current())
+        const badge = createMemo(() => deviceSyncBadge(current(), deviceSyncFormat), {
+          equals: sameDeviceSyncBadge,
+        })
+        const syncedDescription = createMemo(() => {
+          if (!current().enabled) return undefined
+          return deviceSyncFormat.phrase(current().lastSyncedAt, now()) || undefined
+        })
+        const kinds = createMemo(() => current().kinds, { equals: sameDeviceSyncKinds })
+        const usage = createMemo(() => current().usage, { equals: sameDeviceSyncUsage })
+        const usageView = createMemo(() => {
+          const currentUsage = usage()
+          return currentUsage ? deviceSyncUsageView(currentUsage, deviceSyncFormat) : undefined
+        })
         return (
           <div class="flex flex-col gap-4" data-slot="device-sync" data-state={current().state}>
             <SettingsSection title="Cloud sync" help={storageNote}>
@@ -285,7 +276,7 @@ function DeviceSyncControls(props: {
                 {(entry) => (
                   <SettingsRow label={entry.label} description={entry.description}>
                     <Switch
-                      checked={current().kinds[entry.kind]}
+                      checked={kinds()[entry.kind]}
                       disabled={busy()}
                       onChange={(checked: boolean) =>
                         checked ? setAsking(entry) : askOrTurnOff(current(), entry.kind)
@@ -297,10 +288,7 @@ function DeviceSyncControls(props: {
                 )}
               </For>
               <Show when={current().enabled}>
-                <SettingsRow
-                  label="Status"
-                  description={lastSyncedPhrase(current().lastSyncedAt, now()) || undefined}
-                >
+                <SettingsRow label="Status" description={syncedDescription()}>
                   <div class="flex items-center gap-2">
                     <Badge variant={badge().variant} data-slot="device-sync-badge">
                       <Show when={badge().busy}>
@@ -325,21 +313,19 @@ function DeviceSyncControls(props: {
               </Show>
             </SettingsSection>
             {/* With neither row the section drew an empty box. */}
-            <Show when={current().usage || canDelete()}>
+            <Show when={usage() || canDelete()}>
               <SettingsSection
                 title="Storage"
                 help="Older versions are kept for 30 days, then removed."
               >
-                <Show when={current().usage}>
-                  {(usage) => (
+                <Show when={usageView()}>
+                  {(view) => (
                     <SettingsRow label="Used" orientation="vertical">
                       <Progress
                         aria-label="Sync storage used"
-                        value={Math.min(usage().usedBytes, usage().quotaBytes)}
-                        maxValue={Math.max(usage().quotaBytes, 1)}
-                        getValueLabel={() =>
-                          `${formatSyncBytes(usage().usedBytes)} of ${formatSyncBytes(usage().quotaBytes)} used`
-                        }
+                        value={view().progressValue}
+                        maxValue={view().progressMax}
+                        getValueLabel={() => view().valueLabel}
                       />
                     </SettingsRow>
                   )}
