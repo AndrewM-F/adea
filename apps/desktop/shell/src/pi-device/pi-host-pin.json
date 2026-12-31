@@ -1,6 +1,6 @@
 {
-  "release": "workspace-v10.35.2",
-  "sha256": "8575aa6c2c58489e65b753409316a9f21320a71548414c0753f8ffc37b750ddc",
+  "release": "workspace-v10.35.4",
+  "sha256": "ba9a93fe7d9f46dd04611afbaf1b5dc8df9a51e6ade60334fb2117ae4e7d0f4e",
   "storeOwnershipProtocol": 1,
   "piRuntime": "1.10.0",
   "leadProfile": "pfv_01K8Z0CTYEAD0000000000000F"
