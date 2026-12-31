@@ -90,13 +90,31 @@ export type AddOnActivation =
     }>
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
+const UTF8 = new TextEncoder()
 
+/** Multiset equality without sorting or copying either permission list. */
 const samePermissions = (left: readonly string[], right: readonly string[]) => {
-  const sortedRight = right.toSorted()
-  return (
-    left.length === right.length &&
-    left.toSorted().every((value, index) => value === sortedRight[index])
-  )
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const value = left[index]!
+    if (typeof value !== 'string') return false
+    let leftCount = 0
+    let rightCount = 0
+    for (let offset = 0; offset < left.length; offset += 1) {
+      if (left[offset] === value) leftCount += 1
+      if (right[offset] === value) rightCount += 1
+    }
+    if (leftCount !== rightCount) return false
+  }
+  return true
+}
+
+const hasUniqueStrings = (values: readonly string[]) => {
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index]!
+    for (let earlier = 0; earlier < index; earlier += 1) if (values[earlier] === value) return false
+  }
+  return true
 }
 
 /**
@@ -183,14 +201,36 @@ export type CortanaAddOnVerification =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
-  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key))
+const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) => {
+  let count = 0
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue
+    count += 1
+    if (count > keys.length) return false
+  }
+  if (count !== keys.length) return false
+  for (const key of keys) if (!Object.hasOwn(value, key)) return false
+  return true
+}
 
-const isStrings = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string')
+const isStrings = (value: unknown): value is string[] => {
+  if (!Array.isArray(value)) return false
+  for (let index = 0; index < value.length; index += 1)
+    if (typeof value[index] !== 'string') return false
+  return true
+}
 
-const hex = (bytes: ArrayBuffer) =>
-  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+const HEX = '0123456789abcdef'
+
+const hex = (bytes: ArrayBuffer) => {
+  const view = new Uint8Array(bytes)
+  let text = ''
+  for (let index = 0; index < view.length; index += 1) {
+    const byte = view[index]!
+    text += HEX[byte >> 4]! + HEX[byte & 0x0f]!
+  }
+  return text
+}
 
 const sha256Hex = async (bytes: Uint8Array<ArrayBuffer>) =>
   hex(await globalThis.crypto.subtle.digest('SHA-256', bytes))
@@ -222,8 +262,8 @@ function parseManifest(value: unknown): CortanaAddOnManifest | undefined {
     typeof value.context_contract_version === 'string' &&
     typeof value.memory_proposal_contract_version === 'string' &&
     isStrings(value.requested_permissions) &&
-    new Set(value.requested_permissions).size === value.requested_permissions.length &&
     samePermissions(value.requested_permissions, entry.requestedPermissions) &&
+    hasUniqueStrings(value.requested_permissions) &&
     isStrings(value.transports) &&
     value.transports.length === 1 &&
     value.transports[0] === 'direct_local' &&
@@ -238,8 +278,9 @@ function parseManifest(value: unknown): CortanaAddOnManifest | undefined {
  * order (Cortana's `AddonManifest::digest`).
  */
 export function cortanaAddOnManifestDigest(manifest: CortanaAddOnManifest): Promise<string> {
-  const ordered = Object.fromEntries(MANIFEST_FIELDS.map((field) => [field, manifest[field]]))
-  return sha256Hex(new TextEncoder().encode(JSON.stringify(ordered)))
+  const ordered: Record<string, unknown> = {}
+  for (const field of MANIFEST_FIELDS) ordered[field] = manifest[field]
+  return sha256Hex(UTF8.encode(JSON.stringify(ordered)))
 }
 
 /**
@@ -278,12 +319,7 @@ export async function verifyCortanaAddOn(
     const key = await globalThis.crypto.subtle.importKey('raw', publicKey, 'Ed25519', false, [
       'verify',
     ])
-    verified = await globalThis.crypto.subtle.verify(
-      'Ed25519',
-      key,
-      signature,
-      new TextEncoder().encode(digest)
-    )
+    verified = await globalThis.crypto.subtle.verify('Ed25519', key, signature, UTF8.encode(digest))
   } catch {
     return refused('untrusted-key')
   }
@@ -529,12 +565,167 @@ export type CortanaMemoryProposalService = Readonly<{
 
 const PROPOSAL_POLL_MS = 5_000
 
-/** Proposal views are plain data from the host: equal JSON means nothing to redraw. */
-function sameProposalViews(
-  left: readonly CortanaProposalView[],
-  right: readonly CortanaProposalView[]
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
+const isJsonOmitted = (value: unknown): boolean =>
+  value === undefined || typeof value === 'function' || typeof value === 'symbol'
+
+const jsonArrayItem = (value: unknown): unknown => (isJsonOmitted(value) ? null : value)
+
+/**
+ * Proposal views are plain data from the host: equal values mean nothing to redraw. Compare the
+ * values directly instead of serializing both lists and allocating their JSON text every poll.
+ * JSON's omitted/array-null handling stays as `JSON.stringify` sees it; only non-plain objects
+ * with custom serializers fall back to `JSON.stringify`.
+ */
+function sameJsonValue(leftValue: unknown, rightValue: unknown): boolean {
+  const left = typeof leftValue === 'number' && !Number.isFinite(leftValue) ? null : leftValue
+  const right = typeof rightValue === 'number' && !Number.isFinite(rightValue) ? null : rightValue
+  if (typeof left === 'bigint' || typeof right === 'bigint')
+    return JSON.stringify(left) === JSON.stringify(right)
+  const leftOmitted = isJsonOmitted(left)
+  const rightOmitted = isJsonOmitted(right)
+  if (leftOmitted || rightOmitted) return leftOmitted && rightOmitted
+  if (left === right) return true
+  if (left === null || right === null) return false
+  if (typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1)
+      if (!sameJsonValue(jsonArrayItem(left[index]), jsonArrayItem(right[index]))) return false
+    return true
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftPrototype = Object.getPrototypeOf(leftRecord)
+  const rightPrototype = Object.getPrototypeOf(rightRecord)
+  if (
+    (leftPrototype !== Object.prototype && leftPrototype !== null) ||
+    (rightPrototype !== Object.prototype && rightPrototype !== null) ||
+    typeof leftRecord.toJSON === 'function' ||
+    typeof rightRecord.toJSON === 'function'
+  )
+    return JSON.stringify(left) === JSON.stringify(right)
+  let leftCount = 0
+  for (const key in leftRecord) {
+    if (!Object.hasOwn(leftRecord, key)) continue
+    const value = leftRecord[key]
+    if (isJsonOmitted(value)) continue
+    leftCount += 1
+    if (!Object.hasOwn(rightRecord, key)) return false
+    const other = rightRecord[key]
+    if (isJsonOmitted(other) || !sameJsonValue(value, other)) return false
+  }
+  let rightCount = 0
+  for (const key in rightRecord) {
+    if (!Object.hasOwn(rightRecord, key)) continue
+    if (isJsonOmitted(rightRecord[key])) continue
+    rightCount += 1
+  }
+  return leftCount === rightCount
+}
+
+type DecidedProposalState = Extract<CortanaProposalState, { approver_ref: string }>
+
+const sameStringList = (left: readonly string[], right: readonly string[]) => {
+  if (left === right) return true
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1)
+    if (left[index] !== right[index]) return false
+  return true
+}
+
+function sameProposalState(left: CortanaProposalState, right: CortanaProposalState): boolean {
+  if (left === right) return true
+  if (left.state !== right.state) return false
+  if (left.state === 'pending_approval' || left.state === 'expired') return true
+  const leftDecided = left as DecidedProposalState
+  const rightDecided = right as DecidedProposalState
+  if (
+    leftDecided.approver_ref !== rightDecided.approver_ref ||
+    leftDecided.approval_ref !== rightDecided.approval_ref
+  )
+    return false
+  if (left.state !== 'applied') return true
+  const leftApplied = left as Extract<CortanaProposalState, { state: 'applied' }>
+  const rightApplied = right as Extract<CortanaProposalState, { state: 'applied' }>
+  return (
+    leftApplied.memory_id === rightApplied.memory_id &&
+    leftApplied.memory_revision === rightApplied.memory_revision
+  )
+}
+
+function sameProposal(left: CortanaMemoryProposal, right: CortanaMemoryProposal): boolean {
+  if (left === right) return true
+  return (
+    left.contract_version === right.contract_version &&
+    left.proposal_id === right.proposal_id &&
+    left.mapping_ref === right.mapping_ref &&
+    left.principal_ref === right.principal_ref &&
+    left.project_ref === right.project_ref &&
+    left.idempotency_key === right.idempotency_key &&
+    left.content_type === right.content_type &&
+    left.title === right.title &&
+    left.content === right.content &&
+    sameJsonValue(left.provenance, right.provenance) &&
+    sameStringList(left.acl, right.acl) &&
+    left.created_at === right.created_at &&
+    left.expires_at === right.expires_at &&
+    left.proposal_digest === right.proposal_digest
+  )
+}
+
+function sameProposalView(left: CortanaProposalView, right: CortanaProposalView): boolean {
+  if (left === right) return true
+  const leftRecord = left.record
+  const rightRecord = right.record
+  if (
+    leftRecord !== rightRecord &&
+    (!sameProposal(leftRecord.proposal, rightRecord.proposal) ||
+      !sameProposalState(leftRecord.state, rightRecord.state) ||
+      leftRecord.updated_at !== rightRecord.updated_at)
+  )
+    return false
+  if (left.effect === right.effect) return true
+  if (!left.effect || !right.effect) return false
+  return left.effect.status === right.effect.status
+}
+
+const EMPTY_PROPOSALS: readonly CortanaProposalView[] = []
+
+/**
+ * Keep the shown list (and each unchanged proposal) when a poll finds the same values under fresh
+ * objects; otherwise use the host's latest order and values, replacing only what changed.
+ */
+function reconcileProposalViews(
+  current: readonly CortanaProposalView[],
+  next: readonly CortanaProposalView[]
+): readonly CortanaProposalView[] {
+  if (current === next) return current
+  if (current.length === next.length) {
+    let changedAt = -1
+    for (let index = 0; index < next.length; index += 1) {
+      const before = current[index]!
+      const after = next[index]!
+      if (sameProposalView(before, after)) continue
+      changedAt = index
+      break
+    }
+    if (changedAt < 0) return current
+    const result = current.slice(0, changedAt)
+    result.push(next[changedAt]!)
+    for (let index = changedAt + 1; index < next.length; index += 1) {
+      const before = current[index]!
+      const after = next[index]!
+      result.push(sameProposalView(before, after) ? before : after)
+    }
+    return result
+  }
+  if (current.length === 0 || next.length === 0) return next
+  const previous = new Map<string, CortanaProposalView>()
+  for (const view of current) previous.set(view.record.proposal.proposal_id, view)
+  return next.map((after) => {
+    const before = previous.get(after.record.proposal.proposal_id)
+    return before !== undefined && sameProposalView(before, after) ? before : after
+  })
 }
 
 /**
@@ -555,9 +746,7 @@ export function useCortanaMemoryProposals(
   // A memo: the host hands its services out anew at any change, and an effect runs for an equal
   // value too, which would empty the list until the next read answers.
   const current = createMemo(() => (typeof service === 'function' ? service() : service))
-  const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([], {
-    equals: sameProposalViews,
-  })
+  const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>(EMPTY_PROPOSALS)
   // Reads can overlap: one that began before the newest applied read, before a decision or for an
   // earlier service is dropped, so it cannot bring back a proposal that is already decided.
   let started = 0
@@ -565,7 +754,7 @@ export function useCortanaMemoryProposals(
   // The effect below hands over the service it tracks; a poll or an action reads it as it is.
   async function refresh(offered: CortanaMemoryProposalService | undefined) {
     if (!offered) {
-      setProposals([])
+      setProposals(EMPTY_PROPOSALS)
       return
     }
     const read = ++started
@@ -573,7 +762,7 @@ export function useCortanaMemoryProposals(
       const listed = await offered.list()
       if (read <= applied) return
       applied = read
-      setProposals(listed)
+      setProposals((shown) => reconcileProposalViews(shown, listed))
     } catch {
       // A read that fails says nothing about what waits: the last list stays until one answers.
     }
@@ -592,7 +781,7 @@ export function useCortanaMemoryProposals(
   // Read at once, and again whenever the host offers or withdraws the service.
   createEffect(current, (offered) => {
     applied = started
-    setProposals([])
+    setProposals(EMPTY_PROPOSALS)
     void refresh(offered)
   })
   onSettled(() => {
