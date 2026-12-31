@@ -40,7 +40,6 @@ import type {
   ArtifactSummary,
   ChannelSummary,
   ConversationParticipantRef,
-  MessageBodyStatus,
   OpenedMessage,
   ProjectMemberRole,
   ProjectSummary,
@@ -54,18 +53,21 @@ import type {
 } from '@adea-ai/types'
 import { SEALED_TEXT_ACCEPT } from '@adea-ai/types'
 
-import {
-  runtimeNodeDeviceOnline,
-  runtimeNodeInstall,
-  runtimeNodeMachine,
-  type ApiRuntimeNode,
-  type ApiRuntimeNodeConnectionsResponse,
-  type ApiRuntimeNodesResponse,
+import type {
+  ApiRuntimeNodeConnectionsResponse,
+  ApiRuntimeNodesResponse,
 } from '../runtime-connections'
 import { createRoamConnection, roamAnswer, type RoamRequestKind } from '../roam'
 import { answeredWithin, answerLimitMs } from './answer-deadline'
 import { createBusyBackoff, waitUnlessAborted } from './busy-backoff'
 import { ApiClientError, MachineNotConnectedError, groupGrantRejections } from './errors'
+import {
+  createOpenedSealAccess,
+  projectOpenedMemoryEntries,
+  projectOpenedMessage,
+  projectOpenedMessagePage,
+  projectRuntimeNodes,
+} from './response-projections'
 import { createSealedNames, groupChannelIdFor } from './sealed-names'
 import type {
   ApiAccountProfileResponse,
@@ -77,7 +79,6 @@ import type {
   ApiAgentModelProfile,
   ApiAgentModelProfileInput,
   ApiAgentModelProfilesResponse,
-  ApiSealedAgentMemoryEntry,
   ApiSealedAgentMemoryResponse,
   ApiAgentProfileDraft,
   ApiAgentProfilePreview,
@@ -173,6 +174,8 @@ import type {
   ApiFollowedLeadTurnsResponse,
 } from '../lead-turns'
 
+export { messageStatusText } from './response-projections'
+
 function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
   return {
     'Content-Type': 'application/json',
@@ -183,13 +186,6 @@ function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
       ? { 'If-Match': String(command.expectedVersion) }
       : {}),
   }
-}
-
-/** A recorded status, as the timeline shows it. */
-export function messageStatusText(status: MessageBodyStatus): string {
-  if (status.state === 'completed') return `Child ${status.role} completed.`
-  if (status.state === 'failed') return `Child ${status.role} failed.`
-  return `Child ${status.role} was cancelled.`
 }
 
 /**
@@ -314,6 +310,8 @@ export class AgentHqApiClient {
     local: (workspaceId) => this.localAgents.has(workspaceId),
     ready: (workspaceId) => this.sealedNamesReady(workspaceId),
   })
+  /** Calls the workspace content's own open methods; key lookup and cache stay there. */
+  private readonly openedSeals = createOpenedSealAccess()
   /**
    * The seal of each unacknowledged send, by its idempotency key. A retry after a lost ack sends
    * the same message id and ciphertext, so Adea converges on the first write instead of refusing
@@ -1009,15 +1007,12 @@ export class AgentHqApiClient {
    * this device opened.
    */
   private async opened(workspaceId: string, served: OpenedMessage): Promise<OpenedMessage> {
-    const { bodyText: _served, ...message } = served
-    if (message.bodyStatus) return { ...message, bodyText: messageStatusText(message.bodyStatus) }
-    const content = this.machineContent.get(workspaceId)
-    if (!message.bodySealed || !content) return message
-    try {
-      return { ...message, bodyText: await content.open(message.bodySealed) }
-    } catch {
-      return message
-    }
+    return projectOpenedMessage(
+      workspaceId,
+      served,
+      this.machineContent.get(workspaceId),
+      this.openedSeals
+    )
   }
 
   private async openedResponse(
@@ -1396,9 +1391,10 @@ export class AgentHqApiClient {
     idempotencyKey?: string
   ): Promise<ApiAgentResponse> {
     const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/agents`
-    return this.createOnce(`${path} ${JSON.stringify(input)}`, idempotencyKey, (key) =>
+    const body = JSON.stringify(input)
+    return this.createOnce(`${path} ${body}`, idempotencyKey, (key) =>
       this.request<ApiAgentResponse>(path, {
-        body: JSON.stringify(input),
+        body,
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
         method: 'POST',
       })
@@ -1684,21 +1680,19 @@ export class AgentHqApiClient {
     answer: ApiSealedAgentMemoryResponse
   ): Promise<ApiAgentMemoryResponse> {
     const content = this.machineContent.get(workspaceId)
-    const open = async ({ textSealed, ...entry }: ApiSealedAgentMemoryEntry) => {
-      if (content && textSealed?.messageId === entry.id && textSealed.field === 'agent-memory')
-        try {
-          return {
-            ...entry,
-            text: await content.openField(entry.id, 'agent-memory', textSealed),
-          }
-        } catch {
-          // Shown as unreadable below.
-        }
-      return { ...entry, text: '', unreadable: true }
-    }
     return {
-      memory: await Promise.all((answer.memory ?? []).map(open)),
-      proposals: await Promise.all((answer.proposals ?? []).map(open)),
+      memory: await projectOpenedMemoryEntries(
+        workspaceId,
+        answer.memory,
+        content,
+        this.openedSeals
+      ),
+      proposals: await projectOpenedMemoryEntries(
+        workspaceId,
+        answer.proposals,
+        content,
+        this.openedSeals
+      ),
     }
   }
 
@@ -2631,12 +2625,12 @@ export class AgentHqApiClient {
     const page = await this.request<ApiMessagePage>(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages${suffix}`
     )
-    return {
-      ...page,
-      messages: await Promise.all(
-        page.messages.map((message) => this.opened(workspaceId, message))
-      ),
-    }
+    return projectOpenedMessagePage(
+      workspaceId,
+      page,
+      this.machineContent.get(workspaceId),
+      this.openedSeals
+    )
   }
 
   async createMessage(
@@ -3081,13 +3075,12 @@ export class AgentHqApiClient {
     command: ApiTaskCommand,
     method = 'POST'
   ): Promise<ApiTaskResponse> {
-    const path = [
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/tasks`,
-      taskId ? encodeURIComponent(taskId) : undefined,
-      action,
-    ]
-      .filter(Boolean)
-      .join('/')
+    const tasks = `/v1/workspaces/${encodeURIComponent(workspaceId)}/tasks`
+    const path = taskId
+      ? `${tasks}/${encodeURIComponent(taskId)}${action ? `/${action}` : ''}`
+      : action
+        ? `${tasks}/${action}`
+        : tasks
     return this.request(path, {
       body: JSON.stringify(payload),
       headers: taskCommandHeaders(command),
@@ -3164,9 +3157,10 @@ export class AgentHqApiClient {
       return undefined
     }
     const headers: Record<string, string> = {}
-    new Headers(init.headers).forEach((value, key) => {
-      headers[key] = value
-    })
+    if (init.headers !== undefined)
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key] = value
+      })
     const answer = await port.request({
       method: (init.method ?? 'GET').toUpperCase(),
       path,
@@ -3181,7 +3175,9 @@ export class AgentHqApiClient {
    * never name another origin and take this client's sign-in headers there.
    */
   private url(path: string): string {
-    return `${this.baseUrl}/${path.replace(/^\/+/, '')}`
+    let start = 0
+    while (path.charCodeAt(start) === 47) start += 1
+    return `${this.baseUrl}/${path.slice(start)}`
   }
 
   /** Sends one authenticated request and returns the raw response, whatever its status. */
@@ -3282,49 +3278,6 @@ export class AgentHqApiClient {
       read(await this.sendToAdea(path, { ...init, signal: deadline }))
     )
   }
-}
-
-/**
- * The display/proof projection of runtime nodes as Adea lists them. Public keys and trust metadata
- * from the identity API do not enter the inventory cache.
- */
-function projectRuntimeNodes(
-  nodes: readonly ApiRuntimeNodesResponse['nodes'][number][]
-): ApiRuntimeNodesResponse['nodes'] {
-  return nodes.map(
-    ({
-      id,
-      controlPlaneRuntimeNodeRefId,
-      kind,
-      displayName,
-      health,
-      pairingState,
-      lastProofAt,
-      lastSeenAt,
-      platform,
-      softwareVersion,
-      trustMetadata,
-      machine: reportedMachine,
-    }: ApiRuntimeNode & { trustMetadata?: unknown; machine?: unknown }) => {
-      const install = runtimeNodeInstall(trustMetadata)
-      const machine = runtimeNodeMachine(reportedMachine)
-      return {
-        id,
-        controlPlaneRuntimeNodeRefId,
-        kind,
-        deviceOnline: runtimeNodeDeviceOnline(),
-        displayName,
-        health,
-        pairingState,
-        lastProofAt,
-        lastSeenAt,
-        platform,
-        softwareVersion,
-        ...(install ? { install } : {}),
-        ...(machine ? { machine } : {}),
-      }
-    }
-  )
 }
 
 /** The machine picker's batched read (`relay/machines`); see `readRelayMachines`. */
