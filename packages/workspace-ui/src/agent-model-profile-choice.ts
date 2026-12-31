@@ -15,17 +15,27 @@ export async function withAgentModelProfile(
   agent: Pick<AgentSummary, 'modelProfileId'>,
   choices: LeadRequestedChoices
 ): Promise<LeadRequestedChoices> {
-  if (choices.lead || !agent.modelProfileId) return choices
-  const profile = (await client.listAgentModelProfiles(workspaceId)).find(
-    (candidate) => candidate.id === agent.modelProfileId
-  )
+  if (choices.lead) return choices
+  const profileId = agent.modelProfileId
+  if (!profileId) return choices
+  const profiles = await client.listAgentModelProfiles(workspaceId)
+  let profile: (typeof profiles)[number] | undefined
+  const count = profiles.length
+  for (let index = 0; index < count; index++) {
+    const candidate = profiles[index]!
+    if (candidate.id === profileId) {
+      profile = candidate
+      break
+    }
+  }
   if (!profile) return choices
+  const thinkingLevel = profile.thinkingLevel
   return {
     ...choices,
     lead: {
       connectionRef: profile.connectionRef,
       providerModel: profile.providerModel,
-      ...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
+      ...(thinkingLevel ? { thinkingLevel } : {}),
     },
   }
 }

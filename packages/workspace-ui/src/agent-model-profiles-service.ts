@@ -5,6 +5,13 @@ import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import type { AgentSummary } from '@adea-ai/types'
 
 import type { AgentModelProfilesService } from './agent-model-profile-dialog'
+import type { SelectableModel } from './lead-model-state'
+
+// One lazy module load for every dialog opening after the first; the projection is
+// pure over an immutable machine response, so an unchanged response object reuses it.
+let leadModelState: Promise<typeof import('./lead-model-state')> | undefined
+const loadLeadModelState = () => (leadModelState ??= import('./lead-model-state'))
+const modelProjections = new WeakMap<object, readonly SelectableModel[]>()
 
 export function agentModelProfilesService(
   client: Pick<
@@ -21,9 +28,16 @@ export function agentModelProfilesService(
     list: () => client.listAgentModelProfiles(workspaceId()),
     models: async () => {
       const [{ projectSelectableModels }, inventory] = await Promise.all([
-        import('./lead-model-state'),
+        loadLeadModelState(),
         client.listModelConnections(workspaceId()),
       ])
+      if (inventory && typeof inventory === 'object') {
+        const cached = modelProjections.get(inventory)
+        if (cached) return cached
+        const models = projectSelectableModels(inventory)
+        modelProjections.set(inventory, models)
+        return models
+      }
       return projectSelectableModels(inventory)
     },
     create: (input) => client.createAgentModelProfile(workspaceId(), input),
