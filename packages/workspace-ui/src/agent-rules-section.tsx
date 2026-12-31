@@ -19,11 +19,15 @@ import {
   ItemTitle,
 } from '@adea-ai/ui/components/ui/item'
 import { Check, Pencil, Plus, X } from '@lucide/solid'
-import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 
 import {
+  createRuleDetailCache,
+  indexRules,
+  reconcileActiveRules,
+} from './agent-sections-projection'
+import {
   ALWAYS_ASK_SUMMARY,
-  ruleDetail,
   ruleDraftProblem,
   type OctyRule,
   type OctyRuleDraft,
@@ -43,14 +47,17 @@ export function AgentRulesSection(props: {
   /** Hands the form around this section a check for edits it has not saved yet. */
   onUnsaved?: (check: () => boolean) => void
 }) {
-  const owner = (): OctyRulesAgent => ({
+  const owner = createMemo<OctyRulesAgent>(() => ({
     workspaceId: props.agent.workspaceId,
     profileId: props.agent.profile.id,
-  })
+  }))
   // Unknown until the host answers; a host without rules shows no section at all.
   const [available, setAvailable] = createSignal<boolean>()
   const [rules, setRules] = createSignal<readonly OctyRule[]>()
   const [editing, setEditing] = createSignal<Editing>()
+  const formOpen = createMemo(() => editing() !== undefined)
+  const rulesById = createMemo(() => indexRules(rules() ?? []))
+  const details = createRuleDetailCache()
   const [busy, markBusy] = createSignal(false)
   let addButton: HTMLButtonElement | undefined
   const setBusy = keepFocusWhile(markBusy, () => addButton)
@@ -60,11 +67,18 @@ export function AgentRulesSection(props: {
   onCleanup(() => (alive = false))
   /** Shows the rules as just read, and closes the editor of one that is gone. */
   const show = (next: readonly OctyRule[]) => {
-    const kept = next.filter((rule) => rule.revokedAt === undefined)
-    setRules(kept)
-    setEditing((current) =>
-      !current?.ruleId || kept.some((rule) => rule.ruleId === current.ruleId) ? current : undefined
+    const previous = untrack(rules)
+    const result = reconcileActiveRules(
+      previous,
+      previous ? untrack(rulesById) : undefined,
+      next,
+      untrack(editing)?.ruleId
     )
+    if (!result.unchanged) {
+      details.retain(result.rules)
+      setRules(result.rules)
+    }
+    setEditing((current) => (!current?.ruleId || result.keepsEditing ? current : undefined))
   }
   const load = async () => {
     setBusy(true)
@@ -122,7 +136,8 @@ export function AgentRulesSection(props: {
   const unsaved = () => {
     const current = editing()
     if (!current) return false
-    const from = rules()?.find((rule) => rule.ruleId === current.ruleId) ?? EMPTY
+    const from =
+      (current.ruleId !== undefined ? rulesById().get(current.ruleId) : undefined) ?? EMPTY
     return (
       current.draft.scope !== from.scope ||
       current.draft.label !== from.label ||
@@ -208,7 +223,7 @@ export function AgentRulesSection(props: {
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy() || editing() !== undefined}
+            disabled={busy() || formOpen()}
             onClick={() => setEditing({ draft: EMPTY })}
           >
             <Plus aria-hidden="true" />
@@ -252,7 +267,7 @@ export function AgentRulesSection(props: {
                             aria-label={`Edit rule: ${rule.label}`}
                             data-rule-edit={rule.ruleId}
                             tooltip="Edit rule"
-                            disabled={busy() || editing() !== undefined}
+                            disabled={busy() || formOpen()}
                             onClick={() =>
                               setEditing({
                                 ruleId: rule.ruleId,
@@ -288,7 +303,7 @@ export function AgentRulesSection(props: {
                       }
                     >
                       <ItemTitle>{rule.label}</ItemTitle>
-                      <ItemDescription>{ruleDetail(rule)}</ItemDescription>
+                      <ItemDescription>{details.detail(rule)}</ItemDescription>
                     </ItemGroupEntry>
                   )}
                 </For>
