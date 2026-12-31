@@ -788,6 +788,7 @@ export {
   externalAgentReceipts,
   storeExternalAgentSharedFile,
   readExternalAgentSharedFile,
+  endExternalAgentSharedFiles,
   sweepExternalAgentSharedFiles,
   EXTERNAL_AGENT_SHARED_FILE_MAX_BYTES,
   storeExternalAgentReply,

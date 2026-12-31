@@ -760,6 +760,23 @@ export async function readExternalAgentSharedFile(
   return { name: row.name, mimeType: row.mimeType, content: row.content }
 }
 
+/**
+ * Ends every download link given out for a link, live or not: its copies are deleted, so a link
+ * already sent stops working at once. Undefined when the person has no such link.
+ */
+export async function endExternalAgentSharedFiles(
+  database: AgentHqDatabase,
+  principal: UserPrincipalRef,
+  connectionId: string
+): Promise<number | undefined> {
+  if (!(await ownedConnection(database, principal, connectionId))) return undefined
+  const removed = await database
+    .delete(externalAgentSharedFiles)
+    .where(eq(externalAgentSharedFiles.connectionId, connectionId))
+    .returning({ id: externalAgentSharedFiles.id })
+  return removed.length
+}
+
 /** Deletes shared files past their expiry. */
 export async function sweepExternalAgentSharedFiles(
   database: AgentHqDatabase,

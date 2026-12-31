@@ -35,6 +35,7 @@ import { Effect } from 'effect'
 
 import {
   externalAgentSharedFileDownloadResponse,
+  externalAgentSharedFilesEndResponse,
   externalAgentSharedFileUploadResponse,
 } from '../external-agent-files'
 
@@ -314,6 +315,23 @@ export function externalAgentSharedFileUploadProgram(
       const database = yield* RequestDatabase
       return yield* database.use((db) =>
         externalAgentSharedFileUploadResponse(request, db, resolution.principal, connectionId)
+      )
+    })
+  )
+}
+
+/** DELETE every shared file of a link the person owns, so links already sent stop working. */
+export function externalAgentSharedFilesEndProgram(
+  request: Request,
+  connectionId: string
+): ExternalAgentProgram {
+  return provideRequestDatabase(
+    Effect.gen(function* () {
+      yield* guard(request)
+      const resolution = yield* principalOf(request)
+      const database = yield* RequestDatabase
+      return yield* database.use((db) =>
+        externalAgentSharedFilesEndResponse(db, resolution.principal, connectionId)
       )
     })
   )

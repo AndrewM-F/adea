@@ -462,6 +462,7 @@ describe.skipIf(!connectionUrl)('what a plain member can write', () => {
       'DELETE messages/$messageId',
       'POST account/external-agents/$connectionId/replies/ack',
       'POST account/external-agents/$connectionId/deliveries/$deliveryKey',
+      'DELETE account/external-agents/$connectionId/files',
       'DELETE account/external-agents/$connectionId',
       'DELETE account/push/devices/$deviceId',
     ])

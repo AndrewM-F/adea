@@ -11,6 +11,7 @@ import {
   ApiClientError,
   type AgentHqApiClient,
   type ApiAddressedTurn,
+  type ApiExternalAgentAttachment,
   type ApiExternalAgentHistoryEntry,
   type ApiExternalAgentLink,
 } from '@adea-ai/api-client'
@@ -71,24 +72,23 @@ type Names = ReadonlyMap<string, Pick<AgentSummary, 'name'>>
  */
 
 /**
- * What an agent is told of a message's files. With `namesOnly` it carries no reference to read the
- * file by, so no copy of it is shared: a group's files may be anybody's in it, and the switch that
- * shares files is one person's, for their own chat with the agent.
+ * What an agent is told of a message's files. Only a file `ownerUserId` published themselves carries
+ * something to read it by: the artifact this machine published, or its https link. Without an owner
+ * (a group, whose files may be anybody's in it) and for a coworker's file only the name goes, since
+ * what a coworker's record points at would be read as this person, on this machine.
  */
 async function attachmentMeta(
   client: CarrierClient,
   workspaceId: string,
   message: OpenedMessage,
-  namesOnly = false
-): Promise<
-  readonly { name: string; mimeType?: string; sizeBytes?: number; reference?: string }[] | undefined
-> {
+  ownerUserId?: string
+): Promise<readonly ApiExternalAgentAttachment[] | undefined> {
   if (!message.artifactIds.length || !client.listArtifactsByIds) return undefined
   try {
     const ids =
       message.artifactIds.length > 10 ? message.artifactIds.slice(0, 10) : message.artifactIds
     const artifacts = await client.listArtifactsByIds(workspaceId, ids)
-    const meta: { name: string; mimeType?: string; sizeBytes?: number; reference?: string }[] = []
+    const meta: ApiExternalAgentAttachment[] = []
     for (let index = 0; index < artifacts.length; index += 1) {
       const artifact = artifacts[index]!
       if (artifact.unopened || !artifact.filename) continue
@@ -104,12 +104,15 @@ async function attachmentMeta(
           : typeof detailUrl === 'string' && detailUrl.startsWith('https://')
             ? detailUrl
             : undefined
-      const reference = namesOnly ? undefined : (link ?? artifact.location.reference)
+      const own =
+        ownerUserId !== undefined &&
+        artifact.owner.kind === 'user' &&
+        artifact.owner.userId === ownerUserId
       meta.push({
         name: artifact.filename.slice(0, 160),
         ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
         ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
-        ...(reference ? { reference } : {}),
+        ...(own ? (link ? { reference: link } : { artifactId: artifact.id }) : {}),
       })
     }
     return meta.length ? meta : undefined
@@ -533,7 +536,7 @@ export function startExternalAgentCarrier(
         messageId: message.id,
         text: message.bodyText!,
         history: before,
-        attachments: await attachmentMeta(client, workspaceId, message),
+        attachments: await attachmentMeta(client, workspaceId, message, ownerUserId),
       })
     }
     // Not opened yet (the content key is on its way).
@@ -577,7 +580,7 @@ export function startExternalAgentCarrier(
         history: historyBetween(before.messages, message, readableFrom, (entry) =>
           groupAuthor(entry, turn.addresserUserId, agents)
         ),
-        attachments: await attachmentMeta(client, workspaceId, message, true),
+        attachments: await attachmentMeta(client, workspaceId, message),
         group: {
           title: channel.unopened ? 'Group' : channel.title,
           participants: participants.map(named),

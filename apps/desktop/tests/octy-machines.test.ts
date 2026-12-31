@@ -3,7 +3,15 @@
 // The requests here go through the real controlled-machine handler and gate (direct-dev.ts,
 // octy-gate.ts), with Adea's relay route reduced to handing the envelope over.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -95,6 +103,7 @@ async function setup(
     host?: () => OctyHost
     /** Whether the running host asks before a change; the pinned one does. */
     createArtifact?: (artifact: Record<string, unknown>) => Promise<Response>
+    resultIndexPath?: string
     /** What a result is sealed with; nothing when omitted, as before sealed names. */
     resultSeal?: () => Promise<OctyResultSeal | undefined>
     /** The target's Dev Runtime, for the requests it answers; the reduced one below otherwise. */
@@ -201,6 +210,7 @@ async function setup(
     octyHere: () => octyAccess(hereGrants, WORKSPACE).access,
     octyOffHere: () => octyTurnedOff(hereGrants, WORKSPACE),
     ...(options.createArtifact ? { createArtifact: options.createArtifact } : {}),
+    ...(options.resultIndexPath ? { resultIndexPath: options.resultIndexPath } : {}),
     resultSeal: options.resultSeal ?? (async () => undefined),
   })
   const grantOcty = (access: 'view' | 'full') =>
@@ -657,6 +667,30 @@ describe('Octy’s machines tool', () => {
       (await machines.publish({ title: 'x', machineId: 'rnr_gone', path: '/a.md' })).body
     ).toEqual({ code: 'OCTY_MACHINE_UNKNOWN' })
     expect(created).toHaveLength(3)
+  })
+
+  test('remembers a published file by its artifact, and only one this machine holds', async () => {
+    const dir = realpathSync(tempDir())
+    const resultIndexPath = join(dir, 'octy-result-files.json')
+    let created = 0
+    const { machines } = await setup({
+      resultIndexPath,
+      createArtifact: async () =>
+        Response.json({ artifact: { id: `art-${(created += 1)}` } }, { status: 201 }),
+    })
+    const file = join(dir, 'brief.md')
+    writeFileSync(file, 'brief')
+    symlinkSync(file, join(dir, 'latest.md'))
+    // The same path on another machine is another file, although this one has something there.
+    await machines.publish({ title: 'There', machineId: 'rnr_target', path: file })
+    await machines.publish({ title: 'Here', machineId: 'rnr_host', path: file })
+    await machines.publish({ title: 'Latest', machineId: 'rnr_host', path: join(dir, 'latest.md') })
+    await machines.publish({ title: 'Gone', machineId: 'rnr_host', path: join(dir, 'gone.md') })
+    expect(created).toBe(4)
+    expect(JSON.parse(readFileSync(resultIndexPath, 'utf8'))).toEqual({
+      'art-2': { realPath: file },
+      'art-3': { realPath: file },
+    })
   })
 
   test('seals what a result says once the workspace seals its names', async () => {

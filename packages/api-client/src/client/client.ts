@@ -89,6 +89,7 @@ import type {
   ApiExternalAgentDeliveryStatus,
   ApiExternalAgentWorkingStatus,
   ApiExternalAgentGroup,
+  ApiExternalAgentAttachment,
   ApiExternalAgentHistoryEntry,
   ApiHeldExternalAgentReply,
   ApiExternalAgentLink,
@@ -1795,13 +1796,8 @@ export class AgentHqApiClient {
       messageId: string
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
-      /** Optional file metadata (name, type, size) and a local reference the desktop uses to share the file. */
-      attachments?: readonly Readonly<{
-        name: string
-        mimeType?: string
-        sizeBytes?: number
-        reference?: string
-      }>[]
+      /** The message's files, each with what the desktop reads it by when it may be shared. */
+      attachments?: readonly ApiExternalAgentAttachment[]
     }>
   ): Promise<ApiExternalAgentDeliveryStatus> {
     return this.externalCall(
@@ -1826,12 +1822,8 @@ export class AgentHqApiClient {
       text: string
       history: readonly ApiExternalAgentHistoryEntry[]
       group: ApiExternalAgentGroup
-      attachments?: readonly Readonly<{
-        name: string
-        mimeType?: string
-        sizeBytes?: number
-        reference?: string
-      }>[]
+      /** A group's files go by name only. */
+      attachments?: readonly Pick<ApiExternalAgentAttachment, 'name' | 'mimeType' | 'sizeBytes'>[]
     }>
   ): Promise<ApiExternalAgentDeliveryStatus> {
     return this.externalCall(
