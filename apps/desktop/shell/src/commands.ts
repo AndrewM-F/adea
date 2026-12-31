@@ -12,7 +12,7 @@
 // own window. Privileged `dev.*` operations do NOT register here — they belong
 // to the authenticated Dev Runtime channel under src/dev-runtime/.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { version as packagedVersion } from '../../package.json'
 import {
@@ -157,6 +157,18 @@ function contentId(value: unknown): string {
   if (!CONTENT_ID_PATTERN.test(id)) throw new Error('invalid content id')
   return id
 }
+
+/** The identity of a local-content file, so a cached read is reused only while it is unchanged. */
+function localContentFileIdentity(path: string): string | undefined {
+  try {
+    const stat = statSync(path, { bigint: true })
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+  } catch {
+    return undefined
+  }
+}
+
+const searchCacheKey = (workspaceId: string, id: string) => `${workspaceId}\0${id}`
 
 /**
  * Shell-side defense in depth for `desktop_auth_start`: the client validates
@@ -898,6 +910,69 @@ export function createCommandSurface(
     id: string
     workspaceId: string
   }
+  /** Parsed and normalized index, reused while index.json is the same file. */
+  let indexSnapshot: Readonly<{ identity: string; index: Record<string, ContentRef> }> | undefined
+  /**
+   * Folded text and snippet prefix of sealed records, reused across palette searches while their
+   * index revision and sealed file identity stay the same. Bounded so a large private store cannot
+   * grow shell memory without limit, and only held in memory (never written beside the index).
+   */
+  const SEARCH_CACHE_MAX_ENTRIES = 4096
+  const SEARCH_CACHE_MAX_CHARS = 4_000_000
+  type SearchCacheEntry = Readonly<{
+    id: string
+    workspaceId: string
+    revision: unknown
+    identity: string
+    folded: string
+    snippet: string
+  }>
+  const searchCache = new Map<string, SearchCacheEntry>()
+  let searchCacheChars = 0
+  let searchCacheKeyIdentity: string | undefined
+  function forgetSearchEntry(workspaceId: string, id: string): void {
+    const key = searchCacheKey(workspaceId, id)
+    const entry = searchCache.get(key)
+    if (!entry) return
+    searchCache.delete(key)
+    searchCacheChars -= entry.folded.length + entry.snippet.length
+  }
+  function clearSearchCache(): void {
+    searchCache.clear()
+    searchCacheChars = 0
+    searchCacheKeyIdentity = undefined
+  }
+  function refreshSearchCacheKeyIdentity(): void {
+    const identity = localContentFileIdentity(keyFile)
+    if (identity === searchCacheKeyIdentity) return
+    searchCache.clear()
+    searchCacheChars = 0
+    searchCacheKeyIdentity = identity
+  }
+  function pruneSearchCache(index: Record<string, ContentRef>): void {
+    for (const [key, entry] of searchCache) {
+      const ref = index[entry.id]
+      if (!ref || ref.workspaceId !== entry.workspaceId || ref.revision !== entry.revision) {
+        searchCache.delete(key)
+        searchCacheChars -= entry.folded.length + entry.snippet.length
+      }
+    }
+  }
+  function rememberSearchEntry(entry: SearchCacheEntry): void {
+    const chars = entry.folded.length + entry.snippet.length
+    if (chars > SEARCH_CACHE_MAX_CHARS) return
+    searchCache.set(searchCacheKey(entry.workspaceId, entry.id), entry)
+    searchCacheChars += chars
+    for (const [key, oldest] of searchCache) {
+      if (
+        searchCache.size <= SEARCH_CACHE_MAX_ENTRIES &&
+        searchCacheChars <= SEARCH_CACHE_MAX_CHARS
+      )
+        break
+      searchCache.delete(key)
+      searchCacheChars -= oldest.folded.length + oldest.snippet.length
+    }
+  }
   function contentIndex(): Record<string, ContentRef> {
     // An index that cannot be read throws: read as empty, the next write would drop every record.
     // A damaged one is kept aside, and the records still whole in it are used.
@@ -910,9 +985,41 @@ export function createCommandSurface(
     }
     return index
   }
+  function cachedContentIndex(): Record<string, ContentRef> {
+    const identity = localContentFileIdentity(contentIndexFile)
+    if (identity !== undefined && indexSnapshot?.identity === identity) return indexSnapshot.index
+    const index = contentIndex()
+    indexSnapshot = identity === undefined ? undefined : { identity, index }
+    pruneSearchCache(index)
+    return index
+  }
+  function sealedSearchText(
+    ref: ContentRef,
+    sealedPath: string
+  ): Readonly<{ folded: string; snippet: string }> {
+    const key = searchCacheKey(ref.workspaceId, ref.id)
+    const identity = localContentFileIdentity(sealedPath)
+    if (identity !== undefined) {
+      const cached = searchCache.get(key)
+      if (cached && cached.identity === identity && cached.revision === ref.revision) return cached
+    }
+    forgetSearchEntry(ref.workspaceId, ref.id)
+    const plaintext = open(readFileSync(sealedPath, 'utf8'))
+    const entry: SearchCacheEntry = {
+      id: ref.id,
+      workspaceId: ref.workspaceId,
+      revision: ref.revision,
+      identity: identity ?? '',
+      folded: plaintext.toLowerCase(),
+      snippet: plaintext.slice(0, 160),
+    }
+    if (identity !== undefined) rememberSearchEntry(entry)
+    return entry
+  }
   function writeContentIndex(index: Record<string, ContentRef>): void {
     writeFileAtomicSync(contentIndexFile, JSON.stringify(index))
     copyContentIndex(contentDir, index)
+    indexSnapshot = undefined
   }
   // The app can be stopped between a delete's two writes. Finish it, or the record fails every read.
   try {
@@ -1071,7 +1178,13 @@ export function createCommandSurface(
     const authorized = options?.authorizedWorkspaceId?.()
     if (typeof value !== 'string' || !value || !authorized || value !== authorized)
       throw new Error('local_content_unavailable')
-    options?.assertWorkspaceActive?.(value)
+    try {
+      options?.assertWorkspaceActive?.(value)
+    } catch (error) {
+      // A cleanup fence must not leave decrypted search text reachable in shell memory.
+      clearSearchCache()
+      throw error
+    }
     return value
   }
 
@@ -1444,17 +1557,18 @@ export function createCommandSurface(
         rmSync(join(contentDir, `${id}.sealed`), { force: true })
         throw error
       }
+      forgetSearchEntry(workspaceId, id)
       return ref
     },
     local_content_read: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
       const workspaceId = localContentWorkspace(input.workspaceId)
       const id = contentId(input.contentId)
-      const ref = contentIndex()[id]
+      const ref = cachedContentIndex()[id]
       if (!ref) return null
       localContentRefInWorkspace(ref, workspaceId)
       const plaintext = open(readFileSync(join(contentDir, `${id}.sealed`), 'utf8'))
-      return { contentRef: ref, plaintext }
+      return { contentRef: { ...ref }, plaintext }
     },
     // These handlers perform the revision check and all file writes synchronously
     // in one shell process; no await can interleave another command between them.
@@ -1481,6 +1595,8 @@ export function createCommandSurface(
       }
       record.replace()
       copyContentIndex(contentDir, index)
+      indexSnapshot = undefined
+      forgetSearchEntry(workspaceId, id)
       return ref
     },
     local_content_delete: (args) => {
@@ -1496,27 +1612,29 @@ export function createCommandSurface(
       rmSync(join(contentDir, `${id}.sealed`), { force: true })
       delete index[id]
       writeContentIndex(index)
+      forgetSearchEntry(workspaceId, id)
       return null
     },
     local_content_search: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
       const workspaceId = localContentWorkspace(input.workspaceId)
+      refreshSearchCacheKeyIdentity()
       const query = String(input.query ?? '').toLowerCase()
       const limit = localContentSearchLimit(input.limit)
       const results: Array<Record<string, unknown>> = []
-      for (const ref of Object.values(contentIndex())) {
+      for (const ref of Object.values(cachedContentIndex())) {
         // Stop decrypting once the page is full.
         if (results.length >= limit) break
         if (ref?.workspaceId !== workspaceId) continue
         try {
-          const plaintext = open(readFileSync(join(contentDir, `${ref.id}.sealed`), 'utf8'))
-          if (!query || plaintext.toLowerCase().includes(query)) {
+          const text = sealedSearchText(ref, join(contentDir, `${ref.id}.sealed`))
+          if (!query || text.folded.includes(query)) {
             results.push({
               contentId: ref.id,
               contentType: ref.contentType,
               messageId: ref.messageId,
               taskId: ref.taskId,
-              snippet: plaintext.slice(0, 160),
+              snippet: text.snippet,
             })
           }
         } catch {
