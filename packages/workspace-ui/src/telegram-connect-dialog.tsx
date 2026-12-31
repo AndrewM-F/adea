@@ -7,7 +7,7 @@ import type {
   MessagingProvider,
 } from '@adea-ai/api-client'
 import type { AgentSummary } from '@adea-ai/types'
-import { createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { JSX } from '@solidjs/web'
 
@@ -21,6 +21,13 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 
 import { KEYRING_REFUSED } from './keyring-refused'
 import { ServiceMark } from './service-mark'
+import {
+  type AgentChoicesProjection,
+  type MessagingConnectionsView,
+  projectAgentChoices,
+  projectMessagingConnections,
+  refreshMessagingConnections,
+} from './telegram-connect-model'
 
 export const MESSAGING_PROVIDER_NAMES: Readonly<Record<MessagingProvider, string>> = {
   telegram: 'Telegram',
@@ -77,6 +84,8 @@ export function messagingActivityLabel(provider: MessagingProvider, activity: Me
 
 /** One whose record is damaged can only be disconnected. */
 const manageable = (row: MessagingConnection) => row.activity !== 'damaged'
+
+const NO_ROWS: readonly MessagingConnection[] = []
 
 function problem(provider: MessagingProvider, cause: unknown) {
   const name = MESSAGING_PROVIDER_NAMES[provider]
@@ -252,13 +261,11 @@ export function MessagingConnectDialog(
       const next = await props.service.list(id)
       if (revision === loadRevision) {
         setLoadFailed(false)
-        // A link or code that has just run out is no longer offered.
-        const ranOut = (latest: MessagingConnections | undefined) =>
-          latest !== undefined &&
-          rows(latest).some((row) => !row.paired && row.activity === 'expired')
         const before = state()
-        if (before && ranOut(next) && !ranOut(before)) setPairing(undefined)
-        if (JSON.stringify(next) !== JSON.stringify(before)) setState(next)
+        const refresh = refreshMessagingConnections(before, next, props.provider)
+        // A link or code that has just run out is no longer offered.
+        if (before && refresh.changed && refresh.ranOut && !refresh.wasRanOut) setPairing(undefined)
+        if (refresh.changed) setState(refresh.connections)
       }
     } catch {
       if (revision === loadRevision) setLoadFailed(true)
@@ -314,9 +321,25 @@ export function MessagingConnectDialog(
     )
   }
 
-  const agentName = () => props.agents.find((agent) => agent.id === agentId())?.name ?? 'your Agent'
-  const rows = (latest: MessagingConnections) =>
-    latest.bindings.filter((row) => row.provider === props.provider)
+  // A fresh list with identical ids and names keeps the picker options and their DOM.
+  let agentChoicesCache: AgentChoicesProjection | undefined
+  const agentChoices = createMemo(() => {
+    agentChoicesCache = projectAgentChoices(props.agents, agentChoicesCache)
+    return agentChoicesCache
+  })
+  const agentName = () => agentChoices().names.get(agentId()) ?? 'your Agent'
+  // One pass per changed snapshot; an unchanged provider slice keeps its rows array and row objects.
+  let connectionsViewCache: MessagingConnectionsView | undefined
+  const connectionsView = createMemo(() => {
+    const latest = state()
+    if (!latest) {
+      connectionsViewCache = undefined
+      return undefined
+    }
+    connectionsViewCache = projectMessagingConnections(latest, props.provider, connectionsViewCache)
+    return connectionsViewCache
+  })
+  const rows = () => connectionsView()?.rows ?? NO_ROWS
 
   return (
     <ModalDialog
@@ -345,7 +368,7 @@ export function MessagingConnectDialog(
                 setAgentId(picked)
                 void refetch(picked)
               }}
-              options={props.agents.map((agent) => ({ value: agent.id, label: agent.name }))}
+              options={agentChoices().options}
             />
           </FormField>
         </Show>
@@ -353,7 +376,7 @@ export function MessagingConnectDialog(
         <Show when={state()}>
           {(latest) => (
             <Show
-              when={rows(latest()).length}
+              when={rows().length}
               fallback={
                 <Show
                   when={available(latest())}
@@ -421,7 +444,7 @@ export function MessagingConnectDialog(
                 </Show>
               }
             >
-              <For each={rows(latest())} keyed={(row) => row.id}>
+              <For each={rows()} keyed={(row) => row.id}>
                 {(row) => (
                   <section class="flex flex-col gap-3">
                     <div class="flex min-w-0 items-center gap-3">
