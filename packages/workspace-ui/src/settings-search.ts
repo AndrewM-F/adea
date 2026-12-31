@@ -2,14 +2,9 @@
 // in and the words they might use for it; the command palette ranks it and a pick opens the
 // section and flashes the row (see `settings-highlight.ts`). A test reads the panels' sources and
 // fails when an entry names a label no panel renders, so a renamed row cannot leave a dead link.
-import { settingsPageContributions } from '@adea-ai/app-sdk/registry'
+import { registeredApps, settingsPageContributions } from '@adea-ai/app-sdk/registry'
 import { defaultShortcuts, shortcutRows } from '@adea-ai/dev-view/shortcuts'
-import {
-  settingsDeviceWorkspace,
-  settingsPageLabel,
-  settingsSections,
-  type SettingsSection,
-} from './settings-section'
+import { settingsDeviceWorkspace, settingsSections, type SettingsSection } from './settings-section'
 
 /** A section id the table names: Adea's own, or the framework's Appearance. */
 type SettingsSearchSection = SettingsSection | 'appearance'
@@ -30,10 +25,6 @@ export type SettingsSearchEntry = Readonly<{
   /** Only on the page of a workspace that lives on this device, or only on that of an account's. */
   on?: 'device' | 'account'
 }>
-
-/** A section's name as Settings lists it: its page's label (the framework's own Appearance). */
-export const settingsSectionName = (section: string): string =>
-  section === 'appearance' ? 'Appearance' : (settingsPageLabel(section) ?? section)
 
 const kebab = (text: string) =>
   text
@@ -497,57 +488,272 @@ export const settingsSearchEntries: readonly SettingsSearchEntry[] = [
   ...shortcutEntries,
 ]
 
-/** The pages other apps add: each page, and the fields of one drawn from an app's settings. */
-const appEntries = (): readonly SettingsSearchEntry[] =>
-  settingsPageContributions()
-    .filter((page) => !(settingsSections as readonly string[]).includes(page.key))
-    .flatMap((page) => {
-      const entry = (id: string, label: string, keywords: readonly string[]) => ({
-        id: `${page.key}.${id}`,
-        section: page.key,
-        label,
-        title: label,
-        keywords,
-        flash: page.fields !== undefined,
-      })
-      return [
-        entry('page', page.label, [page.app.name]),
-        ...(page.fields ?? []).map((field) =>
-          entry(`field-${field.key}`, field.label, [page.app.name])
-        ),
-      ]
-    })
+/** Counters for hermetic audit tests and benchmarks; disabled (undefined) on the normal path. */
+export type SettingsSearchAudit = Readonly<{
+  indexBuilds: number
+  preparedEntries: number
+  entryScans: number
+  queryFolds: number
+  fieldFolds: number
+  sectionFolds: number
+  wordSplits: number
+  tieBreaks: number
+  scoreObjects: number
+  queryAllocations: number
+  cacheHits: number
+}>
 
-/** Everything there is to find now: no row that the open workspace's page leaves out. */
-const searchable = (): readonly SettingsSearchEntry[] => {
-  const onDevice = settingsDeviceWorkspace()
-  const here = settingsSearchEntries.filter(
-    ({ on }) => on === undefined || onDevice === undefined || (on === 'device') === onDevice
-  )
-  return [...here, ...appEntries()]
+type AuditCounters = { -readonly [Key in keyof SettingsSearchAudit]: number }
+
+let activeAudit: AuditCounters | undefined
+
+const zeroAudit = (): AuditCounters => ({
+  indexBuilds: 0,
+  preparedEntries: 0,
+  entryScans: 0,
+  queryFolds: 0,
+  fieldFolds: 0,
+  sectionFolds: 0,
+  wordSplits: 0,
+  tieBreaks: 0,
+  scoreObjects: 0,
+  queryAllocations: 0,
+  cacheHits: 0,
+})
+
+export function startSettingsSearchAudit(): void {
+  activeAudit = zeroAudit()
 }
 
-const words = (text: string) =>
-  text
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
+export function stopSettingsSearchAudit(): SettingsSearchAudit {
+  const audit = activeAudit ?? zeroAudit()
+  activeAudit = undefined
+  return { ...audit }
+}
+
+const foldQuery = (text: string): string => {
+  if (activeAudit !== undefined) activeAudit.queryFolds += 1
+  return text.toLowerCase()
+}
+
+const foldField = (text: string): string => {
+  if (activeAudit !== undefined) activeAudit.fieldFolds += 1
+  return text.toLowerCase()
+}
+
+const foldSection = (text: string): string => {
+  if (activeAudit !== undefined) activeAudit.sectionFolds += 1
+  return text.toLowerCase()
+}
+
+type AppsSnapshot = ReturnType<typeof registeredApps>
+type PagesSnapshot = ReturnType<typeof settingsPageContributions>
+type SectionInfo = Readonly<{
+  pages: PagesSnapshot
+  labels: ReadonlyMap<string, string>
+  lower: Map<string, string>
+}>
+
+// Registry contributions only change when `registeredApps()` publishes a fresh frozen array, so
+// pages, section labels and folded section names are derived once per registry snapshot.
+const sectionInfos = new WeakMap<AppsSnapshot, SectionInfo>()
+
+function sectionInfoFor(apps: AppsSnapshot): SectionInfo {
+  const cached = sectionInfos.get(apps)
+  if (cached !== undefined) return cached
+  const pages = settingsPageContributions(apps)
+  const labels = new Map<string, string>()
+  for (const page of pages) if (!labels.has(page.key)) labels.set(page.key, page.label)
+  const info: SectionInfo = { pages, labels, lower: new Map() }
+  sectionInfos.set(apps, info)
+  return info
+}
+
+const sectionNameFor = (info: SectionInfo, section: string): string =>
+  section === 'appearance' ? 'Appearance' : (info.labels.get(section) ?? section)
+
+const sectionLowerFor = (info: SectionInfo, section: string): string => {
+  const cached = info.lower.get(section)
+  if (cached !== undefined) return cached
+  const lower = foldSection(sectionNameFor(info, section))
+  info.lower.set(section, lower)
+  return lower
+}
+
+/** A section's name as Settings lists it: its page's label (the framework's own Appearance). */
+export const settingsSectionName = (section: string): string =>
+  section === 'appearance'
+    ? 'Appearance'
+    : (sectionInfoFor(registeredApps()).labels.get(section) ?? section)
+
+type PreparedText = Readonly<{
+  lower: string
+  words: readonly string[]
+}>
+
+type PreparedContent = Readonly<{
+  label: PreparedText
+  title: PreparedText
+  keywords: readonly PreparedText[]
+}>
+
+const WORD_SEPARATOR = /[^a-z0-9]+/
+const NO_KEYWORDS: readonly PreparedText[] = []
+const preparedContents = new WeakMap<SettingsSearchEntry, PreparedContent>()
+
+const prepareText = (
+  text: string,
+  strings: Map<string, PreparedText> | undefined
+): PreparedText => {
+  const cached = strings?.get(text)
+  if (cached !== undefined) return cached
+  const lower = foldField(text)
+  if (activeAudit !== undefined) activeAudit.wordSplits += 1
+  const prepared: PreparedText = { lower, words: lower.split(WORD_SEPARATOR).filter(Boolean) }
+  strings?.set(text, prepared)
+  return prepared
+}
+
+const prepareContent = (
+  entry: SettingsSearchEntry,
+  strings?: Map<string, PreparedText>
+): PreparedContent => {
+  const cached = preparedContents.get(entry)
+  if (cached !== undefined) return cached
+  const label = prepareText(entry.label, strings)
+  const title = entry.title === entry.label ? label : prepareText(entry.title, strings)
+  const keywords =
+    entry.keywords.length === 0
+      ? NO_KEYWORDS
+      : entry.keywords.map((keyword) => prepareText(keyword, strings))
+  const content: PreparedContent = { label, title, keywords }
+  preparedContents.set(entry, content)
+  if (activeAudit !== undefined) activeAudit.preparedEntries += 1
+  return content
+}
+
+type IndexedEntry = Readonly<{
+  entry: SettingsSearchEntry
+  content: PreparedContent
+  sectionLower: string
+}>
+
+type SettingsSearchIndex = Readonly<{
+  apps: AppsSnapshot
+  device: boolean | undefined
+  entries: readonly IndexedEntry[]
+  byResultId: ReadonlyMap<string, SettingsSearchEntry>
+  queries: Map<string, readonly SettingsSearchEntry[]>
+}>
+
+const knownSettingsSections = new Set<string>(settingsSections)
+let cachedIndex: SettingsSearchIndex | undefined
+
+/** The pages other apps add: each page, and the fields of one drawn from an app's settings. */
+function buildIndex(apps: AppsSnapshot, device: boolean | undefined): SettingsSearchIndex {
+  if (activeAudit !== undefined) activeAudit.indexBuilds += 1
+  const info = sectionInfoFor(apps)
+  const strings = new Map<string, PreparedText>()
+  const entries: IndexedEntry[] = []
+  const byResultId = new Map<string, SettingsSearchEntry>()
+  const add = (entry: SettingsSearchEntry) => {
+    const indexed: IndexedEntry = {
+      entry,
+      content: prepareContent(entry, strings),
+      sectionLower: sectionLowerFor(info, entry.section),
+    }
+    entries.push(indexed)
+    const resultId = `setting:${entry.id}`
+    if (!byResultId.has(resultId)) byResultId.set(resultId, entry)
+  }
+  for (const entry of settingsSearchEntries) {
+    if (entry.on === undefined || device === undefined || (entry.on === 'device') === device)
+      add(entry)
+  }
+  for (const page of info.pages) {
+    if (knownSettingsSections.has(page.key)) continue
+    const flash = page.fields !== undefined
+    const keywords = [page.app.name]
+    add({
+      id: `${page.key}.page`,
+      section: page.key,
+      label: page.label,
+      title: page.label,
+      keywords,
+      flash,
+    })
+    for (const field of page.fields ?? []) {
+      add({
+        id: `${page.key}.field-${field.key}`,
+        section: page.key,
+        label: field.label,
+        title: field.label,
+        keywords,
+        flash,
+      })
+    }
+  }
+  return { apps, device, entries, byResultId, queries: new Map() }
+}
+
+/** Everything there is to find now: kept until the open workspace or installed apps change. */
+function currentIndex(): SettingsSearchIndex {
+  const device = settingsDeviceWorkspace()
+  const apps = registeredApps()
+  if (cachedIndex !== undefined && cachedIndex.apps === apps && cachedIndex.device === device)
+    return cachedIndex
+  cachedIndex = buildIndex(apps, device)
+  return cachedIndex
+}
 
 /** How well `text` answers `needle`, 0 for no match: exact, prefix, word prefix, substring. */
-function textScore(needle: string, text: string): number {
-  const haystack = text.toLowerCase()
+function textScore(needle: string, text: PreparedText): number {
+  const haystack = text.lower
   if (haystack === needle) return 100
   if (haystack.startsWith(needle)) return 90
-  if (words(haystack).some((word) => word.startsWith(needle))) return 80
+  if (text.words.some((word) => word.startsWith(needle))) return 80
   if (haystack.includes(needle)) return 70
   return 0
 }
 
 /** Letters of `needle` appear in order in `text`; typo tolerance for a label only. */
-function inOrder(needle: string, text: string): boolean {
+function inOrder(needle: string, lower: string): boolean {
   let cursor = 0
-  for (const character of text.toLowerCase()) if (character === needle[cursor]) cursor += 1
+  for (const character of lower) {
+    if (character !== needle[cursor]) continue
+    cursor += 1
+    if (cursor === needle.length) return true
+  }
   return cursor === needle.length
+}
+
+/** Score a prepared entry except for its section check, which only a text miss needs. */
+const SECTION_CHECK = -1
+function scoreContent(needle: string, content: PreparedContent): number {
+  let label = textScore(needle, content.label)
+  if (label < 100) {
+    const title = textScore(needle, content.title)
+    if (title > label) label = title
+  }
+  if (label === 100) return 100
+  let keyword = 0
+  for (const candidate of content.keywords) {
+    const score = textScore(needle, candidate)
+    if (score > keyword) {
+      keyword = score
+      if (keyword === 100) break
+    }
+  }
+  // A synonym ranks with a label but a label that is the term wins a tie.
+  const best = Math.max(label, keyword > 0 ? keyword - 1 : 0)
+  if (best > 0) return best
+  if (needle.length >= 3 && inOrder(needle, content.label.lower)) return 40
+  return SECTION_CHECK
+}
+
+const scoreIndexed = (needle: string, indexed: IndexedEntry): number => {
+  const score = scoreContent(needle, indexed.content)
+  return score === SECTION_CHECK ? (indexed.sectionLower.includes(needle) ? 20 : 0) : score
 }
 
 /**
@@ -556,30 +762,12 @@ function inOrder(needle: string, text: string): boolean {
  * name cannot match by scattering letters.
  */
 export function scoreSetting(query: string, entry: SettingsSearchEntry): number {
-  const needle = query.trim().toLowerCase()
+  const needle = foldQuery(query.trim())
   if (needle.length === 0) return 0
-  const label = Math.max(textScore(needle, entry.label), textScore(needle, entry.title))
-  let keyword = 0
-  for (const candidate of entry.keywords) {
-    const score = textScore(needle, candidate)
-    if (score > keyword) keyword = score
-  }
-  // A synonym ranks with a label but a label that is the term wins a tie.
-  const best = Math.max(label, keyword > 0 ? keyword - 1 : 0)
-  if (best > 0) return best
-  if (needle.length >= 3 && inOrder(needle, entry.label)) return 40
-  const section = settingsSectionName(entry.section).toLowerCase()
-  return section.includes(needle) ? 20 : 0
-}
-
-/** The best matches for a query, best first. Entries tie-break on their title. */
-export function searchSettings(query: string, limit = 6): readonly SettingsSearchEntry[] {
-  return searchable()
-    .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
-    .filter(({ score }) => score > 0)
-    .toSorted((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
-    .slice(0, limit)
-    .map(({ entry }) => entry)
+  const score = scoreContent(needle, prepareContent(entry))
+  if (score !== SECTION_CHECK) return score
+  const info = sectionInfoFor(registeredApps())
+  return sectionLowerFor(info, entry.section).includes(needle) ? 20 : 0
 }
 
 /** The lowest score a label, title or keyword earns by containing the query (a synonym's 70 − 1). */
@@ -588,24 +776,184 @@ const TEXT_MATCH = 69
 /** 0 for a label, title or keyword match, 1 for a section name match, 2 for letters in order. */
 const tier = (score: number) => (score >= TEXT_MATCH ? 0 : score === 20 ? 1 : 2)
 
+const QUERY_CACHE_LIMIT = 64
+const TOP_K_LIMIT = 64
+
+const isBoundedLimit = (limit: number): boolean =>
+  Number.isInteger(limit) && limit > 0 && limit <= TOP_K_LIMIT
+
+const compareScored = (
+  leftScore: number,
+  left: SettingsSearchEntry,
+  rightScore: number,
+  right: SettingsSearchEntry
+): number => {
+  const byScore = rightScore - leftScore
+  if (byScore !== 0) return byScore
+  if (left.title === right.title) return 0
+  if (activeAudit !== undefined) activeAudit.tieBreaks += 1
+  return left.title.localeCompare(right.title)
+}
+
+/** Keeps the best `capacity` candidates in rank order without sorting or storing the rest. */
+function insertRanked(
+  entries: SettingsSearchEntry[],
+  scores: number[],
+  entry: SettingsSearchEntry,
+  score: number,
+  capacity: number
+): void {
+  const count = entries.length
+  if (
+    count === capacity &&
+    compareScored(score, entry, scores[count - 1]!, entries[count - 1]!) >= 0
+  )
+    return
+  let low = 0
+  let high = count
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (compareScored(score, entry, scores[mid]!, entries[mid]!) < 0) high = mid
+    else low = mid + 1
+  }
+  if (low >= capacity) return
+  if (count < capacity) {
+    entries.push(entry)
+    scores.push(score)
+    for (let i = count; i > low; i--) {
+      entries[i] = entries[i - 1]!
+      scores[i] = scores[i - 1]!
+    }
+  } else {
+    for (let i = count - 1; i > low; i--) {
+      entries[i] = entries[i - 1]!
+      scores[i] = scores[i - 1]!
+    }
+  }
+  entries[low] = entry
+  scores[low] = score
+}
+
+const cacheResult = (
+  index: SettingsSearchIndex,
+  key: string,
+  result: readonly SettingsSearchEntry[]
+): readonly SettingsSearchEntry[] => {
+  if (index.queries.size >= QUERY_CACHE_LIMIT) {
+    const oldest = index.queries.keys().next().value
+    if (oldest !== undefined) index.queries.delete(oldest)
+  }
+  index.queries.set(key, result)
+  return result
+}
+
+/** The best matches for a query, best first. Entries tie-break on their title. */
+export function searchSettings(query: string, limit = 6): readonly SettingsSearchEntry[] {
+  const needle = foldQuery(query.trim())
+  const index = currentIndex()
+  if (needle.length === 0 || limit === 0) return []
+  const cacheKey = `all\0${String(limit)}\0${needle}`
+  const cached = index.queries.get(cacheKey)
+  if (cached !== undefined) {
+    if (activeAudit !== undefined) activeAudit.cacheHits += 1
+    return cached
+  }
+  if (activeAudit !== undefined) activeAudit.entryScans += index.entries.length
+  let result: readonly SettingsSearchEntry[]
+  if (isBoundedLimit(limit)) {
+    const entries: SettingsSearchEntry[] = []
+    const scores: number[] = []
+    if (activeAudit !== undefined) activeAudit.queryAllocations += 2
+    for (const item of index.entries) {
+      const score = scoreIndexed(needle, item)
+      if (score > 0) insertRanked(entries, scores, item.entry, score, limit)
+    }
+    result = entries
+  } else {
+    const matches: { entry: SettingsSearchEntry; score: number }[] = []
+    if (activeAudit !== undefined) activeAudit.queryAllocations += 1
+    for (const item of index.entries) {
+      const score = scoreIndexed(needle, item)
+      if (score <= 0) continue
+      matches.push({ entry: item.entry, score })
+      if (activeAudit !== undefined) {
+        activeAudit.scoreObjects += 1
+        activeAudit.queryAllocations += 1
+      }
+    }
+    const sorted = matches.toSorted((left, right) =>
+      compareScored(left.score, left.entry, right.score, right.entry)
+    )
+    result = sorted.slice(0, limit).map(({ entry }) => entry)
+    if (activeAudit !== undefined) activeAudit.queryAllocations += 3
+  }
+  return cacheResult(index, cacheKey, result)
+}
+
 /**
  * The Settings sidebar's results: only the closest kind of match there is. Entries whose label,
  * title or a keyword contains the query (or a word starting with it) win; failing those, entries
  * of a section whose name contains it; failing those, labels with the query's letters in order.
  */
 export function searchSettingsStrict(query: string, limit = 12): readonly SettingsSearchEntry[] {
-  const scored = searchable()
-    .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
-    .filter(({ score }) => score > 0)
-  const best = Math.min(...scored.map(({ score }) => tier(score)))
-  return scored
-    .filter(({ score }) => tier(score) === best)
-    .toSorted((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
-    .slice(0, limit)
-    .map(({ entry }) => entry)
+  const needle = foldQuery(query.trim())
+  const index = currentIndex()
+  if (needle.length === 0 || limit === 0) return []
+  const cacheKey = `strict\0${String(limit)}\0${needle}`
+  const cached = index.queries.get(cacheKey)
+  if (cached !== undefined) {
+    if (activeAudit !== undefined) activeAudit.cacheHits += 1
+    return cached
+  }
+  if (activeAudit !== undefined) activeAudit.entryScans += index.entries.length
+  let result: readonly SettingsSearchEntry[]
+  if (isBoundedLimit(limit)) {
+    const entries: SettingsSearchEntry[] = []
+    const scores: number[] = []
+    let bestTier = 3
+    if (activeAudit !== undefined) activeAudit.queryAllocations += 2
+    for (const item of index.entries) {
+      const score = scoreIndexed(needle, item)
+      if (score <= 0) continue
+      const matchTier = tier(score)
+      if (matchTier > bestTier) continue
+      if (matchTier < bestTier) {
+        bestTier = matchTier
+        entries.length = 0
+        scores.length = 0
+      }
+      insertRanked(entries, scores, item.entry, score, limit)
+    }
+    result = entries
+  } else {
+    const matches: { entry: SettingsSearchEntry; score: number }[] = []
+    let bestTier = 3
+    if (activeAudit !== undefined) activeAudit.queryAllocations += 1
+    for (const item of index.entries) {
+      const score = scoreIndexed(needle, item)
+      if (score <= 0) continue
+      const matchTier = tier(score)
+      if (matchTier > bestTier) continue
+      if (matchTier < bestTier) {
+        bestTier = matchTier
+        matches.length = 0
+      }
+      matches.push({ entry: item.entry, score })
+      if (activeAudit !== undefined) {
+        activeAudit.scoreObjects += 1
+        activeAudit.queryAllocations += 1
+      }
+    }
+    const sorted = matches.toSorted((left, right) =>
+      compareScored(left.score, left.entry, right.score, right.entry)
+    )
+    result = sorted.slice(0, limit).map(({ entry }) => entry)
+    if (activeAudit !== undefined) activeAudit.queryAllocations += 3
+  }
+  return cacheResult(index, cacheKey, result)
 }
 
 /** The palette result id for an entry, and the entry an id names. */
 export const settingResultId = (entry: SettingsSearchEntry) => `setting:${entry.id}`
 export const settingForResultId = (id: string): SettingsSearchEntry | undefined =>
-  id.startsWith('setting:') ? searchable().find((entry) => `setting:${entry.id}` === id) : undefined
+  id.startsWith('setting:') ? currentIndex().byResultId.get(id) : undefined
