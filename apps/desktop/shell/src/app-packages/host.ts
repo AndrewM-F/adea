@@ -45,6 +45,7 @@ import {
   MAX_CATALOG_ICON_BYTES,
   verifyCatalog,
   type CatalogBody,
+  type CatalogEntry,
   type CatalogRevocation,
 } from './catalog'
 import { fetchBytes, fetchJson, SourceFetchError } from './fetch'
@@ -857,8 +858,9 @@ export function createAppPackagesHost(
 
   function applyRevocations(): void {
     const removed: string[] = []
+    const adeaSourceList = adeaSources()
     for (const app of installer.list()) {
-      const adea = adeaRevocation(app.id, app.version)
+      const adea = adeaRevocation(app.id, app.version, adeaSourceList)
       const revocation = adea ?? sourceRevocation(app.source, app.id, app.version)
       if (!revocation) continue
       stopSidecars(app.id)
@@ -888,17 +890,21 @@ export function createAppPackagesHost(
   }
 
   /** Adea's revocation of this id (or this id and version), from the catalogs read so far. */
-  function adeaRevocation(id: string, version: string) {
-    for (const source of adeaSources()) {
+  function adeaRevocation(id: string, version: string, adea: readonly AppSource[] = adeaSources()) {
+    for (const source of adea) {
       const revocation = sourceRevocation(source.id, id, version)
       if (revocation) return revocation
     }
     return null
   }
 
-  function latestAllowed(catalog: CatalogBody, id: string) {
+  function latestAllowed(
+    catalog: CatalogBody,
+    id: string,
+    adea: readonly AppSource[] = adeaSources()
+  ) {
     return latestEntry(catalog, id, options.adeaVersion, (entry) =>
-      Boolean(adeaRevocation(entry.id, entry.version))
+      Boolean(adeaRevocation(entry.id, entry.version, adea))
     )
   }
 
@@ -921,11 +927,14 @@ export function createAppPackagesHost(
     applyRevocations()
   }
 
-  function readLoadRevocations(apps: readonly InstalledApp[]) {
+  function readLoadRevocations(
+    apps: readonly InstalledApp[],
+    allSources: readonly AppSource[] = sources.list()
+  ) {
     if (apps.length === 0) return
     const appSources = new Set(apps.map((app) => app.source))
     return readDueRevocations(
-      sources.list().filter((source) => source.kind === 'adea' || appSources.has(source.id)),
+      allSources.filter((source) => source.kind === 'adea' || appSources.has(source.id)),
       REVOCATION_LOAD_TIMEOUT_MS
     )
   }
@@ -940,8 +949,10 @@ export function createAppPackagesHost(
    * community source signs too, but only to prove its catalog and archives are the ones Adea
    * published: nobody reviewed those apps, so they install as unverified.
    */
-  function sourceVerified(sourceId: string): boolean {
-    const source = sources.get(sourceId)
+  function sourceVerified(
+    sourceId: string,
+    source: AppSource | undefined = sources.get(sourceId)
+  ): boolean {
     return (
       source !== undefined &&
       (source.kind === 'adea' || source.kind === 'private') &&
@@ -960,10 +971,15 @@ export function createAppPackagesHost(
    * True when the owner needn't be asked to trust the publisher: Adea's and the owner's own
    * apps, apps from a source whose signature checked, and publishers trusted before.
    */
-  function publisherTrusted(source: string, publisher: string, origin?: string): boolean {
+  function publisherTrusted(
+    source: string,
+    publisher: string,
+    origin?: string,
+    resolvedSource: AppSource | undefined = sources.get(source)
+  ): boolean {
     return (
       appRuntime(source) === 'page' ||
-      sourceVerified(source) ||
+      sourceVerified(source, resolvedSource) ||
       trust.publisherTrusted(trustKey(source, publisher, origin))
     )
   }
@@ -1201,14 +1217,25 @@ export function createAppPackagesHost(
   }
 
   function state(): AppLibraryState {
+    const sourceList = sources.list()
+    const sourceById = new Map(sourceList.map((source) => [source.id, source]))
+    const adeaSourceList = sourceList.filter((source) => source.kind === 'adea')
     const installed = new Map(installer.list().map((app) => [app.id, app]))
     const apps = new Map<string, AppLibraryApp>()
-    for (const source of sources.list()) {
+    for (const source of sourceList) {
       const catalog = currentCatalog(source.id)
       if (!catalog) continue
-      for (const id of new Set(catalog.apps.map((entry) => entry.id))) {
+      // Group entries once; each app only considers its own versions instead of scanning the catalog
+      // for every id (catalogs can hold thousands of entries).
+      const entriesById = new Map<string, CatalogEntry[]>()
+      for (const entry of catalog.apps) {
+        const entries = entriesById.get(entry.id)
+        if (entries) entries.push(entry)
+        else entriesById.set(entry.id, [entry])
+      }
+      for (const [id, entries] of entriesById) {
         if (apps.has(id)) continue
-        const entry = latestAllowed(catalog, id)
+        const entry = latestAllowed({ ...catalog, apps: entries }, id, adeaSourceList)
         if (!entry) continue
         const mine = installed.get(id)
         if (mine && mine.source !== source.id) continue
@@ -1225,7 +1252,7 @@ export function createAppPackagesHost(
           description: entry.description,
           kind: entry.kind,
           source: source.id,
-          verified: sourceVerified(source.id),
+          verified: sourceVerified(source.id, source),
           ...(entry.icon && ICON_TYPES.has(extname(entry.icon).toLowerCase())
             ? {
                 icon: `${APP_ICON_ROUTE_PREFIX}${source.id}/${id}/${entry.version}`,
@@ -1240,7 +1267,12 @@ export function createAppPackagesHost(
           },
           ...(mine ? installedState(mine) : {}),
           runtime: mine ? runtimeOf(mine) : appRuntime(source.id),
-          publisherTrusted: publisherTrusted(source.id, entry.publisher, mine?.origin ?? entry.url),
+          publisherTrusted: publisherTrusted(
+            source.id,
+            entry.publisher,
+            mine?.origin ?? entry.url,
+            source
+          ),
           updateAvailable: mine !== undefined && compareSemver(entry.version, mine.version) > 0,
           ...(progress.has(id) ? { progress: { ...progress.get(id)! } } : {}),
         })
@@ -1248,6 +1280,7 @@ export function createAppPackagesHost(
     }
     for (const app of installed.values()) {
       if (apps.has(app.id)) continue
+      const appSource = sourceById.get(app.source)
       apps.set(app.id, {
         id: app.id,
         name: app.manifest.name,
@@ -1255,7 +1288,7 @@ export function createAppPackagesHost(
         description: app.manifest.description,
         kind: app.manifest.kind,
         source: app.source,
-        verified: sourceVerified(app.source),
+        verified: appSource !== undefined && sourceVerified(app.source, appSource),
         ...(app.origin ? { origin: app.origin } : {}),
         permissions: app.manifest.permissions,
         ...installedState(app),
@@ -1265,7 +1298,7 @@ export function createAppPackagesHost(
       })
     }
     return {
-      sources: sources.list().map((source) => ({
+      sources: sourceList.map((source) => ({
         id: source.id,
         name: source.name,
         kind: source.kind,
@@ -1291,7 +1324,7 @@ export function createAppPackagesHost(
     return {
       installed: { version: app.version, grants: app.grants },
       installedPermissions: app.manifest.permissions,
-      ...(installer.verify(app.id).ok ? {} : { damaged: true as const }),
+      ...(installer.verify(app.id, app).ok ? {} : { damaged: true as const }),
       ...(appRuntime(app.source) === 'frame' ? { fullAccess: runtimeOf(app) === 'page' } : {}),
     }
   }
@@ -1719,14 +1752,19 @@ export function createAppPackagesHost(
   /** Installed module apps whose files still verify, for the window to import. */
   async function loadable(): Promise<readonly LoadableApp[]> {
     if (personalRoot !== null) await syncPersonalApps()
-    await readLoadRevocations(installedModules())
+    const sourceList = sources.list()
+    const adeaSourceList = sourceList.filter((source) => source.kind === 'adea')
+    await readLoadRevocations(installedModules(), sourceList)
     return installedModules().flatMap((app) => {
       const entry = app.manifest.module?.entry
       if (app.manifest.kind !== 'module' || !entry || app.manifest.sdk === undefined) return []
-      if (adeaRevocation(app.id, app.version) || sourceRevocation(app.source, app.id, app.version))
+      if (
+        adeaRevocation(app.id, app.version, adeaSourceList) ||
+        sourceRevocation(app.source, app.id, app.version)
+      )
         return []
       if (!policyAllows(policy, app.source, app.id) || suppressed(app)) return []
-      if (!installer.verify(app.id).ok) return []
+      if (!installer.verify(app.id, app).ok) return []
       const beside = `${entry.slice(0, -'.js'.length)}.css`
       const css =
         app.manifest.module?.css ?? (Object.hasOwn(app.files, beside) ? beside : undefined)
@@ -2063,7 +2101,7 @@ export function createAppPackagesHost(
       if (existing.secrets === (secretChanges.get(id) ?? 0)) return existing.ready
       stopRecord(key)
     }
-    if (!installer.verify(id).ok) return { status: 'failed', message: 'files_changed' }
+    if (!installer.verify(id, app).ok) return { status: 'failed', message: 'files_changed' }
     let root: string | undefined
     if (sidecar.scope === 'project') {
       if (!app.grants.includes('project-files') || !project) return { status: 'unavailable' }
