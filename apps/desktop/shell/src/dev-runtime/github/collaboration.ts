@@ -279,6 +279,30 @@ export function createCollaborationHandlers(
     }
   }
 
+  /** A decoration read cached in the shared pull-request read cache. A
+   *  refresh bypasses the warm entry; a failed read is never cached and drops
+   *  any entry a refresh has superseded, so decoration still fails absent
+   *  instead of keeping a stale answer. */
+  async function cachedDecoration<T>(
+    key: string,
+    allowCached: boolean,
+    read: () => Promise<T>
+  ): Promise<T> {
+    if (allowCached) {
+      const hit = cache.get(key)
+      if (hit && ctx.now() - hit.observedAt < ctx.cacheTtlMs) return hit.value as T
+    }
+    const epoch = ctx.reads.epoch
+    try {
+      const value = await read()
+      if (epoch === ctx.reads.epoch) cache.set(key, { value, observedAt: ctx.now() })
+      return value
+    } catch (error) {
+      if (!allowCached) cache.delete(key)
+      throw error
+    }
+  }
+
   async function readSummary(
     parts: Parts,
     options: { refresh: boolean; withBehind: boolean }
@@ -306,13 +330,22 @@ export function createCollaborationHandlers(
     if (!options.withBehind || mapped.summary.state !== 'open') return mapped
     const repoPath = `repos/${parts.owner}/${parts.repo}`
     const base = encodeURIComponent(mapped.summary.baseRef)
+    const keyPrefix = `pr:${parts.owner}/${parts.repo}#${parts.number}`
+    const allowCached = !options.refresh
     const [behindBy, requiredApprovals] = await Promise.all([
-      ctx
-        .ghJson(ctx.apiArgs(ctx.host, `${repoPath}/compare/${base}...${mapped.summary.headSha}`))
-        .then((compare) => num(obj(compare, 'compare').behind_by, 'compare.behind_by'))
+      cachedDecoration(
+        `${keyPrefix}:compare:${base}...${mapped.summary.headSha}`,
+        allowCached,
+        () =>
+          ctx
+            .ghJson(
+              ctx.apiArgs(ctx.host, `${repoPath}/compare/${base}...${mapped.summary.headSha}`)
+            )
+            .then((compare) => num(obj(compare, 'compare').behind_by, 'compare.behind_by'))
+      )
         // Ahead/behind is decoration: a failed compare leaves it absent.
         .catch(() => undefined),
-      readRequiredApprovals(repoPath, base),
+      readRequiredApprovals(repoPath, base, keyPrefix, allowCached),
     ])
     return {
       nodeId: mapped.nodeId,
@@ -330,12 +363,13 @@ export function createCollaborationHandlers(
    *  are decoration: a refused or malformed read leaves the count absent. */
   async function readRequiredApprovals(
     repoPath: string,
-    base: string
+    base: string,
+    keyPrefix: string,
+    allowCached: boolean
   ): Promise<number | undefined> {
     const counts = await Promise.all([
-      ctx
-        .ghJson(ctx.apiArgs(ctx.host, `${repoPath}/rules/branches/${base}`))
-        .then((rules) =>
+      cachedDecoration(`${keyPrefix}:required-approvals:rules:${base}`, allowCached, () =>
+        ctx.ghJson(ctx.apiArgs(ctx.host, `${repoPath}/rules/branches/${base}`)).then((rules) =>
           arr(rules, 'rules')
             .map((rule) => obj(rule, 'rule'))
             .filter((rule) => rule.type === 'pull_request')
@@ -346,21 +380,22 @@ export function createCollaborationHandlers(
               )
             )
         )
-        .catch(() => [] as number[]),
-      ctx
-        .ghJson(
-          ctx.apiArgs(
-            ctx.host,
-            `${repoPath}/branches/${base}/protection/required_pull_request_reviews`
+      ).catch(() => [] as number[]),
+      cachedDecoration(`${keyPrefix}:required-approvals:protection:${base}`, allowCached, () =>
+        ctx
+          .ghJson(
+            ctx.apiArgs(
+              ctx.host,
+              `${repoPath}/branches/${base}/protection/required_pull_request_reviews`
+            )
           )
-        )
-        .then((reviews) => [
-          num(
-            obj(reviews, 'protection').required_approving_review_count,
-            'protection.required_approving_review_count'
-          ),
-        ])
-        .catch(() => [] as number[]),
+          .then((reviews) => [
+            num(
+              obj(reviews, 'protection').required_approving_review_count,
+              'protection.required_approving_review_count'
+            ),
+          ])
+      ).catch(() => [] as number[]),
     ])
     const all = counts.flat()
     return all.length > 0 ? Math.min(Math.max(...all), 100) : undefined

@@ -444,17 +444,29 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
   /** Bind a remote PR back to the local repository registry when one of the
    *  registered repositories carries a remote that parses to the same
    *  host/owner/repo; otherwise a stable remote-derived id keeps the DTO
-   *  decodable and honest about being unbound to a local registration. */
+   *  decodable and honest about being unbound to a local registration.
+   *  Parsed remote URLs are pure for a given trust list, so repeating them
+   *  across registered-repository scans need not re-run the URL parser. */
+  const parsedRemoteCache = new CappedMap<ParsedRemote | null>(PROVIDER_CACHE_MAX * 8)
+  function parsedRegisteredRemote(rawUrl: string): ParsedRemote | undefined {
+    const cached = parsedRemoteCache.get(rawUrl)
+    if (cached !== undefined) return cached ?? undefined
+    try {
+      const parsed = parseGitHubRemote(rawUrl, trustedHosts)
+      parsedRemoteCache.set(rawUrl, parsed)
+      return parsed
+    } catch {
+      parsedRemoteCache.set(rawUrl, null)
+      return undefined
+    }
+  }
+
   function repoIdForRemote(parts: { owner: string; repo: string }): string {
     for (const record of input.listRepos()) {
       const rawUrl = record.remote
       if (rawUrl === undefined) continue
-      try {
-        const parsed = parseGitHubRemote(rawUrl, trustedHosts)
-        if (parsed.owner === parts.owner && parsed.repo === parts.repo) return record.repoId
-      } catch {
-        continue
-      }
+      const parsed = parsedRegisteredRemote(rawUrl)
+      if (parsed?.owner === parts.owner && parsed.repo === parts.repo) return record.repoId
     }
     return `remote:${parts.owner}/${parts.repo}`
   }
@@ -693,7 +705,12 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         apiArgs(
           DEFAULT_HOST,
           `repos/${parts.owner}/${parts.repo}/compare/${encodeURIComponent(pr.baseRef)}...${pr.headSha}`
-        )
+        ),
+        {
+          cacheKey: `${cacheKey}:compare:${encodeURIComponent(pr.baseRef)}...${pr.headSha}`,
+          allowCached: !refresh,
+          staleFallback: false,
+        }
       )
       const compareItem = obj(compare, 'compare')
       aheadBehind = {
@@ -710,7 +727,12 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
           apiArgs(
             DEFAULT_HOST,
             `repos/${parts.owner}/${parts.repo}/pulls/${parts.number}/reviews?per_page=100`
-          )
+          ),
+          {
+            cacheKey: `${cacheKey}:reviews`,
+            allowCached: !refresh,
+            staleFallback: false,
+          }
         ),
         'reviews'
       )
@@ -865,6 +887,12 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     }
   }
 
+  function invalidatePullRequestKeys(parts: { owner: string; repo: string; number: number }): void {
+    const prefix = prCacheKey(parts)
+    for (const key of cache.keys())
+      if (key === prefix || key.startsWith(`${prefix}:`)) cache.delete(key)
+  }
+
   const reads: CollaborationReads = { cache: new CappedMap(PROVIDER_CACHE_MAX), epoch: 0 }
   const collaborationContext = {
     scope: input.scope,
@@ -884,9 +912,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
       ghJson(args, options ?? {}),
     apiArgs,
     reads,
-    invalidatePullRequest: (parts: { owner: string; repo: string; number: number }) => {
-      cache.delete(prCacheKey(parts))
-    },
+    invalidatePullRequest: invalidatePullRequestKeys,
   }
 
   // ── Handlers ──────────────────────────────────────────────────────────────
@@ -1572,7 +1598,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         ),
         { staleFallback: false }
       )
-      cache.delete(cacheKey)
+      invalidatePullRequestKeys(parts)
       forgetCollaborationReads(reads, parts)
       const pr = mapPullRequest(
         updated,
@@ -1698,8 +1724,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         { staleFallback: false }
       )
       obj(merged, 'mergeResult')
-      const cacheKey = prCacheKey(parts)
-      cache.delete(cacheKey)
+      invalidatePullRequestKeys(parts)
       forgetCollaborationReads(reads, parts)
       // The merge landed: a read that fails after it must not report it as failed.
       const pr = await readPullRequest(parts, true).catch(() => ({

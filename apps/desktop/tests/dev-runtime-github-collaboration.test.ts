@@ -466,6 +466,111 @@ describe('pull request read models', () => {
     expect(bare.behindBy).toBeUndefined()
   })
 
+  test('warm summary reuses compare and required-approval reads; refresh and writes re-read them', async () => {
+    let behind = 5
+    let approvals = 2
+    let compareOk = true
+    const { run, calls } = harness((path, call) => {
+      if (path === 'graphql') return summaryResponse({ baseRefOid: BASE })
+      if (path.startsWith('repos/acme/widgets/compare/'))
+        return compareOk
+          ? json({ ahead_by: 1, behind_by: behind })
+          : { exitCode: 1, stderr: 'gh: HTTP 500' }
+      if (path.startsWith('repos/acme/widgets/rules/branches/'))
+        return json([
+          { type: 'pull_request', parameters: { required_approving_review_count: approvals } },
+        ])
+      if (path.includes('/protection/required_pull_request_reviews'))
+        return json({ required_approving_review_count: 1 })
+      if (path === 'repos/acme/widgets/issues/7/comments' && call.args.includes('POST'))
+        return json({ node_id: 'IC_9', body: 'hi', created_at: NOW, user: { login: 'dana' } })
+      return undefined
+    })
+    const first = valueOf<{ behindBy?: number; requiredApprovals?: number }>(
+      await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID })
+    )
+    expect(first).toMatchObject({ behindBy: 5, requiredApprovals: 2 })
+    const afterFirst = calls.length
+    // Unchanged warm read: the cached summary and all its decorations answer without gh.
+    const warm = valueOf<{ behindBy?: number; requiredApprovals?: number }>(
+      await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID })
+    )
+    expect(warm).toMatchObject({ behindBy: 5, requiredApprovals: 2 })
+    expect(calls.length).toBe(afterFirst)
+
+    // Server truth moves: warm keeps the cached read, an explicit refresh re-reads it.
+    behind = 7
+    approvals = 4
+    expect(
+      valueOf<{ behindBy?: number }>(
+        await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID })
+      ).behindBy
+    ).toBe(5)
+    const refreshed = valueOf<{ behindBy?: number; requiredApprovals?: number }>(
+      await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID, refresh: true })
+    )
+    expect(refreshed).toMatchObject({ behindBy: 7, requiredApprovals: 4 })
+
+    // A write drops the PR's cached summary and decorations.
+    const afterRefresh = calls.length
+    valueOf(await run('dev.github.comment', { pullRequestId: PR_ID, body: 'hi' }))
+    behind = 9
+    const afterWrite = valueOf<{ behindBy?: number }>(
+      await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID })
+    )
+    expect(afterWrite.behindBy).toBe(9)
+    expect(calls.length).toBeGreaterThan(afterRefresh)
+
+    // A failed refresh decoration is absent, never a stale cached comparison.
+    compareOk = false
+    const broken = valueOf<{ behindBy?: number; requiredApprovals?: number }>(
+      await run('dev.github.pullRequestSummary', { pullRequestId: PR_ID, refresh: true })
+    )
+    expect(broken.behindBy).toBeUndefined()
+    expect(broken.requiredApprovals).toBe(4)
+  })
+
+  test('warm pull request read reuses compare and review decorations; refresh re-reads them', async () => {
+    let behind = 2
+    let review = 'APPROVED'
+    const { run, calls } = harness((path) => {
+      if (path === 'repos/acme/widgets/pulls/7') return json(restPull())
+      if (path.startsWith('repos/acme/widgets/compare/'))
+        return json({ ahead_by: 1, behind_by: behind })
+      if (path === 'repos/acme/widgets/pulls/7/reviews?per_page=100')
+        return json([{ user: { login: 'r' }, state: review }])
+      return undefined
+    })
+    const first = valueOf<{
+      aheadBehind: { ahead: number; behind: number }
+      reviewDecision: string
+    }>(await run('dev.github.pullRequest', { pullRequestId: PR_ID }))
+    expect(first.aheadBehind).toEqual({ ahead: 1, behind: 2 })
+    expect(first.reviewDecision).toBe('approved')
+    const afterFirst = calls.length
+    const warm = valueOf<{
+      aheadBehind: { ahead: number; behind: number }
+      reviewDecision: string
+    }>(await run('dev.github.pullRequest', { pullRequestId: PR_ID }))
+    expect(warm.aheadBehind).toEqual({ ahead: 1, behind: 2 })
+    expect(warm.reviewDecision).toBe('approved')
+    expect(calls.length).toBe(afterFirst)
+
+    behind = 5
+    review = 'CHANGES_REQUESTED'
+    expect(
+      valueOf<{ aheadBehind: { behind: number } }>(
+        await run('dev.github.pullRequest', { pullRequestId: PR_ID })
+      ).aheadBehind.behind
+    ).toBe(2)
+    const refreshed = valueOf<{
+      aheadBehind: { behind: number }
+      reviewDecision: string
+    }>(await run('dev.github.pullRequest', { pullRequestId: PR_ID, refresh: true }))
+    expect(refreshed.aheadBehind.behind).toBe(5)
+    expect(refreshed.reviewDecision).toBe('changes_requested')
+  })
+
   test('the timeline interleaves threads, skips unknown nodes and sorts by time', async () => {
     const { run } = harness((path, call) => {
       if (path === 'graphql' && graphqlQuery(call).includes('timelineItems'))

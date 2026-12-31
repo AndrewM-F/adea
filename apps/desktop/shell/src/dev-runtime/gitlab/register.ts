@@ -469,11 +469,31 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
 
   /** The registered repository whose origin names this project, if any. */
   async function repoIdFor(fullPath: string): Promise<string> {
-    for (const record of input.listRepos()) {
+    const records = input.listRepos()
+    const wanted = fullPath.toLowerCase()
+    // A registered remote narrows the candidates without walking every
+    // checkout's git config. The candidate's origin is still re-derived
+    // before it answers, and any mismatch falls back to the full scan so a
+    // changed or missing registered remote still finds the project.
+    const candidates: Array<(typeof records)[number]> = []
+    for (const record of records) {
+      const registered = asGitLab(record.remote)
+      if (registered && registered.fullPath.toLowerCase() === wanted) candidates.push(record)
+    }
+    const checked = new Set<(typeof records)[number]>()
+    for (const record of candidates) {
+      checked.add(record)
       const parsed = await gitLabRemoteOf(record)
       if (!parsed) continue
       hosts.set(parsed.fullPath, parsed.host)
-      if (parsed.fullPath.toLowerCase() === fullPath.toLowerCase()) return record.repoId
+      if (parsed.fullPath.toLowerCase() === wanted) return record.repoId
+    }
+    for (const record of records) {
+      if (checked.has(record)) continue
+      const parsed = await gitLabRemoteOf(record)
+      if (!parsed) continue
+      hosts.set(parsed.fullPath, parsed.host)
+      if (parsed.fullPath.toLowerCase() === wanted) return record.repoId
     }
     return `remote:${fullPath}`.slice(0, 128)
   }

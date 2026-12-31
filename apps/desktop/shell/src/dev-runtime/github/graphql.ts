@@ -434,10 +434,13 @@ export function mapSummary(
   const verdicts = reviewsOf('latestOpinionatedReviews').filter(
     (review) => review.state === 'approved' || review.state === 'changes_requested'
   )
+  // The first verdict for a reviewer wins, matching the linear find without
+  // rescanning every verdict for every commented review.
+  const verdictByLogin = new Map<string, GitHubLatestReview>()
+  for (const verdict of verdicts)
+    if (!verdictByLogin.has(verdict.actor.login)) verdictByLogin.set(verdict.actor.login, verdict)
   const reviews = reviewsOf('latestReviews').map((review) =>
-    review.state === 'commented'
-      ? (verdicts.find((verdict) => verdict.actor.login === review.actor.login) ?? review)
-      : review
+    review.state === 'commented' ? (verdictByLogin.get(review.actor.login) ?? review) : review
   )
   const linkedIssues = nodes(item.closingIssuesReferences, `${path}.closingIssues`).map(
     (entry, index): GitHubLinkedIssue => {

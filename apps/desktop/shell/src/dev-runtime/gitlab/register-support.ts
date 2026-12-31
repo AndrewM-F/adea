@@ -465,6 +465,7 @@ export function mapMergeRequest(
     return actor ? [actor] : []
   })
   const reviews: GitHubLatestReview[] = approvedBy.map((actor) => ({ actor, state: 'approved' }))
+  const approvedLogins = new Set(approvedBy.map((approver) => approver.login))
   const requested: GitHubActor[] = []
   for (const [index, entry] of nodes(item.reviewers, `${path}.reviewers`).entries()) {
     const actor = actorOf(entry, `${path}.reviewers[${index}]`)
@@ -474,7 +475,7 @@ export function mapMergeRequest(
       interaction && typeof obj(interaction, 'interaction').reviewState === 'string'
         ? String(obj(interaction, 'interaction').reviewState)
         : 'UNREVIEWED'
-    if (approvedBy.some((approver) => approver.login === actor.login)) continue
+    if (approvedLogins.has(actor.login)) continue
     if (reviewState === 'REQUESTED_CHANGES') reviews.push({ actor, state: 'changes_requested' })
     else if (reviewState === 'REVIEWED') reviews.push({ actor, state: 'commented' })
     else requested.push(actor)

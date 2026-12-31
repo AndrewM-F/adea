@@ -8,7 +8,16 @@
 // rebase-only branch updates, draft toggles through the title prefix,
 // create-time reconciliation, and the typed refusals for what GitLab lacks.
 import { createHmac, randomBytes } from 'node:crypto'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -215,6 +224,11 @@ type RemoteSetup = Readonly<{
   cacheTtlMs?: number | 'default'
   now?: () => number
   runGlab?: GlabRunner
+  listRepos?: (primary: {
+    repoId: string
+    canonicalRoot: string
+    remote?: string
+  }) => readonly { repoId: string; canonicalRoot: string; remote?: string }[]
 }>
 
 function harness(respond: Responder, setup: RemoteSetup = {}) {
@@ -238,7 +252,7 @@ function harness(respond: Responder, setup: RemoteSetup = {}) {
     authority,
     scope,
     resolveRepo: (repoId) => (repoId === REPO_ID ? repo : undefined),
-    listRepos: () => [repo],
+    listRepos: () => (setup.listRepos ? setup.listRepos(repo) : [repo]),
     runGlab: setup.runGlab ?? glab.runner,
     ...(setup.cacheTtlMs === undefined
       ? { cacheTtlMs: 0 }
@@ -332,6 +346,31 @@ function valueOf<T>(reply: DevReply): T {
 
 function errorCode(reply: DevReply): string | undefined {
   return reply.ok ? undefined : reply.error.code
+}
+
+/** Count real git child processes through a PATH shim; the test restores PATH in finally. */
+function countGitSpawns<T>(
+  root: string,
+  run: () => Promise<T>
+): Promise<{ result: T; spawns: () => number }> {
+  const shim = join(root, 'git-shim')
+  mkdirSync(shim, { recursive: true })
+  const log = join(root, 'git-spawns.log')
+  const realGit = Bun.which('git') ?? '/usr/bin/git'
+  writeFileSync(
+    join(shim, 'git'),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log.replaceAll("'", "'\\''")}'\nexec '${realGit.replaceAll("'", "'\\''")}' "$@"\n`
+  )
+  chmodSync(join(shim, 'git'), 0o755)
+  const previous = process.env.PATH
+  process.env.PATH = `${shim}:${previous ?? ''}`
+  const spawns = () =>
+    existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0
+  return Promise.resolve(run())
+    .then((result) => ({ result, spawns }))
+    .finally(() => {
+      process.env.PATH = previous
+    })
 }
 
 const note = (id: number, body: string, extra: Record<string, unknown> = {}) => ({
@@ -561,6 +600,56 @@ describe('merge request read models', () => {
     expect(summary.behindBy).toBe(2)
     expect(summary.body).toBe('Body')
     expect(summary.repoId).toBe(REPO_ID)
+  })
+
+  test('binds a merge request in a large repository registry without spawning git for every checkout', async () => {
+    const shimRoot = mkdtempSync(join(tmpdir(), 'adea-gitshim-'))
+    roots.push(shimRoot)
+    const wrong = initRepo(join(shimRoot, 'wrong'))
+    const target = initRepo(join(shimRoot, 'target'))
+    git(wrong, ['remote', 'add', 'origin', 'git@gitlab.com:acme/other.git'])
+    git(target, ['remote', 'add', 'origin', `git@gitlab.com:${PROJECT}.git`])
+    const repos = Array.from({ length: 80 }, (_, index) => ({
+      repoId: index === 79 ? REPO_ID : `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      canonicalRoot: index === 79 ? target : wrong,
+      ...(index === 79 ? { remote: `https://gitlab.com/${PROJECT}.git` } : {}),
+    }))
+    const { run } = harness(baseResponder(), { listRepos: () => repos })
+    const { result, spawns } = await countGitSpawns(shimRoot, async () => {
+      const first = valueOf<{ repoId: string }>(
+        await run('dev.gitlab.pullRequestSummary', { pullRequestId: MR_ID })
+      )
+      const warm = valueOf<{ repoId: string }>(
+        await run('dev.gitlab.pullRequestSummary', { pullRequestId: MR_ID })
+      )
+      return { first, warm }
+    })
+    expect(result.first.repoId).toBe(REPO_ID)
+    expect(result.warm.repoId).toBe(REPO_ID)
+    // Each read verifies the registered candidate's origin once, never the other 79 checkouts.
+    expect(spawns()).toBe(2)
+  })
+
+  test('a changed registered origin still falls back to the full registry scan', async () => {
+    const shimRoot = mkdtempSync(join(tmpdir(), 'adea-gitshim-'))
+    roots.push(shimRoot)
+    const changed = initRepo(join(shimRoot, 'changed'))
+    const actual = initRepo(join(shimRoot, 'actual'))
+    git(changed, ['remote', 'add', 'origin', 'git@gitlab.com:acme/other.git'])
+    git(actual, ['remote', 'add', 'origin', `git@gitlab.com:${PROJECT}.git`])
+    const repos = [
+      {
+        repoId: '00000000-0000-4000-8000-0000000000aa',
+        canonicalRoot: changed,
+        remote: `https://gitlab.com/${PROJECT}.git`,
+      },
+      { repoId: '00000000-0000-4000-8000-0000000000bb', canonicalRoot: actual },
+    ]
+    const { run } = harness(baseResponder(), { listRepos: () => repos })
+    const summary = valueOf<{ repoId: string }>(
+      await run('dev.gitlab.pullRequestSummary', { pullRequestId: MR_ID })
+    )
+    expect(summary.repoId).toBe('00000000-0000-4000-8000-0000000000bb')
   })
 
   test('discussions become threads, comments, approvals and lifecycle events', async () => {
