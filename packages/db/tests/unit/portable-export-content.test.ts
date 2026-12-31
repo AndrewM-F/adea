@@ -615,3 +615,156 @@ describe('portable export helpers', () => {
     expect(groups.get('y')?.map((row) => row.n)).toEqual([2])
   })
 })
+
+const workspace = (fields: object) =>
+  mapPortableContent(inputs({ workspace: { ...inputs().workspace, ...fields } } as never)).workspace
+
+const task = () => inputs().taskRows[0]!
+
+const message = () => inputs().messages[0]!
+
+const channel = () => inputs().channels[0]!
+
+const project = () => inputs().projectRows[0]!
+
+const user = (id: string) => ({ displayName: id, id })
+
+const second = (id: string) => id.replace(/.$/, '9')
+
+describe('a workspace with more than one of everything', () => {
+  test('exports the same document whatever order the rows came in', () => {
+    const other = {
+      channel: second(ids.channel),
+      project: second(ids.project),
+      user: second(ids.user),
+    }
+    const rows = {
+      channels: [
+        {
+          ...channel(),
+          participants: [
+            { kind: 'user', userId: ids.user },
+            { agentId: ids.agent, kind: 'agent' },
+          ],
+        },
+        { ...channel(), id: other.channel },
+      ],
+      memberRows: [
+        { projectId: ids.project, role: 'editor', userId: other.user },
+        { projectId: ids.project, role: 'viewer', userId: ids.user },
+      ],
+      projectRows: [{ ...project(), id: other.project }, project()],
+      userRows: [user(other.user), user(ids.user)],
+    }
+    const forward = mapPortableContent(inputs(rows as never))
+    const backward = mapPortableContent(
+      inputs(
+        Object.fromEntries(
+          Object.entries(rows).map(([name, list]) => [name, (list as unknown[]).toReversed()])
+        ) as never
+      )
+    )
+    expect(portableContentDigest(backward)).toBe(portableContentDigest(forward))
+    expect(forward.projects.map((row) => row.projectId)).toEqual([ids.project, other.project])
+    expect(forward.projects[0]?.members.map((row) => row.userId)).toEqual([ids.user, other.user])
+    expect(forward.users.map((row) => row.userId)).toEqual([ids.user, other.user])
+    expect(forward.channels[0]?.participants).toEqual([
+      { agentId: ids.agent, kind: 'agent' },
+      { kind: 'user', userId: ids.user },
+    ])
+  })
+
+  test('an Agent’s message, a status and an exported body keep what they are', () => {
+    const content = mapPortableContent(
+      inputs({
+        contentRefRows: [
+          {
+            availability: 'available',
+            contentType: 'message_body',
+            createdAt: at,
+            digestSha256: 'a'.repeat(64),
+            id: ids.contentRef,
+            keyVersion: 1,
+            messageId: ids.messageDeleted,
+            revision: 1,
+            schemaVersion: 1,
+            sensitivity: 'sensitive',
+            storagePolicy: 'local_authority',
+            synchronizationPolicy: 'adea_e2ee_sync',
+            taskId: null,
+            updatedAt: at,
+          },
+        ],
+        messages: [
+          { ...message(), sender: { agentId: ids.agent, kind: 'agent' } },
+          {
+            ...message(),
+            bodySealed: undefined,
+            bodyStatus: { kind: 'lead_child', role: 'reviewer', state: 'completed' },
+            id: ids.messageReply,
+            sequence: 2,
+          },
+          {
+            ...message(),
+            bodyContentRefId: ids.contentRef,
+            bodySealed: undefined,
+            id: ids.messageDeleted,
+            sequence: 3,
+          },
+        ],
+        visibleContentRefIds: new Set([ids.contentRef]),
+      } as never)
+    )
+    expect(content.messages.map(({ body, sender }) => [sender.kind, body.kind])).toEqual([
+      ['agent', 'sealed'],
+      ['user', 'status'],
+      ['user', 'content_ref'],
+    ])
+    // Older readers know the synchronized policy by its first name.
+    expect(content.contentRefs).toEqual([
+      expect.objectContaining({
+        contentRefId: ids.contentRef,
+        synchronizationPolicy: 'agent_hq_e2ee_sync',
+      }),
+    ])
+  })
+
+  test('a task keeps its follow-ups and its thread', () => {
+    const followUp = {
+      author: { kind: 'user', userId: ids.user },
+      createdAt: iso,
+      dueAt: iso,
+      id: ids.taskMissing,
+      state: 'pending',
+      title: 'Check the lane',
+    }
+    const content = mapPortableContent(
+      inputs({
+        taskRows: [
+          {
+            ...task(),
+            followUps: [
+              followUp,
+              { ...followUp, firedAt: iso, scheduledByUserId: ids.user, state: 'fired' },
+            ],
+            threadRootMessageId: ids.message,
+          },
+        ],
+      } as never)
+    )
+    expect(content.tasks[0]).toMatchObject({
+      followUps: [followUp, { firedAt: iso, scheduledByUserId: ids.user, state: 'fired' }],
+      threadRootMessageId: ids.message,
+    })
+    expect(content.tasks[0]).not.toHaveProperty('followUps.0.firedAt')
+  })
+
+  test('a theme accent travels; an own colour and an uploaded logo do not', () => {
+    expect(workspace({ accent: 'violet' }).accent).toBe('violet')
+    expect(workspace({ accent: '#12ab34' }).accent).toBeNull()
+    expect(workspace({ logoKind: 'image', logoValue: 'data:image/png;base64,AA' })).toMatchObject({
+      logoKind: 'box',
+      logoValue: null,
+    })
+  })
+})

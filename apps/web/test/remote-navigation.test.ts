@@ -116,3 +116,52 @@ describe('the conversations drawer', () => {
     expect(readPinnedConversations(memoryStore({ 'octy:pinned-conversations': '{' }))).toEqual([])
   })
 })
+
+const noStorage = (run: () => void) => {
+  const kept = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get: () => {
+      throw new Error('SecurityError')
+    },
+  })
+  try {
+    run()
+  } finally {
+    if (kept) Object.defineProperty(globalThis, 'localStorage', kept)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+}
+
+describe('a browser that keeps nothing', () => {
+  const refusing = {
+    getItem: () => {
+      throw new Error('denied')
+    },
+    setItem: () => {
+      throw new Error('QuotaExceededError')
+    },
+    removeItem: () => {
+      throw new Error('denied')
+    },
+  }
+
+  test('full or refused storage does not stop pinning or opening a conversation', () => {
+    expect(() => writePinnedConversations(['w/a'], refusing)).not.toThrow()
+    expect(() =>
+      writeLastConversation({ workspaceId: 'w', channelId: 'a' }, refusing)
+    ).not.toThrow()
+    expect(() => writeLastConversation(undefined, refusing)).not.toThrow()
+    expect(readPinnedConversations(refusing)).toEqual([])
+    expect(readLastConversation(refusing)).toBeUndefined()
+  })
+
+  test('a private window with no storage at all opens on the list, with nothing pinned', () => {
+    noStorage(() => {
+      expect(readPinnedConversations()).toEqual([])
+      expect(readLastConversation()).toBeUndefined()
+      expect(() => writePinnedConversations(['w/a'])).not.toThrow()
+      expect(() => writeLastConversation({ workspaceId: 'w', channelId: 'a' })).not.toThrow()
+    })
+  })
+})

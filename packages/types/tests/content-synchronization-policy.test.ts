@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
+import { normalizeContentSynchronizationPolicy } from '../src'
 
 describe('content synchronization policy', () => {
   test('reads the pre-Adea spelling of the synchronized policy as adea_e2ee_sync', () => {

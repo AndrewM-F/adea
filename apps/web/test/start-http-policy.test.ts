@@ -8,6 +8,7 @@ import {
   finalizeDynamicResponse,
   remoteDocumentPolicy,
   rootDocumentPolicy,
+  sessionUnavailableDocument,
   stripEntryAccessHeader,
   withEntryAccess,
 } from '../src/start/http-policy.ts'
@@ -252,4 +253,22 @@ it('resets the reserved entry decision before forwarding a trusted decision', as
   assert.equal(forwarded.headers.get(ENTRY_ACCESS_HEADER), 'denied')
   assert.equal(forwarded.headers.get('content-type'), 'application/json')
   assert.equal(await forwarded.text(), '{}')
+})
+
+describe('the page for a session that could not be read', () => {
+  it('says so without signing anyone out, is never stored, and runs no script', async () => {
+    const page = sessionUnavailableDocument(request('/home'), ['a=1; Path=/', 'b=2; Path=/'])
+    assert.equal(page.status, 503)
+    assert.equal(page.headers.get('location'), null)
+    assert.equal(page.headers.get('retry-after'), '30')
+    assert.deepEqual(page.headers.getSetCookie(), ['a=1; Path=/', 'b=2; Path=/'])
+    assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'/)
+    noStore(page)
+    assert.match(await page.text(), /This doesn't sign you out/)
+  })
+  it('answers a HEAD request with the same status and no body', async () => {
+    const head = sessionUnavailableDocument(request('/home', { method: 'HEAD' }))
+    assert.equal(head.status, 503)
+    assert.equal(await head.text(), '')
+  })
 })

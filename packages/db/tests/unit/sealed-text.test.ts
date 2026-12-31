@@ -10,6 +10,7 @@ import {
   readableTextMatches,
   sameTitle,
   storableChannelTitle,
+  unseals,
 } from '../../src/sealed-text'
 import { hashPayload } from '../../src/stable-hash'
 
@@ -65,4 +66,15 @@ test('a search never matches the characters of a sealed text', () => {
   const { sql, params } = new PgDialect().sqlToQuery(readableTextMatches(channels.title, '%plan%')!)
   expect(sql).toContain('not starts_with(')
   expect(params).toEqual(['%plan%', 'adea-sealed:1:'])
+})
+
+test('an app that cannot open a sealed text never replaces it with a placeholder', () => {
+  const sealed = seal('channel_title', FIRST, 'A')
+  expect(unseals(sealed, 'Encrypted conversation')).toBe(true)
+  expect(unseals(sealed, '')).toBe(true)
+  // Sealed again, left out, or never sealed: nothing is lost.
+  expect(unseals(sealed, seal('channel_title', FIRST, 'B'))).toBe(false)
+  expect(unseals(sealed, undefined)).toBe(false)
+  expect(unseals('Launch plan', 'New name')).toBe(false)
+  expect(unseals(null, 'New name')).toBe(false)
 })

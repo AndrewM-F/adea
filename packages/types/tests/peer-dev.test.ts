@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  directPeerUsesHarnessTimeout,
+  isPeerDevRead,
   isPeerSessionReview,
   PEER_DEV_MAX_BODY_BYTES,
   parsePeerDevOctyAssertion,
@@ -9,6 +11,8 @@ import {
   parsePeerTerminalChunk,
   peerAccessAllows,
   peerDevTier,
+  peerJsonBytes,
+  PEER_TERMINAL_MAX_READ_BYTES,
 } from '../src/peer-dev'
 
 describe('peer Dev requests', () => {
@@ -220,4 +224,92 @@ describe('peer Dev requests', () => {
       parsePeerTerminalChunk({ sequence: '0', nextSequence: '0', data: '', closed: 'gone' })
     ).toBeUndefined()
   })
+})
+
+const waits = (operation: string, body: Record<string, unknown> = {}) =>
+  directPeerUsesHarnessTimeout({ v: 1, operation, body } as never)
+
+describe('asking a machine again after a lost answer', () => {
+  test('is safe for anything that only reads, and never for a change', () => {
+    for (const operation of [
+      'dev.session.list',
+      'dev.files.read',
+      'dev.git.status',
+      'dev.git.diff',
+      'dev.resources.processes',
+    ])
+      expect({ operation, read: isPeerDevRead(operation) }).toEqual({ operation, read: true })
+    for (const operation of [
+      'dev.git.commit',
+      'dev.git.pushCommit',
+      'dev.session.create',
+      'dev.session.followUps',
+      'dev.terminal.create',
+      'peer.sync.apply',
+      'peer.sync.delete',
+      'peer.terminal.write',
+      'constructor',
+      'dev.unknown',
+    ])
+      expect({ operation, read: isPeerDevRead(operation) }).toEqual({ operation, read: false })
+  })
+
+  test('waits as long as an agent needs to start, and briefly for a plain read', () => {
+    for (const operation of [
+      'dev.session.launchHarness',
+      'dev.session.wake',
+      'dev.worktree.create',
+      'dev.git.commit',
+      'peer.placement.start',
+      'peer.sync.bundle',
+      'dev.harness.inventoryRefresh',
+    ])
+      expect({ operation, waits: waits(operation) }).toEqual({ operation, waits: true })
+    expect(waits('dev.session.list')).toBe(false)
+    expect(waits('dev.harness.inventoryRefresh', { probe: 'none' })).toBe(false)
+  })
+})
+
+test('a body that cannot be written as JSON is over every limit, never under it', () => {
+  expect(peerJsonBytes({ text: 'é' })).toBe(13)
+  const loop: Record<string, unknown> = {}
+  loop.self = loop
+  for (const body of [loop, { size: 1n }]) {
+    expect(peerJsonBytes(body)).toBe(Number.POSITIVE_INFINITY)
+    expect(parsePeerDevRequest({ v: 1, operation: 'dev.session.list', body })).toBeUndefined()
+  }
+})
+
+const parsed = (value: unknown) =>
+  parsePeerDevRequest({ v: 1, operation: 'dev.terminal.resize', body: {}, resource: value })
+
+test('a resource names exactly one kind, id and generation', () => {
+  const resource = { kind: 'terminal', id: 't', generation: 2 }
+  expect(parsed(resource)?.resource).toEqual(resource)
+  for (const value of [
+    'terminal',
+    { ...resource, extra: 1 },
+    { kind: 'terminal', id: 't' },
+    { ...resource, kind: 'Terminal' },
+    { ...resource, id: '' },
+    { ...resource, id: 'x'.repeat(257) },
+    { ...resource, generation: 1.5 },
+  ])
+    expect(parsed(value)).toBeUndefined()
+})
+
+test('a terminal answer that is malformed or over the read limit is refused', () => {
+  const chunk = { sequence: '0', nextSequence: '1', data: 'aGk=' }
+  expect(parsePeerTerminalChunk({ ...chunk, closed: 'exited' })).toEqual({
+    ...chunk,
+    closed: 'exited',
+  })
+  for (const value of [
+    null,
+    { ...chunk, sequence: '01' },
+    { ...chunk, nextSequence: 1 },
+    { ...chunk, data: 'not base64!' },
+    { ...chunk, data: 'A'.repeat(PEER_TERMINAL_MAX_READ_BYTES * 2) },
+  ])
+    expect(parsePeerTerminalChunk(value)).toBeUndefined()
 })
