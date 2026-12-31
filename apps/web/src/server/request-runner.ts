@@ -119,17 +119,49 @@ const certainlyNotRun = (error: unknown) =>
 
 /**
  * The request to hand over, and the same request to serve here if the object never runs it. Handing
- * a request over consumes its body, so a small one is read first and both carry it. A body that is
- * large, or of unknown length, is streamed to the object and cannot be served here afterwards.
+ * a request over consumes its body, so a small one is read first and both carry it, whether or not
+ * its length was declared (the desktop's proxy streamed bodies without one). A large body is streamed
+ * to the object and cannot be served here afterwards.
  */
 async function handover(request: Request): Promise<{ sent: Request; kept: Request | null }> {
   if (request.body === null) return { sent: request, kept: request }
   const length = request.headers.get('content-length')
-  if (length === null || !/^\d+$/u.test(length) || Number(length) > KEPT_BODY_BYTES)
+  if (length !== null && !(/^\d+$/u.test(length) && Number(length) <= KEPT_BODY_BYTES))
     return { sent: request, kept: null }
-  const body = await request.arrayBuffer()
-  const again = () => new Request(request, { method: request.method, body })
-  return { sent: again(), kept: again() }
+  const { body, whole } =
+    length === null
+      ? await upTo(request.body, KEPT_BODY_BYTES)
+      : { body: await request.arrayBuffer(), whole: true }
+  const again = () =>
+    new Request(request, { method: request.method, body, duplex: 'half' } as RequestInit)
+  return { sent: again(), kept: whole ? again() : null }
+}
+
+/** The body in one piece when it ends within `limit` bytes, otherwise a stream of all of it. */
+async function upTo(
+  source: ReadableStream<Uint8Array>,
+  limit: number
+): Promise<{ body: BodyInit; whole: boolean }> {
+  const reader = source.getReader()
+  const read: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  while (size <= limit) {
+    const { done, value } = await reader.read()
+    if (done) return { body: await new Blob(read).arrayBuffer(), whole: true }
+    read.push(value as Uint8Array<ArrayBuffer>)
+    size += value.byteLength
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = read.shift()
+      if (next) return controller.enqueue(next)
+      const { done, value } = await reader.read()
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    cancel: (reason) => reader.cancel(reason),
+  })
+  return { body, whole: false }
 }
 
 /**

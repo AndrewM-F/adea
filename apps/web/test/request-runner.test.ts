@@ -91,8 +91,9 @@ describe('request runner', () => {
     expect(await served.text()).toBe('x')
     expect(status(await createRequestRunner()(post(), object('v2'), { id: 'v2' }))).toBe(200)
     expect(ran).toBe(1)
-    // A streamed body is gone by then, so the answer is an error rather than an empty write.
-    await expect(createRequestRunner()(post('x', {}), object('v1'), { id: 'v2' })).rejects.toThrow(
+    // A large body is gone by then, so the answer is an error rather than an empty write.
+    const large = post('x'.repeat(KEPT_BODY_BYTES + 1), {})
+    await expect(createRequestRunner()(large, object('v1'), { id: 'v2' })).rejects.toThrow(
       'REQUEST_RUNNER_VERSION'
     )
   })
@@ -167,7 +168,35 @@ describe('request runner', () => {
     }
   })
 
-  test('a body too large to keep, or of unknown length, is handed over once and never rebuilt', async () => {
+  test('a small body streamed without its length is served by the Worker too', async () => {
+    // How the desktop's proxy sent every write from 0.176.0 to 0.176.1.
+    const text = JSON.stringify({ text: 'é'.repeat(20_000) })
+    const pieces = (size: number) => {
+      const bytes = new TextEncoder().encode(text)
+      let at = 0
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (at >= bytes.length) return controller.close()
+          controller.enqueue(bytes.slice(at, (at += size)))
+        },
+      })
+    }
+    for (const size of [1_001, 100_000]) {
+      const ns = overloaded()
+      const request = new Request(`${origin}/api/v1/workspaces/w/channels`, {
+        method: 'POST',
+        body: pieces(size),
+        duplex: 'half',
+      } as RequestInit)
+      expect(request.headers.has('content-length')).toBe(false)
+      const served = await createRequestRunner()(request, ns.value)
+      expect(served).toBeInstanceOf(Request)
+      expect(await served.text()).toBe(text)
+      expect(ns.bodies).toEqual([text])
+    }
+  })
+
+  test('a body too large to keep is handed over once and never rebuilt', async () => {
     const large = 'x'.repeat(KEPT_BODY_BYTES + 1)
     for (const headers of [{ 'content-length': String(large.length) }, {}]) {
       const ns = overloaded()

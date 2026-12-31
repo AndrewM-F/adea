@@ -141,6 +141,49 @@ describe('cloud proxy streaming', () => {
     }
   })
 
+  test('a small body of known length goes to the cloud with its length', async () => {
+    const seen: { length: string | null; chunked: string | null; text: string }[] = []
+    const cloud = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (request) => {
+        seen.push({
+          length: request.headers.get('content-length'),
+          chunked: request.headers.get('transfer-encoding'),
+          text: await request.text(),
+        })
+        return new URL(request.url).pathname === '/api/moved'
+          ? new Response(null, { status: 307, headers: { location: '/api/write' } })
+          : Response.json({ ok: true })
+      },
+    })
+    const shell = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (request) => proxyCloudRequest(request, cloud.url.origin, SHELL),
+    })
+    try {
+      const body = JSON.stringify({ text: 'hé' })
+      const length = String(new TextEncoder().encode(body).byteLength)
+      const send = (path: string, sent: BodyInit) =>
+        fetch(new URL(path, shell.url), { method: 'POST', body: sent })
+      expect((await send('/api/write', body)).status).toBe(200)
+      expect(seen.splice(0)).toEqual([{ length, chunked: null, text: body }])
+      expect((await send('/api/moved', body)).status).toBe(200)
+      expect(seen.splice(0)).toEqual([
+        { length, chunked: null, text: body },
+        { length, chunked: null, text: body },
+      ])
+      // Past the limit it is not held in memory first.
+      const large = 'x'.repeat(1024 * 1024 + 1)
+      expect((await send('/api/write', large)).status).toBe(200)
+      expect(seen).toEqual([{ length: null, chunked: 'chunked', text: large }])
+    } finally {
+      await shell.stop(true)
+      await cloud.stop(true)
+    }
+  })
+
   for (const [label, bytes] of [
     ['an inline', INLINE_REDIRECT_BODY],
     ['a spooled', SPOOLED_REDIRECT_BODY],

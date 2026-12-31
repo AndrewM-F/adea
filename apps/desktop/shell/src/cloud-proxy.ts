@@ -470,6 +470,16 @@ function webPageResponse(accessLogin: boolean): Response {
   )
 }
 
+/**
+ * Whether the body is read first and sent whole, with its length. The cloud keeps a copy of such a
+ * request, to serve it elsewhere when the first server turns it away, and `fetch` can send it again
+ * after a dropped idle connection. Neither works for a stream, so only the rest are streamed.
+ */
+function isSmallBody(request: Request): boolean {
+  const length = request.headers.get('content-length')
+  return length !== null && /^\d+$/u.test(length) && Number(length) <= INLINE_REPLAY_LIMIT_BYTES
+}
+
 export async function proxyCloudRequest(
   request: Request,
   cloudOrigin: string,
@@ -493,7 +503,9 @@ export async function proxyCloudRequest(
   let body: CloudBody | undefined
   try {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
-      body = request.body ? createReplayableBody(request.body) : new ArrayBuffer(0)
+      if (!request.body) body = new ArrayBuffer(0)
+      else if (isSmallBody(request)) body = await request.arrayBuffer()
+      else body = createReplayableBody(request.body)
     }
     const upstream = await fetchFromCloud(target, {
       method: request.method,
