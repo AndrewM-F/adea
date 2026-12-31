@@ -89,12 +89,86 @@ const searchResultIcon = (kind: SearchResult['kind']) => resultIcons[kind]()
  * option for any result whose id contains a reserved character. Escape literal
  * underscores first so an encoded colon (`_3A`) cannot collide with `_3A` in an id.
  */
-const searchResultKey = (result: SearchResult) =>
-  encodeURIComponent(`${result.kind}:${result.id}`).replaceAll('_', '_5F').replaceAll('%', '_')
+const searchResultKeys = new WeakMap<SearchResult, string>()
+const searchResultKey = (result: SearchResult) => {
+  const cached = searchResultKeys.get(result)
+  if (cached !== undefined) return cached
+  const key = encodeURIComponent(`${result.kind}:${result.id}`)
+    .replaceAll('_', '_5F')
+    .replaceAll('%', '_')
+  searchResultKeys.set(result, key)
+  return key
+}
 
 const quickResultLimit = 30
 /** How many in-memory destinations lead the results once message search joins in. */
 const destinationLimitWithMessages = 10
+
+function sameList<T>(previous: readonly T[], next: readonly T[]): boolean {
+  if (previous === next) return true
+  if (previous.length !== next.length) return false
+  for (let index = 0; index < previous.length; index += 1)
+    if (previous[index] !== next[index]) return false
+  return true
+}
+
+function resultsById(
+  results: readonly SearchResult[] | undefined
+): Map<string, SearchResult> | undefined {
+  if (!results || results.length === 0) return undefined
+  const byId = new Map<string, SearchResult>()
+  for (const result of results) byId.set(result.id, result)
+  return byId
+}
+
+function sameStringMap(
+  previous: ReadonlyMap<string, string>,
+  next: ReadonlyMap<string, string>
+): boolean {
+  if (previous === next) return true
+  if (previous.size !== next.size) return false
+  for (const [key, value] of previous) if (next.get(key) !== value) return false
+  return true
+}
+
+// Projections are keyed by the source record so a remount of the palette (or a refresh that
+// returns fresh record objects with the same values) reuses the result objects and their folded
+// match text instead of rebuilding every destination and folding it again.
+const projectProjections = new WeakMap<ProjectSummary, SearchResult>()
+const channelProjections = new WeakMap<
+  ChannelSummary,
+  Readonly<{ names: ReadonlyMap<string, string>; result: SearchResult }>
+>()
+const agentProjections = new WeakMap<AgentSummary, SearchResult>()
+const taskProjections = new WeakMap<TaskSummary, SearchResult>()
+const artifactProjections = new WeakMap<ArtifactSummary, SearchResult>()
+const settingProjections = new Map<string, SearchResult>()
+const EMPTY_IDS: ReadonlySet<string> = new Set()
+
+const channelSecondary = (kind: ChannelSummary['kind']): string =>
+  kind === 'project'
+    ? 'Project conversation'
+    : kind === 'direct_agent'
+      ? 'Direct Agent conversation'
+      : 'Group conversation'
+
+/** The matched range of a list, sharing one folded matcher across the palette's result groups. */
+function matchRange(
+  all: readonly SearchResult[],
+  match: (text: string) => boolean,
+  limit: number,
+  end = all.length
+): readonly SearchResult[] {
+  const matches: SearchResult[] = []
+  const stop = Math.min(end, all.length)
+  for (let index = 0; index < stop; index += 1) {
+    const result = all[index]!
+    if (!match(matchText(result))) continue
+    matches.push(result)
+    if (matches.length === limit) break
+  }
+  return matches
+}
 
 /** Joins result lists in order, keeping the first of any result that appears twice. */
 export function mergeSearchResults(
@@ -132,14 +206,7 @@ export function matchQuickResults(
   limit = quickResultLimit
 ): readonly SearchResult[] {
   if (!query) return all.slice(0, limit)
-  const matches: SearchResult[] = []
-  const match = fuzzyMatcher(query)
-  for (const result of all) {
-    if (!match(matchText(result))) continue
-    matches.push(result)
-    if (matches.length === limit) break
-  }
-  return matches
+  return matchRange(all, fuzzyMatcher(query), limit)
 }
 
 export function WorkspaceSearchDialog(props: {
@@ -221,17 +288,37 @@ export function WorkspaceSearchDialog(props: {
     { key: 'workspace-search-roam', tone: 'warning' }
   )
   const queryClient = useQueryClient()
-  const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
+  const agentById = createMemo<ReadonlyMap<string, AgentSummary>>(
+    () => {
+      const byId = new Map<string, AgentSummary>()
+      for (const agent of props.agents) byId.set(agent.id, agent)
+      return byId
+    },
+    {
+      // Only the Agent's name is read from this map (conversationDisplayLabel), so a refreshed
+      // record with the same name does not invalidate every conversation label.
+      equals: (previous, next) => {
+        if (previous === next) return true
+        if (previous.size !== next.size) return false
+        for (const [id, agent] of previous) {
+          const other = next.get(id)
+          if (!other || other.name !== agent.name) return false
+        }
+        return true
+      },
+    }
+  )
   // Conversations go by the names the sidebar gives them: an Agent's own conversation is titled
   // "Direct conversation" for every Agent.
-  const conversationNames = createMemo(
-    () =>
-      new Map(
-        props.channels.map((channel) => [
-          channel.id,
-          conversationDisplayLabel(channel, agentById()),
-        ])
-      )
+  const conversationNames = createMemo<ReadonlyMap<string, string>>(
+    () => {
+      const agents = agentById()
+      const names = new Map<string, string>()
+      for (const channel of props.channels)
+        names.set(channel.id, conversationDisplayLabel(channel, agents))
+      return names
+    },
+    { equals: sameStringMap }
   )
   // Message bodies are searched here, over the history this client has opened.
   const openedResults = createMemo((): readonly SearchResult[] => {
@@ -259,6 +346,14 @@ export function WorkspaceSearchDialog(props: {
     }))
   })
 
+  const openedIds = createMemo<ReadonlySet<string>>(() => {
+    const opened = openedResults()
+    if (opened.length === 0) return EMPTY_IDS
+    const ids = new Set<string>()
+    for (const result of opened) ids.add(result.id)
+    return ids
+  })
+
   createEffect(
     () => ({
       workspaceId: props.workspaceId,
@@ -279,6 +374,15 @@ export function WorkspaceSearchDialog(props: {
       void privateContent
         .search({ limit: 20, query: term, workspaceId })
         .then(async (matches) => {
+          let tasksById: Map<string, TaskSummary> | undefined
+          const taskFor = (id: string) => {
+            if (!tasksById) {
+              tasksById = new Map()
+              for (const task of untrack(() => props.tasks))
+                if (!tasksById.has(task.id)) tasksById.set(task.id, task)
+            }
+            return tasksById.get(id)
+          }
           const resolved = await Promise.all(
             matches.map(async (match): Promise<SearchResult | null> => {
               if (match.messageId) {
@@ -310,7 +414,7 @@ export function WorkspaceSearchDialog(props: {
               if (match.taskId) {
                 // Read when the matches land: a task-list refresh while the palette is open
                 // does not search the device again.
-                const task = untrack(() => props.tasks).find(({ id }) => id === match.taskId)
+                const task = taskFor(match.taskId)
                 return task
                   ? {
                       id: task.id,
@@ -343,158 +447,355 @@ export function WorkspaceSearchDialog(props: {
     }
   )
 
-  // Every in-memory destination. Filtering runs over the whole list and only the shown rows are
-  // capped, so a match past the first screenful (or the palette actions at the end) stays findable.
-  const quickResults = createMemo(() => {
-    const all: SearchResult[] = [
-      ...props.projects.map((project) => ({
-        id: project.id,
-        kind: 'project' as const,
-        label: project.name,
-        secondary: 'Project',
-        workspaceId: props.workspaceId,
-      })),
-      ...props.channels.map((channel) => ({
-        id: channel.id,
-        kind: 'channel' as const,
-        label: conversationNames().get(channel.id) ?? channel.title,
-        secondary:
-          channel.kind === 'project'
-            ? 'Project conversation'
-            : channel.kind === 'direct_agent'
-              ? 'Direct Agent conversation'
-              : 'Group conversation',
-        workspaceId: props.workspaceId,
-      })),
-      ...props.agents.map((agent) => ({
-        id: agent.id,
-        kind: 'agent' as const,
-        label: agent.name,
-        secondary: agent.roleSummary ?? 'Agent',
-        workspaceId: props.workspaceId,
-      })),
-      ...props.tasks.map((task) => ({
-        id: task.id,
-        kind: 'task' as const,
-        label: task.title,
-        secondary:
+  // Every in-memory destination. Each source list is projected once per change, and unchanged
+  // records (even refreshed under fresh objects) keep their result object and folded match text.
+  const projectResults = createMemo<readonly SearchResult[]>(
+    (previousResults) => {
+      const workspaceId = props.workspaceId
+      const previous = resultsById(previousResults)
+      const list = props.projects
+      const results: SearchResult[] = []
+      for (let index = 0; index < list.length; index += 1) {
+        const project = list[index]!
+        const identity = projectProjections.get(project)
+        if (identity && identity.workspaceId === workspaceId) {
+          results.push(identity)
+          continue
+        }
+        const id = project.id
+        const label = project.name
+        const cached = previous?.get(id)
+        if (
+          cached &&
+          cached.id === id &&
+          cached.label === label &&
+          cached.secondary === 'Project' &&
+          cached.workspaceId === workspaceId
+        ) {
+          results.push(cached)
+          continue
+        }
+        const result: SearchResult = {
+          id,
+          kind: 'project',
+          label,
+          secondary: 'Project',
+          workspaceId,
+        }
+        projectProjections.set(project, result)
+        results.push(result)
+      }
+      return results
+    },
+    { equals: sameList }
+  )
+  const channelResults = createMemo<readonly SearchResult[]>(
+    (previousResults) => {
+      const workspaceId = props.workspaceId
+      const names = conversationNames()
+      const previous = resultsById(previousResults)
+      const list = props.channels
+      const results: SearchResult[] = []
+      for (let index = 0; index < list.length; index += 1) {
+        const channel = list[index]!
+        const identity = channelProjections.get(channel)
+        if (identity && identity.names === names && identity.result.workspaceId === workspaceId) {
+          results.push(identity.result)
+          continue
+        }
+        const id = channel.id
+        const label = names.get(id) ?? channel.title
+        const secondary = channelSecondary(channel.kind)
+        const cached = previous?.get(id)
+        if (
+          cached &&
+          cached.id === id &&
+          cached.label === label &&
+          cached.secondary === secondary &&
+          cached.workspaceId === workspaceId
+        ) {
+          results.push(cached)
+          continue
+        }
+        const result: SearchResult = { id, kind: 'channel', label, secondary, workspaceId }
+        channelProjections.set(channel, { names, result })
+        results.push(result)
+      }
+      return results
+    },
+    { equals: sameList }
+  )
+  const agentResults = createMemo<readonly SearchResult[]>(
+    (previousResults) => {
+      const workspaceId = props.workspaceId
+      const previous = resultsById(previousResults)
+      const list = props.agents
+      const results: SearchResult[] = []
+      for (let index = 0; index < list.length; index += 1) {
+        const agent = list[index]!
+        const identity = agentProjections.get(agent)
+        if (identity && identity.workspaceId === workspaceId) {
+          results.push(identity)
+          continue
+        }
+        const id = agent.id
+        const label = agent.name
+        const secondary = agent.roleSummary ?? 'Agent'
+        const cached = previous?.get(id)
+        if (
+          cached &&
+          cached.id === id &&
+          cached.label === label &&
+          cached.secondary === secondary &&
+          cached.workspaceId === workspaceId
+        ) {
+          results.push(cached)
+          continue
+        }
+        const result: SearchResult = { id, kind: 'agent', label, secondary, workspaceId }
+        agentProjections.set(agent, result)
+        results.push(result)
+      }
+      return results
+    },
+    { equals: sameList }
+  )
+  const taskResults = createMemo<readonly SearchResult[]>(
+    (previousResults) => {
+      const workspaceId = props.workspaceId
+      const previous = resultsById(previousResults)
+      const list = props.tasks
+      const results: SearchResult[] = []
+      for (let index = 0; index < list.length; index += 1) {
+        const task = list[index]!
+        const identity = taskProjections.get(task)
+        if (identity && identity.workspaceId === workspaceId) {
+          results.push(identity)
+          continue
+        }
+        const id = task.id
+        const label = task.title
+        const secondary =
           task.objective ??
           (task.objectiveContentRefId
             ? 'Private objective unavailable on this device'
-            : 'Objective unavailable'),
-        workspaceId: props.workspaceId,
-      })),
-      ...props.artifacts.map((artifact) => ({
-        id: artifact.id,
-        kind: 'artifact' as const,
-        label: artifact.filename,
-        secondary: artifact.mediaType,
-        taskId: artifact.taskId,
-        workspaceId: props.workspaceId,
-      })),
+            : 'Objective unavailable')
+        const cached = previous?.get(id)
+        if (
+          cached &&
+          cached.id === id &&
+          cached.label === label &&
+          cached.secondary === secondary &&
+          cached.workspaceId === workspaceId
+        ) {
+          results.push(cached)
+          continue
+        }
+        const result: SearchResult = { id, kind: 'task', label, secondary, workspaceId }
+        taskProjections.set(task, result)
+        results.push(result)
+      }
+      return results
+    },
+    { equals: sameList }
+  )
+  const artifactResults = createMemo<readonly SearchResult[]>(
+    (previousResults) => {
+      const workspaceId = props.workspaceId
+      const previous = resultsById(previousResults)
+      const list = props.artifacts
+      const results: SearchResult[] = []
+      for (let index = 0; index < list.length; index += 1) {
+        const artifact = list[index]!
+        const identity = artifactProjections.get(artifact)
+        if (identity && identity.workspaceId === workspaceId) {
+          results.push(identity)
+          continue
+        }
+        const id = artifact.id
+        const label = artifact.filename
+        const secondary = artifact.mediaType
+        const taskId = artifact.taskId
+        const cached = previous?.get(id)
+        if (
+          cached?.kind === 'artifact' &&
+          cached.id === id &&
+          cached.label === label &&
+          cached.secondary === secondary &&
+          cached.taskId === taskId &&
+          cached.workspaceId === workspaceId
+        ) {
+          results.push(cached)
+          continue
+        }
+        const result: SearchResult = {
+          id,
+          kind: 'artifact',
+          label,
+          secondary,
+          taskId,
+          workspaceId,
+        }
+        artifactProjections.set(artifact, result)
+        results.push(result)
+      }
+      return results
+    },
+    { equals: sameList }
+  )
+  const paletteResults = createMemo<readonly SearchResult[]>(() => {
+    const workspaceId = props.workspaceId
+    const markAllReadShortcut = shortcutText('agent.mark-all-read')
+    return [
       {
         id: 'mark-all-read',
-        kind: 'action' as const,
+        kind: 'action',
         label: 'Mark all conversations read',
-        secondary: shortcutText('agent.mark-all-read')
-          ? `Marks every conversation read · ${shortcutText('agent.mark-all-read')}`
+        secondary: markAllReadShortcut
+          ? `Marks every conversation read · ${markAllReadShortcut}`
           : 'Marks every conversation read',
-        workspaceId: props.workspaceId,
+        workspaceId,
       },
       {
         id: 'workspace-settings',
-        kind: 'settings' as const,
+        kind: 'settings',
         label: 'Workspace settings',
         secondary: 'Account, appearance, input, privacy, and capabilities',
-        workspaceId: props.workspaceId,
+        workspaceId,
       },
     ]
-    return all
   })
+  const quickResults = createMemo(
+    () => [
+      ...projectResults(),
+      ...channelResults(),
+      ...agentResults(),
+      ...taskResults(),
+      ...artifactResults(),
+      ...paletteResults(),
+    ],
+    { equals: sameList }
+  )
+  const commandResults = createMemo<readonly SearchResult[]>(() => [
+    ...sessionCommands(props.workspaceId),
+    ...appCommands(props.workspaceId),
+  ])
 
   // The server knows a conversation by its title alone, so one listed here keeps its own name. One
   // that is not listed (just deleted) cannot be opened.
-  const remoteResults = () =>
-    (settledData(remote)?.results ?? []).flatMap((result) => {
-      if (result.kind !== 'channel') return [result]
-      const name = conversationNames().get(result.id)
-      return name === undefined ? [] : [{ ...result, label: name }]
-    })
+  const remoteResults = createMemo<readonly SearchResult[]>(() => {
+    const results = settledData(remote)?.results ?? []
+    const mapped: SearchResult[] = []
+    let names: ReadonlyMap<string, string> | undefined
+    for (const result of results) {
+      if (result.kind !== 'channel') {
+        mapped.push(result)
+        continue
+      }
+      names ??= conversationNames()
+      const name = names.get(result.id)
+      if (name !== undefined) mapped.push({ ...result, label: name })
+    }
+    return mapped
+  })
+
+  // Settings the query names, each opening its section and flashing its row. The search is only
+  // needed once the typed query has settled to a searched length, and keep each result object
+  // stable while the same setting remains matched.
+  const settingMatches = createMemo<readonly SearchResult[]>(
+    () => {
+      const live = query().trim()
+      if (scoped() || debouncedQuery().length < 2 || !live) return []
+      const workspaceId = props.workspaceId
+      return searchSettings(live).map((entry) => {
+        const id = settingResultId(entry)
+        const label = entry.title
+        const secondary = `Settings · ${settingsSectionName(entry.section)}`
+        const cached = settingProjections.get(id)
+        if (
+          cached &&
+          cached.label === label &&
+          cached.secondary === secondary &&
+          cached.workspaceId === workspaceId
+        )
+          return cached
+        const result: SearchResult = { id, kind: 'settings', label, secondary, workspaceId }
+        settingProjections.set(id, result)
+        return result
+      })
+    },
+    { equals: sameList }
+  )
 
   /** Typing has not paused yet: messages and server matches are still those of the last search. */
   const typing = () => query().trim() !== debouncedQuery()
-  /**
-   * Matches found for the text typed before stay listed while the new search runs only when they
-   * match the new text too, so Enter right after typing never opens one that does not.
-   */
-  const stillMatching = (matches: readonly SearchResult[], searchingAgain: boolean) => {
-    if (!searchingAgain) return matches
-    const text = normalText(query().trim())
-    return matches.filter((result) => matchText(result).includes(text))
-  }
 
-  const results = createMemo(() => {
-    const debounced = debouncedQuery()
-    // Destinations, actions and settings are matched in memory, so they follow every keystroke;
-    // only the slower message and server search waits for typing to pause. Otherwise Enter pressed
-    // right after typing would open whatever the previous query had highlighted.
-    const live = query().trim()
-    // The two palette entries sit at the end of the destinations; they are read from there
-    // directly rather than by filtering every destination again.
-    const match = fuzzyMatcher(live)
-    const paletteMatches = scoped()
-      ? []
-      : quickResults()
-          .slice(-2)
-          .filter(
-            (result) =>
-              (result.kind === 'action' || result.kind === 'settings') && match(matchText(result))
-          )
-    const commandMatches = scoped()
-      ? []
-      : matchQuickResults(
-          [...sessionCommands(props.workspaceId), ...appCommands(props.workspaceId)],
-          live
-        )
-    // Settings the query names, each opening its section and flashing its row.
-    const settingMatches: readonly SearchResult[] = scoped()
-      ? []
-      : searchSettings(live).map((entry) => ({
-          id: settingResultId(entry),
-          kind: 'settings' as const,
-          label: entry.title,
-          secondary: `Settings · ${settingsSectionName(entry.section)}`,
-          workspaceId: props.workspaceId,
-        }))
-    if (debounced.length >= 2) {
-      const opened = openedResults()
-      const openedIds = new Set(opened.map(({ id }) => id))
-      // The Projects, conversations and Agents the query names stay at the top while messages
-      // and the server's matches join below them; the server's copy of one is not shown twice.
-      const destinations = scoped()
+  const results = createMemo<readonly SearchResult[]>(
+    () => {
+      const debounced = debouncedQuery()
+      // Destinations, actions and settings are matched in memory, so they follow every keystroke;
+      // only the slower message and server search waits for typing to pause. Otherwise Enter pressed
+      // right after typing would open whatever the previous query had highlighted.
+      const live = query().trim()
+      const scopedNow = scoped()
+      if (scopedNow && debounced.length < 2) return []
+      const match = live ? fuzzyMatcher(live) : undefined
+      const commandMatches = scopedNow
         ? []
-        : matchQuickResults(quickResults().slice(0, -2), live, destinationLimitWithMessages)
-      return mergeSearchResults(
-        paletteMatches,
-        commandMatches,
-        destinations,
-        settingMatches,
-        stillMatching(opened, typing()),
-        stillMatching(roamSearch.results(), typing() || roamSearch.searching()),
-        stillMatching(
-          localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
-          typing()
-        ),
-        scoped() ? [] : stillMatching(remoteResults(), typing() || remote.isFetching)
-      )
-    }
-    if (scoped()) return []
-    const quick = matchQuickResults(quickResults(), live)
-    // Before anything is typed the destinations come first.
-    return live
-      ? mergeSearchResults(commandMatches, quick)
-      : mergeSearchResults(quick, commandMatches)
-  })
+        : match
+          ? matchRange(commandResults(), match, quickResultLimit)
+          : commandResults().slice(0, quickResultLimit)
+      if (debounced.length >= 2) {
+        const opened = openedResults()
+        const ids = openedIds()
+        let paletteMatches: readonly SearchResult[] = []
+        let destinations: readonly SearchResult[] = []
+        if (!scopedNow) {
+          const palettes = paletteResults()
+          const allQuick = quickResults()
+          const destinationCount = allQuick.length - palettes.length
+          paletteMatches = match ? matchRange(palettes, match, palettes.length) : palettes.slice()
+          destinations = match
+            ? matchRange(allQuick, match, destinationLimitWithMessages, destinationCount)
+            : allQuick.slice(0, Math.min(destinationLimitWithMessages, destinationCount))
+        }
+        const settingMatchesNow = scopedNow ? [] : settingMatches()
+        const stillTyping = typing()
+        const roamMatches = roamSearch.results()
+        const localRaw = localResults()
+        const localMatches =
+          localRaw.length === 0
+            ? localRaw
+            : localRaw.filter((result) => !result.messageId || !ids.has(result.messageId))
+        // Matches found for the text typed before stay listed while the new search runs only when
+        // they match the new text too, so Enter right after typing never opens a stale row.
+        let foldedLive: string | undefined
+        const stillMatching = (matches: readonly SearchResult[], searchingAgain: boolean) => {
+          if (!searchingAgain || matches.length === 0) return matches
+          foldedLive ??= normalText(live)
+          return matches.filter((result) => matchText(result).includes(foldedLive!))
+        }
+        return mergeSearchResults(
+          paletteMatches,
+          commandMatches,
+          destinations,
+          settingMatchesNow,
+          stillMatching(opened, stillTyping),
+          stillMatching(roamMatches, stillTyping || roamSearch.searching()),
+          stillMatching(localMatches, stillTyping),
+          scopedNow ? [] : stillMatching(remoteResults(), stillTyping || remote.isFetching)
+        )
+      }
+      const quick = match
+        ? matchRange(quickResults(), match, quickResultLimit)
+        : quickResults().slice(0, quickResultLimit)
+      // Before anything is typed the destinations come first.
+      return live
+        ? mergeSearchResults(commandMatches, quick)
+        : mergeSearchResults(quick, commandMatches)
+    },
+    { equals: sameList }
+  )
   // The search for what is typed has run: only then can it have missed. A search in one
   // conversation needs two characters.
   const searched = () => {
@@ -509,9 +810,12 @@ export function WorkspaceSearchDialog(props: {
   }
   // Result sets churn per keystroke; keying rows keeps DOM (and selection
   // scroll position) stable for results that survive the merge.
-  const resultRows = keyedRows(results, searchResultKey)
-  const selectedRow = () =>
-    resultRows().find((entry) => entry.key === selectedKey()) ?? resultRows()[0]
+  const resultRows = keyedRows(results, searchResultKey, (previous, next) => previous === next)
+  const selectedRow = () => {
+    const rows = resultRows()
+    const key = selectedKey()
+    return key === undefined ? rows[0] : (rows.find((entry) => entry.key === key) ?? rows[0])
+  }
 
   createEffect(
     () =>
@@ -550,10 +854,11 @@ export function WorkspaceSearchDialog(props: {
         vimBindings={false}
         value={selectedRow()?.key ?? ''}
         onValueChange={(value) => {
-          const index = resultRows().findIndex((entry) => entry.key === value)
+          const rows = resultRows()
+          const index = rows.findIndex((entry) => entry.key === value)
           if (index < 0) return
           setSelectedKey(index === 0 ? undefined : value)
-          const result = resultRows()[index]?.item()
+          const result = rows[index]?.item()
           if (result?.kind === 'channel') prefetchChannel(result.id)
         }}
       >
