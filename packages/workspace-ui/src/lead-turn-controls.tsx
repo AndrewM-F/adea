@@ -21,17 +21,10 @@ import {
 import { useMachineNamedEvents } from './approval-machine-name'
 import { keepFocus } from './keep-focus'
 import { useLeadApprovalAuthority } from './lead-approval-authority'
-import {
-  LeadApprovalDecision,
-  openLeadApprovals,
-  pendingLeadApprovals,
-  type PendingLeadApproval,
-} from './lead-approval-decision'
+import { LeadApprovalDecision, type PendingLeadApproval } from './lead-approval-decision'
 import {
   createLeadTurnViewController,
   emptyLeadTurnView,
-  leadChildAllowanceChip,
-  leadPreparationCurrent,
   LEAD_TURN_READ_FAILED_COPY,
   leadTurnCanCancel,
   leadTurnCanStop,
@@ -40,12 +33,23 @@ import {
   leadTurnFollowed,
   readLeadTurnStatus,
   leadTurnFunding,
-  fundingRefreshAt,
-  payerWindowEnd,
   runningTurnFunding,
   sameFundingDisclosure,
   type LeadTurnView,
 } from './lead-turn-state'
+import {
+  EMPTY_EARLIER_TURN_EVENTS,
+  formatTimeLeft,
+  fundingProjectionNow,
+  leadChildJobsObservedCount,
+  leadTurnAllowanceChip,
+  parseTimestampMs,
+  payerDeadlines,
+  preparationDeadlineMs,
+  projectEarlierTurnEvents,
+  projectLeadTurnEvents,
+  sameProjectedFunding,
+} from './lead-turn-controls-projection'
 import { unpreparedTurns } from './composer-submission-identity'
 import { blockedFundingMessage } from './lead-model-state'
 import { payerName } from './lead-payer'
@@ -57,17 +61,13 @@ import {
   leadTurnPresentation,
   type LeadTurnTone,
 } from './lead-turn-presentation'
-import { LeadChildJobs, leadChildJobsObserved } from './lead-child-jobs'
+import { LeadChildJobs } from './lead-child-jobs'
 import { AgentAvatarMark } from './agent-avatars'
 import { refreshLocalMachine } from './machine-connection'
 import { machineSelection } from './machine-selection'
 import { LeadTurnSpendCapToast } from './lead-turn-spend-toast'
 import { leadTurnRoute, publishLeadTurnDiagnostics, sentPrepareSkip } from './lead-turn-diagnostics'
-import {
-  eventsBesideApprovals,
-  eventsWithoutOpenQuestions,
-  useLeadTurnEvents,
-} from './lead-turn-events'
+import { useLeadTurnEvents } from './lead-turn-events'
 import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
 import {
   answerLeadTurnQuestion,
@@ -121,16 +121,6 @@ const answerUnposted = (turn: ApiLeadTurnStatus | null | undefined) =>
   Boolean(turn.dispatchId) &&
   !turn.publishedMessageId &&
   !turn.publicationRefusal
-
-/** "42m left" until the earliest of the given deadlines, or nothing once they have passed. */
-function timeLeft(now: number, ...deadlines: (string | undefined)[]): string | undefined {
-  const ends = deadlines.map((value) => Date.parse(value ?? '')).filter(Number.isFinite)
-  if (!ends.length) return undefined
-  const ms = Math.min(...ends) - now
-  if (ms <= 0) return undefined
-  const minutes = Math.ceil(ms / 60_000)
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`
-}
 
 /**
  * Displays canonical observations as one compact status row, with the model and payer to review
@@ -191,6 +181,35 @@ export function LeadTurnControls(props: {
   )
   const [view, setView] = createSignal<LeadTurnView>(emptyLeadTurnView())
   const currentTurn = () => view().turn
+  const turnState = createMemo(() => currentTurn()?.state)
+  const turnDispatchId = createMemo(() => currentTurn()?.dispatchId)
+  const turnMessageId = createMemo(() => currentTurn()?.messageId)
+  const turnIntentId = createMemo(() => currentTurn()?.intentId)
+  const waitingInput = createMemo(() => turnState() === 'awaiting_input')
+  const turnEnded = createMemo(() => {
+    const state = turnState()
+    return state !== undefined && leadTurnEnded({ state })
+  })
+  const turnPreparationRef = createMemo(() => currentTurn()?.preparationRef)
+  const turnPreparationExpiresAt = createMemo(() => currentTurn()?.preparationExpiresAt)
+  const preparationExpiresMs = createMemo(() =>
+    preparationDeadlineMs(turnPreparationRef(), turnPreparationExpiresAt())
+  )
+  const presentedTurn = createMemo(() => currentTurn())
+  const loading = createMemo(() => view().loading)
+  const busy = createMemo(() => view().busy)
+  const viewNotice = createMemo(() => view().notice)
+  const requiresNewAdmission = createMemo(() => view().requiresNewAdmission)
+  const hostUnreachable = createMemo(() => Boolean(view().hostUnreachable))
+  const providerUnreachable = createMemo(() => Boolean(view().providerUnreachable))
+  const setupFailure = createMemo(() => view().setupFailure ?? null)
+  const lastRefusal = createMemo(() => view().lastRefusal)
+  const machineQueuedUntil = createMemo(() => view().machineQueuedUntil ?? null)
+  const payerUnanswered = createMemo(() => Boolean(view().payerUnanswered))
+  const payerUnread = createMemo(() => Boolean(view().payerUnread))
+  const viewCursor = createMemo(() => view().cursor)
+  const viewFunding = createMemo(() => view().funding)
+  const publishedMessageId = createMemo(() => currentTurn()?.publishedMessageId)
   const [confirmed, setConfirmed] = createSignal(false)
   const [sendingAgain, setSendingAgain] = createSignal(false)
   const [now, setNow] = createSignal(Date.now())
@@ -302,21 +321,19 @@ export function LeadTurnControls(props: {
   createEffect(
     () => {
       const newest = props.newestUserMessageId
-      return newest && newest !== currentTurn()?.messageId && !view().loading && !view().busy
-        ? newest
-        : undefined
+      return newest && newest !== turnMessageId() && !loading() && !busy() ? newest : undefined
     },
     (newest) => {
       if (!newest || newest === looked) return
       const before = looked
       looked = newest
       const { client, workspaceId, channelId } = props
-      const shown = currentTurn()?.intentId
+      const shown = turnIntentId()
       void client.getChannelLeadTurn(workspaceId, channelId).then(
         ({ leadTurn }) => {
-          if (channelId !== props.channelId || currentTurn()?.intentId !== shown) return
+          if (channelId !== props.channelId || turnIntentId() !== shown) return
           if (!leadTurn || leadTurn.intentId === shown) return
-          if (view().busy) {
+          if (busy()) {
             // Looked up again once that action settles.
             looked = before
             return
@@ -336,13 +353,12 @@ export function LeadTurnControls(props: {
   let answerRead: string | undefined
   createEffect(
     () => {
-      const turn = currentTurn()
-      return turn &&
-        turn.messageId === props.answeredMessageId &&
-        (turn.state === 'blocked' || turn.state === 'prepared') &&
-        !view().loading &&
-        !view().busy
-        ? turn.intentId
+      const state = turnState()
+      return turnMessageId() === props.answeredMessageId &&
+        (state === 'blocked' || state === 'prepared') &&
+        !loading() &&
+        !busy()
+        ? turnIntentId()
         : undefined
     },
     (intentId) => {
@@ -351,12 +367,9 @@ export function LeadTurnControls(props: {
       void controller.refresh()
     }
   )
-  createEffect(
-    () => currentTurn(),
-    (turn) => {
-      props.onTurnChange?.(turn)
-    }
-  )
+  createEffect(presentedTurn, (turn) => {
+    props.onTurnChange?.(turn)
+  })
   // A just-sent turn is prepared once, by itself. A refusal then says why, and nothing retries it:
   // Review stays there for the person to try again. A prepare that was never tried (the first read
   // failed, or another read was still running) is tried on the next settled read instead of never:
@@ -415,8 +428,8 @@ export function LeadTurnControls(props: {
   )
   createEffect(
     () => {
-      const turn = currentTurn()
-      if (!turn || view().loading || view().busy) return undefined
+      const turn = presentedTurn()
+      if (!turn || loading() || busy()) return undefined
       const sent = props.sent && turn.intentId === props.receipt?.intentId
       // Sent from here before a reload, and still the newest message: nothing else would prepare it.
       const leftBehind =
@@ -430,58 +443,92 @@ export function LeadTurnControls(props: {
       if (intentId) void reviewSent(intentId)
     }
   )
-  const funding = createMemo(() =>
-    leadTurnFunding({
-      workspaceId: props.workspaceId,
-      turn: currentTurn(),
-      funding: view().funding,
-      // A payer read tried again keeps saying it is missing, instead of blinking at every try.
-      loading: view().loading && !view().payerUnanswered,
-      busy: view().busy,
-      payerUnread: view().payerUnread,
-      now: now(),
+  const preparationCurrent = createMemo(() => {
+    const expires = preparationExpiresMs()
+    return expires !== undefined && expires > now()
+  })
+  const viewFundingExpiresAt = createMemo(() => {
+    const value = viewFunding()
+    return value?.state === 'ready' ? value.expiresAt : undefined
+  })
+  const viewFundingExpiresMs = createMemo(() => parseTimestampMs(viewFundingExpiresAt()))
+  const fundingExpired = createMemo(() => {
+    const expires = viewFundingExpiresMs()
+    return Number.isFinite(expires) && expires <= now()
+  })
+  const fundingBlocked = createMemo(() => viewFunding()?.state === 'blocked')
+  const fundingNow = createMemo(() =>
+    fundingProjectionNow({
+      turnState: turnState(),
+      preparationCurrent: preparationCurrent(),
+      preparationExpiresMs: preparationExpiresMs(),
+      fundingExpiresMs: Number.isFinite(viewFundingExpiresMs())
+        ? viewFundingExpiresMs()
+        : undefined,
+      fundingExpired: fundingExpired(),
+      fundingBlocked: fundingBlocked(),
     })
   )
+  let projectedFunding: ReturnType<typeof leadTurnFunding> = null
+  const funding = createMemo(() => {
+    const next = leadTurnFunding({
+      workspaceId: props.workspaceId,
+      turn: presentedTurn(),
+      funding: viewFunding(),
+      // A payer read tried again keeps saying it is missing, instead of blinking at every try.
+      loading: loading() && !payerUnanswered(),
+      busy: busy(),
+      payerUnread: payerUnread(),
+      now: fundingNow(),
+    })
+    if (sameProjectedFunding(projectedFunding, next)) return projectedFunding
+    projectedFunding = next
+    return next
+  })
   const readyFunding = () => {
     const value = funding()
     return value?.state === 'ready' ? value : undefined
   }
-  const preparationCurrent = () => {
-    return leadPreparationCurrent(currentTurn(), now())
-  }
+  const readyFundingExpiresAt = createMemo(() => {
+    const value = funding()
+    return value?.state === 'ready' ? value.expiresAt : undefined
+  })
+  const deadlineInfo = createMemo(() =>
+    payerDeadlines(turnPreparationExpiresAt(), readyFundingExpiresAt())
+  )
   // A turn saved moments ago may still be preparing on its machine: it is re-read for a short while
   // and reads as preparing, not as blocked setup, until a refusal or that time says otherwise.
   let seenIntent: string | undefined
   const [seen, setSeen] = createSignal<{ intentId: string; at: number }>()
-  createEffect(
-    () => currentTurn(),
-    (turn) => {
-      if (turn && turn.intentId !== seenIntent) {
-        seenIntent = turn.intentId
-        setSeen({ intentId: turn.intentId, at: Date.now() })
-      }
+  createEffect(turnIntentId, (intentId) => {
+    if (intentId !== undefined && intentId !== seenIntent) {
+      seenIntent = intentId
+      setSeen({ intentId, at: Date.now() })
     }
-  )
+  })
   // A turn opened here long after its message was sent is not one saved moments ago.
-  const settleUntil = () => {
-    const turn = currentTurn()
+  const settleUntilMs = createMemo(() => {
+    if (turnState() !== 'blocked' || turnDispatchId()) return 0
     const first = seen()
-    if (!turn || first?.intentId !== turn.intentId) return 0
-    const sentAt = props.sent ? NaN : Date.parse(props.sentAt?.(turn.messageId) ?? '')
+    const intentId = turnIntentId()
+    if (intentId === undefined || !first || first.intentId !== intentId) return 0
+    const sentAt = props.sent ? NaN : parseTimestampMs(props.sentAt?.(turnMessageId() as string))
     return (Number.isFinite(sentAt) ? Math.min(sentAt, first.at) : first.at) + LEAD_TURN_SETTLE_MS
-  }
+  })
   // A refusal or failure already said why the turn did not prepare: it no longer reads as preparing.
-  const settling = () =>
-    currentTurn()?.state === 'blocked' &&
-    !currentTurn()?.dispatchId &&
-    now() < settleUntil() &&
-    !view().hostUnreachable &&
-    !view().setupFailure &&
-    !(view().notice && !view().machineQueuedUntil)
+  const settling = createMemo(
+    () =>
+      turnState() === 'blocked' &&
+      !turnDispatchId() &&
+      now() < settleUntilMs() &&
+      !hostUnreachable() &&
+      !setupFailure() &&
+      !(viewNotice() && !machineQueuedUntil())
+  )
   // A finished turn whose answer is not posted yet, and not refused for good, is still followed for
   // a while: the read that posts it is what brings the answer into the chat.
   const answerPending = createMemo(() => {
-    const turn = currentTurn()
+    const turn = presentedTurn()
     return answerUnposted(turn) ? turn?.intentId : undefined
   })
   let answerWaitUntil = 0
@@ -490,21 +537,21 @@ export function LeadTurnControls(props: {
   })
   const presentation = createMemo(() =>
     leadTurnPresentation(
-      currentTurn(),
+      presentedTurn(),
       preparationCurrent(),
-      view().lastRefusal,
+      lastRefusal(),
       settling(),
-      view().hostUnreachable,
-      view().providerUnreachable,
-      view().setupFailure ?? null
+      hostUnreachable(),
+      providerUnreachable(),
+      setupFailure()
     )
   )
   // The shown turn's message, and whether this computer's host refused its turn before it ran.
   const sendRefusal = createMemo(() => {
-    const turn = currentTurn()
-    if (!turn?.messageId) return null
-    const refused = Boolean(view().hostUnreachable) && turn.state === 'blocked' && !turn.dispatchId
-    return `${refused ? 'refused' : 'ok'}\u0000${turn.messageId}`
+    const messageId = turnMessageId()
+    if (!messageId) return null
+    const refused = hostUnreachable() && turnState() === 'blocked' && !turnDispatchId()
+    return `${refused ? 'refused' : 'ok'}\u0000${messageId}`
   })
   createEffect(sendRefusal, (key) => {
     if (!key) return
@@ -518,7 +565,7 @@ export function LeadTurnControls(props: {
   // The picker reads this computer as offline as soon as its host did not answer a turn, instead
   // of at its next presence read; a retry that gets an answer reads it again, back online.
   createEffect(
-    () => Boolean(view().hostUnreachable),
+    hostUnreachable,
     () => {
       void refreshLocalMachine(props.client, props.workspaceId).catch(() => undefined)
     },
@@ -529,9 +576,7 @@ export function LeadTurnControls(props: {
   // its payer and the person's confirmation.
   createEffect(
     () => {
-      const disclosure = readyFunding()
-      const end = Date.parse(payerWindowEnd(currentTurn(), disclosure) ?? '')
-      const reread = fundingRefreshAt(currentTurn(), disclosure)
+      const { endMs: end, refreshMs: reread } = deadlineInfo()
       const current = now()
       return [
         Number.isFinite(end) && end > current ? end : undefined,
@@ -575,31 +620,26 @@ export function LeadTurnControls(props: {
     }
   )
   let lastPublished: string | undefined
-  createEffect(
-    () => currentTurn()?.publishedMessageId,
-    (published) => {
-      if (!published || published === lastPublished) return
-      lastPublished = published
-      props.onTimelineChange()
-    }
-  )
+  createEffect(publishedMessageId, (published) => {
+    if (!published || published === lastPublished) return
+    lastPublished = published
+    props.onTimelineChange()
+  })
   // The lead's runtime events, for its child observations: each `subagent.observed` (a child
   // started or ended) re-reads the child jobs at once. The lead's progress does not move while it
   // waits on a child, so without these a running child waited for the next poll (adea#4, row 1d).
   const turnEventsSource = () => {
-    const turn = currentTurn()
-    if (!turn?.dispatchId || !turn.messageId || typeof props.client.leadTurnEvents !== 'function')
+    const dispatchId = turnDispatchId()
+    const messageId = turnMessageId()
+    if (!dispatchId || !messageId || typeof props.client.leadTurnEvents !== 'function')
       return undefined
-    return props.client.leadTurnEvents(props.workspaceId, {
-      dispatchId: turn.dispatchId,
-      messageId: turn.messageId,
-    })
+    return props.client.leadTurnEvents(props.workspaceId, { dispatchId, messageId })
   }
   const turnEventsDispatch = createMemo(() => {
     // The client holds no source until the machine connects, and says so to no one; the published
     // machine does. A finished turn is not re-read, so without this its work never loaded.
     void machineSelection(props.workspaceId)
-    return turnEventsSource() ? (currentTurn()?.dispatchId ?? undefined) : undefined
+    return turnEventsSource() ? (turnDispatchId() ?? undefined) : undefined
   })
   const turnEvents = useLeadTurnEvents({
     dispatchId: turnEventsDispatch,
@@ -610,6 +650,16 @@ export function LeadTurnControls(props: {
     workspaceId: () => props.workspaceId,
     events: turnEvents.events,
   })
+  const eventProjection = createMemo(() =>
+    projectLeadTurnEvents(namedTurnEvents(), waitingInput(), turnEnded())
+  )
+  const approvals = () => eventProjection().approvals
+  const transcriptEvents = () => eventProjection().transcriptEvents
+  const askedKey = createMemo(() => eventProjection().askedKey)
+  const subagentObserved = createMemo(() => eventProjection().subagentObserved)
+  const childJobsObserved = createMemo(() =>
+    leadChildJobsObservedCount(turnState(), viewCursor(), subagentObserved())
+  )
   // The turn is followed only while it is on screen and the page is visible and attended
   // (`visibleInterval`): a hidden or idle page keeps no timer, and a covered view skips its
   // ticks. It catches up once when the view, window or attention comes back.
@@ -618,24 +668,24 @@ export function LeadTurnControls(props: {
     if (!active() || document.visibilityState === 'hidden') return
     setNow(Date.now())
     const follows =
-      leadTurnFollowed(currentTurn()?.state) ||
-      leadTurnAnswerOwed(currentTurn(), Date.now()) ||
+      leadTurnFollowed(turnState()) ||
+      leadTurnAnswerOwed(presentedTurn(), Date.now()) ||
       settling() ||
       Date.now() < answerWaitUntil ||
       // A payer that could not be read is read again: without it the turn has no Start.
-      (currentTurn()?.state === 'prepared' && !view().funding && preparationCurrent()) ||
+      (turnState() === 'prepared' && !viewFunding() && preparationCurrent()) ||
       // A turn not started yet is not followed, so a failed read of it was never tried again.
-      view().notice === LEAD_TURN_READ_FAILED_COPY ||
+      viewNotice() === LEAD_TURN_READ_FAILED_COPY ||
       // Nor was a payer its machine gave no answer about, so the turn could not be started.
-      view().payerUnanswered ||
+      payerUnanswered() ||
       // A prepare queued for an offline machine is collected as soon as the machine answers.
-      view().machineQueuedUntil
+      machineQueuedUntil()
     if (follows && controller.readDue()) void controller.refresh()
     void followReplaced()
   }
   // A newer turn is only prepared once the one before it has ended, so its answer is there to read.
   createEffect(
-    () => currentTurn()?.state === 'prepared',
+    () => turnState() === 'prepared',
     (prepared) => {
       if (!prepared) return
       readBelow = undefined
@@ -655,38 +705,47 @@ export function LeadTurnControls(props: {
     replacedTurns.clear()
     controller.dispose()
   })
-  const canStart = () =>
-    currentTurn()?.state === 'prepared' &&
-    currentTurn()?.availability === 'available' &&
-    preparationCurrent() &&
-    funding()?.state === 'ready' &&
-    confirmed() &&
-    !view().busy &&
-    !view().loading &&
-    !view().requiresNewAdmission
+  const canStart = createMemo(() => {
+    const turn = presentedTurn()
+    return (
+      turn?.state === 'prepared' &&
+      turn.availability === 'available' &&
+      preparationCurrent() &&
+      funding()?.state === 'ready' &&
+      confirmed() &&
+      !busy() &&
+      !loading() &&
+      !requiresNewAdmission()
+    )
+  })
   const start = async () => {
     const current = funding()
     if (!canStart() || current?.state !== 'ready') return
     setConfirmed(false)
     await controller.start(current as Extract<ApiModelFundingView, { state: 'ready' }>)
   }
-  const reviewable = () =>
-    !currentTurn()?.dispatchId &&
-    !view().requiresNewAdmission &&
-    (currentTurn()?.state !== 'prepared' || preparationCurrent() || !view().setupFailure) &&
-    (currentTurn()?.state === 'blocked' || currentTurn()?.state === 'prepared')
+  const reviewable = createMemo(() => {
+    const turn = presentedTurn()
+    const state = turn?.state
+    return (
+      !turn?.dispatchId &&
+      !requiresNewAdmission() &&
+      (state !== 'prepared' || preparationCurrent() || !setupFailure()) &&
+      (state === 'blocked' || state === 'prepared')
+    )
+  })
   /** Nothing has tried to prepare it, or not any more, and nobody waits for it: the person may. */
-  const neverPrepared = () => {
-    const turn = currentTurn()
+  const neverPrepared = createMemo(() => {
+    const turn = presentedTurn()
     return (
       turn?.state === 'blocked' &&
       !settling() &&
-      !view().setupFailure &&
-      !view().notice &&
-      !view().lastRefusal &&
+      !setupFailure() &&
+      !viewNotice() &&
+      !lastRefusal() &&
       (!turn.reasonCode || turn.reasonCode === 'ADMISSION_SERVICE_UNAVAILABLE')
     )
-  }
+  })
   // Review always answers: a prepare that runs ends in the turn's state or a named failure (toasted
   // below), and one that cannot run now says why. It used to be disabled, or do nothing, while a
   // read that never answered held the view (adea#454).
@@ -724,11 +783,11 @@ export function LeadTurnControls(props: {
   // is looking, not only in the status row.
   createNoticeToast(
     () => {
-      const current = view()
       if (presentation().notice?.kind === 'spend') return null
-      if (current.setupFailure && current.turn?.state === 'blocked' && !current.turn.dispatchId)
+      if (setupFailure() && turnState() === 'blocked' && !turnDispatchId())
         return presentation().notice?.text ?? null
-      return current.notice && !current.machineQueuedUntil ? current.notice : null
+      const notice = viewNotice()
+      return notice && !machineQueuedUntil() ? notice : null
     },
     { key: `lead-turn-failure:${props.workspaceId}`, tone: 'error' }
   )
@@ -748,20 +807,24 @@ export function LeadTurnControls(props: {
         )
       : undefined
   )
-  const label = () => (view().requiresNewAdmission ? 'Blocked' : presentation().label)
-  const tone = (): LeadTurnTone => (view().requiresNewAdmission ? 'bad' : presentation().tone)
+  const label = createMemo(() => (requiresNewAdmission() ? 'Blocked' : presentation().label))
+  const tone = createMemo<LeadTurnTone>(() =>
+    requiresNewAdmission() ? 'bad' : presentation().tone
+  )
   // One line of copy per state: the controller's own notice first, then the turn's.
-  const message = () => {
-    if (view().notice) return view().notice ?? undefined
-    if (view().requiresNewAdmission) return LEAD_TURN_NEW_ADMISSION_COPY
+  const message = createMemo(() => {
+    const noticeText = viewNotice()
+    if (noticeText) return noticeText
+    if (requiresNewAdmission()) return LEAD_TURN_NEW_ADMISSION_COPY
     // A turn queued for its offline machine says only that, never "setup unavailable".
-    const notice = !view().machineQueuedUntil ? presentation().notice : null
+    const notice = !machineQueuedUntil() ? presentation().notice : null
     // The spend cap says itself in its toast; the card keeps only its label.
     if (notice?.kind === 'spend') return undefined
     if (notice) return notice.text
-    if (funding() && !readyFunding()) return blockedFundingMessage(funding())
+    const fundingValue = funding()
+    if (fundingValue && !readyFunding()) return blockedFundingMessage(fundingValue)
     return presentation().detail || undefined
-  }
+  })
   // Answered here wherever the turn runs: one that handed no work off has no Task to answer it in.
   // These controls show the person's own turn, and its machine checks every answer.
   const questionTurn = () => {
@@ -771,35 +834,25 @@ export function LeadTurnControls(props: {
   const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
     answerLeadTurnQuestion(props.client, props.workspaceId, questionTurn(), ...input)
   /** The run stopped at its model provider. Its host closes its events only at its deadline. */
-  const providerStopped = () => Boolean(view().providerUnreachable)
-  const shown = () => Boolean(currentTurn() || view().notice || view().requiresNewAdmission)
-  const live = () => LIVE_STATES.has(currentTurn()?.state ?? '')
+  const providerStopped = createMemo(() => providerUnreachable())
+  const shown = createMemo(() => Boolean(presentedTurn() || viewNotice() || requiresNewAdmission()))
+  const live = createMemo(() => LIVE_STATES.has(turnState() ?? ''))
   /**
    * The shown turn, while it is not on a machine: it may be a follow-up behind the chat's earlier
    * turn. This computer holds such a follow-up and says so; another machine refuses it, and Adea's
    * record then says only that it was not prepared.
    */
   const heldIntent = createMemo(() => {
-    const turn = currentTurn()
-    return turn?.state === 'blocked' && !turn.dispatchId ? turn.intentId : undefined
+    const state = turnState()
+    return state === 'blocked' && !turnDispatchId() ? turnIntentId() : undefined
   })
   // The governed effects the turn waits on (#448), asked here where the person is talking to Octy.
   const authority = useLeadApprovalAuthority()
-  const approvals = createMemo(() => openLeadApprovals(currentTurn()?.state, namedTurnEvents()))
   // The events arrive ahead of the turn's own state: a new request (an approval, or a question,
   // which takes an answer only while the turn waits) reads the state at once.
-  createEffect(
-    () => {
-      const events = turnEvents.events()
-      const last = events.findLast((event) => event.kind.startsWith('question.'))
-      const question = last?.kind === 'question.requested' ? last.eventId : ''
-      const approval = pendingLeadApprovals(events).at(-1)?.approvalId ?? ''
-      return question || approval ? `${question} ${approval}` : undefined
-    },
-    (asked) => {
-      if (asked && live() && currentTurn()?.state !== 'awaiting_input') void controller.refresh()
-    }
-  )
+  createEffect(askedKey, (asked) => {
+    if (asked && live() && turnState() !== 'awaiting_input') void controller.refresh()
+  })
   // So does the end of a turn: its events are over before the next poll reads that it finished.
   createEffect(
     () => turnEvents.state() === 'complete',
@@ -807,19 +860,10 @@ export function LeadTurnControls(props: {
       if (complete && live()) void controller.refresh()
     }
   )
-  const transcriptEvents = createMemo(() => {
-    const events = eventsBesideApprovals(
-      namedTurnEvents(),
-      approvals(),
-      currentTurn()?.state === 'awaiting_input',
-      leadTurnEnded(currentTurn())
-    )
-    return leadTurnEnded(currentTurn()) ? eventsWithoutOpenQuestions(events) : events
-  })
   // Bound to the turn on show, so a decision goes to the turn it was made in even when the person
   // has moved to another conversation before it is sent.
   const decideApproval = createMemo(() => {
-    const dispatchId = currentTurn()?.dispatchId
+    const dispatchId = turnDispatchId()
     const { client, workspaceId } = props
     return async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
       if (!dispatchId) throw new Error('The lead turn is not dispatched.')
@@ -843,20 +887,51 @@ export function LeadTurnControls(props: {
   createNoticeToast(() => live() && turnEvents.unreadable() && LEAD_TURN_UNREADABLE_COPY, {
     key: LEAD_TURN_UNREADABLE_KEY,
   })
+  const cardClass = createMemo(() =>
+    cn(
+      '@container mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
+      props.class,
+      { hidden: !shown() }
+    )
+  )
+  const spendShown = createMemo(() => presentation().notice?.kind === 'spend')
+  const sendAgainMessageId = createMemo(() => {
+    const notice = presentation().notice
+    return props.onSendAgain &&
+      (notice?.kind === 'readiness' || presentation().detail === LEAD_TURN_EXPIRED_COPY) &&
+      !turnDispatchId()
+      ? turnMessageId()
+      : undefined
+  })
+  const tryAgainShown = createMemo(() => (hostUnreachable() || neverPrepared()) && reviewable())
+  const canStop = createMemo(() => leadTurnCanStop({ turn: presentedTurn(), busy: busy() }))
+  const stopBelowShown = createMemo(() =>
+    Boolean(heldIntent() && leadTurnCanStop({ turn: below(), busy: false }))
+  )
+  const preparedShown = createMemo(() => turnState() === 'prepared' && !requiresNewAdmission())
+  const allowanceChip = createMemo(() => leadTurnAllowanceChip(presentedTurn()?.childAllowance))
+  const timeLeftLabel = createMemo(() => formatTimeLeft(now(), deadlineInfo().endMs))
+  const progressShown = createMemo(
+    () =>
+      live() &&
+      turnState() !== 'awaiting_input' &&
+      !providerStopped() &&
+      turnEvents.events().length === 0
+  )
+  const progressLines = createMemo(() => (turnState() === 'cancelling' ? STOPPING : undefined))
+  const workShown = createMemo(() => Boolean(turnDispatchId() && turnEvents.events().length > 0))
+  const transcriptState = createMemo(() =>
+    providerStopped() ? ('complete' as const) : turnEvents.state()
+  )
+  const showTranscriptAnswer = createMemo(
+    () => providerStopped() || UNPOSTED_STATES.has(turnState() ?? '')
+  )
+  const childJobsIntentId = createMemo(() => (turnDispatchId() ? turnIntentId() : undefined))
+  const childJobsLive = createMemo(() => leadTurnCanCancel({ turn: presentedTurn(), busy: false }))
+  const heldReason = createMemo(() => presentedTurn()?.reasonCode === LEAD_TURN_HELD_REASON)
   return (
-    <section
-      ref={setCard}
-      aria-label="Workspace lead turn"
-      class={cn(
-        '@container mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
-        props.class,
-        { hidden: !shown() }
-      )}
-    >
-      <LeadTurnSpendCapToast
-        shown={presentation().notice?.kind === 'spend'}
-        workspaceId={props.workspaceId}
-      />
+    <section ref={setCard} aria-label="Workspace lead turn" class={cardClass()}>
+      <LeadTurnSpendCapToast shown={spendShown()} workspaceId={props.workspaceId} />
       {/* A phone has no room beside the state, so what happened reads in full below it. */}
       <div class="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 @md:flex-nowrap">
         <span class="flex shrink-0 items-center gap-2 text-sm font-semibold">
@@ -877,27 +952,18 @@ export function LeadTurnControls(props: {
         >
           <Show
             when={message()}
-            fallback={view().busy ? <Spinner size="inline" label="Sending" /> : null}
+            fallback={busy() ? <Spinner size="inline" label="Sending" /> : null}
           >
             {message()}
           </Show>
         </span>
         <div class="ms-auto flex shrink-0 gap-1">
-          <Show
-            when={
-              props.onSendAgain &&
-              (presentation().notice?.kind === 'readiness' ||
-                presentation().detail === LEAD_TURN_EXPIRED_COPY) &&
-              !currentTurn()?.dispatchId
-                ? currentTurn()?.messageId
-                : undefined
-            }
-          >
+          <Show when={sendAgainMessageId()}>
             {(messageId) => (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={view().busy || sendingAgain()}
+                disabled={busy() || sendingAgain()}
                 onClick={() => {
                   setSendingAgain(true)
                   void props.onSendAgain!(messageId()).finally(() => setSendingAgain(false))
@@ -910,11 +976,11 @@ export function LeadTurnControls(props: {
               </Button>
             )}
           </Show>
-          <Show when={(view().hostUnreachable || neverPrepared()) && reviewable()}>
+          <Show when={tryAgainShown()}>
             <Button
               variant="outline"
               size="sm"
-              disabled={view().loading || view().busy}
+              disabled={loading() || busy()}
               onClick={() => void controller.prepare()}
             >
               Try again
@@ -932,7 +998,7 @@ export function LeadTurnControls(props: {
               <SlidersHorizontal aria-hidden="true" />
             </ActionButton>
           </Show>
-          <Show when={leadTurnCanStop(view())}>
+          <Show when={canStop()}>
             <ActionButton
               variant="outline"
               size="icon-sm"
@@ -940,13 +1006,13 @@ export function LeadTurnControls(props: {
               aria-label="Request cancellation"
               tooltip="Request cancellation"
               tooltipSide="top"
-              disabled={view().busy}
+              disabled={busy()}
               onClick={() => void controller.cancel()}
             >
               <CircleStop aria-hidden="true" />
             </ActionButton>
           </Show>
-          <Show when={heldIntent() && leadTurnCanStop({ turn: below(), busy: false })}>
+          <Show when={stopBelowShown()}>
             <ActionButton
               variant="outline"
               size="icon-sm"
@@ -966,7 +1032,7 @@ export function LeadTurnControls(props: {
             aria-label="Refresh status"
             tooltip="Refresh status"
             tooltipSide="top"
-            disabled={view().loading || view().busy}
+            disabled={loading() || busy()}
             onClick={() => void controller.refresh()}
           >
             <RefreshCw aria-hidden="true" />
@@ -976,7 +1042,7 @@ export function LeadTurnControls(props: {
       <Show when={readyFunding()}>
         {(value) => (
           <Show
-            when={currentTurn()?.state === 'prepared' && !view().requiresNewAdmission}
+            when={preparedShown()}
             fallback={
               <Show when={live()}>
                 <div
@@ -1006,9 +1072,9 @@ export function LeadTurnControls(props: {
               </div>
               <div class="flex min-w-0 flex-wrap gap-1.5">
                 <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap">
-                  {leadChildAllowanceChip(currentTurn()?.childAllowance)}
+                  {allowanceChip()}
                 </span>
-                <Show when={timeLeft(now(), payerWindowEnd(currentTurn(), value()))}>
+                <Show when={timeLeftLabel()}>
                   {(left) => (
                     <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap text-muted-foreground">
                       {left()}
@@ -1022,7 +1088,7 @@ export function LeadTurnControls(props: {
                 size="sm"
                 variant={confirmed() ? 'secondary' : 'outline'}
                 aria-pressed={confirmed() ? 'true' : 'false'}
-                disabled={view().loading || view().busy}
+                disabled={loading() || busy()}
                 onClick={() => setConfirmed(!confirmed())}
               >
                 <Show when={confirmed()}>
@@ -1047,7 +1113,7 @@ export function LeadTurnControls(props: {
             workspaceId={props.workspaceId}
             channelId={props.channelId}
             heldIntentId={intentId()}
-            held={currentTurn()?.reasonCode === LEAD_TURN_HELD_REASON}
+            held={heldReason()}
             undecided={below()?.state === 'unknown'}
             canDecide={authority()?.canDecide === true}
             onAlwaysAllow={alwaysAllow()}
@@ -1074,44 +1140,30 @@ export function LeadTurnControls(props: {
         onAlwaysAllow={alwaysAllow()}
       />
       {/* On its machine, with nothing to show for it yet. */}
-      <Show
-        when={
-          live() &&
-          currentTurn()?.state !== 'awaiting_input' &&
-          !providerStopped() &&
-          turnEvents.events().length === 0
-        }
-      >
-        <AgentProgress
-          mark={agentMark}
-          lines={currentTurn()?.state === 'cancelling' ? STOPPING : undefined}
-        />
+      <Show when={progressShown()}>
+        <AgentProgress mark={agentMark} lines={progressLines()} />
       </Show>
-      <Show when={currentTurn()?.dispatchId && turnEvents.events().length > 0}>
+      <Show when={workShown()}>
         <div data-lead-turn-work="" class="min-w-0">
           <LeadTurnTranscript
             events={transcriptEvents()}
-            state={providerStopped() ? 'complete' : turnEvents.state()}
-            onAnswerQuestion={questionTurn() ? answerQuestion : undefined}
+            state={transcriptState()}
+            onAnswerQuestion={waitingInput() ? answerQuestion : undefined}
             inline
             agentMark={agentMark}
-            showAnswer={providerStopped() || UNPOSTED_STATES.has(currentTurn()?.state ?? '')}
+            showAnswer={showTranscriptAnswer()}
           />
         </div>
       </Show>
-      <Show when={currentTurn()?.dispatchId ? currentTurn()?.intentId : undefined}>
+      <Show when={childJobsIntentId()}>
         {(intentId) => (
           <LeadChildJobs
             client={props.client}
             workspaceId={props.workspaceId}
             intentId={intentId()}
-            live={leadTurnCanCancel({ turn: currentTurn(), busy: false })}
-            ended={leadTurnEnded(currentTurn())}
-            observed={leadChildJobsObserved(
-              currentTurn()?.state,
-              view().cursor,
-              turnEvents.events()
-            )}
+            live={childJobsLive()}
+            ended={turnEnded()}
+            observed={childJobsObserved()}
             onOpenSession={authority()?.openSession}
           />
         )}
@@ -1147,6 +1199,10 @@ function EarlierTurnRequests(props: {
   onRead: (turn: ApiLeadTurnStatus) => void
 }) {
   const [turn, setTurn] = createSignal<ApiLeadTurnStatus | null>(null)
+  const turnState = createMemo(() => turn()?.state)
+  const turnDispatchId = createMemo(() => turn()?.dispatchId)
+  const turnMessageId = createMemo(() => turn()?.messageId)
+  const waitingInput = createMemo(() => turnState() === 'awaiting_input')
   const active = useViewActive()
   /** Whether an earlier turn is still under way; until a read says, it may be. */
   const [behind, setBehind] = createSignal(true)
@@ -1221,16 +1277,14 @@ function EarlierTurnRequests(props: {
     { defer: true }
   )
   const source = () => {
-    const current = turn()
-    return current?.dispatchId && current.messageId
-      ? props.client.leadTurnEvents(props.workspaceId, {
-          dispatchId: current.dispatchId,
-          messageId: current.messageId,
-        })
+    const dispatchId = turnDispatchId()
+    const messageId = turnMessageId()
+    return dispatchId && messageId
+      ? props.client.leadTurnEvents(props.workspaceId, { dispatchId, messageId })
       : undefined
   }
   const turnEvents = useLeadTurnEvents({
-    dispatchId: createMemo(() => (source() ? (turn()?.dispatchId ?? undefined) : undefined)),
+    dispatchId: createMemo(() => (source() ? (turnDispatchId() ?? undefined) : undefined)),
     source,
   })
   const events = useMachineNamedEvents({
@@ -1238,9 +1292,13 @@ function EarlierTurnRequests(props: {
     workspaceId: () => props.workspaceId,
     events: turnEvents.events,
   })
-  const approvals = createMemo(() => openLeadApprovals(turn()?.state, events()))
+  const eventProjection = createMemo(() =>
+    waitingInput() ? projectEarlierTurnEvents(events(), true) : EMPTY_EARLIER_TURN_EVENTS
+  )
+  const approvals = () => eventProjection().approvals
+  const questions = () => eventProjection().questions
   const decide = createMemo(() => {
-    const dispatchId = turn()?.dispatchId
+    const dispatchId = turnDispatchId()
     const { client, workspaceId } = props
     return async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
       if (!dispatchId) throw new Error('The lead turn is not dispatched.')
@@ -1254,11 +1312,6 @@ function EarlierTurnRequests(props: {
       void refresh()
     }
   })
-  const questions = createMemo(() =>
-    turn()?.state === 'awaiting_input'
-      ? events().filter((event) => event.kind.startsWith('question.'))
-      : []
-  )
   const answerQuestion: NonNullable<LeadTurnTranscriptProps['onAnswerQuestion']> = (...input) =>
     answerLeadTurnQuestion(props.client, props.workspaceId, turn(), ...input)
   return (
