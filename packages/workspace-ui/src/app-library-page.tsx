@@ -1,4 +1,4 @@
-import { matchesSearch } from '@adea-ai/ui/lib/text'
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -11,9 +11,9 @@ import type { AppPackagesControls } from './app-packages-section'
 import type { CortanaAddOnLibraryService } from './cortana-add-on'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
+  allWorkspaceApps,
   enabledWorkspaceApps,
   opensView,
-  findWorkspaceApp,
   orderedWorkspaceApps,
   type WorkspaceApp,
   type WorkspaceAppId,
@@ -23,6 +23,7 @@ type RailDropPosition = 'after' | 'before'
 
 /** What a search finds the Cortana add-on by. */
 const CORTANA_ADD_ON = 'Cortana add-on'
+const CORTANA_ADD_ON_FOLDED = foldSearchText(CORTANA_ADD_ON)
 
 // The add-on card and its registry stay off the App Library route's static graph: they load
 // when the Add-ons section renders, and the route budget measures only static imports.
@@ -245,38 +246,94 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
   const [announcement, setAnnouncement] = createSignal('')
   const [packages, setPackages] = createSignal<AppPackagesState>()
   const [packageControls, setPackageControls] = createSignal<AppPackagesControls>()
+  // One pass over the package list per state: the first installed entry per id, and the update count.
+  const packageIndex = createMemo(() => {
+    const installed = new Map<string, AppPackage>()
+    let updates = 0
+    for (const candidate of packages()?.apps ?? []) {
+      if (!candidate.installed) continue
+      if (!installed.has(candidate.id)) installed.set(candidate.id, candidate)
+      if (candidate.updateAvailable) updates += 1
+    }
+    return { installed, updates }
+  })
   /** The installed package behind a tile, when the app came from an app source. */
   const installedPackage = (app: WorkspaceApp) =>
-    app.origin === 'installed'
-      ? packages()?.apps.find((candidate) => candidate.id === app.id && candidate.installed)
-      : undefined
-  const updateCount = () =>
-    (packages()?.apps ?? []).filter((candidate) => candidate.installed && candidate.updateAvailable)
-      .length
+    app.origin === 'installed' ? packageIndex().installed.get(app.id) : undefined
+  const updateCount = () => packageIndex().updates
   // Each tile reads membership and the filtered length several times as the grid updates.
   const enabledIds = createMemo(
     () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
   )
-  const matchesText = (text: string) => matchesSearch(text, search())
-  const matches = (app: WorkspaceApp) => matchesText(`${app.name} ${app.description}`)
+  // Membership for the packages section and foundBelow; findWorkspaceApp scans the whole list.
+  const workspaceAppIds = createMemo(() => new Set<string>(allWorkspaceApps().map((app) => app.id)))
+  const orderedApps = createMemo(() => orderedWorkspaceApps(props.preferences))
+  const foldedQuery = createMemo(() => {
+    const query = search().trim()
+    return query === '' ? '' : foldSearchText(query)
+  })
+  const matchesFolded = (folded: string) => {
+    const query = foldedQuery()
+    return query === '' || folded.includes(query)
+  }
+  // Folded labels are kept across keystrokes, and only built once a search needs them.
+  let searchableAppsFor: readonly WorkspaceApp[] | undefined
+  let searchableAppsCache: readonly { app: WorkspaceApp; folded: string }[] = []
+  const searchableApps = () => {
+    const apps = orderedApps()
+    if (searchableAppsFor !== apps) {
+      searchableAppsFor = apps
+      searchableAppsCache = apps.map((app) => ({
+        app,
+        folded: foldSearchText(`${app.name} ${app.description}`),
+      }))
+    }
+    return searchableAppsCache
+  }
+  let searchableBelowFor: AppPackagesState | undefined
+  let searchableBelowKnown: ReadonlySet<string> | undefined
+  let searchableBelowCache: readonly { app: AppPackage; folded: string }[] = []
+  const searchableBelow = () => {
+    const state = packages()
+    const known = workspaceAppIds()
+    if (searchableBelowFor !== state || searchableBelowKnown !== known) {
+      searchableBelowFor = state
+      searchableBelowKnown = known
+      const below: { app: AppPackage; folded: string }[] = []
+      for (const app of state?.apps ?? []) {
+        if (app.source === 'adea') continue
+        if (app.installed && known.has(app.id)) continue
+        below.push({
+          app,
+          folded: foldSearchText(`${app.name} ${app.publisher} ${app.description}`),
+        })
+      }
+      searchableBelowCache = below
+    }
+    return searchableBelowCache
+  }
   // The grid follows the complete stored order, including hidden entries.
   // Filtering changes only what is rendered; it never replaces the order with
   // a partial list that could discard apps the user cannot currently see.
-  const tiles = createMemo(() =>
-    orderedWorkspaceApps(props.preferences).filter(
-      (app) => (!enabledOnly() || enabledIds().has(app.id)) && matches(app)
-    )
-  )
+  const tiles = createMemo(() => {
+    const query = foldedQuery()
+    const apps = orderedApps()
+    const enabled = enabledOnly() ? enabledIds() : undefined
+    if (query === '') return enabled ? apps.filter((app) => enabled.has(app.id)) : apps.slice()
+    const result: WorkspaceApp[] = []
+    for (const entry of searchableApps()) {
+      if (enabled && !enabled.has(entry.app.id)) continue
+      if (entry.folded.includes(query)) result.push(entry.app)
+    }
+    return result
+  })
   /** Whether the search finds something below the grid: an app to install, or the add-on. */
-  const foundBelow = () =>
-    !enabledOnly() &&
-    ((props.cortanaAddOn !== undefined && matchesText(CORTANA_ADD_ON)) ||
-      (packages()?.apps ?? []).some(
-        (app) =>
-          app.source !== 'adea' &&
-          !(app.installed && findWorkspaceApp(app.id)) &&
-          matchesText(`${app.name} ${app.publisher} ${app.description}`)
-      ))
+  const foundBelow = () => {
+    if (enabledOnly()) return false
+    if (props.cortanaAddOn !== undefined && matchesFolded(CORTANA_ADD_ON_FOLDED)) return true
+    const query = foldedQuery()
+    return searchableBelow().some(({ folded }) => query === '' || folded.includes(query))
+  }
   const move = (id: WorkspaceAppId, direction: 'left' | 'right', control: HTMLButtonElement) => {
     const restoreFocus = document.activeElement === control
     const apps = tiles()
@@ -438,7 +495,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
                 service={service()}
                 search={search()}
                 listed={!enabledOnly()}
-                isLoaded={(id) => findWorkspaceApp(id) !== undefined}
+                isLoaded={(id) => workspaceAppIds().has(id)}
                 onState={setPackages}
                 controls={setPackageControls}
                 onInstalled={(id) => props.onAppInstalled?.(id)}
@@ -448,7 +505,7 @@ export function AppLibraryPage(props: AppLibraryPageProps) {
             </Loading>
           )}
         </Show>
-        <Show when={!enabledOnly() && matchesText(CORTANA_ADD_ON) && props.cortanaAddOn}>
+        <Show when={!enabledOnly() && matchesFolded(CORTANA_ADD_ON_FOLDED) && props.cortanaAddOn}>
           {(service) => (
             <section
               class="flex flex-col gap-3 pt-8"
