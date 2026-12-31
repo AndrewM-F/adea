@@ -98,6 +98,89 @@ export function mergeMessages(
   current: readonly OpenedMessage[],
   incoming: readonly OpenedMessage[]
 ): readonly OpenedMessage[] {
+  // Pages and the loaded history arrive ascending by sequence with unique ids. Merge them in one
+  // pass so a tail refresh or older page does not re-key and re-sort the whole history; duplicate
+  // ids keep the general path below so they collapse by id.
+  const incomingById = new Map<string, OpenedMessage>()
+  for (const message of incoming) {
+    const { id } = message
+    if (incomingById.has(id)) break
+    incomingById.set(id, message)
+  }
+  if (incomingById.size === incoming.length) {
+    const seenCurrent = new Set<string>()
+    const merged: OpenedMessage[] = []
+    let currentIndex = 0
+    let incomingIndex = 0
+    let currentMessage = current[0]
+    let currentId: string | undefined = currentMessage?.id
+    if (currentId !== undefined) seenCurrent.add(currentId)
+    let incomingMessage = incoming[0]
+    let currentSequence = currentMessage === undefined ? Infinity : currentMessage.sequence
+    let incomingSequence = incomingMessage === undefined ? Infinity : incomingMessage.sequence
+    let ascending = true
+    while (currentMessage !== undefined || incomingMessage !== undefined) {
+      let emitCurrent: OpenedMessage | undefined
+      let emitIncoming: OpenedMessage | undefined
+      let takeCurrent = false
+      let takeIncoming = false
+      if (incomingMessage === undefined) {
+        takeCurrent = true
+        if (!incomingById.has(currentId!)) emitCurrent = currentMessage
+      } else if (currentMessage === undefined) {
+        takeIncoming = true
+        emitIncoming = incomingMessage
+      } else if (currentSequence < incomingSequence) {
+        takeCurrent = true
+        if (!incomingById.has(currentId!)) emitCurrent = currentMessage
+      } else if (incomingSequence < currentSequence) {
+        takeIncoming = true
+        emitIncoming = incomingMessage
+      } else if (currentId === incomingMessage.id) {
+        takeCurrent = true
+        takeIncoming = true
+        emitIncoming = incomingMessage
+      } else {
+        ascending = false
+        break
+      }
+      if (emitCurrent !== undefined) merged.push(emitCurrent)
+      if (emitIncoming !== undefined) merged.push(emitIncoming)
+      if (takeCurrent) {
+        currentIndex += 1
+        currentMessage = current[currentIndex]
+        if (currentMessage === undefined) {
+          currentId = undefined
+        } else {
+          const sequence = currentMessage.sequence
+          if (sequence <= currentSequence) {
+            ascending = false
+            break
+          }
+          currentSequence = sequence
+          currentId = currentMessage.id
+          if (seenCurrent.has(currentId)) {
+            ascending = false
+            break
+          }
+          seenCurrent.add(currentId)
+        }
+      }
+      if (takeIncoming) {
+        incomingIndex += 1
+        incomingMessage = incoming[incomingIndex]
+        if (incomingMessage !== undefined) {
+          const sequence = incomingMessage.sequence
+          if (sequence <= incomingSequence) {
+            ascending = false
+            break
+          }
+          incomingSequence = sequence
+        }
+      }
+    }
+    if (ascending) return merged
+  }
   const merged = new Map(current.map((message) => [message.id, message]))
   for (const message of incoming) merged.set(message.id, message)
   return [...merged.values()].toSorted((left, right) => left.sequence - right.sequence)

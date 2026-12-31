@@ -31,6 +31,16 @@ const message = (sequence: number, version = 1): MessageSummary => ({
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, index) => message(from + index))
 const sequences = (messages: readonly MessageSummary[]) => messages.map(({ sequence }) => sequence)
+const referenceMerge = (
+  current: readonly MessageSummary[],
+  incoming: readonly MessageSummary[]
+) => {
+  const merged = new Map(current.map((entry) => [entry.id, entry]))
+  for (const entry of incoming) merged.set(entry.id, entry)
+  return [...merged.values()].toSorted((left, right) => left.sequence - right.sequence)
+}
+const mergeShape = (messages: readonly MessageSummary[]) =>
+  messages.map(({ id, sequence, version }) => [id, sequence, version])
 
 describe('transcript history', () => {
   test('starts at the tail and pages older history before the oldest loaded sequence', () => {
@@ -58,6 +68,84 @@ describe('transcript history', () => {
     )
     expect(sequences(history.messages)).toEqual([2, 3, 4, 5, 6])
     expect(history.messages.find(({ sequence }) => sequence === 4)?.version).toBe(2)
+  })
+
+  test('matches the general merge order on long pages and falls back for unusual input', () => {
+    const long = range(1, 2000)
+    const refreshedTail = range(1901, 2000).map((entry) => ({ ...entry, version: 2 }))
+    const tied = (id: string, sequence: number): MessageSummary => ({
+      ...message(sequence),
+      id,
+      sequence,
+    })
+    const cases: readonly (readonly [
+      string,
+      readonly MessageSummary[],
+      readonly MessageSummary[],
+    ])[] = [
+      ['unchanged tail refresh', long, refreshedTail],
+      ['append', range(1, 2000), range(1902, 2001)],
+      ['older page', range(101, 2100), range(1, 100)],
+      ['unsorted input', [tied('c', 3), tied('a', 1), tied('b', 2)], [tied('d', 4), tied('b2', 2)]],
+      ['duplicate current id', [tied('a', 1), tied('a', 3)], [tied('b', 4)]],
+      ['duplicate incoming id', range(1, 3), [message(2, 2), message(2, 3)]],
+      ['tie between different ids', [tied('a', 2), tied('c', 4)], [tied('b', 2)]],
+      ['moved id sequence', [tied('a', 1), tied('b', 2)], [tied('a', 3)]],
+    ]
+    for (const [name, current, incoming] of cases)
+      expect(mergeShape(mergeMessages(current, incoming)), name).toEqual(
+        mergeShape(referenceMerge(current, incoming))
+      )
+  })
+
+  test('collapses duplicate ids from an initial page on the next refresh', () => {
+    const repeated = (sequence: number, version: number): MessageSummary => ({
+      ...message(sequence),
+      id: 'message-duplicate',
+      sequence,
+      version,
+    })
+    let history = withTailPage(
+      { messages: [] },
+      { messages: [repeated(2, 1), repeated(4, 2)], nextBeforeSequence: 2 }
+    )
+    history = withTailPage(history, { messages: [message(5)] })
+    expect(history.messages.map(({ id }) => id)).toEqual(['message-duplicate', 'message-5'])
+    expect(history.messages[0]?.sequence).toBe(4)
+    expect(history.messages[0]?.version).toBe(2)
+  })
+
+  test('merges a long refresh linearly without re-sorting the loaded history', () => {
+    let idReads = 0
+    let sequenceReads = 0
+    const tracked = (sequence: number): MessageSummary => {
+      const base = message(sequence)
+      const value = { ...base }
+      Object.defineProperty(value, 'id', {
+        enumerable: true,
+        get: () => {
+          idReads += 1
+          return base.id
+        },
+      })
+      Object.defineProperty(value, 'sequence', {
+        enumerable: true,
+        get: () => {
+          sequenceReads += 1
+          return base.sequence
+        },
+      })
+      return value
+    }
+    const current = Array.from({ length: 2000 }, (_, index) => tracked(index + 1))
+    const incoming = Array.from({ length: 100 }, (_, index) => tracked(1901 + index))
+    idReads = sequenceReads = 0
+    const merged = mergeMessages(current, incoming)
+    expect(merged).toHaveLength(2000)
+    // One sequence read per row proves the comparison sort over the whole history is gone.
+    expect(sequenceReads).toBeLessThanOrEqual(current.length + incoming.length)
+    expect(idReads).toBeLessThanOrEqual(current.length + 2 * incoming.length)
+    expect(sequences(merged)).toEqual(range(1, 2000).map(({ sequence }) => sequence))
   })
 
   test('appends live messages from a refetched tail and keeps the older-page cursor', () => {

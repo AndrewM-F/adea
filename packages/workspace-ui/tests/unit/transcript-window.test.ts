@@ -94,6 +94,17 @@ test('starts again at the newest rows when the pinned row leaves the list', () =
   dispose()
 })
 
+test('keeps first-occurrence lookup for duplicate pinned ids by default', () => {
+  const { window, setList, dispose } = windowOver(rows(0, 10))
+  expect(window.hidden()).toBe(7)
+  const duplicate = rows(0, 10).map((row, index) => (index === 2 ? { id: 'm7' } : row))
+  setList(duplicate)
+  flush()
+  expect(window.hidden()).toBe(2)
+  expect(ids(window.shown())[0]).toBe('m7')
+  dispose()
+})
+
 test('slides with a followed conversation, a chunk at a time', () => {
   const { window, setList, dispose } = windowOver(rows(0, 10))
   // Within a chunk of slack the mounted rows stay put.
@@ -152,4 +163,68 @@ test('a row something needs is mounted though it still waits below', () => {
   expect(ids(window.shown())).toContain('m18')
   expect(window.filling()).toBe(0)
   dispose()
+})
+
+test('keeps the pinned row near its last position instead of rescanning loaded history', () => {
+  let idCalls = 0
+  const initial = rows(0, 2000)
+  const {
+    window: view,
+    setList: setRows,
+    dispose,
+  } = createRoot((disposeRoot) => {
+    const [list, setList] = createSignal<readonly { id: string }[]>(initial)
+    const window = createTranscriptWindow(
+      list,
+      (row) => {
+        idCalls += 1
+        return row.id
+      },
+      { initial: 24, chunk: 20, uniqueIds: true }
+    )
+    return { window, setList, dispose: disposeRoot }
+  })
+  try {
+    view.shown()
+    view.hidden()
+    idCalls = 0
+    for (let update = 0; update < 100; update++) {
+      setRows(initial.slice())
+      flush()
+      view.hidden()
+      view.shown()
+    }
+    expect(view.hidden()).toBe(1976)
+    expect(idCalls).toBeLessThanOrEqual(200)
+
+    let current = initial
+    idCalls = 0
+    for (let update = 0; update < 100; update++) {
+      current = [...current, { id: `a${update}` }]
+      setRows(current)
+      flush()
+      view.hidden()
+      view.shown()
+      view.follow()
+    }
+    flush()
+    expect(view.shown().at(-1)?.id).toBe(current.at(-1)?.id)
+    expect(view.hidden()).toBeGreaterThanOrEqual(current.length - (24 + 20))
+    expect(view.shown().length).toBeLessThanOrEqual(24 + 20)
+    expect(idCalls).toBeLessThanOrEqual(300)
+
+    const pinned = view.shown()[0]!.id
+    idCalls = 0
+    for (let page = 0; page < 10; page++) {
+      current = [...rows(10_000 + page * 100, 10_000 + (page + 1) * 100), ...current]
+      setRows(current)
+      flush()
+      view.hidden()
+      view.shown()
+    }
+    expect(view.shown()[0]?.id).toBe(pinned)
+    expect(idCalls).toBeLessThanOrEqual(10 * 250)
+  } finally {
+    dispose()
+  }
 })

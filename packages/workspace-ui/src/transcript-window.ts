@@ -53,26 +53,56 @@ export type TranscriptWindow<T> = Readonly<{
 export function createTranscriptWindow<T>(
   list: Accessor<readonly T[]>,
   id: (row: T) => string,
-  options: Readonly<{ initial: number; chunk: number }>
+  options: Readonly<{ initial: number; chunk: number; uniqueIds?: boolean }>
 ): TranscriptWindow<T> {
   // `undefined` asks for the newest `initialCount` rows; the memo pins the row
   // it chose, so later recomputations keep the same oldest row.
   const [requested, setRequested] = createSignal<string | undefined>(undefined, { equals: false })
   let initialCount = options.initial
   let pinned: string | undefined
+  let pinnedIndex = -1
+  let requestedIndex = -1
   const [below, setBelow] = createSignal(0)
+  const uniqueIds = options.uniqueIds === true
+  // Look near the last resolved position first only when ids are unique: duplicates must keep
+  // findIndex's first-occurrence result.
+  const locate = (rows: readonly T[], target: string, hint: number): number => {
+    if (!uniqueIds) return rows.findIndex((row) => id(row) === target)
+    if (rows.length === 0) return -1
+    const from = hint >= 0 && hint < rows.length ? hint : Math.max(0, rows.length - initialCount)
+    const row = rows[from]
+    if (row !== undefined && id(row) === target) return from
+    for (let distance = 1; ; distance += 1) {
+      const before = from - distance
+      const after = from + distance
+      if (before >= 0 && id(rows[before]!) === target) return before
+      if (after < rows.length && id(rows[after]!) === target) return after
+      if (before < 0 && after >= rows.length) return -1
+    }
+  }
   const start = createMemo(() => {
     const rows = list()
-    for (const first of [requested(), pinned]) {
-      if (first === undefined) continue
-      const index = rows.findIndex((row) => id(row) === first)
+    const wanted = requested()
+    if (wanted !== undefined) {
+      const index = locate(rows, wanted, requestedIndex)
       if (index >= 0) {
-        pinned = first
+        requestedIndex = index
+        pinned = wanted
+        pinnedIndex = index
+        return index
+      }
+      requestedIndex = -1
+    }
+    if (pinned !== undefined && pinned !== wanted) {
+      const index = locate(rows, pinned, pinnedIndex)
+      if (index >= 0) {
+        pinnedIndex = index
         return index
       }
     }
     const index = Math.max(0, rows.length - initialCount)
     pinned = rows.length ? id(rows[index]!) : undefined
+    pinnedIndex = pinned === undefined ? -1 : index
     return index
   })
   const shown = createMemo(() => {
@@ -83,7 +113,10 @@ export function createTranscriptWindow<T>(
   })
   const pinTo = (index: number) => {
     const row = list()[index]
-    if (row !== undefined) setRequested(id(row))
+    if (row !== undefined) {
+      requestedIndex = index
+      setRequested(id(row))
+    }
   }
   return {
     shown,
@@ -95,7 +128,7 @@ export function createTranscriptWindow<T>(
       return true
     },
     revealTo(target) {
-      const index = list().findIndex((row) => id(row) === target)
+      const index = locate(list(), target, -1)
       if (index >= 0) setBelow(0)
       if (index >= 0 && index < start()) pinTo(index)
     },
@@ -103,6 +136,8 @@ export function createTranscriptWindow<T>(
       initialCount = Math.max(1, count)
       setBelow(Math.max(0, initialCount - Math.max(1, first)))
       pinned = undefined
+      pinnedIndex = -1
+      requestedIndex = -1
       setRequested(undefined)
     },
     filling: below,
