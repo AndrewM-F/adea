@@ -1,7 +1,8 @@
 import type { JSX } from '@solidjs/web'
-import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { ApiLeadTurnChild, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { VoiceClient } from '@adea-ai/app-framework/voice'
 import type { TaskFollowUp, TaskFollowUpCommand } from '@adea-ai/types'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { createNoticeToast, dismissNotice, notifyError } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
@@ -42,7 +43,7 @@ import {
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import { AgentSubtask } from './agent-subtask'
-import { childHandoff, subagentProgress } from './agent-subtask-handoff'
+import { subagentProgress } from './agent-subtask-handoff'
 import type { AgentTasksPort } from './agent-tasks-port'
 import { useMachineNamedEvents } from './approval-machine-name'
 import {
@@ -53,7 +54,11 @@ import {
 } from './lead-approval-decision'
 import type { OctyRuleProposal } from './octy-rules-model'
 import { keepFocus } from './keep-focus'
-import { leadChildJobRows, leadChildStateLabel } from './lead-child-jobs-state'
+import {
+  leadChildJobRows,
+  leadChildStateLabel,
+  type LeadChildJobRow,
+} from './lead-child-jobs-state'
 import { useLeadChildren } from './lead-children'
 import { eventsBesideApprovals, typedQuestionAnswer, useLeadTurnEvents } from './lead-turn-events'
 import { LEAD_TURN_UNREADABLE_COPY, LEAD_TURN_UNREADABLE_KEY } from './lead-turn-unreadable'
@@ -88,6 +93,88 @@ import { visibleInterval } from './visible-interval'
 
 const DISPATCH_ID = /^dispatch_[a-f0-9]{32}$/
 const PROJECT_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+type SubtaskEntry = Readonly<{ row: LeadChildJobRow; child: ApiLeadTurnChild }>
+
+type HandoffIndex = Readonly<{
+  parents: ReadonlyMap<string, string>
+  objectives: ReadonlyMap<string, string>
+}>
+
+/** Once per events list: the child handoffs it carries, scanned as one projection. */
+const handoffIndexes = new WeakMap<readonly RuntimeEvent[], HandoffIndex>()
+
+function handoffIndex(events: readonly RuntimeEvent[]): HandoffIndex {
+  const known = handoffIndexes.get(events)
+  if (known) return known
+  const parents = new Map<string, string>()
+  for (const event of events) {
+    if (event.kind !== 'subagent.observed' || !isRecord(event.payload)) continue
+    const { callId, parentCallId } = event.payload
+    if (
+      typeof callId === 'string' &&
+      callId.startsWith('subagent:') &&
+      typeof parentCallId === 'string'
+    )
+      parents.set(callId, parentCallId)
+  }
+  const needed = new Set<string>()
+  for (const parentCallId of parents.values()) if (parentCallId) needed.add(parentCallId)
+  const objectives = new Map<string, string>()
+  if (needed.size > 0) {
+    for (const event of events) {
+      if (!event.kind.startsWith('tool.') || !isRecord(event.payload)) continue
+      const callId = event.payload.callId
+      if (typeof callId !== 'string' || !needed.has(callId) || objectives.has(callId)) continue
+      const input = event.payload.input
+      if (!isRecord(input) || input.type !== 'inline' || !isRecord(input.value)) continue
+      const value = input.value
+      const objective =
+        value.objective !== undefined ? value.objective : (value.task ?? value.message)
+      const trimmed = typeof objective === 'string' ? objective.trim() : ''
+      if (trimmed) objectives.set(callId, trimmed)
+    }
+  }
+  const index = { parents, objectives }
+  handoffIndexes.set(events, index)
+  return index
+}
+
+function handoffFrom(index: HandoffIndex, delegationId: string): string | undefined {
+  const parentCallId = index.parents.get(`subagent:${delegationId}`)
+  return parentCallId ? index.objectives.get(parentCallId) : undefined
+}
+
+function childHandoffFor(
+  events: readonly RuntimeEvent[],
+  delegationId: string
+): string | undefined {
+  return handoffFrom(handoffIndex(events), delegationId)
+}
+
+const sameCancel = (a: LeadChildJobRow['cancel'], b: LeadChildJobRow['cancel']): boolean => {
+  if (a.available !== b.available) return false
+  if (a.available || b.available) return true
+  return a.reason === b.reason
+}
+
+const sameChildRow = (a: LeadChildJobRow, b: LeadChildJobRow): boolean =>
+  a.delegationId === b.delegationId &&
+  a.name === b.name &&
+  a.state === b.state &&
+  a.runtimeSessionId === b.runtimeSessionId &&
+  sameCancel(a.cancel, b.cancel)
+
+const sameChild = (a: ApiLeadTurnChild, b: ApiLeadTurnChild): boolean =>
+  a === b ||
+  (a.delegationId === b.delegationId &&
+    a.runtimeSessionId === b.runtimeSessionId &&
+    a.role === b.role &&
+    a.title === b.title &&
+    a.state === b.state)
 
 /**
  * The session Dev opens for a lead turn. A turn this machine's Pi host runs reports its engine
@@ -265,7 +352,7 @@ export function TaskOverviewDetail(props: {
       ? (turns().find((entry) => entry.intentId === opened.intentId) ?? opened)
       : (latestTurn() ?? null)
   }
-  const live = () => leadTurnCanCancel({ turn: turn(), busy: false })
+  const live = createMemo(() => leadTurnCanCancel({ turn: turn(), busy: false }))
   const active = useViewActive()
   const pollMs = createMemo(() => (active() ? (live() ? 5_000 : IDLE_POLL_MS) : undefined))
   createEffect(pollMs, (ms) => {
@@ -321,18 +408,34 @@ export function TaskOverviewDetail(props: {
   })
   // What a job's cancel did, or that it did not go through.
   createNoticeToast(children.notice, { key: 'task-detail-cancel', tone: 'info' })
-  const childRows = () => {
+  // One projection per child read; a refresh of the same jobs keeps the rows it already had.
+  const childRows = createMemo<readonly SubtaskEntry[]>((previous) => {
     const value = children.read()
-    return value?.availability === 'available'
-      ? leadChildJobRows(value.children, children.pending()).map((row, index) => ({
-          row,
-          child: value.children[index]!,
-        }))
-      : []
-  }
-  const approvals = createMemo(() =>
-    turn() && turn()!.intentId === askedIntent() ? openLeadApprovals(turn()!.state, events()) : []
-  )
+    if (value?.availability !== 'available') return previous?.length === 0 ? previous : []
+    const rows = leadChildJobRows(value.children, children.pending())
+    const previousByKey = previous
+      ? new Map(previous.map((entry) => [entry.row.delegationId, entry]))
+      : undefined
+    const next = rows.map((row, index) => {
+      const child = value.children[index]!
+      const prior = previousByKey?.get(row.delegationId)
+      if (prior && sameChildRow(prior.row, row) && sameChild(prior.child, child)) return prior
+      return { row, child }
+    })
+    return previous &&
+      next.length === previous.length &&
+      next.every((entry, index) => entry === previous[index])
+      ? previous
+      : next
+  })
+  const approvalTurnState = createMemo(() => {
+    const current = turn()
+    return current && current.intentId === askedIntent() ? current.state : undefined
+  })
+  const approvals = createMemo(() => {
+    const state = approvalTurnState()
+    return state === undefined ? [] : openLeadApprovals(state, events())
+  })
   // The events arrive ahead of the turn's own state: a new request reads the state at once.
   createEffect(
     () => pendingLeadApprovals(progress.events()).at(-1)?.approvalId,
@@ -340,40 +443,48 @@ export function TaskOverviewDetail(props: {
       if (asked && live() && turn()?.state !== 'awaiting_input') void refresh()
     }
   )
+  const transcriptWaiting = createMemo(() => {
+    const current = turn()
+    return current?.intentId === askedIntent() && current?.state === 'awaiting_input'
+  })
   const transcriptEvents = createMemo(() =>
-    eventsBesideApprovals(
-      events(),
-      approvals(),
-      turn()?.intentId === askedIntent() && turn()?.state === 'awaiting_input'
-    )
+    eventsBesideApprovals(events(), approvals(), transcriptWaiting())
   )
   createNoticeToast(() => live() && progress.unreadable() && LEAD_TURN_UNREADABLE_COPY, {
     key: LEAD_TURN_UNREADABLE_KEY,
   })
   // The turn says it, not the row, which is read less often: a turn that ended or moved on waits on
   // nobody, whatever it asked.
-  const waitingOnYou = () => {
+  const questionsWaiting = createMemo(() => questionWaiting(progress.events()))
+  const waitingOnYou = createMemo(() => {
     const current = turn()
     if (!current) return props.item.status === 'needs_input'
     if (leadTurnEnded(current) || (live() && current.intentId !== askedIntent())) return false
-    return taskTurnSignal(current.state) === 'awaiting_input' || questionWaiting(progress.events())
-  }
-  const steps = createMemo(() =>
-    taskSteps({
-      events: progress.events(),
-      children: childRows().map(({ row }) => ({
-        delegationId: row.delegationId,
-        name: row.name,
-        state: row.state,
-        ...(() => {
-          const handoff = childHandoff(progress.events(), row.delegationId)
-          return handoff ? { handoff } : {}
-        })(),
-      })),
+    return taskTurnSignal(current.state) === 'awaiting_input' || questionsWaiting()
+  })
+  const canWaitOnTurn = createMemo(() => {
+    const current = turn()
+    return !current || Boolean(current.dispatchId)
+  })
+  const steps = createMemo(() => {
+    const entries = childRows()
+    const progressEvents = progress.events()
+    const handoffs = entries.length > 0 ? handoffIndex(progressEvents) : undefined
+    return taskSteps({
+      events: progressEvents,
+      children: entries.map(({ row }) => {
+        const handoff = handoffs ? handoffFrom(handoffs, row.delegationId) : undefined
+        return {
+          delegationId: row.delegationId,
+          name: row.name,
+          state: row.state,
+          ...(handoff ? { handoff } : {}),
+        }
+      }),
       // A message that has not started waits in its conversation: there is nothing to answer here.
-      waitingOnYou: waitingOnYou() && (!turn() || Boolean(turn()!.dispatchId)),
+      waitingOnYou: waitingOnYou() && canWaitOnTurn(),
     })
-  )
+  })
   const notStarted = () => (
     <>
       Not started yet.{' '}
@@ -391,20 +502,24 @@ export function TaskOverviewDetail(props: {
   )
   const [showEarlier, setShowEarlier] = createSignal(false)
   const fold = createMemo(() => foldTaskSteps(steps()))
-  const shownSteps = () => (showEarlier() ? [...fold().earlier, ...fold().shown] : fold().shown)
+  const shownSteps = createMemo(() => {
+    const window = fold()
+    return showEarlier() ? [...window.earlier, ...window.shown] : window.shown
+  })
   // The step the turn's work is drawn under: the one waiting on the person, else the one under way.
-  const focusStepId = () =>
-    (
-      steps().find((step) => step.status === 'waiting') ??
-      steps().find((s) => s.status === 'current')
+  const focusStepId = createMemo(() => {
+    const list = steps()
+    return (
+      list.find((step) => step.status === 'waiting') ??
+      list.find((step) => step.status === 'current')
     )?.id
+  })
 
   const answerQuestion = (...input: LeadQuestionAnswerInput) =>
     answerLeadTurnQuestion(props.client, props.workspaceId, turn(), ...input)
   // A turn that ran out of time leaves its question open in the events; no machine takes an answer.
   const onAnswerQuestion = () => (leadTurnEnded(turn()) ? undefined : answerQuestion)
 
-  type SubtaskEntry = ReturnType<typeof childRows>[number]
   // The open subtask keeps its last read while a poll re-reads the jobs, so its chat (and the
   // reply being typed there) stays put; it closes only when it is closed.
   const openSubtask = createMemo<SubtaskEntry | undefined>((previous) => {
@@ -935,7 +1050,7 @@ export function TaskOverviewDetail(props: {
                               size="sm"
                             />
                             <span class="min-w-0 flex-1 truncate text-left text-sm">
-                              {childHandoff(progress.events(), entry().row.delegationId) ??
+                              {childHandoffFor(progress.events(), entry().row.delegationId) ??
                                 entry().row.name}
                             </span>
                             <span class="sr-only">{leadChildStateLabel(entry().row.state)}</span>
@@ -996,7 +1111,7 @@ export function TaskOverviewDetail(props: {
               dispatchId={turn()?.dispatchId ?? ''}
               messageId={turn()?.messageId ?? ''}
               child={entry().child}
-              handoff={childHandoff(progress.events(), entry().row.delegationId)}
+              handoff={childHandoffFor(progress.events(), entry().row.delegationId)}
               onOpenSession={props.onOpenSession}
               renderAgentPane={props.renderAgentPane}
               cancel={entry().row.cancel}
