@@ -19,6 +19,48 @@ import { mirroredIconUrl } from './mirrored-icon'
 
 type JsonObject = Record<string, unknown>
 
+const textEncoder = new TextEncoder()
+const HEX_BYTES = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'))
+const QUOTED_KEY_CACHE: Record<string, string> = Object.create(null)
+const QUOTED_KEY_CACHE_LIMIT = 2048
+const QUOTED_KEY_MAX_LENGTH = 256
+let quotedKeyCacheSize = 0
+
+function quotedKey(key: string): string {
+  const cached = QUOTED_KEY_CACHE[key]
+  if (cached !== undefined) return cached
+  const quoted = JSON.stringify(key)
+  if (key.length <= QUOTED_KEY_MAX_LENGTH && quotedKeyCacheSize < QUOTED_KEY_CACHE_LIMIT) {
+    QUOTED_KEY_CACHE[key] = quoted
+    quotedKeyCacheSize += 1
+  }
+  return quoted
+}
+
+/** Mirrored URLs are immutable, so validating one once serves every card and refresh that names it. */
+const MIRRORED_ICON_CACHE_LIMIT = 1024
+const MIRRORED_ICON_MAX_LENGTH = 2048
+const mirroredIconCache = new Map<string, string>()
+
+function cachedMirroredIconUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const cached = mirroredIconCache.get(value)
+  if (cached !== undefined) return cached === '' ? undefined : cached
+  const resolved = mirroredIconUrl(value)
+  if (value.length <= MIRRORED_ICON_MAX_LENGTH) rememberMirroredIcon(value, resolved)
+  if (resolved !== undefined && resolved !== value && resolved.length <= MIRRORED_ICON_MAX_LENGTH)
+    rememberMirroredIcon(resolved, resolved)
+  return resolved
+}
+
+function rememberMirroredIcon(value: string, resolved: string | undefined): void {
+  if (mirroredIconCache.size >= MIRRORED_ICON_CACHE_LIMIT) {
+    const oldest = mirroredIconCache.keys().next().value
+    if (oldest !== undefined) mirroredIconCache.delete(oldest)
+  }
+  mirroredIconCache.set(value, resolved ?? '')
+}
+
 export type RegistryArtifactBundle = Readonly<{
   'catalog.v1.json': string
   'catalog-summary.v1.json': string
@@ -45,28 +87,27 @@ export function compiledBrandMarks(
   } catch {
     return new Map()
   }
+  return brandMarksFromNavigation(parsed)
+}
+
+function brandMarksFromNavigation(parsed: unknown): ReadonlyMap<string, string> {
   if (!isObject(parsed) || !isObject(parsed.brandMarks)) return new Map()
   const marks = new Map<string, string>()
   for (const [productKey, url] of Object.entries(parsed.brandMarks)) {
-    const mirrored = mirroredIconUrl(url)
+    const mirrored = cachedMirroredIconUrl(url)
     if (mirrored) marks.set(productKey, mirrored)
   }
   return marks
 }
 
 /** The mirrored mark each product in a verified browsing index carries, keyed by product key. */
-function indexBrandMarks(indexText: string): ReadonlyMap<string, string> {
+function indexBrandMarksFromParsed(parsed: unknown): ReadonlyMap<string, string> {
   const marks = new Map<string, string>()
-  try {
-    const parsed: unknown = JSON.parse(indexText)
-    if (!isObject(parsed) || !isObject(parsed.products)) return marks
-    for (const [productKey, product] of Object.entries(parsed.products)) {
-      const url = isObject(product) && isObject(product.icon) ? product.icon.assetUrl : undefined
-      const mirrored = mirroredIconUrl(url)
-      if (mirrored) marks.set(productKey, mirrored)
-    }
-  } catch {
-    // An unreadable index carries no marks.
+  if (!isObject(parsed) || !isObject(parsed.products)) return marks
+  for (const [productKey, product] of Object.entries(parsed.products)) {
+    const url = isObject(product) && isObject(product.icon) ? product.icon.assetUrl : undefined
+    const mirrored = cachedMirroredIconUrl(url)
+    if (mirrored) marks.set(productKey, mirrored)
   }
   return marks
 }
@@ -154,18 +195,41 @@ export class MarketplaceCatalogError extends Error {
 
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (Array.isArray(value)) {
+    let out = '['
+    for (let index = 0; index < value.length; index += 1) {
+      if (index > 0) out += ','
+      if (index in value) out += canonicalJson(value[index])
+    }
+    return `${out}]`
+  }
   const object = value as JsonObject
-  return `{${Object.keys(object)
-    .toSorted()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
-    .join(',')}}`
+  // Object.keys returns a fresh array, so in-place sorting avoids a second copy.
+  // eslint-disable-next-line unicorn/no-array-sort
+  const keys = Object.keys(object).sort()
+  let out = '{'
+  for (let index = 0; index < keys.length; index += 1) {
+    if (index > 0) out += ','
+    const key = keys[index]!
+    out += `${quotedKey(key)}:${canonicalJson(object[key])}`
+  }
+  return `${out}}`
+}
+
+function digestHex(digest: ArrayBuffer): string {
+  const bytes = new Uint8Array(digest)
+  let hex = ''
+  for (let index = 0; index < bytes.length; index += 1) hex += HEX_BYTES[bytes[index]!]!
+  return `sha256:${hex}`
+}
+
+async function digestText(text: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', textEncoder.encode(text))
+  return digestHex(digest)
 }
 
 export async function canonicalDigest(value: unknown): Promise<string> {
-  const bytes = new TextEncoder().encode(canonicalJson(value))
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
-  return `sha256:${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+  return digestText(canonicalJson(value))
 }
 
 function parseJsonArtifact(text: string, name: string): unknown {
@@ -185,7 +249,10 @@ const LATEST_POINTER = 'catalog-latest.v1.json'
 export async function verifyRegistryArtifacts(
   artifacts: RegistryArtifactBundle
 ): Promise<VerifiedRegistryCatalog> {
-  const rawCatalog = parseJsonArtifact(artifacts['catalog.v1.json'], 'catalog.v1.json')
+  const rawCatalog = requireObject(
+    parseJsonArtifact(artifacts['catalog.v1.json'], 'catalog.v1.json'),
+    'catalog.v1.json'
+  )
   const catalog = parseCatalog(rawCatalog)
   const summary = requireObject(
     parseJsonArtifact(artifacts['catalog-summary.v1.json'], 'catalog-summary.v1.json'),
@@ -264,7 +331,7 @@ export async function verifyRegistryArtifacts(
       )
     }
   }
-  const { catalogId: _catalogId, ...catalogBody } = requireObject(rawCatalog, 'catalog.v1.json')
+  const { catalogId: _catalogId, ...catalogBody } = rawCatalog
   const expectedCatalogId = `catalog:${(await canonicalDigest(catalogBody)).slice('sha256:'.length)}`
   if (expectedCatalogId !== catalog.catalogId) {
     throw new MarketplaceCatalogError(
@@ -277,7 +344,7 @@ export async function verifyRegistryArtifacts(
   return {
     catalog,
     artifacts,
-    brandMarks: compiledBrandMarks(artifacts['categories.v1.json']),
+    brandMarks: brandMarksFromNavigation(categories),
     releaseId: catalog.catalogId,
     state: 'ready',
     installations: [],
@@ -304,16 +371,23 @@ function parseCatalog(value: unknown): RegistryCatalog {
       'Marketplace catalog schema is invalid'
     )
   }
-  const plugins = candidate.plugins.map((plugin, index) => parsePlugin(plugin, index))
+  const plugins: RegistryPlugin[] = []
   const ids = new Set<string>()
-  for (const plugin of plugins) {
+  let duplicatePluginId: string | undefined
+  for (let index = 0; index < candidate.plugins.length; index += 1) {
+    const plugin = parsePlugin(candidate.plugins[index], index)
+    plugins.push(plugin)
     if (ids.has(plugin.pluginId)) {
-      throw new MarketplaceCatalogError(
-        'verification-failure',
-        `Duplicate marketplace pluginId: ${plugin.pluginId}`
-      )
+      if (duplicatePluginId === undefined) duplicatePluginId = plugin.pluginId
+    } else {
+      ids.add(plugin.pluginId)
     }
-    ids.add(plugin.pluginId)
+  }
+  if (duplicatePluginId !== undefined) {
+    throw new MarketplaceCatalogError(
+      'verification-failure',
+      `Duplicate marketplace pluginId: ${duplicatePluginId}`
+    )
   }
   return {
     schemaVersion: 1,
@@ -337,12 +411,15 @@ export function navigationCatalogIndexUrl(navigationText: string | undefined): s
   }
 }
 
+function declaredArtifactDigestFrom(integrity: unknown, name: string): string | undefined {
+  if (!isObject(integrity) || !isStringRecord(integrity.files)) return undefined
+  return integrity.files[name]
+}
+
 /** The digest `integrity.json` declares for an artifact, when it declares one. */
 function declaredArtifactDigest(integrityText: string, name: string): string | undefined {
   try {
-    const parsed: unknown = JSON.parse(integrityText)
-    if (!isObject(parsed) || !isStringRecord(parsed.files)) return undefined
-    return parsed.files[name]
+    return declaredArtifactDigestFrom(JSON.parse(integrityText), name)
   } catch {
     return undefined
   }
@@ -419,30 +496,56 @@ export async function loadPublicBrowsingCatalog(
     const integrity: unknown = JSON.parse(integrityText)
     if (!isObject(integrity) || typeof integrity.catalogId !== 'string') return undefined
     const id = /^catalog:([0-9a-f]{64})$/.exec(integrity.catalogId)?.[1]
-    const declared = declaredArtifactDigest(integrityText, 'catalog-index.v1.json')
+    const declared = declaredArtifactDigestFrom(integrity, 'catalog-index.v1.json')
     if (!id || !declared) return undefined
     // The asset branch keeps every published index by id. When it is missing (never published, or
     // being republished) main's snapshot carries the same index beside the integrity.json just read;
     // either copy is accepted only when it matches the declared digest.
     let indexText = await read(`catalogs/${id}/catalog-index.v1.json`, 'catalog-assets')
-    if (!indexText || (await canonicalDigest(indexText)) !== declared)
+    let indexDigest = indexText === undefined ? undefined : await canonicalDigest(indexText)
+    if (indexDigest !== declared) {
       indexText = await read('generated/catalog-index.v1.json', 'main')
-    if (!indexText || (await canonicalDigest(indexText)) !== declared) return undefined
-    const catalog = catalogFromIndex(indexText)
+      indexDigest = indexText === undefined ? undefined : await canonicalDigest(indexText)
+    }
+    if (indexText === undefined || indexDigest !== declared) return undefined
+    let parsedIndex: unknown
+    try {
+      parsedIndex = JSON.parse(indexText)
+    } catch {
+      return undefined
+    }
+    const catalog = catalogFromParsedIndex(parsedIndex)
     if (!catalog || catalog.catalogId !== integrity.catalogId) return undefined
     // Marks are the mirrored files the catalog compiled: the verified index's own, then the
     // navigation artifact's. Without one a card draws the logo initials.
     const marksTrusted =
       navigationText !== undefined &&
       (await canonicalDigest(navigationText)) ===
-        declaredArtifactDigest(integrityText, 'categories.v1.json')
-    const brandMarks = new Map(indexBrandMarks(indexText))
-    if (marksTrusted)
-      for (const [key, url] of compiledBrandMarks(navigationText)) brandMarks.set(key, url)
+        declaredArtifactDigestFrom(integrity, 'categories.v1.json')
+    const brandMarks = new Map(indexBrandMarksFromParsed(parsedIndex))
+    if (marksTrusted && navigationText !== undefined) {
+      let navigation: unknown
+      try {
+        navigation = JSON.parse(navigationText)
+      } catch {
+        navigation = undefined
+      }
+      for (const [key, url] of brandMarksFromNavigation(navigation)) brandMarks.set(key, url)
+    }
     return { catalog, brandMarks }
   } catch {
     return undefined
   }
+}
+
+const compareProductKeys = new Intl.Collator().compare
+
+function stringArray(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return []
+  for (let index = 0; index < value.length; index += 1) {
+    if (typeof value[index] !== 'string') return value.filter(isStringValue)
+  }
+  return value as readonly string[]
 }
 
 /**
@@ -460,106 +563,222 @@ export function catalogFromIndex(indexText: string): RegistryCatalog | undefined
   } catch {
     return undefined
   }
+  return catalogFromParsedIndex(parsed)
+}
+
+function catalogFromParsedIndex(parsed: unknown): RegistryCatalog | undefined {
   if (!isObject(parsed) || !isObject(parsed.products)) return undefined
   const catalogId = typeof parsed.catalogId === 'string' ? parsed.catalogId : undefined
   if (!catalogId) return undefined
+  const products = parsed.products
   const plugins: RegistryPlugin[] = []
-  for (const [productKey, value] of Object.entries(parsed.products).toSorted(([a], [b]) =>
-    a.localeCompare(b)
-  )) {
+  // Object.keys returns a fresh array, so in-place sorting avoids a second copy.
+  // eslint-disable-next-line unicorn/no-array-sort
+  const productKeys = Object.keys(products).sort(compareProductKeys)
+  for (const productKey of productKeys) {
+    const value = products[productKey]
     if (!isObject(value)) continue
     const release = isObject(value.release) ? value.release : undefined
     if (!release || typeof release.releaseId !== 'string') continue
     const product = value as Record<string, unknown>
     const provenance = isObject(product.provenance) ? product.provenance : {}
-    const packages =
-      typeof release.packageStatus === 'string' || typeof release.packageDigest === 'string'
-        ? {
-            agentPlugins: {
-              ...(typeof release.packageStatus === 'string'
-                ? { status: release.packageStatus }
-                : {}),
-              ...(typeof release.packageDigest === 'string'
-                ? { packageDigest: release.packageDigest }
-                : {}),
-            },
-          }
-        : {}
+    const hasPackageStatus = typeof release.packageStatus === 'string'
+    const hasPackageDigest = typeof release.packageDigest === 'string'
+    let releaseMetadata: JsonObject = {}
+    if (hasPackageStatus || hasPackageDigest) {
+      const agentPlugins: JsonObject = {}
+      if (hasPackageStatus) agentPlugins.status = release.packageStatus
+      if (hasPackageDigest) agentPlugins.packageDigest = release.packageDigest
+      releaseMetadata = { agentPlugins }
+    }
+    const capabilities: { name: string; type: string }[] = []
+    if (Array.isArray(release.capabilities)) {
+      for (const capability of release.capabilities) {
+        if (!isObject(capability)) continue
+        capabilities.push({
+          name: stringValue(capability.name),
+          type: stringValue(capability.type),
+        })
+      }
+    }
     plugins.push({
-      authors: Array.isArray(product.authors) ? product.authors.filter(isStringValue) : [],
+      authors: stringArray(product.authors),
       availableReleases: [
         {
-          canonicalContentDigest: stringValue(release.canonicalContentDigest) ?? '',
-          capabilities: Array.isArray(release.capabilities)
-            ? release.capabilities.filter(isObject).map((capability) => ({
-                name: stringValue(capability.name) ?? '',
-                type: stringValue(capability.type) ?? '',
-              }))
-            : [],
+          canonicalContentDigest: stringValue(release.canonicalContentDigest),
+          capabilities,
           contentResolution:
             stringValue(release.contentResolution) === 'metadata-only'
               ? 'metadata-only'
               : 'complete',
           pluginSubdirectory: stringValue(provenance.pluginSubdirectory) ?? '.',
           releaseId: release.releaseId,
-          releaseMetadata: packages,
-          requiredConnectors: Array.isArray(release.requiredConnectors)
-            ? release.requiredConnectors.filter(isStringValue)
-            : [],
-          requiredCredentials: Array.isArray(release.requiredCredentials)
-            ? release.requiredCredentials.filter(isStringValue)
-            : [],
-          resolvedCommitSha: stringValue(release.sourceRevision) ?? '',
-          resolvedRepositoryUrl: stringValue(provenance.repositoryUrl) ?? '',
+          releaseMetadata,
+          requiredConnectors: stringArray(release.requiredConnectors),
+          requiredCredentials: stringArray(release.requiredCredentials),
+          resolvedCommitSha: stringValue(release.sourceRevision),
+          resolvedRepositoryUrl: stringValue(provenance.repositoryUrl),
         },
       ],
       capabilitySummary: isObject(product.capabilitySummary) ? product.capabilitySummary : {},
-      categories: Array.isArray(product.categories) ? product.categories.filter(isStringValue) : [],
+      categories: stringArray(product.categories),
       currentReleaseId: release.releaseId,
-      description: stringValue(product.description) ?? '',
+      description: stringValue(product.description),
       displayName: stringValue(product.displayName) ?? productKey,
       harnessCompatibility: isObject(product.compatibility) ? product.compatibility : {},
       icons: [],
-      keywords: Array.isArray(product.keywords) ? product.keywords.filter(isStringValue) : [],
+      keywords: stringArray(product.keywords),
       license: { name: stringValue(product.license) ?? 'Unknown' },
-      pluginId: stringValue(product.pluginId) ?? '',
+      pluginId: stringValue(product.pluginId),
       productGroupingKey: productKey,
       upstreamPluginName: stringValue(product.upstreamName) ?? productKey,
-      provenance: isObject(product.provenance) ? product.provenance : {},
+      provenance,
       securityClassification: isObject(product.securityClassification)
         ? product.securityClassification
         : {},
-      sourceId: stringValue(product.sourceId) ?? '',
+      sourceId: stringValue(product.sourceId),
       ...(typeof product.homepage === 'string' ? { homepage: product.homepage } : {}),
     } as unknown as RegistryPlugin)
   }
   return {
     catalogId,
-    generatedAt: stringValue(parsed.generatedAt) ?? '',
+    generatedAt: stringValue(parsed.generatedAt),
     plugins,
     schemaVersion: 1,
     sources: [],
   } as RegistryCatalog
 }
 
+type RegistryInstallation = VerifiedRegistryCatalog['installations'][number]
+
+type InstallationSnapshot = Readonly<{
+  pluginIds: readonly string[]
+  releaseIds: readonly string[]
+  contentDigests: readonly string[]
+  packageDigests: readonly (string | undefined)[]
+  installationIds: readonly (string | undefined)[]
+  states: readonly WorkspacePluginInstallationStatus[]
+}>
+
+type MappedCatalogEntry = Readonly<{
+  plugins: readonly RegistryPlugin[]
+  pluginCount: number
+  marks: ReadonlyMap<string, string>
+  installations: InstallationSnapshot
+  result: readonly WorkspacePlugin[]
+}>
+
+const EMPTY_COMPILED_MARKS: ReadonlyMap<string, string> = new Map()
+const mappedCatalogCache = new WeakMap<RegistryCatalog, MappedCatalogEntry[]>()
+const MAPPED_CATALOG_CACHE_LIMIT = 4
+
+function snapshotInstallations(
+  installations: readonly RegistryInstallation[]
+): InstallationSnapshot {
+  const pluginIds: string[] = []
+  const releaseIds: string[] = []
+  const contentDigests: string[] = []
+  const packageDigests: (string | undefined)[] = []
+  const installationIds: (string | undefined)[] = []
+  const states: WorkspacePluginInstallationStatus[] = []
+  for (const installation of installations) {
+    pluginIds.push(installation.pluginId)
+    releaseIds.push(installation.releaseId)
+    contentDigests.push(installation.canonicalContentDigest)
+    packageDigests.push(installation.packageDigest)
+    installationIds.push(installation.installationId)
+    states.push(installation.state)
+  }
+  return { pluginIds, releaseIds, contentDigests, packageDigests, installationIds, states }
+}
+
+function sameInstallations(
+  snapshot: InstallationSnapshot,
+  installations: readonly RegistryInstallation[]
+): boolean {
+  if (snapshot.states.length !== installations.length) return false
+  for (let index = 0; index < installations.length; index += 1) {
+    const installation = installations[index]!
+    if (
+      installation.pluginId !== snapshot.pluginIds[index] ||
+      installation.releaseId !== snapshot.releaseIds[index] ||
+      installation.canonicalContentDigest !== snapshot.contentDigests[index] ||
+      installation.packageDigest !== snapshot.packageDigests[index] ||
+      installation.installationId !== snapshot.installationIds[index] ||
+      installation.state !== snapshot.states[index]
+    )
+      return false
+  }
+  return true
+}
+
 export function mapRegistryCatalog(
   catalog: RegistryCatalog,
-  installations: readonly VerifiedRegistryCatalog['installations'][number][],
+  installations: readonly RegistryInstallation[],
   /** Marks compiled by the marketplace, keyed by product key. */
-  compiledMarks: ReadonlyMap<string, string> = new Map()
+  compiledMarks: ReadonlyMap<string, string> = EMPTY_COMPILED_MARKS
 ): readonly WorkspacePlugin[] {
-  const states = new Map(installations.map((installation) => [installation.pluginId, installation]))
+  const plugins = catalog.plugins
+  const entries = mappedCatalogCache.get(catalog)
+  if (entries !== undefined) {
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index]!
+      if (
+        entry.plugins === plugins &&
+        entry.pluginCount === plugins.length &&
+        entry.marks === compiledMarks &&
+        sameInstallations(entry.installations, installations)
+      )
+        return entry.result
+    }
+  }
+  const result = mapRegistryPlugins(plugins, installations, compiledMarks)
+  const entry: MappedCatalogEntry = {
+    plugins,
+    pluginCount: plugins.length,
+    marks: compiledMarks,
+    installations: snapshotInstallations(installations),
+    result,
+  }
+  if (entries === undefined) {
+    mappedCatalogCache.set(catalog, [entry])
+  } else {
+    entries.push(entry)
+    if (entries.length > MAPPED_CATALOG_CACHE_LIMIT) entries.shift()
+  }
+  return result
+}
+
+function mapRegistryPlugins(
+  plugins: readonly RegistryPlugin[],
+  installations: readonly RegistryInstallation[],
+  compiledMarks: ReadonlyMap<string, string>
+): readonly WorkspacePlugin[] {
+  const states = new Map<string, RegistryInstallation>()
+  for (const installation of installations) states.set(installation.pluginId, installation)
   const categories = new Map<string, string>()
-  return catalog.plugins.map((plugin) => {
-    const release = plugin.availableReleases.find(
-      (candidate) => candidate.releaseId === plugin.currentReleaseId
-    )
+  return plugins.map((plugin) => {
+    const pluginId = plugin.pluginId
+    const currentReleaseId = plugin.currentReleaseId
+    const availableReleases = plugin.availableReleases
+    let release: RegistryRelease | undefined
+    if (availableReleases.length > 0 && availableReleases[0]!.releaseId === currentReleaseId) {
+      release = availableReleases[0]!
+    } else {
+      for (let index = 1; index < availableReleases.length; index += 1) {
+        const candidate = availableReleases[index]!
+        if (candidate.releaseId === currentReleaseId) {
+          release = candidate
+          break
+        }
+      }
+    }
     if (!release)
       throw new MarketplaceCatalogError(
         'verification-failure',
-        `Current release is missing: ${plugin.pluginId}`
+        `Current release is missing: ${pluginId}`
       )
-    const installation = states.get(plugin.pluginId)
+    const installation = states.get(pluginId)
     const agentPlugins =
       release.agentPlugins ??
       (isObject(release.releaseMetadata['agentPlugins'])
@@ -586,7 +805,8 @@ export function mapRegistryCatalog(
       : installable
         ? 'available'
         : 'unavailable'
-    const categoryKey = plugin.categories[0] ?? 'other'
+    const pluginCategories = plugin.categories
+    const categoryKey = pluginCategories[0] ?? 'other'
     let category = categories.get(categoryKey)
     if (category === undefined) {
       category = categoryLabel(categoryKey)
@@ -600,6 +820,11 @@ export function mapRegistryCatalog(
       if (!surfaces.includes(surface)) surfaces.push(surface)
     }
     const connector = surfaces.includes('mcp') || release.requiredConnectors.length > 0
+    const authors = plugin.authors
+    const productGroupingKey = plugin.productGroupingKey
+    const provenance = plugin.provenance
+    const sourceId = plugin.sourceId
+    const license = plugin.license
     return {
       auth:
         release.requiredCredentials.length > 0
@@ -609,20 +834,20 @@ export function mapRegistryCatalog(
           : 'workspace',
       authenticationPolicy: release.requiredCredentials.length > 0 ? 'on-install' : 'on-use',
       capabilities: capabilities.length > 0 ? capabilities : ['Plugin metadata'],
-      categories: plugin.categories,
+      categories: pluginCategories,
       category,
       contentResolution: release.contentResolution,
       description: plugin.description,
       harnessCompatibility: plugin.harnessCompatibility,
       homepage: plugin.homepage,
-      iconKey: `registry:${plugin.pluginId}`,
+      iconKey: `registry:${pluginId}`,
       // Only the mark the catalog compiled and mirrored at publication: a logo is never looked up
       // at render time from a favicon or icon service, nor loaded from a vendor's own URL, since
       // either would tell that host which plugins this person browses (docs/privacy.md).
-      iconUrl: mirroredIconUrl(compiledMarks.get(plugin.productGroupingKey)),
-      iconProductKey: plugin.productGroupingKey,
+      iconUrl: cachedMirroredIconUrl(compiledMarks.get(productGroupingKey)),
+      iconProductKey: productGroupingKey,
       icons: plugin.icons,
-      id: plugin.pluginId,
+      id: pluginId,
       installed: installationStatus === 'installed',
       ...(ownInstallation?.installationId
         ? { installationId: ownInstallation.installationId }
@@ -632,27 +857,25 @@ export function mapRegistryCatalog(
       installationStatus,
       kind: connector ? 'connector' : 'skill',
       keywords: plugin.keywords,
-      license: stringValue(plugin.license.name),
-      licenseMetadata: plugin.license,
+      license: stringValue(license.name),
+      licenseMetadata: license,
       name: plugin.displayName,
-      authors: plugin.authors,
+      authors,
       ownership: 'public',
-      pluginId: plugin.pluginId,
-      productGroupingKey: plugin.productGroupingKey,
-      provenance: plugin.provenance,
-      publisher: plugin.authors[0] ?? plugin.sourceId,
+      pluginId,
+      productGroupingKey,
+      provenance,
+      publisher: authors[0] ?? sourceId,
       releaseId: release.releaseId,
       canonicalContentDigest: release.canonicalContentDigest,
-      ...((release.packageDigest ?? packageDigest)
-        ? { packageDigest: release.packageDigest ?? packageDigest }
-        : {}),
+      ...(releasePackageDigest ? { packageDigest: releasePackageDigest } : {}),
       requiredConnectors: release.requiredConnectors,
       requiredCredentials: release.requiredCredentials,
       securityClassification: plugin.securityClassification,
-      source: plugin.sourceId,
-      sourceId: plugin.sourceId,
-      sourceRevision: stringValue(plugin.provenance.resolvedCommitSha),
-      sourceUrl: stringValue(plugin.provenance.repositoryUrl),
+      source: sourceId,
+      sourceId,
+      sourceRevision: stringValue(provenance.resolvedCommitSha),
+      sourceUrl: stringValue(provenance.repositoryUrl),
       surfaces,
       updateMetadata: release.releaseMetadata,
     } satisfies WorkspacePlugin
@@ -660,11 +883,20 @@ export function mapRegistryCatalog(
 }
 
 export function categoryLabel(value: string): string {
-  return value
-    .split('-')
-    .filter(Boolean)
-    .map((part) => `${part[0]?.toLocaleUpperCase() ?? ''}${part.slice(1)}`)
-    .join(' ')
+  let label = ''
+  let start = 0
+  let first = true
+  for (let index = 0; index <= value.length; index += 1) {
+    if (index !== value.length && value.charCodeAt(index) !== 45) continue
+    if (index > start) {
+      const part = value.slice(start, index)
+      const upper = part[0]?.toLocaleUpperCase() ?? ''
+      label += `${first ? '' : ' '}${upper}${part.slice(1)}`
+      first = false
+    }
+    start = index + 1
+  }
+  return label
 }
 
 /**
@@ -810,13 +1042,17 @@ function parsePlugin(value: unknown, index: number): RegistryPlugin {
     securityClassification: JsonObject
     sourceId: string
   }
+  const pluginId = stringValue(plugin.pluginId)
+  const displayName = stringValue(plugin.displayName)
+  const sourceId = stringValue(plugin.sourceId)
+  const currentReleaseId = stringValue(plugin.currentReleaseId)
   if (
-    !/^plugin:[a-z0-9-]+:[a-z0-9][a-z0-9-]{1,127}$/.test(stringValue(plugin.pluginId)) ||
-    !stringValue(plugin.displayName) ||
+    !/^plugin:[a-z0-9-]+:[a-z0-9][a-z0-9-]{1,127}$/.test(pluginId) ||
+    !displayName ||
     !Array.isArray(plugin.categories) ||
     !Array.isArray(plugin.icons) ||
-    !stringValue(plugin.sourceId) ||
-    !/^release:[a-f0-9]{64}$/.test(stringValue(plugin.currentReleaseId)) ||
+    !sourceId ||
+    !/^release:[a-f0-9]{64}$/.test(currentReleaseId) ||
     !Array.isArray(plugin.availableReleases) ||
     !isObject(plugin.harnessCompatibility) ||
     !isObject(plugin.license) ||
@@ -829,40 +1065,44 @@ function parsePlugin(value: unknown, index: number): RegistryPlugin {
     )
   }
   if (
-    !plugin.categories.every(isString) ||
-    !plugin.icons.every(isString) ||
+    !plugin.categories.every(isStringValue) ||
+    !plugin.icons.every(isStringValue) ||
     (plugin.authors !== undefined &&
-      (!Array.isArray(plugin.authors) || !plugin.authors.every(isString))) ||
+      (!Array.isArray(plugin.authors) || !plugin.authors.every(isStringValue))) ||
     (plugin.keywords !== undefined &&
-      (!Array.isArray(plugin.keywords) || !plugin.keywords.every(isString)))
+      (!Array.isArray(plugin.keywords) || !plugin.keywords.every(isStringValue)))
   ) {
     throw new MarketplaceCatalogError(
       'verification-failure',
       `Marketplace plugin metadata is malformed: ${plugin.pluginId || index}`
     )
   }
-  const releases = plugin.availableReleases.map((release, releaseIndex) =>
-    parseRelease(release, `${index}.${releaseIndex}`)
-  )
-  if (!releases.some((release) => release.releaseId === plugin.currentReleaseId)) {
+  const releases: RegistryRelease[] = []
+  let hasCurrentRelease = false
+  for (let releaseIndex = 0; releaseIndex < plugin.availableReleases.length; releaseIndex += 1) {
+    const release = parseRelease(plugin.availableReleases[releaseIndex], `${index}.${releaseIndex}`)
+    releases.push(release)
+    if (release.releaseId === currentReleaseId) hasCurrentRelease = true
+  }
+  if (!hasCurrentRelease) {
     throw new MarketplaceCatalogError(
       'verification-failure',
-      `Current release is invalid: ${plugin.pluginId}`
+      `Current release is invalid: ${pluginId}`
     )
   }
   return {
     ...plugin,
-    pluginId: plugin.pluginId,
-    displayName: plugin.displayName,
+    pluginId,
+    displayName,
     description: stringValue(plugin.description),
     productGroupingKey: stringValue(plugin.productGroupingKey),
-    categories: plugin.categories,
-    keywords: Array.isArray(plugin.keywords) ? plugin.keywords : [],
-    authors: Array.isArray(plugin.authors) ? plugin.authors : [],
+    categories: plugin.categories as readonly string[],
+    keywords: Array.isArray(plugin.keywords) ? (plugin.keywords as readonly string[]) : [],
+    authors: Array.isArray(plugin.authors) ? (plugin.authors as readonly string[]) : [],
     homepage: stringValue(plugin.homepage) || undefined,
-    icons: plugin.icons.filter(isString),
-    sourceId: plugin.sourceId,
-    currentReleaseId: plugin.currentReleaseId,
+    icons: plugin.icons as readonly string[],
+    sourceId,
+    currentReleaseId,
     availableReleases: releases,
     capabilitySummary: requireObject(plugin.capabilitySummary ?? {}, 'capabilitySummary'),
     harnessCompatibility: plugin.harnessCompatibility,
@@ -882,10 +1122,13 @@ function parseRelease(value: unknown, index: string): RegistryRelease {
     requiredConnectors: readonly unknown[]
     requiredCredentials: readonly unknown[]
   }
+  const releaseId = stringValue(release.releaseId)
+  const canonicalContentDigest = stringValue(release.canonicalContentDigest)
+  const contentResolution = stringValue(release.contentResolution)
   if (
-    !/^release:[a-f0-9]{64}$/.test(stringValue(release.releaseId)) ||
-    !/^sha256:[a-f0-9]{64}$/.test(stringValue(release.canonicalContentDigest)) ||
-    !['complete', 'metadata-only'].includes(stringValue(release.contentResolution)) ||
+    !/^release:[a-f0-9]{64}$/.test(releaseId) ||
+    !/^sha256:[a-f0-9]{64}$/.test(canonicalContentDigest) ||
+    !['complete', 'metadata-only'].includes(contentResolution) ||
     !Array.isArray(release.requiredConnectors) ||
     !Array.isArray(release.requiredCredentials) ||
     !Array.isArray(release.capabilities) ||
@@ -896,36 +1139,32 @@ function parseRelease(value: unknown, index: string): RegistryRelease {
       `Marketplace release schema is invalid: ${index}`
     )
   if (
-    !release.requiredConnectors.every(isString) ||
-    !release.requiredCredentials.every(isString) ||
+    !release.requiredConnectors.every(isStringValue) ||
+    !release.requiredCredentials.every(isStringValue) ||
     !release.capabilities.every(isObject)
   )
     throw new MarketplaceCatalogError(
       'verification-failure',
       `Marketplace release metadata is malformed: ${index}`
     )
+  const releaseMetadata = release.releaseMetadata
+  const agentPlugins = isObject(releaseMetadata['agentPlugins'])
+    ? releaseMetadata['agentPlugins']
+    : undefined
+  const packageDigest = agentPlugins ? digestValue(agentPlugins['packageDigest']) : undefined
   return {
     ...release,
-    releaseId: release.releaseId,
-    canonicalContentDigest: release.canonicalContentDigest,
-    contentResolution: release.contentResolution as RegistryRelease['contentResolution'],
-    requiredConnectors: release.requiredConnectors,
-    requiredCredentials: release.requiredCredentials,
-    capabilities: release.capabilities.map(
-      (capability) =>
-        requireObject(capability, 'capability') as RegistryRelease['capabilities'][number]
-    ),
-    releaseMetadata: release.releaseMetadata,
-    ...(isObject(release.releaseMetadata['agentPlugins'])
+    releaseId,
+    canonicalContentDigest,
+    contentResolution: contentResolution as RegistryRelease['contentResolution'],
+    requiredConnectors: release.requiredConnectors as readonly string[],
+    requiredCredentials: release.requiredCredentials as readonly string[],
+    capabilities: release.capabilities as unknown as RegistryRelease['capabilities'],
+    releaseMetadata,
+    ...(agentPlugins
       ? {
-          agentPlugins: release.releaseMetadata['agentPlugins'],
-          ...(digestValue(release.releaseMetadata['agentPlugins']['packageDigest'])
-            ? {
-                packageDigest: digestValue(
-                  release.releaseMetadata['agentPlugins']['packageDigest']
-                ),
-              }
-            : {}),
+          agentPlugins,
+          ...(packageDigest ? { packageDigest } : {}),
         }
       : {}),
   }
@@ -955,12 +1194,8 @@ function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isString(value: unknown): value is string {
-  return typeof value === 'string'
-}
-
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isObject(value) && Object.values(value).every(isString)
+  return isObject(value) && Object.values(value).every(isStringValue)
 }
 
 function stringValue(value: unknown): string {
