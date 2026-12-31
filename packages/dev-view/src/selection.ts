@@ -8,12 +8,20 @@ import { sameScope } from '@adea-ai/types/dev-runtime-scope'
  * or cross-project ID recovers visibly instead of pairing a selection with the
  * wrong project's resources.
  */
+export type DevSelectionProjectSession = Readonly<{
+  id: string
+  archived: boolean
+  generation?: number
+}>
+
+export type DevSelectionProject = Readonly<{
+  id: string
+  sessions: readonly DevSelectionProjectSession[]
+}>
+
 export type DevSelectionInput = Readonly<{
   scope?: Scope
-  projects: readonly Readonly<{
-    id: string
-    sessions: readonly Readonly<{ id: string; archived: boolean; generation?: number }>[]
-  }>[]
+  projects: readonly DevSelectionProject[]
   requestedProjectId?: string | null
   requestedSessionId?: string | null
   /** The scope a stored/deep-linked selection was created in, when known. */
@@ -27,6 +35,12 @@ export type DevSelectionInput = Readonly<{
   staleAfterMs?: number
   now?: string
 }>
+
+/** The selection inputs resolved against a pre-built catalog (projects/scope/freshness only). */
+export type DevSelectionResolutionInput = Omit<
+  DevSelectionInput,
+  'projects' | 'revokedRuntimeSessionIds'
+>
 
 export type DevSelectionReason =
   | 'project_missing'
@@ -140,8 +154,53 @@ export function sameDevSelection(previous: DevSelection, next: DevSelection): bo
   )
 }
 
-export function resolveDevSelection(input: DevSelectionInput): DevSelection {
-  const projects = input.projects
+/**
+ * One switch-independent index of the selectable projects and their sessions. Building it is
+ * O(projects + sessions); resolving each subsequent selection is O(1), so a session switch no
+ * longer re-maps and re-scans every project/session in the workspace.
+ */
+export type DevSelectionCatalog = Readonly<{
+  projects: readonly DevSelectionProject[]
+  projectById: ReadonlyMap<string, DevSelectionProject>
+  sessionByIdByProject: ReadonlyMap<string, ReadonlyMap<string, DevSelectionProjectSession>>
+  firstLiveByProject: ReadonlyMap<string, DevSelectionProjectSession | undefined>
+  revokedRuntimeSessionIds: ReadonlySet<string>
+}>
+
+export function createDevSelectionCatalog(
+  projects: readonly DevSelectionProject[],
+  revokedRuntimeSessionIds: readonly string[] = []
+): DevSelectionCatalog {
+  const revoked = new Set(revokedRuntimeSessionIds)
+  const projectById = new Map<string, DevSelectionProject>()
+  const sessionByIdByProject = new Map<string, ReadonlyMap<string, DevSelectionProjectSession>>()
+  const firstLiveByProject = new Map<string, DevSelectionProjectSession | undefined>()
+  for (const project of projects) {
+    if (projectById.has(project.id)) continue
+    projectById.set(project.id, project)
+    const sessionsById = new Map<string, DevSelectionProjectSession>()
+    let firstLive: DevSelectionProjectSession | undefined
+    for (const session of project.sessions) {
+      if (!sessionsById.has(session.id)) sessionsById.set(session.id, session)
+      if (!firstLive && !session.archived && !revoked.has(session.id)) firstLive = session
+    }
+    sessionByIdByProject.set(project.id, sessionsById)
+    firstLiveByProject.set(project.id, firstLive)
+  }
+  return {
+    projects,
+    projectById,
+    sessionByIdByProject,
+    firstLiveByProject,
+    revokedRuntimeSessionIds: revoked,
+  }
+}
+
+export function resolveDevSelectionFromCatalog(
+  catalog: DevSelectionCatalog,
+  input: DevSelectionResolutionInput
+): DevSelection {
+  const projects = catalog.projects
   if (projects.length === 0) return { status: 'empty' }
   // Freshness is reported only when the provider supplied an observation and a
   // window; otherwise results carry no `stale` field at all.
@@ -151,6 +210,102 @@ export function resolveDevSelection(input: DevSelectionInput): DevSelection {
     freshnessEvaluated ? { ...result, stale } : result
   // A selection minted in another account/workspace/node is never honored: it
   // recovers to the active scope's first live session.
+  if (input.requestedScope && input.scope && !sameScope(input.requestedScope, input.scope)) {
+    const fallback = projects[0]!
+    const session = catalog.firstLiveByProject.get(fallback.id)
+    return decorate({
+      status: 'recovered',
+      projectId: fallback.id,
+      runtimeSessionId: session?.id ?? '',
+      reason: 'cross_scope',
+    })
+  }
+  const requestedProject = input.requestedProjectId
+    ? catalog.projectById.get(input.requestedProjectId)
+    : undefined
+  if (input.requestedProjectId && !requestedProject) {
+    const fallback = projects[0]!
+    const session = catalog.firstLiveByProject.get(fallback.id)
+    return decorate({
+      status: 'recovered',
+      projectId: fallback.id,
+      runtimeSessionId: session?.id ?? '',
+      reason: 'project_missing',
+    })
+  }
+  const project = requestedProject ?? projects[0]!
+  const revoked = catalog.revokedRuntimeSessionIds
+  const requestedSession = input.requestedSessionId
+    ? catalog.sessionByIdByProject.get(project.id)?.get(input.requestedSessionId)
+    : undefined
+  if (requestedSession && !requestedSession.archived && !revoked.has(requestedSession.id)) {
+    if (
+      input.requestedGeneration !== undefined &&
+      input.requestedGeneration !== null &&
+      requestedSession.generation !== undefined &&
+      requestedSession.generation !== input.requestedGeneration
+    ) {
+      // The stored authority is one ownership epoch behind; do not pair it.
+      return decorate({
+        status: 'recovered',
+        projectId: project.id,
+        runtimeSessionId: requestedSession.id,
+        reason: 'stale_generation',
+      })
+    }
+    return decorate({
+      status: 'resolved',
+      projectId: project.id,
+      runtimeSessionId: requestedSession.id,
+    })
+  }
+  const live = catalog.firstLiveByProject.get(project.id)
+  if (!live)
+    return decorate({
+      status: 'recovered',
+      projectId: project.id,
+      runtimeSessionId: '',
+      reason: 'project_empty',
+    })
+  if (requestedSession && revoked.has(requestedSession.id))
+    return decorate({
+      status: 'recovered',
+      projectId: project.id,
+      runtimeSessionId: live.id,
+      reason: 'session_revoked',
+    })
+  if (requestedSession && requestedSession.archived)
+    return decorate({
+      status: 'recovered',
+      projectId: project.id,
+      runtimeSessionId: live.id,
+      reason: 'session_archived',
+    })
+  // A project chosen with no session asked for: its first live session is the default pick, not a
+  // failed link. (This used to report "That session link is no longer available" the moment a
+  // project's first session appeared.)
+  if (input.requestedProjectId && !input.requestedSessionId)
+    return decorate({
+      status: 'resolved',
+      projectId: project.id,
+      runtimeSessionId: live.id,
+    })
+  return decorate({
+    status: 'recovered',
+    projectId: project.id,
+    runtimeSessionId: live.id,
+    reason: 'session_missing',
+  })
+}
+
+/** One-shot resolution; entry points that switch repeatedly build a catalog once instead. */
+export function resolveDevSelection(input: DevSelectionInput): DevSelection {
+  const projects = input.projects
+  if (projects.length === 0) return { status: 'empty' }
+  const freshnessEvaluated = input.observedAt != null && input.staleAfterMs !== undefined
+  const stale = freshnessEvaluated ? isStale(input) : false
+  const decorate = (result: DevSelection & { status: 'resolved' | 'recovered' }): DevSelection =>
+    freshnessEvaluated ? { ...result, stale } : result
   if (input.requestedScope && input.scope && !sameScope(input.requestedScope, input.scope)) {
     const fallback = projects[0]!
     const session = firstLiveSession(fallback, input.revokedRuntimeSessionIds)
@@ -186,7 +341,6 @@ export function resolveDevSelection(input: DevSelectionInput): DevSelection {
       requestedSession.generation !== undefined &&
       requestedSession.generation !== input.requestedGeneration
     ) {
-      // The stored authority is one ownership epoch behind; do not pair it.
       return decorate({
         status: 'recovered',
         projectId: project.id,
@@ -200,7 +354,7 @@ export function resolveDevSelection(input: DevSelectionInput): DevSelection {
       runtimeSessionId: requestedSession.id,
     })
   }
-  const live = firstLiveSession(project, input.revokedRuntimeSessionIds)
+  const live = firstLiveSession(project, revoked)
   if (!live)
     return decorate({
       status: 'recovered',
@@ -222,9 +376,6 @@ export function resolveDevSelection(input: DevSelectionInput): DevSelection {
       runtimeSessionId: live.id,
       reason: 'session_archived',
     })
-  // A project chosen with no session asked for: its first live session is the default pick, not a
-  // failed link. (This used to report "That session link is no longer available" the moment a
-  // project's first session appeared.)
   if (input.requestedProjectId && !input.requestedSessionId)
     return decorate({
       status: 'resolved',
@@ -240,13 +391,13 @@ export function resolveDevSelection(input: DevSelectionInput): DevSelection {
 }
 
 function firstLiveSession(
-  project: DevSelectionInput['projects'][number],
+  project: DevSelectionProject,
   revoked: readonly string[] = []
-): { id: string; archived: boolean } | undefined {
+): DevSelectionProjectSession | undefined {
   return project.sessions.find((session) => !session.archived && !revoked.includes(session.id))
 }
 
-function isStale(input: DevSelectionInput): boolean {
+function isStale(input: DevSelectionResolutionInput): boolean {
   if (!input.observedAt || input.staleAfterMs === undefined) return false
   const observed = Date.parse(input.observedAt)
   const now = input.now ? Date.parse(input.now) : Date.now()
@@ -268,4 +419,39 @@ export function selectableDevProjects(
   if (!listedProjectIds) return bindings
   const byId = new Map(bindings.map((binding) => [binding.id, binding]))
   return listedProjectIds.map((id) => byId.get(id) ?? { id, sessions: [] })
+}
+
+export type DevSessionIndexedProject = Readonly<{
+  id: string
+  sessions: readonly Readonly<{ id: string }>[]
+}>
+
+export type DevSessionIndex<P extends DevSessionIndexedProject> = Readonly<{
+  projectsById: ReadonlyMap<string, P>
+  sessionById: ReadonlyMap<string, P['sessions'][number]>
+  projectIdBySessionId: ReadonlyMap<string, string>
+  sessionIds: ReadonlySet<string>
+}>
+
+/**
+ * Indexes projected projects/sessions once for O(1) reads on every switch and
+ * render. Duplicate ids keep the first occurrence, matching ordered scans.
+ */
+export function createDevSessionIndex<P extends DevSessionIndexedProject>(
+  projects: readonly P[]
+): DevSessionIndex<P> {
+  const projectsById = new Map<string, P>()
+  const sessionById = new Map<string, P['sessions'][number]>()
+  const projectIdBySessionId = new Map<string, string>()
+  const sessionIds = new Set<string>()
+  for (const project of projects) {
+    if (!projectsById.has(project.id)) projectsById.set(project.id, project)
+    for (const session of project.sessions) {
+      sessionIds.add(session.id)
+      if (projectIdBySessionId.has(session.id)) continue
+      projectIdBySessionId.set(session.id, project.id)
+      sessionById.set(session.id, session)
+    }
+  }
+  return { projectsById, sessionById, projectIdBySessionId, sessionIds }
 }

@@ -172,8 +172,10 @@ import {
   sameTerminalLeafView,
 } from './terminal/terminal-leaf-view'
 import {
+  createDevSelectionCatalog,
+  createDevSessionIndex,
   createSelectionNotices,
-  resolveDevSelection,
+  resolveDevSelectionFromCatalog,
   requestedProjectRemoved,
   selectableDevProjects,
   sameDevSelection,
@@ -1193,38 +1195,43 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // Selection always resolves inside the active scope's projection; a stale,
   // archived, revoked, or cross-project ID recovers visibly and is corrected
   // once. Fixture selections resolve against the fixture projection.
+  // The catalog is switch-independent: a session/project switch reuses its maps
+  // instead of re-mapping and re-scanning every project and session.
+  const selectionCatalog = createMemo(() => {
+    // Only what the sidebar lists: a hidden binding is never selected or recovered to.
+    // A project whose last start failed resolves to no session, so its center says why.
+    const listed = withoutFailedStartSessions(
+      selectableDevProjects(
+        projects().map((project) => ({
+          id: project.id,
+          sessions: project.sessions.map((session) => ({
+            id: session.id,
+            archived: session.state === 'archived',
+            generation: session.generation,
+          })),
+        })),
+        fixtureMode()
+          ? undefined
+          : selectableProjectIds(
+              props.workspaceNav?.projects?.map((project) => project.id),
+              pendingStarts.projects()
+            )
+      ),
+      pendingStarts.failures()
+    )
+    return createDevSelectionCatalog(listed)
+  })
   const selection = createMemo(
     (): DevSelection => {
-      // Only what the sidebar lists: a hidden binding is never selected or recovered to.
-      // A project whose last start failed resolves to no session, so its center says why.
-      const listed = withoutFailedStartSessions(
-        selectableDevProjects(
-          projects().map((project) => ({
-            id: project.id,
-            sessions: project.sessions.map((session) => ({
-              id: session.id,
-              archived: session.state === 'archived',
-              generation: session.generation,
-            })),
-          })),
-          fixtureMode()
-            ? undefined
-            : selectableProjectIds(
-                props.workspaceNav?.projects?.map((project) => project.id),
-                pendingStarts.projects()
-              )
-        ),
-        pendingStarts.failures()
-      )
+      const catalog = selectionCatalog()
       const scope = activeScope()
       const requested = { projectId: requestedProjectId(), sessionId: requestedSessionId() }
       // Nothing is asked for yet (the app just started): what this workspace last showed.
       const last =
         requested.projectId || requested.sessionId || fixtureMode() || !scope
           ? undefined
-          : lastDevSelection(scope.workspaceId, listed)
-      return resolveDevSelection({
-        projects: listed,
+          : lastDevSelection(scope.workspaceId, catalog.projects)
+      return resolveDevSelectionFromCatalog(catalog, {
         requestedProjectId: last?.projectId ?? requested.projectId,
         requestedSessionId: last?.sessionId ?? requested.sessionId,
         scope,
@@ -1234,14 +1241,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     },
     { equals: sameDevSelection }
   )
-  const selectedProject = () => {
+  const selectedProject = createMemo(() => {
     const result = selection()
     return result.status === 'empty' ? '' : result.projectId
-  }
-  const selectedSession = () => {
+  })
+  const selectedSession = createMemo(() => {
     const result = selection()
     return result.status === 'empty' ? '' : result.runtimeSessionId
-  }
+  })
+
+  // One map per projection change: session/project switches and per-render reads
+  // look up by id instead of scanning every project and every session.
+  const projectIndex = createMemo(() => createDevSessionIndex(projects()))
 
   // The selected session's own worktree. Files and Source Control resolve
   // their worktree from this rather than taking the first ready one on the
@@ -1254,9 +1265,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       // The record comes from the same list the selection resolved against, so
       // fixture mounts (no runtime projection) still publish a canonical
       // binding with the session's generation.
-      for (const project of projects())
-        for (const session of project.sessions) if (session.id === sessionId) return session
-      return undefined
+      return projectIndex().sessionById.get(sessionId)
     },
     {
       // A projection reload hands back a new record for the same session; only
@@ -1275,11 +1284,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // Opening a sleeping session wakes it: its agent reopens the same conversation in a new
   // terminal, shown in the agent's pane. Only a selection does that, once: a session put to sleep
   // while on screen, and one whose last wake failed, wait for the person (the notice's buttons).
-  const findSessionRecord = (sessionId: string) => {
-    for (const project of projects())
-      for (const session of project.sessions) if (session.id === sessionId) return session
-    return undefined
-  }
+  const findSessionRecord = (sessionId: string) => projectIndex().sessionById.get(sessionId)
   const [wakingSession, setWakingSession] = createCurrentSignal<string | undefined>(undefined)
   const [wakeError, setWakeError] = createCurrentSignal<
     Readonly<{ sessionId: string; message: string }> | undefined
@@ -1349,10 +1354,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       void wakeSessionNow(runtimeSessionId)
       return
     }
-    const project = projects().find((candidate) =>
-      candidate.sessions.some((session) => session.id === runtimeSessionId)
-    )
-    if (project) selectSession(project.id, runtimeSessionId)
+    const projectId = projectIndex().projectIdBySessionId.get(runtimeSessionId)
+    if (projectId) selectSession(projectId, runtimeSessionId)
   }
   // Re-read the selected session's context whenever its binding, the runtime or the scope
   // changes; a switch aborts the read in flight and clears the previous session's context first.
@@ -1539,7 +1542,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const selectedProjectLabel = createMemo(() => {
     const projectId = selectedProject()
     if (!projectId) return undefined
-    return projects().find((project) => project.id === projectId)?.name
+    return projectIndex().projectsById.get(projectId)?.name
   })
   // The sidebar's selected leaf: its project and the branch that leaf has checked out.
   const [selectedBreadcrumb, setSelectedBreadcrumb] = createCurrentSignal<
@@ -1556,9 +1559,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // as the sessions a review of that worktree's diff can go to (#395).
   const reviewSessions = createMemo(
     () => {
-      const current = selection()
-      const projectId = current.status === 'empty' ? undefined : current.projectId
-      const project = projectId ? projects().find((entry) => entry.id === projectId) : undefined
+      const projectId = selectedProject()
+      const project = projectId ? projectIndex().projectsById.get(projectId) : undefined
       return (project?.sessions ?? []).map((session) => ({
         id: session.id,
         title: session.title,
@@ -3200,11 +3202,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       element.querySelector('.dev-terminal-pane-status[data-state="open"]') !== null,
   })
   createEffect(
-    () => {
-      const ids = new Set<string>()
-      for (const project of projects()) for (const session of project.sessions) ids.add(session.id)
-      return ids
-    },
+    () => projectIndex().sessionIds,
     (ids) => keptPanes.retain(ids),
     { defer: true }
   )
@@ -3719,10 +3717,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     (request) => {
       if (!request || selectedSession() === request.runtimeSessionId) return
       const projectId =
-        request.projectId ??
-        projects().find((project) =>
-          project.sessions.some((session) => session.id === request.runtimeSessionId)
-        )?.id
+        request.projectId ?? projectIndex().projectIdBySessionId.get(request.runtimeSessionId)
       if (projectId) selectSession(projectId, request.runtimeSessionId)
     }
   )
