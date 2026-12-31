@@ -72,7 +72,12 @@ import type {
   GroupRosterSaveRequest,
 } from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
-import { draftMentions, groupMentionAgents, mentionRefs } from './group-mentions'
+import {
+  draftMentions,
+  groupMentionAgents,
+  mentionRefs,
+  type DraftMentions,
+} from './group-mentions'
 import { CONNECT_OWN_MACHINE_COPY, machineSelection } from './machine-selection'
 import { settingsSectionHash } from './settings-section'
 import { createStandingToast, type StandingToast } from './standing-toast'
@@ -87,6 +92,70 @@ const GroupManageDialog = lazy(
 
 const shortId = (id: string) => id.replaceAll('-', '').slice(0, 8)
 
+type GroupHuman = Readonly<{ key: string; label: string; self?: boolean }>
+
+const EMPTY_TURNS: readonly ApiAddressedTurn[] = []
+const EMPTY_AGENTS: readonly AgentSummary[] = []
+const EMPTY_MENTIONS: DraftMentions = { agentIds: [], ambiguous: [] }
+const EMPTY_OUTCOMES: ApiGroupAddressRequest['outcomes'] = []
+const EMPTY_LABELS: ReadonlyMap<string, string> = new Map()
+
+const intentKey = (triggerMessageId: string, agentId: string, dispatchRevision: number) =>
+  `${triggerMessageId}\u0000${agentId}\u0000${dispatchRevision}`
+
+const sameHuman = (left: GroupHuman, right: GroupHuman) =>
+  left.key === right.key && left.label === right.label && Boolean(left.self) === Boolean(right.self)
+
+const sameHumans = (left: readonly GroupHuman[], right: readonly GroupHuman[]) =>
+  left.length === right.length && left.every((human, index) => sameHuman(human, right[index]!))
+
+const sameQualifiedAgent = (left: QualifiedAgent, right: QualifiedAgent) =>
+  left.agentId === right.agentId &&
+  left.workspaceId === right.workspaceId &&
+  left.name === right.name &&
+  left.workspaceLabel === right.workspaceLabel &&
+  left.label === right.label
+
+const sameTurns = (left: readonly ApiAddressedTurn[], right: readonly ApiAddressedTurn[]) =>
+  left.length === right.length && left.every((turn, index) => turn === right[index])
+
+const sameAgents = (left: readonly AgentSummary[], right: readonly AgentSummary[]) =>
+  left.length === right.length && left.every((agent, index) => agent === right[index])
+
+const sameStrings = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length && left.every((value, index) => value === right[index])
+
+const sameDraftMentions = (left: DraftMentions, right: DraftMentions) =>
+  sameStrings(left.agentIds, right.agentIds) && sameStrings(left.ambiguous, right.ambiguous)
+
+/**
+ * Reuses the previous roster objects, and its array when the order is unchanged, so a turn poll that
+ * names the same homes does not rebuild every avatar and recipient row.
+ */
+function reconcileRoster(
+  previous: readonly QualifiedAgent[] | undefined,
+  next: readonly QualifiedAgent[]
+): readonly QualifiedAgent[] {
+  if (!previous) return next
+  if (
+    previous.length === next.length &&
+    previous.every((agent, index) => sameQualifiedAgent(agent, next[index]!))
+  )
+    return previous
+  const byId = new Map<string, QualifiedAgent>()
+  for (const agent of previous) if (!byId.has(agent.agentId)) byId.set(agent.agentId, agent)
+  let reused = false
+  const merged = next.map((agent, index) => {
+    const old = byId.get(agent.agentId) ?? previous[index]
+    if (old && sameQualifiedAgent(old, agent)) {
+      reused = true
+      return old
+    }
+    return agent
+  })
+  return reused ? merged : next
+}
+
 /**
  * The group's people, named from the workspace's member list: the signed-in person reads as "You", a repeated
  * display name gains the member's role and then a short id, and a person the list does not know is "Member".
@@ -95,25 +164,32 @@ function groupHumans(
   participants: ChannelSummary['participants'],
   members: readonly WorkspaceMemberSummary[],
   currentUserId: string | undefined
-) {
+): readonly GroupHuman[] {
   const known = new Map(members.map((member) => [member.userId, member]))
   const people = participants.flatMap((participant) => {
     if (participant.kind !== 'user') return []
     const member = known.get(participant.userId)
     return [{ member, userId: participant.userId }]
   })
-  const named = (name: string) =>
-    people.filter(({ member }) => member?.displayName?.trim() === name).length
+  const nameCounts = new Map<string, number>()
+  const roleCounts = new Map<string, Map<string, number>>()
+  for (const { member } of people) {
+    if (!member) continue
+    const name = member.displayName?.trim()
+    if (!name) continue
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+    const roles = roleCounts.get(name) ?? new Map<string, number>()
+    roles.set(member.role, (roles.get(member.role) ?? 0) + 1)
+    roleCounts.set(name, roles)
+  }
   return people.map(({ member, userId }) => {
     if (userId === currentUserId) return { key: userId, label: 'You', self: true }
     const name = member?.displayName?.trim()
     if (!member || !name) return { key: userId, label: `Member ${shortId(userId)}` }
-    if (named(name) < 2) return { key: userId, label: name }
+    if ((nameCounts.get(name) ?? 0) < 2) return { key: userId, label: name }
     const withRole = `${name} · ${member.role}`
-    const same = people.filter(
-      (other) => other.member?.displayName?.trim() === name && other.member.role === member.role
-    ).length
-    return { key: userId, label: same < 2 ? withRole : `${withRole} · ${shortId(userId)}` }
+    if ((roleCounts.get(name)?.get(member.role) ?? 0) < 2) return { key: userId, label: withRole }
+    return { key: userId, label: `${withRole} · ${shortId(userId)}` }
   })
 }
 
@@ -272,11 +348,22 @@ export function GroupAddressingController(props: {
     const kept = lastRead()
     return kept?.conversationAudienceEpoch === props.audienceEpoch ? kept : undefined
   }
-  const turns = () => page()?.turns ?? []
+  const turns = createMemo((previous?: readonly ApiAddressedTurn[]) => {
+    const next = page()?.turns ?? EMPTY_TURNS
+    return previous && sameTurns(previous, next) ? previous : next
+  })
   const context = createMemo(() => qualifyContext(props.agents, settledData(workspaces) ?? []))
-  const roster = createMemo(() =>
-    groupParticipants({ channel: props.channel, context: context(), turns: turns() })
+  const roster = createMemo((previous?: readonly QualifiedAgent[]) =>
+    reconcileRoster(
+      previous,
+      groupParticipants({ channel: props.channel, context: context(), turns: turns() })
+    )
   )
+  const rosterById = createMemo(() => {
+    const byId = new Map<string, QualifiedAgent>()
+    for (const agent of roster()) if (!byId.has(agent.agentId)) byId.set(agent.agentId, agent)
+    return byId
+  })
   const membersQuery = useWorkspaceMembersQuery(props.client, () => props.workspaceId)
   const setParticipants = useSetGroupSelectionMutation(props.client, () => props.workspaceId)
   const refreshChannels = useRefreshChannels(() => props.workspaceId)
@@ -292,17 +379,29 @@ export function GroupAddressingController(props: {
     workspaceId: props.workspaceId,
     workspaces: settledData(workspaces) ?? [],
   }))
-  const humans = createMemo(() =>
-    groupHumans(
+  const humans = createMemo((previous?: readonly GroupHuman[]) => {
+    const next = groupHumans(
       props.channel.participants,
       settledData(membersQuery)?.members ?? [],
       props.currentUserId
     )
-  )
+    return previous && sameHumans(previous, next) ? previous : next
+  })
+  const humansByKey = createMemo(() => {
+    const byKey = new Map<string, GroupHuman>()
+    for (const human of humans()) if (!byKey.has(human.key)) byKey.set(human.key, human)
+    return byKey
+  })
+  const membersByUserId = createMemo(() => {
+    const byId = new Map<string, WorkspaceMemberSummary>()
+    for (const member of settledData(membersQuery)?.members ?? [])
+      if (!byId.has(member.userId)) byId.set(member.userId, member)
+    return byId
+  })
   const [chosen, setChosen] = createSignal<readonly string[]>([])
   // A recipient who left the roster since it was chosen is not addressed.
   const ownRole = () =>
-    settledData(membersQuery)?.members.find((member) => member.userId === props.currentUserId)?.role
+    props.currentUserId === undefined ? undefined : membersByUserId().get(props.currentUserId)?.role
   const machines = () => machineSelection(props.workspaceId)
   const canRunLead = createMemo(() =>
     canAskGroupAgents(ownRole(), machines()?.choice?.reason === 'own_machine')
@@ -315,21 +414,30 @@ export function GroupAddressingController(props: {
   const silentReason = (agentId: string) =>
     everyAgentRuns() ? null : silentAgentReason(context().agents.get(agentId), props.workspaceId)
   // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
-  const mentionAgents = createMemo(() =>
-    canRunLead() === false
-      ? []
-      : groupMentionAgents(props.channel, props.agents).filter(({ id }) => canAsk(id))
-  )
+  const mentionAgents = createMemo((previous?: readonly AgentSummary[]) => {
+    const next =
+      canRunLead() === false
+        ? EMPTY_AGENTS
+        : groupMentionAgents(props.channel, props.agents).filter(({ id }) => canAsk(id))
+    return previous && sameAgents(previous, next) ? previous : next
+  })
   const chosenHere = createMemo(() => {
     if (canRunLead() === false) return []
-    const present = new Set(roster().map(({ agentId }) => agentId))
+    const present = rosterById()
     return chosen().filter((agentId) => present.has(agentId) && canAsk(agentId))
   })
   // Which of several same-named Agents the @ list's pick meant, while the draft still names it.
   const [picked, setPicked] = createSignal<readonly string[]>([])
-  const mentionsOf = (text: string) =>
-    draftMentions(text, mentionAgents(), new Set([...picked(), ...chosenHere()]))
-  const named = createMemo(() => mentionsOf(props.draft ?? ''))
+  const mentionsOf = (text: string): DraftMentions => {
+    if (!text.includes('@')) return EMPTY_MENTIONS
+    const agents = mentionAgents()
+    if (agents.length === 0) return EMPTY_MENTIONS
+    return draftMentions(text, agents, new Set([...picked(), ...chosenHere()]))
+  }
+  const named = createMemo((previous?: DraftMentions) => {
+    const next = mentionsOf(props.draft ?? '')
+    return previous && sameDraftMentions(previous, next) ? previous : next
+  })
   createEffect(
     () => named().agentIds.join(),
     (ids) => {
@@ -339,10 +447,17 @@ export function GroupAddressingController(props: {
       )
     }
   )
-  const recipients = createMemo(() => [...new Set([...chosenHere(), ...named().agentIds])])
-  const mode = createMemo(() =>
-    addressingMode(roster().filter(({ agentId }) => recipients().includes(agentId)))
-  )
+  const recipients = createMemo((previous?: readonly string[]) => {
+    const next = [...new Set([...chosenHere(), ...named().agentIds])]
+    return previous && sameStrings(previous, next) ? previous : next
+  })
+  const recipientSet = createMemo(() => new Set(recipients()))
+  const mode = createMemo((previous?: AddressingMode) => {
+    const next = addressingMode(roster().filter(({ agentId }) => recipientSet().has(agentId)))
+    return previous && previous.kind === next.kind && previous.label === next.label
+      ? previous
+      : next
+  })
   const [intents, setIntents] = createSignal<readonly AddressingIntent[]>([])
   const [requestRevision, setRequestRevision] = createSignal(0)
   const queue = createAddressingQueue({
@@ -379,13 +494,22 @@ export function GroupAddressingController(props: {
   const setCancelState = (turnId: string, state: CancelState) =>
     setCancelStates((current) => ({ ...current, [turnId]: state }))
 
-  const activeMessageIds = createMemo(
-    () =>
-      new Set([
-        ...turns().map(({ triggerMessageId }) => triggerMessageId),
-        ...intents().map(({ triggerMessageId }) => triggerMessageId),
-      ])
-  )
+  const activeMessageIds = createMemo((previous?: ReadonlySet<string>) => {
+    const next = new Set([
+      ...turns().map(({ triggerMessageId }) => triggerMessageId),
+      ...intents().map(({ triggerMessageId }) => triggerMessageId),
+    ])
+    if (previous && previous.size === next.size) {
+      let same = true
+      for (const id of next)
+        if (!previous.has(id)) {
+          same = false
+          break
+        }
+      if (same) return previous
+    }
+    return next
+  })
   const api: GroupAddressing = {
     activeMessageIds,
     audienceEpoch: () => props.audienceEpoch,
@@ -468,11 +592,8 @@ export function GroupAddressingController(props: {
     unavailable: () => page()?.unavailable === true,
     humans,
     personLabel: (userId) =>
-      humans().find(({ key }) => key === userId)?.label ??
-      (settledData(membersQuery)
-        ?.members.find((member) => member.userId === userId)
-        ?.displayName?.trim() ||
-        undefined),
+      humansByKey().get(userId)?.label ??
+      (membersByUserId().get(userId)?.displayName?.trim() || undefined),
     intents,
     loaded: () => Boolean(page()),
     manage: {
@@ -516,21 +637,23 @@ export function GroupAddressingController(props: {
     // As the roster names it, which tells two of one name apart.
     qualify: (turn) => {
       const agent = qualifyTurnAgent(turn, context())
-      const listed = roster().find(({ agentId }) => agentId === turn.agentId)
+      const listed = rosterById().get(turn.agentId)
       return listed && listed.workspaceId === agent.workspaceId ? listed : agent
     },
     qualifyIntent: (intent) =>
-      roster().find(({ agentId }) => agentId === intent.agentId) ??
-      qualifyAgent(intent.agentId, null, context()),
+      rosterById().get(intent.agentId) ?? qualifyAgent(intent.agentId, null, context()),
     recipients,
     refresh: () => void turnsQuery.refetch(),
     retry: queue.retry,
     roster,
     // One the draft names is addressed by its name there, not kept for the next message.
-    setRecipients: (agentIds) =>
-      setChosen((current) =>
-        agentIds.filter((id) => current.includes(id) || !named().agentIds.includes(id))
-      ),
+    setRecipients: (agentIds) => {
+      const namedIds = new Set(named().agentIds)
+      setChosen((current) => {
+        const chosenIds = new Set(current)
+        return agentIds.filter((id) => chosenIds.has(id) || !namedIds.has(id))
+      })
+    },
     addRecipient: (agentId) =>
       setPicked((current) => (current.includes(agentId) ? current : [...current, agentId])),
     mentionAgents,
@@ -594,12 +717,17 @@ export function GroupAddressingController(props: {
 /** The group header: who is in it, in which workspace, for which audience, and who the next message addresses. */
 export function GroupRoster(props: { addressing: GroupAddressing }) {
   const [managing, setManaging] = createSignal(false)
+  const humans = createMemo(() => props.addressing.humans().slice(0, AVATAR_GROUP_MAX))
+  const agents = createMemo(() => props.addressing.roster().slice(0, AVATAR_GROUP_MAX))
   // Past the most the header draws, a count names the rest, so a large group leaves the transcript
   // its room.
   const rest = createMemo(() => [
     ...props.addressing.humans().slice(AVATAR_GROUP_MAX),
     ...props.addressing.roster().slice(AVATAR_GROUP_MAX),
   ])
+  const sharedMemory = createMemo(() =>
+    props.addressing.roster().filter(({ agentId }) => props.addressing.sharesMemory(agentId))
+  )
   return (
     <nav
       class="flex min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-1 @max-md/conversation-header:justify-start"
@@ -607,7 +735,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
     >
       {/* Everyone as one overlapping avatar group (shadcn AvatarGroup); names are in the tooltips. */}
       <ul class="flex flex-wrap items-center justify-center -space-x-2" data-avatar-group="">
-        <For each={props.addressing.humans().slice(0, AVATAR_GROUP_MAX)}>
+        <For each={humans()}>
           {(human) => (
             <li
               class="ring-card rounded-full ring-2"
@@ -620,7 +748,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
             </li>
           )}
         </For>
-        <For each={props.addressing.roster().slice(0, AVATAR_GROUP_MAX)}>
+        <For each={agents()}>
           {(agent) => {
             const name = () => agent.name ?? `Agent ${agent.agentId.slice(0, 8)}`
             return (
@@ -649,11 +777,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
           />
         </Show>
       </ul>
-      <For
-        each={props.addressing
-          .roster()
-          .filter(({ agentId }) => props.addressing.sharesMemory(agentId))}
-      >
+      <For each={sharedMemory()}>
         {(agent) => (
           <Text variant="caption" tone="muted" data-group-shared-memory="">
             {agent.name ?? agent.label}: Shares one memory across chats. Asking it sends recent
@@ -705,6 +829,34 @@ function openOwnMachines() {
 /** Chooses who the next message addresses. Nothing is addressed unless an Agent is chosen here. */
 export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   const addressing = () => props.addressing
+  // One pass over the roster for both per-Agent flags, so rendering a row does not ask again.
+  const rosterFlags = createMemo(() => {
+    const current = addressing()
+    const roster = current.roster()
+    if (roster.length === 0 || current.canRunLead() === false)
+      return {
+        silentAgents: [] as readonly QualifiedAgent[],
+        silentReasons: new Map<string, string>(),
+        notAskable: new Set<string>(),
+        notAskableAgents: [] as readonly QualifiedAgent[],
+      }
+    const silentReasons = new Map<string, string>()
+    const notAskable = new Set<string>()
+    const silentAgents: QualifiedAgent[] = []
+    const notAskableAgents: QualifiedAgent[] = []
+    for (const agent of roster) {
+      const reason = current.silentReason(agent.agentId)
+      if (reason) {
+        silentReasons.set(agent.agentId, reason)
+        silentAgents.push(agent)
+      }
+      if (!current.canAsk(agent.agentId)) {
+        notAskable.add(agent.agentId)
+        notAskableAgents.push(agent)
+      }
+    }
+    return { silentAgents, silentReasons, notAskable, notAskableAgents }
+  })
   // A problem reading the addressed turns is a toast for as long as it lasts, so the composer
   // keeps its place; the way to read them again is a button on the picker's own row.
   const readProblem = (): (StandingToast & { retry: string }) | undefined => {
@@ -792,7 +944,7 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
                   size="sm"
                   class="max-w-full"
                   title={agent.label}
-                  disabled={!addressing().canAsk(agent.agentId)}
+                  disabled={rosterFlags().notAskable.has(agent.agentId)}
                 >
                   <span class="truncate">{agent.label}</span>
                 </ToggleGroupItem>
@@ -815,22 +967,14 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
             </Text>
           )}
         </For>
-        <For
-          each={addressing()
-            .roster()
-            .filter(({ agentId }) => addressing().silentReason(agentId))}
-        >
+        <For each={rosterFlags().silentAgents}>
           {(agent) => (
             <Text variant="caption" tone="muted" data-group-silent="">
-              {agent.name ?? agent.label}: {addressing().silentReason(agent.agentId)}
+              {agent.name ?? agent.label}: {rosterFlags().silentReasons.get(agent.agentId)}
             </Text>
           )}
         </For>
-        <For
-          each={addressing()
-            .roster()
-            .filter(({ agentId }) => !addressing().canAsk(agentId))}
-        >
+        <For each={rosterFlags().notAskableAgents}>
           {(agent) => (
             <Text variant="caption" tone="muted" data-group-not-askable="">
               {agent.name ?? agent.label}: {EXTERNAL_NOT_OWNER_COPY}
@@ -843,7 +987,7 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
 }
 
 function IntentRow(props: { addressing: GroupAddressing; intent: AddressingIntent }) {
-  const agent = () => props.addressing.qualifyIntent(props.intent)
+  const agent = createMemo(() => props.addressing.qualifyIntent(props.intent))
   return (
     <li class="flex flex-col gap-0.5" data-addressing-intent={props.intent.status}>
       <span class="flex flex-wrap items-center gap-2">
@@ -892,9 +1036,10 @@ function TurnRow(props: {
   of: number
   turn: ApiAddressedTurn
   requestStatus?: 'pending' | 'not_lead' | 'admitted' | 'unknown'
+  intentsByKey: Accessor<ReadonlyMap<string, AddressingIntent>>
   retryAdmission?: () => void
 }) {
-  const view = () =>
+  const view = createMemo(() =>
     props.turn.state === 'claimed' && props.requestStatus === 'not_lead'
       ? {
           ...turnPresentation(props.turn),
@@ -904,18 +1049,14 @@ function TurnRow(props: {
           }`,
         }
       : turnPresentation(props.turn)
-  const agent = () => props.addressing.qualify(props.turn)
+  )
+  const agent = createMemo(() => props.addressing.qualify(props.turn))
   const avatar = () => props.addressing.agentAvatar(props.turn.agentId)
   const cancelState = () => props.addressing.cancelStates()[props.turn.id]
   const delivery = () =>
-    props.addressing
-      .intents()
-      .find(
-        (entry) =>
-          entry.triggerMessageId === props.turn.triggerMessageId &&
-          entry.agentId === props.turn.agentId &&
-          entry.dispatchRevision === props.turn.dispatchRevision
-      )
+    props
+      .intentsByKey()
+      .get(intentKey(props.turn.triggerMessageId, props.turn.agentId, props.turn.dispatchRevision))
   const canCancel = () =>
     isLiveAddressedTurn(props.turn) &&
     props.addressing.currentUserId() === props.turn.addresserUserId
@@ -1115,43 +1256,71 @@ export function MessageTurns(props: {
       }
     }
   )
-  const outcomes = () =>
-    !request().loading &&
-    !request().error &&
-    request().value?.epoch === props.addressing.audienceEpoch()
-      ? (request().value?.value?.outcomes ?? [])
-      : []
+  const outcomes = createMemo(() => {
+    const current = request()
+    return !current.loading &&
+      !current.error &&
+      current.value?.epoch === props.addressing.audienceEpoch()
+      ? (current.value?.value?.outcomes ?? EMPTY_OUTCOMES)
+      : EMPTY_OUTCOMES
+  })
+  const outcomeByAgent = createMemo(() => {
+    const byAgent = new Map<string, ApiGroupAddressRequest['outcomes'][number]>()
+    for (const entry of outcomes())
+      if (!byAgent.has(entry.agentId)) byAgent.set(entry.agentId, entry)
+    return byAgent
+  })
   const requestStatus = (
     agentId: string
   ): 'pending' | 'not_lead' | 'admitted' | 'unknown' | undefined => {
+    const current = request()
     if (
       props.hasRequest &&
-      (request().loading ||
-        request().error ||
-        !request().value ||
-        request().value?.epoch !== props.addressing.audienceEpoch() ||
-        !request().value?.value)
+      (current.loading ||
+        current.error ||
+        !current.value ||
+        current.value?.epoch !== props.addressing.audienceEpoch() ||
+        !current.value?.value)
     )
       return 'unknown'
-    const match = outcomes().find((entry) => entry.agentId === agentId)
+    const match = outcomeByAgent().get(agentId)
     return match && match.status !== 'unavailable' ? match.status : undefined
   }
   const turns = createMemo(() =>
     props.addressing.turns().filter((turn) => turn.triggerMessageId === props.messageId)
   )
+  const intentsByKey = createMemo(() => {
+    const byKey = new Map<string, AddressingIntent>()
+    for (const entry of props.addressing.intents()) {
+      const key = intentKey(entry.triggerMessageId, entry.agentId, entry.dispatchRevision)
+      if (!byKey.has(key)) byKey.set(key, entry)
+    }
+    return byKey
+  })
+  const turnKeys = createMemo(
+    () => new Set(turns().map((turn) => `${turn.agentId}\u0000${turn.dispatchRevision}`))
+  )
   // An intent whose turn the server has already retained is delivered; its own row would contradict
   // the turn row beside it (a lost response leaves the intent failed while the replay has the turn).
-  const intents = createMemo(() =>
-    props.addressing
+  const intents = createMemo(() => {
+    const held = turnKeys()
+    return props.addressing
       .intents()
       .filter(
         ({ agentId, dispatchRevision, triggerMessageId }) =>
-          triggerMessageId === props.messageId &&
-          !turns().some(
-            (turn) => turn.agentId === agentId && turn.dispatchRevision === dispatchRevision
-          )
+          triggerMessageId === props.messageId && !held.has(`${agentId}\u0000${dispatchRevision}`)
       )
+  })
+  const unavailableOutcomes = createMemo(() =>
+    outcomes().filter((entry) => entry.status === 'unavailable')
   )
+  const unavailableLabels = createMemo(() => {
+    if (unavailableOutcomes().length === 0) return EMPTY_LABELS
+    const labels = new Map<string, string>()
+    for (const agent of props.addressing.roster())
+      if (!labels.has(agent.agentId)) labels.set(agent.agentId, agent.label)
+    return labels
+  })
   // Retry, Dismiss and Cancel turn go once they have worked, and would take the focus with them.
   const [list, setList] = createSignal<HTMLElement>()
   createEffect(list, (element) =>
@@ -1163,7 +1332,7 @@ export function MessageTurns(props: {
         !props.addressing.unavailable() &&
         (turns().length ||
           intents().length ||
-          outcomes().some((entry) => entry.status === 'unavailable') ||
+          unavailableOutcomes().length ||
           (props.hasRequest && (request().loading || request().error)))
       }
     >
@@ -1181,6 +1350,7 @@ export function MessageTurns(props: {
               of={turns().length}
               turn={turn()}
               requestStatus={requestStatus(turn().agentId)}
+              intentsByKey={intentsByKey}
               retryAdmission={() =>
                 void props.addressing
                   .retryAdmission(
@@ -1196,13 +1366,12 @@ export function MessageTurns(props: {
         <For each={intents()}>
           {(intent) => <IntentRow addressing={props.addressing} intent={intent} />}
         </For>
-        <For each={outcomes().filter((entry) => entry.status === 'unavailable')}>
+        <For each={unavailableOutcomes()}>
           {(entry) => (
             <li>
               <Text variant="caption" tone="muted">
-                {props.addressing.roster().find(({ agentId }) => agentId === entry.agentId)
-                  ?.label ?? `Agent ${shortId(entry.agentId)}`}{' '}
-                could not be asked here, so it did not get this message.
+                {unavailableLabels().get(entry.agentId) ?? `Agent ${shortId(entry.agentId)}`} could
+                not be asked here, so it did not get this message.
               </Text>
             </li>
           )}
