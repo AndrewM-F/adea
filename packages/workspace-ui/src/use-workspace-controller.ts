@@ -435,12 +435,18 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
      */
     startGroup: async (
       agentIds: readonly string[],
-      group: Readonly<{ requestId: string; title: string; userIds?: readonly string[] }>
+      group: Readonly<{
+        projectId?: string
+        requestId: string
+        title: string
+        userIds?: readonly string[]
+      }>
     ) => {
       const authority = selectionAuthority()
       const home = workspaceId() ?? ''
       const result = await createGroup.mutateAsync({
         idempotencyKey: group.requestId,
+        ...(group.projectId ? { projectId: group.projectId } : {}),
         selection: {
           humans: group.userIds ?? [],
           agents: agentIds.map((agentId) => ({ agentId, workspaceId: home })),

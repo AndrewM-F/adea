@@ -144,6 +144,7 @@ export async function createGroupChannelFromSelection(
     channelId,
     idempotencyKey: input.idempotencyKey,
     now: input.now,
+    ...(input.projectId ? { projectId: input.projectId } : {}),
     title: input.title,
   })
 }

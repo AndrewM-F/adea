@@ -1374,9 +1374,12 @@ export async function requireAgentEnlistmentSource(
 export function groupCreationPayloadHash(
   title: string,
   workspaceId: string,
-  roster: readonly GroupAdmission[]
+  roster: readonly GroupAdmission[],
+  projectId?: string
 ): string {
   return canonicalKey({
+    // Named only when there is one, so the hashes groups already carry still match.
+    ...(projectId ? { projectId } : {}),
     bindings: roster
       .map((admission) => ({
         authorization: admission.authorization,
