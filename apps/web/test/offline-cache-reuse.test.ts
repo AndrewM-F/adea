@@ -410,3 +410,117 @@ test('destroy for an old generation does not delete a replacement database', asy
   expect(await newTab.readDraft('conv-1')).toBeUndefined()
   expect((await oldDatabase.get<{ owner: string }>('meta', 'vault'))?.owner).toBe('person-b')
 })
+
+/** Runs `use` with a page whose visibility the test sets, as switching tabs or apps does. */
+async function withPage(use: (hide: () => void, show: () => void) => Promise<void>) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: page })
+  const set = (state: string) => {
+    page.visibilityState = state
+    page.dispatchEvent(new Event('visibilitychange'))
+  }
+  try {
+    await use(
+      () => set('hidden'),
+      () => set('visible')
+    )
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'document', saved)
+    else Reflect.deleteProperty(globalThis, 'document')
+  }
+}
+
+/** Lets work that was just asked for take its turn and begin its first read. */
+const begun = async () => {
+  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
+}
+
+const unsentMessage = (id: string) =>
+  ({
+    workspaceId: 'ws-1',
+    channelId: 'channel-1',
+    machineId: null,
+    queuedAt: 1_800_000_000_000,
+    submission: { idempotencyKey: id, bodyText: 'typed offline' },
+  }) as unknown as Parameters<ReturnType<typeof createOfflineStore>['queue']>[0]
+
+test('hiding the page loses no draft or unsent message being kept, and leaves nothing after sign-out', async () => {
+  await withPage(async (hide, show) => {
+    const factory = new IDBFactory()
+    const store = createOfflineStore({
+      database: openDatabase(OFFLINE_DATABASE, OFFLINE_STORES, factory),
+    })
+    await store.confirm('person-a')
+
+    // Someone types and switches to another app before the write is done.
+    const draft = store.saveDraft('channel-1', 'half a thought')
+    await begun()
+    hide()
+    await draft
+    show()
+    expect(await store.readDraft('channel-1')).toBe('half a thought')
+
+    const queued = store.queue(unsentMessage('m-1'))
+    await begun()
+    hide()
+    expect(await queued).toBe(true)
+    show()
+    expect((await store.unsent()).length).toBe(1)
+
+    const sent = store.dequeue('m-1')
+    await begun()
+    hide()
+    await sent
+    show()
+    expect(await store.unsent()).toEqual([])
+
+    // Signing out while the page goes to the background still empties the store.
+    const signedOut = store.purge()
+    await begun()
+    hide()
+    await signedOut
+    show()
+    expect(await factory.databases()).toEqual([])
+  })
+})
+
+test('a read that began before the page was hidden is answered, and keeps no connection', async () => {
+  await withPage(async (hide, show) => {
+    const { factory, counts } = instrument(new IDBFactory())
+    const writer = createOfflineStore({
+      database: openDatabase(OFFLINE_DATABASE, OFFLINE_STORES, factory),
+    })
+    await writer.confirm('person-a')
+    await writer.saveDraft('channel-1', 'kept before')
+    hide()
+    expect(counts.opens).toBe(counts.closes)
+    show()
+
+    // Its connection is still opening when the page is hidden.
+    const reading = writer.readDraft('channel-1')
+    hide()
+    expect(await reading).toBe('kept before')
+    // A frozen page cannot answer another tab's deletion, so nothing stays open.
+    expect(counts.opens).toBe(counts.closes)
+  })
+})
+
+test('a write never brings back a database another tab deleted while this page was hidden', async () => {
+  await withPage(async (hide) => {
+    const factory = new IDBFactory()
+    const database = openDatabase(OFFLINE_DATABASE, OFFLINE_STORES, factory)
+    await createOfflineStore({ database }).confirm('person-a')
+    const generation = database.generation()
+    hide()
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.deleteDatabase(OFFLINE_DATABASE)
+      request.addEventListener('success', () => resolve())
+      request.addEventListener('error', () => reject(request.error))
+    })
+    await expect(database.put('drafts', 'channel-1', 'private', generation)).rejects.toThrow(
+      'replaced'
+    )
+    expect(await database.keys('drafts')).toEqual([])
+  })
+})

@@ -151,6 +151,7 @@ function mountBackground() {
     routeTree: root.addChildren([
       page('/home'),
       page('/agents'),
+      page('/agents/$workspaceId/$conversationId'),
       page('/tasks'),
       page('/machines'),
       page('/connections'),
@@ -347,6 +348,26 @@ test('RemoteBackground registers promptly, keeps Home and current assets, and de
     expect(homeCalls()).toBe(1)
   } finally {
     dispose()
+    performanceSpy.mockRestore()
+  }
+})
+
+test('a page opened inside an offline route still keeps that route', async () => {
+  installIdle()
+  installWorker()
+  const performanceSpy = spyOn(performance, 'getEntriesByType').mockReturnValue(entries(assets))
+  installFetch()
+  window.history.replaceState(null, '', '/agents/w/c')
+  const { dispose, preloads } = mountBackground()
+  try {
+    await tick(20)
+    fireIdle()
+    await tick(20)
+    // A conversation is another file than the list it was opened from.
+    expect(preloads).toContain('/agents')
+  } finally {
+    dispose()
+    window.history.replaceState(null, '', '/tasks')
     performanceSpy.mockRestore()
   }
 })
