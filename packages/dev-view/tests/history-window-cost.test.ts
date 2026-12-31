@@ -118,6 +118,56 @@ test('searching an unchanged window again reuses its rows', () => {
   ).toBeLessThan(150)
 })
 
+test('a repeated search over unchanged windows scans only their boundaries and no sequences', () => {
+  const SESSIONS = 20
+  const EVENTS = 200
+  const REPEATS = 10
+  let indexReads = 0
+  let seqReads = 0
+  const events = new Map(
+    Array.from({ length: SESSIONS }, (_, sessionIndex) => {
+      const id = `s-${sessionIndex}`
+      const counted = windowOf(id, EVENTS).map(
+        (event) =>
+          new Proxy(event, {
+            get(target, property, receiver) {
+              if (property === 'seq') seqReads += 1
+              return Reflect.get(target, property, receiver)
+            },
+          }) as RuntimeEvent
+      )
+      const source = new Proxy(counted, {
+        get(target, property, receiver) {
+          if (typeof property === 'string' && /^(0|[1-9][0-9]*)$/.test(property)) indexReads += 1
+          return Reflect.get(target, property, receiver)
+        },
+      })
+      return [id, source] as const
+    })
+  )
+  const input = {
+    sessions: [],
+    runs: [],
+    events,
+    query: 'word 9',
+    matchOn: 'preview' as const,
+  }
+  const first = searchConversationHistory(input)
+  expect(first.totalMatches).toBeGreaterThan(0)
+  expect(searchConversationHistory(input).items[0]).toBe(first.items[0])
+  indexReads = 0
+  seqReads = 0
+  for (let call = 0; call < REPEATS; call += 1)
+    searchConversationHistory({
+      ...input,
+      query: `word ${call}`,
+      matchOn: call % 2 === 0 ? 'all' : 'preview',
+    })
+  expect(seqReads).toBe(0)
+  // A repeat search checks each kept window's endpoints; it never rescans its events.
+  expect(indexReads).toBeLessThanOrEqual(SESSIONS * REPEATS * 2)
+})
+
 test('All sessions over twenty full windows rebuilds within a frame budget', () => {
   const scan = {
     sessions: [],

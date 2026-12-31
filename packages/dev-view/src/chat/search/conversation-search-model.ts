@@ -116,6 +116,38 @@ function sequence(event: RuntimeEvent): bigint {
   }
 }
 
+// The newest credential-free events of a session window, ranked once per kept
+// window. Searching again (a keystroke, a page, a streamed frame) used to filter,
+// parse every sequence and sort the whole window on every call.
+const eventWindows = new WeakMap<
+  readonly RuntimeEvent[],
+  Readonly<{
+    length: number
+    first: RuntimeEvent | undefined
+    last: RuntimeEvent | undefined
+    events: readonly RuntimeEvent[]
+  }>
+>()
+
+function eventWindow(source: readonly RuntimeEvent[]): readonly RuntimeEvent[] {
+  const last = source[source.length - 1]
+  const known = eventWindows.get(source)
+  if (known && known.length === source.length && known.first === source[0] && known.last === last)
+    return known.events
+  const ranked: (readonly [bigint, RuntimeEvent])[] = []
+  for (const candidate of source) {
+    // Credential-classified events never reach a surface, search included.
+    if (candidate.classification === 'credential') continue
+    ranked.push([sequence(candidate), candidate])
+  }
+  ranked.sort(([left], [right]) => (right < left ? -1 : 1))
+  const events: RuntimeEvent[] = []
+  for (let index = 0; index < ranked.length && index < MAX_EVENT_WINDOW; index += 1)
+    events.push(ranked[index]![1])
+  eventWindows.set(source, { length: source.length, first: source[0], last, events })
+  return events
+}
+
 function payloadString(event: RuntimeEvent, keys: readonly string[]): string | undefined {
   if (event.payload === null || typeof event.payload !== 'object') return undefined
   const payload = event.payload as Record<string, unknown>
@@ -126,9 +158,21 @@ function payloadString(event: RuntimeEvent, keys: readonly string[]): string | u
   return undefined
 }
 
+// A session keeps one redacted display name until its record changes. Every
+// keystroke and every streamed frame searches the same retained sessions again.
+const sessionNames = new WeakMap<
+  RuntimeSession,
+  Readonly<{ displayName: string | undefined; name: string | undefined }>
+>()
+
 /** A session's redacted display name; undefined when it has none. */
 function sessionName(session: RuntimeSession | undefined): string | undefined {
-  return session?.displayName ? redactSearchText(session.displayName, 120) : undefined
+  if (!session) return undefined
+  const known = sessionNames.get(session)
+  if (known && known.displayName === session.displayName) return known.name
+  const name = session.displayName ? redactSearchText(session.displayName, 120) : undefined
+  sessionNames.set(session, { displayName: session.displayName, name })
+  return name
 }
 
 function sessionTitle(name: string | undefined, id: string): string {
@@ -258,35 +302,170 @@ function haystackOf(row: ConversationSearchRow, matchOn: 'all' | 'preview'): str
   ).toLocaleLowerCase())
 }
 
-/** Search canonical run records and bounded event windows without an index. */
-export function searchConversationHistory(input: ConversationSearchInput): ConversationSearchPage {
+function compareRows(left: ConversationSearchRow, right: ConversationSearchRow): number {
+  const time = compareText(rowTime(right), rowTime(left))
+  return time !== 0 ? time : compareText(right.id, left.id)
+}
+
+type OrderedRun = Readonly<{
+  run: HarnessRun
+  id: string
+  runtimeSessionId: string
+  generation: number
+  state: HarnessRun['state']
+  startedAt: string | undefined
+}>
+
+type OrderedSession = Readonly<{
+  session: RuntimeSession
+  id: string
+  displayName: string | undefined
+}>
+
+type OrderedEvents = Readonly<{
+  id: string
+  source: readonly RuntimeEvent[]
+  length: number
+  first: RuntimeEvent | undefined
+  last: RuntimeEvent | undefined
+}>
+
+type OrderedRows = Readonly<{
+  sessions: readonly OrderedSession[]
+  runs: readonly OrderedRun[]
+  events: readonly OrderedEvents[]
+  rows: readonly ConversationSearchRow[]
+}>
+
+// Candidate rows ordered by time and id, kept across keystrokes and pages that
+// read the same sessions, runs and event windows. Filtering an ordered list
+// preserves the order (and the stable original order of equal rows), so a
+// search only filters this list instead of sorting every row again. Entries
+// are keyed by the first source array or run, and released with it.
+const orderedRowsBySource = new WeakMap<object, OrderedRows[]>()
+const MAX_ORDERED_ROWS = 2
+
+function orderedRowsKey(input: ConversationSearchInput): object | undefined {
+  for (const source of input.events.values()) return source
+  return input.runs[0]
+}
+
+function sameOrderedRows(index: OrderedRows, input: ConversationSearchInput): boolean {
+  if (index.sessions.length !== input.sessions.length) return false
+  for (let position = 0; position < index.sessions.length; position += 1) {
+    const known = index.sessions[position]!
+    const session = input.sessions[position]!
+    if (
+      known.session !== session ||
+      known.id !== session.id ||
+      known.displayName !== session.displayName
+    )
+      return false
+  }
+  if (index.runs.length !== input.runs.length) return false
+  for (let position = 0; position < index.runs.length; position += 1) {
+    const known = index.runs[position]!
+    const run = input.runs[position]!
+    if (
+      known.run !== run ||
+      known.id !== run.id ||
+      known.runtimeSessionId !== run.runtimeSessionId ||
+      known.generation !== run.generation ||
+      known.state !== run.state ||
+      known.startedAt !== run.startedAt
+    )
+      return false
+  }
+  let position = 0
+  for (const [id, source] of input.events) {
+    const known = index.events[position]
+    if (
+      !known ||
+      known.id !== id ||
+      known.source !== source ||
+      known.length !== source.length ||
+      known.first !== source[0] ||
+      known.last !== source[source.length - 1]
+    )
+      return false
+    position += 1
+  }
+  return position === index.events.length
+}
+
+function buildOrderedRows(input: ConversationSearchInput): OrderedRows {
   const sessions = new Map(input.sessions.map((session) => [session.id, session]))
   const rows: ConversationSearchRow[] = input.runs.map((run) =>
     runRow(run, sessions.get(run.runtimeSessionId))
   )
+  const events: OrderedEvents[] = []
   for (const [runtimeSessionId, source] of input.events) {
     const name = sessionName(sessions.get(runtimeSessionId))
-    // Credential-classified events never reach a surface, search included.
-    for (const [, event] of source
-      .filter((candidate) => candidate.classification !== 'credential')
-      .map((candidate) => [sequence(candidate), candidate] as const)
-      .toSorted(([left], [right]) => (right < left ? -1 : 1))
-      .slice(0, MAX_EVENT_WINDOW)) {
+    events.push({
+      id: runtimeSessionId,
+      source,
+      length: source.length,
+      first: source[0],
+      last: source[source.length - 1],
+    })
+    for (const event of eventWindow(source)) {
       const row = eventRow(event, name)
       if (row) rows.push(row)
     }
   }
+  rows.sort(compareRows)
+  return {
+    sessions: input.sessions.map((session) => ({
+      session,
+      id: session.id,
+      displayName: session.displayName,
+    })),
+    runs: input.runs.map((run) => ({
+      run,
+      id: run.id,
+      runtimeSessionId: run.runtimeSessionId,
+      generation: run.generation,
+      state: run.state,
+      startedAt: run.startedAt,
+    })),
+    events,
+    rows,
+  }
+}
+
+function orderedRows(input: ConversationSearchInput): readonly ConversationSearchRow[] {
+  const key = orderedRowsKey(input)
+  if (!key) return buildOrderedRows(input).rows
+  const cached = orderedRowsBySource.get(key)
+  if (cached) {
+    for (let position = 0; position < cached.length; position += 1) {
+      const index = cached[position]!
+      if (!sameOrderedRows(index, input)) continue
+      if (position > 0) {
+        cached.splice(position, 1)
+        cached.unshift(index)
+      }
+      return index.rows
+    }
+  }
+  const built = buildOrderedRows(input)
+  if (cached) {
+    cached.unshift(built)
+    if (cached.length > MAX_ORDERED_ROWS) cached.length = MAX_ORDERED_ROWS
+  } else {
+    orderedRowsBySource.set(key, [built])
+  }
+  return built.rows
+}
+
+/** Search canonical run records and bounded event windows. */
+export function searchConversationHistory(input: ConversationSearchInput): ConversationSearchPage {
   const normalizedQuery = input.query?.trim().toLocaleLowerCase() ?? ''
-  const filtered = rows
-    .filter((row) => {
-      if (input.kinds && !input.kinds.includes(row.kind)) return false
-      if (!normalizedQuery) return true
-      return haystackOf(row, input.matchOn ?? 'all').includes(normalizedQuery)
-    })
-    .toSorted((left, right) => {
-      const time = compareText(rowTime(right), rowTime(left))
-      return time !== 0 ? time : compareText(right.id, left.id)
-    })
+  const filtered = orderedRows(input).filter((row) => {
+    if (input.kinds && !input.kinds.includes(row.kind)) return false
+    if (!normalizedQuery) return true
+    return haystackOf(row, input.matchOn ?? 'all').includes(normalizedQuery)
+  })
   const sessionMatches = new Map<string, number>()
   for (const row of filtered)
     sessionMatches.set(row.runtimeSessionId, (sessionMatches.get(row.runtimeSessionId) ?? 0) + 1)
