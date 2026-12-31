@@ -85,34 +85,58 @@ async function attachmentMeta(
 > {
   if (!message.artifactIds.length || !client.listArtifactsByIds) return undefined
   try {
-    const artifacts = await client.listArtifactsByIds(workspaceId, message.artifactIds.slice(0, 10))
-    const meta = artifacts
-      .filter((artifact) => !artifact.unopened && artifact.filename)
-      .map((artifact) => {
-        const published = artifact.provenance?.['url']
-        const details = artifact.provenance?.['details']
-        const detailUrl =
-          details && typeof details === 'object' && !Array.isArray(details)
-            ? (details as { url?: unknown }).url
+    const ids =
+      message.artifactIds.length > 10 ? message.artifactIds.slice(0, 10) : message.artifactIds
+    const artifacts = await client.listArtifactsByIds(workspaceId, ids)
+    const meta: { name: string; mimeType?: string; sizeBytes?: number; reference?: string }[] = []
+    for (let index = 0; index < artifacts.length; index += 1) {
+      const artifact = artifacts[index]!
+      if (artifact.unopened || !artifact.filename) continue
+      const published = artifact.provenance?.['url']
+      const details = artifact.provenance?.['details']
+      const detailUrl =
+        details && typeof details === 'object' && !Array.isArray(details)
+          ? (details as { url?: unknown }).url
+          : undefined
+      const link =
+        typeof published === 'string' && published.startsWith('https://')
+          ? published
+          : typeof detailUrl === 'string' && detailUrl.startsWith('https://')
+            ? detailUrl
             : undefined
-        const link =
-          typeof published === 'string' && published.startsWith('https://')
-            ? published
-            : typeof detailUrl === 'string' && detailUrl.startsWith('https://')
-              ? detailUrl
-              : undefined
-        const reference = namesOnly ? undefined : (link ?? artifact.location.reference)
-        return {
-          name: artifact.filename.slice(0, 160),
-          ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
-          ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
-          ...(reference ? { reference } : {}),
-        }
+      const reference = namesOnly ? undefined : (link ?? artifact.location.reference)
+      meta.push({
+        name: artifact.filename.slice(0, 160),
+        ...(artifact.mediaType ? { mimeType: artifact.mediaType } : {}),
+        ...(Number.isFinite(artifact.sizeBytes) ? { sizeBytes: artifact.sizeBytes } : {}),
+        ...(reference ? { reference } : {}),
       })
+    }
     return meta.length ? meta : undefined
   } catch {
     return undefined
   }
+}
+
+function isDeliverable(
+  message: OpenedMessage,
+  handedOut: ReadonlyMap<string, string>,
+  now: number,
+  ownerUserId: string
+): boolean {
+  return (
+    message.sender.kind === 'user' &&
+    message.sender.userId === ownerUserId &&
+    !message.deleted &&
+    !message.threadRootMessageId &&
+    // A user message mirrored from the external agent's own chat must never loop back to its webhook.
+    !message.externalSessionRef?.startsWith('external-agent:') &&
+    typeof message.bodyText === 'string' &&
+    (message.bodyText.trim() !== '' || message.artifactIds.length > 0) &&
+    now - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS &&
+    // Not yet handed out, or handed out and still waiting for its text (this machine restarted).
+    (!handedOut.has(message.id) || handedOut.get(message.id) === 'queued')
+  )
 }
 
 export function messagesToDeliver(
@@ -121,20 +145,50 @@ export function messagesToDeliver(
   now: number,
   ownerUserId: string
 ): readonly OpenedMessage[] {
-  return page.filter(
-    (message) =>
-      message.sender.kind === 'user' &&
-      message.sender.userId === ownerUserId &&
-      !message.deleted &&
-      !message.threadRootMessageId &&
-      // A user message mirrored from the external agent's own chat must never loop back to its webhook.
+  const deliverable: OpenedMessage[] = []
+  for (let index = 0; index < page.length; index += 1) {
+    const message = page[index]!
+    if (isDeliverable(message, handedOut, now, ownerUserId)) deliverable.push(message)
+  }
+  return deliverable
+}
+
+/**
+ * The same pass as `messagesToDeliver`, plus the not-yet-opened messages a later check looks for.
+ * Sharing one scan keeps a chat page from being read once per hand-over and again for the check.
+ */
+function scanDeliveryPage(
+  page: readonly OpenedMessage[],
+  handedOut: ReadonlyMap<string, string>,
+  now: number,
+  ownerUserId: string
+): Readonly<{ deliverable: readonly OpenedMessage[]; unopened: readonly OpenedMessage[] }> {
+  const deliverable: OpenedMessage[] = []
+  const unopened: OpenedMessage[] = []
+  for (let index = 0; index < page.length; index += 1) {
+    const message = page[index]!
+    const sender = message.sender
+    if (sender.kind !== 'user') continue
+    const deleted = message.deleted
+    const threadRootMessageId = message.threadRootMessageId
+    const bodyText = message.bodyText
+    if (!deleted && !threadRootMessageId && bodyText === undefined && !handedOut.has(message.id)) {
+      unopened.push(message)
+    }
+    if (
+      sender.userId === ownerUserId &&
+      !deleted &&
+      !threadRootMessageId &&
       !message.externalSessionRef?.startsWith('external-agent:') &&
-      typeof message.bodyText === 'string' &&
-      (message.bodyText.trim() !== '' || message.artifactIds.length > 0) &&
+      typeof bodyText === 'string' &&
+      (bodyText.trim() !== '' || message.artifactIds.length > 0) &&
       now - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS &&
-      // Not yet handed out, or handed out and still waiting for its text (this machine restarted).
       (!handedOut.has(message.id) || handedOut.get(message.id) === 'queued')
-  )
+    ) {
+      deliverable.push(message)
+    }
+  }
+  return { deliverable, unopened }
 }
 
 /** Who said a group message, as the provider is told: agents by name, coworkers not by theirs. */
@@ -144,33 +198,106 @@ function groupAuthor(entry: OpenedMessage, ownerUserId: string, agents: Names): 
   return entry.sender.kind === 'user' ? 'Coworker' : 'ADEA'
 }
 
+function historyBetween(
+  page: readonly OpenedMessage[],
+  message: OpenedMessage,
+  fromSequence: number,
+  author?: (entry: OpenedMessage) => string
+): ApiExternalAgentHistoryEntry[] {
+  const history: ApiExternalAgentHistoryEntry[] = []
+  for (let index = 0; index < page.length; index += 1) {
+    const entry = page[index]!
+    if (!(entry.sequence >= fromSequence && entry.sequence < message.sequence)) continue
+    if (entry.deleted || entry.threadRootMessageId) continue
+    const text = entry.bodyText
+    if (typeof text !== 'string' || text.trim() === '') continue
+    history.push({
+      role: entry.sender.kind === 'agent' ? ('agent' as const) : ('person' as const),
+      text,
+      ...(author ? { author: author(entry) } : {}),
+    })
+  }
+  return history
+}
+
 /** What came before `message` in its page, as the agent is shown it; `author` names who, in a group. */
 export function historyBefore(
   page: readonly OpenedMessage[],
   message: OpenedMessage,
   author?: (entry: OpenedMessage) => string
 ): ApiExternalAgentHistoryEntry[] {
-  return page
-    .filter(
-      (entry) =>
-        entry.sequence < message.sequence &&
-        !entry.deleted &&
-        !entry.threadRootMessageId &&
-        typeof entry.bodyText === 'string' &&
-        entry.bodyText.trim() !== ''
-    )
-    .map((entry) => ({
-      role: entry.sender.kind === 'agent' ? ('agent' as const) : ('person' as const),
-      text: entry.bodyText!,
-      ...(author ? { author: author(entry) } : {}),
-    }))
+  return historyBetween(page, message, -Infinity, author)
+}
+
+/** What a chat page adds once, so each hand-over filters entries without re-reading the page. */
+function pageHistory(page: readonly OpenedMessage[], beforeSequence: number) {
+  const entries: { sequence: number; entry: ApiExternalAgentHistoryEntry }[] = []
+  for (let index = 0; index < page.length; index += 1) {
+    const entry = page[index]!
+    const sequence = entry.sequence
+    if (sequence >= beforeSequence) continue
+    if (entry.deleted || entry.threadRootMessageId) continue
+    const text = entry.bodyText
+    if (typeof text !== 'string' || text.trim() === '') continue
+    entries.push({
+      sequence,
+      entry: {
+        role: entry.sender.kind === 'agent' ? ('agent' as const) : ('person' as const),
+        text,
+      },
+    })
+  }
+  return entries
 }
 
 const isLive = (turn: ApiAddressedTurn) => turn.state === 'claimed' || turn.state === 'dispatching'
 
+const EMPTY_CHANNELS: readonly ChannelSummary[] = []
+const EMPTY_AGENTS: readonly AgentSummary[] = []
+const EMPTY_IDS: readonly string[] = []
+
+/** Agent ids of a channel, kept with its immutable participants list. */
+const participantIds = new WeakMap<ChannelSummary['participants'], readonly string[]>()
+function agentParticipantIds(channel: ChannelSummary): readonly string[] {
+  const participants = channel.participants
+  const known = participantIds.get(participants)
+  if (known) return known
+  const ids: string[] = []
+  for (let index = 0; index < participants.length; index += 1) {
+    const participant = participants[index]!
+    if (participant.kind === 'agent') ids.push(participant.agentId)
+  }
+  participantIds.set(participants, ids)
+  return ids
+}
+
+/** Agent ids addressed by each trigger in a turns page, preserved in turn order. */
+const addressedTurns = new WeakMap<
+  readonly ApiAddressedTurn[],
+  ReadonlyMap<string, readonly string[]>
+>()
+function addressedByTrigger(turns: readonly ApiAddressedTurn[]) {
+  const known = addressedTurns.get(turns)
+  if (known) return known
+  const addressed = new Map<string, string[]>()
+  for (let index = 0; index < turns.length; index += 1) {
+    const turn = turns[index]!
+    let ids = addressed.get(turn.triggerMessageId)
+    if (!ids) {
+      ids = []
+      addressed.set(turn.triggerMessageId, ids)
+    }
+    ids.push(turn.agentId)
+  }
+  addressedTurns.set(turns, addressed)
+  return addressed
+}
+
 /** Whether an answer can never be posted: its group turn ended, or the person is out of the group. */
 function refusedForGood(error: unknown): boolean {
-  return error instanceof ApiClientError && [403, 404, 409].includes(error.status)
+  if (!(error instanceof ApiClientError)) return false
+  const status = error.status
+  return status === 403 || status === 404 || status === 409
 }
 
 /**
@@ -201,6 +328,94 @@ export function startExternalAgentCarrier(
   let timer: ReturnType<typeof setTimeout> | undefined
   let channels: readonly ChannelSummary[] = []
   let channelsReadAt = 0
+
+  // The workspace's agent list and fleet of chats are projections of references the window replaces
+  // as they change: keep their indexes until the reference moves, not rebuilt for every link or turn.
+  type AgentCatalog = { source: readonly AgentSummary[]; byId: Map<string, AgentSummary> }
+  let agentCatalog: AgentCatalog | undefined
+  const agentsById = () => {
+    const source = options.agents?.() ?? EMPTY_AGENTS
+    if (agentCatalog?.source === source) return agentCatalog.byId
+    const byId = new Map<string, AgentSummary>()
+    for (let index = 0; index < source.length; index += 1) {
+      const agent = source[index]!
+      byId.set(agent.id, agent)
+    }
+    agentCatalog = { source, byId }
+    return byId
+  }
+
+  type ChannelProjection = {
+    server: readonly ChannelSummary[]
+    window: readonly ChannelSummary[] | undefined
+    directByAgent: ReadonlyMap<string, readonly ChannelSummary[]>
+  }
+  let channelProjection: ChannelProjection | undefined
+  const directChannelIndex = (window: readonly ChannelSummary[] | undefined) => {
+    if (channelProjection?.server === channels && channelProjection.window === window)
+      return channelProjection.directByAgent
+    const merged = new Map<string, ChannelSummary>()
+    for (let index = 0; index < channels.length; index += 1) {
+      const channel = channels[index]!
+      merged.set(channel.id, channel)
+    }
+    if (window) {
+      for (let index = 0; index < window.length; index += 1) {
+        const channel = window[index]!
+        merged.set(channel.id, channel)
+      }
+    }
+    const directByAgent = new Map<string, ChannelSummary[]>()
+    for (const channel of merged.values()) {
+      if (
+        channel.kind !== 'direct_agent' ||
+        channel.lifecycleState !== 'active' ||
+        (channel.workspaceId ?? workspaceId) !== workspaceId
+      )
+        continue
+      const agentId = channel.agentId
+      if (agentId === undefined) continue
+      let chats = directByAgent.get(agentId)
+      if (!chats) {
+        chats = []
+        directByAgent.set(agentId, chats)
+      }
+      chats.push(channel)
+    }
+    channelProjection = { server: channels, window, directByAgent }
+    return directByAgent
+  }
+
+  type GroupEntry = Readonly<{ channel: ChannelSummary; agentIds: readonly string[] }>
+  let groupProjection:
+    | { source: readonly ChannelSummary[]; groups: readonly GroupEntry[] }
+    | undefined
+  const groupIndex = (source: readonly ChannelSummary[]) => {
+    if (groupProjection?.source === source) return groupProjection.groups
+    const groups: GroupEntry[] = []
+    for (let index = 0; index < source.length; index += 1) {
+      const channel = source[index]!
+      if (
+        channel.kind !== 'group' ||
+        channel.workspaceId !== workspaceId ||
+        channel.lifecycleState !== 'active'
+      )
+        continue
+      const participants = channel.participants
+      const agentIds: string[] = []
+      for (
+        let participantIndex = 0;
+        participantIndex < participants.length;
+        participantIndex += 1
+      ) {
+        const participant = participants[participantIndex]!
+        if (participant.kind === 'agent') agentIds.push(participant.agentId)
+      }
+      groups.push({ channel, agentIds })
+    }
+    groupProjection = { source, groups }
+    return groups
+  }
 
   // When each chat was last read, what was heard of it then, and how many reads in a row left something to do.
   const reads = new Map<string, { at: number; heard: unknown; left: number }>()
@@ -233,24 +448,15 @@ export function startExternalAgentCarrier(
 
   /** Every chat of an agent: it can have several, each with a topic of its own. */
   const directChannels = async (agentId: string) => {
-    const find = () => {
-      const known = new Map(
-        [...channels, ...(options.channels?.() ?? [])].map((channel) => [channel.id, channel])
-      )
-      return [...known.values()].filter(
-        (channel) =>
-          channel.kind === 'direct_agent' &&
-          channel.agentId === agentId &&
-          channel.lifecycleState === 'active' &&
-          (channel.workspaceId ?? workspaceId) === workspaceId
-      )
-    }
+    const window = options.channels?.()
+    let chats = directChannelIndex(window).get(agentId) ?? EMPTY_CHANNELS
     // The window's own list follows the workspace's events; Adea is asked only for a chat it lacks.
-    if (!find().length && now() - channelsReadAt > CHANNELS_REFRESH_MS) {
+    if (!chats.length && now() - channelsReadAt > CHANNELS_REFRESH_MS) {
       channels = await client.listChannels(workspaceId)
       channelsReadAt = now()
+      chats = directChannelIndex(options.channels?.()).get(agentId) ?? EMPTY_CHANNELS
     }
-    return find()
+    return chats
   }
 
   /**
@@ -258,14 +464,23 @@ export function startExternalAgentCarrier(
    * window did not hear of is found that way without every quiet chat being read all the time.
    */
   const deliverNew = async (link: ApiExternalAgentLink) => {
-    const ownerUserId = options.agents?.().find((agent) => agent.id === link.agentId)
-      ?.external?.ownerUserId
+    const ownerUserId = agentsById().get(link.agentId)?.external?.ownerUserId
     // The workspace's agents are not read yet: looked at again on a later pass.
     if (!ownerUserId) return
     const chats = await directChannels(link.agentId)
     // Of the chats nothing was heard of, one is read each time: the one read longest ago.
-    const looked = Math.max(...chats.map(readAt))
-    const longest = chats.toSorted((one, two) => readAt(one) - readAt(two))[0]
+    let looked = -Infinity
+    let longest: ChannelSummary | undefined
+    let longestAt = Infinity
+    for (let index = 0; index < chats.length; index += 1) {
+      const channel = chats[index]!
+      const at = readAt(channel)
+      if (at > looked) looked = at
+      if (at < longestAt) {
+        longestAt = at
+        longest = channel
+      }
+    }
     for (const channel of chats) {
       if (stopped) return
       const heard = options.latestSequence
@@ -293,41 +508,44 @@ export function startExternalAgentCarrier(
       client.listMessages(workspaceId, channel.id, { tail: true, limit: PAGE }),
       client.channelExternalDeliveries(workspaceId, channel.id),
     ])
-    const handedOut = new Map(
-      delivered.deliveries.flatMap((delivery) =>
-        delivery.messageId ? [[delivery.messageId, delivery.state] as const] : []
-      )
-    )
-    for (const message of messagesToDeliver(page.messages, handedOut, now(), ownerUserId)) {
+    const handedOut = new Map<string, string>()
+    for (let index = 0; index < delivered.deliveries.length; index += 1) {
+      const delivery = delivered.deliveries[index]!
+      if (delivery.messageId) handedOut.set(delivery.messageId, delivery.state)
+    }
+    const { deliverable, unopened } = scanDeliveryPage(page.messages, handedOut, now(), ownerUserId)
+    let lastSequence = -Infinity
+    for (let index = 0; index < deliverable.length; index += 1) {
+      const sequence = deliverable[index]!.sequence
+      if (sequence > lastSequence) lastSequence = sequence
+    }
+    const history = deliverable.length ? pageHistory(page.messages, lastSequence) : []
+    for (const message of deliverable) {
       if (stopped) return true
+      const before: ApiExternalAgentHistoryEntry[] = []
+      for (let index = 0; index < history.length; index += 1) {
+        const item = history[index]!
+        if (item.sequence < message.sequence) before.push(item.entry)
+      }
       await client.deliverExternalAgentMessage(workspaceId, {
         agentId: link.agentId,
         channelId: channel.id,
         messageId: message.id,
         text: message.bodyText!,
-        history: historyBefore(page.messages, message),
+        history: before,
         attachments: await attachmentMeta(client, workspaceId, message),
       })
     }
     // Not opened yet (the content key is on its way).
-    return page.messages.some(
-      (message) =>
-        message.sender.kind === 'user' &&
-        !message.deleted &&
-        !message.threadRootMessageId &&
-        message.bodyText === undefined &&
-        !handedOut.has(message.id) &&
-        now() - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS
-    )
+    return unopened.some((message) => now() - Date.parse(message.createdAt) <= DELIVER_WITHIN_MS)
   }
-
-  const names = (): Names => new Map((options.agents?.() ?? []).map((agent) => [agent.id, agent]))
 
   /** Hands one group turn's message over; true once there is nothing left to do for it here. */
   const deliverTurn = async (
     channel: ChannelSummary,
     turn: ApiAddressedTurn,
-    turns: readonly ApiAddressedTurn[]
+    addressed: ReadonlyMap<string, readonly string[]>,
+    participants: readonly string[]
   ): Promise<boolean> => {
     if (now() - Date.parse(turn.createdAt) > DELIVER_WITHIN_MS) return true
     const { message } = await client.getMessage(workspaceId, turn.triggerMessageId)
@@ -347,27 +565,23 @@ export function startExternalAgentCarrier(
     ])
     // The answer is posted to everyone, so the agent is told only what everyone here reads,
     // from when it joined.
-    const shared = before.messages.filter((entry) => entry.sequence >= readableFrom)
-    const agents = names()
+    const agents: Names = agentsById()
     const named = (agentId: string) => agents.get(agentId)?.name ?? 'Agent'
+    const addressedAgentIds = addressed.get(turn.triggerMessageId) ?? EMPTY_IDS
     try {
       await client.deliverExternalAgentGroupMessage(workspaceId, {
         agentId: turn.agentId,
         channelId: channel.id,
         messageId: message.id,
         text: message.bodyText,
-        history: historyBefore(shared, message, (entry) =>
+        history: historyBetween(before.messages, message, readableFrom, (entry) =>
           groupAuthor(entry, turn.addresserUserId, agents)
         ),
         attachments: await attachmentMeta(client, workspaceId, message, true),
         group: {
           title: channel.unopened ? 'Group' : channel.title,
-          participants: channel.participants.flatMap((participant) =>
-            participant.kind === 'agent' ? [named(participant.agentId)] : []
-          ),
-          addressed: turns
-            .filter((other) => other.triggerMessageId === turn.triggerMessageId)
-            .map((other) => named(other.agentId)),
+          participants: participants.map(named),
+          addressed: addressedAgentIds.map(named),
         },
       })
     } catch (error) {
@@ -388,6 +602,7 @@ export function startExternalAgentCarrier(
   ): Promise<boolean> => {
     const mark = read.get(channel.id) ?? { done: new Set<string>() }
     read.set(channel.id, mark)
+    const participants = agentParticipantIds(channel)
     let after = mark.after
     let waiting = false
     for (;;) {
@@ -398,13 +613,14 @@ export function startExternalAgentCarrier(
           if (error instanceof ApiClientError && error.status === 400) read.delete(channel.id)
           throw error
         })
+      const addressed = addressedByTrigger(page.turns)
       for (const turn of page.turns) {
         if (stopped) return true
         const settled =
           !linked.has(turn.agentId) ||
           !isLive(turn) ||
           mark.done.has(turn.id) ||
-          (await deliverTurn(channel, turn, page.turns).catch(() => false))
+          (await deliverTurn(channel, turn, addressed, participants).catch(() => false))
         if (!settled) waiting = true
         if (!waiting) {
           mark.after = turn.id
@@ -417,17 +633,19 @@ export function startExternalAgentCarrier(
   }
 
   const deliverGroups = async (links: readonly ApiExternalAgentLink[]) => {
-    const linked = new Set(links.map((link) => link.agentId))
-    const groups = (options.channels?.() ?? channels).filter(
-      (channel) =>
-        channel.kind === 'group' &&
-        channel.workspaceId === workspaceId &&
-        channel.lifecycleState === 'active' &&
-        channel.participants.some(
-          (participant) => participant.kind === 'agent' && linked.has(participant.agentId)
-        )
-    )
-    for (const channel of groups) {
+    const linked = new Set<string>()
+    for (let index = 0; index < links.length; index += 1) linked.add(links[index]!.agentId)
+    const groups = groupIndex(options.channels?.() ?? channels)
+    for (let index = 0; index < groups.length; index += 1) {
+      const { channel, agentIds } = groups[index]!
+      let member = false
+      for (let agentIndex = 0; agentIndex < agentIds.length; agentIndex += 1) {
+        if (linked.has(agentIds[agentIndex]!)) {
+          member = true
+          break
+        }
+      }
+      if (!member) continue
       if (stopped) return
       await readWhenDue(channel.id, () => deliverGroup(channel, linked)).catch(() => {
         // A group that cannot be read now is read again on a later pass.
@@ -471,16 +689,26 @@ export function startExternalAgentCarrier(
   let passes = 0
 
   const pass = async (): Promise<number> => {
-    const links = (await client.signedInExternalAgentLinks(workspaceId)).filter(
-      (link) => link.state !== 'revoked'
-    )
+    const signedIn = await client.signedInExternalAgentLinks(workspaceId)
+    const links: ApiExternalAgentLink[] = []
+    for (let index = 0; index < signedIn.length; index += 1) {
+      const link = signedIn[index]!
+      if (link.state !== 'revoked') links.push(link)
+    }
     if (!links.length) return IDLE_POLL_MS
     for (const link of links)
       if (link.webhookSet)
         await deliverNew(link).catch(() => {
           // A chat that cannot be read now is read again on the next pass.
         })
-    if (passes++ % GROUP_PASSES === 0) await deliverGroups(links.filter((link) => link.webhookSet))
+    if (passes++ % GROUP_PASSES === 0) {
+      const withWebhook: ApiExternalAgentLink[] = []
+      for (let index = 0; index < links.length; index += 1) {
+        const link = links[index]!
+        if (link.webhookSet) withWebhook.push(link)
+      }
+      await deliverGroups(withWebhook)
+    }
     await postHeld().catch(() => {
       // Kept on this machine and by the relay: posted on the next pass.
     })
