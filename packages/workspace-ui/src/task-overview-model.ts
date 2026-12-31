@@ -99,6 +99,27 @@ const taskTurnUnderWay = (state: string) =>
 
 const RESOLVED: ReadonlySet<TaskLifecycleState> = new Set(['completed', 'cancelled', 'archived'])
 
+// Repeated timestamps (unchanged polls, clock ticks and due checks) parse once. The table is
+// bounded so arbitrary malformed input cannot grow it without limit.
+const TIMESTAMP_CACHE_LIMIT = 4096
+// A timestamp with an explicit zone denotes the same instant even when the device zone changes.
+// Keep the former Date.parse behavior for legacy or malformed local timestamps.
+const EXPLICIT_TIMESTAMP_ZONE = /(?:Z|[+-]\d{2}:\d{2})$/i
+const parsedTimestamps = new Map<string, number>()
+const parseTimestamp = (value: string): number => {
+  const cached = parsedTimestamps.get(value)
+  if (cached !== undefined) return cached
+  const parsed = Date.parse(value)
+  if (typeof value === 'string' && value.length <= 128 && EXPLICIT_TIMESTAMP_ZONE.test(value)) {
+    if (parsedTimestamps.size >= TIMESTAMP_CACHE_LIMIT) {
+      const oldest = parsedTimestamps.keys().next().value
+      if (oldest !== undefined) parsedTimestamps.delete(oldest)
+    }
+    parsedTimestamps.set(value, parsed)
+  }
+  return parsed
+}
+
 export function taskOverviewStatus(
   lifecycle: TaskLifecycleState,
   turn: TaskTurnSignal = undefined
@@ -131,17 +152,28 @@ export type TaskOverviewItem = Readonly<{
 
 /** The first line of a task's objective, for its row while nothing newer says where it stands. */
 export function firstLine(text: string | undefined): string | undefined {
-  const line = text
-    ?.split('\n')
-    .map((part) => part.trim())
-    .find(Boolean)
-  return line ? line.replace(/^#+\s*/, '') : undefined
+  if (!text) return undefined
+  let start = 0
+  while (start <= text.length) {
+    const end = text.indexOf('\n', start)
+    const line = (end === -1 ? text.slice(start) : text.slice(start, end)).trim()
+    if (line) return line.replace(/^#+\s*/, '')
+    if (end === -1) return undefined
+    start = end + 1
+  }
+  return undefined
 }
 
 /** A task's first line of details, unless they only repeat its title. */
+const taskDetailsCache = new WeakMap<TaskSummary, string | null>()
 const taskDetails = (task: TaskSummary) => {
-  const line = firstLine(task.objective)
-  return line === task.title.trim() ? undefined : line
+  let detail = taskDetailsCache.get(task)
+  if (detail === undefined) {
+    const line = firstLine(task.objective)
+    detail = line === task.title.trim() ? null : (line ?? null)
+    taskDetailsCache.set(task, detail)
+  }
+  return detail ?? undefined
 }
 
 /**
@@ -200,43 +232,105 @@ const sameDay = (a: Date, b: Date) =>
   a.getMonth() === b.getMonth() &&
   a.getDate() === b.getDate()
 
-/** `3:30 AM`, `3:30 AM tomorrow`, `Mon 3:30 AM`, `Dec 24, 3:30 AM`: when a follow-up is due. */
-export function followUpWhen(dueAt: string, now: number): string {
-  const due = new Date(dueAt)
-  if (!Number.isFinite(due.getTime())) return ''
-  const time = due.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+type DueFormat = {
+  /** The zone offset at this instant: a cached format is valid only for the same wall clock. */
+  offset: number
+  time?: string
+  weekday?: string
+  date?: string
+}
+
+const DUE_FORMAT_LIMIT = 2048
+const dueFormats = new Map<number, DueFormat>()
+const dueFormatFor = (dueMs: number, due: Date): DueFormat => {
+  const offset = due.getTimezoneOffset()
+  const known = dueFormats.get(dueMs)
+  if (known && known.offset === offset) return known
+  const record: DueFormat = { offset }
+  if (!known && dueFormats.size >= DUE_FORMAT_LIMIT) {
+    const oldest = dueFormats.keys().next().value
+    if (oldest !== undefined) dueFormats.delete(oldest)
+  }
+  dueFormats.set(dueMs, record)
+  return record
+}
+
+function followUpWhenAt(dueMs: number, now: number): string {
+  const due = new Date(dueMs)
   const today = new Date(now)
+  const format = dueFormatFor(dueMs, due)
+  const time =
+    format.time ??
+    (format.time = due.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))
   if (sameDay(due, today)) return time
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1)
   if (sameDay(due, tomorrow)) return `${time} tomorrow`
-  const elapsed = due.getTime() - now
+  const elapsed = dueMs - now
   if (elapsed > 0 && elapsed < 6 * 24 * 60 * 60 * 1000)
-    return `${due.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-  return `${due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${time}`
+    return `${format.weekday ?? (format.weekday = due.toLocaleDateString(undefined, { weekday: 'short' }))} ${time}`
+  return `${format.date ?? (format.date = due.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}, ${time}`
+}
+
+/** `3:30 AM`, `3:30 AM tomorrow`, `Mon 3:30 AM`, `Dec 24, 3:30 AM`: when a follow-up is due. */
+export function followUpWhen(dueAt: string, now: number): string {
+  const dueMs =
+    typeof dueAt === 'string'
+      ? parseTimestamp(dueAt)
+      : new Date(dueAt as unknown as string | number | Date).getTime()
+  if (!Number.isFinite(dueMs)) return ''
+  return followUpWhenAt(dueMs, now)
 }
 
 /** The waiting check that comes next, if the task scheduled one. */
 export function nextTaskFollowUp(task: TaskSummary): TaskFollowUp | undefined {
-  return scheduledTaskFollowUps(task.followUps)[0]
+  const followUps = task.followUps
+  if (followUps == null) return undefined
+  if (!Array.isArray(followUps)) return scheduledTaskFollowUps(followUps)[0]
+  if (followUps.length === 0) return undefined
+  let next: TaskFollowUp | undefined
+  for (const followUp of followUps) {
+    if (followUp.state !== 'scheduled') continue
+    if (!next) {
+      next = followUp
+      continue
+    }
+    // Keep the library's error behavior for malformed due times.
+    if (typeof followUp.dueAt !== 'string' || typeof next.dueAt !== 'string')
+      return scheduledTaskFollowUps(followUps)[0]
+    if (followUp.dueAt.localeCompare(next.dueAt) < 0) next = followUp
+  }
+  return next
 }
 
 /** A check this long past its time reads as late; sooner, it is on its way. */
 const LATE_MS = 60_000
 
-/** How long after its time a check started, or how long it has waited past it so far. */
-export function followUpLateness(followUp: TaskFollowUp, now: number): number {
-  const started = followUp.state === 'fired' ? Date.parse(followUp.firedAt ?? '') : now
-  return Math.max(0, started - Date.parse(followUp.dueAt)) || 0
+const followUpLatenessAt = (followUp: TaskFollowUp, now: number, dueMs: number): number => {
+  const started = followUp.state === 'fired' ? parseTimestamp(followUp.firedAt ?? '') : now
+  return Math.max(0, started - dueMs) || 0
 }
 
-/** `12 min late`, `3 hr late`, `2 days late`; nothing while a check is on time. */
-export function followUpLateCopy(followUp: TaskFollowUp, now: number): string | undefined {
-  const late = followUpLateness(followUp, now)
+/** How long after its time a check started, or how long it has waited past it so far. */
+export function followUpLateness(followUp: TaskFollowUp, now: number): number {
+  return followUpLatenessAt(followUp, now, parseTimestamp(followUp.dueAt))
+}
+
+const followUpLateCopyAt = (
+  followUp: TaskFollowUp,
+  now: number,
+  dueMs: number
+): string | undefined => {
+  const late = followUpLatenessAt(followUp, now, dueMs)
   if (late < LATE_MS || followUp.state === 'cancelled') return undefined
   const minutes = Math.floor(late / 60_000)
   if (minutes < 60) return `${minutes} min late`
   const hours = Math.floor(minutes / 60)
   return hours < 48 ? `${hours} hr late` : `${Math.floor(hours / 24)} days late`
+}
+
+/** `12 min late`, `3 hr late`, `2 days late`; nothing while a check is on time. */
+export function followUpLateCopy(followUp: TaskFollowUp, now: number): string | undefined {
+  return followUpLateCopyAt(followUp, now, parseTimestamp(followUp.dueAt))
 }
 
 /**
@@ -245,9 +339,13 @@ export function followUpLateCopy(followUp: TaskFollowUp, now: number): string | 
  * Waiting for your machine to connect.`
  */
 export function followUpUpdate(followUp: TaskFollowUp, now: number, note?: TaskRunNote): string {
-  const when = followUpWhen(followUp.dueAt, now)
-  if (note && Date.parse(followUp.dueAt) <= now && note.tone === 'progress') return note.text
-  const late = followUpLateCopy(followUp, now)
+  const dueAt = followUp.dueAt
+  const dueMs = parseTimestamp(dueAt)
+  const whenMs =
+    typeof dueAt === 'string' ? dueMs : new Date(dueAt as unknown as string | number).getTime()
+  const when = Number.isFinite(whenMs) ? followUpWhenAt(whenMs, now) : ''
+  if (note && dueMs <= now && note.tone === 'progress') return note.text
+  const late = followUpLateCopyAt(followUp, now, dueMs)
   if (late) return `Check due ${when}, ${late} · ${note?.text ?? followUp.title}`
   return when ? `Next check ${when} · ${followUp.title}` : followUp.title
 }
@@ -269,13 +367,13 @@ export function taskOverviewItem(
   const turn = task.job
     ? taskJobSignal(task.job)
     : (signals.turn ?? (stopped ? 'stopped' : undefined))
-  const next = nextTaskFollowUp(task)
   const base = taskOverviewStatus(task.lifecycleState, turn)
   // Finished for now with a check scheduled: the task waits on its follow-up, not on the person.
-  const waiting = next && (base === 'ready_for_review' || base === 'on_hold')
-  const status = waiting ? 'on_hold' : base
+  const next =
+    base === 'ready_for_review' || base === 'on_hold' ? nextTaskFollowUp(task) : undefined
+  const status = next ? 'on_hold' : base
   const update =
-    (waiting ? followUpUpdate(next, signals.now ?? Date.now(), signals.note) : undefined) ??
+    (next ? followUpUpdate(next, signals.now ?? Date.now(), signals.note) : undefined) ??
     // Queued: why it has not started, or that it is starting now.
     (task.lifecycleState === 'queued' ? signals.note?.text : undefined) ??
     signals.update ??
@@ -324,36 +422,65 @@ const PRIORITY_RANK: Readonly<Record<TaskPriority, number>> = {
  * Priority: what needs the person first (status), then the task's own priority, then the newest.
  * Recent: the newest change first, whatever its status.
  */
-// A row's updatedAt and folded title/update never change on the item object. Polls, filter
-// changes and repeated sorts read the same row items, so each value is parsed or folded once
-// and kept with the item until it is collected.
-const parsedUpdatedAt = new WeakMap<TaskOverviewItem, number>()
-const updatedAtMs = (item: TaskOverviewItem): number => {
-  let time = parsedUpdatedAt.get(item)
-  if (time === undefined) {
-    time = Date.parse(item.updatedAt)
-    parsedUpdatedAt.set(item, time)
+// A row's updatedAt, status and priority never change on the item object. Polls, filter changes
+// and repeated sorts read the same row items, so each item's parsed time and ranks are computed
+// once and reused until the item is collected; a sort only allocates the record reference array.
+type SortRecord = {
+  item: TaskOverviewItem
+  time: number
+  ranked: boolean
+  statusRank: number | undefined
+  priorityRank: number | undefined
+}
+const sortRecords = new WeakMap<TaskOverviewItem, SortRecord>()
+const sortRecord = (item: TaskOverviewItem): SortRecord => {
+  let record = sortRecords.get(item)
+  if (!record) {
+    record = {
+      item,
+      time: parseTimestamp(item.updatedAt),
+      ranked: false,
+      statusRank: undefined,
+      priorityRank: undefined,
+    }
+    sortRecords.set(item, record)
   }
-  return time
+  return record
+}
+const rankSortRecord = (record: SortRecord): SortRecord => {
+  if (!record.ranked) {
+    record.statusRank = STATUS_RANK[record.item.status]
+    record.priorityRank = PRIORITY_RANK[record.item.priority]
+    record.ranked = true
+  }
+  return record
+}
+
+function sortRecordsInPlace(items: TaskOverviewItem[], sort: TaskOverviewSort): TaskOverviewItem[] {
+  const count = items.length
+  if (count < 2) return items
+  const records: SortRecord[] = []
+  if (sort === 'priority') {
+    for (let index = 0; index < count; index += 1)
+      records.push(rankSortRecord(sortRecord(items[index]!)))
+    records.sort((a, b) => {
+      const rank = a.statusRank! - b.statusRank! || a.priorityRank! - b.priorityRank!
+      if (rank) return rank
+      return b.time - a.time || a.item.id.localeCompare(b.item.id)
+    })
+  } else {
+    for (let index = 0; index < count; index += 1) records.push(sortRecord(items[index]!))
+    records.sort((a, b) => b.time - a.time || a.item.id.localeCompare(b.item.id))
+  }
+  for (let index = 0; index < count; index += 1) items[index] = records[index]!.item
+  return items
 }
 
 export function sortTaskOverview(
   items: readonly TaskOverviewItem[],
   sort: TaskOverviewSort
 ): readonly TaskOverviewItem[] {
-  // Read each row's parsed time once. A comparison sort visits the same timestamp many times,
-  // and repeated sorts of unchanged rows reuse the parsed value.
-  const dated = items.map((item) => ({ item, time: updatedAtMs(item) }))
-  dated.sort((a, b) => {
-    if (sort === 'priority') {
-      const rank =
-        STATUS_RANK[a.item.status] - STATUS_RANK[b.item.status] ||
-        PRIORITY_RANK[a.item.priority] - PRIORITY_RANK[b.item.priority]
-      if (rank) return rank
-    }
-    return b.time - a.time || a.item.id.localeCompare(b.item.id)
-  })
-  return dated.map(({ item }) => item)
+  return sortRecordsInPlace(items.slice(), sort)
 }
 
 export type TaskOverviewQuery = Readonly<{
@@ -392,6 +519,22 @@ const foldedUpdate = (item: TaskOverviewItem): string => {
   return text
 }
 
+const SEARCH_FOLD_LIMIT = 64
+const foldedQueries = new Map<string, string>()
+const foldedQuery = (search: string): string => {
+  const trimmed = search.trim()
+  if (trimmed === '') return ''
+  const cached = foldedQueries.get(trimmed)
+  if (cached !== undefined) return cached
+  const folded = foldSearchText(trimmed)
+  if (foldedQueries.size >= SEARCH_FOLD_LIMIT) {
+    const oldest = foldedQueries.keys().next().value
+    if (oldest !== undefined) foldedQueries.delete(oldest)
+  }
+  foldedQueries.set(trimmed, folded)
+  return folded
+}
+
 function matches(item: TaskOverviewItem, query: TaskOverviewQuery, needle: string): boolean {
   if (query.projectId !== undefined && item.projectId !== query.projectId) return false
   if (query.statuses.size > 0 && !query.statuses.has(item.status)) return false
@@ -406,27 +549,90 @@ export type TaskOverviewGroups = Readonly<{
   resolved: readonly TaskOverviewItem[]
 }>
 
+type GroupsCacheEntry = Readonly<{
+  sort: TaskOverviewSort
+  statuses: ReadonlySet<TaskOverviewStatus>
+  projectId: string | undefined
+  search: string
+  result: TaskOverviewGroups
+}>
+
+const GROUPS_CACHE_LIMIT = 8
+const groupsByItems = new WeakMap<readonly TaskOverviewItem[], GroupsCacheEntry[]>()
+
+const sameStatuses = (
+  a: ReadonlySet<TaskOverviewStatus>,
+  b: ReadonlySet<TaskOverviewStatus>
+): boolean => {
+  if (a.size !== b.size) return false
+  for (const status of a) if (!b.has(status)) return false
+  return true
+}
+
+const cachedGroups = (
+  items: readonly TaskOverviewItem[],
+  query: TaskOverviewQuery
+): TaskOverviewGroups | undefined => {
+  const entries = groupsByItems.get(items)
+  if (!entries) return undefined
+  for (const entry of entries) {
+    if (
+      entry.sort === query.sort &&
+      entry.projectId === query.projectId &&
+      entry.search === query.search &&
+      sameStatuses(entry.statuses, query.statuses)
+    )
+      return entry.result
+  }
+  return undefined
+}
+
+const rememberGroups = (
+  items: readonly TaskOverviewItem[],
+  query: TaskOverviewQuery,
+  result: TaskOverviewGroups
+): void => {
+  const entry: GroupsCacheEntry = {
+    sort: query.sort,
+    statuses: new Set(query.statuses),
+    projectId: query.projectId,
+    search: query.search,
+    result,
+  }
+  const entries = groupsByItems.get(items)
+  if (!entries) {
+    groupsByItems.set(items, [entry])
+    return
+  }
+  if (entries.length >= GROUPS_CACHE_LIMIT) entries.shift()
+  entries.push(entry)
+}
+
 export function groupTaskOverview(
   items: readonly TaskOverviewItem[],
   query: TaskOverviewQuery
 ): TaskOverviewGroups {
+  const cached = cachedGroups(items, query)
+  if (cached) return cached
   const important: TaskOverviewItem[] = []
   const resolved: TaskOverviewItem[] = []
-  const needle = foldSearchText(query.search.trim())
+  const needle = foldedQuery(query.search)
   for (const item of items) {
     if (!matches(item, query, needle)) continue
     if (item.status === 'resolved') resolved.push(item)
     else important.push(item)
   }
-  return {
-    important: sortTaskOverview(important, query.sort),
-    resolved: sortTaskOverview(resolved, 'recent'),
+  const result: TaskOverviewGroups = {
+    important: sortRecordsInPlace(important, query.sort),
+    resolved: sortRecordsInPlace(resolved, 'recent'),
   }
+  rememberGroups(items, query, result)
+  return result
 }
 
 /** `now`, `2m`, `6h`, `3d`, `5w`: the age a row shows at its right edge. */
 export function compactAge(iso: string, now: number): string {
-  const elapsed = Math.max(0, now - Date.parse(iso))
+  const elapsed = Math.max(0, now - parseTimestamp(iso))
   if (!Number.isFinite(elapsed)) return ''
   const minutes = Math.floor(elapsed / 60_000)
   if (minutes < 1) return 'now'
