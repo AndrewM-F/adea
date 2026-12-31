@@ -1,6 +1,7 @@
 import { Dynamic } from '@solidjs/web'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { fastIcon } from '@adea-ai/ui/lib/fast-icon'
 import {
   Archive,
   ArrowUpRight,
@@ -13,20 +14,22 @@ import {
   Presentation,
   Table,
 } from '@lucide/solid'
-import { createMemo, Show } from 'solid-js'
+import { Show } from 'solid-js'
 
-import { resultAge, type AgentResult, type ResultIcon } from './agent-results-model'
+import { resultAgeOf, type AgentResult, type ResultIcon } from './agent-results-model'
 
 const ICONS = {
-  file: FileText,
-  code: FileCode,
-  image: Image,
-  table: Table,
-  slides: Presentation,
-  pr: GitPullRequest,
-  archive: Archive,
-  link: Link,
+  file: fastIcon(FileText),
+  code: fastIcon(FileCode),
+  image: fastIcon(Image),
+  table: fastIcon(Table),
+  slides: fastIcon(Presentation),
+  pr: fastIcon(GitPullRequest),
+  archive: fastIcon(Archive),
+  link: fastIcon(Link),
 } as const satisfies Record<ResultIcon, unknown>
+const DownloadIcon = fastIcon(Download)
+const ArrowUpRightIcon = fastIcon(ArrowUpRight)
 
 /** One result: opened when it has an address, with a jump to where it came from. */
 export function ResultRow(props: {
@@ -36,7 +39,7 @@ export function ResultRow(props: {
   onOpenTask?: (taskId: string) => void
   onOpenConversation?: (channelId: string) => void
 }) {
-  const jump = createMemo(() => {
+  const jump = () => {
     const source = props.result.source
     if (source.kind === 'task') {
       const open = props.onOpenTask
@@ -56,11 +59,18 @@ export function ResultRow(props: {
           run: () => open(source.channelId),
         }
       : undefined
-  })
-  const sourceText = () =>
-    props.result.source.kind === 'task'
-      ? `from ${props.result.source.title}`
-      : `from your conversation with ${props.result.source.title}`
+  }
+  const sourceLine = () => {
+    const result = props.result
+    if (props.hideSource) return result.kind.label
+    return result.source.kind === 'task'
+      ? `${result.kind.label} · from ${result.source.title}`
+      : `${result.kind.label} · from your conversation with ${result.source.title}`
+  }
+  const downloadHref = () => {
+    const result = props.result
+    return result.download ? result.href : undefined
+  }
   const body = () => (
     <span class="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-start font-normal">
       <Dynamic
@@ -75,10 +85,9 @@ export function ResultRow(props: {
         {/* The age ends the second line, so a narrow sidebar keeps the title's room. */}
         <span class="flex min-w-0 items-baseline gap-2 text-xs text-muted-foreground">
           <span class="min-w-0 flex-1 truncate" data-result-source="">
-            {props.result.kind.label}
-            <Show when={!props.hideSource}> · {sourceText()}</Show>
+            {sourceLine()}
           </span>
-          <span class="shrink-0 tabular-nums">{resultAge(props.result.at)}</span>
+          <span class="shrink-0 tabular-nums">{resultAgeOf(props.result)}</span>
         </span>
       </span>
     </span>
@@ -90,81 +99,81 @@ export function ResultRow(props: {
       data-result-group={props.result.kind.group}
     >
       <Show
-        when={props.result.href}
+        when={props.result.href || jump()}
         fallback={
           // Nothing to open is a line to read, not a dimmed button.
-          <Show
-            when={jump()}
-            fallback={
-              <div class="flex min-w-0 flex-1 items-start px-3 text-sm" title={props.result.title}>
-                {body()}
-              </div>
-            }
-          >
-            {(target) => (
+          <div class="flex min-w-0 flex-1 items-start px-3 text-sm" title={props.result.title}>
+            {body()}
+          </div>
+        }
+      >
+        <Show
+          when={props.result.href}
+          fallback={
+            <Button
+              type="button"
+              variant="ghost"
+              class="h-auto min-w-0 flex-1 items-start justify-start"
+              title={props.result.title}
+              onClick={() => jump()!.run()}
+            >
+              {body()}
+            </Button>
+          }
+        >
+          {(href) => (
+            <>
               <Button
-                type="button"
+                as="a"
+                href={href()}
+                target="_blank"
+                rel="noreferrer noopener"
                 variant="ghost"
                 class="h-auto min-w-0 flex-1 items-start justify-start"
                 title={props.result.title}
-                onClick={() => target().run()}
+                data-result-open=""
               >
                 {body()}
               </Button>
-            )}
-          </Show>
-        }
-      >
-        {(href) => (
-          <Button
-            as="a"
-            href={href()}
-            target="_blank"
-            rel="noreferrer noopener"
-            variant="ghost"
-            class="h-auto min-w-0 flex-1 items-start justify-start"
-            title={props.result.title}
-            data-result-open=""
-          >
-            {body()}
-          </Button>
-        )}
-      </Show>
-      <Show when={props.result.href && props.result.download ? props.result.href : undefined}>
-        {(href) => (
-          <ActionButton
-            as="a"
-            href={href()}
-            download={props.result.download}
-            // Another site's file ignores `download` and navigates: never in place of the app.
-            target="_blank"
-            rel="noreferrer noopener"
-            variant="ghost"
-            size="icon-xs"
-            class="shrink-0"
-            tooltip="Download"
-            aria-label={`Download ${props.result.title}`}
-            data-result-download=""
-          >
-            <Download aria-hidden="true" />
-          </ActionButton>
-        )}
-      </Show>
-      <Show when={props.result.href ? jump() : undefined}>
-        {(target) => (
-          <ActionButton
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            class="shrink-0"
-            tooltip={target().label}
-            aria-label={target().name}
-            data-result-jump=""
-            onClick={() => target().run()}
-          >
-            <ArrowUpRight aria-hidden="true" />
-          </ActionButton>
-        )}
+              <Show when={downloadHref()}>
+                {(target) => (
+                  <ActionButton
+                    as="a"
+                    href={target()}
+                    download={props.result.download}
+                    // Another site's file ignores `download` and navigates: never in place of the app.
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    variant="ghost"
+                    size="icon-xs"
+                    class="shrink-0"
+                    tooltip="Download"
+                    aria-label={`Download ${props.result.title}`}
+                    data-result-download=""
+                  >
+                    <DownloadIcon aria-hidden="true" />
+                  </ActionButton>
+                )}
+              </Show>
+              <Show when={jump()}>
+                {(target) => (
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    class="shrink-0"
+                    tooltip={target().label}
+                    aria-label={target().name}
+                    data-result-jump=""
+                    onClick={() => target().run()}
+                  >
+                    <ArrowUpRightIcon aria-hidden="true" />
+                  </ActionButton>
+                )}
+              </Show>
+            </>
+          )}
+        </Show>
       </Show>
     </li>
   )

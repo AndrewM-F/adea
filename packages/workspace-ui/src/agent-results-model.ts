@@ -12,7 +12,7 @@
  * artifact whose provenance names the conversation (`octy_result`, its `conversationRef`), and it
  * shows here for that conversation.
  */
-import { matchesSearch } from '@adea-ai/ui/lib/text'
+import { foldSearchText } from '@adea-ai/ui/lib/text'
 import type { ArtifactSummary, TaskSummary } from '@adea-ai/types'
 
 /** The agent whose results Agent view shows. */
@@ -81,11 +81,22 @@ const EXTENSIONS: ReadonlyArray<readonly [RegExp, ResultKind]> = [
   ],
 ]
 
+/** Parsed time of a result, reused by sorting, grouping and row ages for that result object. */
+const resultStamps = new WeakMap<AgentResult, number>()
+
+/** Folded search fields, reused across filter keystrokes for an unchanged result object. */
+type SearchFields = [string | undefined, string | undefined, string | undefined]
+const searchFields = new WeakMap<AgentResult, SearchFields>()
+
 /** An artifact's kind, from its media type and then its file name. */
-export function artifactKind(
-  artifact: Readonly<Pick<ArtifactSummary, 'mediaType' | 'filename'>>
-): ResultKind {
-  const media = artifact.mediaType.toLowerCase().split(';')[0]?.trim() ?? ''
+function extensionKind(filename: string): ResultKind | undefined {
+  for (const [pattern, kind] of EXTENSIONS) if (pattern.test(filename)) return kind
+  return undefined
+}
+
+function artifactKindOf(mediaType: string, filename: string): ResultKind {
+  const semicolon = mediaType.indexOf(';')
+  const media = (semicolon === -1 ? mediaType : mediaType.slice(0, semicolon)).trim().toLowerCase()
   if (media.startsWith('image/')) return KIND.image
   if (/presentation|powerpoint|keynote/.test(media)) return KIND.slides
   if (/spreadsheet|ms-excel|text\/(?:csv|tab-separated-values)/.test(media)) return KIND.spreadsheet
@@ -95,25 +106,45 @@ export function artifactKind(
   if (/(?:json|x-ndjson|yaml)$/.test(media)) return KIND.data
   if (/pdf$|msword|wordprocessing|opendocument\.text|text\/(?:plain|markdown|html)/.test(media)) {
     // A plain-text code file still reads as code by its name.
-    const named = EXTENSIONS.find(([pattern]) => pattern.test(artifact.filename))?.[1]
+    const named = extensionKind(filename)
     return named?.group === 'code' ? named : KIND.document
   }
-  return EXTENSIONS.find(([pattern]) => pattern.test(artifact.filename))?.[1] ?? KIND.file
+  return extensionKind(filename) ?? KIND.file
 }
 
-function httpsUrl(value: string | undefined): URL | undefined {
+export function artifactKind(
+  artifact: Readonly<Pick<ArtifactSummary, 'mediaType' | 'filename'>>
+): ResultKind {
+  return artifactKindOf(artifact.mediaType, artifact.filename)
+}
+
+function parseHttps(value: string | undefined): URL | undefined {
   if (!value) return undefined
+  const trimmed = value.trim()
+  // A URL needs a scheme; skipping the parse avoids throwing on ids and store paths.
+  if (!trimmed.includes(':')) return undefined
   try {
-    const url = new URL(value.trim())
+    const url = new URL(trimmed)
     return url.protocol !== 'https:' || url.username || url.password ? undefined : url
   } catch {
     return undefined
   }
 }
 
-/** An https address as given, to open; undefined for anything else. */
-function httpsHref(value: string | undefined): string | undefined {
-  return httpsUrl(value)?.toString()
+function httpsAddressOf(url: URL): string {
+  let text = url.toString()
+  const hash = url.hash
+  if (!/^#!?\//.test(hash)) {
+    // Same as `url.hash = ''; url.toString()`, without a second URL parse in the common case.
+    if (hash && text.endsWith(hash)) text = text.slice(0, -hash.length)
+    else if (!hash && text.endsWith('#')) text = text.slice(0, -1)
+    else if (hash) {
+      const clean = new URL(url.href)
+      clean.hash = ''
+      text = clean.toString()
+    }
+  }
+  return text.endsWith('/') && url.pathname !== '/' ? text.slice(0, -1) : text
 }
 
 /**
@@ -121,24 +152,20 @@ function httpsHref(value: string | undefined): string | undefined {
  * place within the page (`#section`, a sheet's `#gid=1`) is the same link; a route (`#/a`) is not.
  */
 export function httpsAddress(value: string | undefined): string | undefined {
-  const url = httpsUrl(value)
-  if (!url) return undefined
-  if (!/^#!?\//.test(url.hash)) url.hash = ''
-  const text = url.toString()
-  return text.endsWith('/') && url.pathname !== '/' ? text.slice(0, -1) : text
+  const url = parseHttps(value)
+  return url ? httpsAddressOf(url) : undefined
 }
 
-/** A link's title and kind from its address alone: Adea never fetches it to find out. */
-export function linkResult(address: string): Readonly<{ title: string; kind: ResultKind }> {
-  const url = new URL(address)
-  const parts = url.pathname.split('/').filter(Boolean).map(safeDecode)
+function linkResultOfUrl(url: URL): Readonly<{ title: string; kind: ResultKind }> {
+  const parts: string[] = []
+  for (const part of url.pathname.split('/')) if (part) parts.push(safeDecode(part))
   const host = url.hostname.replace(/^www\./, '')
-  const mergeRequest = url.pathname.match(/\/-\/merge_requests\/(\d+)/)
+  const mergeRequest = /\/-\/merge_requests\/(\d+)/.exec(url.pathname)
   if (mergeRequest) {
     const project = parts[parts.indexOf('-') - 1] ?? host
     return { title: `${project} !${mergeRequest[1]}`, kind: KIND.mergeRequest }
   }
-  const pull = url.pathname.match(/^\/[^/]+\/([^/]+)\/pull\/(\d+)/)
+  const pull = /^\/[^/]+\/([^/]+)\/pull\/(\d+)/.exec(url.pathname)
   if (pull) return { title: `${safeDecode(pull[1] ?? '')} #${pull[2]}`, kind: KIND.mergeRequest }
   if (host === 'docs.google.com') {
     const kind =
@@ -154,10 +181,13 @@ export function linkResult(address: string): Readonly<{ title: string; kind: Res
     return { title: name, kind: KIND.design }
   }
   const last = parts.at(-1)
-  const named = last
-    ? EXTENSIONS.find(([pattern]) => pattern.test(last))?.[1]
-    : (undefined as ResultKind | undefined)
+  const named = last ? extensionKind(last) : undefined
   return { title: last ? `${host}/${last}` : host, kind: named ?? KIND.link }
+}
+
+/** A link's title and kind from its address alone: Adea never fetches it to find out. */
+export function linkResult(address: string): Readonly<{ title: string; kind: ResultKind }> {
+  return linkResultOfUrl(new URL(address))
 }
 
 function safeDecode(value: string): string {
@@ -191,21 +221,41 @@ export function isAgentTask(
 
 const newer = (a: string, b: string) => (Date.parse(a) || 0) > (Date.parse(b) || 0)
 
-/** What an artifact Octy published says of itself, when it is one (adea#447). */
-export function octyResultOf(
+type OctyResult = Readonly<{
+  conversationRef?: string
+  url?: string
+  name?: string
+  urlObject?: URL
+}>
+
+function octyResultDetails(
   artifact: Readonly<Pick<ArtifactSummary, 'provenance'>>
-): Readonly<{ conversationRef?: string; url?: string; name?: string }> | undefined {
+): OctyResult | undefined {
   const provenance = artifact.provenance
   if (provenance?.['kind'] !== 'octy_result') return undefined
   const text = (key: string) =>
     typeof provenance[key] === 'string' ? (provenance[key] as string) : undefined
   const conversationRef = text('conversationRef')
-  const url = httpsHref(text('url'))
+  const urlObject = parseHttps(text('url'))
+  const url = urlObject?.toString()
   const name = text('name')
   return {
     ...(conversationRef ? { conversationRef } : {}),
-    ...(url ? { url } : {}),
+    ...(url ? { url, urlObject } : {}),
     ...(name ? { name } : {}),
+  }
+}
+
+/** What an artifact Octy published says of itself, when it is one (adea#447). */
+export function octyResultOf(
+  artifact: Readonly<Pick<ArtifactSummary, 'provenance'>>
+): Readonly<{ conversationRef?: string; url?: string; name?: string }> | undefined {
+  const details = octyResultDetails(artifact)
+  if (!details) return undefined
+  return {
+    ...(details.conversationRef ? { conversationRef: details.conversationRef } : {}),
+    ...(details.url ? { url: details.url } : {}),
+    ...(details.name ? { name: details.name } : {}),
   }
 }
 
@@ -231,16 +281,29 @@ export function buildAgentResults(
   const { workspaceId, agent, channelId } = input
   const tasks = new Map<string, TaskSummary>()
   for (const task of input.tasks) if (task.workspaceId === workspaceId) tasks.set(task.id, task)
-  const agentTasks = [...tasks.values()].filter((task) => isAgentTask(task, agent, channelId))
+
+  const taskStamps = new Map<TaskSummary, number>()
+  const taskStamp = (task: TaskSummary): number => {
+    const cached = taskStamps.get(task)
+    if (cached !== undefined) return cached
+    const stamp = Date.parse(task.updatedAt)
+    taskStamps.set(task, stamp)
+    return stamp
+  }
 
   // A Task's own references: an artifact id, its source reference, or a link.
-  const listedBy = new Map<string, TaskSummary>()
-  for (const task of agentTasks)
+  const listedBy = new Map<string, Readonly<{ task: TaskSummary; stamp: number }>>()
+  for (const task of tasks.values()) {
+    if (!isAgentTask(task, agent, channelId)) continue
+    let stamp: number | undefined
     for (const ref of task.artifactRefs) {
       const key = ref.trim()
+      if (!key) continue
+      if (stamp === undefined) stamp = taskStamp(task)
       const shown = listedBy.get(key)
-      if (key && (!shown || newer(task.updatedAt, shown.updatedAt))) listedBy.set(key, task)
+      if (!shown || (stamp || 0) > (shown.stamp || 0)) listedBy.set(key, { task, stamp })
     }
+  }
 
   // Every version of an artifact is the same result: the newest is shown.
   const artifacts = new Map<string, ArtifactSummary>()
@@ -262,19 +325,24 @@ export function buildAgentResults(
     const linked = artifact.taskId === undefined ? undefined : tasks.get(artifact.taskId)
     // Tied to a Task this viewer cannot read: hidden with it.
     if (artifact.taskId !== undefined && !linked) continue
-    const listing = listedBy.get(artifact.id) ?? listedBy.get(artifact.sourceArtifactRef.trim())
+    const sourceArtifactRef = artifact.sourceArtifactRef.trim()
+    const listingEntry = listedBy.get(artifact.id) ?? listedBy.get(sourceArtifactRef)
+    const listing = listingEntry?.task
+    const principal = artifact.sourcePrincipal
+    const principalIsAgent = principal.kind === 'agent'
+    const principalAgentId = principalIsAgent ? principal.agentId : undefined
+    const artifactAgentId = artifact.agentId
     const byAgent =
-      artifact.agentId === agent.id ||
-      (artifact.sourcePrincipal.kind === 'agent' && artifact.sourcePrincipal.agentId === agent.id)
+      artifactAgentId === agent.id || (principalIsAgent && principalAgentId === agent.id)
     const byOtherAgent =
-      (artifact.agentId !== undefined && artifact.agentId !== agent.id) ||
-      (artifact.sourcePrincipal.kind === 'agent' && artifact.sourcePrincipal.agentId !== agent.id)
+      (artifactAgentId !== undefined && artifactAgentId !== agent.id) ||
+      (principalIsAgent && principalAgentId !== agent.id)
     const fromAgentTask =
       linked !== undefined &&
       isAgentTask(linked, agent, channelId) &&
-      artifact.sourcePrincipal.kind !== 'user' &&
+      principal.kind !== 'user' &&
       !byOtherAgent
-    const octy = octyResultOf(artifact)
+    const octy = octyResultDetails(artifact)
     const fromConversation =
       octy !== undefined &&
       input.conversationRef !== undefined &&
@@ -286,45 +354,56 @@ export function buildAgentResults(
     else if (channelId) source = { kind: 'conversation', channelId, title: agent.name }
     else continue
     // A published link opens itself; a file on a machine has no address here.
-    const href = octy ? octy.url : httpsHref(artifact.location.reference)
-    const address = httpsAddress(href)
+    const hrefUrl = octy ? octy.urlObject : parseHttps(artifact.location.reference)
+    const href = hrefUrl?.toString()
+    const address = hrefUrl ? httpsAddressOf(hrefUrl) : undefined
     if (address) claimedLinks.add(address)
-    results.set(`artifact:${artifact.id}`, {
-      key: `artifact:${artifact.id}`,
+    const createdAt = artifact.createdAt
+    const resultKey = `artifact:${artifact.id}`
+    const result: AgentResult = {
+      key: resultKey,
       title: artifact.filename,
-      kind: octy?.url
-        ? linkResult(octy.url).kind
-        : artifactKind(octy?.name ? { ...artifact, filename: octy.name } : artifact),
+      kind: octy?.urlObject
+        ? linkResultOfUrl(octy.urlObject).kind
+        : artifactKindOf(artifact.mediaType, octy?.name ?? artifact.filename),
       source,
       ...(task?.projectId ? { projectId: task.projectId } : {}),
-      at: artifact.createdAt,
+      at: createdAt,
       ...(href ? (octy ? { href } : { href, download: artifact.filename }) : {}),
-    })
+    }
+    resultStamps.set(result, Date.parse(createdAt))
+    results.set(resultKey, result)
   }
 
   // Links a Task lists, once each, from the newest Task that lists them.
-  const links = new Map<string, Readonly<{ task: TaskSummary; ref: string }>>()
-  for (const [ref, task] of listedBy) {
-    const address = httpsAddress(ref)
+  const links = new Map<string, Readonly<{ task: TaskSummary; stamp: number; url: URL }>>()
+  for (const [ref, entry] of listedBy) {
+    const url = parseHttps(ref)
+    if (!url) continue
+    const address = httpsAddressOf(url)
     if (!address || claimedLinks.has(address)) continue
     const shown = links.get(address)
-    if (!shown || newer(task.updatedAt, shown.task.updatedAt)) links.set(address, { task, ref })
+    if (!shown || (entry.stamp || 0) > (shown.stamp || 0))
+      links.set(address, { task: entry.task, stamp: entry.stamp, url })
   }
-  for (const [address, { task, ref }] of links) {
-    const { title, kind } = linkResult(address)
-    results.set(`link:${address}`, {
-      key: `link:${address}`,
+  for (const [address, { task, stamp, url }] of links) {
+    const { title, kind } = linkResultOfUrl(url)
+    const resultKey = `link:${address}`
+    const result: AgentResult = {
+      key: resultKey,
       title,
       kind,
       source: { kind: 'task', taskId: task.id, title: task.title },
       ...(task.projectId ? { projectId: task.projectId } : {}),
       at: task.updatedAt,
-      href: httpsHref(ref) ?? address,
-    })
+      href: url.toString(),
+    }
+    resultStamps.set(result, stamp)
+    results.set(resultKey, result)
   }
 
   return [...results.values()].toSorted(
-    (a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || a.key.localeCompare(b.key)
+    (a, b) => (resultStamps.get(b) || 0) - (resultStamps.get(a) || 0) || a.key.localeCompare(b.key)
   )
 }
 
@@ -336,9 +415,11 @@ export function buildTaskResults(
   task: TaskSummary,
   artifacts: readonly ArtifactSummary[]
 ): readonly AgentResult[] {
-  const made = artifacts
-    .filter(({ taskId, sourcePrincipal }) => taskId === task.id && sourcePrincipal.kind !== 'user')
-    .map(({ id }) => id)
+  const refs = new Set(task.artifactRefs)
+  for (const artifact of artifacts) {
+    if (artifact.taskId === task.id && artifact.sourcePrincipal.kind !== 'user')
+      refs.add(artifact.id)
+  }
   return buildAgentResults({
     workspaceId: task.workspaceId,
     agent: TASK_AGENT,
@@ -348,7 +429,7 @@ export function buildTaskResults(
       {
         ...task,
         agentId: TASK_AGENT.id,
-        artifactRefs: [...new Set([...task.artifactRefs, ...made])],
+        artifactRefs: [...refs],
       },
     ],
   })
@@ -370,14 +451,18 @@ export function unresolvedArtifactRefs(
     limit: number
   }>
 ): readonly string[] {
-  const known = new Set(input.artifacts.map((artifact) => artifact.id))
+  const known = new Set<string>()
+  for (const artifact of input.artifacts) known.add(artifact.id)
   const wanted = new Set<string>()
+  const stop = Number.isFinite(input.limit) && input.limit > 0 ? Math.trunc(input.limit) : 0
   for (const task of input.tasks) {
     if (task.workspaceId !== input.workspaceId) continue
     if (!isAgentTask(task, input.agent, input.channelId)) continue
     for (const ref of task.artifactRefs) {
       const id = ref.trim().toLowerCase()
-      if (ARTIFACT_ID.test(id) && !known.has(id)) wanted.add(id)
+      if (id.length !== 36 || known.has(id) || wanted.has(id) || !ARTIFACT_ID.test(id)) continue
+      wanted.add(id)
+      if (stop > 0 && wanted.size >= stop) return [...wanted]
     }
   }
   return [...wanted].slice(0, input.limit)
@@ -416,26 +501,64 @@ export type ResultsFilter = Readonly<{
   projectId: string | 'all'
 }>
 
+function foldedSearchField(result: AgentResult, index: 0 | 1 | 2): string {
+  let fields = searchFields.get(result)
+  if (!fields) {
+    fields = [undefined, undefined, undefined]
+    searchFields.set(result, fields)
+  }
+  let value = fields[index]
+  if (value === undefined) {
+    value = foldSearchText(
+      index === 0 ? result.title : index === 1 ? result.source.title : result.kind.label
+    )
+    fields[index] = value
+  }
+  return value
+}
+
 /** The results that match the search words, kind chip and project. */
 export function filterResults(
   results: readonly AgentResult[],
   filter: ResultsFilter
 ): readonly AgentResult[] {
-  const words = filter.query.trim().split(/\s+/).filter(Boolean)
-  return results.filter(
-    (result) =>
-      (filter.group === 'all' || result.kind.group === filter.group) &&
-      (filter.projectId === 'all' || result.projectId === filter.projectId) &&
-      words.every(
-        (word) =>
-          matchesSearch(result.title, word) ||
-          matchesSearch(result.source.title, word) ||
-          matchesSearch(result.kind.label, word)
-      )
-  )
+  const rawQuery = filter.query.trim()
+  const words = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : undefined
+  const terms = words?.map(foldSearchText).filter((term) => term !== '')
+  const group = filter.group
+  const projectId = filter.projectId
+  if (group === 'all' && projectId === 'all' && (!terms || terms.length === 0)) return results
+  const selected: AgentResult[] = []
+  for (const result of results) {
+    if (group !== 'all' && result.kind.group !== group) continue
+    if (projectId !== 'all' && result.projectId !== projectId) continue
+    let matched = true
+    if (terms) {
+      for (const term of terms) {
+        if (
+          !foldedSearchField(result, 0).includes(term) &&
+          !foldedSearchField(result, 1).includes(term) &&
+          !foldedSearchField(result, 2).includes(term)
+        ) {
+          matched = false
+          break
+        }
+      }
+    }
+    if (matched) selected.push(result)
+  }
+  return selected
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+function resultStamp(result: AgentResult): number {
+  const cached = resultStamps.get(result)
+  if (cached !== undefined) return cached
+  const stamp = Date.parse(result.at)
+  resultStamps.set(result, stamp)
+  return stamp
+}
 
 /** This week (the last seven days) and Earlier. */
 export function groupResultsByWeek(
@@ -444,15 +567,17 @@ export function groupResultsByWeek(
 ): Readonly<{ thisWeek: readonly AgentResult[]; earlier: readonly AgentResult[] }> {
   const thisWeek: AgentResult[] = []
   const earlier: AgentResult[] = []
-  for (const result of results)
-    (now.getTime() - (Date.parse(result.at) || 0) < WEEK_MS ? thisWeek : earlier).push(result)
+  const nowMs = now.getTime()
+  for (const result of results) {
+    ;(nowMs - (resultStamp(result) || 0) < WEEK_MS ? thisWeek : earlier).push(result)
+  }
   return { thisWeek, earlier }
 }
 
-/** `now`, `5m`, `3h`, `2d` within the week, then `Dec 11` (with the year when it differs). */
-export function resultAge(iso: string, now: Date = new Date()): string {
-  const at = new Date(iso)
-  const elapsed = now.getTime() - at.getTime()
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function formatAge(stamp: number, now: Date): string {
+  const elapsed = now.getTime() - stamp
   if (!Number.isFinite(elapsed)) return ''
   const minutes = Math.floor(elapsed / 60_000)
   if (minutes < 1) return 'now'
@@ -460,15 +585,118 @@ export function resultAge(iso: string, now: Date = new Date()): string {
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `${hours}h`
   if (elapsed < WEEK_MS) return `${Math.floor(hours / 24)}d`
-  return at.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  })
+  const at = new Date(stamp)
+  const year = at.getFullYear()
+  if (year <= 0) {
+    return at.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      ...(year === now.getFullYear() ? {} : { year: 'numeric' }),
+    })
+  }
+  const month = MONTHS[at.getMonth()]
+  const day = at.getDate()
+  return year === now.getFullYear() ? `${month} ${day}` : `${month} ${day}, ${year}`
 }
+
+/** `now`, `5m`, `3h`, `2d` within the week, then `Dec 11` (with the year when it differs). */
+export function resultAge(iso: string, now: Date = new Date()): string {
+  return formatAge(Date.parse(iso), now)
+}
+
+/** The age of a built result, reusing its parsed timestamp. */
+export function resultAgeOf(result: AgentResult, now: Date = new Date()): string {
+  return formatAge(resultStamp(result), now)
+}
+
+const GROUP_BIT: Readonly<Record<ResultGroup, number>> = {
+  documents: 1,
+  code: 2,
+  designs: 4,
+  data: 8,
+  other: 16,
+}
+const ALL_GROUP_BITS = 31
 
 /** The groups that have results, in chip order. */
 export function presentGroups(results: readonly AgentResult[]): readonly ResultGroup[] {
-  const present = new Set(results.map((result) => result.kind.group))
-  return RESULT_GROUPS.filter((group) => present.has(group))
+  let bits = 0
+  for (const result of results) {
+    bits |= GROUP_BIT[result.kind.group]
+    if (bits === ALL_GROUP_BITS) break
+  }
+  const present: ResultGroup[] = []
+  for (const group of RESULT_GROUPS) if (bits & GROUP_BIT[group]) present.push(group)
+  return present
+}
+
+function sameResultSource(a: ResultSource, b: ResultSource): boolean {
+  if (a === b) return true
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'task') return b.kind === 'task' && a.taskId === b.taskId && a.title === b.title
+  return b.kind === 'conversation' && a.channelId === b.channelId && a.title === b.title
+}
+
+function sameResult(a: AgentResult, b: AgentResult): boolean {
+  if (a === b) return true
+  return (
+    a.key === b.key &&
+    a.title === b.title &&
+    a.at === b.at &&
+    a.projectId === b.projectId &&
+    a.href === b.href &&
+    a.download === b.download &&
+    a.kind.label === b.kind.label &&
+    a.kind.group === b.kind.group &&
+    a.kind.icon === b.kind.icon &&
+    sameResultSource(a.source, b.source)
+  )
+}
+
+/**
+ * Keeps the result objects (and array) a previous projection already holds when a fresh build
+ * produces the same entry. A keyed list then updates only the rows that actually changed.
+ */
+export function reconcileAgentResults(
+  previous: readonly AgentResult[] | undefined,
+  next: readonly AgentResult[]
+): readonly AgentResult[] {
+  if (!previous) return next
+  if (previous.length === 0) return next.length === 0 ? previous : next
+  if (next.length === 0) return next
+  if (previous.length === next.length) {
+    let sameKeys = true
+    for (let index = 0; index < next.length; index += 1) {
+      if (previous[index]!.key !== next[index]!.key) {
+        sameKeys = false
+        break
+      }
+    }
+    if (sameKeys) {
+      let changed = false
+      const out: AgentResult[] = []
+      for (let index = 0; index < next.length; index += 1) {
+        const old = previous[index]!
+        const item = next[index]!
+        if (sameResult(old, item)) out[index] = old
+        else {
+          out[index] = item
+          changed = true
+        }
+      }
+      return changed ? out : previous
+    }
+  }
+  const byKey = new Map<string, AgentResult>()
+  for (const old of previous) byKey.set(old.key, old)
+  const out: AgentResult[] = []
+  let unchanged = next.length === previous.length
+  for (let index = 0; index < next.length; index += 1) {
+    const item = next[index]!
+    const old = byKey.get(item.key)
+    const kept = old && sameResult(old, item) ? old : item
+    out[index] = kept
+    if (kept !== previous[index]) unchanged = false
+  }
+  return unchanged ? previous : out
 }
