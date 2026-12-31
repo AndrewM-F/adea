@@ -1176,11 +1176,13 @@ export function ownsKeyring(
 export async function verifiedRelayKeyring(
   input: KeyringInput & Readonly<{ minimumRevision?: number }>
 ): Promise<AuthorizedSenderKeyring> {
+  const pinned = await pinnedGenesisKey(input.pairing)
+  const head = acceptedHead(input.statePath, input.pairing)
   const stored = await readKeyring(
     input.statePath,
-    await pinnedGenesisKey(input.pairing),
+    pinned,
     input.pairing.controlPlaneWorkspaceId,
-    acceptedHead(input.statePath, input.pairing)
+    head
   )
   const trusted = typeof stored === 'object' ? stored : undefined
   let fetched: AuthorizedSenderKeyring | undefined
@@ -1188,7 +1190,8 @@ export async function verifiedRelayKeyring(
     fetched = await verifyRelayKeyringAnswer(
       input,
       (await readRelayKeyring(input))?.keyring,
-      trusted
+      trusted,
+      { pinned }
     )
   } catch (error) {
     if (!trusted) throw error
@@ -1334,25 +1337,66 @@ function revisionOf(keyring: unknown): number | undefined {
   return typeof revision === 'number' && Number.isSafeInteger(revision) ? revision : undefined
 }
 
+/** Bounded cache of successful direct verifications, keyed by every input of the pure check. */
+const VERIFIED_RELAY_KEYRING_ANSWERS_MAX = 32
+const verifiedRelayKeyringAnswers = new Map<string, AuthorizedSenderKeyring>()
+
+async function verifyCachedRelayKeyringAnswer(
+  input: KeyringInput & Readonly<{ minimumRevision?: number }>,
+  keyring: unknown,
+  trusted: AuthorizedSenderKeyring | undefined,
+  base: Readonly<{
+    pinned: Awaited<ReturnType<typeof pinnedGenesisKey>>
+    workspaceId: string
+    minimumRevision?: number
+    head?: KeyringHead
+  }>
+): Promise<AuthorizedSenderKeyring> {
+  const cacheKey = JSON.stringify([
+    keyring,
+    base.pinned.primaryDeviceId,
+    base.pinned.keyId,
+    base.pinned.publicKey,
+    base.workspaceId,
+    input.minimumRevision ?? null,
+    base.head ?? null,
+    trusted ?? null,
+  ])
+  const cached = verifiedRelayKeyringAnswers.get(cacheKey)
+  if (cached !== undefined) {
+    verifiedRelayKeyringAnswers.delete(cacheKey)
+    verifiedRelayKeyringAnswers.set(cacheKey, cached)
+    return structuredClone(cached)
+  }
+  const verified = await verifyAuthorizedSenderKeyring({
+    ...base,
+    keyring,
+    ...(trusted === undefined ? {} : { trusted }),
+  })
+  verifiedRelayKeyringAnswers.set(cacheKey, structuredClone(verified))
+  if (verifiedRelayKeyringAnswers.size > VERIFIED_RELAY_KEYRING_ANSWERS_MAX)
+    verifiedRelayKeyringAnswers.delete(verifiedRelayKeyringAnswers.keys().next().value!)
+  return verified
+}
+
 async function verifyRelayKeyringAnswer(
   input: KeyringInput & Readonly<{ minimumRevision?: number }>,
   keyring: unknown,
-  trusted?: AuthorizedSenderKeyring
+  trusted?: AuthorizedSenderKeyring,
+  known?: Readonly<{ pinned: Awaited<ReturnType<typeof pinnedGenesisKey>> }>
 ) {
+  const pinned = known ? known.pinned : await pinnedGenesisKey(input.pairing)
+  // Read the accepted head after the awaited answer: a concurrent read may have kept a newer
+  // revision while this one was in flight, and this answer must extend that head too.
   const head = acceptedHead(input.statePath, input.pairing)
   const base = {
-    pinned: await pinnedGenesisKey(input.pairing),
+    pinned,
     workspaceId: input.pairing.controlPlaneWorkspaceId,
     ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
     ...(head === undefined ? {} : { head }),
   }
   const from = keyringPathFrom(trusted, head, keyring)
-  if (from === undefined)
-    return verifyAuthorizedSenderKeyring({
-      ...base,
-      keyring,
-      ...(trusted === undefined ? {} : { trusted }),
-    })
+  if (from === undefined) return verifyCachedRelayKeyringAnswer(input, keyring, trusted, base)
   // More than one revision on: walk the revisions in between, a page at a time, so every step's
   // `previousKeyringDigest` link is checked (CP190-F46). A gap Adea does not fill is refused.
   const target = revisionOf(keyring)!
@@ -1425,11 +1469,26 @@ export function seedPairingKeyringHead(statePath: string, pairing: PiDevicePairi
 }
 
 /** The genesis key this machine pinned when it paired (relay-pin.ts), as the protocol takes it. */
+const PINNED_GENESIS_KEY_IDS_MAX = 64
+const pinnedGenesisKeyIds = new Map<string, Promise<string>>()
+
 export async function pinnedGenesisKey(pairing: PiDevicePairing) {
+  const { primaryDeviceId, primarySigningPublicKey } = pairing.relay
+  const cacheKey = `${primaryDeviceId}\n${primarySigningPublicKey}`
+  let keyId = pinnedGenesisKeyIds.get(cacheKey)
+  if (keyId === undefined) {
+    keyId = relaySigningKeyId('device', primarySigningPublicKey)
+    if (pinnedGenesisKeyIds.size >= PINNED_GENESIS_KEY_IDS_MAX)
+      pinnedGenesisKeyIds.delete(pinnedGenesisKeyIds.keys().next().value!)
+    pinnedGenesisKeyIds.set(cacheKey, keyId)
+    keyId.catch(() => {
+      if (pinnedGenesisKeyIds.get(cacheKey) === keyId) pinnedGenesisKeyIds.delete(cacheKey)
+    })
+  }
   return {
-    primaryDeviceId: pairing.relay.primaryDeviceId,
-    keyId: await relaySigningKeyId('device', pairing.relay.primarySigningPublicKey),
-    publicKey: pairing.relay.primarySigningPublicKey,
+    primaryDeviceId,
+    keyId: await keyId,
+    publicKey: primarySigningPublicKey,
   }
 }
 
@@ -1556,7 +1615,8 @@ export async function managedKeyring(
       const fetched = await verifyRelayKeyringAnswer(
         input,
         (await readRelayKeyring(input))?.keyring,
-        keyring
+        keyring,
+        { pinned }
       )
       if (!keyring || fetched.revision > keyring.revision) {
         keyring = fetched
