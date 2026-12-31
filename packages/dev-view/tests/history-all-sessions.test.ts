@@ -271,6 +271,34 @@ describe('buildAllSessionsView', () => {
     expect(previews(buildAllSessionsView(scan, 'terminal', RESULT_PAGE))).toEqual(original)
   })
 
+  test('a same-length live override replacement updates both search and recent prompts', () => {
+    const scan = scanOf({
+      sessions: [sessionOf('a')],
+      events: { a: [eventOf('a', 1, { payload: { text: 'saved scan' } })] },
+    })
+    const live: RuntimeEvent[] = [
+      eventOf('a', 9, { payload: { text: 'live first' } }),
+      eventOf('a', 10, { payload: { text: 'live middle' } }),
+      eventOf('a', 11, { payload: { text: 'live last' } }),
+    ]
+    const override = new Map<string, readonly RuntimeEvent[]>([['a', live]])
+    expect(previews(buildAllSessionsView(scan, '', RESULT_PAGE, override))).toEqual({
+      a: ['live last', 'live middle', 'live first'],
+    })
+    expect(buildAllSessionsView(scan, 'live middle', RESULT_PAGE, override).total).toBe(1)
+
+    // A caller-owned override may change a middle element without changing length or endpoints.
+    live[1] = eventOf('a', 10, { payload: { text: 'replacement prompt' } })
+    expect(buildAllSessionsView(scan, 'replacement prompt', RESULT_PAGE, override).total).toBe(1)
+    expect(buildAllSessionsView(scan, 'live middle', RESULT_PAGE, override).total).toBe(0)
+    expect(previews(buildAllSessionsView(scan, '', RESULT_PAGE, override))).toEqual({
+      a: ['live last', 'replacement prompt', 'live first'],
+    })
+    expect(previews(buildAllSessionsView(scan, '', RESULT_PAGE))).toEqual({
+      a: ['saved scan'],
+    })
+  })
+
   test('pages 1,000 matches 50 at a time and stops at the cap with the total kept', () => {
     const rows = Array.from({ length: 4_812 }, (_, index) =>
       eventOf('a', index + 1, { payload: { text: `deploy note ${index}` } })

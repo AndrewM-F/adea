@@ -299,7 +299,9 @@ function withOverrides(
       earlier = (source ?? []).filter((event) => event.generation < current)
       cached.byGeneration.set(current, earlier)
     }
-    events.set(id, earlier.length > 0 ? [...earlier, ...fresher] : fresher)
+    // Caller-owned live windows need a fresh snapshot even without earlier generations:
+    // the search cache treats retained arrays as immutable between keystrokes.
+    events.set(id, [...earlier, ...fresher])
   }
   return events
 }
