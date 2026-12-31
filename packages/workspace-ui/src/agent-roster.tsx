@@ -56,6 +56,7 @@ import type { ExternalAgentService } from './external-agent-connect'
 import type { WorkspaceSettingsProvider } from './platform'
 import { EXTERNAL_PROVIDER_LABELS, EXTERNAL_PROVIDERS } from './external-agent-labels'
 import { keyedRows } from './keyed-rows'
+import { type LinkableProvider, projectAgentRoster, sameAgentSummary } from './agent-roster-model'
 import { profilePhotoFromFile } from './local-profile'
 import { agentSetupBlocked, useModelSetup } from './model-setup'
 import { createOnce } from './kept-request-keys'
@@ -601,8 +602,21 @@ function AgentRosterCard(props: {
 }
 
 // Made once: a card drawn anew at each agents read would drop the focus the Connect dialog gives back.
-const LINKABLE_PROVIDERS = EXTERNAL_PROVIDERS.flatMap(({ provider, name, detail }) =>
-  provider ? [{ provider, name, detail }] : []
+const LINKABLE_PROVIDERS: readonly LinkableProvider<ExternalProvider>[] =
+  EXTERNAL_PROVIDERS.flatMap(({ provider, name, detail }) =>
+    provider ? [{ provider, name, detail }] : []
+  )
+// A provider card list per mask of providers whose link is ready, so the cards keep their identity
+// and <For> does not reconcile them when a refresh changes only an agent.
+const UNCONNECTED_PROVIDERS_BY_MASK = Array.from(
+  { length: 1 << LINKABLE_PROVIDERS.length },
+  (_, mask) => {
+    const unconnected = []
+    for (let index = 0; index < LINKABLE_PROVIDERS.length; index++) {
+      if ((mask & (1 << index)) === 0) unconnected.push(LINKABLE_PROVIDERS[index]!)
+    }
+    return unconnected
+  }
 )
 
 export function AgentRoster(props: Props) {
@@ -637,27 +651,18 @@ export function AgentRoster(props: Props) {
     createOpening++
     setCreating(false)
   }
-  // Keyed by agent id: an agents refetch updates cards in place instead of
-  // remounting the grid on every new object identity.
-  // ADEA's own agents always come first; agents that live with a provider follow them.
-  const orderedAgents = createMemo(() => [
-    ...props.agents.filter((agent) => !agent.external),
-    ...props.agents.filter((agent) => agent.external),
-  ])
+  // One pass over the agents orders them and finds the providers whose link is answered. ADEA's
+  // own agents always come first; agents that live with a provider follow them.
+  const rosterProjection = createMemo(() => projectAgentRoster(props.agents, LINKABLE_PROVIDERS))
   // Every provider that can be linked from this machine and has no connected link yet gets its
   // own switched-off card after the agents, so the connections Adea supports are in plain sight.
   // Only a link the agent answered through (ready) takes the card away: a link still waiting for
   // its setup keeps it, so the card is never lost to a setup that was started and left.
   // The cards show in every workspace; where this machine cannot link one (a signed-in workspace
   // Adea serves), Connect says so instead of the cards going missing.
-  const unconnectedProviders = createMemo(() => {
-    const linked = new Set(
-      props.agents.flatMap((agent) =>
-        agent.external?.state === 'ready' ? [agent.external.provider] : []
-      )
-    )
-    return LINKABLE_PROVIDERS.filter((entry) => !linked.has(entry.provider))
-  })
+  const unconnectedProviders = createMemo(
+    () => UNCONNECTED_PROVIDERS_BY_MASK[rosterProjection().linkedProviderMask] ?? LINKABLE_PROVIDERS
+  )
   const openConnect = (provider: ExternalProvider) => setConnecting({ provider })
   // The workspace's named model profiles, read each time a form that picks one opens: what was
   // read before may miss a change, or say no Agent uses a profile that was just picked.
@@ -702,10 +707,10 @@ export function AgentRoster(props: Props) {
       : undefined
   const profileList = () => (props.modelProfiles ? modelProfileList() : undefined)
   const agentRows = keyedRows(
-    () => orderedAgents(),
+    () => rosterProjection().orderedAgents,
     (agent) => agent.id,
     // Not by updatedAt: a deleted named profile and a profile check change an Agent without it.
-    (previous, next) => previous === next
+    sameAgentSummary
   )
   const renderAgent = (agent: Accessor<AgentSummary>) => (
     <AgentRosterCard
