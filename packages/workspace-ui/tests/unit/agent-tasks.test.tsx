@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import type { TaskSummary } from '@adea-ai/types'
 import { clearRecordedToasts, recordedTitles } from './toast-recorder'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -19,6 +19,7 @@ afterEach(() => {
   document.body.innerHTML = ''
   window.localStorage.clear()
   clearRecordedToasts()
+  setSystemTime()
 })
 afterAll(async () => {
   await GlobalRegistrator.unregister()
@@ -2308,4 +2309,143 @@ test('a task that waits on the person with no steps says so once', async () => {
   await until(() => document.querySelector('[data-task-step="waiting"]') !== null, 'the step')
   const step = document.querySelector('[data-task-step="waiting"]')!
   expect(step.textContent!.split('Waiting on you')).toHaveLength(2)
+})
+
+test('a re-read list reuses follow-up rows, while a real status change redraws only that task', async () => {
+  const dueAt = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString()
+  const reads = { task: 0, note: 0 }
+  const wrap = (entry: TaskSummary) =>
+    new Proxy(entry, {
+      get(target, key, receiver) {
+        reads.task += 1
+        return Reflect.get(target, key, receiver)
+      },
+    })
+  const raw = Array.from({ length: 60 }, (_, index) =>
+    task({
+      id: index % 2 === 0 ? `normal-${index}` : `follow-${index}`,
+      lifecycleState: index % 2 === 0 ? 'in_progress' : 'in_review',
+      ...(index % 2 === 0
+        ? {}
+        : {
+            followUps: [
+              {
+                id: `follow-up-${index}`,
+                title: `Check backup ${index}`,
+                dueAt,
+                state: 'scheduled',
+                author: 'agent',
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          }),
+    })
+  )
+  const entries = raw.map(wrap)
+  const { tasks, setList } = source(entries)
+  const pending = { ...quietClient, getFollowedLeadTurns: () => new Promise(() => {}) }
+  const timeFormat = spyOn(Date.prototype, 'toLocaleTimeString')
+  const dateFormat = spyOn(Date.prototype, 'toLocaleDateString')
+  try {
+    mount({
+      client: pending as never,
+      tasks: {
+        ...tasks,
+        note: () => {
+          reads.note += 1
+          return undefined
+        },
+      },
+    })
+    await until(() => row('normal-0') !== null && row('follow-1') !== null, 'the first page')
+    await promisesSettled()
+    const kept = row('follow-1')!
+    const keptNormal = row('normal-2')!
+    timeFormat.mockClear()
+    dateFormat.mockClear()
+    reads.task = 0
+    reads.note = 0
+
+    // An unchanged re-read reuses every row and formats no follow-up clock text.
+    setList(entries.slice())
+    await promisesSettled()
+    expect(row('follow-1')).toBe(kept)
+    expect(row('normal-2')).toBe(keptNormal)
+    expect(row('follow-1')!.textContent).toContain('Next check')
+    expect(timeFormat).not.toHaveBeenCalled()
+    expect(dateFormat).not.toHaveBeenCalled()
+    expect(reads.note).toBe(entries.length)
+    expect(reads.task).toBeLessThanOrEqual(entries.length * 4)
+
+    // One changed task projects one row; unchanged follow-up rows keep their DOM and text.
+    timeFormat.mockClear()
+    dateFormat.mockClear()
+    reads.task = 0
+    reads.note = 0
+    const changed = wrap({ ...raw[0]!, lifecycleState: 'in_review', title: 'Changed task' })
+    const next = entries.slice()
+    next[0] = changed
+    setList(next)
+    await until(() => row('normal-0')?.textContent?.includes('Changed task'), 'the changed row')
+    expect(row('normal-0')?.dataset.taskStatus).toBe('ready_for_review')
+    expect(row('follow-1')).toBe(kept)
+    expect(row('normal-2')).toBe(keptNormal)
+    expect(row('follow-1')!.textContent).toContain('Next check')
+    expect(timeFormat).not.toHaveBeenCalled()
+    expect(dateFormat).not.toHaveBeenCalled()
+    expect(reads.note).toBe(entries.length)
+    expect(reads.task).toBeLessThanOrEqual(entries.length * 6)
+  } finally {
+    timeFormat.mockRestore()
+    dateFormat.mockRestore()
+  }
+})
+
+test('a follow-up waiting on the clock updates its row when the time passes', async () => {
+  const dueAt = new Date(Date.now() - 2 * 60_000).toISOString()
+  const realSetInterval = globalThis.setInterval
+  let clockTick: (() => void) | undefined
+  const timer = spyOn(globalThis, 'setInterval').mockImplementation(((
+    callback: () => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (ms === 30_000) {
+      clockTick = callback
+      return 0 as never
+    }
+    return realSetInterval(callback, ms, ...args)
+  }) as typeof setInterval)
+  try {
+    const { tasks } = source([
+      task({
+        id: 'held',
+        title: 'Back up the tweet bot',
+        lifecycleState: 'in_review',
+        followUps: [
+          {
+            id: 'follow-up-held',
+            title: 'Check backup',
+            dueAt,
+            state: 'scheduled',
+            author: 'agent',
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    ])
+    mount({ tasks })
+    await until(() => row('held')?.textContent?.includes('2 min late'), 'the late check')
+    const kept = row('held')!
+    setSystemTime(new Date(Date.now() + 61_000))
+    clockTick?.()
+    await until(
+      () => row('held')?.textContent?.includes('3 min late'),
+      'the check one minute later'
+    )
+    expect(row('held')).toBe(kept)
+    expect(row('held')?.dataset.taskStatus).toBe('on_hold')
+  } finally {
+    timer.mockRestore()
+  }
 })
