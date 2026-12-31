@@ -34,6 +34,7 @@ import {
   readSync,
   renameSync,
   rmSync,
+  statSync,
   type Stats,
 } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -355,11 +356,53 @@ export function createAppInstaller(
   const hashBuffer = Buffer.allocUnsafe(64 * 1024)
   /** Saved records this ADEA can't use: written back as they are, and their packages stay. */
   let unusable: Record<string, unknown> = {}
+  /**
+   * The parsed list and the file stamp it came from. Warm status, load and install calls read the
+   * same file many times; reparsing every unchanged copy is pure work. Atomic saves change the inode,
+   * and an in-place edit changes size or timestamps, so a changed file is still read again.
+   */
+  let cachedState:
+    | Readonly<{
+        stamp: string
+        state: StateFile
+        unusable: Record<string, unknown>
+      }>
+    | undefined
+
+  function stateStamp(): string | undefined {
+    try {
+      const stat = statSync(stateFile)
+      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+    } catch {
+      return undefined
+    }
+  }
+
+  /** A copy callers may mutate without changing the cached snapshot. */
+  function copyState(state: StateFile): StateFile {
+    return {
+      ...state,
+      apps: { ...state.apps },
+      sequences: { ...state.sequences },
+      ...(state.catalogProofs ? { catalogProofs: { ...state.catalogProofs } } : {}),
+      ...(state.catalogChecks ? { catalogChecks: { ...state.catalogChecks } } : {}),
+      ...(state.revokedRemovals ? { revokedRemovals: [...state.revokedRemovals] } : {}),
+      removedDefaults: [...state.removedDefaults],
+    }
+  }
 
   function readState(): StateFile {
-    unusable = {}
-    if (!existsSync(stateFile))
+    const stamp = stateStamp()
+    if (stamp === undefined) {
+      cachedState = undefined
+      unusable = {}
       return { schemaVersion: 1, apps: {}, sequences: {}, removedDefaults: [] }
+    }
+    if (cachedState?.stamp === stamp) {
+      unusable = cachedState.unusable
+      return copyState(cachedState.state)
+    }
+    unusable = {}
     const text = readFileSync(stateFile, 'utf8')
     let raw: unknown
     try {
@@ -378,10 +421,12 @@ export function createAppInstaller(
       unusable = Object.fromEntries(Object.entries(apps).filter(([id]) => !(id in state.apps)))
       if (!isRecord(raw.sequences)) state.sequences = {}
       if (!Array.isArray(raw.removedDefaults)) state.removedDefaults = []
+      cachedState = { stamp, state: copyState(state), unusable: { ...unusable } }
       return state
     }
     // Damaged, or written by a newer Adea: set aside rather than keep Adea from starting. The apps
     // install again and find their data.
+    cachedState = undefined
     renameSync(stateFile, `${stateFile}.damaged`)
     return { schemaVersion: 1, apps: {}, sequences: {}, removedDefaults: [] }
   }
@@ -389,6 +434,9 @@ export function createAppInstaller(
   function writeState(state: StateFile): void {
     const saved = { ...state, apps: { ...unusable, ...state.apps } }
     writeFileDurably(stateFile, `${JSON.stringify(saved, null, 2)}\n`)
+    // Another writer may atomically replace the file before a stamp could be taken; load the
+    // actual file on the next read and cache that instead of stamping this saved copy.
+    cachedState = undefined
   }
 
   function packageDir(id: string, version: string): string {
@@ -869,8 +917,8 @@ export function createAppInstaller(
       return next
     },
     /** Checks the installed files before loading a module or running a sidecar. */
-    verify(id: string): Readonly<{ ok: true } | { ok: false; path: string }> {
-      const app = isAppId(id) ? readState().apps[id] : undefined
+    verify(id: string, known?: InstalledApp): Readonly<{ ok: true } | { ok: false; path: string }> {
+      const app = isAppId(id) ? (known?.id === id ? known : readState().apps[id]) : undefined
       return app ? verifyPackage(app) : { ok: false, path: '' }
     },
     /** Streams the exact regular file that passed verification. */

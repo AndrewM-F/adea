@@ -4,6 +4,7 @@
 // keys are unverified. Tokens live in the OS credential store, never in the
 // sources file, and are sent only to the source's own origin (fetch.ts).
 import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
@@ -171,6 +172,25 @@ export function createAppSourceStore(
   options: Readonly<{ root: string; builtIn: readonly AppSource[]; vault: VaultKeyStore }>
 ) {
   const file = join(options.root, 'sources.json')
+  let listCache: Readonly<{ stamp: string; sources: readonly AppSource[] }> | undefined
+
+  /** The sources file's identity; an unchanged file keeps its parsed sources. */
+  function listStamp(): string {
+    try {
+      const stat = statSync(file)
+      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
+    } catch {
+      return 'missing'
+    }
+  }
+
+  function listSources(): readonly AppSource[] {
+    const stamp = listStamp()
+    if (listCache?.stamp === stamp) return listCache.sources
+    const sources = Object.freeze([...options.builtIn, ...parsed(saved().entries)])
+    listCache = { stamp, sources }
+    return sources
+  }
 
   /** The saved entries, also the ones this ADEA doesn't understand, and the way to replace them. */
   function saved() {
@@ -191,15 +211,16 @@ export function createAppSourceStore(
 
   return Object.freeze({
     list(): readonly AppSource[] {
-      return [...options.builtIn, ...parsed(saved().entries)]
+      return [...listSources()]
     },
     get(id: string): AppSource | undefined {
-      return this.list().find((source) => source.id === id)
+      return listSources().find((source) => source.id === id)
     },
     /** Adds or replaces a private source; the token, when given, goes to the credential store. */
     add(source: AppSource, token: string | null): void {
       if (options.builtIn.some((builtIn) => builtIn.id === source.id))
         throw new Error('source_reserved')
+      listCache = undefined
       const { entries, write } = saved()
       const existing = parsed(entries).find((item) => item.id === source.id)
       // A saved token goes before a new address is saved, so it is never sent there. One may also
@@ -216,6 +237,7 @@ export function createAppSourceStore(
     },
     remove(id: string): void {
       if (options.builtIn.some((builtIn) => builtIn.id === id)) throw new Error('source_reserved')
+      listCache = undefined
       const { entries, write } = saved()
       write(without(entries, id))
       options.vault.delete(APP_SOURCE_TOKEN_SERVICE, id)
