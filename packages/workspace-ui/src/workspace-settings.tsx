@@ -160,6 +160,43 @@ function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => v
   )
 }
 
+function sameWorkspaceLogo(
+  previous: WorkspaceSummary['logo'],
+  next: WorkspaceSummary['logo']
+): boolean {
+  if (previous === next) return true
+  if (previous.kind !== next.kind) return false
+  const previousValue = 'value' in previous ? previous.value : undefined
+  const nextValue = 'value' in next ? next.value : undefined
+  return previousValue === nextValue
+}
+
+/** Whether a refreshed workspace row would show or hand on anything different. */
+function sameWorkspaceSummary(previous: WorkspaceSummary, next: WorkspaceSummary): boolean {
+  return (
+    previous === next ||
+    (previous.id === next.id &&
+      previous.name === next.name &&
+      previous.accent === next.accent &&
+      sameWorkspaceLogo(previous.logo, next.logo) &&
+      previous.scene === next.scene &&
+      previous.sortOrder === next.sortOrder &&
+      previous.updatedAt === next.updatedAt &&
+      previous.version === next.version &&
+      previous.canDelete === next.canDelete &&
+      previous.canArchive === next.canArchive &&
+      previous.canEdit === next.canEdit &&
+      previous.isPersonal === next.isPersonal &&
+      previous.deletionPending === next.deletionPending &&
+      previous.tasksReadOnly === next.tasksReadOnly)
+  )
+}
+
+function workspaceRowDescription(isCurrent: boolean, isPersonal: boolean | undefined): string {
+  if (isCurrent) return isPersonal ? 'Current workspace · Home' : 'Current workspace'
+  return isPersonal ? 'Home' : ''
+}
+
 /**
  * The directory of the member's workspaces: which one the app is showing, a
  * way to switch or add one, and a shortcut into a workspace's own settings.
@@ -172,6 +209,14 @@ function WorkspaceDirectory(props: {
   onCustomize: (workspace: WorkspaceSummary) => void
   onSwitch?: (workspace: WorkspaceSummary) => void | Promise<unknown>
 }) {
+  // Keyed by workspace id: a workspaces refresh returns fresh objects, so <For>
+  // over them would replace every row and drop focus. Rows keep their DOM and
+  // only bindings of a workspace whose fields changed update.
+  const workspaceRows = keyedRows(
+    () => props.workspaces,
+    (workspace) => workspace.id,
+    sameWorkspaceSummary
+  )
   return (
     <Section
       title="Workspaces"
@@ -184,32 +229,30 @@ function WorkspaceDirectory(props: {
       }
     >
       <ul class="divide-y divide-border" aria-label="Workspaces">
-        <For each={props.workspaces}>
-          {(workspace) => (
-            <li data-workspace-id={workspace.id}>
+        <For each={workspaceRows()}>
+          {(entry) => (
+            <li data-workspace-id={entry.key}>
               <SettingsRow
-                label={workspace.name}
-                description={[
-                  workspace.id === props.current.id ? 'Current workspace' : undefined,
-                  workspace.isPersonal ? 'Home' : undefined,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+                label={entry.item().name}
+                description={workspaceRowDescription(
+                  entry.key === props.current.id,
+                  entry.item().isPersonal
+                )}
               >
                 <div class="flex items-center gap-2">
                   <WorkspaceIdentityMark
-                    accent={workspace.accent}
-                    logo={workspace.logo}
-                    name={workspace.name}
+                    accent={entry.item().accent}
+                    logo={entry.item().logo}
+                    name={entry.item().name}
                     size="sm"
                   />
-                  <Show when={workspace.id !== props.current.id && props.onSwitch}>
+                  <Show when={entry.key !== props.current.id && props.onSwitch}>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      aria-label={`Open ${workspace.name}`}
-                      onClick={() => void props.onSwitch?.(workspace)}
+                      aria-label={`Open ${entry.item().name}`}
+                      onClick={() => void props.onSwitch?.(entry.item())}
                     >
                       Open
                     </Button>
@@ -218,8 +261,8 @@ function WorkspaceDirectory(props: {
                     type="button"
                     variant="outline"
                     size="sm"
-                    aria-label={`Customize ${workspace.name}`}
-                    onClick={() => props.onCustomize(workspace)}
+                    aria-label={`Customize ${entry.item().name}`}
+                    onClick={() => props.onCustomize(entry.item())}
                   >
                     Customize
                   </Button>
