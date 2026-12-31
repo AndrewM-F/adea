@@ -34,6 +34,7 @@ import { Download, LockKeyhole, RefreshCw } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
+  createProjection,
   createSignal,
   For,
   onCleanup,
@@ -49,7 +50,6 @@ import { settingsSectionHash } from './settings-section'
 import { SyncedUnavailableError } from './synced-bridge'
 import {
   shownSyncedTabs,
-  syncedAuthorLabel,
   syncedAuthorLabeler,
   syncedDeviceRows,
   syncedDownloadName,
@@ -65,7 +65,9 @@ import {
   syncedStorage,
   syncedUnavailableCopy,
   syncedWhen,
+  type SyncedDeviceRow,
   type SyncedFailure,
+  type SyncedNotice,
   type SyncedPresence,
 } from './synced-model'
 import type { SyncedUnavailableReason } from './platform'
@@ -80,6 +82,8 @@ const STALE_TICK_MS = 15_000
 
 const PRIVACY_NOTE = 'End-to-end encrypted. ADEA can’t read it.'
 
+const EMPTY_ITEMS: readonly SyncedItem[] = []
+
 /** A condition of the log said in a toast, kept until it clears when `persistent`. */
 type ConditionToast = Readonly<{
   tone: NotifyTone
@@ -87,6 +91,129 @@ type ConditionToast = Readonly<{
   body: string
   persistent: boolean
 }>
+
+function sameConditionToast(left: ConditionToast | null, right: ConditionToast | null): boolean {
+  return (
+    left === right ||
+    (left !== null &&
+      right !== null &&
+      left.tone === right.tone &&
+      left.title === right.title &&
+      left.body === right.body &&
+      left.persistent === right.persistent)
+  )
+}
+
+function sameAuthors(
+  left: SyncedSnapshot['authors'] | undefined,
+  right: SyncedSnapshot['authors'] | undefined
+): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  const leftKeys = Object.keys(left)
+  if (leftKeys.length !== Object.keys(right).length) return false
+  return leftKeys.every((key) => {
+    if (!Object.hasOwn(right, key)) return false
+    const previous = left[key]
+    const next = right[key]
+    return (
+      previous === next || (previous?.kind === next?.kind && previous?.deviceId === next?.deviceId)
+    )
+  })
+}
+
+function sameStringRecord(
+  left: Readonly<Record<string, string>>,
+  right: Readonly<Record<string, string>>
+): boolean {
+  if (left === right) return true
+  const leftKeys = Object.keys(left)
+  if (leftKeys.length !== Object.keys(right).length) return false
+  return leftKeys.every((key) => Object.hasOwn(right, key) && left[key] === right[key])
+}
+
+function sameLabelMachines(left: readonly RelayMachine[], right: readonly RelayMachine[]): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const previous = left[index]!
+    const next = right[index]!
+    if (previous !== next && (previous.deviceId !== next.deviceId || previous.name !== next.name))
+      return false
+  }
+  return true
+}
+
+function sameDeviceMachines(
+  left: readonly RelayMachine[],
+  right: readonly RelayMachine[]
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const previous = left[index]!
+    const next = right[index]!
+    if (
+      previous !== next &&
+      (previous.deviceId !== next.deviceId ||
+        previous.name !== next.name ||
+        previous.manager !== next.manager ||
+        previous.state !== next.state)
+    )
+      return false
+  }
+  return true
+}
+
+function sameNoticeMachines(
+  left: readonly RelayMachine[],
+  right: readonly RelayMachine[]
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index]!.state !== right[index]!.state) return false
+  }
+  return true
+}
+
+function sameTabs(
+  left: ReturnType<typeof shownSyncedTabs>,
+  right: ReturnType<typeof shownSyncedTabs>
+): boolean {
+  return (
+    left === right ||
+    (left.length === right.length && left.every((entry, index) => entry === right[index]))
+  )
+}
+
+function sameNotice(left: SyncedNotice | null, right: SyncedNotice | null): boolean {
+  return (
+    left === right ||
+    (left !== null &&
+      right !== null &&
+      left.tone === right.tone &&
+      left.title === right.title &&
+      left.body === right.body)
+  )
+}
+
+function sameDeviceRow(previous: SyncedDeviceRow, next: SyncedDeviceRow): boolean {
+  return (
+    previous === next ||
+    (previous.id === next.id &&
+      previous.name === next.name &&
+      previous.manager === next.manager &&
+      previous.presence === next.presence &&
+      previous.lastWriteAt === next.lastWriteAt)
+  )
+}
+
+function sameUsage(previous: SyncedSnapshot['usage'], next: SyncedSnapshot['usage']): boolean {
+  if (previous === next) return true
+  if (previous === undefined || next === undefined) return false
+  return previous.usedBytes === next.usedBytes && previous.quotaBytes === next.quotaBytes
+}
 
 type Load =
   | Readonly<{ state: 'loading' }>
@@ -266,21 +393,33 @@ function Preview(props: {
 
 /** Every field of a synced item is a string, number or boolean, so equal fields mean equal rows. */
 function sameSyncedItem(previous: SyncedItem, next: SyncedItem): boolean {
-  const keys = Object.keys(next) as (keyof SyncedItem)[]
+  if (previous === next) return true
+  const previousFolder = previous.folder
+  const nextFolder = next.folder
+  const previousContentType = previous.contentType
+  const nextContentType = next.contentType
   return (
-    keys.length === Object.keys(previous).length && keys.every((key) => previous[key] === next[key])
+    previous.id === next.id &&
+    previous.kind === next.kind &&
+    previous.name === next.name &&
+    previous.size === next.size &&
+    previous.modifiedAt === next.modifiedAt &&
+    previous.authorKeyId === next.authorKeyId &&
+    previous.conflict === next.conflict &&
+    previousFolder === nextFolder &&
+    (previousFolder !== undefined || 'folder' in previous === 'folder' in next) &&
+    previousContentType === nextContentType &&
+    (previousContentType !== undefined || 'contentType' in previous === 'contentType' in next)
   )
 }
 
 function ItemTable(props: {
   items: readonly SyncedItem[]
-  selectedId: string | undefined
-  snapshot: SyncedSnapshot
-  machines: readonly RelayMachine[]
+  isSelected: (id: string) => boolean
+  labelFor: (item: Pick<SyncedItem, 'authorKeyId'>) => string
   calendarDay: Date
   onSelect: (item: SyncedItem) => void
 }) {
-  const authorLabel = createMemo(() => syncedAuthorLabeler(props.snapshot, props.machines))
   // A refresh reads every item afresh; keying rows by id keeps each row (and a focused button)
   // in place, and an item whose fields are unchanged updates nothing in it (no dates re-formatted).
   const itemRows = keyedRows(
@@ -312,7 +451,7 @@ function ItemTable(props: {
             {({ item }) => (
               <tr
                 class="border-b last:border-b-0 aria-selected:bg-muted"
-                aria-selected={item().id === props.selectedId ? 'true' : 'false'}
+                aria-selected={props.isSelected(item().id) ? 'true' : 'false'}
               >
                 {/* Takes the room the other columns leave and truncates, so From stays in view. */}
                 <td class="w-full max-w-48 px-3 py-2">
@@ -322,7 +461,7 @@ function ItemTable(props: {
                       variant="link"
                       size="sm"
                       class="max-w-full min-w-0"
-                      aria-pressed={item().id === props.selectedId ? 'true' : 'false'}
+                      aria-pressed={props.isSelected(item().id) ? 'true' : 'false'}
                       onClick={() => props.onSelect(item())}
                     >
                       <span class="truncate" title={item().name}>
@@ -369,8 +508,8 @@ function ItemTable(props: {
                   {syncedWhen(item().modifiedAt, props.calendarDay)}
                 </td>
                 <td class="px-3 py-2">
-                  <span class="block max-w-40 truncate" title={authorLabel()(item())}>
-                    {authorLabel()(item())}
+                  <span class="block max-w-40 truncate" title={props.labelFor(item())}>
+                    {props.labelFor(item())}
                   </span>
                 </td>
               </tr>
@@ -387,8 +526,23 @@ function DevicesCard(props: {
   machines: readonly RelayMachine[]
   now: number
 }) {
-  const rows = createMemo(() => syncedDeviceRows(props.snapshot, props.machines))
-  const storage = createMemo(() => syncedStorage(props.snapshot.usage))
+  const authors = createMemo(() => props.snapshot.authors, { equals: sameAuthors })
+  const lastWrite = createMemo(() => props.snapshot.lastWrite, { equals: sameStringRecord })
+  const selfKeyId = createMemo(() => props.snapshot.selfKeyId)
+  const deviceMachines = createMemo(() => props.machines, { equals: sameDeviceMachines })
+  const rows = createMemo(() =>
+    syncedDeviceRows(
+      { authors: authors(), lastWrite: lastWrite(), selfKeyId: selfKeyId() },
+      deviceMachines()
+    )
+  )
+  const deviceRows = keyedRows(
+    () => rows(),
+    (row) => row.id,
+    sameDeviceRow
+  )
+  const usage = createMemo(() => props.snapshot.usage, { equals: sameUsage })
+  const storage = createMemo(() => syncedStorage(usage()))
   return (
     <Card>
       <CardHeader>
@@ -397,25 +551,25 @@ function DevicesCard(props: {
       <CardContent>
         <div class="grid gap-3">
           <ul class="grid gap-2">
-            <For each={rows()}>
-              {(row) => (
+            <For each={deviceRows()}>
+              {({ item }) => (
                 <li class="flex items-center justify-between gap-3">
                   <div class="grid min-w-0 flex-1">
-                    <span class="truncate font-medium" title={row.name}>
-                      {row.name}
-                      <Show when={row.manager}>
+                    <span class="truncate font-medium" title={item().name}>
+                      {item().name}
+                      <Show when={item().manager}>
                         <span class="text-muted-foreground font-normal"> · manager</span>
                       </Show>
                     </span>
                     <span class="text-muted-foreground text-xs">
-                      {row.presence === 'reading'
+                      {item().presence === 'reading'
                         ? 'Opening synced items'
-                        : syncedAgo(row.lastWriteAt, props.now)}
+                        : syncedAgo(item().lastWriteAt, props.now)}
                     </span>
                   </div>
                   <StatusChip
-                    label={PRESENCE[row.presence].label}
-                    tone={PRESENCE[row.presence].tone}
+                    label={PRESENCE[item().presence].label}
+                    tone={PRESENCE[item().presence].tone}
                   />
                 </li>
               )}
@@ -464,13 +618,11 @@ export type SyncedSurfaceProps = Readonly<{
 // and the header's chip and Refresh say how old it is and read again. Each stays until the
 // condition clears. Keyed by its words, so a poll that finds the same condition says nothing new.
 const conditionToast = (key: string, read: () => ConditionToast | null | undefined) => {
-  const shown = createMemo(() => {
-    const current = read()
-    return current ? JSON.stringify(current) : ''
+  const shown = createMemo<ConditionToast | null>(() => read() ?? null, {
+    equals: sameConditionToast,
   })
-  createEffect(shown, (text) => {
-    if (!text) return dismissNotice(key)
-    const current = JSON.parse(text) as ConditionToast
+  createEffect(shown, (current) => {
+    if (!current) return dismissNotice(key)
     notify(current.tone, current.title, {
       key,
       description: current.body,
@@ -501,32 +653,44 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   })
   const calendarDay = createMemo(() => new Date(dayStart()))
   let generation = 0
+  let itemIndex:
+    | Readonly<{ items: readonly SyncedItem[]; byId: Map<string, SyncedItem> }>
+    | undefined
+  const clearSelection = () => {
+    itemIndex = undefined
+    setSelectedId(undefined)
+  }
 
-  const snapshot = (): SyncedSnapshot | undefined => {
+  const snapshot = createMemo<SyncedSnapshot | undefined>(() => {
     const current = load()
     return current.state === 'loading' || current.state === 'unavailable'
       ? undefined
       : current.snapshot
-  }
+  })
 
-  const readAt = (): string | undefined => {
+  const readAt = createMemo<string | undefined>(() => {
     const current = load()
     return current.state === 'ready' || current.state === 'failed' ? current.readAt : undefined
-  }
+  })
+
+  const failure = createMemo<SyncedFailure | undefined>(() => {
+    const current = load()
+    return current.state === 'failed' ? current.failure : undefined
+  })
 
   /** Keeps the last list (and when it was read) under a failure, except when access is gone. */
-  const fail = (failure: SyncedFailure) => {
-    if (failure.kind === 'unauthorized') {
+  const fail = (reason: SyncedFailure) => {
+    if (reason.kind === 'unauthorized') {
       // A refused key must not keep showing what it read: the list and any preview go.
-      setSelectedId(undefined)
-      setLoad({ state: 'failed', failure })
+      clearSelection()
+      setLoad({ state: 'failed', failure: reason })
       return
     }
     const kept = snapshot()
     const at = readAt()
     setLoad({
       state: 'failed',
-      failure,
+      failure: reason,
       ...(kept ? { snapshot: kept } : {}),
       ...(at === undefined ? {} : { readAt: at }),
     })
@@ -560,7 +724,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     () => props.library,
     () => {
       setLoad({ state: 'loading' })
-      setSelectedId(undefined)
+      clearSelection()
       void refresh()
     }
   )
@@ -597,13 +761,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     }
   })
 
-  const failure = (): SyncedFailure | undefined => {
-    const current = load()
-    return current.state === 'failed' ? current.failure : undefined
-  }
   const stale = createMemo(() =>
     syncedIsStale(
-      { readAt: readAt(), lastReadFailed: load().state === 'failed' },
+      { readAt: readAt(), lastReadFailed: failure() !== undefined },
       props.staleAfterMs ?? 2 * (props.refreshMs ?? SYNCED_REFRESH_MS),
       now()
     )
@@ -613,18 +773,80 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     return current ? syncedFailureCopy(current, readAt(), now()) : null
   })
 
-  const groupedItems = createMemo(() => {
-    const current = snapshot()
-    return syncedItemsByKind(current ?? { items: [] })
+  // The library keeps the same item list when a refresh finds no change, so grouping and every
+  // downstream row memo can stay put until the list itself changes.
+  const items = createMemo(() => snapshot()?.items ?? EMPTY_ITEMS)
+  const groupedItems = createMemo(() => syncedItemsByKind({ items: items() }))
+  const tabs = createMemo(() => shownSyncedTabs(groupedItems().files.length), {
+    equals: sameTabs,
   })
-  const tabs = createMemo(() => shownSyncedTabs(groupedItems().files.length))
   // The picked tab, or the first one while nothing is picked or the picked one is gone.
-  const tab = () => (tabs().find(({ kind }) => kind === picked()) ?? tabs()[0]!).kind
-  const selected = createMemo(() => snapshot()?.items.find(({ id }) => id === selectedId()))
-  const notice = createMemo(() => {
-    const current = snapshot()
-    return current ? syncedNotice(current, props.machines) : null
+  const tab = createMemo(() => (tabs().find(({ kind }) => kind === picked()) ?? tabs()[0]!).kind)
+  const selected = createMemo(() => {
+    const id = selectedId()
+    if (id === undefined) return undefined
+    const list = items()
+    let index = itemIndex
+    if (index === undefined || index.items !== list) {
+      const byId = new Map<string, SyncedItem>()
+      for (const item of list) {
+        const key = item.id
+        if (!byId.has(key)) byId.set(key, item)
+      }
+      index = { items: list, byId }
+      itemIndex = index
+    }
+    return index.byId.get(id)
   })
+  // One entry per selected id, so changing a selection re-runs only the two rows it touches.
+  const selection = createProjection<Record<string, true>>((draft) => {
+    const id = selectedId()
+    for (const key of Object.keys(draft)) if (key !== id) delete draft[key]
+    if (id !== undefined) draft[id] = true
+  }, {})
+  const isSelected = (id: string) => selection[id] === true
+
+  const authors = createMemo(() => snapshot()?.authors, { equals: sameAuthors })
+  const selfKeyId = createMemo(() => snapshot()?.selfKeyId)
+  const labelMachines = createMemo(() => props.machines, { equals: sameLabelMachines })
+  // One entry per author key, so a machine rename re-runs only rows written by it.
+  const authorLabelValues = new Map<string, string>()
+  const authorLabels = createProjection<Record<string, string>>((draft) => {
+    const byKey = authors()
+    if (!byKey) {
+      for (const key of authorLabelValues.keys()) {
+        delete draft[key]
+        authorLabelValues.delete(key)
+      }
+      return
+    }
+    const self = selfKeyId()
+    const labeler = syncedAuthorLabeler({ authors: byKey, selfKeyId: self }, labelMachines())
+    const next = new Map<string, string>()
+    for (const key of Object.keys(byKey)) next.set(key, labeler({ authorKeyId: key }))
+    if (self !== undefined) next.set(self, labeler({ authorKeyId: self }))
+    for (const [key, label] of next) {
+      if (authorLabelValues.get(key) === label) continue
+      draft[key] = label
+      authorLabelValues.set(key, label)
+    }
+    for (const key of authorLabelValues.keys()) {
+      if (next.has(key)) continue
+      delete draft[key]
+      authorLabelValues.delete(key)
+    }
+  }, {})
+  const labelFor = (item: Pick<SyncedItem, 'authorKeyId'>) =>
+    authorLabels[item.authorKeyId] ?? 'Another machine'
+
+  const hasSnapshot = createMemo(() => snapshot() !== undefined)
+  const waitingForKey = createMemo(() => snapshot()?.waitingForKey ?? false)
+  const noticeMachines = createMemo(() => props.machines, { equals: sameNoticeMachines })
+  const notice = createMemo<SyncedNotice | null>(
+    () =>
+      hasSnapshot() ? syncedNotice({ waitingForKey: waitingForKey() }, noticeMachines()) : null,
+    { equals: sameNotice }
+  )
 
   // Over a list that is still shown, the log's condition is a toast: the list keeps its place,
   // and the header's chip and Refresh say how old it is and read again.
@@ -757,7 +979,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                     value={tab()}
                     onChange={(value) => {
                       setPicked(value as SyncedKind)
-                      setSelectedId(undefined)
+                      clearSelection()
                     }}
                   >
                     <TabsList aria-label="Synced items" class="max-w-full flex-wrap">
@@ -778,10 +1000,10 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                       {(entry) => (
                         <TabsContent value={entry.kind}>
                           {(() => {
-                            const items = () => groupedItems()[entry.kind]
+                            const kindItems = () => groupedItems()[entry.kind]
                             return (
                               <Show
-                                when={items().length > 0}
+                                when={kindItems().length > 0}
                                 fallback={
                                   <WorkspaceEmpty
                                     title={syncedEmptyCopy(entry.kind).title}
@@ -790,10 +1012,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                                 }
                               >
                                 <ItemTable
-                                  items={items()}
-                                  selectedId={selectedId()}
-                                  snapshot={current()}
-                                  machines={props.machines}
+                                  items={kindItems()}
+                                  isSelected={isSelected}
+                                  labelFor={labelFor}
                                   calendarDay={calendarDay()}
                                   onSelect={(item) => setSelectedId(item.id)}
                                 />
@@ -811,7 +1032,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                           <Preview
                             item={item()}
                             library={library()}
-                            from={syncedAuthorLabel(item(), current(), props.machines)}
+                            from={labelFor(item())}
                             calendarDay={calendarDay()}
                           />
                         )}
