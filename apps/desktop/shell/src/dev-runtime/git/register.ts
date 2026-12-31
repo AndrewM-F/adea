@@ -321,13 +321,24 @@ function inPorcelainV1Order(records: StatusRecord[]): StatusRecord[] {
     .map((entry) => entry.record)
 }
 
+function v2StatusRecord(parts: readonly string[], path: string, orig?: string): StatusRecord {
+  // v2 writes an unmodified side as '.', v1 as a space; records keep the v1 spelling.
+  const xy = (parts[1] ?? '  ').replaceAll('.', ' ')
+  return {
+    x: xy[0] as string,
+    y: xy[1] as string,
+    path,
+    ...(orig !== undefined ? { origPath: orig } : {}),
+  }
+}
+
 /**
  * `git status --porcelain=v2 -z --branch`: the branch header (`# branch.oid`, `# branch.head`) and
  * every entry from ONE git run. Entries are returned in porcelain v1 order because v2 prints
  * unmerged entries after the renames, and a page cursor is an offset into this list. A rename's
  * original path is a separate NUL field, so it is never read as a header.
  */
-function parsePorcelainV2Z(stdout: string): {
+export function parsePorcelainV2Z(stdout: string): {
   headRef?: string
   headSha?: string
   records: StatusRecord[]
@@ -336,6 +347,7 @@ function parsePorcelainV2Z(stdout: string): {
   const records: StatusRecord[] = []
   let headRef: string | undefined
   let headSha: string | undefined
+  let hasUnmerged = false
   for (let index = 0; index < fields.length; index += 1) {
     const field = fields[index] as string
     if (field.length === 0) continue
@@ -358,35 +370,152 @@ function parsePorcelainV2Z(stdout: string): {
     const count = kind === '1' ? 8 : kind === '2' ? 9 : kind === 'u' ? 10 : 0
     const split = count === 0 ? undefined : splitV2Fields(field, count)
     if (!split) continue
+    if (kind === 'u') hasUnmerged = true
     const [parts, path] = split
-    // v2 writes an unmodified side as '.', v1 as a space; records keep the v1 spelling.
-    const xy = (parts[1] ?? '  ').replaceAll('.', ' ')
     if (kind === '2') {
       const orig = fields[index + 1]
       index += 1
-      records.push({
-        x: xy[0] as string,
-        y: xy[1] as string,
-        path,
-        ...(orig !== undefined ? { origPath: orig } : {}),
-      })
+      records.push(v2StatusRecord(parts, path, orig))
     } else {
-      records.push({ x: xy[0] as string, y: xy[1] as string, path })
+      records.push(v2StatusRecord(parts, path))
     }
   }
   return {
     ...(headRef !== undefined ? { headRef } : {}),
     ...(headSha !== undefined ? { headSha } : {}),
-    records: inPorcelainV1Order(records),
+    // v2 is already in v1 order except that unmerged entries follow the renames.
+    records: hasUnmerged ? inPorcelainV1Order(records) : records,
   }
 }
 
-/** One `git status` observation: what every page of a status read is cut from. */
-type StatusObservation = Readonly<{
+/**
+ * One page of porcelain v2 entries in porcelain v1 order. v2 prints entries in v1 order already
+ * unless an unmerged entry exists, so the normal path scans NUL fields and materializes only the
+ * requested page instead of every changed record and sort key. An unmerged entry (v2 moves those
+ * after the renames) falls back to the full ordered parse.
+ */
+export function parsePorcelainV2ZPage(
+  stdout: string,
+  start: number,
+  limit: number
+): {
   headRef?: string
   headSha?: string
+  records: StatusRecord[]
+} {
+  const page = scanPorcelainV2ZPage(stdout, start, limit)
+  if (!page.hasUnmerged)
+    return {
+      ...(page.headRef !== undefined ? { headRef: page.headRef } : {}),
+      ...(page.headSha !== undefined ? { headSha: page.headSha } : {}),
+      records: page.records,
+    }
+  const parsed = parsePorcelainV2Z(stdout)
+  return { ...parsed, records: parsed.records.slice(start, start + limit) }
+}
+
+function scanPorcelainV2ZPage(
+  stdout: string,
+  start: number,
+  limit: number
+): {
+  headRef?: string
+  headSha?: string
+  hasUnmerged: boolean
+  records: StatusRecord[]
+} {
+  const records: StatusRecord[] = []
+  const pageEnd = start + limit
+  const length = stdout.length
+  let recordIndex = 0
+  let headRef: string | undefined
+  let headSha: string | undefined
+  let hasUnmerged = false
+  let position = 0
+  while (position < length) {
+    const nul = stdout.indexOf(NUL, position)
+    const fieldEnd = nul === -1 ? length : nul
+    const fieldLength = fieldEnd - position
+    if (fieldLength > 0) {
+      const first = stdout.charCodeAt(position)
+      if (fieldLength >= 2 && first === 35 && stdout.charCodeAt(position + 1) === 32) {
+        const field = stdout.slice(position, fieldEnd)
+        if (field.startsWith('# branch.oid ')) {
+          const oid = field.slice('# branch.oid '.length)
+          headSha = oid === '(initial)' ? undefined : oid
+        } else if (field.startsWith('# branch.head ')) {
+          const head = field.slice('# branch.head '.length)
+          headRef = head === '(detached)' ? undefined : head
+        }
+      } else if (first === 63) {
+        if (recordIndex >= start && recordIndex < pageEnd)
+          records.push({
+            x: '?',
+            y: '?',
+            path: withoutTrailingSlash(stdout.slice(position, fieldEnd).slice(2)),
+          })
+        recordIndex += 1
+      } else {
+        const kind = stdout[position]
+        // `1` ordinary, `2` renamed or copied, `u` unmerged.
+        const count = kind === '1' ? 8 : kind === '2' ? 9 : kind === 'u' ? 10 : 0
+        if (count > 0 && v2FieldCountReached(stdout, position, fieldEnd, count)) {
+          if (kind === 'u') hasUnmerged = true
+          let nextPosition = nul === -1 ? length : nul + 1
+          let orig: string | undefined
+          if (kind === '2' && nul !== -1) {
+            const nextStart = nul + 1
+            const nextNul = stdout.indexOf(NUL, nextStart)
+            const nextEnd = nextNul === -1 ? length : nextNul
+            if (recordIndex >= start && recordIndex < pageEnd)
+              orig = stdout.slice(nextStart, nextEnd)
+            nextPosition = nextNul === -1 ? length : nextNul + 1
+          }
+          if (recordIndex >= start && recordIndex < pageEnd) {
+            const field = stdout.slice(position, fieldEnd)
+            const split = splitV2Fields(field, count)
+            if (split) records.push(v2StatusRecord(split[0], split[1], orig))
+          }
+          recordIndex += 1
+          position = nextPosition
+          continue
+        }
+      }
+    }
+    if (nul === -1) break
+    position = nul + 1
+  }
+  return {
+    ...(headRef !== undefined ? { headRef } : {}),
+    ...(headSha !== undefined ? { headSha } : {}),
+    hasUnmerged,
+    records,
+  }
+}
+
+/** Whether a porcelain v2 field has the `count` spaces `splitV2Fields` requires for a record. */
+function v2FieldCountReached(
+  stdout: string,
+  start: number,
+  fieldEnd: number,
+  count: number
+): boolean {
+  let spaces = 0
+  let at = start
+  while (spaces < count) {
+    const space = stdout.indexOf(' ', at)
+    if (space === -1 || space >= fieldEnd) return false
+    spaces += 1
+    at = space + 1
+  }
+  return true
+}
+
+/** One `git status` observation: the raw porcelain listing and the metadata every page is cut from. */
+type StatusObservation = Readonly<{
+  listing: string
+  folder: string
   indexSha: string
-  records: readonly StatusRecord[]
   observedAt: string
 }>
 
@@ -1023,7 +1152,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   }
 
   /** One observation of the worktree's status: branch, HEAD and every entry from a single
-   *  `git status --porcelain=v2 --branch`, with the index fingerprint run beside it. */
+   *  `git status --porcelain=v2 --branch`, with the index fingerprint run beside it. The listing is
+   *  parsed per requested page so one page read does not materialize every changed record. */
   async function observeStatus(canonicalRoot: string): Promise<StatusObservation> {
     const folder = folderInRepository(canonicalRoot) ?? ''
     const [listing, indexSha] = await Promise.all([
@@ -1041,13 +1171,33 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       ),
       indexShaOf(canonicalRoot),
     ])
-    const { records, ...head } = parsePorcelainV2Z(listing.stdout)
     return {
-      ...head,
-      records: folder === '' ? records : withinFolder(records, folder),
+      listing: listing.stdout,
+      folder,
       indexSha,
       observedAt: new Date(now()).toISOString(),
     }
+  }
+
+  function statusPageOf(
+    observation: StatusObservation,
+    start: number,
+    limit: number
+  ): { headRef?: string; headSha?: string; records: readonly StatusRecord[] } {
+    if (observation.folder === '') return parsePorcelainV2ZPage(observation.listing, start, limit)
+    const parsed = parsePorcelainV2Z(observation.listing)
+    return {
+      ...(parsed.headRef !== undefined ? { headRef: parsed.headRef } : {}),
+      ...(parsed.headSha !== undefined ? { headSha: parsed.headSha } : {}),
+      records: withinFolder(parsed.records, observation.folder).slice(start, start + limit),
+    }
+  }
+
+  function statusRecordsOf(observation: StatusObservation): readonly StatusRecord[] {
+    const parsed = parsePorcelainV2Z(observation.listing)
+    return observation.folder === ''
+      ? parsed.records
+      : withinFolder(parsed.records, observation.folder)
   }
 
   /** The observation a status read is served from: the git run already in flight for this worktree,
@@ -1077,7 +1227,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   ): Promise<GitStatus> {
     const observation = await statusObservationOf(worktreeId, canonicalRoot)
     const start = cursor !== undefined ? offsetOf(cursor) : 0
-    const entries = observation.records.slice(start, start + limit).map((record) => ({
+    const page = statusPageOf(observation, start, limit)
+    const entries = page.records.map((record) => ({
       path: workspacePath(worktreeId, rootIdentity, record.path),
       staged: record.x === ' ' ? '.' : record.x,
       unstaged: record.y === ' ' ? '.' : record.y,
@@ -1085,8 +1236,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     }))
     return {
       worktreeId,
-      ...(observation.headRef !== undefined ? { headRef: observation.headRef } : {}),
-      ...(observation.headSha !== undefined ? { headSha: observation.headSha } : {}),
+      ...(page.headRef !== undefined ? { headRef: page.headRef } : {}),
+      ...(page.headSha !== undefined ? { headSha: page.headSha } : {}),
       indexSha: observation.indexSha,
       entries,
       observedAt: observation.observedAt,
@@ -1346,7 +1497,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       // A staged rename is one row named by its new path. Unstaging that path alone would leave the
       // old one staged as deleted, and the next commit would carry the deletion.
       const named = new Set(specs)
-      for (const record of (await observeStatus(canonicalRoot)).records)
+      for (const record of statusRecordsOf(await observeStatus(canonicalRoot)))
         if (record.x === 'R' && record.origPath !== undefined && named.has(record.path))
           specs.push(record.origPath)
       const reset = await runGit([LITERAL_PATHS, 'reset', '-q', 'HEAD', '--', ...specs], {
