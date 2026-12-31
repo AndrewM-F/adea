@@ -670,6 +670,9 @@ export function ConversationSurface(props: {
   let loadedWorkspaceId = untrack(() => props.workspaceId)
   let loadedAudienceEpoch = untrack(audienceEpoch)
   let loadedViewer = untrack(() => props.currentUserId)
+  // The settled page already merged into this history, so a refetched copy of the same channel
+  // does not merge the unchanged page into itself again and rebuild every row projection.
+  let appliedPage: unknown
   // Live scroll position of the loaded channel — captured into the cache
   // entry on switch instead of writing a map on every scroll event.
   let liveReadingPosition: ConversationReadingPosition = { top: 0, following: true }
@@ -775,10 +778,18 @@ export function ConversationSurface(props: {
         liveReadingPosition = cached?.readingPosition ?? { top: 0, following: true }
         setOptimisticMessage(null)
         setPageBelongsToChannel(false)
+        appliedPage = undefined
       }
-      if (!channel || !data) return
+      if (!channel || !data) {
+        appliedPage = undefined
+        return
+      }
+      if (data === appliedPage) return
+      appliedPage = data
       const all = data.messages
-      const page = all.filter((message) => message.channelId === channel.id)
+      const page = all.every((message) => message.channelId === channel.id)
+        ? all
+        : all.filter((message) => message.channelId === channel.id)
       const belongs = page.length > 0 || all.length === 0
       setPageBelongsToChannel(belongs)
       if (!belongs) return
@@ -949,18 +960,46 @@ export function ConversationSurface(props: {
     }
   )
 
-  const rootMessages = createMemo(() =>
-    messages().filter(({ threadRootMessageId }) => !threadRootMessageId)
-  )
-  const newestUserMessageId = createMemo(
-    () => rootMessages().findLast(({ sender }) => sender.kind === 'user')?.id
-  )
-  const answeredMessageId = createMemo(
-    () => rootMessages().findLast(({ sender }) => sender.kind === 'agent')?.replyToMessageId
-  )
-  const latestRootSequence = createMemo(() =>
-    rootMessages().reduce((latest, { sequence }) => Math.max(latest, sequence), 0)
-  )
+  // Every root-level transcript fact and the backfill ids come from one pass over the loaded
+  // messages: a long conversation would otherwise be filtered, reduced, scanned and flattened
+  // again for each update.
+  const transcriptProjection = createMemo(() => {
+    const root: OpenedMessage[] = []
+    let rootTranscript: OpenedMessage[] | undefined
+    const rootArtifactIds: string[] = []
+    const allArtifactIds: string[] = []
+    let latestSequence = 0
+    let newestUser: OpenedMessage | undefined
+    let lastAgent: OpenedMessage | undefined
+    for (const message of messages()) {
+      const artifactIds = message.artifactIds
+      for (const artifactId of artifactIds) allArtifactIds.push(artifactId)
+      if (message.threadRootMessageId) continue
+      root.push(message)
+      for (const artifactId of artifactIds) rootArtifactIds.push(artifactId)
+      const sequence = message.sequence
+      if (sequence > latestSequence) latestSequence = sequence
+      const kind = message.sender.kind
+      if (kind === 'user') newestUser = message
+      else if (kind === 'agent') lastAgent = message
+      if (kind !== 'system' || shownInTranscript(message)) {
+        if (rootTranscript) rootTranscript.push(message)
+      } else if (!rootTranscript) rootTranscript = root.slice(0, -1)
+    }
+    for (const artifactId of allArtifactIds) rootArtifactIds.push(artifactId)
+    return {
+      root,
+      transcript: rootTranscript ?? root,
+      artifactIds: rootArtifactIds,
+      latestSequence,
+      newestUserId: newestUser?.id,
+      answeredMessageId: lastAgent?.replyToMessageId,
+    }
+  })
+  const rootMessages = () => transcriptProjection().root
+  const newestUserMessageId = createMemo(() => transcriptProjection().newestUserId)
+  const answeredMessageId = createMemo(() => transcriptProjection().answeredMessageId)
+  const latestRootSequence = createMemo(() => transcriptProjection().latestSequence)
   // The message being sent, until its stored copy is in the transcript: the event stream or a page
   // read can bring that copy before the send itself is answered.
   const shownOptimisticMessage = createMemo(() => {
@@ -984,12 +1023,16 @@ export function ConversationSurface(props: {
   // the component instead of being detached and re-registered per message.
   // The effect below hands over the view it tracks; the focus and visibility listeners read it
   // as it is when they fire.
-  const visibleView = () => ({
-    active: active(),
-    channel: props.channel,
-    pending: messageQuery.isPending,
-    roots: rootMessages(),
-  })
+  const visibleView = () => {
+    const projection = transcriptProjection()
+    return {
+      active: active(),
+      channel: props.channel,
+      pending: messageQuery.isPending,
+      roots: projection.root,
+      latestSequence: projection.latestSequence,
+    }
+  }
   const markVisible = (view: ReturnType<typeof visibleView> = visibleView()) => {
     // Messages that arrive while the view is hidden stay unread until it shows.
     if (!view.active) return
@@ -997,7 +1040,7 @@ export function ConversationSurface(props: {
     if (!channel || view.pending) return
     // On a switch the rows are still the outgoing conversation's until its history is replaced.
     if (!roots.length || roots[0]!.channelId !== channel.id) return
-    const lastReadSequence = Math.max(...roots.map(({ sequence }) => sequence))
+    const lastReadSequence = view.latestSequence
     const key = `${channel.id}:${lastReadSequence}`
     if (document.visibilityState !== 'visible' || !document.hasFocus() || lastMarkedRead === key)
       return
@@ -1034,10 +1077,7 @@ export function ConversationSurface(props: {
   useArtifactBackfill(
     props.client,
     () => props.workspaceId,
-    () => [
-      ...rootMessages().flatMap(({ artifactIds }) => artifactIds),
-      ...messages().flatMap(({ artifactIds }) => artifactIds),
-    ]
+    () => transcriptProjection().artifactIds
   )
   const taskById = createMemo(() => new Map(props.tasks.map((task) => [task.id, task])))
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
@@ -1702,7 +1742,7 @@ export function ConversationSurface(props: {
   })
 
   // Suggested tasks wait in the Tasks list, not the transcript (adea#446).
-  const transcriptMessages = createMemo(() => rootMessages().filter(shownInTranscript))
+  const transcriptMessages = createMemo(() => transcriptProjection().transcript)
   const outOfOrderAnswers = createMemo(() =>
     isActiveGroup() ? answersOutOfOrder(transcriptMessages()) : undefined
   )
