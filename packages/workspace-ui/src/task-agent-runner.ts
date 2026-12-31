@@ -9,7 +9,6 @@ import type {
   ApiModelFundingView,
 } from '@adea-ai/api-client/model-connections'
 import {
-  scheduledTaskFollowUps,
   TASK_FOLLOW_UP_MESSAGE_KEY,
   type AgentSummary,
   type TaskFollowUp,
@@ -346,20 +345,29 @@ export function nextRunnableTask(
   skip: ReadonlySet<string> = new Set(),
   settled: ReadonlySet<string> = new Set()
 ): TaskSummary | undefined {
-  const byId = new Map(tasks.map((task) => [task.id, task]))
-  return tasks
-    .filter(
-      (task) =>
-        takeable(task, leadId, skip) &&
-        task.dependencyIds.every(
-          (id) => byId.get(id)?.lifecycleState === 'completed' || (!byId.has(id) && settled.has(id))
-        )
-    )
-    .toSorted(
-      (a, b) =>
-        PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] ||
-        a.createdAt.localeCompare(b.createdAt)
-    )[0]
+  let byId: Map<string, TaskSummary> | undefined
+  let best: TaskSummary | undefined
+  for (const task of tasks) {
+    if (!takeable(task, leadId, skip)) continue
+    if (task.dependencyIds.length) {
+      const dependencies = (byId ??= new Map(tasks.map((entry) => [entry.id, entry])))
+      const ready = task.dependencyIds.every((id) => {
+        const dependency = dependencies.get(id)
+        return dependency ? dependency.lifecycleState === 'completed' : settled.has(id)
+      })
+      if (!ready) continue
+    }
+    if (!best) {
+      best = task
+      continue
+    }
+    // Keep the first on a tie, as the stable sort did.
+    const order =
+      PRIORITY_ORDER[task.priority] - PRIORITY_ORDER[best.priority] ||
+      task.createdAt.localeCompare(best.createdAt)
+    if (order < 0) best = task
+  }
+  return best
 }
 
 /**
@@ -378,7 +386,11 @@ export function nextDueFollowUp(
   for (const task of tasks) {
     if (task.lifecycleState !== 'in_review' || task.unopened || skip.has(task.id)) continue
     if (task.agentId && task.agentId !== leadId) continue
-    const followUp = scheduledTaskFollowUps(task.followUps).find((entry) => !held.has(entry.id))
+    let followUp: TaskFollowUp | undefined
+    for (const entry of task.followUps ?? []) {
+      if (entry.state !== 'scheduled' || held.has(entry.id)) continue
+      if (!followUp || entry.dueAt.localeCompare(followUp.dueAt) < 0) followUp = entry
+    }
     if (!followUp || Date.parse(followUp.dueAt) > at) continue
     if (!found || followUp.dueAt < found.followUp.dueAt) found = { task, followUp }
   }
@@ -401,9 +413,11 @@ export function unfinishedFollowUp(
   for (const task of tasks) {
     if (task.lifecycleState !== 'in_progress' || task.unopened || skip.has(task.id)) continue
     if (task.agentId && task.agentId !== leadId) continue
-    const last = (task.followUps ?? [])
-      .filter((entry) => entry.state === 'fired' && entry.firedAt)
-      .toSorted((a, b) => b.firedAt!.localeCompare(a.firedAt!))[0]
+    let last: TaskFollowUp | undefined
+    for (const entry of task.followUps ?? []) {
+      if (entry.state !== 'fired' || !entry.firedAt) continue
+      if (!last?.firedAt || entry.firedAt.localeCompare(last.firedAt) > 0) last = entry
+    }
     if (!last?.intentId || stopped.has(last.id)) continue
     const firedAt = Date.parse(last.firedAt!)
     if (Math.abs(Date.parse(task.updatedAt) - firedAt) > SAME_WRITE_MS) continue
@@ -1755,15 +1769,15 @@ export function createTaskAgentRunner(options: {
   const wakeForNext = () => {
     clearTimeout(wake)
     const at = now()
-    const next = Math.min(
-      ...(options.tasks() ?? []).flatMap((task) =>
-        task.lifecycleState === 'in_review'
-          ? scheduledTaskFollowUps(task.followUps)
-              .map((entry) => Date.parse(entry.dueAt))
-              .filter((due) => due > at)
-          : []
-      )
-    )
+    let next = Infinity
+    for (const task of options.tasks() ?? []) {
+      if (task.lifecycleState !== 'in_review') continue
+      for (const entry of task.followUps ?? []) {
+        if (entry.state !== 'scheduled') continue
+        const due = Date.parse(entry.dueAt)
+        if (due > at && due < next) next = due
+      }
+    }
     // Further off than the next look: that look arms it. Timers set far ahead drift over a sleep.
     if (next - at > RETRY_MS) return
     wake = setTimeout(
