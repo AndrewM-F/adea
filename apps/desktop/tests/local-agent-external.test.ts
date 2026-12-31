@@ -1512,6 +1512,7 @@ describe('a link made from this machine in a signed-in workspace', () => {
 
   test('shares an attached file by default, and keeps metadata only when sharing is off or the file is over the cap', async () => {
     const context = setup()
+    let fixtureResponse: Response | undefined
     const uploads: unknown[] = []
     const cloud: ExternalAgentCloud = async (method, path, body) => {
       if (method === 'POST' && path === `/api/v1/account/external-agents/${CONNECTION}/files`) {
@@ -1543,7 +1544,10 @@ describe('a link made from this machine in a signed-in workspace', () => {
         set: (key, value) => void keys.set(key, value),
         delete: (key) => void keys.delete(key),
       },
-      fetchImpl: context.hook ? (globalThis.fetch as typeof fetch) : fetch,
+      fetchImpl: ((input, init) => {
+        if (input === 'https://attachment.invalid/file') return Promise.resolve(fixtureResponse!)
+        return globalThis.fetch(input, init)
+      }) as typeof fetch,
     })
     stops.push(() => {
       agents.stop()
@@ -1676,6 +1680,106 @@ describe('a link made from this machine in a signed-in workspace', () => {
       name: 'notes.txt',
       url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}`,
     })
+
+    const limit = 25 * 1024 * 1024
+    const deliverFixture = (id: string) =>
+      agents.deliver(
+        CLOUD_WORKSPACE,
+        CLOUD_AGENT,
+        CHANNEL,
+        id,
+        'See this',
+        [],
+        [{ name: 'fixture.bin', reference: 'https://attachment.invalid/file' }]
+      )
+    let declaredReads = 0
+    let declaredCancelled = false
+    fixtureResponse = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            declaredReads += 1
+            controller.enqueue(new Uint8Array(1))
+            controller.close()
+          },
+          cancel() {
+            declaredCancelled = true
+          },
+        },
+        { highWaterMark: 0 }
+      ),
+      { headers: { 'content-length': String(limit + 1) } }
+    )
+    deliverFixture('msg-declared-large')
+    await agents.tick()
+    expect(declaredReads).toBe(0)
+    expect(declaredCancelled).toBe(true)
+    expect(uploads).toHaveLength(2)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'fixture.bin' }])
+
+    let reads = 0
+    let cancelled = false
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const ack = Promise.withResolvers<void>()
+    const chunk = new Uint8Array(1024 * 1024)
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(c) {
+          controller = c
+        },
+        pull(c) {
+          reads += 1
+          if (reads <= limit / chunk.length + 1) c.enqueue(chunk)
+        },
+        cancel() {
+          cancelled = true
+          return ack.promise
+        },
+      },
+      { highWaterMark: 0 }
+    )
+    fixtureResponse = new Response(stream, { headers: { 'content-length': '1' } })
+    deliverFixture('msg-stream-large')
+    const tick = agents.tick()
+    try {
+      expect(await Promise.race([tick.then(() => true), Bun.sleep(1000).then(() => false)])).toBe(
+        true
+      )
+      expect(reads).toBe(limit / chunk.length + 1)
+      expect(cancelled).toBe(true)
+      expect(stream.locked).toBe(false)
+      expect(uploads).toHaveLength(2)
+      expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'fixture.bin' }])
+    } finally {
+      ack.resolve()
+      if (!cancelled) controller.close()
+      await tick
+    }
+
+    fixtureResponse = new Response(new Uint8Array(limit))
+    deliverFixture('msg-exact-limit')
+    await agents.tick()
+    expect(uploads).toHaveLength(3)
+    expect((uploads.at(-1) as { contentBase64: string }).contentBase64.length).toBe(
+      Math.ceil(limit / 3) * 4
+    )
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([
+      {
+        name: 'fixture.bin',
+        sizeBytes: limit,
+        url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}`,
+      },
+    ])
+
+    // Fetch supplies decoded bytes; a transport encoding's declared length is not the file size.
+    fixtureResponse = new Response(new Uint8Array([1, 2, 3]), {
+      headers: { 'content-length': String(limit + 1), 'content-encoding': 'gzip' },
+    })
+    deliverFixture('msg-decoded-length')
+    await agents.tick()
+    expect(uploads).toHaveLength(4)
+    expect((uploads.at(-1) as { contentBase64: string }).contentBase64).toBe('AQID')
+    expect(context.hook.received.at(-1)!.body.attachments[0]).toMatchObject({ sizeBytes: 3 })
   })
 })
 

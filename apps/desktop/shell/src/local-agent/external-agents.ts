@@ -422,6 +422,40 @@ function indexedResultPath(indexPath: string | undefined, reference: string): st
   }
 }
 
+/** Keep the bytes actually read within the per-file cap, even if a source lies or grows. */
+async function boundedAttachmentBytes(
+  body: ReadableStream<Uint8Array> | null
+): Promise<Uint8Array | undefined> {
+  if (!body) return new Uint8Array()
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let done = false
+  try {
+    for (;;) {
+      const next = await reader.read()
+      if (next.done) {
+        done = true
+        break
+      }
+      total += next.value.byteLength
+      if (total > SHARED_FILE_MAX_BYTES) return undefined
+      chunks.push(next.value)
+    }
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return bytes
+  } finally {
+    // A source can take arbitrarily long to acknowledge cancellation; sending metadata must not.
+    if (!done) void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
 async function readAttachmentBytes(
   reference: string | undefined,
   fetchImpl: typeof fetch,
@@ -436,9 +470,20 @@ async function readAttachmentBytes(
         redirect: 'error',
         signal: AbortSignal.timeout(15_000),
       })
-      if (!response.ok) return undefined
-      const bytes = new Uint8Array(await response.arrayBuffer())
-      return bytes.byteLength <= SHARED_FILE_MAX_BYTES ? bytes : undefined
+      const declared = response.headers.get('content-length')
+      // Fetch exposes decoded bytes; an encoded Content-Length is not their size.
+      const encoding = response.headers.get('content-encoding')?.trim().toLowerCase()
+      if (
+        !response.ok ||
+        ((!encoding || encoding === 'identity') &&
+          declared !== null &&
+          /^\d+$/.test(declared) &&
+          Number(declared) > SHARED_FILE_MAX_BYTES)
+      ) {
+        void response.body?.cancel().catch(() => undefined)
+        return undefined
+      }
+      return await boundedAttachmentBytes(response.body)
     }
     const path = reference.startsWith('file://')
       ? decodeURIComponent(new URL(reference).pathname)
@@ -446,7 +491,7 @@ async function readAttachmentBytes(
     if (!path.startsWith('/')) return undefined
     const file = Bun.file(path)
     if (!(await file.exists()) || file.size > SHARED_FILE_MAX_BYTES) return undefined
-    return new Uint8Array(await file.arrayBuffer())
+    return await boundedAttachmentBytes(file.stream())
   } catch {
     return undefined
   }
