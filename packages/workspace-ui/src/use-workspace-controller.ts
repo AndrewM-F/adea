@@ -80,11 +80,15 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const bootstrapData = () => keptData(bootstrap)
-  const activeWorkspace = () =>
-    bootstrapData()?.workspaces.find(({ id }) => id === selectedWorkspaceId()) ??
-    bootstrapData()?.activeWorkspace ??
-    undefined
-  const workspaceId = () => activeWorkspace()?.id
+  // Memoized so refetches whose active workspace record changed only identity keep the
+  // workspace id stable and do not notify its many consumers.
+  const activeWorkspace = createMemo(
+    () =>
+      bootstrapData()?.workspaces.find(({ id }) => id === selectedWorkspaceId()) ??
+      bootstrapData()?.activeWorkspace ??
+      undefined
+  )
+  const workspaceId = createMemo(() => activeWorkspace()?.id)
   const projects = useProjectListQuery(client(), workspaceId)
   const channels = useChannelListQuery(client(), workspaceId)
   const agents = useAgentListQuery(client(), workspaceId)
@@ -98,6 +102,11 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     const list = settledConversationPage(channels, audienceEpoch())
     return list?.conversationWorkspaceId === workspaceId() ? list : undefined
   }
+  // One lookup per selection or channel-list change; every shell and conversation-surface
+  // consumer reads this memo instead of scanning the whole channel list again.
+  const selectedChannel = createMemo(() =>
+    channelData()?.find(({ id }) => id === selectedChannelId())
+  )
   const selectionAuthority = () => captureWorkspaceSelectionAuthority(workspaceId())
   const currentSelectionAuthority = (authority: ReturnType<typeof selectionAuthority>) =>
     isWorkspaceSelectionAuthorityCurrent(authority, workspaceId())
@@ -451,7 +460,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     selectChannel,
     selectWorkspace,
     get selectedChannel() {
-      return channelData()?.find(({ id }) => id === selectedChannelId())
+      return selectedChannel()
     },
     taskActions: {
       archive: (task: TaskSummary) =>
