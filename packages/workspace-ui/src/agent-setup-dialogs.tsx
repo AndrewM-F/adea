@@ -12,7 +12,9 @@ import {
   type AgentSetupBundle,
   type AgentSetupComponent,
   type AgentSetupContext,
+  type AgentSetupItem,
   type AgentSetupItemStatus,
+  type AgentSetupPreview,
   type AgentSetupSource,
 } from '@adea-ai/types/agent-setup'
 import { LoadingSkeleton } from '@adea-ai/app-ui/components/loading-skeleton'
@@ -30,6 +32,7 @@ import {
   AGENT_SETUP_STATUS_LABELS,
   agentSetupIssueMessage,
   agentSetupWithheldMessage,
+  groupAgentSetupItems,
   type AgentSetupService,
 } from './agent-setup-model'
 import { createClientRequestId } from './request-id'
@@ -80,12 +83,17 @@ function ComponentChoices(props: {
   )
 }
 
+const NO_COMPONENTS: readonly AgentSetupComponent[] = []
+
 export function AgentSetupExportDialog(props: {
   agent: AgentSummary
   service: AgentSetupService
   onClose: () => void
 }) {
-  const [source, setSource] = createSignal<AgentSetupSource>()
+  const [loaded, setLoaded] =
+    createSignal<
+      Readonly<{ source: AgentSetupSource; components: readonly AgentSetupComponent[] }>
+    >()
   const [chosen, setChosen] = createSignal<ReadonlySet<AgentSetupComponent>>(new Set())
   let alive = true
   onCleanup(() => (alive = false))
@@ -93,8 +101,9 @@ export function AgentSetupExportDialog(props: {
     props.service.source(props.agent).then(
       (next) => {
         if (!alive) return
-        setSource(next)
-        setChosen(new Set(sourceComponents(next)))
+        const components = sourceComponents(next)
+        setLoaded({ source: next, components })
+        setChosen(new Set(components))
       },
       () => {
         if (!alive) return
@@ -105,12 +114,9 @@ export function AgentSetupExportDialog(props: {
       }
     )
   })
-  const components = createMemo(() => {
-    const current = source()
-    return current ? sourceComponents(current) : []
-  })
+  const components = () => loaded()?.components ?? NO_COMPONENTS
   const save = () => {
-    const current = source()
+    const current = loaded()?.source
     if (!current) return
     const exported = exportAgentSetup(current, chosen())
     if (!exported.ok) {
@@ -143,7 +149,7 @@ export function AgentSetupExportDialog(props: {
           <Button type="button" variant="ghost" onClick={() => props.onClose()}>
             Cancel
           </Button>
-          <Button type="button" disabled={!source()} onClick={save}>
+          <Button type="button" disabled={!loaded()} onClick={save}>
             Export
           </Button>
         </>
@@ -153,7 +159,7 @@ export function AgentSetupExportDialog(props: {
         <p class="text-sm text-muted-foreground">
           The name always comes along. Secrets, connections, memory and history never do.
         </p>
-        <Show when={source()} fallback={<LoadingSkeleton label="Reading setup" count={3} />}>
+        <Show when={loaded()} fallback={<LoadingSkeleton label="Reading setup" count={3} />}>
           <ComponentChoices
             components={components()}
             chosen={chosen()}
@@ -168,10 +174,13 @@ export function AgentSetupExportDialog(props: {
 }
 
 const STATUS_ORDER: readonly AgentSetupItemStatus[] = ['comes_over', 'needs_setup', 'cannot_run']
+const NO_ITEMS: readonly AgentSetupItem[] = []
 
 type Review = Readonly<{
   bundle: AgentSetupBundle
   context: AgentSetupContext
+  /** What this workspace saw when it read the file; recomputed only for another review. */
+  preview: AgentSetupPreview
   /** One key per reviewed file, so a repeated Create makes one draft. */
   requestId: string
 }>
@@ -215,13 +224,15 @@ export function AgentSetupImportDialog(props: {
       }
       created = undefined
       savedAutomations = 0
+      const preview = previewAgentSetup(parsed.bundle, context)
       const next = {
         bundle: parsed.bundle,
         context,
+        preview,
         requestId: createClientRequestId(),
       }
       setReview(next)
-      setKept(new Set(previewAgentSetup(next.bundle, next.context).components))
+      setKept(new Set(preview.components))
     } catch {
       if (alive)
         notifyError('Couldn’t read the file. Choose it again.', {
@@ -232,15 +243,11 @@ export function AgentSetupImportDialog(props: {
     }
   }
 
-  const preview = createMemo(() => {
+  const preview = () => review()?.preview
+  const grouped = createMemo(() => {
     const current = review()
-    return current ? previewAgentSetup(current.bundle, current.context) : undefined
+    return current ? groupAgentSetupItems(current.preview, kept()) : undefined
   })
-  const shown = createMemo(() =>
-    (preview()?.items ?? []).filter(
-      (item) => item.component === 'name' || kept().has(item.component)
-    )
-  )
 
   const create = async () => {
     const current = review()
@@ -345,7 +352,7 @@ export function AgentSetupImportDialog(props: {
           </Show>
           <For each={STATUS_ORDER}>
             {(status) => {
-              const items = () => shown().filter((item) => item.status === status)
+              const items = () => grouped()?.[status] ?? NO_ITEMS
               return (
                 <Show when={items().length}>
                   <section
