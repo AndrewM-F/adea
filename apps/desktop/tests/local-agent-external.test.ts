@@ -1513,10 +1513,12 @@ describe('a link made from this machine in a signed-in workspace', () => {
   test('shares an attached file by default, and keeps metadata only when sharing is off or the file is over the cap', async () => {
     const context = setup()
     let fixtureResponse: Response | undefined
+    let holdUpload: (() => Promise<void>) | undefined
     const uploads: unknown[] = []
     const cloud: ExternalAgentCloud = async (method, path, body) => {
       if (method === 'POST' && path === `/api/v1/account/external-agents/${CONNECTION}/files`) {
         uploads.push(body)
+        await holdUpload?.()
         return {
           status: 201,
           body: {
@@ -1780,6 +1782,154 @@ describe('a link made from this machine in a signed-in workspace', () => {
     expect(uploads).toHaveLength(4)
     expect((uploads.at(-1) as { contentBase64: string }).contentBase64).toBe('AQID')
     expect(context.hook.received.at(-1)!.body.attachments[0]).toMatchObject({ sizeBytes: 3 })
+
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let once = false
+    fixtureResponse = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          async pull(source) {
+            if (once) return
+            once = true
+            entered.resolve()
+            await resume.promise
+            source.enqueue(new Uint8Array([9, 8, 7]))
+            source.close()
+          },
+        },
+        { highWaterMark: 0 }
+      )
+    )
+    const beforeUploads = uploads.length
+    deliverFixture('msg-sharing-off-during-read')
+    const pending = agents.tick()
+    try {
+      await entered.promise
+      await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, false)
+      expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(false)
+    } finally {
+      resume.resolve()
+      await pending
+    }
+    expect(uploads).toHaveLength(beforeUploads)
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'fixture.bin' }])
+
+    // An upload already started while sharing was on cannot be unsent, but its new URL must
+    // never be handed to the agent after the person turns sharing off.
+    await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, true)
+    fixtureResponse = new Response(new Uint8Array([6, 5, 4]))
+    const uploading = Promise.withResolvers<void>()
+    const uploaded = Promise.withResolvers<void>()
+    holdUpload = async () => {
+      uploading.resolve()
+      await uploaded.promise
+    }
+    deliverFixture('msg-sharing-off-during-upload')
+    const pendingUpload = agents.tick()
+    try {
+      await uploading.promise
+      expect(uploads).toHaveLength(beforeUploads + 1)
+      await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, false)
+      expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(false)
+    } finally {
+      uploaded.resolve()
+      await pendingUpload
+      holdUpload = undefined
+    }
+    expect(context.hook.received.at(-1)!.body.attachments).toEqual([{ name: 'fixture.bin' }])
+    expect(context.hook.received.at(-1)!.body.howToReply).not.toContain('Download each url')
+    expect(context.hook.received.at(-1)!.body.howToReply).toContain(
+      'The attachments listed in this message have no download links'
+    )
+  })
+
+  test('a dot receives only a correctly signed metadata-only event when sharing turns off during subscription lookup', async () => {
+    const context = setup()
+    let uploads = 0
+    let holdSubscription: (() => Promise<void>) | undefined
+    const cloud: ExternalAgentCloud = async (method, path, body) => {
+      if (method === 'POST' && path === `/api/v1/account/external-agents/${CONNECTION}/files`) {
+        uploads += 1
+        return {
+          status: 201,
+          body: { url: `https://octy.ink/api/external-agent-files/${'u'.repeat(43)}` },
+        }
+      }
+      if (
+        method === 'GET' &&
+        path === `/api/v1/account/external-agents/${CONNECTION}/subscriptions` &&
+        uploads
+      ) {
+        await holdSubscription?.()
+      }
+      if (path === `/api/v1/workspaces/${CLOUD_WORKSPACE}/external-agent-bindings`)
+        return { status: 201, body: { agent: { id: CLOUD_AGENT } } }
+      if (path.startsWith(`/api/v1/workspaces/${CLOUD_WORKSPACE}/`))
+        return { status: 200, body: { agent: { id: CLOUD_AGENT } } }
+      return context.relayCloud(method, path, body)
+    }
+    const store = openLocalAgentStore(':memory:')
+    const keys = new Map<string, string>()
+    const agents = createSignedInExternalAgents({
+      tables: store.signedIn,
+      cloud: () => cloud,
+      secrets: {
+        get: (key) => keys.get(key),
+        set: (key, value) => void keys.set(key, value),
+        delete: (key) => void keys.delete(key),
+      },
+      fetchImpl: globalThis.fetch,
+    })
+    stops.push(() => {
+      agents.stop()
+      store.close()
+    })
+    await agents.connect(CLOUD_WORKSPACE, { provider: 'openai_dot', label: 'Research Dot' })
+    const subscriptionId = await context.subscribe(DOT_CALLBACK, DOT_SECRET)
+    await agents.tick()
+    await context.answer(context.hook.dot.at(-1)!.body.data.claim, 'pong', 'reply-ping')
+    await agents.tick()
+    expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(true)
+    const file = join(context.dir, 'fixture.txt')
+    writeFileSync(file, 'abc')
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    holdSubscription = async () => {
+      entered.resolve()
+      await resume.promise
+    }
+    agents.deliver(
+      CLOUD_WORKSPACE,
+      CLOUD_AGENT,
+      CHANNEL,
+      'msg-dot-off',
+      'See this',
+      [],
+      [{ name: 'fixture.txt', reference: file }]
+    )
+    const pending = agents.tick()
+    try {
+      await entered.promise
+      expect(uploads).toBe(1)
+      await agents.setFileSharing(CLOUD_WORKSPACE, CLOUD_AGENT, false)
+      expect(agents.fileSharing(CLOUD_WORKSPACE, CLOUD_AGENT)).toBe(false)
+    } finally {
+      resume.resolve()
+      await pending
+    }
+    const sent = context.hook.dot.at(-1)!
+    expect(sent.body.data.attachments).toEqual([{ name: 'fixture.txt', sizeBytes: 3 }])
+    expect(sent.body.data.howToReply).not.toContain('Download each url')
+    expect(sent.headers.get('x-mcp-subscription-id')).toBe(subscriptionId)
+    expect(sent.headers.get('webhook-signature')).toBe(
+      await standardWebhookSignature({
+        secret: DOT_SECRET,
+        id: sent.body.eventId,
+        timestamp: Number(sent.headers.get('webhook-timestamp')),
+        body: sent.raw,
+      })
+    )
   })
 })
 

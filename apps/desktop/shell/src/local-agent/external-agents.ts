@@ -624,6 +624,7 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
     let total = 0
     const out: AttachmentForAgent[] = []
     for (const attachment of attachments) {
+      if (!sharesFiles(connectionId)) return meta
       const plain = {
         name: attachment.name,
         ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
@@ -649,6 +650,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
         out.push(plain)
         continue
       }
+      // A read can finish after the person disables sharing. No new upload may start then.
+      if (!sharesFiles(connectionId)) return meta
       const uploaded = await cloud(
         'POST',
         `/api/v1/account/external-agents/${connectionId}/files`,
@@ -658,6 +661,8 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
           contentBase64: toBase64(bytes),
         }
       ).catch(() => undefined)
+      // An already-started upload may finish, but its new link must not leave this device.
+      if (!sharesFiles(connectionId)) return meta
       const url =
         uploaded?.status === 201 &&
         typeof uploaded.body === 'object' &&
@@ -733,6 +738,19 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       : body
   }
 
+  /** The prepared message is ours; a late disable removes any undelivered download links. */
+  function deliveryPayload(payload: string, connectionId: string): string {
+    if (sharesFiles(connectionId)) return payload
+    const data = JSON.parse(payload) as {
+      attachments?: AttachmentForAgent[]
+      howToReply: string
+    }
+    if (!data.attachments?.some((attachment) => attachment.url)) return payload
+    data.attachments = data.attachments.map(({ url: _url, ...attachment }) => attachment)
+    data.howToReply = HOW_TO_REPLY + HOW_TO_REPLY_WITH_FILE_NAMES
+    return JSON.stringify(data)
+  }
+
   /** Records the delivery with the relay, then hands it to the provider. */
   async function send(delivery: StoredExternalDelivery) {
     const link = store.externalLink(delivery.agentId)
@@ -782,8 +800,9 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       settleLocal(delivery, { state: 'sent' })
       return
     }
-    const payload = await payloadOf(delivery, conversationRef, group, link.connectionId)
-    if (typeof payload !== 'string') return fail(delivery, payload.failureCode)
+    const preparedPayload = await payloadOf(delivery, conversationRef, group, link.connectionId)
+    if (typeof preparedPayload !== 'string') return fail(delivery, preparedPayload.failureCode)
+    let payload = deliveryPayload(preparedPayload, link.connectionId)
     let request: Readonly<{ url: string; headers: Record<string, string>; body: string }>
     if (link.provider === 'openai_dot') {
       const subscription = await currentSubscription(link, cloud)
@@ -791,26 +810,36 @@ export function createExternalAgentRelay(options: ExternalAgentRelayOptions) {
       if (!subscription) return fail(delivery, 'SUBSCRIPTION_MISSING')
       // One event per request; the same event id on every retry, as MCP Events asks.
       const eventId = `evt_${(await sha256Hex(delivery.deliveryKey)).slice(0, 32)}`
-      const body = JSON.stringify({
-        eventId,
-        name: subscription.eventName,
-        timestamp: iso(),
-        data: JSON.parse(payload) as unknown,
-        cursor: null,
-      })
-      if (new TextEncoder().encode(body).byteLength > EXTERNAL_AGENT_EVENT_MAX_BYTES)
-        return fail(delivery, 'MESSAGE_TOO_LARGE')
-      request = {
-        url: subscription.url,
-        headers: await mcpEventHeaders({
-          secret: subscription.secret,
-          id: eventId,
-          subscriptionId: subscription.subscriptionId,
+      const eventRequest = async (data: string) => {
+        const body = JSON.stringify({
+          eventId,
+          name: subscription.eventName,
+          timestamp: iso(),
+          data: JSON.parse(data) as unknown,
+          cursor: null,
+        })
+        if (new TextEncoder().encode(body).byteLength > EXTERNAL_AGENT_EVENT_MAX_BYTES)
+          return undefined
+        return {
+          url: subscription.url,
+          headers: await mcpEventHeaders({
+            secret: subscription.secret,
+            id: eventId,
+            subscriptionId: subscription.subscriptionId,
+            body,
+            now: now(),
+          }),
           body,
-          now: now(),
-        }),
-        body,
+        }
       }
+      payload = deliveryPayload(payload, link.connectionId)
+      const event = await eventRequest(payload)
+      if (!event) return fail(delivery, 'MESSAGE_TOO_LARGE')
+      const finalPayload = deliveryPayload(payload, link.connectionId)
+      // Signing also awaits: if sharing was disabled, sign the metadata-only event instead.
+      const finalEvent = finalPayload === payload ? event : await eventRequest(finalPayload)
+      if (!finalEvent) return fail(delivery, 'MESSAGE_TOO_LARGE')
+      request = finalEvent
     } else {
       const webhook = readWebhook(link.connectionId)
       if (!webhook) return fail(delivery, 'WEBHOOK_MISSING')
