@@ -7,6 +7,17 @@ export type NodeProof = Pick<
   'health' | 'pairingState' | 'lastProofAt'
 >
 
+// Proof timestamps belong to the registration object and do not change between display ticks.
+const proofTimes = new WeakMap<object, Readonly<{ value: string | null | undefined; ms: number }>>()
+
+function proofTime(node: Pick<NodeProof, 'lastProofAt'>): number {
+  const cached = proofTimes.get(node)
+  if (cached && cached.value === node.lastProofAt) return cached.ms
+  const ms = Date.parse(node.lastProofAt ?? '')
+  proofTimes.set(node, { value: node.lastProofAt, ms })
+  return ms
+}
+
 /**
  * A machine's status in one chip, as Your machines shows it: online or offline once approved, or
  * why it cannot run work yet. `off` dims the row and its mark.
@@ -79,8 +90,8 @@ export function deviceChangeNotice(result: string): string | null {
 
 /** Either authoritative registration read can downgrade the inspector. */
 export function conservativeNodeProof(first: NodeProof, second: NodeProof, now: number): NodeProof {
-  const firstAt = Date.parse(first.lastProofAt ?? '')
-  const secondAt = Date.parse(second.lastProofAt ?? '')
+  const firstAt = proofTime(first)
+  const secondAt = proofTime(second)
   return {
     pairingState:
       first.pairingState === 'revoked' || second.pairingState === 'revoked' ? 'revoked' : 'paired',
@@ -101,7 +112,7 @@ export function conservativeNodeProof(first: NodeProof, second: NodeProof, now: 
 
 /** Read classifications only; neither a recent proof nor eligibility authorizes execution. */
 export function nodeProofState(node: NodeProof, now: number): string {
-  const proof = Date.parse(node.lastProofAt ?? '')
+  const proof = proofTime(node)
   if (!Number.isFinite(proof) || proof > now || node.health === 'unknown') return 'Proof unknown'
   return node.health === 'stale' || now - proof > FRESHNESS_WINDOW_MS
     ? 'Stale proof'
