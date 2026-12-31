@@ -223,7 +223,58 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
   let state: PiSyncPublishState | undefined
   // The text last handed to the writer, so a save that changes nothing writes nothing.
   let savedText: string | undefined
-  const load = () => (state ??= readState(options.statePath))
+  // The pending item ids only, so observing a pull looks up the entries it carries instead of
+  // scanning every session and artifact this machine ever sent. Built once when the state loads.
+  let pendingSessions = new Map<string, SessionRecord[]>()
+  let pendingArtifacts = new Map<string, Set<string>>()
+  const indexPending = (loaded: PiSyncPublishState) => {
+    pendingSessions = new Map()
+    for (const record of Object.values(loaded.sessions)) {
+      const itemId = record.pending?.itemId
+      if (itemId === undefined) continue
+      const list = pendingSessions.get(itemId)
+      if (list) list.push(record)
+      else pendingSessions.set(itemId, [record])
+    }
+    pendingArtifacts = new Map()
+    for (const [sha256, record] of Object.entries(loaded.artifacts)) {
+      if (record.done) continue
+      const shas = pendingArtifacts.get(record.itemId)
+      if (shas) shas.add(sha256)
+      else pendingArtifacts.set(record.itemId, new Set([sha256]))
+    }
+  }
+  const addPendingSession = (itemId: string, record: SessionRecord) => {
+    const list = pendingSessions.get(itemId)
+    if (list) {
+      if (!list.includes(record)) list.push(record)
+    } else pendingSessions.set(itemId, [record])
+  }
+  const removePendingSession = (itemId: string, record: SessionRecord) => {
+    const list = pendingSessions.get(itemId)
+    if (!list) return
+    const next = list.filter((candidate) => candidate !== record)
+    if (next.length > 0) pendingSessions.set(itemId, next)
+    else pendingSessions.delete(itemId)
+  }
+  const addPendingArtifact = (itemId: string, sha256: string) => {
+    const shas = pendingArtifacts.get(itemId)
+    if (shas) shas.add(sha256)
+    else pendingArtifacts.set(itemId, new Set([sha256]))
+  }
+  const removePendingArtifact = (itemId: string, sha256: string) => {
+    const shas = pendingArtifacts.get(itemId)
+    if (!shas) return
+    shas.delete(sha256)
+    if (shas.size === 0) pendingArtifacts.delete(itemId)
+  }
+  const load = () => {
+    if (!state) {
+      state = readState(options.statePath)
+      indexPending(state)
+    }
+    return state
+  }
   // Owner-only, through a temporary file, fsync and rename, like the log cursor, and off
   // the main thread: the state holds every artifact and session this machine ever sent, and a round
   // that sends 64 of them saved it twice each.
@@ -262,18 +313,29 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
     )
     if (seen.size === 0) return
     let changed = false
-    for (const record of Object.values(current.sessions)) {
-      if (!record.pending || !seen.has(record.pending.itemId)) continue
-      record.through = record.pending.through
-      record.parts += 1
-      delete record.pending
-      changed = true
-    }
-    for (const record of Object.values(current.artifacts))
-      if (!record.done && seen.has(record.itemId)) {
-        record.done = true
-        changed = true
+    for (const itemId of seen) {
+      const sessions = pendingSessions.get(itemId)
+      if (sessions) {
+        for (const record of sessions) {
+          if (!record.pending || record.pending.itemId !== itemId) continue
+          record.through = record.pending.through
+          record.parts += 1
+          delete record.pending
+          changed = true
+        }
+        pendingSessions.delete(itemId)
       }
+      const shas = pendingArtifacts.get(itemId)
+      if (shas) {
+        for (const sha256 of shas) {
+          const record = current.artifacts[sha256]
+          if (!record || record.done || record.itemId !== itemId) continue
+          record.done = true
+          changed = true
+        }
+        pendingArtifacts.delete(itemId)
+      }
+    }
     if (!changed) return
     save()
     await saved()
@@ -376,6 +438,7 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
           )
           const segment = segments[0]
           if (!segment || segment.through !== record.pending.through) {
+            removePendingSession(record.pending.itemId, record)
             delete record.pending
             save()
           } else {
@@ -404,23 +467,21 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
             continue
           }
           const part = record.parts + 1
-          record.pending = { itemId: newSyncItemId(), through: segment.through }
+          const itemId = newSyncItemId()
+          record.pending = { itemId, through: segment.through }
+          addPendingSession(itemId, record)
           save()
           await saved()
-          await sync.putObject(
-            'sessions',
-            record.pending.itemId,
-            segmentBytes(session, part, segment.events),
-            {
-              path: segmentPath(session, part),
-              parents: [],
-              contentType: 'application/json',
-              mtimeMs: Date.parse(segment.events.at(-1)!.occurredAt),
-            }
-          )
+          await sync.putObject('sessions', itemId, segmentBytes(session, part, segment.events), {
+            path: segmentPath(session, part),
+            parents: [],
+            contentType: 'application/json',
+            mtimeMs: Date.parse(segment.events.at(-1)!.occurredAt),
+          })
           // Sent: the next segment builds on it now; its entry confirms it in the next pull.
           record.through = segment.through
           record.parts = part
+          removePendingSession(itemId, record)
           delete record.pending
           save()
           budget.left -= 1
@@ -471,6 +532,7 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
         if (record?.done || pickedHashes.has(known.sha256)) continue
         const itemId = record?.itemId ?? newSyncItemId()
         current.artifacts[known.sha256] = { itemId }
+        addPendingArtifact(itemId, known.sha256)
         pickedHashes.add(known.sha256)
         picked.push({ file, sha256: known.sha256, itemId })
       } catch (error) {
@@ -499,6 +561,7 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
           mtimeMs: Math.floor(file.mtimeMs),
         })
         current.artifacts[sha256] = { itemId, done: true }
+        removePendingArtifact(itemId, sha256)
         // Queued, not awaited: lost to a crash, the artifact is sent again under the same item id.
         save()
         budget.left -= 1

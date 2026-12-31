@@ -213,6 +213,28 @@ export function createPiSyncLibrarySource(
     lastKeyring = keyring
     return keyring
   })
+  // Derived once per keyring object; a refresh reads the same verified keyring and must not scan
+  // every device again to build its status and id maps on each pull.
+  type KeyringFacts = Readonly<{
+    authority: string
+    status: ReadonlyMap<string, string | null>
+    entriesById: ReadonlyMap<string, AuthorizedSenderKeyring['entries'][number]>
+  }>
+  const keyringFacts = new WeakMap<AuthorizedSenderKeyring, KeyringFacts>()
+  const factsOf = (keyring: AuthorizedSenderKeyring): KeyringFacts => {
+    let facts = keyringFacts.get(keyring)
+    if (!facts) {
+      facts = {
+        authority: keyringAuthority(keyring),
+        status: new Map(
+          keyring.entries.map((entry) => [entry.senderKeyId, entry.revokedAt ?? null])
+        ),
+        entriesById: new Map(keyring.entries.map((entry) => [entry.senderKeyId, entry])),
+      }
+      keyringFacts.set(keyring, facts)
+    }
+    return facts
+  }
   const writer = createPiSyncStateWriter(input.statePath, input.writeFile)
   const saveDelayMs = input.saveDelayMs ?? SAVE_DELAY_MS
 
@@ -255,27 +277,24 @@ export function createPiSyncLibrarySource(
       throw new SetAside('STATE_OTHER_DEVICE')
     const keyring = await input.keyring().catch(() => undefined)
     if (!keyring) throw new SetAside('STATE_UNCHECKED')
+    const facts = factsOf(keyring)
     if (
       keyring.workspaceId !== body.controlPlaneWorkspaceId ||
-      keyringAuthority(keyring) !== body.primarySigningKeyId
+      facts.authority !== body.primarySigningKeyId
     )
       throw new SetAside('STATE_OTHER_DEVICE')
     // A refused entry may open under a keyring that names its author since.
     if (body.rejected.length > 0 && keyring.revision !== body.keyringRevision)
       throw new SetAside('STATE_STALE')
-    const current = new Map(keyring.entries.map((entry) => [entry.senderKeyId, entry]))
+    const current = facts.entriesById
     const keptVouched = new Set(body.vouched)
-    const fromSnapshot = new Set(
-      body.entries
-        .filter((entry) => keptVouched.has(entry.entryId))
-        .map((entry) => entry.authorKeyId)
-    )
-    const used = new Set([
-      ...body.entries
-        .filter((entry) => !keptVouched.has(entry.entryId))
-        .map((entry) => entry.authorKeyId),
-      ...Object.keys(body.lastWrite).filter((keyId) => !fromSnapshot.has(keyId)),
-    ])
+    const fromSnapshot = new Set<string>()
+    const used = new Set<string>()
+    for (const entry of body.entries) {
+      if (keptVouched.has(entry.entryId)) fromSnapshot.add(entry.authorKeyId)
+      else used.add(entry.authorKeyId)
+    }
+    for (const keyId of Object.keys(body.lastWrite)) if (!fromSnapshot.has(keyId)) used.add(keyId)
     for (const keyId of used) {
       const author = current.get(keyId)
       if (!author || !(keyId in body.authors)) throw new SetAside('STATE_STALE')
@@ -296,15 +315,14 @@ export function createPiSyncLibrarySource(
       unkeepable = true
       return
     }
-    const status = new Map(
-      keyring.entries.map((entry) => [entry.senderKeyId, entry.revokedAt ?? null])
-    )
+    const facts = factsOf(keyring)
+    const status = facts.status
     // Anything held was opened under each author's recorded revocation; a change makes it stale.
     for (const [keyId, revokedAt] of authors) if (status.get(keyId) !== revokedAt) unkeepable = true
-    if (primarySigningKeyId !== undefined && primarySigningKeyId !== keyringAuthority(keyring))
+    if (primarySigningKeyId !== undefined && primarySigningKeyId !== facts.authority)
       unkeepable = true
     if (rejected.length > 0 && keyringRevision !== keyring.revision) unkeepable = true
-    primarySigningKeyId = keyringAuthority(keyring)
+    primarySigningKeyId = facts.authority
     keyringRevision = keyring.revision
     for (const sealed of pulled.sealed) ckvs.add(sealed.ckv)
     for (const entry of pulled.entries) {
@@ -325,6 +343,8 @@ export function createPiSyncLibrarySource(
     for (const itemId of touched) items.set(itemId, compactSyncedEntries(items.get(itemId)!))
     touched.clear()
     const entries = [...items.values()].flat()
+    const vouchedIds: string[] = []
+    for (const entry of entries) if (vouched.has(entry.entryId)) vouchedIds.push(entry.entryId)
     return {
       format: FORMAT,
       version: VERSION,
@@ -337,7 +357,7 @@ export function createPiSyncLibrarySource(
       authors: Object.fromEntries(authors),
       lastWrite: Object.fromEntries(lastWrite),
       rejected,
-      vouched: entries.flatMap((entry) => (vouched.has(entry.entryId) ? [entry.entryId] : [])),
+      vouched: vouchedIds,
       entries,
     }
   }

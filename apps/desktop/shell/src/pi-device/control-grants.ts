@@ -24,11 +24,11 @@ import {
   type FolderHostId,
 } from '../../../../../packages/types/src/machine-host'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { withChangeLock } from '../change-lock'
 import { writeFileDurably } from '../durable-file'
+import { createCachedFileState } from './file-state-cache'
 
 /** What a grant lets its peer do: `full` runs work here, `view` only reads history. */
 export type ControlAccess = 'full' | 'view'
@@ -180,6 +180,14 @@ function parseGrant(value: unknown): ControlGrant | undefined {
   }
 }
 
+/** Cached values must stay as they were read: a caller cannot mutate the store's view in place. */
+function freezeFile(file: StoreFile): StoreFile {
+  for (const grant of file.grants) if (!Object.isFrozen(grant)) Object.freeze(grant)
+  if (!Object.isFrozen(file.grants)) Object.freeze(file.grants)
+  if (!Object.isFrozen(file.migrated)) Object.freeze(file.migrated)
+  return Object.freeze(file)
+}
+
 function parseFile(text: string): StoreFile {
   let value: unknown
   try {
@@ -210,12 +218,12 @@ function parseFile(text: string): StoreFile {
     if (!grant) throw new ControlGrantStoreError('CONTROL_GRANTS_CORRUPT')
     grants.push(grant)
   }
-  return {
+  return freezeFile({
     version: FILE_VERSION,
     grants,
     migrated: file.migrated as string[],
     ...(file.installedAt === undefined ? {} : { installedAt: file.installedAt as string }),
-  }
+  })
 }
 
 const live = (grant: ControlGrant) => grant.revokedAt === undefined
@@ -240,22 +248,28 @@ const CHANGE_LOCK = { waitMs: 1_000, staleMs: 10_000 } as const
  */
 export function createControlGrantStore(options: Readonly<{ path: string; now?: () => Date }>) {
   const now = options.now ?? (() => new Date())
-  const read = (): StoreFile => {
-    let text: string
-    try {
-      text = readFileSync(options.path, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-        return { version: FILE_VERSION, grants: [], migrated: [] }
-      throw new ControlGrantStoreError('CONTROL_GRANTS_CORRUPT')
-    }
-    return parseFile(text)
-  }
-  const write = (file: StoreFile) =>
+  // Read on every command and settings round, while another process may change it: parsed once per
+  // unchanged file identity instead of on every lookup.
+  const state = createCachedFileState<StoreFile>({
+    path: options.path,
+    missing: () => freezeFile({ version: FILE_VERSION, grants: [], migrated: [] }),
+    parse: parseFile,
+    unreadable: (error) =>
+      error instanceof ControlGrantStoreError
+        ? error
+        : new ControlGrantStoreError('CONTROL_GRANTS_CORRUPT'),
+  })
+  const read = (): StoreFile => state.get()
+  const write = (file: StoreFile) => {
     writeFileDurably(options.path, `${JSON.stringify(file, null, 2)}\n`, {
       mode: 0o600,
       directoryMode: 0o700,
     })
+    freezeFile(file)
+    // Never trust the unvalidated snapshot: the next read must check the persisted bytes (including
+    // the size and every entry), then keep them warm while the file stays unchanged.
+    state.invalidate()
+  }
 
   /**
    * Adds or renews a live grant for the peer, replacing any live one it had in that workspace on
@@ -298,17 +312,23 @@ export function createControlGrantStore(options: Readonly<{ path: string; now?: 
      * never this machine's.
      */
     find(peerId: string, workspaceId: string): ControlGrant | undefined {
-      const matching = read().grants.filter(
-        (grant) =>
-          grant.peerId === peerId && grant.workspaceId === workspaceId && on(grant, undefined)
-      )
-      return matching.find(live) ?? matching.at(-1)
+      let last: ControlGrant | undefined
+      for (const grant of read().grants) {
+        if (grant.peerId !== peerId || grant.workspaceId !== workspaceId || !on(grant, undefined))
+          continue
+        if (live(grant)) return grant
+        last = grant
+      }
+      return last
     },
     /** The peer's live grant on an SSH machine, in any workspace; undefined when it has none. */
     findOn(peerId: string, target: SshTarget): ControlGrant | undefined {
-      return read()
-        .grants.filter((grant) => grant.peerId === peerId && on(grant, target) && live(grant))
-        .at(-1)
+      const grants = read().grants
+      for (let index = grants.length - 1; index >= 0; index -= 1) {
+        const grant = grants[index]!
+        if (grant.peerId === peerId && on(grant, target) && live(grant)) return grant
+      }
+      return undefined
     },
     /** Records a grant approved on this machine. */
     grant(input: ControlGrantInput): ControlGrant {
