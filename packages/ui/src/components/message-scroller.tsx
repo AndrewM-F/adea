@@ -300,17 +300,13 @@ export function MessageScroller(props: MessageScrollerProps): JSX.Element {
               <Show
                 when={local.loadingOlder || inFlight()}
                 fallback={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    // Mirrors the shared control's own class; this is DOM parity, not host restyling.
-                    // oxlint-disable-next-line shadcn/no-restyle
-                    class="gap-1.5 text-muted-foreground"
-                    onClick={() => void load(true)}
-                  >
-                    <History aria-hidden="true" />
-                    {local.olderLabel ?? 'Load earlier messages'}
+                  <Button type="button" variant="ghost" size="sm" onClick={() => void load(true)}>
+                    <span class="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                      <History aria-hidden="true" />
+                      <span class="min-w-0 overflow-x-clip text-ellipsis">
+                        {local.olderLabel ?? 'Load earlier messages'}
+                      </span>
+                    </span>
                   </Button>
                 }
               >
@@ -320,13 +316,13 @@ export function MessageScroller(props: MessageScrollerProps): JSX.Element {
                   // the turns below it by even a pixel while the anchor is being held.
                   class="flex h-control-sm items-center gap-1.5 text-xs text-muted-foreground"
                 >
-                  <Spinner
-                    size="inline"
-                    label={false}
-                    // Mirrors the shared control's own class; this is DOM parity, not host restyling.
-                    // oxlint-disable-next-line shadcn/no-restyle
-                    class="motion-reduce:animate-none"
-                  />
+                  {/* The loading text remains the status in reduced motion; reserve the
+                  decorative spinner's width so the line and scroll anchor do not shift. */}
+                  <span class="flex size-4 shrink-0">
+                    <span class="flex motion-reduce:hidden">
+                      <Spinner size="inline" label={false} />
+                    </span>
+                  </span>
                   {local.loadingOlderLabel ?? 'Loading earlier messages…'}
                 </p>
               </Show>
