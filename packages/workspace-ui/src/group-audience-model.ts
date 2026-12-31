@@ -256,6 +256,48 @@ export function describeAgents(
   }))
 }
 
+/**
+ * Described choices indexed once, so a roster projection resolves labels, roles and assumptions by
+ * key in constant time instead of re-describing the whole list for every row.
+ */
+export type AudienceDirectory = Readonly<{
+  agentByAgentId: ReadonlyMap<string, AgentChoice>
+  agentByKey: ReadonlyMap<string, DescribedChoice<AgentChoice>>
+  humanByKey: ReadonlyMap<string, DescribedChoice<HumanChoice>>
+  humanByUserId: ReadonlyMap<string, HumanChoice>
+  labelByKey: ReadonlyMap<string, string>
+}>
+
+export function audienceDirectory(choices: AudienceChoices): AudienceDirectory {
+  const humans = describeHumans(choices.humans)
+  const agents = describeAgents(choices.agents)
+  const labelByKey = new Map<string, string>()
+  const humanByKey = new Map<string, DescribedChoice<HumanChoice>>()
+  const humanByUserId = new Map<string, HumanChoice>()
+  const agentByKey = new Map<string, DescribedChoice<AgentChoice>>()
+  const agentByAgentId = new Map<string, AgentChoice>()
+  // First wins, matching the list scans this replaces.
+  for (const described of humans) {
+    const { choice, label } = described
+    if (!labelByKey.has(choice.key)) labelByKey.set(choice.key, label)
+    if (!humanByKey.has(choice.key)) humanByKey.set(choice.key, described)
+    if (!humanByUserId.has(choice.userId)) humanByUserId.set(choice.userId, choice)
+  }
+  for (const described of agents) {
+    const { choice, label } = described
+    if (!labelByKey.has(choice.key)) labelByKey.set(choice.key, label)
+    if (!agentByKey.has(choice.key)) agentByKey.set(choice.key, described)
+    if (!agentByAgentId.has(choice.agentId)) agentByAgentId.set(choice.agentId, choice)
+  }
+  return { agentByAgentId, agentByKey, humanByKey, humanByUserId, labelByKey }
+}
+
+function unknownParticipantLabel(participant: ConversationParticipantRef): string {
+  return participant.kind === 'user'
+    ? `Member ${shortId(participant.userId)}`
+    : `Agent ${shortId(participant.agentId)} · ${UNKNOWN_WORKSPACE}`
+}
+
 /** The name of one participant already in a group, found by identity; unresolved ones keep a short id. */
 export function participantLabel(
   participant: ConversationParticipantRef,
@@ -267,12 +309,31 @@ export function participantLabel(
     const found = describeHumans(choices.humans).find(
       ({ choice }) => choice.userId === participant.userId
     )
-    return found?.label ?? `Member ${shortId(participant.userId)}`
+    return found?.label ?? unknownParticipantLabel(participant)
   }
   const found = describeAgents(choices.agents).find(
     ({ choice }) => choice.agentId === participant.agentId
   )
-  return found?.label ?? `Agent ${shortId(participant.agentId)} · ${UNKNOWN_WORKSPACE}`
+  return found?.label ?? unknownParticipantLabel(participant)
+}
+
+/** The same label as `participantLabel`, looked up in a directory built once for the choices. */
+export function participantLabelFrom(
+  participant: ConversationParticipantRef,
+  directory: AudienceDirectory,
+  currentUserId?: string
+): string {
+  if (participant.kind === 'user') {
+    if (participant.userId === currentUserId) return 'You'
+    return (
+      directory.humanByKey.get(humanKey(participant.userId))?.label ??
+      unknownParticipantLabel(participant)
+    )
+  }
+  return (
+    directory.agentByKey.get(agentKey(participant.agentId))?.label ??
+    unknownParticipantLabel(participant)
+  )
 }
 
 /** What the person selected: identity keys only. */
