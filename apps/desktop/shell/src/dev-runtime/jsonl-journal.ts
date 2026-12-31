@@ -52,6 +52,8 @@ import { DevAuthorityError } from './authority'
 const GUARD_BYTES = 256
 /** A compaction temporary older than this was left by a crash, not by a compaction in progress. */
 const STALE_TEMPORARY_MS = 60_000
+/** A write handle unused this long is closed, so a journal nobody holds any more keeps no file open. */
+const IDLE_HANDLE_MS = 1_000
 
 export type JournalRead<L> =
   /** The file is as this journal last read or wrote it. */
@@ -92,8 +94,14 @@ export function createJsonlJournal<L>(options: {
   decode: (value: unknown) => L
   /** Serve the lines that can be read when others cannot (history, never decisions or audit). */
   skipDamagedLines?: boolean
+  /**
+   * Keep the write handle between appends. Not on Windows, where an open handle can stop another
+   * journal of the same file from renaming its compaction over it.
+   */
+  keepWriteHandle?: boolean
 }) {
   const { file, format, version, label } = options
+  const keepWriteHandle = options.keepWriteHandle ?? process.platform !== 'win32'
   const directory = dirname(file)
   const header = JSON.stringify({ format, version })
   let known: Known | undefined
@@ -101,6 +109,8 @@ export function createJsonlJournal<L>(options: {
   let skipped = false
   /** A write handle kept for successive appends while it still refers to the known file. */
   let writeHandle: { fd: number; dev: bigint; ino: bigint } | undefined
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  let usedSinceTimer = false
 
   function ensureDirectory(): void {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -116,6 +126,8 @@ export function createJsonlJournal<L>(options: {
   }
 
   function closeWriteHandle(): void {
+    clearTimeout(idleTimer)
+    idleTimer = undefined
     if (!writeHandle) return
     const fd = writeHandle.fd
     writeHandle = undefined
@@ -124,6 +136,21 @@ export function createJsonlJournal<L>(options: {
     } catch {
       // Already closed, or the descriptor is no longer usable; the next append opens the path.
     }
+  }
+
+  /** Closes the kept handle once no append has used it for a while; a busy one costs no new timer. */
+  function closeWhenIdle(): void {
+    usedSinceTimer = true
+    if (idleTimer) return
+    const arm = () => {
+      usedSinceTimer = false
+      idleTimer = setTimeout(() => {
+        if (usedSinceTimer) arm()
+        else closeWriteHandle()
+      }, IDLE_HANDLE_MS)
+      idleTimer.unref?.()
+    }
+    arm()
   }
 
   /** Closes a kept handle once the file at its path is a different inode (rewritten elsewhere). */
@@ -345,6 +372,8 @@ export function createJsonlJournal<L>(options: {
           ? bytes.subarray(bytes.length - GUARD_BYTES)
           : Buffer.concat([from.guard, bytes]).subarray(-GUARD_BYTES)
       remember(stats, from.end + bytes.length, Buffer.from(guard))
+      if (keepWriteHandle) closeWhenIdle()
+      else closeWriteHandle()
     } catch (error) {
       closeWriteHandle()
       throw error
@@ -426,6 +455,7 @@ export function createJsonlJournal<L>(options: {
     /** Forgets what was read, so the next `refresh` reads the whole file again. */
     forget(): void {
       known = undefined
+      closeWriteHandle()
     },
     /** The size of the file's complete lines as last read or written, header included. */
     size(): number {
