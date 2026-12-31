@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { setChannelParticipants } from '../../src/conversations'
+import { setChannelParticipants } from '../../src/conversations/channel-participants'
+import { requireChannel } from '../../src/conversations/channel-access'
+import {
+  channelSummaries,
+  channelSummaryFromParticipants,
+} from '../../src/conversations/channel-summaries'
+import type { ChannelRow } from '../../src/conversations/shared'
 import {
   agents,
   channelParticipants,
@@ -422,5 +428,68 @@ describe('setChannelParticipants query construction', () => {
       )
     ).toEqual([])
     expect(statementsOf(fixture.log).filter((statement) => statement.op === 'delete')).toEqual([])
+  })
+})
+
+describe('channel row projection and access', () => {
+  test('ordinary rows retain their input order and only their own sorted participants', async () => {
+    const first = { ...baseChannel(), kind: 'direct', id: CHANNEL } as ChannelRow
+    const second = { ...first, id: 'channel-two', title: 'Second' }
+    const third = { ...first, id: 'channel-three', title: 'Empty' }
+    const participant = (channelId: string, userId: string) =>
+      ({
+        id: userId,
+        channelId,
+        workspaceId: WORKSPACE,
+        principalKind: 'user',
+        userId,
+        agentId: null,
+        createdAt: NOW,
+      }) as typeof channelParticipants.$inferSelect
+    const a = participant(first.id, USER(1))
+    const b = participant(first.id, USER(0))
+    const c = {
+      ...participant(second.id, OWNER),
+      principalKind: 'agent',
+      agentId: AGENT(0),
+      userId: null,
+    } as typeof channelParticipants.$inferSelect
+    const fixture = recordingDatabase((statement) =>
+      statement.table === channelParticipants ? [a, c, b] : []
+    )
+    const summaries = await channelSummaries(fixture.database, WORKSPACE, [second, third, first])
+    expect(summaries.map((row) => row.id)).toEqual([second.id, third.id, first.id])
+    expect(summaries[0]?.participants).toEqual([{ kind: 'agent', agentId: AGENT(0) }])
+    expect(summaries[1]?.participants).toEqual([])
+    expect(summaries[2]?.participants).toEqual([
+      { kind: 'user', userId: USER(0) },
+      { kind: 'user', userId: USER(1) },
+    ])
+    expect(channelSummaryFromParticipants(first, [a, b])).toEqual(summaries[2])
+    expect(Object.isFrozen(summaries[2])).toBe(true)
+    expect(Object.isFrozen(summaries[2]?.participants)).toBe(true)
+    const reads = statementsOf(fixture.log)
+    expect(reads).toHaveLength(1)
+    const condition = where(reads[0]!)!
+    expect(condition.params).toEqual([WORKSPACE, second.id, third.id, first.id])
+  })
+
+  test('read access does not lock and archived access must explicitly opt in', async () => {
+    const row = { ...baseChannel(), lifecycleState: 'archived' } as ChannelRow
+    const fixture = recordingDatabase((statement) => {
+      const condition = where(statement)
+      return condition?.params.includes('active') ? [] : [row]
+    })
+    await expect(requireChannel(fixture.database, WORKSPACE, CHANNEL)).rejects.toThrow(
+      'Channel unavailable'
+    )
+    const restored = await requireChannel(fixture.database, WORKSPACE, CHANNEL, {
+      includeArchived: true,
+    })
+    expect(restored).toEqual(row)
+    const reads = statementsOf(fixture.log)
+    expect(reads).toHaveLength(2)
+    expect(reads.every((statement) => stepOf(statement, 'for') === undefined)).toBe(true)
+    expect(where(reads[1]!)?.params).toEqual([CHANNEL, WORKSPACE])
   })
 })
