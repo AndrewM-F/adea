@@ -37,10 +37,9 @@ const OFFLINE_ROUTES = ['/agents', '/tasks', '/machines', '/connections', '/sett
 /** Coming back to Octy asks who is signed in no more often than this. */
 const ACCOUNT_CHECK_MS = 60_000
 
-const onRoute = (to: string, pathname: string) => {
-  const path = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
-  return path === to || path.startsWith(`${to}/`)
-}
+/** Whether `to` itself is on screen. A page under it (one conversation, one setting) is another file. */
+const onRoute = (to: string, pathname: string) =>
+  (pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname) === to
 
 async function settleAccount(first = false) {
   const signedIn = await (first ? accountSettled() : confirmOfflineAccount()).catch(() => undefined)

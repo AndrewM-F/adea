@@ -118,8 +118,17 @@ export function openDatabase(
     if (source && source !== handle) source.close()
   }
 
+  /** Closes the kept read connection. What it read still stands, so the generation stays. */
+  const release = () => {
+    const handle = cache.handle
+    cache.handle = undefined
+    handle?.close()
+  }
+
   // A hidden tab may be frozen next, and a frozen connection cannot answer versionchange. Let go
   // of the kept connection as soon as the page is hidden, and keep no new one while it stays so.
+  // Hiding a page says nothing about the database: a draft being kept as someone switches apps is
+  // still kept, and signing out still empties the store. `update` notices a database deleted since.
   if (
     !cache.lifecycle &&
     typeof document !== 'undefined' &&
@@ -127,7 +136,7 @@ export function openDatabase(
   ) {
     cache.lifecycle = true
     document.addEventListener('visibilitychange', () => {
-      if (isHidden()) invalidate()
+      if (isHidden()) release()
     })
   }
 
@@ -165,10 +174,13 @@ export function openDatabase(
   }
 
   /** Writes and hidden pages never share the kept read connection; close them when done. */
-  const openFresh = (): Promise<IDBDatabase> =>
+  const openFresh = (onCreated?: () => void): Promise<IDBDatabase> =>
     new Promise<IDBDatabase>((resolve, reject) => {
       const opening = requireFactory().open(name, 1)
-      opening.addEventListener('upgradeneeded', () => createStores(opening))
+      opening.addEventListener('upgradeneeded', () => {
+        createStores(opening)
+        onCreated?.()
+      })
       opening.addEventListener('success', () => {
         const database = opening.result
         database.addEventListener('versionchange', () => invalidate(database))
@@ -200,6 +212,8 @@ export function openDatabase(
         return await execute(transaction, use)
       } finally {
         if (transient) database.close()
+        // Hidden while this connection was still opening: the page keeps none.
+        else if (isHidden() && cache.handle === database) release()
       }
     }
   }
@@ -207,12 +221,19 @@ export function openDatabase(
   async function update<T>(
     names: readonly string[],
     expectedGeneration: DatabaseGeneration | undefined,
-    use: (transaction: IDBTransaction) => () => T
+    use: (transaction: IDBTransaction) => () => T,
+    keepsValues: boolean
   ): Promise<T> {
     if (expectedGeneration !== undefined && expectedGeneration !== cache.generation)
       throw replaced()
-    const database = await openFresh()
+    let created = false
+    const database = await openFresh(() => {
+      created = true
+    })
     try {
+      // While no connection was open here, another tab may have deleted the database the caller
+      // read: opening it made an empty one, and what was read before must not go into it.
+      if (created && keepsValues && expectedGeneration !== undefined) invalidate()
       if (expectedGeneration !== undefined && expectedGeneration !== cache.generation)
         throw replaced()
       let transaction: IDBTransaction
@@ -249,7 +270,8 @@ export function openDatabase(
           } else store.put(change.value, change.key)
         }
         return () => undefined
-      }
+      },
+      changes.some((change) => 'value' in change || 'update' in change)
     )
   }
 
