@@ -1334,16 +1334,20 @@ export const DESKTOP_CLIENT_BUNDLE_BUDGETS: ClientBundleBudgetSet = {
   // Text typed for a new session follows its agent into the terminal (#528): Dev view loads the
   // terminal conversation on demand, which the utility panes measure. On Linux: 640,820 / 231,370
   // (+4,333 / +2,089 on main 99ee0324); total 9,964,683 / 3,449,635 / 902. The cap leaves under 0.5%.
+  // Combined Dev-view and workspace-ui caching wave (7b4b416fb, 3582881ab, b6b148e8e, f2b8ff909,
+  // ffc8c5e73, 800c27e6c, ba843535b): each passed within headroom alone and combined on main
+  // dd00e71e8 to total 10,007,253 / 3,473,186 / 904, Virtual 160,847 / 63,292, Chat 360,600 /
+  // 139,423, and Dev utility panes 645,114 / 232,828 on Linux. Only those three caps grow (~1%).
   total: { rawBytes: 10_110_000, gzipBytes: 3_495_000, fileCount: 911 },
   startup: { rawBytes: 1_463_000, gzipBytes: 533_800 },
   views: {
     // Octy says why a turn failed and prepares a late start again (Pi host 10.27.1): Virtual loads
     // the lead turn modules, and measures 158,653 raw / 62,841 gzip.
-    virtual: { rawBytes: 159_700, gzipBytes: 63_300 },
-    chat: { rawBytes: 361_500, gzipBytes: 139_100 },
+    virtual: { rawBytes: 162_500, gzipBytes: 64_000 },
+    chat: { rawBytes: 364_200, gzipBytes: 140_800 },
     appLibrary: { rawBytes: 17_800, gzipBytes: 6_490 },
     devShell: { rawBytes: 551_800, gzipBytes: 205_000 },
-    devUtilityPanes: { rawBytes: 643_500, gzipBytes: 232_400 },
+    devUtilityPanes: { rawBytes: 651_600, gzipBytes: 235_200 },
     sharedUtilityOpen: { rawBytes: 855_400, gzipBytes: 252_800 },
     devTerminal: { rawBytes: 1_190_500, gzipBytes: 382_500 },
     devEditor: { rawBytes: 962_500, gzipBytes: 342_200 },
