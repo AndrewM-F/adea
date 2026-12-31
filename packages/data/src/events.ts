@@ -613,7 +613,9 @@ function messageCacheIndexFor(queryClient: QueryClient): MessageCacheIndex | und
     if (!workspaceIndex) return
     if (event.type === 'added') registerIndexedPage(workspaceIndex, event.query, location.channelId)
     else if (event.type === 'updated') refreshIndexedPage(workspaceIndex, event.query)
-    else {
+    // The cache also tells when a page is mounted, read or unmounted. None of those changes what it
+    // holds, and it stays: a page on screen is the one an edit or a deletion has to refresh.
+    else if (event.type === 'removed') {
       removeIndexedPage(workspaceIndex, event.query)
       if (workspaceIndex.pages.size === 0) index.workspaces.delete(location.workspaceId)
     }

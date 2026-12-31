@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { QueryClient } from '@tanstack/solid-query'
+import { QueryClient, QueryObserver } from '@tanstack/solid-query'
 
 import {
   cachedMessageChannel,
@@ -178,6 +178,30 @@ describe('cached message index', () => {
     queryClient.setQueryData(pageA, { messages: [{ id: 'm-rebuilt' }] })
     expect(cachedMessageChannel(queryClient, workspaceId, 'm-rebuilt')).toBe('channel-a')
     expect(traversals).toBe(beforeRebuild + 1)
+  })
+
+  test('a page someone is looking at stays in the index while its observers come and go', async () => {
+    const queryClient = indexedCache()
+    const shown = tailPage('channel-a')
+    const other = tailPage('channel-b')
+    queryClient.setQueryData(shown, { messages: [{ id: 'm-a' }] })
+    queryClient.setQueryData(other, { messages: [{ id: 'm-b' }] })
+    // The first lookup builds the index; the page is then mounted, refetched and unmounted.
+    expect(cachedMessageChannel(queryClient, workspaceId, 'm-a')).toBe('channel-a')
+    const observer = new QueryObserver(queryClient, { queryKey: shown, enabled: false })
+    const stop = observer.subscribe(() => undefined)
+    expect(cachedMessageChannel(queryClient, workspaceId, 'm-a')).toBe('channel-a')
+    queryClient.setQueryData(shown, { messages: [{ id: 'm-a' }, { id: 'm-new' }] })
+    expect(cachedMessageChannel(queryClient, workspaceId, 'm-new')).toBe('channel-a')
+    // Someone else's edit and deletion name only the message, and still refresh the open page.
+    for (const eventType of ['message.updated', 'message.deleted'])
+      expect(
+        await invalidatedAfterChunk(queryClient, [
+          envelope(1, eventType, { actorUserId: 'someone-else', messageId: 'm-a' }),
+        ])
+      ).toContain(JSON.stringify(shown))
+    stop()
+    expect(cachedMessageChannel(queryClient, workspaceId, 'm-a')).toBe('channel-a')
   })
 
   test('malformed pages and non-message queries stay out of the index', () => {

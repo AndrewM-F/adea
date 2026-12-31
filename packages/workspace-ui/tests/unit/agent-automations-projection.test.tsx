@@ -1,7 +1,7 @@
 // Agent automations at scale: formatter caches, single-pass grouping and unchanged-poll
 // reconciliation keep 300 rows and their runs from re-projecting, re-formatting or rewriting the
 // DOM when a read returns the same data, while changed rows still update in place.
-import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register({ url: 'http://localhost/' })
@@ -836,6 +836,47 @@ describe('agent automations at 300 automations', () => {
       dispose?.()
       dispose = undefined
       intervals.restore()
+    }
+  })
+
+  test('an unchanged list still tells the last run by today, past midnight and in another time zone', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    const state = { dataset: makeDataset() }
+    const last = baseRuns.recent.get(OPEN_ID)![0]!
+    const at = new Date(last.createdAt)
+    const evening = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate(), 23, 59)
+    setSystemTime(evening)
+    const intervals = captureIntervals()
+    // The clock and the next read of the same list, as they come while the panel is open.
+    const pass = async (time: number) => {
+      setSystemTime(time)
+      for (const { run } of intervals.ticks) void run()
+      await settle()
+    }
+    try {
+      const container = await mountView(createService(state))
+      const row = () => container.querySelector(`[data-automation-row="${OPEN_ID}"]`)!
+      const shown = () => row().querySelector('[data-automation-last]')!.textContent
+      const before = row()
+      expect(shown()).toMatch(/\d:\d\d [AP]M/u)
+      await pass(evening + 120_000)
+      expect(shown()).not.toMatch(/\d:\d\d/u)
+      expect(shown()).toContain(`Mar ${at.getUTCDate()}`)
+      await pass(evening)
+      const utc = shown()
+      process.env.TZ = 'America/Puerto_Rico'
+      await pass(evening + 15_000)
+      expect(shown()).toMatch(/\d:\d\d [AP]M/u)
+      expect(shown()).not.toBe(utc)
+      expect(row()).toBe(before)
+    } finally {
+      dispose?.()
+      dispose = undefined
+      intervals.restore()
+      setSystemTime()
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
     }
   })
 

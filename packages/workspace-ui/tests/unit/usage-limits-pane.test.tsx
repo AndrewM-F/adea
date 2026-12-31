@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, jest, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
@@ -824,4 +824,69 @@ test('turning two providers on in a row keeps both on, whichever answer lands la
   await settle()
   expect(toggle('Claude').checked).toBe(true)
   expect(toggle('ChatGPT').checked).toBe(true)
+})
+
+test('the age of figures that did not change moves while the pane is open', async () => {
+  const fetchedAt = '2026-12-31T10:00:00.000Z'
+  jest.useFakeTimers()
+  jest.setSystemTime(Date.parse(fetchedAt))
+  const { flush } = await import('solid-js')
+  const land = async () => {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    flush()
+  }
+  try {
+    // The host answers from its last good read, as fresh objects with the same figures.
+    const rows = () => [
+      account({
+        state: 'ok',
+        connected: true,
+        fetchedAt,
+        windows: [{ id: 'week', label: 'Week', usedPercent: 60 }],
+      }),
+    ]
+    const other = (): MachineUsage[] => [
+      {
+        machineId: 'm-2',
+        name: 'Desk',
+        status: 'current',
+        observedAt: fetchedAt,
+        accounts: [
+          account({
+            provider: 'codex',
+            label: 'ChatGPT',
+            state: 'ok',
+            connected: true,
+            fetchedAt,
+            windows: [{ id: 'week', label: 'Week', usedPercent: 10 }],
+          }),
+        ],
+      } as MachineUsage,
+    ]
+    const service = { read: async () => rows(), machines: async () => other() }
+    const host = document.createElement('div')
+    document.body.append(host)
+    dispose = render(() => <UsageLimitsPane service={service as never} />, host)
+    await land()
+    const shown = host.querySelector('[data-usage-row="claude"]')!
+    expect(shown.textContent).toContain('just now')
+    expect(host.querySelector('[data-slot="usage-limit-machine"]')?.textContent).toContain(
+      'Read just now'
+    )
+
+    jest.setSystemTime(Date.parse(fetchedAt) + 2 * 3_600_000)
+    jest.advanceTimersByTime(15_000)
+    window.dispatchEvent(new Event('focus'))
+    await land()
+    expect(shown.textContent).toContain('2 h ago')
+    expect(host.querySelector('[data-slot="usage-limit-machine"]')?.textContent).toContain(
+      'Read 2 h ago'
+    )
+    // The same row, not a new one.
+    expect(host.querySelector('[data-usage-row="claude"]')).toBe(shown)
+  } finally {
+    dispose?.()
+    dispose = undefined
+    jest.useRealTimers()
+  }
 })

@@ -428,14 +428,22 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
     void props.resetKey
     return createTranscriptRowProjection()
   })
-  const items = createMemo(() => {
-    eventTimes().update(props.events)
-    return rowProjection().project(
+  // Moves only when an event already shown got another time: an append reaches the turn it changes.
+  const eventTimesRevision = createMemo((revision: number | undefined) => {
+    const retimed = eventTimes().update(props.events)
+    return (revision ?? 0) + (retimed ? 1 : 0)
+  })
+  const occurredAt = (eventId: string) => {
+    void eventTimesRevision()
+    return eventTimes().get(eventId)
+  }
+  const items = createMemo(() =>
+    rowProjection().project(
       props.events,
       props.projection ? { projection: props.projection } : undefined,
       props.transcript
     )
-  })
+  )
   // One naming memory per session and generation: a new one starts with the
   // scope, so a key never outlives the conversation it named.
   const identity = createMemo(() => {
@@ -590,7 +598,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
                 chat={props}
                 answers={answers}
                 setAnswers={setAnswers}
-                occurredAt={(eventId) => eventTimes().get(eventId)}
+                occurredAt={occurredAt}
               />
             )}
           </Show>

@@ -78,6 +78,7 @@ import type {
   AutomationsService,
 } from './platform'
 import { keepFocus } from './keep-focus'
+import { createTickingClock } from './ticking-clock'
 import { visibleInterval } from './visible-interval'
 
 /** How often the list and last outcomes are read again while the panel shows. */
@@ -89,14 +90,38 @@ const RECENT_RUNS = 10
 const OPEN_STORAGE_PREFIX = 'adea:agent-automations-open:v1:'
 
 const localTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const SHORT_TIME = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
-const SHORT_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+/** The day and time zone that short times are written for. */
+type ShownDay = Readonly<{ day: string; zone: string }>
+/**
+ * Today, here. An unchanged list keeps its records and so its rows: what they say of a time moves
+ * with this, past midnight and into another time zone, not with a new answer.
+ */
+function createShownDay(clock: () => number) {
+  return createMemo(
+    (): ShownDay => ({ day: new Date(clock()).toDateString(), zone: localTimeZone() }),
+    { equals: (left, right) => left.day === right.day && left.zone === right.zone }
+  )
+}
+let shortFormats:
+  | Readonly<{ zone: string; time: Intl.DateTimeFormat; date: Intl.DateTimeFormat }>
+  | undefined
 /** `8:00 AM` today, `Dec 12` before. */
-function shortWhen(iso: string, now = new Date()): string {
+function shortWhen(iso: string, { day, zone }: ShownDay): string {
   const at = new Date(iso)
-  const sameDay = at.toDateString() === now.toDateString()
+  const sameDay = at.toDateString() === day
   try {
-    return sameDay ? SHORT_TIME.format(at) : SHORT_DATE.format(at)
+    // Kept for the zone they were made in: a formatter goes on in that one after a move.
+    if (shortFormats?.zone !== zone)
+      shortFormats = {
+        zone,
+        time: new Intl.DateTimeFormat('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZone: zone,
+        }),
+        date: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: zone }),
+      }
+    return (sameDay ? shortFormats.time : shortFormats.date).format(at)
   } catch {
     return sameDay
       ? at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -184,6 +209,8 @@ export function AgentAutomations(props: {
   const [builtInOpen, setBuiltInOpen] = createSignal(true)
   const [yoursOpen, setYoursOpen] = createSignal(true)
   createNoticeToast(error, { key: 'agent-automation-error' })
+  const clock = createTickingClock()
+  const today = createShownDay(clock)
 
   // Every answer is for the scope it was asked in; one that arrives after a switch is dropped.
   let epoch = 0
@@ -559,6 +586,7 @@ export function AgentAutomations(props: {
                   label="Built in"
                   items={grouped().builtIn}
                   open={builtInOpen()}
+                  today={today()}
                   onToggle={() => setBuiltInOpen((open) => !open)}
                   selectedId={openId()}
                   lastRuns={lastRuns()}
@@ -572,6 +600,7 @@ export function AgentAutomations(props: {
                   label="Yours"
                   items={grouped().yours}
                   open={yoursOpen()}
+                  today={today()}
                   onToggle={() => setYoursOpen((open) => !open)}
                   selectedId={openId()}
                   lastRuns={lastRuns()}
@@ -660,6 +689,8 @@ export function AgentAutomations(props: {
       automation={automation()}
       agentName={props.agent?.name ?? 'Octy'}
       runs={runs()}
+      now={clock()}
+      today={today()}
       busy={busy()}
       worker={worker()}
       checkouts={checkouts()}
@@ -779,6 +810,7 @@ function AutomationGroup(props: {
   onToggle: () => void
   selectedId: string | undefined
   lastRuns: ReadonlyMap<string, AutomationRun>
+  today: ShownDay
   busy: string | undefined
   onOpen: (automation: Automation) => void
   onFlip: (automation: Automation, on: boolean) => void
@@ -810,6 +842,7 @@ function AutomationGroup(props: {
                 <AutomationRow
                   automation={automation()}
                   last={props.lastRuns.get(automation().automationId)}
+                  today={props.today}
                   selected={automation().automationId === props.selectedId}
                   onOpen={() => props.onOpen(automation())}
                 />
@@ -845,6 +878,7 @@ function cadenceText(automation: Automation): string {
 function AutomationRow(props: {
   automation: Automation
   last: AutomationRun | undefined
+  today: ShownDay
   selected: boolean
   onOpen: () => void
 }) {
@@ -880,7 +914,7 @@ function AutomationRow(props: {
           {cadenceText(props.automation)}
         </span>
         <span class="min-w-0 truncate text-xs text-muted-foreground" data-automation-last="">
-          {lastRunText(props.last, (iso) => shortWhen(iso))}
+          {lastRunText(props.last, (iso) => shortWhen(iso, props.today))}
         </span>
       </span>
     </Button>
@@ -906,6 +940,8 @@ function AutomationDetail(props: {
   automation: Automation
   agentName: string
   runs: readonly AutomationRun[] | undefined
+  now: number
+  today: ShownDay
   busy: string | undefined
   worker: AutomationStepWorker | undefined
   checkouts: readonly AutomationCheckout[]
@@ -933,7 +969,9 @@ function AutomationDetail(props: {
   const upcoming = createMemo(() => {
     const shown = schedule()
     if (!shown) return []
-    return nextOccurrences(shown, new Date(), 3).map((at) => zonedTime(at, shown.timeZone, false))
+    return nextOccurrences(shown, new Date(props.now), 3).map((at) =>
+      zonedTime(at, shown.timeZone, false)
+    )
   })
   const starts = () =>
     [
@@ -946,7 +984,7 @@ function AutomationDetail(props: {
     return props.checkouts.find((entry) => entry.worktreeId === worktreeId)?.label ?? worktreeId
   }
   const runTimeOf = (iso: string) =>
-    schedule() ? zonedTime(iso, schedule()!.timeZone, false) : shortWhen(iso)
+    schedule() ? zonedTime(iso, schedule()!.timeZone, false) : shortWhen(iso, props.today)
   const runTime = (run: AutomationRun) => runTimeOf(run.scheduledFor ?? run.createdAt)
   // Each check step and its last answer in the runs shown.
   const checks = createMemo(() => automationChecks(automation(), props.runs ?? []))
