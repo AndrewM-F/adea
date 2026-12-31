@@ -288,6 +288,52 @@ describe('request scope', () => {
       expect(order).toEqual(['third', 'second', 'first'])
     })
 
+    test('independent resource closers start before a held closer finishes', async () => {
+      for (const slowFirst of [true, false]) {
+        const scope = openRequestScope()
+        const slow = gate()
+        const entered = gate()
+        const order: string[] = []
+        const closeAuth = async () => {
+          order.push('auth')
+          entered.open()
+          await slow.promise
+        }
+        const closeDatabase = () => {
+          order.push('database')
+        }
+        scope.run(() => {
+          for (const closer of slowFirst
+            ? [closeAuth, closeDatabase]
+            : [closeDatabase, closeAuth]) {
+            registerRequestCleanup(closer)
+          }
+        })
+        const release = scope.retain()
+        await scope.end()
+        release()
+        const ending = scope.end()
+        let completed = false
+        void scope.completion.then(() => {
+          completed = true
+        })
+        try {
+          await entered.promise
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          expect(order.toSorted()).toEqual(['auth', 'database'])
+          expect(completed).toBe(false)
+        } finally {
+          slow.open()
+          await ending
+          await scope.completion
+        }
+        expect(order.toSorted()).toEqual(['auth', 'database'])
+        await scope.end()
+        release()
+        expect(order).toHaveLength(2)
+      }
+    })
+
     test('concurrent end() and release() close the scope once', async () => {
       const scope = openRequestScope()
       let closed = 0

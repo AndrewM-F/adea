@@ -79,7 +79,7 @@ const outcomes = new WeakMap<RequestScope, (outcome: Outcome) => void>()
 
 export function openRequestScope(): RequestScope {
   const state: Scope = {
-    effectScope: EffectScope.makeUnsafe('sequential'),
+    effectScope: EffectScope.makeUnsafe('parallel'),
     values: new Map(),
     closed: false,
   }
