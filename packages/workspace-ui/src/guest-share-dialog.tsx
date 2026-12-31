@@ -33,19 +33,22 @@ import {
   GUEST_SHARE_POLL_MS,
   GuestShareRefused,
   type GuestShareRefusal,
-  guestShareKeys,
   guestSharesMayChange,
-  guestShareState,
   guestSnapshot,
   guestSuggestionDraft,
   type GuestSuggestion,
-  isLiveGuestShare,
   listGuestShares,
-  mergeGuestShares,
   readGuestSuggestions,
   revokeGuestShare,
-  shareableMessages,
 } from './guest-share-model'
+import {
+  createGuestShareKeyStore,
+  guestShareRowStatus,
+  mergeGuestShareRows,
+  projectShareableMessages,
+  resolveShareableMessage,
+  shareableMessageAuthor,
+} from './guest-share-dialog-projection'
 import { deviceDateFormat } from './device-date-format'
 
 const LIFETIMES: readonly Readonly<{ value: GuestShareLifetime; label: string }>[] = [
@@ -68,7 +71,23 @@ const REFUSALS: Readonly<Record<GuestShareRefusal, string>> = {
 }
 
 const when = deviceDateFormat('date-time', { dateStyle: 'medium', timeStyle: 'short' })
-const at = (iso: string) => when().format(new Date(iso))
+
+/** Timestamps are formatted once per dialog and time zone, not per row or redraw. */
+function createDateLabels() {
+  return createMemo(() => {
+    const format = when()
+    const labels = new Map<string, string>()
+    return (iso: string) => {
+      let label = labels.get(iso)
+      if (label === undefined) {
+        label = format.format(new Date(iso))
+        if (labels.size >= 4096) labels.clear()
+        labels.set(iso, label)
+      }
+      return label
+    }
+  })
+}
 
 export type GuestShareDialogProps = {
   client: Pick<AgentHqApiClient, 'relayJson'>
@@ -86,7 +105,8 @@ export type GuestShareDialogProps = {
 }
 
 export function GuestShareDialog(props: GuestShareDialogProps) {
-  const keys = guestShareKeys()
+  const keys = createGuestShareKeyStore()
+  const dateLabels = createDateLabels()
   const [step, setStep] = createSignal<'list' | 'compose' | 'created'>('list')
   const [shares, setShares] = createSignal<readonly ApiGuestShare[] | 'off' | 'failed'>()
   const [busy, setBusy] = createSignal(false)
@@ -94,11 +114,19 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
   const [sharedBy, setSharedBy] = createSignal('')
   const [lifetime, setLifetime] = createSignal<GuestShareLifetime>('24h')
   const [allowFeedback, setAllowFeedback] = createSignal(false)
-  const shareable = createMemo(() =>
-    shareableMessages(props.messages, props.agents, props.currentUserId, sharedBy().trim() || 'Me')
+  const ownerLabel = createMemo(() => sharedBy().trim() || 'Me')
+  const projected = createMemo(() =>
+    projectShareableMessages(props.messages, props.agents, props.currentUserId)
   )
+  const shareList = createMemo(() => {
+    const current = shares()
+    return Array.isArray(current) ? (current as readonly ApiGuestShare[]) : undefined
+  })
   const [chosen, setChosen] = createSignal<ReadonlySet<string>>(new Set())
-  const chosenMessages = createMemo(() => shareable().filter(({ id }) => chosen().has(id)))
+  const chosenMessages = createMemo(() => {
+    const selected = chosen()
+    return selected.size === 0 ? [] : projected().filter(({ id }) => selected.has(id))
+  })
 
   let reading = false
   /**
@@ -111,7 +139,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
     try {
       const read = await listGuestShares(props.client, props.workspaceId, props.channelId)
       if (read !== 'off') keys.prune(props.channelId, read)
-      setShares((previous) => (read === 'off' ? read : mergeGuestShares(previous, read)))
+      setShares((previous) => (read === 'off' ? read : mergeGuestShareRows(previous, read)))
     } catch {
       if (!again || !Array.isArray(shares())) setShares('failed')
     } finally {
@@ -139,7 +167,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
   const compose = () => {
     setChosen(
       new Set(
-        shareable()
+        projected()
           .slice(-CHOSEN_AT_START)
           .map(({ id }) => id)
       )
@@ -153,14 +181,19 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
     setChosen(next)
   }
   const create = async () => {
-    if (!chosenMessages().length || !sharedBy().trim()) return
+    const owner = sharedBy().trim()
+    if (!chosenMessages().length || !owner) return
     setBusy(true)
     try {
       const created = await createGuestShare(props.client, {
         workspaceId: props.workspaceId,
         channelId: props.channelId,
         origin: props.linkOrigin,
-        snapshot: guestSnapshot(props.title, sharedBy().trim(), chosenMessages()),
+        snapshot: guestSnapshot(
+          props.title,
+          owner,
+          chosenMessages().map((message) => resolveShareableMessage(message, ownerLabel()))
+        ),
         lifetime: lifetime(),
         allowFeedback: allowFeedback(),
         keys,
@@ -245,8 +278,8 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
               <Button type="button" variant="ghost" onClick={() => props.onClose()}>
                 Close
               </Button>
-              <Show when={Array.isArray(shares())}>
-                <Button type="button" disabled={!shareable().length} onClick={compose}>
+              <Show when={shareList() !== undefined}>
+                <Button type="button" disabled={!projected().length} onClick={compose}>
                   New guest link
                 </Button>
               </Show>
@@ -275,15 +308,13 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
             <div class="flex flex-col gap-2" role="group" aria-label="Messages to show">
               <Text variant="label">Messages to show</Text>
               <div class="flex max-h-64 flex-col gap-2 overflow-y-auto">
-                <For each={shareable()}>
+                <For each={projected()} keyed={(message) => message.id}>
                   {(message) => (
                     <Checkbox
-                      checked={chosen().has(message.id)}
-                      onChange={() => toggle(message.id)}
-                      label={`${message.author} · ${at(message.at)}`}
-                      description={
-                        message.text.length > 160 ? `${message.text.slice(0, 160)}…` : message.text
-                      }
+                      checked={chosen().has(message().id)}
+                      onChange={() => toggle(message().id)}
+                      label={`${shareableMessageAuthor(message(), ownerLabel())} · ${dateLabels()(message().at)}`}
+                      description={message().description}
                     />
                   )}
                 </For>
@@ -333,11 +364,13 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
                   when={chosenMessages().length}
                   fallback={<Text tone="muted">Pick at least one message.</Text>}
                 >
-                  <For each={chosenMessages()}>
+                  <For each={chosenMessages()} keyed={(message) => message.id}>
                     {(message) => (
                       <div class="flex flex-col gap-0.5">
-                        <Text variant="label">{message.author}</Text>
-                        <p class="whitespace-pre-wrap break-words">{message.text}</p>
+                        <Text variant="label">
+                          {shareableMessageAuthor(message(), ownerLabel())}
+                        </Text>
+                        <p class="whitespace-pre-wrap break-words">{message().text}</p>
                       </div>
                     )}
                   </For>
@@ -376,9 +409,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
             <Match when={shares() === 'failed'}>
               <Text tone="muted">Guest links could not be loaded. Close and try again.</Text>
             </Match>
-            <Match
-              when={Array.isArray(shares()) ? (shares() as readonly ApiGuestShare[]) : undefined}
-            >
+            <Match when={shareList()}>
               {(list) => (
                 <Show
                   when={list().length}
@@ -398,6 +429,7 @@ export function GuestShareDialog(props: GuestShareDialogProps) {
                           client={props.client}
                           workspaceId={props.workspaceId}
                           shareKey={keys.get(share().id)}
+                          formatAt={dateLabels()}
                           onRevoke={() => void revoke(share().id)}
                           onUseSuggestion={(text) => {
                             props.onUseSuggestion(text)
@@ -423,10 +455,28 @@ function GuestShareRow(props: {
   client: Pick<AgentHqApiClient, 'relayJson'>
   workspaceId: string
   shareKey: string | undefined
+  formatAt: (iso: string) => string
   onRevoke: () => void
   onUseSuggestion: (text: string) => void
 }) {
-  const live = () => isLiveGuestShare(props.share)
+  const view = createMemo(() => {
+    const share = props.share
+    const { live, state } = guestShareRowStatus(share, Date.now())
+    const format = props.formatAt
+    let description = share.revokedAt
+      ? `Revoked ${format(share.revokedAt)}`
+      : `${live ? 'Works until' : 'Ended'} ${format(share.expiresAt)}`
+    if (share.firstOpenedAt) description += ` · First opened ${format(share.firstOpenedAt)}`
+    if (share.lastOpenedAt && share.openCount > 1)
+      description += ` · Last opened ${format(share.lastOpenedAt)}`
+    return {
+      live,
+      state,
+      tone: live ? (share.firstOpenedAt ? 'success' : 'info') : 'neutral',
+      title: `Made ${format(share.createdAt)}`,
+      description,
+    } as const
+  })
   const [suggestions, setSuggestions] = createSignal<readonly GuestSuggestion[]>()
   const [failed, setFailed] = createSignal(false)
   const showSuggestions = async () => {
@@ -452,22 +502,11 @@ function GuestShareRow(props: {
   return (
     <ItemGroupEntry variant="outline" data-guest-share-id={props.share.id}>
       <div class="flex min-w-0 items-start justify-between gap-3">
-        <ItemTitle>Made {at(props.share.createdAt)}</ItemTitle>
-        <StatusChip
-          tone={live() ? (props.share.firstOpenedAt ? 'success' : 'info') : 'neutral'}
-          label={guestShareState(props.share)}
-        />
+        <ItemTitle>{view().title}</ItemTitle>
+        <StatusChip tone={view().tone} label={view().state} />
       </div>
-      <ItemDescription clamp={false}>
-        {props.share.revokedAt
-          ? `Revoked ${at(props.share.revokedAt)}`
-          : `${live() ? 'Works until' : 'Ended'} ${at(props.share.expiresAt)}`}
-        {props.share.firstOpenedAt ? ` · First opened ${at(props.share.firstOpenedAt)}` : ''}
-        {props.share.lastOpenedAt && props.share.openCount > 1
-          ? ` · Last opened ${at(props.share.lastOpenedAt)}`
-          : ''}
-      </ItemDescription>
-      <Show when={live()}>
+      <ItemDescription clamp={false}>{view().description}</ItemDescription>
+      <Show when={view().live}>
         <div class="flex flex-wrap items-center gap-2 pt-1.5">
           <Show when={props.share.allowFeedback && suggestions() === undefined}>
             <Button
@@ -490,12 +529,12 @@ function GuestShareRow(props: {
           </Button>
         </div>
       </Show>
-      <Show when={live() && failed()}>
+      <Show when={view().live && failed()}>
         <Text variant="caption" tone="muted">
           Suggestions could not be loaded.
         </Text>
       </Show>
-      <Show when={live() ? suggestions() : undefined}>
+      <Show when={view().live ? suggestions() : undefined}>
         {(list) => (
           <div class="flex flex-col gap-2 pt-2">
             <Show
