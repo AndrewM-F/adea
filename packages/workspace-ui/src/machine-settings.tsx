@@ -840,6 +840,8 @@ function ProjectOverrideRowView(props: {
     ).join('')
     return `${defaultMode}\n${unsupported}`
   })
+  // Keep each item reactive to saving too: the group's disabled state alone does not refresh
+  // unchanged toggle items when the save finishes. This keeps option identity and focus intact.
   const options = createMemo(() => {
     const [machineDefault = '', unsupported = ''] = optionKey().split('\n')
     return [
@@ -848,11 +850,16 @@ function ProjectOverrideRowView(props: {
         label: machineDefault
           ? `Default (${EXECUTION_MODE_LABELS[machineDefault as ExecutionMode]})`
           : 'Default',
+        get disabled() {
+          return props.saving !== undefined
+        },
       },
       ...EXECUTION_MODES.map((mode, index) => ({
         value: mode,
         label: EXECUTION_MODE_LABELS[mode],
-        disabled: unsupported[index] === '1',
+        get disabled() {
+          return props.saving !== undefined || unsupported[index] === '1'
+        },
       })),
     ]
   })
