@@ -1,6 +1,10 @@
 import { keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
+import type {
+  ApiModelConnectionsResponse,
+  ApiModelDefaultsResponse,
+  ApiModelFundingSource,
+} from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
@@ -23,14 +27,15 @@ import {
   OCTY_SPEND_CAP_PRESETS_USD,
 } from '@adea-ai/types/octy-spend-cap'
 import { notify } from '@adea-ai/app-ui/lib/notify'
-import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, snapshot } from 'solid-js'
 import { type JSX } from '@solidjs/web'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
-import { projectRoleModel, projectSelectableModels } from './lead-model-state'
+import { projectSelectableModels, roleModelChoice } from './lead-model-state'
 import { octyDefaultPayer, setOctyDefaultPayer } from './octy-payer'
 import { errorFields, piHostProblem } from './pi-host-status'
 import { chooseMachine, machineSelection } from './machine-selection'
 import type { RelayApprovalService } from './platform'
+import { sameData, stableData, type StableDataCache } from './stable-data'
 import LeadModelPane from './lead-model-pane'
 
 const HOST_HELP =
@@ -40,20 +45,28 @@ const RUNS_ON_HELP =
 const PAYER_HELP =
   'Who pays for Octy’s turns unless a turn asks otherwise. ADEA holds each turn to it, and you still review the exact payer before Octy starts.'
 
+const HOST_CHIPS = {
+  running: { label: 'Running', tone: 'success' },
+  disabled: { label: 'Off', tone: 'neutral' },
+  starting: { label: 'Starting', tone: 'pending' },
+  checking: { label: 'Checking', tone: 'unknown' },
+  notRunning: { label: 'Not running', tone: 'warning' },
+} as const satisfies Record<string, Readonly<{ label: string; tone: StatusTone }>>
+
 /** The Pi host's status as a chip: what the desktop names it (`PiDeviceStatus`). */
 function hostChip(status: string | undefined): Readonly<{ label: string; tone: StatusTone }> {
   switch (status) {
     case 'running':
-      return { label: 'Running', tone: 'success' }
+      return HOST_CHIPS.running
     case 'disabled':
-      return { label: 'Off', tone: 'neutral' }
+      return HOST_CHIPS.disabled
     case 'host_starting':
     case 'idle':
-      return { label: 'Starting', tone: 'pending' }
+      return HOST_CHIPS.starting
     case undefined:
-      return { label: 'Checking', tone: 'unknown' }
+      return HOST_CHIPS.checking
     default:
-      return { label: 'Not running', tone: 'warning' }
+      return HOST_CHIPS.notRunning
   }
 }
 
@@ -73,10 +86,14 @@ function hostSwitchBlock(error: unknown): string | undefined {
  * app hosts one, so a browser shows the row read-only.
  */
 export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: string }) {
-  const [state, setState] = createSignal<Readonly<{ status: string; enabled: boolean }>>()
+  const [state, setState] = createSignal<
+    Readonly<{ status: string; enabled: boolean }> | undefined
+  >(undefined, { equals: sameData })
   /** Why this row can't be used here, in words. */
   const [blocked, setBlocked] = createSignal<string>()
   const [misses, setMisses] = createSignal(0)
+  // A fresh answer re-arms the starting poll even when its status reads the same.
+  const [answers, setAnswers] = createSignal(0)
   const [busy, markBusy] = createSignal(false)
   const setBusy = keepFocusWhile(markBusy)
   // Only the newest answer counts: a read that was under way when the switch moved says the old state.
@@ -90,6 +107,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       setState(next)
       setBlocked(undefined)
       setMisses(0)
+      setAnswers((count) => count + 1)
     } catch (error) {
       if (!current()) return
       const why = hostSwitchBlock(error)
@@ -109,7 +127,7 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
   // A host on its way up, or one that did not answer, is asked again shortly, so the chip settles
   // on its own.
   createEffect(
-    () => ({ status: state()?.status, missed: misses() > 0 }),
+    () => ({ status: state()?.status, missed: misses() > 0, answers: answers() }),
     ({ status, missed }) => {
       if (!missed && status !== 'host_starting' && status !== 'idle') return
       const timer = setTimeout(() => void read(props.workspaceId), missed ? 5_000 : 1_500)
@@ -131,13 +149,11 @@ export function OctyHostSection(props: { client: AgentHqApiClient; workspaceId: 
       setBusy(false)
     }
   }
-  const chip = () => hostChip(state()?.status)
+  const chip = createMemo(() => hostChip(state()?.status))
+  const description = createMemo(() => blocked() ?? piHostProblem(state()?.status))
   return (
     <SettingsSection title="Pi host" help={HOST_HELP}>
-      <SettingsRow
-        label="Run the Pi host on this computer"
-        description={blocked() ?? piHostProblem(state()?.status)}
-      >
+      <SettingsRow label="Run the Pi host on this computer" description={description()}>
         <div class="flex items-center gap-2">
           <Show when={!blocked()}>
             <StatusChip tone={chip().tone} label={chip().label} data-pi-host-status="" />
@@ -170,18 +186,17 @@ export function octyHostChoices(
   machines: readonly OctyHostMachine[],
   thisDeviceId: string | undefined
 ): HostChoice[] {
+  const own: HostChoice[] = []
+  const others: HostChoice[] = []
+  for (const machine of machines) {
+    if (machine.deviceId === thisDeviceId)
+      own.push({ value: machine.deviceId, label: 'This computer', detail: machine.name })
+    else others.push({ value: machine.deviceId, label: machine.name })
+  }
+  others.sort((left, right) => left.label.localeCompare(right.label))
   return [
-    ...machines
-      .map((machine) =>
-        machine.deviceId === thisDeviceId
-          ? { value: machine.deviceId, label: 'This computer', detail: machine.name }
-          : { value: machine.deviceId, label: machine.name }
-      )
-      .toSorted(
-        (left, right) =>
-          Number(right.value === thisDeviceId) - Number(left.value === thisDeviceId) ||
-          left.label.localeCompare(right.label)
-      ),
+    ...own,
+    ...others,
     { value: ADD_MACHINE, label: 'Add machine' },
     { value: OFF, label: 'Off', detail: 'Octy runs nowhere' },
   ]
@@ -195,7 +210,9 @@ export function defaultOctyHost(
   machines: readonly OctyHostMachine[],
   resolved: string | undefined
 ): string | undefined {
-  if (resolved && machines.some((machine) => machine.deviceId === resolved)) return resolved
+  if (resolved) {
+    for (const machine of machines) if (machine.deviceId === resolved) return resolved
+  }
   return machines.length === 1 ? machines[0]!.deviceId : undefined
 }
 
@@ -249,12 +266,13 @@ export function OctyRunsOnSection(props: {
   )
   const options = createMemo(() => octyHostChoices(machines(), thisDeviceId()))
   /** The machine that answers while none is chosen, from the workspace's connection. */
-  const fallback = () =>
+  const fallback = createMemo(() =>
     defaultOctyHost(
       machines(),
       machineSelection(props.workspaceId)?.choice?.machine?.deviceId ?? undefined
     )
-  const selected = () => {
+  )
+  const selected = createMemo(() => {
     const current = host()
     if (current === undefined || unread()) return undefined
     const value = current ?? fallback()
@@ -265,7 +283,7 @@ export function OctyRunsOnSection(props: {
         label: 'A removed machine',
       }
     )
-  }
+  })
   const choose = async (option: HostChoice) => {
     if (option.value === ADD_MACHINE) {
       props.onAddMachine?.()
@@ -347,6 +365,10 @@ export function OctyRunsOnSection(props: {
 
 /** "$50", the way a cap reads in its menu. */
 const capLabel = (cap: string) => (cap === OCTY_NO_SPEND_CAP ? 'No cap' : `$${cap}`)
+const SPEND_CAP_OPTIONS = [OCTY_NO_SPEND_CAP, ...OCTY_SPEND_CAP_PRESETS_USD].map((preset) => ({
+  value: preset,
+  label: capLabel(preset),
+}))
 
 /**
  * Settings › Octy › Who pays, "Spend cap": the most this workspace's Octy turns may spend and set
@@ -413,10 +435,7 @@ export function OctySpendCapRow(props: { client: AgentHqApiClient; workspaceId: 
             size="sm"
             disabled={busy()}
             value={current()}
-            options={[OCTY_NO_SPEND_CAP, ...OCTY_SPEND_CAP_PRESETS_USD].map((preset) => ({
-              value: preset,
-              label: capLabel(preset),
-            }))}
+            options={SPEND_CAP_OPTIONS}
             onChange={(event) => void change(event.currentTarget.value)}
           />
         </SettingsRow>
@@ -427,6 +446,11 @@ export function OctySpendCapRow(props: { client: AgentHqApiClient; workspaceId: 
 
 type PayerChoice = Readonly<{ value: string; label: string; detail: string }>
 const ANY = 'any'
+const ANY_CHOICE: PayerChoice = {
+  value: ANY,
+  label: payerLabel(undefined),
+  detail: 'Whoever pays for the lead model',
+}
 
 /**
  * Settings › Machines › Octy, "Who pays": the payer Octy's turns ask for by default. It used to be
@@ -435,34 +459,63 @@ const ANY = 'any'
 export function OctyPayerSection(props: { client: AgentHqApiClient; workspaceId: string }) {
   const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
-  const models = createMemo(() => projectSelectableModels(settledData(inventory)))
+  // Refetches hand over fresh equal objects. Keep the previous values so the projected options
+  // and conflict stay put instead of rebuilding every picker row on an unchanged refresh.
+  const inventoryCache: StableDataCache<ApiModelConnectionsResponse> = {
+    value: undefined,
+    primed: false,
+  }
+  const defaultsCache: StableDataCache<ApiModelDefaultsResponse> = {
+    value: undefined,
+    primed: false,
+  }
+  // `snapshot` unwraps Query's store without subscribing to every field: only the query data
+  // reference is tracked, and the cached plain value is compared outside the store's proxies.
+  const inventoryData = createMemo(() =>
+    stableData(inventoryCache, snapshot(settledData(inventory)))
+  )
+  const defaultsData = createMemo(() => stableData(defaultsCache, snapshot(settledData(defaults))))
+  const models = createMemo(() => projectSelectableModels(inventoryData()))
+  const offered = createMemo(() => payerOptions(models()))
   const current = () => octyDefaultPayer(props.workspaceId)
-  const options = createMemo<PayerChoice[]>(() => {
-    const offered = payerOptions(models())
+  const offeredChoices = createMemo<PayerChoice[]>(() =>
+    offered().map((option) => ({
+      value: option.fundingSource,
+      label: option.label,
+      detail: option.detail,
+    }))
+  )
+  const extraChoice = createMemo<PayerChoice | undefined>(() => {
     const picked = current()
-    return [
-      { value: ANY, label: payerLabel(undefined), detail: 'Whoever pays for the lead model' },
-      ...offered.map((option) => ({
-        value: option.fundingSource,
-        label: option.label,
-        detail: option.detail,
-      })),
-      // A saved payer this machine no longer offers stays shown, so the pick is never hidden.
-      ...(picked && !offered.some((option) => option.fundingSource === picked)
-        ? [{ value: picked, label: payerLabel(picked), detail: 'Not ready on this computer' }]
-        : []),
-    ]
+    // A saved payer this machine no longer offers stays shown, so the pick is never hidden.
+    if (!picked || offered().some((option) => option.fundingSource === picked)) return undefined
+    return { value: picked, label: payerLabel(picked), detail: 'Not ready on this computer' }
   })
-  const selected = () => options().find((option) => option.value === (current() ?? ANY))
-  const conflict = () => {
-    const page = settledData(defaults)
-    const lead = projectRoleModel(
-      settledData(inventory),
+  const options = createMemo<PayerChoice[]>(() => {
+    const extra = extraChoice()
+    return extra ? [ANY_CHOICE, ...offeredChoices(), extra] : [ANY_CHOICE, ...offeredChoices()]
+  })
+  const selected = createMemo(() => options().find((option) => option.value === (current() ?? ANY)))
+  const leadModel = createMemo(() => {
+    const page = defaultsData()
+    const choice = roleModelChoice(
       page?.availability === 'available' ? page.defaults : undefined,
       'lead'
     )
-    return payerConflict(current(), lead)
-  }
+    if (!choice) return null
+    const { connectionRef, providerModel } = choice
+    return (
+      models().find(
+        (model) =>
+          model.choice.connectionRef === connectionRef &&
+          model.choice.providerModel === providerModel
+      ) ?? null
+    )
+  })
+  const conflict = createMemo(() => {
+    const picked = current()
+    return picked ? payerConflict(picked, leadModel()) : null
+  })
   return (
     <SettingsSection title="Who pays" help={PAYER_HELP}>
       <SettingsRow

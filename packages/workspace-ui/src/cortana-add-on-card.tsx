@@ -5,8 +5,9 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, flush, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { createMemo, createSignal, flush, For, Match, onSettled, Show, Switch } from 'solid-js'
 
+import { sameData } from './stable-data'
 import {
   addOnPermissionCopy,
   CORTANA_PROJECT_ID,
@@ -80,7 +81,9 @@ const STATUS: Record<CortanaAddOnLibraryState['availability'], string> = {
  * uninstalling.
  */
 export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService }) {
-  const [state, setState] = createSignal<CortanaAddOnLibraryState>()
+  const [state, setState] = createSignal<CortanaAddOnLibraryState | undefined>(undefined, {
+    equals: sameData,
+  })
   const [unreadable, setUnreadable] = createSignal(false)
   /** The release whose permissions the owner is reading before install. */
   const [consent, setConsent] = createSignal<CortanaAddOnRelease>()
@@ -170,9 +173,14 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
     }
   }
 
-  const projectValid = () => CORTANA_PROJECT_ID.test(project())
-  const availability = () => state()?.availability
-  const installed = () => availability() !== undefined && availability() !== 'not_installed'
+  const projectValid = createMemo(() => CORTANA_PROJECT_ID.test(project()))
+  const availability = createMemo(() => state()?.availability)
+  const installed = createMemo(() => {
+    const value = availability()
+    return value !== undefined && value !== 'not_installed'
+  })
+  const releaseKeyPublished = createMemo(() => state()?.releaseKeyPublished)
+  const version = createMemo(() => state()?.version)
 
   const review = () =>
     run(async () => {
@@ -200,7 +208,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
   const checkForUpdate = () =>
     run(async () => {
       const release = await props.service.review()
-      if (release.version === state()?.version)
+      if (release.version === version())
         setNotice(`Cortana ${release.version} is the newest version.`)
       else setUpgrade(release)
     })
@@ -238,7 +246,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
     })
 
   const installLabel = () =>
-    state()?.releaseKeyPublished ? 'Install Cortana' : 'Install Cortana (not available yet)'
+    releaseKeyPublished() ? 'Install Cortana' : 'Install Cortana (not available yet)'
 
   return (
     <section
@@ -266,7 +274,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                 class="absolute -top-1.5 -end-1.5"
                 aria-label={installLabel()}
                 tooltip="Context and memory for agents, from sources on this computer. Optional: agents work without it."
-                disabled={busy() || !state()?.releaseKeyPublished}
+                disabled={busy() || !releaseKeyPublished()}
                 onClick={() => void review()}
               >
                 <Download aria-hidden="true" />
@@ -317,7 +325,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
             <div class="flex flex-col gap-2 rounded-md" data-step="update" tabindex={-1}>
               <Text variant="label">
                 Update Cortana
-                <Show when={state()?.version}>{(current) => <> from {current()}</>}</Show> to{' '}
+                <Show when={version()}>{(current) => <> from {current()}</>}</Show> to{' '}
                 {release.version}
               </Text>
               <Text variant="caption">Memory and sources are kept. Rolls back if it fails.</Text>
@@ -433,7 +441,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
             </div>
           )}
         </Match>
-        <Match when={availability() === 'not_installed' && !state()?.releaseKeyPublished}>
+        <Match when={availability() === 'not_installed' && !releaseKeyPublished()}>
           <Text variant="caption">{KEY_NOT_PUBLISHED}</Text>
         </Match>
         <Match when={installed()}>
@@ -526,7 +534,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy() || !state()?.releaseKeyPublished}
+                  disabled={busy() || !releaseKeyPublished()}
                   onClick={() => void reviewRepair()}
                 >
                   Reinstall
