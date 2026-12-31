@@ -88,7 +88,6 @@ import type {
   OctyRuleDraft,
 } from '@adea-ai/workspace-ui/platform'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
-import { automationsAgentFor } from '@adea-ai/workspace-ui/agent-automations-agent'
 import { installComposerSendKey } from '@adea-ai/workspace-ui/composer-send-key'
 import {
   captureDialogBackgroundState,
@@ -242,7 +241,6 @@ import {
   WorkspacePersistenceProvider,
 } from '@adea-ai/workspace-ui/use-workspace-persistence'
 import type { WorkspacePersistenceProblem } from '@adea-ai/workspace-ui/use-workspace-persistence'
-import { conversationDisplayLabel } from '@adea-ai/workspace-ui/workspace-model'
 import { type WorkspaceBreadcrumb } from '@adea-ai/workspace-ui/workspace-breadcrumbs'
 import { workspaceTopBarSlots } from './workspace-top-bar'
 import { installWindowDragRegions } from '../lib/window-drag-regions'
@@ -265,6 +263,7 @@ import {
   type LegacyDirectoryIntent,
 } from '../lib/workspace-search'
 import { createDevWorkspaceNavHost } from '../lib/dev-workspace-nav-host'
+import { createWorkspaceNavigationIndex } from '../lib/workspace-navigation-index'
 import { RuntimeResourcesControl } from './runtime-resources-control'
 import { NotificationsControl } from './notifications-control'
 import type { WorkspaceSearch } from '../start/routes/__root'
@@ -2591,13 +2590,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   }
   // The agent of the conversation Tasks follows; its Automations and Results show only its own.
   const tasksAgents = useAgentListQuery(props.client, () => props.activeWorkspace?.id)
-  const tasksAgent = () =>
-    automationsAgentFor({
-      workspaceId: props.activeWorkspace?.id,
-      channelId: tasksChannelId(),
-      channels: settledData(homeChannels) ?? [],
-      agents: settledData(tasksAgents) ?? [],
-    })
   // Tasks, the right utilities of Agent and Virtual: the workspace's tasks, each one's steps, and
   // its lead and child jobs. Task records are read only while the sidebar is open.
   const tasksSource = useAgentTasksSource(
@@ -2670,38 +2662,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     },
     // Agent view's Automations tab: the shown agent's automations on this computer (desktop only).
     get automations() {
-      const service = props.services.automations
-      return service ? { service, agent: tasksAgent() } : undefined
+      return tasksAutomations()
     },
     // The tasks Octy suggested (adea#446), in its own conversation, above the task groups.
     // Accepting one adds a task outside any project, so only someone who may do that sees them.
     get suggestions() {
-      if (props.activeWorkspace?.tasksReadOnly) return undefined
-      const workspaceId = props.activeWorkspace?.id
-      const lead = (settledData(tasksAgents) ?? []).find(
-        (agent) => agent.isWorkspaceLead && agent.workspaceId === workspaceId
-      )
-      const channel =
-        lead &&
-        (settledData(homeChannels) ?? []).find(
-          (entry) =>
-            entry.kind === 'direct_agent' &&
-            entry.agentId === lead.id &&
-            entry.workspaceId === workspaceId
-        )
-      return lead && channel
-        ? { client: props.client, agent: { id: lead.id, name: lead.name }, channelId: channel.id }
-        : undefined
+      return taskSuggestions()
     },
     // Agent view's Results tab: what the shown agent's Tasks and conversation produced.
     get results() {
-      const agent = tasksAgent()
-      return {
-        port: props.client,
-        agent: agent && { id: agent.id, name: agent.name },
-        onOpenTask: (task: string) => void applySearch({ task }),
-        onOpenConversation: openConversation,
-      }
+      return tasksResults()
     },
     renderAgentPane: (runtimeSessionId) => (
       <Show when={agentPaneApps().length > 0 && props.services.devRuntime} keyed>
@@ -2771,13 +2741,54 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const homeWorkspaceId = () => (homeOpen() ? props.activeWorkspace?.id : undefined)
   const homeTasks = useTaskListQuery(props.client, homeWorkspaceId)
   const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
+  // Selection and list reads for the Tasks tabs and draft-conflict names: one index per list
+  // identity, then a stable memo per derived value instead of a scan on every getter read.
+  const workspaceNavigationIndex = createMemo(() =>
+    createWorkspaceNavigationIndex(settledData(homeChannels) ?? [], settledData(tasksAgents) ?? [])
+  )
+  const tasksAgent = createMemo(
+    () => workspaceNavigationIndex().agentForChannel(props.activeWorkspace?.id, tasksChannelId()),
+    {
+      equals: (left, right) =>
+        left?.id === right?.id &&
+        left?.name === right?.name &&
+        left?.ownsHostAutomations === right?.ownsHostAutomations,
+    }
+  )
+  const taskSuggestions = createMemo(
+    () => {
+      const found = workspaceNavigationIndex().taskSuggestions(
+        props.activeWorkspace?.id,
+        props.activeWorkspace?.tasksReadOnly
+      )
+      return found
+        ? { client: props.client, agent: found.agent, channelId: found.channelId }
+        : undefined
+    },
+    {
+      equals: (left, right) =>
+        left?.client === right?.client &&
+        left?.channelId === right?.channelId &&
+        left?.agent.id === right?.agent.id &&
+        left?.agent.name === right?.agent.name,
+    }
+  )
+  const tasksAutomations = createMemo(() => {
+    const service = props.services.automations
+    return service ? { service, agent: tasksAgent() } : undefined
+  })
+  const tasksResults = createMemo(() => {
+    const agent = tasksAgent()
+    return {
+      port: props.client,
+      agent: agent && { id: agent.id, name: agent.name },
+      onOpenTask: (task: string) => void applySearch({ task }),
+      onOpenConversation: openConversation,
+    }
+  })
   /** The conversation an older draft belongs to, by the name Agent view gives it. */
-  const draftConversationName = (channelId: string) => {
-    const channel = (settledData(homeChannels) ?? []).find((entry) => entry.id === channelId)
-    if (!channel) return 'another conversation'
-    const agents = new Map((settledData(tasksAgents) ?? []).map((agent) => [agent.id, agent]))
-    return conversationDisplayLabel(channel, agents)
-  }
+  const draftConversationName = (channelId: string) =>
+    workspaceNavigationIndex().conversationName(channelId)
   const [homeLeadRead, setHomeLeadRead] = createSignal<HomeLeadRead>()
   const homeLeadHeld: HomeLeadHeld = new Map()
   const homeLead = () => leadWaitsIn(homeLeadRead(), props.activeWorkspace?.id)
