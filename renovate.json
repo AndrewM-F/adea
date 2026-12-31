@@ -1,7 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>88688115"],
-  "minimumReleaseAge": "7 days",
+  "minimumReleaseAge": null,
+  "minimumReleaseAgePackageManagerSync": false,
+  "vulnerabilityAlerts": {
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null,
+    "groupName": null,
+    "prCreation": "immediate",
+    "draftPR": true
+  },
   "postUpgradeTasks": {
     "commands": ["bun scripts/release/sync-release-package-pins.ts"],
     "fileFilters": ["scripts/release/release-package-pins.json"],
@@ -12,8 +20,16 @@
   },
   "packageRules": [
     {
+      "description": "Ordinary external updates open weekly after a three-day release-age floor.",
+      "matchPackageNames": ["!@adea-ai/**", "!adea-ai/**"],
+      "matchJsonata": ["$not(isVulnerabilityAlert = true or isLockFileMaintenance = true)"],
+      "schedule": ["before 10am on monday"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
       "description": "Every @adea-ai/* package rides one branch: the shared design system moves as a unit and the version pins are updated in place. Tests that assert the pinned shared version are part of the gates.",
       "groupName": "adea-ai design system",
+      "matchJsonata": ["$not(isVulnerabilityAlert = true)"],
       "separateMajorMinor": true,
       "schedule": ["at any time"],
       "labels": ["dependencies", "design-system"],
@@ -22,17 +38,16 @@
       "minimumReleaseAge": null
     },
     {
-      "minimumReleaseAge": "7 days",
       "description": "Non-major external dependency updates ride one grouped draft branch per cycle. No auto-merge: a human marks each batch ready and merges it once the gates pass.",
       "matchUpdateTypes": ["patch", "minor", "pin", "digest"],
+      "matchJsonata": ["$not(isVulnerabilityAlert = true)"],
       "groupName": "external non-major dependencies",
-      "schedule": ["before 10am on monday"],
       "matchPackageNames": ["!/^@adea-ai//"]
     },
     {
-      "minimumReleaseAge": "7 days",
       "description": "Major external bumps share one draft PR per cycle instead of one per package \u2014 a grouped major PR reads as one upgrade decision.",
       "matchUpdateTypes": ["major"],
+      "matchJsonata": ["$not(isVulnerabilityAlert = true)"],
       "groupName": "external major dependencies",
       "labels": ["dependencies", "major"],
       "matchPackageNames": ["!/^@adea-ai//"]
@@ -53,7 +68,6 @@
     {
       "description": "patches/@ui-sdk%2Fcore@0.1.0-beta.25.patch stops dismissed toasts from being kept in memory. It can go once a published @ui-sdk/core passes apps/web/e2e/toast-retention.spec.ts without it; beta.26 still fails (checked Dec 28, 2026). Then remove the patch file and its patchedDependencies entry in package.json with the bump. Until then a bump has to carry the patch to the new version.",
       "matchPackageNames": ["@ui-sdk/core", "@ui-sdk/solid"],
-      "minimumReleaseAge": "7 days",
       "prBodyNotes": [
         "`@ui-sdk/core` is patched: run `apps/web/e2e/toast-retention.spec.ts` without the patch, and remove the patch if it passes."
       ]
@@ -67,15 +81,17 @@
     {
       "description": "ccusage, which the Usage app installs on first enable from this pinned package.json and bun.lock (apps/desktop/shell/src/ccusage/install.ts). Its own group so a bump reads as one decision; the bundled-pins job installs it frozen and runs it.",
       "matchFileNames": ["apps/desktop/shell/resources/ccusage/**"],
+      "matchPackageNames": ["!@adea-ai/**", "!adea-ai/**"],
       "groupName": "ccusage",
-      "labels": ["dependencies", "ccusage"],
-      "minimumReleaseAge": "7 days"
+      "matchJsonata": ["$not(isVulnerabilityAlert = true or isLockFileMaintenance = true)"],
+      "labels": ["dependencies", "ccusage"]
     },
     {
       "description": "Herdr Core is an external core runtime: its own group, no auto-merge; a human merges once the gates pass. It opens in the weekly external window.",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["herdrdev/herdr-core"],
       "groupName": "bundled runtimes",
+      "matchJsonata": ["$not(isVulnerabilityAlert = true)"],
       "labels": ["dependencies", "bundled-runtimes"],
       "automerge": false
     },
