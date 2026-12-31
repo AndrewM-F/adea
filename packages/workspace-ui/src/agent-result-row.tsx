@@ -14,7 +14,7 @@ import {
   Presentation,
   Table,
 } from '@lucide/solid'
-import { Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 
 import { resultAgeOf, type AgentResult, type ResultIcon } from './agent-results-model'
 
@@ -34,11 +34,13 @@ const ArrowUpRightIcon = fastIcon(ArrowUpRight)
 /** One result: opened when it has an address, with a jump to where it came from. */
 export function ResultRow(props: {
   result: AgentResult
+  now?: Date
   /** Leaves out where it came from, beside the Task that lists it. */
   hideSource?: boolean
   onOpenTask?: (taskId: string) => void
   onOpenConversation?: (channelId: string) => void
 }) {
+  const age = createMemo(() => resultAgeOf(props.result, props.now))
   const jump = () => {
     const source = props.result.source
     if (source.kind === 'task') {
@@ -87,7 +89,7 @@ export function ResultRow(props: {
           <span class="min-w-0 flex-1 truncate" data-result-source="">
             {sourceLine()}
           </span>
-          <span class="shrink-0 tabular-nums">{resultAgeOf(props.result)}</span>
+          <span class="shrink-0 tabular-nums">{age()}</span>
         </span>
       </span>
     </span>
