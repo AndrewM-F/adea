@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createCommandSurface } from '../shell/src/commands'
+import { createWorkspaceCleanup } from '../shell/src/workspace-cleanup'
 
 const roots: string[] = []
 const scratch = () => {
@@ -313,4 +314,62 @@ describe('local-content search cache', () => {
       readSpy.mockRestore()
     }
   })
+})
+
+test('a real cleanup prepare and cancel evicts search text without invoking the paused surface', async () => {
+  const root = scratch()
+  const scope = {
+    accountId: 'fixture',
+    workspaceId: '00000000-0000-4000-8000-00000000000a',
+    runtimeNodeId: 'fixture',
+  }
+  const credential = { kind: 'temporary' as const, credential: 'fixture-only' }
+  const surface = createCommandSurface(root, { authorizedWorkspaceId: () => scope.workspaceId })
+  let state: 'active' | 'deleted' = 'active'
+  const effects: string[] = []
+  const cleanup = createWorkspaceCleanup({
+    dataDir: root,
+    currentScope: () => scope,
+    verify: async () => state,
+    assertIdle: async () => {},
+    planData: () => {},
+    onFence: () => {
+      effects.push('fence')
+      surface.clearLocalContentSearchCache()
+    },
+    archiveSessions: () => {
+      effects.push('archive')
+    },
+    purgeData: () => {
+      effects.push('purge')
+    },
+    forgetWorkspace: () => {
+      effects.push('forget')
+    },
+  })
+  await createRecord(surface, idFor(1), 'fixture alpha', scope.workspaceId)
+  await search(surface, 'alpha', scope.workspaceId)
+  const ticket = await cleanup.prepare(scope.workspaceId, credential)
+  expect(cleanup.isPaused(scope)).toBe(true)
+  // The production invoke wrapper refuses at this point, before the surface is entered.
+  await cleanup.cancel(ticket.operationId, credential)
+  expect(cleanup.isPaused(scope)).toBe(false)
+  const decrypt = crypto.createDecipheriv
+  const spy = spyOn(crypto, 'createDecipheriv').mockImplementation(decrypt)
+  try {
+    expect(await search(surface, 'alpha', scope.workspaceId)).toHaveLength(1)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(await search(surface, 'alpha', scope.workspaceId)).toHaveLength(1)
+    expect(spy).toHaveBeenCalledTimes(1)
+  } finally {
+    spy.mockRestore()
+  }
+  expect(effects).toEqual(['fence'])
+  effects.length = 0
+  const next = await cleanup.prepare(scope.workspaceId, credential)
+  state = 'deleted'
+  await cleanup.commit(next.operationId, credential)
+  // The commit re-evicts before any destructive callback, including recovery from a prepared receipt.
+  expect(effects).toEqual(['fence', 'fence', 'archive', 'purge', 'forget'])
+  expect(cleanup.isPaused(scope)).toBe(true)
 })

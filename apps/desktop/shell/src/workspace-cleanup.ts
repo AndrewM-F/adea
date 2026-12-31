@@ -24,6 +24,8 @@ export function createWorkspaceCleanup(input: {
     credential: WorkspaceMembershipCredential
   ): Promise<'active' | 'cleanup_pending' | 'deleted'>
   assertIdle(scope: Scope): Promise<void>
+  /** Drop in-memory workspace search snapshots as soon as a durable cleanup fence is active. */
+  onFence?(scope: Scope): void
   /** Enter a shell-owned receipt scope only after fresh owner deletion proof. */
   activateScope?(scope: Scope): Promise<() => void>
   planData(scope: Scope): void
@@ -96,8 +98,10 @@ export function createWorkspaceCleanup(input: {
         const existing = receipts().find(
           (r) => r.scope.workspaceId === workspaceId && !['cancelled', 'complete'].includes(r.state)
         )
-        if (existing && state === 'cleanup_pending')
+        if (existing && state === 'cleanup_pending') {
+          input.onFence?.(existing.scope)
           return { operationId: existing.operationId, workspaceId }
+        }
         const scope = ownedScope(workspaceId)
         let receipt = receipts().find(
           (r) => r.scope.workspaceId === workspaceId && r.state === 'prepared'
@@ -111,6 +115,7 @@ export function createWorkspaceCleanup(input: {
         }
         save(receipt) // Fence new commands before observing in-flight work.
         try {
+          input.onFence?.(scope)
           await input.assertIdle(scope)
           input.planData(scope)
         } catch (error) {
@@ -146,6 +151,7 @@ export function createWorkspaceCleanup(input: {
           return { workspaceId: receipt.scope.workspaceId, complete: true as const }
         let restoreScope: (() => void) | undefined
         try {
+          input.onFence?.(receipt.scope)
           if (input.activateScope) restoreScope = await input.activateScope(receipt.scope)
           else ownedScope(receipt.scope.workspaceId)
           await input.assertIdle(receipt.scope)

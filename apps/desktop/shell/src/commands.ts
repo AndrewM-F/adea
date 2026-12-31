@@ -2068,7 +2068,7 @@ export function createCommandSurface(
     ...(options?.appPackages ? appPackagesCommands(options.appPackages) : {}),
   }
 
-  return function invoke(
+  function invoke(
     cmd: string,
     args?: Record<string, unknown>,
     windowId = 'main'
@@ -2094,4 +2094,5 @@ export function createCommandSurface(
       }
     }
   }
+  return Object.assign(invoke, { clearLocalContentSearchCache: clearSearchCache })
 }

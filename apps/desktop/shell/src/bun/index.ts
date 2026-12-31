@@ -2152,8 +2152,10 @@ async function invoke(
     (cmd.startsWith('local_content_') || cmd.startsWith('memory_')) &&
     typeof workspaceId === 'string' &&
     workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId })
-  )
+  ) {
+    baseInvoke.clearLocalContentSearchCache()
     return { ok: false, error: 'workspace_cleanup_pending' }
+  }
   return baseInvoke(cmd, args, caller && authority.channelWindowId(caller.channelId))
 }
 
@@ -2586,6 +2588,7 @@ workspaceCleanup = createWorkspaceCleanup({
   verify: (workspaceId, credential) =>
     identityVerifier.workspaceDeletionState!({ workspaceId, credential }),
   assertIdle: assertWorkspaceIdle,
+  onFence: () => baseInvoke.clearLocalContentSearchCache(),
   async activateScope(scope) {
     await assertWorkspaceIdle(identity.currentScope())
     recomposeHost(scope)
