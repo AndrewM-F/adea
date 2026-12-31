@@ -66,10 +66,22 @@ const SLOW_CHECK_HINT_MS = 20_000
 const formatRoundTrip = (ms: number) =>
   ms < 1_000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1_000).toFixed(1)} s`
 
+const PROMPT_CACHE_LIMIT = 32
+function cachedPrompt(cache: Map<string, string>, key: string, build: () => string): string {
+  const known = cache.get(key)
+  if (known !== undefined) return known
+  const value = build()
+  if (cache.size >= PROMPT_CACHE_LIMIT) cache.clear()
+  cache.set(key, value)
+  return value
+}
+
 /** What to ask the dot in its chat, once Adea is added as a plugin. */
 export const DOT_SUBSCRIBE_PROMPT =
   'Subscribe to new ADEA messages (adea.message.created). For each one, answer the text and ' +
   'send your answer with the ADEA reply tool, passing its claim.'
+
+const dotSetupPrompts = new Map<string, string>()
 
 /**
  * What to send the dot to have it do what it can: OpenAI documents adding a custom MCP server as
@@ -77,13 +89,18 @@ export const DOT_SUBSCRIBE_PROMPT =
  * connection key is given on ADEA's sign-in page only, so the dot never sees it.
  */
 export const dotSetupPrompt = (pluginUrl: string) =>
-  `Please connect yourself to ADEA, a chat app I use. Do both steps.
+  cachedPrompt(
+    dotSetupPrompts,
+    pluginUrl,
+    () =>
+      `Please connect yourself to ADEA, a chat app I use. Do both steps.
 
 1. If you have no ADEA plugin yet, add a custom MCP server named ADEA at ${pluginUrl} with OAuth authentication. If you can't add it yourself, guide me one step at a time: in ChatGPT on the web, I open Plugins, select the plus button and Add custom MCP server, fill it in, select Create as a plugin and install it. ADEA's sign-in page then asks me for a connection key. Never ask for the key in this chat.
 
 2. ${DOT_SUBSCRIBE_PROMPT}
 
 Tell me when both are done.`
+  )
 
 const GROK_ROUTINE =
   'a routine named ADEA with a webhook trigger and this instruction: "The request body is a ' +
@@ -106,14 +123,21 @@ export const GROK_ROUTINE_PROMPT = `Please create ${GROK_ROUTINE}`
  * connection key is never in it: the person gives it on ADEA's sign-in page or in Grok's masked
  * secret card, so neither the chat nor the Bot sees it.
  */
+const grokSetupPrompts = new Map<string, string>()
+
 export const grokSetupPrompt = (connectorUrl: string) =>
-  `Please connect yourself to ADEA, a chat app I use. Do both steps.
+  cachedPrompt(
+    grokSetupPrompts,
+    connectorUrl,
+    () =>
+      `Please connect yourself to ADEA, a chat app I use. Do both steps.
 
 1. If you have no ADEA connector yet, add a custom MCP server (not a catalog app) named ADEA at ${connectorUrl}. It signs in with OAuth, so show me its sign-in. If you can't use OAuth, ask me for the connection key in a secure secret card and send it as the HTTP header "Authorization: Bearer <key>". Never ask for the key in this chat.
 
 2. Create ${GROK_ROUTINE}
 
 Tell me when both are done.`
+  )
 
 /** Grok copies the routine's key alone or as the whole header: both are the key. */
 const routineKey = (pasted: string) =>
@@ -380,16 +404,22 @@ function connectNotice(cause: unknown): string {
   return 'The agent could not be connected. Try again.'
 }
 
+const failureNotices = new Map<string, string>()
+
 /** What a link still being checked waits for, or why it waits for nothing. */
 const waiting = (link: ApiExternalAgentLink, slow = false) => {
   if (link.state === 'revoked') return 'This agent was unlinked. Connect it again.'
-  if (link.checkFailure)
-    return externalDeliveryText({
-      messageId: null,
-      state: 'failed',
-      failureCode: link.checkFailure,
-      late: false,
-    })
+  if (link.checkFailure) {
+    const code = link.checkFailure
+    return cachedPrompt(failureNotices, code, () =>
+      externalDeliveryText({
+        messageId: null,
+        state: 'failed',
+        failureCode: code,
+        late: false,
+      })!
+    )
+  }
   if (link.provider !== 'openai_dot')
     return slow
       ? 'Still waiting for the Bot to answer. Make sure the ADEA connector is signed in on your Bot and approve the reply tool if prompted.'
@@ -574,14 +604,36 @@ export function ExternalAgentConnectDialog(props: {
     else connect()
   })
 
+  let watching:
+    | Readonly<{
+        connected: ApiExternalAgentConnected
+        agentId: string
+        provider: ApiExternalAgentLink['provider']
+        state: ApiExternalAgentLink['state']
+        webhookSet: boolean
+        checkFailure: ApiExternalAgentLink['checkFailure']
+        reportedName: ApiExternalAgentLink['reportedName']
+      }>
+    | undefined
+
   /** Shows the link as it is, and looks at it again until the agent answered. */
-  const watch = (connected: ApiExternalAgentConnected, link: ApiExternalAgentLink) => {
+  const watch = (
+    connected: ApiExternalAgentConnected,
+    link: ApiExternalAgentLink,
+    polling = false
+  ) => {
     stopPolling()
     if (closed) return
-    if (link.state === 'pending') {
+    const agentId = link.agentId
+    const linkProvider = link.provider
+    const state = link.state
+    const webhookSet = link.webhookSet
+    const checkFailure = link.checkFailure
+    const reportedName = link.reportedName
+    if (state === 'pending') {
       if (checkStartedAt === undefined) checkStartedAt = Date.now()
-      setSlowCheck(!link.checkFailure && Date.now() - checkStartedAt >= SLOW_CHECK_HINT_MS)
-    } else if (link.state === 'ready') {
+      setSlowCheck(!checkFailure && Date.now() - checkStartedAt >= SLOW_CHECK_HINT_MS)
+    } else if (state === 'ready') {
       if (checkStartedAt !== undefined) {
         setRoundTripMs(Math.max(1, Date.now() - checkStartedAt))
         checkStartedAt = undefined
@@ -591,16 +643,37 @@ export function ExternalAgentConnectDialog(props: {
       checkStartedAt = undefined
       setSlowCheck(false)
     }
-    setStep({ kind: 'checking', connected, link })
-    loadShareFiles(connected.agent.id)
-    if (link.state !== 'pending') return
+    const unchanged =
+      polling &&
+      watching !== undefined &&
+      watching.connected === connected &&
+      watching.agentId === agentId &&
+      watching.provider === linkProvider &&
+      watching.state === state &&
+      watching.webhookSet === webhookSet &&
+      watching.checkFailure === checkFailure &&
+      watching.reportedName === reportedName
+    if (!unchanged) {
+      watching = {
+        connected,
+        agentId,
+        provider: linkProvider,
+        state,
+        webhookSet,
+        checkFailure,
+        reportedName,
+      }
+      setStep({ kind: 'checking', connected, link })
+      loadShareFiles(connected.agent.id)
+    }
+    if (state !== 'pending') return
     const mine = looking
     timer = setTimeout(() => {
       void service
         .link(connected.agent.id)
         .catch(() => link)
         .then((next) => {
-          if (mine === looking) watch(connected, next)
+          if (mine === looking) watch(connected, next, true)
         })
     }, PING_POLL_MS)
   }
