@@ -3191,6 +3191,7 @@ export class AgentHqApiClient {
     const held = init.priority !== 'high' && /^(?:GET|HEAD)$/i.test(init.method ?? 'GET')
     const wait = held ? this.busy.delay() : 0
     if (wait > 0) await waitUnlessAborted(wait, init.signal)
+    throwIfAborted(init.signal)
 
     const sentAt = this.busy.now()
     const response = await this.fetchImpl(this.url(path), {
@@ -3264,19 +3265,33 @@ export class AgentHqApiClient {
   protected async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const signal = init.signal
     throwIfAborted(signal)
-    const read = async (response: Response): Promise<T> => {
-      // A transport may resolve a raced response after cancellation arrived; the
-      // caller's cancellation still wins over that answer.
-      throwIfAborted(signal)
-      if (!response.ok) throw await this.failure(response)
-      return this.names.read<T>(path, await response.text())
+    const read = async (response: Response, active: AbortSignal | null | undefined): Promise<T> => {
+      // Headers, the body and opening sealed names each settle independently; cancellation
+      // wins even when a transport or a content key reader returns its answer late.
+      throwIfAborted(active)
+      if (!response.ok) {
+        const failure = await this.failure(response)
+        throwIfAborted(active)
+        throw failure
+      }
+      const text = await response.text()
+      throwIfAborted(active)
+      const answer = await this.names.read<T>(path, text)
+      throwIfAborted(active)
+      return answer
     }
-    // This machine's own answer has no deadline: its work (a run, a sign-in) takes what it takes.
-    const local = await this.askLocalAgent(path, init)
-    if (local) return read(local)
-    return answeredWithin(answerLimitMs(init), signal, async (deadline) =>
-      read(await this.sendToAdea(path, { ...init, signal: deadline }))
-    )
+    try {
+      // This machine's own answer has no deadline: its work (a run, a sign-in) takes what it takes.
+      const local = await this.askLocalAgent(path, init)
+      throwIfAborted(signal)
+      if (local) return await read(local, signal)
+      return await answeredWithin(answerLimitMs(init), signal, async (deadline) =>
+        read(await this.sendToAdea(path, { ...init, signal: deadline }), deadline)
+      )
+    } catch (error) {
+      throwIfAborted(signal)
+      throw error
+    }
   }
 }
 
