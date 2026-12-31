@@ -10,31 +10,31 @@
       },
       {
         "type": "file",
-        "url": "https://archive.ubuntu.com/ubuntu/pool/main/liba/libayatana-appindicator/libayatana-appindicator3-1_0.5.94-1build1_amd64.deb",
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/liba/libayatana-appindicator/libayatana-appindicator3-1_0.5.94-1build1_amd64.deb",
         "sha256": "bd33f95efc37c2dfe11d8fd365524d124e96e48e4157c35bf0351fae3c494b9d",
         "dest-filename": "libayatana-appindicator3-1.deb"
       },
       {
         "type": "file",
-        "url": "https://archive.ubuntu.com/ubuntu/pool/main/liba/libayatana-indicator/libayatana-indicator3-7_0.9.4-2_amd64.deb",
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/liba/libayatana-indicator/libayatana-indicator3-7_0.9.4-2_amd64.deb",
         "sha256": "e86190cb4138ded3e408527d41e7e2bd56a7c651b17e1a53e6b0eb46a2533309",
         "dest-filename": "libayatana-indicator3-7.deb"
       },
       {
         "type": "file",
-        "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/ayatana-ido/libayatana-ido3-0.4-0_0.10.4-1build1_amd64.deb",
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/a/ayatana-ido/libayatana-ido3-0.4-0_0.10.4-1build1_amd64.deb",
         "sha256": "4370ae093a09ec3b5193b080937ba73a23197c0d8aefb9b0ef964fbe156bb53a",
         "dest-filename": "libayatana-ido3-0.4-0.deb"
       },
       {
         "type": "file",
-        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdbusmenu/libdbusmenu-glib4_18.10.20180917~bzr492+repack1-4build1_amd64.deb",
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/libd/libdbusmenu/libdbusmenu-glib4_18.10.20180917~bzr492+repack1-4build1_amd64.deb",
         "sha256": "92e0340601b2cae7bc3780f309bc7d1bef2812413a03a0430e92da638df8be15",
         "dest-filename": "libdbusmenu-glib4.deb"
       },
       {
         "type": "file",
-        "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdbusmenu/libdbusmenu-gtk3-4_18.10.20180917~bzr492+repack1-4build1_amd64.deb",
+        "url": "https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/pool/main/libd/libdbusmenu/libdbusmenu-gtk3-4_18.10.20180917~bzr492+repack1-4build1_amd64.deb",
         "sha256": "0e36b3dfba6349cd8d35bf59a64049ed43efc88e9f12e4bebd9d3093889ecba5",
         "dest-filename": "libdbusmenu-gtk3-4.deb"
       }
