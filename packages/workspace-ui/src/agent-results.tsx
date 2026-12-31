@@ -38,6 +38,7 @@ import {
   filterResults,
   groupResultsByWeek,
   presentGroups,
+  reconcileAgentResults,
   resultsScopeKey,
   rowsPastPage,
   unresolvedArtifactRefs,
@@ -76,6 +77,111 @@ type Read = Readonly<{
   projects: readonly ProjectSummary[]
 }>
 
+const resultText = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined
+const optionalResultText = (value: unknown): string | undefined => resultText(value) || undefined
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false
+  }
+  return true
+}
+
+function samePrincipalForResults(
+  a: ArtifactSummary['sourcePrincipal'],
+  b: ArtifactSummary['sourcePrincipal']
+): boolean {
+  if (a === b) return true
+  if (a.kind !== b.kind) return false
+  if (a.kind !== 'agent' || b.kind !== 'agent') return true
+  return a.agentId === b.agentId
+}
+
+function sameProvenanceForResults(
+  a: ArtifactSummary['provenance'],
+  b: ArtifactSummary['provenance']
+): boolean {
+  if (a === b) return true
+  const aOcty = a?.['kind'] === 'octy_result'
+  const bOcty = b?.['kind'] === 'octy_result'
+  if (aOcty !== bOcty) return false
+  if (!aOcty) return true
+  return (
+    optionalResultText(a['conversationRef']) === optionalResultText(b['conversationRef']) &&
+    optionalResultText(a['url']) === optionalResultText(b['url']) &&
+    optionalResultText(a['name']) === optionalResultText(b['name'])
+  )
+}
+
+function sameArtifactForResults(a: ArtifactSummary, b: ArtifactSummary): boolean {
+  if (a === b) return true
+  return (
+    a.id === b.id &&
+    a.workspaceId === b.workspaceId &&
+    a.version === b.version &&
+    a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt &&
+    a.deletionState === b.deletionState &&
+    a.availability === b.availability &&
+    a.taskId === b.taskId &&
+    a.agentId === b.agentId &&
+    a.filename === b.filename &&
+    a.mediaType === b.mediaType &&
+    a.sourceArtifactRef === b.sourceArtifactRef &&
+    a.location.reference === b.location.reference &&
+    samePrincipalForResults(a.sourcePrincipal, b.sourcePrincipal) &&
+    sameProvenanceForResults(a.provenance, b.provenance)
+  )
+}
+
+function sameTaskForResults(a: TaskSummary, b: TaskSummary): boolean {
+  if (a === b) return true
+  return (
+    a.id === b.id &&
+    a.workspaceId === b.workspaceId &&
+    a.agentId === b.agentId &&
+    a.conversation.channelId === b.conversation.channelId &&
+    a.updatedAt === b.updatedAt &&
+    a.title === b.title &&
+    a.projectId === b.projectId &&
+    sameStringArray(a.artifactRefs, b.artifactRefs)
+  )
+}
+
+function sameProjectForResults(a: ProjectSummary, b: ProjectSummary): boolean {
+  return a === b || (a.id === b.id && a.name === b.name)
+}
+
+function sameArtifactArray(a: readonly ArtifactSummary[], b: readonly ArtifactSummary[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (!sameArtifactForResults(a[index]!, b[index]!)) return false
+  }
+  return true
+}
+
+function sameTaskArray(a: readonly TaskSummary[], b: readonly TaskSummary[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (!sameTaskForResults(a[index]!, b[index]!)) return false
+  }
+  return true
+}
+
+function sameProjectArray(a: readonly ProjectSummary[], b: readonly ProjectSummary[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index += 1) {
+    if (!sameProjectForResults(a[index]!, b[index]!)) return false
+  }
+  return true
+}
+
 export function AgentResults(props: {
   port: AgentResultsPort
   workspaceId: string | undefined
@@ -102,6 +208,7 @@ export function AgentResults(props: {
 
   // Every answer is for the scope it was asked in; one that arrives after a switch is dropped.
   let epoch = 0
+  let previousResults: readonly AgentResult[] | undefined
   // Reads of one scope can overlap (a slow one, then the window shown again): one that answers
   // after a newer read did is dropped.
   let started = 0
@@ -155,19 +262,32 @@ export function AgentResults(props: {
       if (!current(asked, askedScope) || turn < answered) return
       answered = turn
       const last = read()
+      const pageSame = last ? sameArtifactArray(last.page, page.artifacts) : false
+      const namedSame = last ? sameArtifactArray(last.named, named) : false
+      const tasksSame = last ? sameTaskArray(last.tasks, tasks) : false
+      const projectsSame = last ? sameProjectArray(last.projects, projects) : false
       const older = last?.older.length
-        ? [...rowsPastPage(last.page, page.artifacts), ...last.older]
+        ? pageSame
+          ? last.older
+          : [...rowsPastPage(last.page, page.artifacts), ...last.older]
         : []
+      const olderSame = last ? sameArtifactArray(last.older, older) : false
+      const nextOlder = olderSame ? last!.older : older
       // With older pages shown, their cursor stands; otherwise the first page's.
-      const next = older.length > 0 ? last?.next : page.next
-      setRead({
-        page: page.artifacts,
-        named,
-        older,
-        ...(next === undefined ? {} : { next }),
-        tasks,
-        projects,
-      })
+      const next = nextOlder.length > 0 ? last?.next : page.next
+      const cursorSame = last ? last.next === next : false
+      if (
+        !(last && pageSame && namedSame && tasksSame && projectsSame && olderSame && cursorSame)
+      ) {
+        setRead({
+          page: pageSame ? last!.page : page.artifacts,
+          named: namedSame ? last!.named : named,
+          older: nextOlder,
+          ...(next === undefined ? {} : { next }),
+          tasks: tasksSame ? last!.tasks : tasks,
+          projects: projectsSame ? last!.projects : projects,
+        })
+      }
       setFailed(false)
       setError(undefined)
     } catch {
@@ -225,6 +345,7 @@ export function AgentResults(props: {
     },
     (asking: Scope | undefined) => {
       epoch += 1
+      previousResults = undefined
       setRead(undefined)
       setFailed(false)
       setLoadingOlder(false)
@@ -259,36 +380,73 @@ export function AgentResults(props: {
     }
   )
 
+  const readPage = createMemo(() => read()?.page)
+  const readNamed = createMemo(() => read()?.named)
+  const readOlder = createMemo(() => read()?.older)
+  const readTasks = createMemo(() => read()?.tasks)
+  const readProjects = createMemo(() => read()?.projects)
+  const readNext = createMemo(() => read()?.next)
+
   const results = createMemo(() => {
-    const shown = read()
-    const workspaceId = props.workspaceId
-    const agent = props.agent
-    if (!shown || !workspaceId || !agent) return undefined
-    return buildAgentResults({
+    const scopeKey = scope()
+    const agentName = props.agent?.name
+    const page = readPage()
+    const named = readNamed()
+    const older = readOlder()
+    const tasks = readTasks()
+    const conversation = conversationRef()
+    if (!scopeKey || agentName === undefined || !page || !named || !older || !tasks) {
+      previousResults = undefined
+      return undefined
+    }
+    const workspaceId = untrack(() => props.workspaceId)
+    const channelId = untrack(() => props.channelId)
+    const agent = untrack(() => props.agent)
+    if (!workspaceId || !agent) {
+      previousResults = undefined
+      return undefined
+    }
+    const artifacts =
+      named.length === 0 && older.length === 0
+        ? page
+        : older.length === 0
+          ? [...page, ...named]
+          : [...page, ...named, ...older]
+    const next = buildAgentResults({
       workspaceId,
       agent,
-      channelId: props.channelId,
-      conversationRef: conversationRef(),
-      artifacts: [...shown.page, ...shown.named, ...shown.older],
-      tasks: shown.tasks,
+      channelId,
+      conversationRef: conversation,
+      artifacts,
+      tasks,
     })
+    const reconciled = reconcileAgentResults(previousResults, next)
+    previousResults = reconciled
+    return reconciled
   })
   const groups = createMemo(() => presentGroups(results() ?? []))
   const projectOptions = createMemo((): readonly ProjectOption[] => {
-    const used = new Set((results() ?? []).flatMap((result) => result.projectId ?? []))
-    const named = (read()?.projects ?? [])
-      .filter((project) => used.has(project.id))
-      .map((project) => ({ value: project.id, label: project.name }))
-      .toSorted((a, b) => a.label.localeCompare(b.label))
-    return named.length ? [ALL_PROJECTS, ...named] : []
+    const used = new Set<string>()
+    for (const result of results() ?? []) {
+      if (result.projectId !== undefined) used.add(result.projectId)
+    }
+    if (used.size === 0) return []
+    const named: ProjectOption[] = []
+    for (const project of readProjects() ?? []) {
+      if (used.has(project.id)) named.push({ value: project.id, label: project.name })
+    }
+    if (named.length === 0) return []
+    named.sort((a, b) => a.label.localeCompare(b.label))
+    return [ALL_PROJECTS, ...named]
   })
   // A chosen kind or project with no results left has no control to clear it, so it stops counting.
-  const shownGroup = () => {
+  const shownGroup = createMemo(() => {
     const chosen = group()
     return chosen !== 'all' && groups().includes(chosen) ? chosen : 'all'
-  }
-  const shownProject = () =>
-    projectOptions().find((option) => option.value === projectId()) ?? ALL_PROJECTS
+  })
+  const shownProject = createMemo(
+    () => projectOptions().find((option) => option.value === projectId()) ?? ALL_PROJECTS
+  )
   const shown = createMemo(() =>
     filterResults(results() ?? [], {
       query: query(),
@@ -297,8 +455,9 @@ export function AgentResults(props: {
     })
   )
   const byWeek = createMemo(() => groupResultsByWeek(shown()))
-  const filtering = () =>
-    query().trim() !== '' || shownGroup() !== 'all' || shownProject() !== ALL_PROJECTS
+  const filtering = createMemo(
+    () => query().trim() !== '' || shownGroup() !== 'all' || shownProject() !== ALL_PROJECTS
+  )
 
   // Show older goes with the last page: the keyboard goes to the last result shown.
   let root: HTMLDivElement | undefined
@@ -421,7 +580,7 @@ export function AgentResults(props: {
               />
             </Show>
           </Show>
-          <Show when={props.agent && read()?.next !== undefined}>
+          <Show when={props.agent && readNext() !== undefined}>
             <Button
               type="button"
               variant="ghost"
