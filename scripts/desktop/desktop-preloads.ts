@@ -15,14 +15,13 @@ export interface ClientManifestEntry {
   readonly imports?: readonly string[]
 }
 
-/** What the desktop route starts at once (apps/web/src/start/routes/index.tsx), by manifest key. */
+/** What the desktop route starts at once (apps/web/src/start/routes/index.tsx and default Agent view), by manifest key. */
 export const DESKTOP_START_MODULES = [
   'src/start/routes/index.tsx?tsr-split=component',
   'src/start/workspace-mount.tsx',
   'src/components/workspace-navigation-entry.tsx',
   'src/components/desktop-workspace-entry.tsx',
   '../../packages/apps/src/agent/conventional-workspace-entry.tsx',
-  '../../packages/workspace-ui/src/home-view.tsx',
 ] as const
 
 const MODULE_LINK = /<link\b[^>]*\brel="modulepreload"[^>]*>/g

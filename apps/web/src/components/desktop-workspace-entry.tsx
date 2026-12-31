@@ -143,7 +143,12 @@ import type { WorkspaceShellProps } from '@adea-ai/apps/services'
 import lazyComponent from './lazy-component'
 import { DesktopWindowCapture } from './desktop-window-capture'
 import { WorkspaceEntryLoading } from './workspace-entry-loading'
-import { reportStartupWhenReady, startupMark } from '../lib/startup-marks'
+import {
+  afterWorkspaceReady,
+  reportStartupWhenReady,
+  startupMark,
+  whenWorkspaceReady,
+} from '../lib/startup-marks'
 import { onStartupShift, shiftHeldAtStart } from '../lib/startup-shift'
 import {
   AlertDialog,
@@ -294,16 +299,31 @@ export function DesktopWorkspaceEntry(props: {
   // check only where the idle check is opted in (shell network-policy.ts), so
   // a default start contacts no release feed.
   onSettled(() => {
-    // Adea (Dev) installs nothing: its update is new commits on origin/main, which Pull latest
-    // changes (the version dialog) brings in. The same badge says so, read off the main thread
-    // now and every few minutes.
-    if (developerApp) {
-      checkMainForUpdates()
-      return visibleInterval(checkMainForUpdates, DEV_MAIN_CHECK_MS)
+    let disposed = false
+    let stopInterval: (() => void) | undefined
+    const cancelReady = afterWorkspaceReady(() => {
+      if (disposed) return
+      // Adea (Dev) installs nothing: its update is new commits on origin/main, which Pull latest
+      // changes (the version dialog) brings in. The same badge says so, read off the main thread
+      // now and every few minutes.
+      if (developerApp) {
+        checkMainForUpdates()
+        stopInterval = visibleInterval(checkMainForUpdates, DEV_MAIN_CHECK_MS)
+        return
+      }
+      void invoke<{ phase: string }>('desktop_update_status')
+        .then((snapshot) => {
+          if (!disposed) noteUpdatePhase(snapshot.phase)
+        })
+        .catch(() => {
+          if (!disposed) noteUpdatePhase(undefined)
+        })
+    })
+    return () => {
+      disposed = true
+      cancelReady()
+      stopInterval?.()
     }
-    void invoke<{ phase: string }>('desktop_update_status')
-      .then((snapshot) => noteUpdatePhase(snapshot.phase))
-      .catch(() => noteUpdatePhase(undefined))
   })
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   let temporaryCredential: string | null = null
@@ -568,6 +588,7 @@ export function DesktopWorkspaceEntry(props: {
   // return value is not a cleanup in Solid: the listeners used to outlive it.)
   onSettled(() => {
     let disposed = false
+    const startupReady = new AbortController()
     let unlisten: (() => void) | undefined
     let unlistenSettings: (() => void) | undefined
     let unlistenRefused: (() => void) | undefined
@@ -575,6 +596,7 @@ export function DesktopWorkspaceEntry(props: {
     let unlistenFileChooser: (() => void) | undefined
     const cleanup = () => {
       disposed = true
+      startupReady.abort()
       stopWatchingLocalActivity()
       stopListening()
       unlisten?.()
@@ -603,6 +625,7 @@ export function DesktopWorkspaceEntry(props: {
         openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
       restore: () => runtime.sessionManager.restore().then(noteEndedSession),
       reconnected: () => waitForReconnect(window),
+      waitForFirstPaint: () => whenWorkspaceReady(startupReady.signal),
       signedOut: async () => {
         // The scope a start keeps belongs to an account nobody is signed in to any more. A guest
         // workspace keeps it, and so does a window already in use: the next start moves it.
