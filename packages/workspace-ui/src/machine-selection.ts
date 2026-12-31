@@ -211,7 +211,12 @@ export function publishSyncedLibrary(workspaceId: string, library: SyncedLibrary
 /** "Desk · last seen 5 min ago": how long ago a machine was seen, in plain words. */
 export function lastSeenCopy(lastSeenAt: string | null, now: Date = new Date()): string {
   if (!lastSeenAt) return 'not seen yet'
-  const minutes = Math.max(0, Math.round((now.getTime() - Date.parse(lastSeenAt)) / 60_000))
+  return lastSeenCopyFromTime(Date.parse(lastSeenAt), now.getTime())
+}
+
+/** The same words from an already parsed last-seen time, for rows read on every display tick. */
+export function lastSeenCopyFromTime(lastSeenMs: number, nowMs: number): string {
+  const minutes = Math.max(0, Math.round((nowMs - lastSeenMs) / 60_000))
   if (minutes < 1) return 'last seen just now'
   if (minutes < 60) return `last seen ${minutes} min ago`
   const hours = Math.round(minutes / 60)

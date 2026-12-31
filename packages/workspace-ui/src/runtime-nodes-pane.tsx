@@ -1,5 +1,6 @@
 import { focusWhenDrawn, keepFocus, keepFocusWhile } from '@adea-ai/app-ui/lib/focus-when-drawn'
 import type { AgentHqApiClient, ApiRuntimeConnection, ApiRuntimeNode } from '@adea-ai/api-client'
+import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 import { settledData } from '@adea-ai/data'
 import { useRuntimeNodesQuery, useRuntimeNodeConnectionsQuery } from '@adea-ai/data/runtime-nodes'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -46,11 +47,13 @@ import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { DirectoryEntry, DirectoryRoute } from '@adea-ai/dev-view/machines'
 import {
   forgettablePath,
-  linkedDirectoryEntries,
+  nodeLastSeenTime,
+  parsedTimestamp,
   runtimeNodeMachines,
+  stabilizeRuntimeNodeMachines,
   type RuntimeNodeMachine,
 } from './runtime-node-machines'
-import { lastSeenCopy, machineSelection } from './machine-selection'
+import { lastSeenCopyFromTime, machineSelection } from './machine-selection'
 import { piRelayApproversLine, piRelayApproversOffline } from '@adea-ai/types/pi-device-relay'
 import { RecoveryKeySection, UseRecoveryKey } from './recovery-key-section'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
@@ -153,6 +156,24 @@ const DIRECTORY_ROUTE: Readonly<
 > = {
   ssh: { label: 'SSH', remove: 'Remove' },
   direct: { label: 'Direct pair', remove: 'Revoke' },
+}
+
+const NO_DIRECTORY_ENTRIES: readonly DirectoryEntry[] = []
+
+// The directory's alias for a paired node; node ids repeat on every refresh.
+const deviceAliases = new Map<string, string>()
+const DEVICE_ALIASES_MAX = 4_096
+
+function deviceAlias(nodeId: string): string {
+  const cached = deviceAliases.get(nodeId)
+  if (cached !== undefined) return cached
+  const alias = `device:${encodeURIComponent(nodeId)}`
+  if (deviceAliases.size >= DEVICE_ALIASES_MAX) {
+    const oldest = deviceAliases.keys().next().value
+    if (oldest !== undefined) deviceAliases.delete(oldest)
+  }
+  deviceAliases.set(nodeId, alias)
+  return alias
 }
 
 const PLATFORM_NAMES: Readonly<Record<string, string>> = {
@@ -665,7 +686,7 @@ function RuntimeNodesContent(props: {
   // The machines stay listed while they are read again: taking every row off the page, on Refresh
   // or on a change to any machine, took the focus and place of whoever was in the list with it.
   const inventory = () => settledData(nodes)
-  const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
+  const selectedNode = createMemo(() => inventory()?.nodes.find((node) => node.id === selectedId()))
   const relayMachinesByNode = createMemo(
     () =>
       new Map(
@@ -711,19 +732,43 @@ function RuntimeNodesContent(props: {
   /** This computer's own node: the Dev scope's, or the one this computer paired as. */
   const isSelf = (node: ApiRuntimeNode) =>
     isThisComputerNode(node, { thisNodeId: props.thisNodeId, device: thisDevice() })
-  const selfNode = () => inventory()?.nodes.find(isSelf)
+  const selfNode = createMemo(() => inventory()?.nodes.find(isSelf))
   /** One row per machine: its paired paths grouped by the host id they sent (or by name). */
-  const machines = createMemo(() => runtimeNodeMachines(inventory()?.nodes ?? [], isSelf))
-  const selfMachine = () => machines().find((machine) => machine.nodes.some(isSelf))
-  const otherMachines = () => machines().filter((machine) => !machine.nodes.some(isSelf))
-  /** The SSH and direct rows that reach one machine's paths. */
+  const machines = createMemo((previous: readonly RuntimeNodeMachine[] | undefined) =>
+    stabilizeRuntimeNodeMachines(previous, runtimeNodeMachines(inventory()?.nodes ?? [], isSelf))
+  )
+  const selfMachine = createMemo(() => machines().find((machine) => machine.nodes.some(isSelf)))
+  const otherMachines = createMemo(() =>
+    machines().filter((machine) => !machine.nodes.some(isSelf))
+  )
+  /** The SSH and direct rows that reach one machine's paths, matched once per directory change. */
+  const linkedByMachine = createMemo(() => {
+    const result = new Map<string, DirectoryEntry[]>()
+    const directory = props.directory
+    if (!directory) return result
+    const entries = directory.entries()
+    const currentMachines = machines()
+    if (entries.length === 0 || currentMachines.length === 0) return result
+    const machineByAlias = new Map<string, RuntimeNodeMachine>()
+    for (const machine of currentMachines)
+      for (const node of machine.nodes) machineByAlias.set(deviceAlias(node.id), machine)
+    for (const entry of entries) {
+      if (!entry.routes.some((route) => route.via === 'ssh' || route.via === 'direct')) continue
+      const matched = new Set<RuntimeNodeMachine>()
+      for (const alias of entry.aliases) {
+        const machine = machineByAlias.get(alias)
+        if (machine) matched.add(machine)
+      }
+      for (const machine of matched) {
+        const linked = result.get(machine.key)
+        if (linked) linked.push(entry)
+        else result.set(machine.key, [entry])
+      }
+    }
+    return result
+  })
   const linkedEntries = (machine: RuntimeNodeMachine) =>
-    props.directory
-      ? linkedDirectoryEntries(
-          props.directory.entries(),
-          machine.nodes.map((node) => node.id)
-        )
-      : []
+    linkedByMachine().get(machine.key) ?? NO_DIRECTORY_ENTRIES
   createEffect(
     () =>
       machines()
@@ -768,16 +813,37 @@ function RuntimeNodesContent(props: {
       enrollment()?.denied === true && enrollment()?.deviceId === node.controlPlaneRuntimeNodeRefId
     return runtimeNodeStatus(node, machine, denied)
   }
-  const pathSeen = (node: ApiRuntimeNode) => {
-    const machine = relayMachinesByNode().get(node.id)
-    return machine?.state === 'online'
-      ? undefined
-      : lastSeenCopy(machine?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
+  const statusMemo = (node: ApiRuntimeNode) =>
+    createMemo((previous: ReturnType<typeof runtimeNodeStatus> | undefined) => {
+      const next = pathStatus(node)
+      return previous &&
+        previous.label === next.label &&
+        previous.tone === next.tone &&
+        previous.off === next.off
+        ? previous
+        : next
+    })
+  const roleMemo = (node: ApiRuntimeNode) =>
+    createMemo((previous: ReturnType<typeof runtimeNodeRole> | undefined) => {
+      const next = runtimeNodeRole(relayMachinesByNode().get(node.id))
+      return previous === next ||
+        (previous && next && previous.label === next.label && previous.manager === next.manager)
+        ? previous
+        : next
+    })
+  const seenCopyFor = (node: ApiRuntimeNode, machine: RelayMachine | undefined) => {
+    const machineSeenAt = machine?.lastSeenAt
+    const lastSeenAt = machineSeenAt ?? node.lastSeenAt ?? null
+    if (!lastSeenAt) return 'not seen yet'
+    const ms = machineSeenAt != null ? parsedTimestamp(machineSeenAt) : nodeLastSeenTime(node)
+    return lastSeenCopyFromTime(ms, now())
   }
+  const pathSeenCopy = (node: ApiRuntimeNode, machine: RelayMachine | undefined) =>
+    machine?.state === 'online' ? undefined : seenCopyFor(node, machine)
   /** Adea Desktop or Adea Server and its version; this computer knows its own install. */
-  const pathInstall = (node: ApiRuntimeNode) =>
+  const pathInstall = (node: ApiRuntimeNode, self = isSelf(node)) =>
     runtimeNodeInstallLabel(
-      isSelf(node) && props.thisInstall
+      self && props.thisInstall
         ? props.thisInstall
         : node.install
           ? { kind: node.install, version: node.softwareVersion }
@@ -789,6 +855,21 @@ function RuntimeNodesContent(props: {
       self: isSelf(node),
       online: relayMachinesByNode().get(node.id)?.state === 'online',
     })
+  const managerMachines = createMemo(() => {
+    const result = new Map<string, ManagerCandidateMachine>()
+    if (!managerChoice()) return result
+    for (const node of inventory()?.nodes ?? []) {
+      const deviceId = node.controlPlaneRuntimeNodeRefId
+      if (!deviceId) continue
+      const relay = relayMachinesByNode().get(node.id)
+      const seen = relay?.state === 'online' ? 'online' : seenCopyFor(node, relay)
+      result.set(deviceId, {
+        name: node.displayName,
+        detail: `${node.platform} · v${node.softwareVersion} · ${seen}`,
+      })
+    }
+    return result
+  })
   /** The inline Revoke confirmation, under the row or path it was asked from. */
   const revokeConfirm = (node: ApiRuntimeNode) => (
     <Show when={confirmingRevoke() === node.id}>
@@ -852,11 +933,16 @@ function RuntimeNodesContent(props: {
   )
   /** One paired way into a machine, under its row: the install, its state and when it was seen. */
   const pathRow = (node: ApiRuntimeNode, machineTitle: () => string) => {
+    const status = statusMemo(node)
     const label = () => pathInstall(node) ?? `ADEA Connect v${node.softwareVersion}`
-    const detail = () =>
-      [node.displayName === machineTitle() ? undefined : node.displayName, pathSeen(node)]
+    const detail = createMemo(() =>
+      [
+        node.displayName === machineTitle() ? undefined : node.displayName,
+        pathSeenCopy(node, relayMachinesByNode().get(node.id)),
+      ]
         .filter(Boolean)
         .join(' · ')
+    )
     return (
       <li
         class="flex flex-col gap-2 px-3 py-2"
@@ -868,7 +954,7 @@ function RuntimeNodesContent(props: {
             <span class="truncate text-sm" title={label()}>
               {label()}
             </span>
-            <StatusChip label={pathStatus(node).label} tone={pathStatus(node).tone} />
+            <StatusChip label={status().label} tone={status().tone} />
             <Show when={detail()}>
               <span
                 class="min-w-0 flex-1 truncate text-xs text-muted-foreground contain-inline-size"
@@ -942,25 +1028,27 @@ function RuntimeNodesContent(props: {
    */
   const machineRow = (machine: RuntimeNodeMachine) => {
     const node = machine.primary
-    const self = () => machine.nodes.some(isSelf)
-    const relay = () => relayMachinesByNode().get(node.id)
-    const status = () => pathStatus(node)
-    const role = () => runtimeNodeRole(relay())
+    const self = createMemo(() => machine.nodes.some(isSelf))
+    const status = statusMemo(node)
+    const role = roleMemo(node)
     const links = () => linkedEntries(machine)
     const paths = () => machine.nodes.length > 1 || links().length > 0
-    const proof = () => nodeProofState(node, now())
-    const install = () => pathInstall(node)
+    const install = createMemo(() => pathInstall(node, self()))
     const title = () => (self() ? 'This computer' : node.displayName)
-    const detail = () =>
-      [
+    const detail = createMemo(() => {
+      const proofState = nodeProofState(node, now())
+      const withPaths = paths()
+      const relay = relayMachinesByNode().get(node.id)
+      return [
         self() ? node.displayName : undefined,
         platformName(node.platform),
-        paths() || install() ? undefined : `v${node.softwareVersion}`,
-        paths() ? undefined : pathSeen(node),
-        proof() === 'Recent proof' ? undefined : proof(),
+        withPaths || install() ? undefined : `v${node.softwareVersion}`,
+        withPaths ? undefined : pathSeenCopy(node, relay),
+        proofState === 'Recent proof' ? undefined : proofState,
       ]
         .filter(Boolean)
         .join(' · ')
+    })
     const live = () => node.pairingState !== 'revoked'
     return (
       <HostRow
@@ -1190,28 +1278,7 @@ function RuntimeNodesContent(props: {
         {(choice) => (
           <ManagerChoiceSection
             choice={choice()}
-            machines={
-              new Map(
-                (inventory()?.nodes ?? []).flatMap((node) => {
-                  const deviceId = node.controlPlaneRuntimeNodeRefId
-                  if (!deviceId) return []
-                  const relay = relayMachinesByNode().get(node.id)
-                  const seen =
-                    relay?.state === 'online'
-                      ? 'online'
-                      : lastSeenCopy(relay?.lastSeenAt ?? node.lastSeenAt ?? null, new Date(now()))
-                  return [
-                    [
-                      deviceId,
-                      {
-                        name: node.displayName,
-                        detail: `${node.platform} · v${node.softwareVersion} · ${seen}`,
-                      },
-                    ] as const,
-                  ]
-                })
-              )
-            }
+            machines={managerMachines()}
             afterConfirm={() => refreshControl}
             choose={async (deviceIds) => {
               const result = await props.chooseManagers!(props.workspaceId, deviceIds)
