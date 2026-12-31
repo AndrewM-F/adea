@@ -140,6 +140,7 @@ import {
 import {
   LocalStoreConflict,
   type LocalAgentStore,
+  type ProjectChannelDirectory,
   type StoredAgent,
   type StoredAgentMemory,
   type StoredChannel,
@@ -1278,8 +1279,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return turns.slice(turns.findIndex(({ id }) => id === after) + 1)
   }
 
-  const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => {
-    const binding = channel.kind === 'project' ? store.projectChannelBinding(channel.id) : undefined
+  const channelSummary = (
+    workspaceId: string,
+    channel: StoredChannel,
+    bindings?: ProjectChannelDirectory['bindings'],
+    groupAgents?: ReadonlyMap<string, readonly string[]>
+  ): ChannelSummary => {
+    const binding =
+      channel.kind === 'project'
+        ? bindings
+          ? bindings.get(channel.id)
+          : store.projectChannelBinding(channel.id)
+        : undefined
     return {
       ...(channel.agentId ? { agentId: channel.agentId } : {}),
       createdAt: channel.createdAt,
@@ -1293,7 +1304,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
       participants: [
         ...humansOf(channel).map((human) => ({ kind: 'user' as const, userId: human })),
         ...(channel.kind === 'group'
-          ? store.channelAgents(channel.id).map((agentId) => ({ kind: 'agent' as const, agentId }))
+          ? (groupAgents
+              ? (groupAgents.get(channel.id) ?? [])
+              : store.channelAgents(channel.id)
+            ).map((agentId) => ({ kind: 'agent' as const, agentId }))
           : channel.agentId
             ? [{ kind: 'agent' as const, agentId: channel.agentId }]
             : []),
@@ -2808,9 +2822,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
             },
           }
       }
-      const visible = (channel: StoredChannel) =>
-        !messagingChannel(channel) && projectConversations.visible(channel, projectAccess)
-      const channels = () => store.listChannels().filter(visible)
+      let projectSnapshot: ProjectChannelDirectory | undefined
+      const projectDirectory = () => {
+        if (!projectAccess) return undefined
+        return (projectSnapshot ??= store.projectDirectory(workspaceId))
+      }
+      const directoryFor = (listed: readonly StoredChannel[]) =>
+        projectAccess && listed.some((channel) => channel.kind === 'project')
+          ? projectDirectory()
+          : undefined
+      const visible = (channel: StoredChannel, directory?: ProjectChannelDirectory) =>
+        !messagingChannel(channel) &&
+        projectConversations.visible(channel, projectAccess, directory)
+      const readStatesNow = () => {
+        const listed = store.listChannels()
+        return readStates(workspaceId, visible, directoryFor(listed), listed)
+      }
       // Local onboarding must not dial Adea just to discover this machine's lead.
       if (segments.length === 0 && method === 'GET')
         return ok(200, {
@@ -2885,8 +2912,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
         }
         const limit = Math.min(Math.max(count('limit', 30), 1), 50)
         const offset = Math.min(Math.max(count('offset', 0), 0), 5_000)
+        const listedChannels = store.listChannels()
+        const directory = directoryFor(listedChannels)
         const found: WorkspaceSearchResult[] = [
-          ...channels()
+          ...listedChannels
+            .filter((channel) => visible(channel, directory))
             .filter((channel) => channel.title.toLocaleLowerCase().includes(term))
             .map((channel) => ({
               id: channel.id,
@@ -2982,7 +3012,8 @@ export function createLocalAgent(options: LocalAgentOptions) {
       }
       if (head === 'channels') {
         if (segments.length === 1 && method === 'GET') {
-          if (projectAccess) projectConversations.ensurePrimary(projectAccess, iso())
+          if (projectAccess)
+            projectConversations.ensurePrimary(projectAccess, iso(), projectDirectory())
           // Turns left running when the app last closed go on without their conversations open.
           for (const intentId of store.runningLeadTurns()) followTurn(intentId)
           // One that waited on the person may have been answered, or have ended, just before the app
@@ -2992,9 +3023,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
             for (const intentId of store.waitingLeadTurns()) followTurn(intentId, true)
             roamGroup.resume()
           }
+          const listed = store.listChannels()
+          const directory = directoryFor(listed)
+          const groupAgents = listed.some((channel) => channel.kind === 'group')
+            ? store.channelAgentsByChannel()
+            : undefined
           return ok(
             200,
-            channels().map((channel) => channelSummary(workspaceId, channel))
+            listed
+              .filter((channel) => visible(channel, directory))
+              .map((channel) =>
+                channelSummary(workspaceId, channel, directory?.bindings, groupAgents)
+              )
           )
         }
         if (segments.length === 1 && method === 'POST') {
@@ -3278,7 +3318,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         if (segments.length === 1 && method === 'GET') {
           // `?channelIds=a,b`: only the conversations the caller learned changed.
           const named = url.searchParams.get('channelIds')
-          if (named === null) return ok(200, readStates(workspaceId, visible))
+          if (named === null) return ok(200, readStatesNow())
           return ok(200, {
             readState: [...new Set(named.split(','))].flatMap((channelId) => {
               const channel = store.channel(channelId)
@@ -3293,10 +3333,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
         const marked = (channel: StoredChannel) =>
           url.searchParams.get('answer') === 'channel'
             ? { readState: [readStateSummary(workspaceId, channel)], partial: true }
-            : readStates(workspaceId, visible)
+            : readStatesNow()
         if (segments.length === 1 && method === 'POST') {
           const stamp = iso()
-          const visibleChannels = channels()
+          const listed = store.listChannels()
+          const directory = directoryFor(listed)
+          const visibleChannels = listed.filter((channel) => visible(channel, directory))
           store.transaction(() => {
             const reads = store.channelReads()
             for (const channel of visibleChannels)
@@ -3308,7 +3350,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
                 updatedAt: stamp,
               })
           })
-          return ok(200, readStates(workspaceId, visible))
+          return ok(200, readStates(workspaceId, visible, directory, listed))
         }
         if (second === 'channels' && third && method === 'POST') {
           const channel = store.channel(third)
@@ -3368,9 +3410,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
         const live = (state: unknown) =>
           state === 'awaiting_input' || (wanted === 'active' && state === 'running')
         // Only a conversation with such a turn is looked at: this is read again and again.
-        const leadTurns = [...store.liveTurnChannels()]
-          .flatMap((channelId) => store.channel(channelId) ?? [])
-          .filter((channel) => channel.lifecycleState === 'active' && visible(channel))
+        const liveChannels = [...store.liveTurnChannels()].flatMap(
+          (channelId) => store.channel(channelId) ?? []
+        )
+        const directory = directoryFor(liveChannels)
+        const leadTurns = liveChannels
+          .filter((channel) => channel.lifecycleState === 'active' && visible(channel, directory))
           .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.sortOrder - b.sortOrder)
           .flatMap((channel) => {
             const latest = store
@@ -3393,11 +3438,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
         // `&channelIds=a,b`: an open Tasks view follows these conversations' latest turns too.
         const channelIds = url.searchParams.get('channelIds')
         if (channelIds === null || wanted !== 'active') return ok(200, { leadTurns })
+        const requested = channelIds ? channelIds.split(',').slice(0, 24) : []
+        const requestedChannels = requested.map((channelId) => store.channel(channelId))
+        const latestDirectory =
+          directory ??
+          directoryFor(
+            requestedChannels.filter((channel): channel is StoredChannel => Boolean(channel))
+          )
         return ok(200, {
           leadTurns,
-          latest: (channelIds ? channelIds.split(',').slice(0, 24) : []).flatMap((channelId) => {
-            const channel = store.channel(channelId)
-            if (!channel || !visible(channel)) return []
+          latest: requested.flatMap((channelId, index) => {
+            const channel = requestedChannels[index]
+            if (!channel || !visible(channel, latestDirectory)) return []
             const turns = store.channelLeadTurns(channelId, 20)
             // A message not yet on its machine waits behind a turn still under way: that one is what
             // the agent is doing.
@@ -3493,8 +3545,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return { turns }
   }
 
-  function readStates(workspaceId: string, visible: (channel: StoredChannel) => boolean) {
-    const channels = store.listChannels().filter(visible)
+  function readStates(
+    workspaceId: string,
+    visible: (channel: StoredChannel, directory?: ProjectChannelDirectory) => boolean,
+    directory?: ProjectChannelDirectory,
+    listed?: readonly StoredChannel[]
+  ) {
+    const channels = (listed ?? store.listChannels()).filter((channel) =>
+      visible(channel, directory)
+    )
     const reads = store.channelReads()
     return { readState: channels.map((channel) => readStateSummary(workspaceId, channel, reads)) }
   }

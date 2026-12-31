@@ -29,6 +29,18 @@ import type {
 
 export type ProjectChannelBinding = Readonly<{ scope: Scope; projectId: string; primary: boolean }>
 
+/**
+ * One read of project-chat ownership: bindings by channel, owners by project id, and project records.
+ * Request-local: a caller uses it for one synchronous projection, never across an await or write it
+ * expects to see in the same snapshot.
+ */
+export type ProjectChannelDirectory = Readonly<{
+  bindings: Map<string, ProjectChannelBinding>
+  owners: Map<string, Scope>
+  projects: Map<string, Readonly<{ summary: ProjectSummary; deleted: boolean }>>
+  listed: readonly ProjectSummary[]
+}>
+
 export type StoredChannel = Readonly<{
   id: string
   kind: ChannelSummary['kind']
@@ -1234,6 +1246,42 @@ export function openLocalAgentStore(path: string) {
       // Conversations whose owner cannot be read belong to somebody, never to whoever asks.
       return bound?.scope ?? (rows.length ? { ...UNKNOWN_OWNER, workspaceId } : undefined)
     },
+    /**
+     * The project-chat ownership rows one list or refresh needs, read once instead of asking per
+     * conversation. Same damaged-row handling as the single-row readers above.
+     */
+    projectDirectory(workspaceId: string): ProjectChannelDirectory {
+      const bindings = new Map<string, ProjectChannelBinding>()
+      const owners = new Map<string, Scope>()
+      const pendingOwners = new Map<string, Scope | undefined>()
+      for (const row of all(
+        'SELECT channel_id, workspace_id, project_id, binding FROM project_channel_bindings ORDER BY rowid'
+      )) {
+        const binding = bindingOf(row)
+        if (binding) bindings.set(row.channel_id as string, binding)
+        if (row.workspace_id !== workspaceId) continue
+        const projectId = row.project_id as string
+        if (!pendingOwners.has(projectId)) pendingOwners.set(projectId, binding?.scope)
+        else if (pendingOwners.get(projectId) === undefined && binding)
+          pendingOwners.set(projectId, binding.scope)
+      }
+      for (const [projectId, owner] of pendingOwners)
+        owners.set(projectId, owner ?? { ...UNKNOWN_OWNER, workspaceId })
+      const projects = new Map<string, Readonly<{ summary: ProjectSummary; deleted: boolean }>>()
+      for (const row of all(
+        'SELECT workspace_id, id, summary, deleted FROM projects WHERE workspace_id = ?',
+        workspaceId
+      ))
+        projects.set(row.id as string, {
+          summary: projectOf(row),
+          deleted: Boolean(row.deleted),
+        })
+      const listed = [...projects.values()]
+        .filter((project) => !project.deleted)
+        .map((project) => project.summary)
+        .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
+      return { bindings, owners, projects, listed }
+    },
     insertProjectChannel(channel: StoredChannel, binding: ProjectChannelBinding): StoredChannel {
       return this.transaction(() => {
         const owner = this.projectChannelOwner(binding.scope.workspaceId, binding.projectId)
@@ -1413,6 +1461,14 @@ export function openLocalAgentStore(path: string) {
       const row = one('SELECT * FROM channels WHERE idempotency_key = ?', key)
       return row ? channelOf(row) : undefined
     },
+    /** Channels whose key starts with `prefix`, across lifecycles, in list order. */
+    channelsByKeyPrefix(prefix: string): StoredChannel[] {
+      return all(
+        'SELECT * FROM channels WHERE substr(idempotency_key, 1, ?) = ? ORDER BY sort_order, created_at',
+        prefix.length,
+        prefix
+      ).map(channelOf)
+    },
     insertChannel(channel: StoredChannel): StoredChannel {
       db.query(
         `INSERT INTO channels (id, kind, title, agent_id, version, lifecycle_state, visibility,
@@ -1453,6 +1509,19 @@ export function openLocalAgentStore(path: string) {
         'SELECT agent_id FROM channel_agents WHERE channel_id = ? ORDER BY position',
         channelId
       ).map((row) => row.agent_id as string)
+    },
+    /** Every group's agents in one read, each in its chosen order. */
+    channelAgentsByChannel(): ReadonlyMap<string, string[]> {
+      const agents = new Map<string, string[]>()
+      for (const row of all(
+        'SELECT channel_id, agent_id FROM channel_agents ORDER BY channel_id, position'
+      )) {
+        const channelId = row.channel_id as string
+        const list = agents.get(channelId)
+        if (list) list.push(row.agent_id as string)
+        else agents.set(channelId, [row.agent_id as string])
+      }
+      return agents
     },
     updateChannel(
       id: string,
