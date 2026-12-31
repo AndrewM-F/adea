@@ -1,11 +1,11 @@
 // The whole Agent view over a fake API: which page and conversation it shows, and what its window
 // shortcuts act on. The DOM is registered before the modules load, as the other tests do.
-import { afterAll, afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { createSignal } = await import('solid-js')
+const { createSignal, flush } = await import('solid-js')
 const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { createApiClient } = await import('@adea-ai/api-client')
@@ -19,6 +19,7 @@ const { publishMachineSelection, publishThisMachineDevice } =
 const { fakeRoam } = await import('./roam-fake')
 const { clearRecordedToasts, recordedToasts } = await import('./toast-recorder')
 const { promisesSettled, until } = await import('./until')
+const { headerOption, openHeaderOptions } = await import('./header-options')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -78,6 +79,7 @@ const direct = (id: string, sortOrder: number) => ({
   title: id,
   visibility: 'participants',
 })
+const manyChannelId = (index: number) => `many-${String(index).padStart(4, '0')}`
 /** A project's own conversation: in the channel list, not in Agent view's Conversations. */
 const projectConversation = {
   ...direct('project-main', 1),
@@ -118,11 +120,18 @@ function mountShell(
     own?: ReturnType<typeof ownWorkspace>
     /** An account's workspace on a computer with this Pi Roam. */
     account?: ReturnType<typeof ownWorkspace>
+    /** Extra direct conversations, for a large workspace. */
+    many?: number
+    /** The read state the workspace answers with. */
+    readStates?: readonly unknown[]
   }> = {}
 ) {
+  const extra = Array.from({ length: hold.many ?? 0 }, (_, index) =>
+    direct(manyChannelId(index + 1), 10 + index)
+  )
   const channels: unknown[] = hold.fresh
     ? [projectConversation]
-    : [direct('first', 0), projectConversation, direct('second', 2)]
+    : [direct('first', 0), projectConversation, direct('second', 2), ...extra]
   let lost = hold.lostStarts ?? 0
   const writes: string[] = []
   const searches: string[] = []
@@ -145,7 +154,7 @@ function mountShell(
     if (path.endsWith('/projects')) return [project]
     if (path.endsWith('/agents')) return [agent]
     if (path.endsWith('/artifacts')) return { artifacts: [] }
-    if (path.includes('/read-state')) return { readState: [] }
+    if (path.includes('/read-state')) return { readState: hold.readStates ?? [] }
     if (path.endsWith('/search')) {
       searches.push(path)
       return {
@@ -158,7 +167,8 @@ function mountShell(
     const conversation = /\/channels\/([^/]+)\/messages$/u.exec(path)?.[1]
     if (conversation) return { messages: [message(conversation, 1)] }
     const one = /\/channels\/([^/]+)$/u.exec(path)?.[1]
-    const channel = channels.find((entry) => (entry as { id: string }).id === one)
+    let channel: unknown
+    for (const entry of channels) if ((entry as { id: string }).id === one) channel = entry
     if (channel) return { channel }
     // Nothing else is kept here: no machine, keys or models.
     return path.endsWith('/tasks') ? [] : undefined
@@ -769,4 +779,76 @@ test('details left open when the workspace is switched do not come back with ano
   await openConversation('second')
   await promisesSettled()
   expect(openDialog()).toBeNull()
+})
+
+/** Read state for the large fixture: every conversation read but `many-0003`. */
+const manyReadStates = (many: number) =>
+  Array.from({ length: many }, (_, index) => ({
+    ...record,
+    channelId: manyChannelId(index + 1),
+    lastReadSequence: 0,
+    latestActivityAt: at,
+    latestTopLevelSequence: 1,
+    manuallyUnread: index === 2,
+    threadUnreadCount: 0,
+    threads: [],
+    topLevelUnreadCount: index === 2 ? 1 : 0,
+    unread: index === 2,
+  }))
+
+/** Counts `Array.prototype.find` calls over the named list lengths during `action`. */
+async function countFindScans(lengths: readonly number[], action: () => void | Promise<void>) {
+  const find = spyOn(Array.prototype, 'find')
+  const counts = new Map<number, number>()
+  try {
+    await action()
+    for (const context of find.mock.contexts) {
+      const length = (context as unknown[]).length
+      if (lengths.includes(length)) counts.set(length, (counts.get(length) ?? 0) + 1)
+    }
+  } finally {
+    find.mockRestore()
+  }
+  return counts
+}
+
+test('a selection change projects the selected conversation and read state once across the shell', async () => {
+  const many = 80
+  const { channels } = mountShell({ many, readStates: manyReadStates(many) })
+  await openConversation(manyChannelId(1))
+  const selectedId = manyChannelId(3)
+  const counts = await countFindScans([channels.length, many], () => {
+    workspaceStore.getState().setSelectedChannelId(selectedId)
+    flush()
+  })
+  expect(workspaceStore.snapshot().selectedChannelId).toBe(selectedId)
+  await until(
+    () => document.querySelector(`[data-message-id="${selectedId}-1"]`) !== null,
+    'the selected conversation'
+  )
+  expect(counts.get(channels.length) ?? 0).toBeGreaterThan(0)
+  expect(counts.get(channels.length) ?? 0).toBeLessThanOrEqual(4)
+  expect(counts.get(many) ?? 0).toBeLessThanOrEqual(2)
+  // The selected conversation's unread entry is projected once and reaches the header.
+  await openHeaderOptions()
+  expect(headerOption('mark-read')?.textContent).toBe('Mark read')
+  expect(shown()).toBe(selectedId)
+  // A project conversation the workspace picked still leaves the conversation page for Agents.
+  workspaceStore.getState().setSelectedChannelId('project-main')
+  await until(() => shown() === 'agents', 'the stranded Agents page')
+})
+
+test('an unchanged refresh keeps the selected conversation projections without rescanning', async () => {
+  const many = 80
+  const { channels, reread } = mountShell({ many, readStates: manyReadStates(many) })
+  await openConversation(manyChannelId(1))
+  const composer = document.querySelector('textarea')
+  const counts = await countFindScans([channels.length, many], async () => {
+    await reread()
+  })
+  expect(counts.get(channels.length) ?? 0).toBeLessThanOrEqual(2)
+  expect(counts.get(many) ?? 0).toBeLessThanOrEqual(1)
+  expect(workspaceStore.snapshot().selectedChannelId).toBe(manyChannelId(1))
+  expect(document.querySelector('textarea')).toBe(composer)
+  expect(document.querySelector(`[data-message-id="${manyChannelId(1)}-1"]`)).not.toBeNull()
 })

@@ -461,6 +461,15 @@ export function ConventionalWorkspaceShell(props: {
     const rootId = threadRootMessageId()
     return rootId ? (drafts()[`thread:${rootId}`] ?? '') : ''
   }
+  // The selected conversation's read-state entry and unread mark: projected once per selection
+  // or read-state change instead of rescanning the list in every conversation-surface reader.
+  const selectedReadState = createMemo(() => {
+    const channelId = controller.selectedChannel?.id
+    return channelId
+      ? controller.readState.find((state) => state.channelId === channelId)
+      : undefined
+  })
+  const selectedUnread = createMemo(() => channelReadsUnread(selectedReadState()))
   // A copied prompt link (adea#398) names the host's shareable origin; a browser window its own.
   const promptLinkUrl = () =>
     services()?.promptLinks?.webUrl ??
@@ -664,7 +673,7 @@ export function ConventionalWorkspaceShell(props: {
   // Agent view's conversation page shows only a conversation the person opened: with none
   // selected, the selected one gone, or only a project conversation the workspace picked on its own
   // (launch, restore, workspace switch), it shows the Agents page.
-  const stranded = () =>
+  const stranded = createMemo(() =>
     conversationStranded({
       surface: chatSurface(),
       newConversation: newConversation(),
@@ -673,6 +682,7 @@ export function ConventionalWorkspaceShell(props: {
       channelsLoaded: controller.channelsLoaded,
       channels: controller.channels,
     })
+  )
   createEffect(stranded, (isStranded) => {
     // Not a choice of the person's: a Roam conversation that a reload opens again still may.
     if (isStranded && !untrack(roamHost.opened)) showSurface('agents')
@@ -1612,11 +1622,7 @@ export function ConventionalWorkspaceShell(props: {
                           threadRootMessageId: rootId,
                         })
                       }
-                      unread={channelReadsUnread(
-                        controller.readState.find(
-                          (state) => state.channelId === controller.selectedChannel?.id
-                        )
-                      )}
+                      unread={selectedUnread()}
                       onOpenTask={(taskId) => {
                         workspaceStore.getState().setSelectedTaskId(taskId)
                         setSurface('tasks')
