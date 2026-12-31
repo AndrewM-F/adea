@@ -33,12 +33,17 @@ const byName = (left: Automation, right: Automation) =>
 
 /** Built in (the host marks them) first, then the person's own, each by name. */
 export function groupAutomations(list: readonly Automation[]): AutomationGroups {
-  // One row per automation, even if two reads overlapped.
-  const unique = [...new Map(list.map((entry) => [entry.automationId, entry])).values()]
-  return {
-    builtIn: unique.filter((entry) => entry.builtIn === true).toSorted(byName),
-    yours: unique.filter((entry) => entry.builtIn !== true).toSorted(byName),
+  // One row per automation, even if two reads overlapped: the last value wins in the position
+  // the id first appeared. One pass dedupes and partitions, then each group sorts itself.
+  const unique = new Map<string, Automation>()
+  for (const entry of list) unique.set(entry.automationId, entry)
+  const builtIn: Automation[] = []
+  const yours: Automation[] = []
+  for (const entry of unique.values()) {
+    if (entry.builtIn === true) builtIn.push(entry)
+    else yours.push(entry)
   }
+  return { builtIn: builtIn.toSorted(byName), yours: yours.toSorted(byName) }
 }
 
 /**
@@ -66,6 +71,74 @@ export function latestRuns(runs: readonly AutomationRun[]): ReadonlyMap<string, 
 }
 
 const runTime = (run: AutomationRun) => run.scheduledFor ?? run.createdAt
+
+/** Plain service data equality, so an unchanged poll can keep the objects already shown. */
+export function sameData(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null)
+    return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1)
+      if (!sameData(left[index], right[index])) return false
+    return true
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord)
+  const rightKeys = Object.keys(rightRecord)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (const key of leftKeys)
+    if (!Object.hasOwn(rightRecord, key) || !sameData(leftRecord[key], rightRecord[key]))
+      return false
+  return true
+}
+
+/**
+ * The next read's records, reusing each unchanged record (and the whole list when nothing changed)
+ * so keyed rows do not re-project on a poll that found the same values under fresh objects.
+ */
+export function reconcileRecords<T>(
+  current: readonly T[] | undefined,
+  next: readonly T[],
+  key: (record: T) => string,
+  equal: (left: T, right: T) => boolean = sameData
+): readonly T[] {
+  if (!current || current === next) return next
+  const count = next.length
+  if (current.length === 0) return count === 0 ? current : next
+  if (count === 0) return next
+  if (current.length === count) {
+    let firstChanged = -1
+    for (let index = 0; index < count; index += 1) {
+      const before = current[index]!
+      const after = next[index]!
+      if (before !== after && (key(before) !== key(after) || !equal(before, after))) {
+        firstChanged = index
+        break
+      }
+    }
+    if (firstChanged < 0) return current
+    // Same keys at the same positions: only the values changed, so keep every unchanged record
+    // in place without building an index of the whole list.
+    if (key(current[firstChanged]!) === key(next[firstChanged]!)) {
+      const result = current.slice(0, firstChanged)
+      for (let index = firstChanged; index < count; index += 1) {
+        const before = current[index]!
+        const after = next[index]!
+        result.push(
+          before === after || (key(before) === key(after) && equal(before, after)) ? before : after
+        )
+      }
+      return result
+    }
+  }
+  const previous = new Map(current.map((record) => [key(record), record]))
+  return next.map((record) => {
+    const before = previous.get(key(record))
+    return before !== undefined && (before === record || equal(before, record)) ? before : record
+  })
+}
 
 /** Where a run's outcome points: the Task it opened, or the session a step ran in. */
 export type RunLink = Readonly<{ kind: 'task'; taskId: string } | { kind: 'session'; id: string }>
@@ -215,7 +288,29 @@ const SEARCH_WINDOW_DAYS = 8 * 366
 /** What the clock on the wall shows at an instant, written as if it were UTC, to the minute. */
 type WallClock = (at: number) => number
 
+const WALL_CLOCKS = new Map<string, WallClock>()
+const FORMAT_CACHE_LIMIT = 32
+
+/** Bounded formatter cache: a list of rows shares the few zones it formats in. */
+function cachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  key: string,
+  create: () => Intl.DateTimeFormat
+): Intl.DateTimeFormat {
+  const cached = cache.get(key)
+  if (cached) return cached
+  const format = create()
+  if (cache.size >= FORMAT_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+  cache.set(key, format)
+  return format
+}
+
 function wallClock(timeZone: string): WallClock {
+  const cached = WALL_CLOCKS.get(timeZone)
+  if (cached) return cached
   const format = new Intl.DateTimeFormat('en-US', {
     timeZone,
     calendar: 'gregory',
@@ -227,7 +322,7 @@ function wallClock(timeZone: string): WallClock {
     hour: 'numeric',
     minute: 'numeric',
   })
-  return (at) => {
+  const clock: WallClock = (at) => {
     const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {}
     for (const part of format.formatToParts(at)) parts[part.type] = part.value
     return Date.UTC(
@@ -238,6 +333,12 @@ function wallClock(timeZone: string): WallClock {
       Number(parts.minute)
     )
   }
+  if (WALL_CLOCKS.size >= FORMAT_CACHE_LIMIT) {
+    const oldest = WALL_CLOCKS.keys().next().value
+    if (oldest !== undefined) WALL_CLOCKS.delete(oldest)
+  }
+  WALL_CLOCKS.set(timeZone, clock)
+  return clock
 }
 
 /**
@@ -354,18 +455,26 @@ export function nextOccurrences(
   return found
 }
 
+const ZONED_FORMATS = new Map<string, Intl.DateTimeFormat>()
+
 /** `Fri, Dec 26, 3:00 PM AST`: a time as the schedule's own zone reads it. */
 export function zonedTime(at: Date | string, timeZone: string, withZone = true): string {
   try {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-      ...(withZone ? { timeZoneName: 'short' as const } : {}),
-    }).format(new Date(at))
+    const format = cachedFormatter(
+      ZONED_FORMATS,
+      `${timeZone}\u0000${withZone ? '1' : '0'}`,
+      () =>
+        new Intl.DateTimeFormat('en-US', {
+          timeZone,
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          ...(withZone ? { timeZoneName: 'short' as const } : {}),
+        })
+    )
+    return format.format(new Date(at))
   } catch {
     return new Date(at).toLocaleString()
   }
@@ -393,14 +502,18 @@ const ordinal = (day: number) => {
 
 const single = (text: string) => (/^\d{1,2}$/.test(text) ? Number(text) : undefined)
 
+const SCHEDULE_TEXTS = new Map<string, string>()
+const SCHEDULE_TEXT_LIMIT = 512
+
 /**
  * The cadence in words for the common shapes (`Every day · 8:00 AM`, `Weekdays · 9:00 AM`,
  * `Fridays · 3:00 PM`, `Every 3 hours`, `15th of the month · 9:00 AM`); anything else as its cron
- * expression, so nothing is described as something it is not.
+ * expression, so nothing is described as something it is not. The words are cached per
+ * expression, which is pure text and shared by every row on the same schedule.
  */
-export function scheduleText(schedule: Pick<AutomationSchedule, 'cron'>): string {
-  const fields = schedule.cron.trim().split(/\s+/)
-  if (fields.length !== 5) return schedule.cron
+function scheduleTextOf(cron: string): string {
+  const fields = cron.trim().split(/\s+/)
+  if (fields.length !== 5) return cron
   const [minute, hour, dayOfMonth, month, dayOfWeek] = fields as [
     string,
     string,
@@ -410,7 +523,7 @@ export function scheduleText(schedule: Pick<AutomationSchedule, 'cron'>): string
   ]
   const m = single(minute)
   const h = single(hour)
-  if (month !== '*') return schedule.cron
+  if (month !== '*') return cron
   if (m !== undefined && h !== undefined) {
     const at = clock(h, m)
     if (dayOfMonth === '*' && dayOfWeek === '*') return `Every day · ${at}`
@@ -420,7 +533,7 @@ export function scheduleText(schedule: Pick<AutomationSchedule, 'cron'>): string
       return `${DAY_NAMES[weekday % 7]} · ${at}`
     const day = single(dayOfMonth)
     if (day !== undefined && dayOfWeek === '*') return `${ordinal(day)} of the month · ${at}`
-    return schedule.cron
+    return cron
   }
   if (m !== undefined && dayOfMonth === '*' && dayOfWeek === '*') {
     if (hour === '*') return m === 0 ? 'Every hour' : `Every hour at :${String(m).padStart(2, '0')}`
@@ -433,7 +546,19 @@ export function scheduleText(schedule: Pick<AutomationSchedule, 'cron'>): string
       return `Every ${every[3]} hours${span}`
     }
   }
-  return schedule.cron
+  return cron
+}
+
+export function scheduleText(schedule: Pick<AutomationSchedule, 'cron'>): string {
+  const cached = SCHEDULE_TEXTS.get(schedule.cron)
+  if (cached !== undefined) return cached
+  const text = scheduleTextOf(schedule.cron)
+  if (SCHEDULE_TEXTS.size >= SCHEDULE_TEXT_LIMIT) {
+    const oldest = SCHEDULE_TEXTS.keys().next().value
+    if (oldest !== undefined) SCHEDULE_TEXTS.delete(oldest)
+  }
+  SCHEDULE_TEXTS.set(schedule.cron, text)
+  return text
 }
 
 /** What happens to a due time the computer missed. */
