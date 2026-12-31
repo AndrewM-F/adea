@@ -74,6 +74,7 @@ import type { NavMenuItem, NavMenuItemId } from '@adea-ai/workspace-nav/adapters
 import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
 import { createRowActions, RowActionPlaceholder } from '@adea-ai/workspace-nav/row-actions'
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
+import { reconcileSidebarReadState } from './agent-sidebar-model'
 import { keyedRows } from './keyed-rows'
 import { newConversationAgents } from './new-conversation-model'
 import { canonicalNotificationHref } from './notifications'
@@ -1044,12 +1045,34 @@ export function AgentSidebar(props: Props) {
   const conversationLabel = (channel: ChannelSummary) =>
     conversationDisplayLabel(channel, agentById())
   // The top bar names the open conversation; the workspace switcher already names the workspace.
+  // Selection only needs the open channel's row: index the lists lazily for the current
+  // navigation so selecting a row does not copy and scan both lists, and no index is built while
+  // nothing is selected. The first match in the old order wins.
+  let indexedDirect: readonly ChannelSummary[] | undefined
+  let indexedGroup: readonly ChannelSummary[] | undefined
+  let channelsById: Map<string, ChannelSummary> | undefined
   const breadcrumbs = createMemo<readonly WorkspaceBreadcrumb[]>(() => {
     const id = highlightedChannelId()
-    const channel = [
-      ...props.navigation.directAgentChannels,
-      ...props.navigation.groupChannels,
-    ].find((candidate) => candidate.id === id)
+    let channel: ChannelSummary | undefined
+    if (id) {
+      const direct = props.navigation.directAgentChannels
+      const group = props.navigation.groupChannels
+      if (!channelsById || direct !== indexedDirect || group !== indexedGroup) {
+        const byId = new Map<string, ChannelSummary>()
+        for (const candidate of direct) {
+          const candidateId = candidate.id
+          if (!byId.has(candidateId)) byId.set(candidateId, candidate)
+        }
+        for (const candidate of group) {
+          const candidateId = candidate.id
+          if (!byId.has(candidateId)) byId.set(candidateId, candidate)
+        }
+        channelsById = byId
+        indexedDirect = direct
+        indexedGroup = group
+      }
+      channel = channelsById.get(id)
+    }
     if (channel) {
       return [
         {
@@ -1065,7 +1088,12 @@ export function AgentSidebar(props: Props) {
   })
   onSettled(() => props.host.registerBreadcrumbs?.(breadcrumbs))
 
-  const readStateProjection = createMemo(() => projectReadState(props.readState))
+  // A refetched read-state list with fresh equal records keeps its previous array, so a poll
+  // that changed nothing the sidebar shows runs no list projection, sort or row update.
+  const readState = createMemo<readonly ChannelReadStateSummary[]>((previous) =>
+    reconcileSidebarReadState(previous, props.readState)
+  )
+  const readStateProjection = createMemo(() => projectReadState(readState()))
   const hasUnread = () => readStateProjection().hasUnread || props.moreUnread === true
   const markChannelUnread = (channel: ChannelSummary) => {
     setActionError(null)
@@ -1264,7 +1292,7 @@ export function AgentSidebar(props: Props) {
           groupChannels={listed(props.navigation.groupChannels)}
           roamConversations={roamConversations()}
           newConversationActive={props.view === 'agent' && props.newConversationActive}
-          readState={props.readState}
+          readState={readState()}
           readStateProjection={readStateProjection()}
           selectedChannelId={highlightedChannelId()}
           onArchive={archiveChannel}
