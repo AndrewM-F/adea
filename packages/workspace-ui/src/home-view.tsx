@@ -777,6 +777,12 @@ export function HomeView(props: HomeViewProps) {
 
   const [allocation, setAllocation] = createSignal<Partial<Record<HomeWidgetId, number>>>({})
   const [grid, setGrid] = createSignal<HTMLDivElement>()
+  /** The geometries the last measure read, so unrelated DOM changes skip the full scan. */
+  const measuredCards = new WeakMap<
+    HTMLElement,
+    Readonly<{ height: number; list: HTMLElement | undefined; listHeight: number }>
+  >()
+  const measuredRows = new WeakMap<HTMLElement, number>()
   /**
    * Measures each column and every card's chrome and rows, then water-fills
    * whole rows into the column height. Rows past a card's count are already
@@ -795,9 +801,18 @@ export function HomeView(props: HomeViewProps) {
         const list = card.querySelector<HTMLElement>('[data-home-list]')
         const rows = list ? [...list.querySelectorAll<HTMLElement>(':scope > [data-home-row]')] : []
         const gap = list ? parseFloat(getComputedStyle(list).rowGap) || 0 : 0
+        const measuredList = list && rows.length ? list : undefined
+        const cardHeight = card.offsetHeight
+        const listHeight = measuredList ? measuredList.offsetHeight : 0
+        const rowHeights = rows.map((row) => {
+          const height = row.offsetHeight
+          measuredRows.set(row, height)
+          return height
+        })
+        measuredCards.set(card, { height: cardHeight, list: measuredList, listHeight })
         return {
-          chrome: card.offsetHeight - (list && rows.length ? list.offsetHeight : 0),
-          rows: rows.map((row, index) => row.offsetHeight + (index ? gap : 0)),
+          chrome: cardHeight - listHeight,
+          rows: rowHeights.map((height, index) => height + (index ? gap : 0)),
         }
       })
       const counts = allocateHomeRows(column.clientHeight, cardGap, widgets)
@@ -809,20 +824,67 @@ export function HomeView(props: HomeViewProps) {
     const keys = new Set([...Object.keys(current), ...Object.keys(next)]) as Set<HomeWidgetId>
     if ([...keys].some((key) => current[key] !== next[key])) setAllocation(next)
   }
+  const LAYOUT_SELECTOR =
+    '[data-home-column], [data-home-row], [data-home-list], [data-home-widget]'
+  /** Whether an inserted or removed node is one measure lays out. */
+  const isLayoutNode = (node: Node): boolean => {
+    if (node.nodeType !== 1) return false
+    const element = node as Element
+    return element.matches(LAYOUT_SELECTOR) || element.querySelector(LAYOUT_SELECTOR) !== null
+  }
+  /**
+   * Most widget updates only rewrite text inside a row whose height stays the same; measuring
+   * every card then reads every row and style for an allocation that cannot move. Check only what
+   * a mutation touched and report whether any measured geometry changed.
+   */
+  const mutationChangesMeasure = (records: readonly MutationRecord[]): boolean => {
+    const cards = new Set<HTMLElement>()
+    const rows = new Set<HTMLElement>()
+    for (const record of records) {
+      if (record.type === 'childList') {
+        for (const node of record.addedNodes) if (isLayoutNode(node)) return true
+        for (const node of record.removedNodes) if (isLayoutNode(node)) return true
+      }
+      const element =
+        record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement
+      if (!element) return true
+      const card = element.closest<HTMLElement>('[data-home-widget]')
+      if (!card) return true
+      const row = element.closest<HTMLElement>('[data-home-row]')
+      if (row) rows.add(row)
+      else cards.add(card)
+    }
+    for (const row of rows) {
+      const height = measuredRows.get(row)
+      if (height === undefined || row.offsetHeight !== height) return true
+    }
+    for (const card of cards) {
+      const measured = measuredCards.get(card)
+      if (!measured) return true
+      if (card.offsetHeight !== measured.height) return true
+      if (measured.list && measured.list.offsetHeight !== measured.listHeight) return true
+    }
+    return false
+  }
   // Re-measure when the columns change size or what a card shows changes (its data, its rows):
   // a measure only flips rows in and out of sight, so it settles after one more pass. Observing a
   // column again reports it once, after the frame's own layout and before it paints, so however
   // many widgets land their data in a frame, they share one measure and force no extra layout.
+  // Updates that leave every measured height alone need no measure at all.
   createEffect(
     () => ({ root: grid(), wide: wide() }),
-    ({ root }) => {
+    ({ root, wide: isWide }) => {
       if (!root) return
       const resizes = new ResizeObserver(() => measure())
       const observe = () => {
         resizes.disconnect()
-        for (const column of root.querySelectorAll('[data-home-column]')) resizes.observe(column)
+        for (const column of root.querySelectorAll<HTMLElement>('[data-home-column]'))
+          resizes.observe(column)
       }
-      const changes = new MutationObserver(observe)
+      const changes = new MutationObserver((records) => {
+        if (!isWide) return
+        if (mutationChangesMeasure(records)) observe()
+      })
       changes.observe(root, { childList: true, subtree: true, characterData: true })
       queueMicrotask(observe)
       return () => {
