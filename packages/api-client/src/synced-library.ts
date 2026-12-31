@@ -183,14 +183,33 @@ function extensionOf(name: string): string {
 }
 
 function splitPath(path: string): { name: string; folder?: string } {
+  // A clean relative path is by far the common case; avoid split/filter/join arrays for it.
+  const slash = path.lastIndexOf('/')
+  if (slash === -1) return { name: path }
+  if (slash > 0 && slash < path.length - 1 && path[0] !== '/' && !path.includes('//'))
+    return { name: path.slice(slash + 1), folder: path.slice(0, slash) }
   const parts = path.split('/').filter((part) => part !== '')
   const name = parts.pop() ?? path
   return parts.length ? { name, folder: parts.join('/') } : { name }
 }
 
+/** The epoch milliseconds a version's displayed and ordered time comes from. */
+function modifiedMs(version: SyncItemVersion): number {
+  return version.mtimeMs ?? version.hlc.wallMs
+}
+
 function isoOf(version: SyncItemVersion): string {
-  const ms = version.mtimeMs ?? version.hlc.wallMs
+  const ms = modifiedMs(version)
   return new Date(Number.isFinite(ms) ? ms : 0).toISOString()
+}
+
+/**
+ * The numeric time `Date.parse(isoOf(version))` yields, computed once per version instead of on
+ * every sort comparison. `new Date(ms)` TimeClips toward zero and non-finite values map to zero.
+ */
+function sortTimeOf(version: SyncItemVersion): number {
+  const ms = modifiedMs(version)
+  return Number.isFinite(ms) ? Math.trunc(ms) : 0
 }
 
 /** "Q3 plan.md" becomes "Q3 plan (conflict 2026-11-01).md", as the desktop folder names its copy. */
@@ -202,45 +221,118 @@ function conflictName(name: string, modifiedAt: string): string {
     : `${name} (conflict ${day})`
 }
 
-function viewOf(
-  kind: SyncedKind,
-  version: SyncItemVersion,
-  state: Readonly<{ conflict: boolean }>
-): FoldedItem {
+/** One folded item, its public view without the object reference, and its ordering time. */
+type Projection = Readonly<{
+  version: SyncItemVersion
+  folded: FoldedItem
+  item: SyncedItem
+  at: number
+}>
+
+type ProjectionCache = Map<string, Projection>
+
+type FoldedView = Readonly<{ folded: FoldedItem; at: number }>
+
+function projectFolded(kind: SyncedKind, version: SyncItemVersion, conflict: boolean): FoldedView {
   const { name, folder } = splitPath(version.path)
   const modifiedAt = isoOf(version)
-  return Object.freeze({
+  const folded = Object.freeze({
     id: version.entryId,
     kind,
-    name: state.conflict ? conflictName(name, modifiedAt) : name,
+    name: conflict ? conflictName(name, modifiedAt) : name,
     ...(folder === undefined ? {} : { folder }),
     size: version.size,
     ...(version.contentType === undefined ? {} : { contentType: version.contentType }),
     modifiedAt,
     authorKeyId: version.authorKeyId,
-    conflict: state.conflict,
+    conflict,
     object: Object.freeze({
       objectId: version.objectId,
       dataKey: version.dataKey,
       plaintextSha256: version.plaintextSha256,
     }),
   })
+  return { folded, at: sortTimeOf(version) }
+}
+
+function projectView(kind: SyncedKind, version: SyncItemVersion, conflict: boolean): Projection {
+  const { folded, at } = projectFolded(kind, version, conflict)
+  const { object: _object, ...item } = folded
+  return { version, folded, item: Object.freeze(item), at }
+}
+
+/** Whether a cached projection still describes this version, field for field. */
+function sameView(cached: SyncItemVersion, version: SyncItemVersion): boolean {
+  if (
+    cached.entryId !== version.entryId ||
+    cached.path !== version.path ||
+    cached.size !== version.size ||
+    cached.contentType !== version.contentType ||
+    cached.authorKeyId !== version.authorKeyId ||
+    cached.objectId !== version.objectId ||
+    cached.plaintextSha256 !== version.plaintextSha256 ||
+    sortTimeOf(cached) !== sortTimeOf(version)
+  )
+    return false
+  const left = cached.dataKey
+  const right = version.dataKey
+  if (left === right) return true
+  if (!left || !right) return false
+  return (
+    left.ckv === right.ckv && left.nonce === right.nonce && left.ciphertext === right.ciphertext
+  )
+}
+
+function projectionKey(kind: SyncedKind, conflict: boolean, version: SyncItemVersion): string {
+  return `${kind}\u0000${conflict ? '1' : '0'}\u0000${version.entryId}`
+}
+
+function compareProjections(left: FoldedView, right: FoldedView): number {
+  return (
+    right.at - left.at ||
+    left.folded.name.localeCompare(right.folded.name) ||
+    left.folded.id.localeCompare(right.folded.id)
+  )
+}
+
+function collectProjections(
+  states: Iterable<SyncItemState>,
+  previous?: ProjectionCache
+): Readonly<{ projections: Projection[]; cache: ProjectionCache; unchanged: boolean }> {
+  const cache: ProjectionCache = new Map()
+  const projections: Projection[] = []
+  let unchanged = previous !== undefined
+  const add = (kind: SyncedKind, version: SyncItemVersion, conflict: boolean) => {
+    const key = projectionKey(kind, conflict, version)
+    const known = previous?.get(key)
+    const duplicate = cache.has(key)
+    if (known && !duplicate && sameView(known.version, version)) {
+      cache.set(key, known)
+      projections.push(known)
+      return
+    }
+    const projection = projectView(kind, version, conflict)
+    if (!duplicate) cache.set(key, projection)
+    projections.push(projection)
+    unchanged = false
+  }
+  for (const state of states) {
+    if (state.current) add(state.namespace, state.current, false)
+    for (const loser of state.conflicts) add(state.namespace, loser, true)
+  }
+  if (previous !== undefined && cache.size !== previous.size) unchanged = false
+  return { projections, cache, unchanged }
 }
 
 /** Lists the folded items for a view: current versions and the losing versions beside them. */
 export function syncedItemsOf(states: Iterable<SyncItemState>): FoldedItem[] {
-  const items: FoldedItem[] = []
+  const views: FoldedView[] = []
   for (const state of states) {
-    if (state.current) items.push(viewOf(state.namespace, state.current, { conflict: false }))
-    for (const loser of state.conflicts)
-      items.push(viewOf(state.namespace, loser, { conflict: true }))
+    if (state.current) views.push(projectFolded(state.namespace, state.current, false))
+    for (const loser of state.conflicts) views.push(projectFolded(state.namespace, loser, true))
   }
-  return items.toSorted(
-    (left, right) =>
-      Date.parse(right.modifiedAt) - Date.parse(left.modifiedAt) ||
-      left.name.localeCompare(right.name) ||
-      left.id.localeCompare(right.id)
-  )
+  views.sort(compareProjections)
+  return views.map((view) => view.folded)
 }
 
 /** Raises each author key's newest write time (wall-clock ms) to what `entries` show. */
@@ -422,6 +514,11 @@ export function createSyncedLibrary(
   // The items the last refresh listed, with what opens each. The view holds ids, never keys, and
   // what an item is (its name and type) is read here, not taken from the caller.
   let listed = new Map<string, FoldedItem>()
+  // The last refresh's frozen projections and public list. Reusing them on an unchanged or
+  // incrementally updated log avoids rebuilding, re-sorting and copying every unchanged item; the
+  // cache is replaced by the current view's entries on each refresh, so it never grows past it.
+  let projections: ProjectionCache = new Map()
+  let displayedItems: readonly SyncedItem[] = Object.freeze([])
   const listedItem = (item: Pick<SyncedItem, 'id'>): FoldedItem => {
     const found = listed.get(item.id)
     if (!found) throw new Error('SYNCED_ITEM_UNKNOWN')
@@ -499,10 +596,17 @@ export function createSyncedLibrary(
         live ? source.usage?.().catch(() => undefined) : undefined,
         source.pending?.().catch(() => undefined),
       ])
-      const folded = syncedItemsOf(source.fold(opened.values()).values())
-      listed = new Map(folded.map((item) => [item.id, item]))
+      const collected = collectProjections(source.fold(opened.values()).values(), projections)
+      projections = collected.cache
+      if (!collected.unchanged) {
+        collected.projections.sort(compareProjections)
+        listed = new Map(
+          collected.projections.map((projection) => [projection.folded.id, projection.folded])
+        )
+        displayedItems = Object.freeze(collected.projections.map((projection) => projection.item))
+      }
       const snapshot: SyncedSnapshot = Object.freeze({
-        items: Object.freeze(folded.map(({ object: _object, ...item }) => Object.freeze(item))),
+        items: displayedItems,
         waitingForKey,
         rejected,
         lastWrite: Object.freeze(lastWriteTimes(lastWrites)),
